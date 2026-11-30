@@ -3738,10 +3738,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             hybridFolderKey !== undefined
                               ? `hybrid:${hybridFolderKey}:${threadKey}`
                               : threadKey;
+                          const sidebarRowId =
+                            hybridFolderKey !== undefined
+                              ? `hybrid-folder-row:${hybridFolderKey}:${threadKey}`
+                              : undefined;
                           return (
                             <SortableThreadRow
                               key={rowKey}
                               sortableId={sortableId}
+                              sidebarRowId={sidebarRowId}
                               contextDrag={isContextDrag}
                               sortableDisabled={
                                 hybridFolderKey !== undefined ||

@@ -1,6 +1,10 @@
 import appCss from "../index.css?inline";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -572,5 +576,48 @@ describe("sidebar settled pagination", () => {
     const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+});
+
+describe("sidebar hybrid folder focus rows", () => {
+  it("gives expanded folder child and bottom recent activity row distinct data-sidebar-row ids", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    const repo = project("alpha");
+    const thread = makeThreadFixture({
+      environmentId: repo.environmentId,
+      projectId: repo.id,
+      id: ThreadId.make("shared-thread"),
+      title: "Shared thread",
+    });
+    const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    vi.mocked(useProjects).mockReturnValue([repo]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const folderButton = screen.container.querySelector<HTMLButtonElement>(
+      `[data-testid="sidebar-project-folder"] button[data-sidebar-row]`,
+    )!;
+    expect(folderButton).not.toBeNull();
+    if (folderButton.getAttribute("aria-expanded") === "false") {
+      await act(() => folderButton.click());
+    }
+
+    const rowIds = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-sidebar-row]"),
+      (el) => el.dataset.sidebarRow ?? "",
+    );
+    const hybridChildRows = rowIds.filter((id) => id.startsWith("hybrid-folder-row:"));
+    const nativeThreadRows = rowIds.filter((id) => id === threadKey);
+    expect(hybridChildRows).toHaveLength(1);
+    expect(nativeThreadRows).toHaveLength(1);
+    expect(hybridChildRows[0]).not.toBe(nativeThreadRows[0]);
   });
 });

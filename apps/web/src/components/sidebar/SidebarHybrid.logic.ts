@@ -12,6 +12,8 @@ import type { Project } from "../../types";
 const HYBRID_FOLDER_EXPANSION_PREFIX = "hybrid-folder:";
 const HYBRID_ENVIRONMENT_WHEEL_THRESHOLD = 36;
 const HYBRID_ENVIRONMENT_WHEEL_COOLDOWN_MS = 180;
+const HYBRID_ENVIRONMENT_WHEEL_GESTURE_END_MS = 140;
+const HYBRID_ENVIRONMENT_WHEEL_REACCELERATE_RATIO = 1.5;
 const HYBRID_ENVIRONMENT_WHEEL_IDLE_RESET_MS = 250;
 
 export function hybridProjectFolderExpansionKey(
@@ -53,12 +55,16 @@ export interface WheelEnvironmentSwitchState {
   readonly accum: number;
   readonly lastStepAt: number;
   readonly lastEventAt: number;
+  readonly lockedDirection: 1 | -1 | 0;
+  readonly lastAbsDelta: number;
 }
 
 export const INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE: WheelEnvironmentSwitchState = {
   accum: 0,
   lastStepAt: Number.NEGATIVE_INFINITY,
   lastEventAt: Number.NEGATIVE_INFINITY,
+  lockedDirection: 0,
+  lastAbsDelta: 0,
 };
 
 export function consumeEnvironmentWheelDelta(
@@ -70,6 +76,7 @@ export function consumeEnvironmentWheelDelta(
     readonly threshold?: number;
     readonly cooldownMs?: number;
     readonly resetIdleMs?: number;
+    readonly gestureEndMs?: number;
   },
 ): {
   readonly nextState: WheelEnvironmentSwitchState;
@@ -78,7 +85,42 @@ export function consumeEnvironmentWheelDelta(
   const threshold = input.threshold ?? HYBRID_ENVIRONMENT_WHEEL_THRESHOLD;
   const cooldownMs = input.cooldownMs ?? HYBRID_ENVIRONMENT_WHEEL_COOLDOWN_MS;
   const resetIdleMs = input.resetIdleMs ?? HYBRID_ENVIRONMENT_WHEEL_IDLE_RESET_MS;
+  const gestureEndMs = input.gestureEndMs ?? HYBRID_ENVIRONMENT_WHEEL_GESTURE_END_MS;
   const delta = Math.abs(input.deltaX) >= Math.abs(input.deltaY) ? input.deltaX : input.deltaY;
+  const absDelta = Math.abs(delta);
+  const eventDirection: 1 | -1 | 0 = delta > 0 ? 1 : delta < 0 ? -1 : 0;
+
+  let lockedDirection = state.lockedDirection;
+  if (lockedDirection !== 0) {
+    const gestureEnded = input.now - state.lastEventAt >= gestureEndMs;
+    if (gestureEnded) {
+      lockedDirection = 0;
+    } else if (eventDirection === 0 || eventDirection === lockedDirection) {
+      const pastCooldown = input.now - state.lastStepAt >= cooldownMs;
+      const reaccelerated =
+        pastCooldown &&
+        eventDirection !== 0 &&
+        state.lastAbsDelta > 0 &&
+        absDelta > state.lastAbsDelta * HYBRID_ENVIRONMENT_WHEEL_REACCELERATE_RATIO &&
+        absDelta >= threshold * 0.5;
+      if (!reaccelerated) {
+        return {
+          nextState: {
+            accum: 0,
+            lastStepAt: state.lastStepAt,
+            lastEventAt: input.now,
+            lockedDirection,
+            lastAbsDelta: delta === 0 ? state.lastAbsDelta : absDelta,
+          },
+          direction: 0,
+        };
+      }
+      lockedDirection = 0;
+    } else {
+      // Opposite scroll breaks the same-direction inertial lock.
+      lockedDirection = 0;
+    }
+  }
 
   if (input.now - state.lastStepAt < cooldownMs) {
     return {
@@ -86,6 +128,11 @@ export function consumeEnvironmentWheelDelta(
         accum: 0,
         lastStepAt: state.lastStepAt,
         lastEventAt: input.now,
+        lockedDirection:
+          eventDirection !== 0 && eventDirection === state.lockedDirection
+            ? state.lockedDirection
+            : 0,
+        lastAbsDelta: delta === 0 ? state.lastAbsDelta : absDelta,
       },
       direction: 0,
     };
@@ -95,8 +142,14 @@ export function consumeEnvironmentWheelDelta(
     const expired = input.now - state.lastEventAt > resetIdleMs;
     return {
       nextState: expired
-        ? { accum: 0, lastStepAt: state.lastStepAt, lastEventAt: input.now }
-        : { ...state, lastEventAt: input.now },
+        ? {
+            accum: 0,
+            lastStepAt: state.lastStepAt,
+            lastEventAt: input.now,
+            lockedDirection,
+            lastAbsDelta: 0,
+          }
+        : { ...state, lastEventAt: input.now, lockedDirection },
       direction: 0,
     };
   }
@@ -108,13 +161,16 @@ export function consumeEnvironmentWheelDelta(
 
   const nextAccum = baseAccum + delta;
   if (Math.abs(nextAccum) >= threshold) {
+    const direction: 1 | -1 = nextAccum > 0 ? 1 : -1;
     return {
       nextState: {
         accum: 0,
         lastStepAt: input.now,
         lastEventAt: input.now,
+        lockedDirection: direction,
+        lastAbsDelta: absDelta,
       },
-      direction: nextAccum > 0 ? 1 : -1,
+      direction,
     };
   }
 
@@ -123,6 +179,8 @@ export function consumeEnvironmentWheelDelta(
       accum: nextAccum,
       lastStepAt: state.lastStepAt,
       lastEventAt: input.now,
+      lockedDirection,
+      lastAbsDelta: absDelta,
     },
     direction: 0,
   };

@@ -179,6 +179,7 @@ type NewTaskFlowContextValue = {
     readonly environmentLabel: string;
   }>;
   readonly selectedProject: EnvironmentProject | null;
+  readonly hasExplicitProjectSelection: boolean;
   /** The machines the selected project's environment links to, whose threads it can read. */
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly isScratchDraft: boolean;
@@ -350,15 +351,18 @@ export function NewTaskFlowProvider(
 
   // A route draft still waiting for its environment has no project yet: the
   // fallback would show, and could send to, another environment's project.
-  const selectedProject =
+  const explicitSelectedProject =
     routeDraftResolution.kind === "pending"
       ? null
       : (stampedProject ??
         projectsForEnvironment.find(
           (project) => scopedProjectKey(project.environmentId, project.id) === selectedProjectKey,
         ) ??
-        projectsForEnvironment[0] ??
         null);
+  const selectedProject =
+    routeDraftResolution.kind === "pending"
+      ? null
+      : (explicitSelectedProject ?? projectsForEnvironment[0] ?? null);
 
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
   const storedStickyModelSelection = useStickyComposerModelSelection();
@@ -944,6 +948,7 @@ export function NewTaskFlowProvider(
     expandedProvider,
     environments,
     selectedProject,
+    hasExplicitProjectSelection: explicitSelectedProject !== null,
     linkedEnvironments,
     isScratchDraft,
     modelOptions,

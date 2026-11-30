@@ -185,4 +185,24 @@ describe("sidebar keyboard navigation", () => {
       expect(document.activeElement).toBe(document.body);
     }
   });
+
+  it("restores focus sequentially when removing a native row that has an expanded hybrid folder sibling", async () => {
+    using tree = setup();
+    const folder = tree.row("folder:env:proj");
+    folder.setAttribute("aria-expanded", "true");
+    const folderChild = tree.row("hybrid-folder-row:env:proj:env:thread-1", "folder:env:proj");
+    const activeRow = tree.row("env:thread-1");
+    const nextRow = tree.row("env:thread-2");
+    tree.install();
+
+    // Distinct data-sidebar-row values keep folder child and native stream row separate.
+    expect(folderChild.dataset.sidebarRow).not.toBe(activeRow.dataset.sidebarRow);
+
+    activeRow.focus();
+    expect(document.activeElement).toBe(activeRow);
+
+    activeRow.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(nextRow));
+    expect(document.activeElement).not.toBe(folderChild);
+  });
 });

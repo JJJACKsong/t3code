@@ -43,6 +43,12 @@ const harness = vi.hoisted(() => ({
   }> | null,
   selectedEnvironmentId: null as EnvironmentId | null,
   selectedProject: undefined as EnvironmentProject | null | undefined,
+  hasExplicitProjectSelection: undefined as boolean | undefined,
+  threads: null as ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly id: string;
+  }> | null,
   routes: null as ReadonlyArray<{ readonly name: string; readonly params?: unknown }> | null,
   searchChange: null as ((value: string) => void) | null,
   setProject: vi.fn(),
@@ -129,7 +135,7 @@ vi.mock("../../state/entities", () => ({
       [environmentId, { scratchWorkspaceRoot: "/scratch" }],
       [secondEnvironmentId, { scratchWorkspaceRoot: "/scratch-remote" }],
     ]),
-  useThreadShells: () => [],
+  useThreadShells: () => harness.threads ?? [],
 }));
 vi.mock("../../state/preferences", () => ({ saveMobilePreferences: {} }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: {} } }));
@@ -170,6 +176,7 @@ vi.mock("./new-task-flow-provider", () => ({
     })) ?? [{ environmentId, environmentLabel: "Mac mini" }],
     selectedEnvironmentId: harness.selectedEnvironmentId ?? environmentId,
     selectedProject: harness.selectedProject,
+    hasExplicitProjectSelection: harness.hasExplicitProjectSelection,
     setProject: harness.setProject,
   }),
 }));
@@ -304,4 +311,71 @@ it("renders Quick (No project + Current), per-environment sections, and multi-wo
   expect(labels()).toEqual(["app"]);
   expect(container.textContent).toContain("Mac mini");
   expect(container.textContent).not.toContain("Linux Server");
+});
+
+it("prefers the real active thread route project over provider fallback and omits unchosen fallback", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const serverRepo = project("server-repo", "/srv/server-repo", secondEnvironmentId, "server-repo");
+  harness.projects = [regular, scratch, serverRepo];
+  harness.connectedEnvironments = [
+    { environmentId, environmentLabel: "Mac mini", connectionState: "connected" },
+    {
+      environmentId: secondEnvironmentId,
+      environmentLabel: "Server B",
+      connectionState: "connected",
+    },
+  ];
+  // Simulate provider falling back to mini/regular when no explicit draft selection was made.
+  harness.selectedEnvironmentId = environmentId;
+  harness.selectedProject = regular;
+  harness.hasExplicitProjectSelection = false;
+  harness.threads = [
+    {
+      environmentId: secondEnvironmentId,
+      projectId: serverRepo.id,
+      id: "thread-server-1",
+    },
+  ];
+  harness.routes = [
+    {
+      name: "Thread",
+      params: { environmentId: secondEnvironmentId, threadId: "thread-server-1" },
+    },
+    { name: "NewTaskProject" },
+  ];
+  using _reset = {
+    [Symbol.dispose]: () => {
+      harness.projects = null;
+      harness.connectedEnvironments = null;
+      harness.selectedEnvironmentId = null;
+      harness.selectedProject = undefined;
+      harness.hasExplicitProjectSelection = undefined;
+      harness.threads = null;
+      harness.routes = null;
+    },
+  };
+
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  act(() => root.render(<NewTaskRouteScreen route={{ params: undefined } as never} />));
+
+  const labels = () =>
+    [...container.querySelectorAll<HTMLElement>("button[aria-label]")].map((el) =>
+      el.getAttribute("aria-label"),
+    );
+
+  // Quick lists No project first and real current thread's server-repo second (marked Current);
+  // fallback mini/app must NOT be marked Current, and mini sits after Server B.
+  expect(labels()).toEqual(["No project", "server-repo", "app"]);
+  expect(container.textContent).toContain("Current");
+  const text = container.textContent ?? "";
+  expect(text.indexOf("Server B")).toBeLessThan(text.indexOf("Mac mini"));
+
+  // When there is no real thread route and provider only falls back (hasExplicitProjectSelection=false),
+  // nothing is marked Current.
+  harness.routes = [{ name: "NewTaskProject" }];
+  act(() => root.render(<NewTaskRouteScreen route={{ params: undefined } as never} />));
+  expect(container.textContent).not.toContain("Current");
+  expect(labels()).toEqual(["No project", "app", "server-repo"]);
 });

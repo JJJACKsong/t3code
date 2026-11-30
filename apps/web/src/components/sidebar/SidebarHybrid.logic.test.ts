@@ -114,6 +114,40 @@ describe("consumeEnvironmentWheelDelta", () => {
     const r6 = consumeEnvironmentWheelDelta(r5.nextState, { deltaX: 20, deltaY: 0, now: 1900 });
     expect(r6.direction).toBe(0);
   });
+
+  it("absorbs a continuous 600ms inertial wheel stream as a single switch", () => {
+    let state = INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE;
+    const triggers: number[] = [];
+
+    for (let t = 0; t <= 600; t += 20) {
+      // Decaying deltas every 20ms (~40 down to ~10) simulate trackpad momentum across 600ms.
+      const deltaY = Math.max(8, Math.round(40 - t * 0.05));
+      const result = consumeEnvironmentWheelDelta(state, { deltaX: 0, deltaY, now: t });
+      state = result.nextState;
+      if (result.direction !== 0) {
+        triggers.push(t);
+      }
+    }
+
+    expect(triggers).toEqual([0]);
+  });
+
+  it("triggers twice for separate gestures >= 200ms apart and supports reverse switching", () => {
+    let state = INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE;
+
+    const g1 = consumeEnvironmentWheelDelta(state, { deltaX: 0, deltaY: 42, now: 0 });
+    expect(g1.direction).toBe(1);
+    state = g1.nextState;
+
+    // 200ms silence (>= 140ms gesture end and >= 180ms cooldown) ends lock cleanly.
+    const g2 = consumeEnvironmentWheelDelta(state, { deltaX: 0, deltaY: 42, now: 200 });
+    expect(g2.direction).toBe(1);
+    state = g2.nextState;
+
+    // Reverse scroll gesture after cooldown switches back.
+    const rev = consumeEnvironmentWheelDelta(state, { deltaX: 0, deltaY: -42, now: 400 });
+    expect(rev.direction).toBe(-1);
+  });
 });
 
 describe("buildHybridProjectFolders", () => {

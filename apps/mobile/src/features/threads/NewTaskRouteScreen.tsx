@@ -245,6 +245,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const flowSelectedProject = (
     newTaskFlow as { readonly selectedProject?: EnvironmentProject | null }
   ).selectedProject;
+  const flowHasExplicitProjectSelection = (
+    newTaskFlow as { readonly hasExplicitProjectSelection?: boolean }
+  ).hasExplicitProjectSelection;
   const flowEnvironments = (
     newTaskFlow as { readonly environments?: ReadonlyArray<MobileNewTaskPickerEnvironment> }
   ).environments;
@@ -300,9 +303,15 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       ? navigation
       : navigation.getParent()
   )?.getState();
-  const currentProject =
-    flowSelectedProject ??
-    resolveRouteThreadProject(rootNavState?.routes, rootNavState?.index, projects, threads);
+  const routeThreadProject = resolveRouteThreadProject(
+    rootNavState?.routes,
+    rootNavState?.index,
+    projects,
+    threads,
+  );
+  const explicitFlowProject =
+    flowHasExplicitProjectSelection === false ? null : (flowSelectedProject ?? null);
+  const currentProject = routeThreadProject ?? explicitFlowProject;
   const preferredEnvironmentId = resolveMobileNewTaskPreferredEnvironmentId({
     activeEnvironmentFilterId: homeListOptions.selectedEnvironmentId,
     currentEnvironmentId: currentProject?.environmentId,
