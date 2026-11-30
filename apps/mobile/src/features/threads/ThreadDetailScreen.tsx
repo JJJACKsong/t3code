@@ -1,5 +1,4 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import { AppText } from "../../components/ui/AppText";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -220,6 +219,7 @@ import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
+import { ThreadContextWindowPill } from "./ThreadContextWindowPill";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -1930,13 +1930,18 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {Platform.OS === "android" && !props.draftMode ? (
-                        <AppText className="px-4 pb-1 text-right text-xs text-foreground-muted">
-                          {gt("Context · {used} / {limit} tokens", {
-                            used: props.contextWindow?.usedTokens?.toLocaleString() ?? "?",
-                            limit: props.contextWindow?.maxTokens?.toLocaleString() ?? "?",
-                          })}
-                        </AppText>
+                      {!props.draftMode ? (
+                        <ThreadContextWindowPill
+                          contextWindow={props.contextWindow}
+                          subagentCount={turnSubagents?.subagents.length ?? 0}
+                          onPress={() => {
+                            navigation.navigate("ThreadTokenAnalytics", {
+                              environmentId: String(props.environmentId),
+                              threadId: String(props.selectedThread.id),
+                              threadTitle: props.selectedThread.title,
+                            });
+                          }}
+                        />
                       ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
