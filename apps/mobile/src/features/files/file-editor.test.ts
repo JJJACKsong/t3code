@@ -7,6 +7,8 @@ import {
   detectFileSaveConflict,
   isMarkdownEditableFile,
   isTextEditableFile,
+  resolveSavedPreviewOverride,
+  shouldPreventEditorLeave,
 } from "./file-editor";
 
 describe("file-editor", () => {
@@ -204,5 +206,70 @@ describe("file-editor", () => {
         draftContents: "draft",
       }),
     ).toEqual({ kind: "deleted" });
+  });
+
+  it("expires saved preview override as soon as a new fileData reference arrives", () => {
+    const staleFileData = { contents: "old" };
+    const refreshedFileData = { contents: "new" };
+    const override = {
+      relativePath: "docs/notes.md",
+      contents: "new",
+      staleFileData,
+    };
+
+    expect(
+      resolveSavedPreviewOverride({
+        override,
+        activeRelativePath: "docs/notes.md",
+        currentFileData: staleFileData,
+      }),
+    ).toBe("new");
+
+    expect(
+      resolveSavedPreviewOverride({
+        override,
+        activeRelativePath: "docs/notes.md",
+        currentFileData: refreshedFileData,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveSavedPreviewOverride({
+        override,
+        activeRelativePath: "docs/other.md",
+        currentFileData: staleFileData,
+      }),
+    ).toBeNull();
+  });
+
+  it("controls usePreventRemove state across unsaved edits, in-flight save, and confirmed leave", () => {
+    expect(
+      shouldPreventEditorLeave({
+        hasUnsavedChanges: false,
+        isSaving: false,
+        hasPendingLeaveAction: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPreventEditorLeave({
+        hasUnsavedChanges: true,
+        isSaving: false,
+        hasPendingLeaveAction: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldPreventEditorLeave({
+        hasUnsavedChanges: false,
+        isSaving: true,
+        hasPendingLeaveAction: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldPreventEditorLeave({
+        hasUnsavedChanges: true,
+        isSaving: false,
+        hasPendingLeaveAction: true,
+      }),
+    ).toBe(false);
   });
 });

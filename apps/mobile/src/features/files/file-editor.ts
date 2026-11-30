@@ -276,6 +276,37 @@ export async function executeWorkspaceFileSave(input: {
   return { kind: "saved", contents: input.draftContents };
 }
 
+export interface SavedPreviewOverride<TFileData> {
+  readonly relativePath: string | null;
+  readonly contents: string;
+  readonly staleFileData: TFileData;
+}
+
+export function resolveSavedPreviewOverride<TFileData>(input: {
+  readonly override: SavedPreviewOverride<TFileData> | null;
+  readonly activeRelativePath: string | null;
+  readonly currentFileData: TFileData;
+}): string | null {
+  if (input.override === null) {
+    return null;
+  }
+  if (
+    input.override.relativePath === input.activeRelativePath &&
+    input.currentFileData === input.override.staleFileData
+  ) {
+    return input.override.contents;
+  }
+  return null;
+}
+
+export function shouldPreventEditorLeave(input: {
+  readonly hasUnsavedChanges: boolean;
+  readonly isSaving: boolean;
+  readonly hasPendingLeaveAction: boolean;
+}): boolean {
+  return (input.hasUnsavedChanges || input.isSaving) && !input.hasPendingLeaveAction;
+}
+
 export function detectFileSaveConflict(input: {
   readonly baseContents: string;
   readonly latestContents: string | null;
