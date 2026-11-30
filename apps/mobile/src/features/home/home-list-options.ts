@@ -2,7 +2,14 @@ import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contrac
 import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@t3tools/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { createContext, createElement, useContext, useState, type PropsWithChildren } from "react";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useState,
+  type PropsWithChildren,
+} from "react";
 
 import { Platform } from "react-native";
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
@@ -37,13 +44,56 @@ function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
   };
 }
 
+interface UpdateOptionsBehavior {
+  readonly deferPersist?: boolean;
+}
+
 interface HomeListOptionsContextValue {
   readonly options: HomeListOptions;
-  readonly updateOptions: (patch: Partial<HomeListOptions>) => void;
+  readonly updateOptions: (
+    patch: Partial<HomeListOptions>,
+    behavior?: UpdateOptionsBehavior,
+  ) => void;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
 }
 
 const HomeListOptionsContext = createContext<HomeListOptionsContextValue | null>(null);
+
+const deferredPersistCancels = new WeakMap<object, () => void>();
+
+function cancelDeferredScopePersist(key: object) {
+  const cancel = deferredPersistCancels.get(key);
+  if (!cancel) return;
+  deferredPersistCancels.delete(key);
+  cancel();
+}
+
+function scheduleDeferredScopePersist(key: object, run: () => void) {
+  cancelDeferredScopePersist(key);
+  let cancelled = false;
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  const scheduleFrame =
+    typeof globalThis.requestAnimationFrame === "function"
+      ? globalThis.requestAnimationFrame
+      : (cb: () => void) => setTimeout(cb, 16) as unknown as number;
+  const cancelFrame =
+    typeof globalThis.cancelAnimationFrame === "function"
+      ? globalThis.cancelAnimationFrame
+      : (id: number) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
+  const frameId = scheduleFrame(() => {
+    if (cancelled) return;
+    timerId = setTimeout(() => {
+      if (cancelled) return;
+      deferredPersistCancels.delete(key);
+      run();
+    }, 0);
+  });
+  deferredPersistCancels.set(key, () => {
+    cancelled = true;
+    cancelFrame(frameId);
+    if (timerId !== undefined) clearTimeout(timerId);
+  });
+}
 
 export function HomeListOptionsProvider({
   children,
@@ -57,9 +107,11 @@ export function HomeListOptionsProvider({
   const [optionsAtom] = useState(() => Atom.make(defaultHomeListOptions(savedFilters)));
   const options = useAtomValue(optionsAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending frame-deferred preference persistence on unmount
+  useEffect(() => () => cancelDeferredScopePersist(optionsAtom), [optionsAtom]);
   // Only the scope persists; the sort order is per session. Updates read the
   // registry, so several in one event each build on the last and save it.
-  const updateOptions = (patch: Partial<HomeListOptions>) => {
+  const updateOptions = (patch: Partial<HomeListOptions>, behavior?: UpdateOptionsBehavior) => {
     const current = registry.get(optionsAtom);
     const next = { ...current, ...patch };
     registry.set(optionsAtom, next);
@@ -68,13 +120,21 @@ export function HomeListOptionsProvider({
       next.origin !== current.origin ||
       next.selectedProjectKey !== current.selectedProjectKey
     ) {
-      void savePreferences({
-        threadListFilters: {
-          ...(Platform.OS === "android" ? { origin: next.origin } : {}),
-          environmentId: next.selectedEnvironmentId,
-          projectKey: next.selectedProjectKey,
-        },
-      });
+      const persist = (snapshot: HomeListOptions) => {
+        void savePreferences({
+          threadListFilters: {
+            ...(Platform.OS === "android" ? { origin: snapshot.origin } : {}),
+            environmentId: snapshot.selectedEnvironmentId,
+            projectKey: snapshot.selectedProjectKey,
+          },
+        });
+      };
+      if (behavior?.deferPersist) {
+        scheduleDeferredScopePersist(optionsAtom, () => persist(registry.get(optionsAtom)));
+      } else {
+        cancelDeferredScopePersist(optionsAtom);
+        persist(next);
+      }
     }
   };
   const value = { options, updateOptions, projectGroupingMode };
@@ -87,7 +147,8 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   const options = shared?.options ?? localOptions;
   const updateOptions =
     shared?.updateOptions ??
-    ((patch: Partial<HomeListOptions>) => setLocalOptions((current) => ({ ...current, ...patch })));
+    ((patch: Partial<HomeListOptions>, _behavior?: UpdateOptionsBehavior) =>
+      setLocalOptions((current) => ({ ...current, ...patch })));
   const selectedEnvironmentId =
     options.selectedEnvironmentId !== null &&
     availableEnvironmentIds.has(options.selectedEnvironmentId)
@@ -102,8 +163,11 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
     projectGroupingMode: shared?.projectGroupingMode ?? "repository",
   };
 
-  const setSelectedEnvironmentId = (value: EnvironmentId | null) => {
-    updateOptions({ selectedEnvironmentId: value });
+  const setSelectedEnvironmentId = (
+    value: EnvironmentId | null,
+    behavior?: UpdateOptionsBehavior,
+  ) => {
+    updateOptions({ selectedEnvironmentId: value }, behavior);
   };
   const setSelectedProjectKey = (value: string | null) => {
     updateOptions({ selectedProjectKey: value });

@@ -85,12 +85,14 @@ import {
   threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
+  resolveThreadListV2CardLayout,
   resolveThreadListV2ProviderDrivers,
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
   type MobileHybridFolderStatusDot,
   type MobileHybridProjectFolder,
+  type ThreadListV2CardGroupPosition,
   type ThreadListV2Status,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
@@ -391,6 +393,18 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
   return <ThreadListV2ShelfHeader {...props} kind="settled" />;
 });
 
+export const ThreadListV2HybridInProgressHeader = memo(
+  function ThreadListV2HybridInProgressHeader(props: { readonly pane?: "screen" | "sidebar" }) {
+    const gt = useGT();
+    return (
+      <ThreadListV2Section
+        label={gt("In progress", { $context: "hybrid sidebar section" })}
+        pane={props.pane}
+      />
+    );
+  },
+);
+
 export const ThreadListV2HybridActivityHeader = memo(
   function ThreadListV2HybridActivityHeader(props: { readonly pane?: "screen" | "sidebar" }) {
     const gt = useGT();
@@ -412,17 +426,23 @@ export const ThreadListV2HybridFolderRow = memo(function ThreadListV2HybridFolde
   readonly disabled?: boolean;
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
+  readonly cardGroupPosition?: ThreadListV2CardGroupPosition;
   readonly onToggle: (folderKey: string) => void;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
 }) {
   const gt = useGT();
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
-  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, false);
+  const { folder, disabled } = props;
+  const cardGroupPosition =
+    props.cardGroupPosition ??
+    (folder.expanded && folder.activeThreads.length > 0 ? "first" : "solo");
+  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, false, {
+    cardGroupPosition,
+  });
   const { fontScale } = useWindowDimensions();
   const titleTypography = useScaledTextRole("body");
   const projectIconSize = titleTypography.fontSize * 1.2 * fontScale;
-  const { folder, disabled } = props;
   const dotClassName = folder.statusDot ? FOLDER_DOT_CLASS_BY_KIND[folder.statusDot] : null;
   const environmentText = folder.environmentLabel ? `, ${folder.environmentLabel}` : "";
 
@@ -487,7 +507,7 @@ export const ThreadListV2HybridFolderRow = memo(function ThreadListV2HybridFolde
     </View>
   );
 
-  return (
+  const pressable = (
     <RowPressable
       accessibilityRole="button"
       accessibilityLabel={`${folder.project.title}${environmentText}`}
@@ -504,12 +524,20 @@ export const ThreadListV2HybridFolderRow = memo(function ThreadListV2HybridFolde
       ) : (
         <View>
           <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{rowBody}</View>
-          {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+          {rowAppearance.showsGroupDivider ? (
+            <View className="ml-4 mr-3 h-px bg-border-subtle" />
+          ) : THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
             <View className="ml-5 h-px bg-border-subtle" />
           ) : null}
         </View>
       )}
     </RowPressable>
+  );
+
+  return sidebarPane ? (
+    pressable
+  ) : (
+    <View style={rowAppearance.swipeContainerStyle}>{pressable}</View>
   );
 });
 
@@ -588,6 +616,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   readonly pane?: "screen" | "sidebar";
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider?: boolean;
+  readonly cardGroupPosition?: ThreadListV2CardGroupPosition;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onDeletePendingTask: (pendingTask: PendingNewTask) => void;
   readonly fullSwipeWidth?: number;
@@ -612,7 +641,9 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected ?? false;
-  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
+  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected, {
+    cardGroupPosition: props.cardGroupPosition ?? "solo",
+  });
   const gt = useGT();
   const m = useMessages();
   const isDraft = pendingTask.kind === "draft";
@@ -887,6 +918,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
   readonly hideProjectAndEnvironment?: boolean;
+  readonly cardGroupPosition?: ThreadListV2CardGroupPosition;
   readonly selected?: boolean;
   readonly fullSwipeWidth?: number;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -993,7 +1025,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
-  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
+  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected, {
+    cardGroupPosition: props.cardGroupPosition ?? "solo",
+  });
 
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
@@ -1504,10 +1538,115 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? primaryAction.swipeHint
       : primaryAction.swipeSnoozeHint;
 
-  const showProjectIcon = props.project !== null && props.hideProjectAndEnvironment !== true;
-  const visibleEnvironmentLabel =
-    props.hideProjectAndEnvironment === true ? null : props.environmentLabel;
+  const cardLayout = resolveThreadListV2CardLayout(props.hideProjectAndEnvironment === true);
+  const isFolderChild = cardLayout.metaOnBottomLine;
+  const showProjectIcon = props.project !== null && cardLayout.showProjectAndEnvironment;
+  const visibleEnvironmentLabel = cardLayout.showProjectAndEnvironment
+    ? props.environmentLabel
+    : null;
   const titleTextInset = showProjectIcon ? projectIconSize + 8 : 0;
+  const queuedPinControls =
+    props.hasQueuedMessages || pinnedRow ? (
+      <View className="flex-row items-center gap-1.5">
+        {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+        {pinnedRow ? (
+          <SymbolView
+            name="pin"
+            size={11}
+            tintColorClassName={rowAppearance.mutedIconTintClassName}
+            type="monochrome"
+          />
+        ) : null}
+      </View>
+    ) : null;
+  const statusOrTimeControl = showsWoke ? (
+    <Pressable
+      className="-m-2.5 flex-row items-center gap-1 p-2.5"
+      accessibilityRole="button"
+      accessibilityLabel={gt("Dismiss Woke notification")}
+      onPress={handleAcknowledgeWoke}
+      onLongPress={() => undefined}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <SymbolView
+        name="bell.badge"
+        size={13}
+        tintColorClassName={
+          selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
+        }
+        type="monochrome"
+        weight="semibold"
+      />
+      <Text
+        className={cn(
+          "text-xs font-t3-bold",
+          selected ? selectedThreadRowColors.foregroundClassName : "text-warning-foreground",
+        )}
+      >
+        {gt("Woke", { $context: "thread came back from snooze" })}
+      </Text>
+    </Pressable>
+  ) : statusLabel ? (
+    <View className="flex-row items-center gap-1">
+      <SymbolView
+        name={statusLabel.icon}
+        size={13}
+        tintColorClassName={
+          selected ? selectedThreadRowColors.iconTintClassName : statusLabel.iconTintClassName
+        }
+        type="monochrome"
+        weight="semibold"
+      />
+      <Text
+        className={cn(
+          "text-xs font-t3-bold",
+          selected ? selectedThreadRowColors.foregroundClassName : statusLabel.className,
+        )}
+      >
+        {statusLabel.label}
+        {status === "working" ? (
+          <ThreadListV2Duration
+            environmentId={thread.environmentId}
+            startedAt={resolveThreadWorkingStartedAt(thread)}
+            leadingSpace={statusLabel.label !== null}
+          />
+        ) : status === "waiting" ? (
+          <ThreadListV2Duration
+            environmentId={thread.environmentId}
+            startedAt={thread.latestRun?.completedAt ?? null}
+            leadingSpace={statusLabel.label !== null}
+          />
+        ) : null}
+      </Text>
+    </View>
+  ) : (
+    <Text
+      className={cn(
+        "text-xs tabular-nums",
+        selected
+          ? selectedThreadRowColors.foregroundClassName
+          : rowAppearance.tertiaryForegroundClassName,
+      )}
+    >
+      {timeLabel}
+    </Text>
+  );
+  const errorTextControl =
+    (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
+      <Text
+        className={cn(
+          "flex-1 text-xs",
+          selected
+            ? selectedThreadRowColors.mutedForegroundClassName
+            : status === "limited"
+              ? "text-warning-foreground"
+              : "text-danger-foreground",
+        )}
+        numberOfLines={1}
+      >
+        {thread.runtime.lastError}
+      </Text>
+    ) : null;
   const cardContent = (
     <>
       <View className="flex-row items-start gap-2">
@@ -1532,7 +1671,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : rowAppearance.foregroundClassName,
             isRegeneratingTitle && "opacity-55",
           )}
-          numberOfLines={2}
+          numberOfLines={cardLayout.titleNumberOfLines}
           onTextLayout={
             Platform.OS === "android"
               ? ({ nativeEvent }) => {
@@ -1546,93 +1685,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         >
           {thread.title}
         </Text>
-        <View className="flex-row items-center gap-1.5" style={{ minHeight: titleLineHeight }}>
-          {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          {pinnedRow ? (
-            <SymbolView
-              name="pin"
-              size={11}
-              tintColorClassName={rowAppearance.mutedIconTintClassName}
-              type="monochrome"
-            />
-          ) : null}
-          {showsWoke ? (
-            <Pressable
-              className="-m-2.5 flex-row items-center gap-1 p-2.5"
-              accessibilityRole="button"
-              accessibilityLabel={gt("Dismiss Woke notification")}
-              onPress={handleAcknowledgeWoke}
-              onLongPress={() => undefined}
-              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-            >
-              <SymbolView
-                name="bell.badge"
-                size={13}
-                tintColorClassName={
-                  selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
-                }
-                type="monochrome"
-                weight="semibold"
-              />
-              <Text
-                className={cn(
-                  "text-xs font-t3-bold",
-                  selected
-                    ? selectedThreadRowColors.foregroundClassName
-                    : "text-warning-foreground",
-                )}
-              >
-                {gt("Woke", { $context: "thread came back from snooze" })}
-              </Text>
-            </Pressable>
-          ) : statusLabel ? (
-            <View className="flex-row items-center gap-1">
-              <SymbolView
-                name={statusLabel.icon}
-                size={13}
-                tintColorClassName={
-                  selected
-                    ? selectedThreadRowColors.iconTintClassName
-                    : statusLabel.iconTintClassName
-                }
-                type="monochrome"
-                weight="semibold"
-              />
-              <Text
-                className={cn(
-                  "text-xs font-t3-bold",
-                  selected ? selectedThreadRowColors.foregroundClassName : statusLabel.className,
-                )}
-              >
-                {statusLabel.label}
-                {status === "working" ? (
-                  <ThreadListV2Duration
-                    environmentId={thread.environmentId}
-                    startedAt={resolveThreadWorkingStartedAt(thread)}
-                    leadingSpace={statusLabel.label !== null}
-                  />
-                ) : status === "waiting" ? (
-                  <ThreadListV2Duration
-                    environmentId={thread.environmentId}
-                    startedAt={thread.latestRun?.completedAt ?? null}
-                    leadingSpace={statusLabel.label !== null}
-                  />
-                ) : null}
-              </Text>
-            </View>
-          ) : (
-            <Text
-              className={cn(
-                "text-xs tabular-nums",
-                selected
-                  ? selectedThreadRowColors.foregroundClassName
-                  : rowAppearance.tertiaryForegroundClassName,
-              )}
-            >
-              {timeLabel}
-            </Text>
-          )}
-        </View>
+        {!isFolderChild && (queuedPinControls !== null || statusOrTimeControl !== null) ? (
+          <View className="flex-row items-center gap-1.5" style={{ minHeight: titleLineHeight }}>
+            {queuedPinControls}
+            {statusOrTimeControl}
+          </View>
+        ) : null}
       </View>
       {props.searchMatch ? (
         <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
@@ -1645,20 +1703,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         </View>
       ) : null}
       <View className="mt-1 flex-row items-center gap-2" style={{ paddingLeft: titleTextInset }}>
-        {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
-          <Text
-            className={cn(
-              "flex-1 text-xs",
-              selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : status === "limited"
-                  ? "text-warning-foreground"
-                  : "text-danger-foreground",
-            )}
-            numberOfLines={1}
-          >
-            {thread.runtime.lastError}
-          </Text>
+        {isFolderChild ? (
+          <>
+            {statusOrTimeControl}
+            {errorTextControl ?? <View className="flex-1" />}
+            {queuedPinControls}
+          </>
+        ) : errorTextControl ? (
+          errorTextControl
         ) : visibleEnvironmentLabel ? (
           <View className="min-w-0 flex-1 flex-row items-center gap-1">
             {props.environmentMachine ? (
@@ -1775,12 +1827,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     cardContent
   );
 
-  const nestedChildWrapper =
-    props.hideProjectAndEnvironment === true ? (
-      <View style={{ paddingLeft: sidebarPane ? 14 : 18 }}>{fadedCardContent}</View>
-    ) : (
-      fadedCardContent
-    );
+  const nestedChildWrapper = isFolderChild ? (
+    <View style={{ paddingLeft: sidebarPane ? 10 : 12 }}>{fadedCardContent}</View>
+  ) : (
+    fadedCardContent
+  );
 
   const rowContent = (close: () => void) =>
     variant === "card" ? (
@@ -1809,7 +1860,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : (
           <View>
             <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{nestedChildWrapper}</View>
-            {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+            {rowAppearance.showsGroupDivider ? (
+              <View className="ml-6 mr-3 h-px bg-border-subtle" />
+            ) : THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}
           </View>

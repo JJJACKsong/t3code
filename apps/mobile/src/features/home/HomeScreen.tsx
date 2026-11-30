@@ -19,8 +19,10 @@ import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-searc
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  startTransition,
   use,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -38,8 +40,14 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { NativeScrollViewMarker as ScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { cn } from "../../lib/cn";
@@ -75,6 +83,7 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import {
   ThreadListV2HybridActivityHeader,
   ThreadListV2HybridFolderRow,
+  ThreadListV2HybridInProgressHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -86,6 +95,7 @@ import { EnvironmentScopeBar } from "../threads/EnvironmentScopeBar";
 import {
   prependHybridFoldersToThreadListV2Items,
   shouldShowMobileThreadEnvironmentLabel,
+  stepMobileEnvironmentScope,
 } from "../threads/mobileHybridFolders";
 import { useServerConfigs } from "../../state/entities";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
@@ -131,7 +141,10 @@ interface HomeScreenProps {
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
   readonly onSearchQueryChange: (query: string) => void;
-  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
+  readonly onEnvironmentChange: (
+    environmentId: EnvironmentId | null,
+    behavior?: { readonly deferPersist?: boolean },
+  ) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
@@ -362,6 +375,52 @@ export function HomeScreen(props: HomeScreenProps) {
     pickableProjectGroups(projectScopes),
     v2ProjectScopeKey,
   );
+  const environmentIds = useMemo(
+    () => props.environments.map((environment) => environment.environmentId),
+    [props.environments],
+  );
+  const environmentSwipeEnabled =
+    environmentIds.length >= 2 && !hasSearchQuery && v2ScopedProjectGroup === null;
+  const panOffsetX = useSharedValue(0);
+  const environmentSwipeStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: panOffsetX.get() }],
+  }));
+  const commitEnvironmentSwipe = useEffectEvent((direction: 1 | -1) => {
+    if (openSwipeableRef.current !== null) return;
+    const nextEnvironmentId = stepMobileEnvironmentScope(
+      props.selectedEnvironmentId,
+      environmentIds,
+      direction,
+    );
+    if (nextEnvironmentId === undefined) return;
+    startTransition(() => {
+      props.onEnvironmentChange(nextEnvironmentId, { deferPersist: true });
+    });
+  });
+  // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is a gesture factory, not a React component.
+  const environmentSwipeGesture = Gesture.Pan()
+    .enabled(environmentSwipeEnabled)
+    .activeOffsetX([-24, 24])
+    .failOffsetY([-14, 14])
+    .onUpdate((event) => {
+      "worklet";
+      const damped = Math.max(-32, Math.min(32, event.translationX * 0.35));
+      panOffsetX.set(damped);
+    })
+    .onEnd((event) => {
+      "worklet";
+      const triggered = Math.abs(event.translationX) > 48 || Math.abs(event.velocityX) > 450;
+      if (triggered) {
+        const direction =
+          (event.translationX !== 0 ? event.translationX : event.velocityX) < 0 ? 1 : -1;
+        runOnJS(commitEnvironmentSwipe)(direction);
+      }
+      panOffsetX.set(withSpring(0, { damping: 24, stiffness: 280, mass: 0.7 }));
+    })
+    .onFinalize(() => {
+      "worklet";
+      panOffsetX.set(withSpring(0, { damping: 24, stiffness: 280, mass: 0.7 }));
+    });
   const threadSearch = useThreadSearch(
     searchEnvironmentIds,
     props.searchQuery,
@@ -543,10 +602,14 @@ export function HomeScreen(props: HomeScreenProps) {
           disabled={item.disabled}
           pane={sidebarSurface ? "sidebar" : "screen"}
           showTrailingDivider={item.showTrailingDivider}
+          cardGroupPosition={item.cardGroupPosition}
           onToggle={toggleHybridFolder}
           onNewThreadInProject={props.onNewThreadInProject}
         />
       );
+    }
+    if (item.type === "hybrid-in-progress-header") {
+      return <ThreadListV2HybridInProgressHeader pane={sidebarSurface ? "sidebar" : "screen"} />;
     }
     if (item.type === "hybrid-activity-header") {
       return <ThreadListV2HybridActivityHeader pane={sidebarSurface ? "sidebar" : "screen"} />;
@@ -576,6 +639,7 @@ export function HomeScreen(props: HomeScreenProps) {
           environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
           showPendingDivider={item.showPendingDivider}
           showTrailingDivider={item.showTrailingDivider}
+          cardGroupPosition={item.cardGroupPosition}
           onSelectPendingTask={props.onSelectPendingTask}
           onDeletePendingTask={props.onDeletePendingTask}
           fullSwipeWidth={fullSwipeWidth}
@@ -634,6 +698,7 @@ export function HomeScreen(props: HomeScreenProps) {
         timeLabel={item.timeLabel}
         showTrailingDivider={item.showTrailingDivider}
         hideProjectAndEnvironment={item.hideProjectAndEnvironment}
+        cardGroupPosition={item.cardGroupPosition}
         project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
@@ -770,7 +835,8 @@ export function HomeScreen(props: HomeScreenProps) {
     );
   }
 
-  const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
+  const listHeader =
+    Platform.OS === "ios" || props.environments.length >= 2 ? undefined : <HomeTopContentSpacer />;
 
   const v2ListHeader = (
     <>
@@ -850,20 +916,24 @@ export function HomeScreen(props: HomeScreenProps) {
   if (Platform.OS === "android" && threadListV2Items.length === 0) {
     return (
       <ScreenContent surface="screen">
-        <HomeTopContentSpacer />
-        <EnvironmentScopeBar
-          environments={props.environments}
-          selectedEnvironmentId={props.selectedEnvironmentId}
-          onEnvironmentChange={props.onEnvironmentChange}
-          gutter={0}
-          pane={sidebarSurface ? "sidebar" : "screen"}
-        />
-        <View
-          className="flex-1 items-center justify-center px-4"
-          style={{ paddingBottom: insets.bottom }}
-        >
-          {v2ListEmpty}
-        </View>
+        <GestureDetector gesture={environmentSwipeGesture}>
+          <Animated.View style={[{ flex: 1 }, environmentSwipeStyle]}>
+            {props.environments.length < 2 ? <HomeTopContentSpacer /> : null}
+            <EnvironmentScopeBar
+              environments={props.environments}
+              selectedEnvironmentId={props.selectedEnvironmentId}
+              onEnvironmentChange={props.onEnvironmentChange}
+              gutter={0}
+              pane={sidebarSurface ? "sidebar" : "screen"}
+            />
+            <View
+              className="flex-1 items-center justify-center px-4"
+              style={{ paddingBottom: insets.bottom }}
+            >
+              {v2ListEmpty}
+            </View>
+          </Animated.View>
+        </GestureDetector>
       </ScreenContent>
     );
   }
@@ -871,77 +941,84 @@ export function HomeScreen(props: HomeScreenProps) {
   return (
     <View className={containerClassName}>
       <ScreenContent surface="screen">
-        <View className={cn("flex-1", Platform.OS !== "android" && contentBackground)}>
-          <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
-            <GestureDetector gesture={homeScrollGesture}>
-              <AnimatedLegendList
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
-                ref={listRef}
-                onLoad={() => {
-                  settleLaunchSplashHomeRows();
-                  activateVisibleRows(threadListV2Items);
-                }}
-                onTouchStart={(event) => trackListTouches(event, true)}
-                onTouchEnd={(event) => trackListTouches(event, false)}
-                onTouchCancel={(event) => trackListTouches(event, false)}
-                renderScrollComponent={Platform.OS === "ios" ? renderHomeScrollView : undefined}
-                data={threadListV2Items}
-                renderItem={renderV2Item}
-                keyExtractor={v2KeyExtractor}
-                getItemType={(item) => item.type}
-                itemsAreEqual={threadListV2ListItemsAreEqual}
-                estimatedItemSize={ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT}
-                drawDistance={THREAD_LIST_V2_DRAW_DISTANCE}
-                recycleItems
-                extraData={v2ExtraData}
-                ListHeaderComponent={v2ListHeader}
-                // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
-                ListHeaderComponentStyle={{ zIndex: 1 }}
-                ListFooterComponent={
-                  settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0 ? (
-                    <ThreadListV2ShowMoreRow
-                      hiddenCount={threadListV2Layout.hiddenSettledCount}
-                      {...(olderSettledShelf.loading
-                        ? { state: "loading" as const }
-                        : olderSettledShelf.failed
-                          ? { state: "failed" as const }
-                          : {})}
-                      onPress={() => {
-                        olderSettledShelf.retry();
-                        showMoreSettled();
-                      }}
-                    />
-                  ) : null
-                }
-                ListEmptyComponent={v2ListEmpty}
-                style={{ flex: 1 }}
-                automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
-                contentInsetAdjustmentBehavior="never"
-                contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
-                initialScrollOffset={
-                  initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
-                }
-                showsVerticalScrollIndicator={false}
-                keyboardDismissMode="on-drag"
-                keyboardShouldPersistTaps="handled"
-                {...scrollGateHandlers}
-                scrollEventThrottle={16}
-                contentContainerStyle={{
-                  paddingLeft:
-                    (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
-                  paddingRight:
-                    (contentSideInsets?.right ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
-                  paddingBottom:
-                    Platform.OS === "ios"
-                      ? iosBottomClearance
-                      : (workspace?.bottomClearance ??
-                        Math.max(insets.bottom, 16) +
-                          (Platform.OS === "android" ? fabClearance : 88)),
-                }}
-              />
-            </GestureDetector>
-          </SwipeableScrollGateProvider>
-        </View>
+        <GestureDetector gesture={environmentSwipeGesture}>
+          <Animated.View
+            className={cn("flex-1", Platform.OS !== "android" && contentBackground)}
+            style={environmentSwipeStyle}
+          >
+            <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
+              <GestureDetector gesture={homeScrollGesture}>
+                <AnimatedLegendList
+                  itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                  ref={listRef}
+                  onLoad={() => {
+                    settleLaunchSplashHomeRows();
+                    activateVisibleRows(threadListV2Items);
+                  }}
+                  onTouchStart={(event) => trackListTouches(event, true)}
+                  onTouchEnd={(event) => trackListTouches(event, false)}
+                  onTouchCancel={(event) => trackListTouches(event, false)}
+                  renderScrollComponent={Platform.OS === "ios" ? renderHomeScrollView : undefined}
+                  data={threadListV2Items}
+                  renderItem={renderV2Item}
+                  keyExtractor={v2KeyExtractor}
+                  getItemType={(item) => item.type}
+                  itemsAreEqual={threadListV2ListItemsAreEqual}
+                  estimatedItemSize={ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT}
+                  drawDistance={THREAD_LIST_V2_DRAW_DISTANCE}
+                  recycleItems
+                  extraData={v2ExtraData}
+                  ListHeaderComponent={v2ListHeader}
+                  // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
+                  ListHeaderComponentStyle={{ zIndex: 1 }}
+                  ListFooterComponent={
+                    settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0 ? (
+                      <ThreadListV2ShowMoreRow
+                        hiddenCount={threadListV2Layout.hiddenSettledCount}
+                        {...(olderSettledShelf.loading
+                          ? { state: "loading" as const }
+                          : olderSettledShelf.failed
+                            ? { state: "failed" as const }
+                            : {})}
+                        onPress={() => {
+                          olderSettledShelf.retry();
+                          showMoreSettled();
+                        }}
+                      />
+                    ) : null
+                  }
+                  ListEmptyComponent={v2ListEmpty}
+                  style={{ flex: 1 }}
+                  automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
+                  contentInsetAdjustmentBehavior="never"
+                  contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
+                  initialScrollOffset={
+                    initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
+                  }
+                  showsVerticalScrollIndicator={false}
+                  keyboardDismissMode="on-drag"
+                  keyboardShouldPersistTaps="handled"
+                  {...scrollGateHandlers}
+                  scrollEventThrottle={16}
+                  contentContainerStyle={{
+                    paddingLeft:
+                      (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
+                    paddingRight:
+                      (contentSideInsets?.right ?? 0) +
+                      (sidebarSurface ? 8 : 0) +
+                      androidListGutter,
+                    paddingBottom:
+                      Platform.OS === "ios"
+                        ? iosBottomClearance
+                        : (workspace?.bottomClearance ??
+                          Math.max(insets.bottom, 16) +
+                            (Platform.OS === "android" ? fabClearance : 88)),
+                  }}
+                />
+              </GestureDetector>
+            </SwipeableScrollGateProvider>
+          </Animated.View>
+        </GestureDetector>
       </ScreenContent>
     </View>
   );

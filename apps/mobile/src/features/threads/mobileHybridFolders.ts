@@ -3,6 +3,10 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import {
+  isThreadWorking,
+  sortWorkingThreadsBySend,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   resolveThreadActivityTimestamp,
@@ -23,6 +27,7 @@ import {
   threadHasUnseenCompletion,
   type MobileHybridFolderStatusDot,
   type MobileHybridProjectFolder,
+  type ThreadListV2CardGroupPosition,
   type ThreadListV2Item,
   type ThreadListV2ListItem,
 } from "./threadListV2";
@@ -39,6 +44,72 @@ export function shouldShowMobileThreadEnvironmentLabel(
   environmentsCount: number,
 ): boolean {
   return selectedEnvironmentId === null && environmentsCount >= 2;
+}
+
+/**
+ * Steps `[null (All), ...environmentIds]` circularly for horizontal swipe navigation.
+ * Returns `undefined` when fewer than 2 environments exist.
+ */
+export function stepMobileEnvironmentScope(
+  selectedEnvironmentId: EnvironmentId | null,
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  delta: 1 | -1,
+): EnvironmentId | null | undefined {
+  if (environmentIds.length < 2) return undefined;
+  const scopes: ReadonlyArray<EnvironmentId | null> = [null, ...environmentIds];
+  const currentIndex = selectedEnvironmentId === null ? 0 : scopes.indexOf(selectedEnvironmentId);
+  const baseIndex = currentIndex === -1 ? 0 : currentIndex;
+  const nextIndex = (baseIndex + delta + scopes.length) % scopes.length;
+  return scopes[nextIndex];
+}
+
+export function isMobileHybridInProgressThread(thread: EnvironmentThreadShell): boolean {
+  const status = resolveThreadListV2RowStatus(thread);
+  if (status === "approval" || status === "input" || status === "request" || status === "working") {
+    return true;
+  }
+  return isThreadWorking(thread);
+}
+
+export function partitionMobileHybridActiveThreads(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly environmentId: EnvironmentId | null;
+  readonly now: string;
+  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly queuedThreadKeys?: ReadonlySet<string>;
+  readonly includeNestedThreads?: boolean;
+}): {
+  readonly inProgressThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly inProgressThreadKeys: ReadonlySet<string>;
+} {
+  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
+  const inProgressByKey = new Map<string, EnvironmentThreadShell>();
+
+  for (const thread of input.threads) {
+    if (thread.archivedAt !== null) continue;
+    if (input.includeNestedThreads !== true && !isListedThreadLineage(thread.lineage)) continue;
+    if (input.environmentId !== null && thread.environmentId !== input.environmentId) continue;
+
+    const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
+    const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
+    const threadKey = `${thread.environmentId}:${thread.id}`;
+    const hasQueued = queuedThreadKeys?.has(threadKey) === true;
+
+    if (supportsSnooze && effectiveSnoozed(thread, { now: input.now })) continue;
+    if (supportsSettlement && thread.settledOverride === "settled" && !hasQueued) continue;
+    if (thread.pinnedAt != null) continue;
+    if (!isMobileHybridInProgressThread(thread)) continue;
+
+    if (!inProgressByKey.has(threadKey)) {
+      inProgressByKey.set(threadKey, thread);
+    }
+  }
+
+  return {
+    inProgressThreads: sortWorkingThreadsBySend([...inProgressByKey.values()]),
+    inProgressThreadKeys: new Set(inProgressByKey.keys()),
+  };
 }
 
 export function resolveMobileFolderStatusDot(
@@ -232,7 +303,17 @@ export function prependHybridFoldersToThreadListV2Items(
     includeNestedThreads: input.includeNestedThreads,
   });
 
-  if (folders.length === 0) {
+  const { inProgressThreads, inProgressThreadKeys } = partitionMobileHybridActiveThreads({
+    threads: input.threads,
+    environmentId: input.environmentId,
+    now: input.now,
+    settlementEnvironmentIds: input.settlementEnvironmentIds,
+    snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+    queuedThreadKeys: input.queuedThreadKeys,
+    includeNestedThreads: input.includeNestedThreads,
+  });
+
+  if (folders.length === 0 && inProgressThreads.length === 0) {
     return input.baseItems;
   }
 
@@ -250,12 +331,14 @@ export function prependHybridFoldersToThreadListV2Items(
       folder,
       disabled,
       showTrailingDivider: hasExpandedChildren || !isLastFolder,
+      cardGroupPosition: hasExpandedChildren ? "first" : "solo",
     });
 
     if (hasExpandedChildren) {
       for (let childIndex = 0; childIndex < folder.activeThreads.length; childIndex += 1) {
         const thread = folder.activeThreads[childIndex]!;
         const isLastChild = childIndex === folder.activeThreads.length - 1;
+        const cardGroupPosition: ThreadListV2CardGroupPosition = isLastChild ? "last" : "middle";
         const v2Item: ThreadListV2Item = {
           thread,
           variant: "card",
@@ -271,23 +354,105 @@ export function prependHybridFoldersToThreadListV2Items(
           snoozeWakeLabelText: undefined,
           timeLabel: resolveThreadListV2ItemTimeLabel(v2Item, false, resolve),
           snoozePresetMinute: "",
-          showTrailingDivider: !isLastChild || !isLastFolder,
+          showTrailingDivider: !isLastChild,
           hasQueuedMessages:
             input.queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true,
           canMoveUp: false,
           canMoveDown: false,
           hideProjectAndEnvironment: true,
+          cardGroupPosition,
         });
       }
     }
   }
 
-  if (input.baseItems.length > 0) {
+  if (inProgressThreads.length > 0) {
     result.push({
-      type: "hybrid-activity-header",
-      key: "hybrid-activity-header",
+      type: "hybrid-in-progress-header",
+      key: "hybrid-in-progress-header",
     });
-    result.push(...input.baseItems);
+    for (let index = 0; index < inProgressThreads.length; index += 1) {
+      const thread = inProgressThreads[index]!;
+      const isLast = index === inProgressThreads.length - 1;
+      const v2Item: ThreadListV2Item = {
+        thread,
+        variant: "card",
+        snoozed: false,
+        pinned: false,
+        wokeAt: resolveThreadListV2WokeAt(thread, { now: input.now }),
+        isLast,
+      };
+      result.push({
+        type: "v2-thread",
+        key: `hybrid-in-progress:${thread.environmentId}:${thread.id}`,
+        item: v2Item,
+        snoozeWakeLabelText: undefined,
+        timeLabel: resolveThreadListV2ItemTimeLabel(v2Item, false, resolve),
+        snoozePresetMinute: "",
+        showTrailingDivider: !isLast,
+        hasQueuedMessages:
+          input.queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true,
+        canMoveUp: false,
+        canMoveDown: false,
+        cardGroupPosition: "solo",
+      });
+    }
+  }
+
+  const deduplicatedBaseItems: ThreadListV2ListItem[] = [];
+  let insideWorkingShelf = false;
+  for (const entry of input.baseItems) {
+    if (entry.type === "v2-working-shelf") {
+      insideWorkingShelf = true;
+      continue;
+    }
+    if (entry.type === "v2-snoozed-shelf" || entry.type === "v2-settled-shelf") {
+      insideWorkingShelf = false;
+    }
+    if (entry.type === "v2-thread") {
+      if (insideWorkingShelf) continue;
+      if (
+        entry.item.variant === "card" &&
+        !entry.item.pinned &&
+        inProgressThreadKeys.has(`${entry.item.thread.environmentId}:${entry.item.thread.id}`)
+      ) {
+        continue;
+      }
+      deduplicatedBaseItems.push({ ...entry, cardGroupPosition: "solo" });
+      continue;
+    }
+    if (entry.type === "v2-pending") {
+      deduplicatedBaseItems.push({ ...entry, cardGroupPosition: "solo" });
+      continue;
+    }
+    deduplicatedBaseItems.push(entry);
+  }
+
+  let seenPending = false;
+  const remainingBaseItems = deduplicatedBaseItems.map((entry, index) => {
+    const next = deduplicatedBaseItems[index + 1];
+    if (entry.type === "v2-pending") {
+      const showPendingDivider = !seenPending;
+      seenPending = true;
+      const showTrailingDivider = next?.type === "v2-thread" || next?.type === "v2-pending";
+      return { ...entry, showPendingDivider, showTrailingDivider };
+    }
+    if (entry.type === "v2-thread") {
+      const showTrailingDivider = next?.type === "v2-thread" || next?.type === "v2-pending";
+      return { ...entry, showTrailingDivider };
+    }
+    return entry;
+  });
+
+  if (remainingBaseItems.length > 0) {
+    const firstRemaining = remainingBaseItems[0]!;
+    if (firstRemaining.type !== "v2-snoozed-shelf" && firstRemaining.type !== "v2-settled-shelf") {
+      result.push({
+        type: "hybrid-activity-header",
+        key: "hybrid-activity-header",
+      });
+    }
+    result.push(...remainingBaseItems);
   }
 
   return result;

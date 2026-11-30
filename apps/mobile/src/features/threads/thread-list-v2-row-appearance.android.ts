@@ -30,18 +30,65 @@ export function getThreadListV2NewBranchMenuTitle(branch: string, resolve: Messa
   return resolve(msg("New thread on {branch}", { branch }));
 }
 
+export const THREAD_LIST_V2_CARD_RADIUS = 12;
+
+export type ThreadListV2RowGroupPosition = "solo" | "first" | "middle" | "last";
+
 export function getThreadListV2RowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
+  options?: {
+    readonly cardGroupPosition?: ThreadListV2RowGroupPosition | undefined;
+  },
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
-  const backgroundColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
-  const style: ViewStyle = {
-    backgroundColor: selected ? selectedBackgroundColor : backgroundColor,
-    borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
-  };
-  const swipeContainerStyle = THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE;
+  const cardGroupPosition = options?.cardGroupPosition;
+  const useGroupedCardFrame = !sidebarPane && cardGroupPosition !== undefined;
+  const backgroundColor = useGroupedCardFrame
+    ? theme["--color-card"]
+    : theme[sidebarPane ? "--color-drawer" : "--color-screen"];
+  const surfaceColor = selected ? selectedBackgroundColor : backgroundColor;
+  const borderColor = selected ? theme["--color-border"] : theme["--color-border-subtle"];
+
+  let style: ViewStyle;
+  let swipeContainerStyle: ViewStyle;
+
+  if (!useGroupedCardFrame) {
+    style = {
+      backgroundColor: surfaceColor,
+      borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
+    };
+    swipeContainerStyle = THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE;
+  } else {
+    const topRounded = cardGroupPosition === "solo" || cardGroupPosition === "first";
+    const bottomRounded = cardGroupPosition === "solo" || cardGroupPosition === "last";
+    const topRadius = topRounded ? THREAD_LIST_V2_CARD_RADIUS : 0;
+    const bottomRadius = bottomRounded ? THREAD_LIST_V2_CARD_RADIUS : 0;
+    const marginBottom = cardGroupPosition === "solo" || cardGroupPosition === "last" ? 8 : 0;
+
+    style = {
+      backgroundColor: surfaceColor,
+      borderColor,
+      borderLeftWidth: 1,
+      borderRightWidth: 1,
+      borderTopWidth: topRounded ? 1 : 0,
+      borderBottomWidth: bottomRounded ? 1 : 0,
+      borderTopLeftRadius: topRadius,
+      borderTopRightRadius: topRadius,
+      borderBottomLeftRadius: bottomRadius,
+      borderBottomRightRadius: bottomRadius,
+    };
+    swipeContainerStyle = {
+      borderTopLeftRadius: topRadius,
+      borderTopRightRadius: topRadius,
+      borderBottomLeftRadius: bottomRadius,
+      borderBottomRightRadius: bottomRadius,
+      overflow: "hidden",
+      marginHorizontal: 12,
+      marginBottom,
+    };
+  }
 
   return {
     className: undefined,
@@ -63,7 +110,9 @@ export function getThreadListV2RowAppearance(
     style,
     cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE } : style,
     swipeContainerStyle,
-    swipeBackgroundColor: backgroundColor,
-    providerIconSurfaceColor: selected ? selectedBackgroundColor : backgroundColor,
+    swipeBackgroundColor: surfaceColor,
+    providerIconSurfaceColor: surfaceColor,
+    showsGroupDivider:
+      useGroupedCardFrame && (cardGroupPosition === "first" || cardGroupPosition === "middle"),
   };
 }

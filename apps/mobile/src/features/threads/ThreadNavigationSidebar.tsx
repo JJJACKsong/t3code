@@ -64,6 +64,7 @@ import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColu
 import {
   ThreadListV2HybridActivityHeader,
   ThreadListV2HybridFolderRow,
+  ThreadListV2HybridInProgressHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -439,10 +440,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             disabled={item.disabled}
             pane="sidebar"
             showTrailingDivider={item.showTrailingDivider}
+            cardGroupPosition={item.cardGroupPosition}
             onToggle={toggleHybridFolder}
             onNewThreadInProject={props.onNewThreadInProject}
           />
         );
+      case "hybrid-in-progress-header":
+        return <ThreadListV2HybridInProgressHeader pane="sidebar" />;
       case "hybrid-activity-header":
         return <ThreadListV2HybridActivityHeader pane="sidebar" />;
       case "v2-pending": {
@@ -470,6 +474,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
             pane="sidebar"
             showPendingDivider={item.showPendingDivider}
+            cardGroupPosition={item.cardGroupPosition}
             onSelectPendingTask={props.onOpenPendingTask}
             onDeletePendingTask={confirmDeletePendingTask}
             fullSwipeWidth={props.width - 20}
@@ -495,6 +500,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             snoozeWakeLabelText={item.snoozeWakeLabelText}
             timeLabel={item.timeLabel}
             hideProjectAndEnvironment={item.hideProjectAndEnvironment}
+            cardGroupPosition={item.cardGroupPosition}
             project={projectByKey.get(scopeKey) ?? null}
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
