@@ -279,6 +279,7 @@ import {
   buildHybridProjectFolders,
   consumeEnvironmentWheelDelta,
   INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE,
+  partitionHybridActiveThreads,
   shouldShowThreadEnvironmentLabel,
   stepEnvironmentScope,
   type HybridProjectFolder,
@@ -1477,10 +1478,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const hybridModeEnabled =
     !boringSidebarEnabled && scopedProjectGroups.length === 0 && !isSearchingThreads;
+  const {
+    inProgressThreads: hybridInProgressThreads,
+    recentActiveThreads: hybridRecentActiveThreads,
+  } = hybridModeEnabled
+    ? partitionHybridActiveThreads({ activeThreads, workingThreads, pinnedThreads })
+    : { inProgressThreads: EMPTY_THREADS, recentActiveThreads: activeThreads };
+  const hybridInProgressThreadKeys = new Set(
+    hybridInProgressThreads.map((thread) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    ),
+  );
   const hybridProjectFolders = hybridModeEnabled
     ? buildHybridProjectFolders({
         projects,
-        activeThreads,
+        activeThreads: [...hybridInProgressThreads, ...hybridRecentActiveThreads],
         environmentLabelById,
         isScratch: (project) =>
           isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
@@ -3723,7 +3735,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             section === "active" || section === "pinned" || section === "working";
                           const rowVariant = folderRow
                             ? hybridFolderKey !== undefined
-                              ? "folder"
+                              ? "folder-multiline"
                               : folderRowsMultiline
                                 ? "folder-multiline"
                                 : "folder"
@@ -3904,7 +3916,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }
                             }
                           }
-                          if (pinnedThreads.length + activeThreads.length > 0) {
+                        }
+                        if (hybridModeEnabled) {
+                          if (hybridInProgressThreads.length > 0) {
+                            items.push(
+                              <li
+                                key="hybrid-in-progress-section-label"
+                                data-testid="sidebar-hybrid-in-progress-header"
+                                className="list-none px-(--sidebar-row-content-inset) pt-2.5 pb-0.5 text-2xs font-medium text-sidebar-muted-foreground"
+                              >
+                                {gt("In progress", { $context: "hybrid sidebar section" })}
+                              </li>,
+                            );
+                            for (const thread of hybridInProgressThreads) {
+                              items.push(renderThreadRow(thread, "working"));
+                            }
+                          }
+                          if (
+                            (hybridProjectFolders.length > 0 ||
+                              hybridInProgressThreads.length > 0) &&
+                            pinnedThreads.length + hybridRecentActiveThreads.length > 0
+                          ) {
                             items.push(
                               <li
                                 key="hybrid-activity-section-label"
@@ -3918,6 +3950,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         for (const item of sidebarListItems) {
                           if (item.kind === "thread") {
+                            if (
+                              hybridModeEnabled &&
+                              (item.section === "working" ||
+                                (item.section === "active" &&
+                                  hybridInProgressThreadKeys.has(item.key)))
+                            ) {
+                              continue;
+                            }
                             // Folders draw active rows in their own place below.
                             if (projectFolders !== null && item.section === "active") continue;
                             items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
@@ -3990,6 +4030,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               );
                               break;
                             case "working-header":
+                              if (hybridModeEnabled) break;
                               items.push(
                                 <SidebarSectionHeader
                                   key="working-shelf-header"
@@ -4009,7 +4050,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 <SidebarSectionHeader
                                   key="snoozed-shelf-header"
                                   marker="snoozed-header"
-                                  className={cn(workingThreads.length === 0 && "mt-auto")}
+                                  className={cn(
+                                    (workingThreads.length === 0 || hybridModeEnabled) && "mt-auto",
+                                  )}
                                   label={gt("Snoozed", { $context: "sidebar section" })}
                                   count={snoozedThreads.length}
                                   toggle={{
@@ -4025,7 +4068,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   key="settled-shelf-header"
                                   marker="settled-header"
                                   className={cn(
-                                    workingThreads.length + snoozedThreads.length === 0 &&
+                                    (workingThreads.length === 0 || hybridModeEnabled) &&
+                                      snoozedThreads.length === 0 &&
                                       "mt-auto",
                                   )}
                                   label={gt("Settled", { $context: "sidebar section" })}

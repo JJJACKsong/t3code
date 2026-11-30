@@ -1,3 +1,7 @@
+import {
+  isThreadWorking,
+  sortWorkingThreadsBySend,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   getThreadSortTimestamp,
@@ -8,6 +12,7 @@ import type { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
+import { resolveSidebarRowStatus } from "../Sidebar.logic";
 
 const HYBRID_FOLDER_EXPANSION_PREFIX = "hybrid-folder:";
 const HYBRID_ENVIRONMENT_WHEEL_THRESHOLD = 36;
@@ -277,4 +282,55 @@ export function buildHybridProjectFolders(input: {
       left.project.id.localeCompare(right.project.id)
     );
   });
+}
+
+export function isHybridInProgressThread(thread: EnvironmentThreadShell): boolean {
+  const status = resolveSidebarRowStatus(thread);
+  if (
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "preparing" ||
+    status === "working"
+  ) {
+    return true;
+  }
+  return isThreadWorking(thread);
+}
+
+export function partitionHybridActiveThreads(input: {
+  readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly workingThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly pinnedThreads?: ReadonlyArray<EnvironmentThreadShell>;
+}): {
+  readonly inProgressThreads: readonly EnvironmentThreadShell[];
+  readonly recentActiveThreads: readonly EnvironmentThreadShell[];
+} {
+  const pinnedKeys = new Set(
+    (input.pinnedThreads ?? []).map((thread) => `${thread.environmentId}:${thread.id}`),
+  );
+  const inProgressByKey = new Map<string, EnvironmentThreadShell>();
+
+  for (const thread of input.workingThreads) {
+    const key = `${thread.environmentId}:${thread.id}`;
+    if (pinnedKeys.has(key) || inProgressByKey.has(key)) continue;
+    inProgressByKey.set(key, thread);
+  }
+  for (const thread of input.activeThreads) {
+    const key = `${thread.environmentId}:${thread.id}`;
+    if (pinnedKeys.has(key) || inProgressByKey.has(key)) continue;
+    if (isHybridInProgressThread(thread)) {
+      inProgressByKey.set(key, thread);
+    }
+  }
+
+  const inProgressThreads = sortWorkingThreadsBySend([...inProgressByKey.values()]);
+  const recentActiveThreads = input.activeThreads.filter(
+    (thread) => !inProgressByKey.has(`${thread.environmentId}:${thread.id}`),
+  );
+
+  return {
+    inProgressThreads,
+    recentActiveThreads,
+  };
 }

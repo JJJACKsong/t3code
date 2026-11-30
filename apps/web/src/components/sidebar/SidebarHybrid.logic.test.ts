@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
@@ -8,6 +8,8 @@ import {
   consumeEnvironmentWheelDelta,
   hybridProjectFolderExpansionKey,
   INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE,
+  isHybridInProgressThread,
+  partitionHybridActiveThreads,
   shouldShowThreadEnvironmentLabel,
   stepEnvironmentScope,
 } from "./SidebarHybrid.logic";
@@ -235,5 +237,176 @@ describe("buildHybridProjectFolders", () => {
       isScratch: () => false,
     });
     expect(folders).toEqual([]);
+  });
+});
+
+function makeRunningRuntime(status: "running" | "starting" = "running") {
+  return {
+    status,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-03-09T10:00:00.000Z",
+  };
+}
+
+describe("isHybridInProgressThread", () => {
+  it("matches running, starting, pending approval, pending input, and guest requests", () => {
+    expect(
+      isHybridInProgressThread(
+        makeThreadFixture({
+          id: ThreadId.make("idle"),
+          environmentId: ENV_LOCAL,
+          projectId: ProjectId.make("repo"),
+        }),
+      ),
+    ).toBe(false);
+
+    expect(
+      isHybridInProgressThread(
+        makeThreadFixture({
+          id: ThreadId.make("running"),
+          environmentId: ENV_LOCAL,
+          projectId: ProjectId.make("repo"),
+          runtime: makeRunningRuntime("running"),
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      isHybridInProgressThread(
+        makeThreadFixture({
+          id: ThreadId.make("starting"),
+          environmentId: ENV_LOCAL,
+          projectId: ProjectId.make("repo"),
+          runtime: makeRunningRuntime("starting"),
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      isHybridInProgressThread(
+        makeThreadFixture({
+          id: ThreadId.make("approval"),
+          environmentId: ENV_LOCAL,
+          projectId: ProjectId.make("repo"),
+          hasPendingApprovals: true,
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      isHybridInProgressThread(
+        makeThreadFixture({
+          id: ThreadId.make("input"),
+          environmentId: ENV_LOCAL,
+          projectId: ProjectId.make("repo"),
+          hasPendingUserInput: true,
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      isHybridInProgressThread(
+        makeThreadFixture({
+          id: ThreadId.make("request"),
+          environmentId: ENV_LOCAL,
+          projectId: ProjectId.make("repo"),
+          pendingGuestMessageCount: 1,
+        }),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("partitionHybridActiveThreads", () => {
+  it("promotes running and awaiting threads even when workingThreads is empty and deduplicates recentActiveThreads", () => {
+    const runningThread = makeThreadFixture({
+      id: ThreadId.make("th-running"),
+      environmentId: ENV_LOCAL,
+      projectId: ProjectId.make("repo"),
+      runtime: makeRunningRuntime("running"),
+      latestUserMessageAt: "2026-03-09T10:05:00.000Z",
+    });
+    const approvalThread = makeThreadFixture({
+      id: ThreadId.make("th-approval"),
+      environmentId: ENV_STUDIO,
+      projectId: ProjectId.make("repo"),
+      hasPendingApprovals: true,
+      latestUserMessageAt: "2026-03-09T10:02:00.000Z",
+    });
+    const idleThread = makeThreadFixture({
+      id: ThreadId.make("th-idle"),
+      environmentId: ENV_LOCAL,
+      projectId: ProjectId.make("repo"),
+      updatedAt: "2026-03-09T10:01:00.000Z",
+    });
+
+    const result = partitionHybridActiveThreads({
+      activeThreads: [idleThread, approvalThread, runningThread],
+      workingThreads: [],
+      pinnedThreads: [],
+    });
+
+    expect(result.inProgressThreads.map((t) => t.id)).toEqual([
+      approvalThread.id,
+      runningThread.id,
+    ]);
+    expect(result.recentActiveThreads.map((t) => t.id)).toEqual([idleThread.id]);
+  });
+
+  it("merges workingThreads and activeThreads without duplicates and excludes pinnedThreads", () => {
+    const workingOnly = makeThreadFixture({
+      id: ThreadId.make("th-working-only"),
+      environmentId: ENV_LOCAL,
+      projectId: ProjectId.make("repo"),
+      runtime: makeRunningRuntime("running"),
+      latestUserMessageAt: "2026-03-09T10:10:00.000Z",
+    });
+    const overlapping = makeThreadFixture({
+      id: ThreadId.make("th-overlap"),
+      environmentId: ENV_LOCAL,
+      projectId: ProjectId.make("repo"),
+      runtime: makeRunningRuntime("starting"),
+      latestUserMessageAt: "2026-03-09T10:03:00.000Z",
+    });
+    const pinnedRunning = makeThreadFixture({
+      id: ThreadId.make("th-pinned-running"),
+      environmentId: ENV_LOCAL,
+      projectId: ProjectId.make("repo"),
+      runtime: makeRunningRuntime("running"),
+    });
+    const idle = makeThreadFixture({
+      id: ThreadId.make("th-idle"),
+      environmentId: ENV_LOCAL,
+      projectId: ProjectId.make("repo"),
+    });
+
+    const result = partitionHybridActiveThreads({
+      activeThreads: [overlapping, idle],
+      workingThreads: [workingOnly, overlapping, pinnedRunning],
+      pinnedThreads: [pinnedRunning],
+    });
+
+    expect(result.inProgressThreads.map((t) => t.id)).toEqual([overlapping.id, workingOnly.id]);
+    expect(result.recentActiveThreads.map((t) => t.id)).toEqual([idle.id]);
+  });
+
+  it("returns empty inProgressThreads when all active threads are idle", () => {
+    const idle = makeThreadFixture({
+      id: ThreadId.make("th-idle"),
+      environmentId: ENV_LOCAL,
+      projectId: ProjectId.make("repo"),
+    });
+
+    const result = partitionHybridActiveThreads({
+      activeThreads: [idle],
+      workingThreads: [],
+      pinnedThreads: [],
+    });
+
+    expect(result.inProgressThreads).toEqual([]);
+    expect(result.recentActiveThreads.map((t) => t.id)).toEqual([idle.id]);
   });
 });
