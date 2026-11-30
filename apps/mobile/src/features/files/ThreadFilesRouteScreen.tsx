@@ -1,7 +1,15 @@
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  executeAtomQuery,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "../../state/session";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import {
   StackActions,
   useNavigation,
@@ -9,10 +17,24 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { type ComponentProps, type ReactNode, useId, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Platform, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { EnvironmentId, type ProjectReadFileResult, ThreadId } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  EnvironmentId,
+  type ProjectReadFileResult,
+  sessionGrantsScope,
+  ThreadId,
+} from "@t3tools/contracts";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
   isWorkspaceBrowserPreviewPath,
@@ -26,8 +48,11 @@ import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/del
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { EmptyState } from "../../components/ui/EmptyState";
+import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { isPdfFile } from "../../lib/filePreview";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -75,6 +100,40 @@ import {
 } from "./filePath";
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
 import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
+import {
+  canEditWorkspaceFile,
+  executeWorkspaceFileSave,
+  type FileSaveConflictChoice,
+  isMarkdownEditableFile,
+  isTextEditableFile,
+} from "./file-editor";
+import { WorkspaceFileEditor } from "./WorkspaceFileEditor";
+
+const NO_WRITE_PERMISSION_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("mobile-thread-files:no-write-permission"),
+);
+
+interface FileEditorSessionState {
+  readonly key: string | null;
+  readonly isEditing: boolean;
+  readonly previewInEditor: boolean;
+  readonly baseContents: string;
+  readonly draftContents: string;
+  readonly isSaving: boolean;
+  readonly savedNotice: boolean;
+  readonly saveError: string | null;
+}
+
+const EMPTY_EDITOR_SESSION: FileEditorSessionState = {
+  key: null,
+  isEditing: false,
+  previewInEditor: false,
+  baseContents: "",
+  draftContents: "",
+  isSaving: false,
+  savedNotice: false,
+  saveError: null,
+};
 
 function FilesBrowserHeader(props: {
   readonly projectName: string;
@@ -108,6 +167,8 @@ function FileHeader(props: {
   readonly subtitle: string;
   readonly activeMode: string;
   readonly fileInspectorSupported: boolean;
+  readonly canEdit: boolean;
+  readonly onEdit?: () => void;
   readonly onBack: () => void;
   readonly onReturnToThread: () => void;
   readonly actions: ReadonlyArray<{
@@ -122,6 +183,29 @@ function FileHeader(props: {
   const gt = useGT();
   const { panes } = useWorkspacePaneState();
   const modes = props.actions.filter(({ inline }) => inline);
+  const barActions = [
+    ...(props.canEdit && props.onEdit
+      ? [
+          {
+            accessibilityLabel: gt("Edit file"),
+            icon: "pencil" as const,
+            onPress: props.onEdit,
+          },
+        ]
+      : []),
+    ...(props.fileInspectorSupported
+      ? [
+          {
+            accessibilityLabel: panes.auxiliaryPaneVisible
+              ? gt("Hide file navigator")
+              : gt("Show file navigator"),
+            icon: "sidebar.right" as const,
+            selected: panes.auxiliaryPaneVisible,
+            onPress: toggleAuxiliaryPane,
+          },
+        ]
+      : []),
+  ];
   return (
     <AppBar
       title={props.title}
@@ -137,20 +221,7 @@ function FileHeader(props: {
             }
           : undefined
       }
-      actions={
-        props.fileInspectorSupported
-          ? [
-              {
-                accessibilityLabel: panes.auxiliaryPaneVisible
-                  ? gt("Hide file navigator")
-                  : gt("Show file navigator"),
-                icon: "sidebar.right",
-                selected: panes.auxiliaryPaneVisible,
-                onPress: toggleAuxiliaryPane,
-              },
-            ]
-          : undefined
-      }
+      actions={barActions.length > 0 ? barActions : undefined}
       menus={[
         {
           title: gt("File actions"),
@@ -337,7 +408,9 @@ function FileContent(props: {
     <View className="flex-1 bg-sheet" style={{ paddingTop: reservedHeaderInset }}>
       {props.truncated ? (
         <FilePreviewNotice title={gt("Partial file")}>
-          {gt("Preview limited to the first 1 MB of a truncated file.")}
+          {gt(
+            "Preview limited to the first 1 MB of a truncated file. Editing is disabled to prevent data loss.",
+          )}
         </FilePreviewNotice>
       ) : null}
       {props.activeMode === "preview" && delimiter ? (
@@ -660,6 +733,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     messages,
   );
   const { canReadFiles } = fileAccess;
+  const hasWriteScope =
+    fileAccessSession.data !== null &&
+    sessionGrantsScope(fileAccessSession.data, AuthFilesystemWriteScope);
+  const hasWritePermission = useAtomValue(
+    environmentId !== null
+      ? projectEnvironment.writeFile.permissionAtom(environmentId)
+      : NO_WRITE_PERMISSION_ATOM,
+  );
+  const canWriteFiles = hasWriteScope && hasWritePermission;
+  const writeFileCommand = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const targetPath =
     cwd !== null && relativePath !== null ? resolveWorkspaceFilePath(cwd, relativePath) : null;
   const metadata = useEnvironmentQuery(
@@ -737,6 +820,30 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   // Until the full text arrives, the 1 MB preview shows with its partial-file notice.
   const fileContents = fullText ?? fileData?.contents ?? null;
   const fileTruncated = fileData?.truncated === true && fullText === null;
+  const isTextEditable = isTextEditableFile(relativePath);
+  const canEditCurrentFile = canEditWorkspaceFile({
+    canWriteFiles,
+    isTextFile: isTextEditable,
+    truncated: fileTruncated,
+    exists: fileData?.exists,
+  });
+  const canStartEditing =
+    canEditCurrentFile &&
+    fileContents !== null &&
+    fileQuery.error === null &&
+    directoryPath === null;
+  const editorTargetKey =
+    environmentId !== null && cwd !== null && relativePath !== null
+      ? JSON.stringify([environmentId, cwd, relativePath])
+      : null;
+  const [rawEditorSession, setEditorSession] =
+    useState<FileEditorSessionState>(EMPTY_EDITOR_SESSION);
+  const editorSession =
+    rawEditorSession.key === editorTargetKey ? rawEditorSession : EMPTY_EDITOR_SESSION;
+  const isEditing =
+    editorSession.isEditing && canEditCurrentFile && cwd !== null && relativePath !== null;
+  const isDirty = isEditing && editorSession.draftContents !== editorSession.baseContents;
+  const bypassBeforeRemoveRef = useRef(false);
   const assetPreviewPath =
     !metadataPending &&
     directoryPath === null &&
@@ -801,7 +908,268 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     fileContents.length <= 1024 * 1024;
   const selectingText = canSelectText && textSelectionPath === relativePath;
 
-  const handleSelectFile = (path: string) => {
+  const performSaveDraft = async (): Promise<boolean> => {
+    if (
+      environmentId === null ||
+      cwd === null ||
+      relativePath === null ||
+      !canWriteFiles ||
+      editorSession.isSaving
+    ) {
+      return false;
+    }
+    const targetKey = editorTargetKey;
+    const baseContents = editorSession.baseContents;
+    const draftContents = editorSession.draftContents;
+
+    setEditorSession({
+      ...editorSession,
+      key: targetKey,
+      isSaving: true,
+      savedNotice: false,
+      saveError: null,
+    });
+
+    const outcome = await executeWorkspaceFileSave({
+      baseContents,
+      draftContents,
+      readLatest: async () => {
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.readFile({
+            environmentId,
+            input: { cwd, relativePath, allowMissing: true },
+          }),
+          {
+            label: "workspace file conflict check",
+            refresh: true,
+            reportDefect: false,
+            reportFailure: false,
+          },
+        );
+        if (result._tag === "Success") {
+          const value = result.value as ProjectReadFileResult;
+          return {
+            ok: true,
+            contents: value.contents,
+            exists: value.exists !== false,
+            truncated: value.truncated,
+          };
+        }
+        if (isAtomCommandInterrupted(result)) {
+          return { ok: false, message: gt("File check was interrupted.") };
+        }
+        const err = squashAtomCommandFailure(result);
+        return {
+          ok: false,
+          message:
+            errorDisplayMessage(err, messages) ?? gt("Could not verify latest file contents."),
+        };
+      },
+      writeFile: async (contents) => {
+        const writeResult = await writeFileCommand({
+          environmentId,
+          input: { cwd, relativePath, contents },
+        });
+        if (writeResult._tag === "Success") {
+          return { ok: true };
+        }
+        if (isAtomCommandInterrupted(writeResult)) {
+          return { ok: false, message: gt("File save was interrupted.") };
+        }
+        const err = squashAtomCommandFailure(writeResult);
+        return {
+          ok: false,
+          message: errorDisplayMessage(err, messages) ?? gt("Could not save file."),
+        };
+      },
+      confirmConflict: () =>
+        new Promise<FileSaveConflictChoice>((resolve) => {
+          Dialog.alert(
+            gt("File changed outside editor"),
+            gt(
+              "This file was modified elsewhere since you started editing. Choose whether to load the latest version or overwrite it with your draft.",
+            ),
+            [
+              { text: gt("Cancel"), style: "cancel", onPress: () => resolve("cancel") },
+              { text: gt("Load latest"), onPress: () => resolve("reload") },
+              {
+                text: gt("Overwrite & save"),
+                style: "destructive",
+                onPress: () => resolve("overwrite"),
+              },
+            ],
+            { cancelable: true, onDismiss: () => resolve("cancel") },
+          );
+        }),
+    });
+
+    if (outcome.kind === "saved") {
+      setEditorSession((current) => ({
+        ...current,
+        key: targetKey,
+        baseContents: outcome.contents,
+        draftContents: outcome.contents,
+        isSaving: false,
+        savedNotice: true,
+        saveError: null,
+      }));
+      setFileRefreshCount((count) => count + 1);
+      fileQuery.refresh();
+      return true;
+    }
+
+    if (outcome.kind === "reloaded") {
+      setEditorSession((current) => ({
+        ...current,
+        key: targetKey,
+        baseContents: outcome.contents,
+        draftContents: outcome.contents,
+        isSaving: false,
+        savedNotice: false,
+        saveError: null,
+      }));
+      setFileRefreshCount((count) => count + 1);
+      fileQuery.refresh();
+      return false;
+    }
+
+    if (outcome.kind === "truncated") {
+      const msgText = gt(
+        "This file now exceeds the 1 MB preview limit and cannot be overwritten from the mobile editor.",
+      );
+      setEditorSession((current) => ({
+        ...current,
+        key: targetKey,
+        isSaving: false,
+        saveError: msgText,
+      }));
+      Dialog.alert(gt("Cannot overwrite truncated file"), msgText);
+      return false;
+    }
+
+    if (outcome.kind === "error") {
+      setEditorSession((current) => ({
+        ...current,
+        key: targetKey,
+        isSaving: false,
+        saveError: outcome.message,
+      }));
+      return false;
+    }
+
+    setEditorSession((current) => ({
+      ...current,
+      key: targetKey,
+      isSaving: false,
+    }));
+    return false;
+  };
+
+  const confirmLeaveWithUnsavedChanges = (proceed: () => void) => {
+    Dialog.alert(
+      gt("Unsaved changes"),
+      gt("You have unsaved changes in this file."),
+      [
+        { text: gt("Continue editing"), style: "cancel" },
+        {
+          text: gt("Discard changes"),
+          style: "destructive",
+          onPress: () => {
+            setEditorSession((current) => ({
+              ...current,
+              key: editorTargetKey,
+              isEditing: false,
+              previewInEditor: false,
+              draftContents: current.baseContents,
+              savedNotice: false,
+              saveError: null,
+            }));
+            proceed();
+          },
+        },
+        {
+          text: gt("Save and leave"),
+          onPress: () => {
+            void performSaveDraft().then((saved) => {
+              if (!saved) return;
+              setEditorSession((current) => ({
+                ...current,
+                key: editorTargetKey,
+                isEditing: false,
+                previewInEditor: false,
+              }));
+              proceed();
+            });
+          },
+        },
+      ],
+      { cancelable: true },
+    );
+  };
+
+  const handleStartEditing = () => {
+    if (!canStartEditing || fileContents === null) return;
+    setEditorSession({
+      key: editorTargetKey,
+      isEditing: true,
+      previewInEditor: false,
+      baseContents: fileContents,
+      draftContents: fileContents,
+      isSaving: false,
+      savedNotice: false,
+      saveError: null,
+    });
+  };
+
+  const handleExitEditing = () => {
+    if (!isDirty) {
+      setEditorSession((current) => ({
+        ...current,
+        key: editorTargetKey,
+        isEditing: false,
+        previewInEditor: false,
+        savedNotice: false,
+        saveError: null,
+      }));
+      return;
+    }
+    confirmLeaveWithUnsavedChanges(() => {
+      setEditorSession((current) => ({
+        ...current,
+        key: editorTargetKey,
+        isEditing: false,
+        previewInEditor: false,
+        savedNotice: false,
+        saveError: null,
+      }));
+    });
+  };
+
+  const onNavigationBeforeRemove = useEffectEvent(
+    (event: {
+      preventDefault: () => void;
+      data: { action: Parameters<typeof navigation.dispatch>[0] };
+    }) => {
+      if (bypassBeforeRemoveRef.current) {
+        bypassBeforeRemoveRef.current = false;
+        return;
+      }
+      event.preventDefault();
+      confirmLeaveWithUnsavedChanges(() => {
+        bypassBeforeRemoveRef.current = true;
+        navigation.dispatch(event.data.action);
+      });
+    },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- guards leaving the screen with unsaved file edits
+  useEffect(() => {
+    if (!isDirty) return;
+    return navigation.addListener("beforeRemove", onNavigationBeforeRemove);
+  }, [isDirty, navigation]);
+
+  const navigateToFilePath = (path: string) => {
     const targetPath =
       directoryPath === null ? path : resolveWorkspaceFilePath(directoryPath, path);
     const segments = fileRoutePathSegments(
@@ -827,6 +1195,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     };
     if (directoryPath !== null) navigation.dispatch(StackActions.push("ThreadFile", destination));
     else navigation.navigate("ThreadFile", destination);
+  };
+  const handleSelectFile = (path: string) => {
+    if (isDirty) {
+      confirmLeaveWithUnsavedChanges(() => navigateToFilePath(path));
+      return;
+    }
+    navigateToFilePath(path);
   };
   const renderInspector = () =>
     fileInspector.supported && environmentId !== null && cwd !== null ? (
@@ -859,8 +1234,17 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
 
   const fileMenuActions = (() => {
     if (relativePath === null) return [];
-    const canToggleMode = canPreview && !isImageFile && !isVideoFile && !isAudioFile;
+    const canToggleMode = !isEditing && canPreview && !isImageFile && !isVideoFile && !isAudioFile;
     return [
+      !isEditing && canStartEditing
+        ? ({
+            id: "edit",
+            title: gt("Edit"),
+            icon: "pencil",
+            inline: false,
+            onPress: handleStartEditing,
+          } as const)
+        : null,
       canToggleMode
         ? ({
             id: "preview",
@@ -1086,34 +1470,75 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         subtitle={headerSubtitle}
         activeMode={resolvedActiveMode}
         fileInspectorSupported={fileInspector.supported}
+        canEdit={canStartEditing && !isEditing}
+        onEdit={handleStartEditing}
         onBack={handleBack}
         onReturnToThread={handleReturnToThread}
         actions={fileMenuActions}
       />
       <ScreenContent>
-        <FileContent
-          key={previewKey}
-          activeMode={resolvedActiveMode}
-          cwd={cwd}
-          environmentId={environmentId}
-          previewUri={previewUri}
-          previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
-          onRetryPreview={handleRetryPreview}
-          videoSource={videoSource}
-          mediaSource={mediaSource}
-          resolveVideoUri={assetPreview.refresh}
-          fileContents={fileContents}
-          fileError={fileQuery.error}
-          initialLine={targetLine}
-          relativePath={relativePath}
-          threadId={threadId}
-          truncated={fileTruncated}
-          selectable={selectingText}
-          onRefresh={() => {
-            setFileRefreshCount((count) => count + 1);
-            return fileQuery.refresh();
-          }}
-        />
+        {isEditing ? (
+          <WorkspaceFileEditor
+            relativePath={relativePath}
+            isMarkdown={isMarkdownEditableFile(relativePath)}
+            draftContents={editorSession.draftContents}
+            isDirty={isDirty}
+            isSaving={editorSession.isSaving}
+            savedNotice={editorSession.savedNotice}
+            saveError={editorSession.saveError}
+            previewMode={editorSession.previewInEditor}
+            renderPreview={(markdown) => (
+              <FileMarkdownPreview
+                cwd={cwd}
+                environmentId={environmentId}
+                markdown={markdown}
+                relativePath={relativePath}
+                threadId={threadId}
+              />
+            )}
+            onChangeDraft={(next) =>
+              setEditorSession((current) => ({
+                ...current,
+                key: editorTargetKey,
+                draftContents: next,
+                savedNotice: false,
+              }))
+            }
+            onTogglePreview={() =>
+              setEditorSession((current) => ({
+                ...current,
+                key: editorTargetKey,
+                previewInEditor: !current.previewInEditor,
+              }))
+            }
+            onSave={() => void performSaveDraft()}
+            onExitEdit={handleExitEditing}
+          />
+        ) : (
+          <FileContent
+            key={previewKey}
+            activeMode={resolvedActiveMode}
+            cwd={cwd}
+            environmentId={environmentId}
+            previewUri={previewUri}
+            previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
+            onRetryPreview={handleRetryPreview}
+            videoSource={videoSource}
+            mediaSource={mediaSource}
+            resolveVideoUri={assetPreview.refresh}
+            fileContents={fileContents}
+            fileError={fileQuery.error}
+            initialLine={targetLine}
+            relativePath={relativePath}
+            threadId={threadId}
+            truncated={fileTruncated}
+            selectable={selectingText}
+            onRefresh={() => {
+              setFileRefreshCount((count) => count + 1);
+              return fileQuery.refresh();
+            }}
+          />
+        )}
       </ScreenContent>
       <FilePreviewModal
         source={fullScreenPreview}
