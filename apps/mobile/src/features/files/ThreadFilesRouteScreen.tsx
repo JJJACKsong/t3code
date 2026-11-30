@@ -1295,6 +1295,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     else navigation.navigate("ThreadFile", destination);
   };
   const handleSelectFile = (path: string) => {
+    if (editorSession.isSaving || saveInFlightRef.current) return;
     if (hasUnsavedChanges) {
       confirmLeaveWithUnsavedChanges(() => navigateToFilePath(path));
       return;
@@ -1309,6 +1310,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         projectName={directoryPath ?? projectName}
         selectedPath={directoryPath === null ? relativePath : null}
         onSelectFile={(path) => {
+          if (editorSession.isSaving || saveInFlightRef.current) return;
           if (directoryPath !== null) entriesQuery.selectPath(path);
           handleSelectFile(path);
         }}
