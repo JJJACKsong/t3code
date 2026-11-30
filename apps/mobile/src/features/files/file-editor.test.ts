@@ -55,6 +55,15 @@ describe("file-editor", () => {
         canWriteFiles: true,
         isTextFile: true,
         truncated: false,
+        readFileTruncated: true,
+        exists: true,
+      }),
+    ).toBe(false);
+    expect(
+      canEditWorkspaceFile({
+        canWriteFiles: true,
+        isTextFile: true,
+        truncated: false,
         exists: false,
       }),
     ).toBe(false);
@@ -194,6 +203,6 @@ describe("file-editor", () => {
         latestTruncated: false,
         draftContents: "draft",
       }),
-    ).toEqual({ kind: "ready" });
+    ).toEqual({ kind: "deleted" });
   });
 });

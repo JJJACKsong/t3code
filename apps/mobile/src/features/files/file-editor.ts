@@ -26,6 +26,7 @@ export interface DocumentStats {
 export type FileSaveConflictResult =
   | { readonly kind: "ready" }
   | { readonly kind: "truncated" }
+  | { readonly kind: "deleted" }
   | { readonly kind: "conflict"; readonly latestContents: string };
 
 export function isMarkdownEditableFile(path: string | null): boolean {
@@ -63,10 +64,15 @@ export function canEditWorkspaceFile(input: {
   readonly canWriteFiles: boolean;
   readonly isTextFile: boolean;
   readonly truncated: boolean;
+  readonly readFileTruncated?: boolean | undefined;
   readonly exists?: boolean | undefined;
 }): boolean {
   return (
-    input.canWriteFiles && input.isTextFile && input.truncated === false && input.exists !== false
+    input.canWriteFiles &&
+    input.isTextFile &&
+    input.truncated === false &&
+    input.readFileTruncated !== true &&
+    input.exists !== false
   );
 }
 
@@ -227,6 +233,7 @@ export async function executeWorkspaceFileSave(input: {
     contents: string,
   ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
   readonly confirmConflict: (latestContents: string) => Promise<FileSaveConflictChoice>;
+  readonly confirmDeleted: () => Promise<boolean>;
 }): Promise<ExecuteFileSaveOutcome> {
   const latest = await input.readLatest();
   if (!latest.ok) {
@@ -243,6 +250,13 @@ export async function executeWorkspaceFileSave(input: {
 
   if (conflict.kind === "truncated") {
     return { kind: "truncated" };
+  }
+
+  if (conflict.kind === "deleted") {
+    const recreate = await input.confirmDeleted();
+    if (!recreate) {
+      return { kind: "cancelled" };
+    }
   }
 
   if (conflict.kind === "conflict") {
@@ -272,8 +286,10 @@ export function detectFileSaveConflict(input: {
   if (input.latestTruncated) {
     return { kind: "truncated" };
   }
+  if (!input.latestExists) {
+    return { kind: "deleted" };
+  }
   if (
-    input.latestExists &&
     input.latestContents !== null &&
     input.latestContents !== input.baseContents &&
     input.latestContents !== input.draftContents

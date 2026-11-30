@@ -47,21 +47,38 @@ vi.mock("gt-react-native", () => ({
     vars ? text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? "")) : text,
 }));
 
+const textInputCapture = vi.hoisted(() => ({
+  lastProps: null as Record<string, unknown> | null,
+  setSelection: vi.fn(),
+}));
+
 vi.mock("../../components/ui/AppText", () => ({
   AppText: (props: { testID?: string; children?: ReactNode }) =>
     createElement("span", { "data-testid": props.testID }, props.children),
   AppTextInput: (props: {
+    ref?:
+      | ((instance: { setSelection: typeof textInputCapture.setSelection } | null) => void)
+      | { current: { setSelection: typeof textInputCapture.setSelection } | null };
     testID?: string;
     value?: string;
     editable?: boolean;
+    selection?: unknown;
     onChangeText?: (value: string) => void;
-  }) =>
-    createElement("textarea", {
+  }) => {
+    textInputCapture.lastProps = props;
+    const handle = { setSelection: textInputCapture.setSelection };
+    if (typeof props.ref === "function") {
+      props.ref(handle);
+    } else if (props.ref && typeof props.ref === "object") {
+      props.ref.current = handle;
+    }
+    return createElement("textarea", {
       "data-testid": props.testID,
       value: props.value,
       disabled: props.editable === false,
       onChange: (event: { target: { value: string } }) => props.onChangeText?.(event.target.value),
-    }),
+    });
+  },
 }));
 
 vi.mock("../../components/ui/Button", () => ({
@@ -118,16 +135,23 @@ describe("WorkspaceFileEditor", () => {
     expect(host.querySelector('[data-testid="file-editor-filename"]')?.textContent).toBe(
       "notes.md",
     );
+    expect(textInputCapture.lastProps?.selection).toBeUndefined();
     expect(host.querySelector('[data-testid="file-editor-dirty-dot"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="file-editor-markdown-toolbar"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="file-editor-stats-bar"]')?.textContent).toContain(
       "2 words · 11 chars · 1 lines",
     );
 
+    textInputCapture.setSelection.mockClear();
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="markdown-action-bold"]')?.click();
     });
     expect(onChangeDraft).toHaveBeenCalledWith("****Hello world");
+    expect(textInputCapture.setSelection).toHaveBeenCalledWith(2, 2);
 
     const saveButton = host.querySelector<HTMLButtonElement>(
       '[data-testid="file-editor-save-button-wrapper"] button',
@@ -215,21 +239,52 @@ describe("executeWorkspaceFileSave", () => {
   it("blocks save when the server file became truncated", async () => {
     const writeFile = vi.fn();
     const confirmConflict = vi.fn();
+    const confirmDeleted = vi.fn();
     const outcome = await executeWorkspaceFileSave({
       baseContents: "v1",
       draftContents: "edited",
       readLatest: async () => ({ ok: true, contents: "big", exists: true, truncated: true }),
       writeFile,
       confirmConflict,
+      confirmDeleted,
     });
 
     expect(outcome).toEqual({ kind: "truncated" });
     expect(writeFile).not.toHaveBeenCalled();
     expect(confirmConflict).not.toHaveBeenCalled();
+    expect(confirmDeleted).not.toHaveBeenCalled();
+  });
+
+  it("prompts before recreating an externally deleted file", async () => {
+    const writeFile = vi.fn(async () => ({ ok: true as const }));
+    const confirmConflict = vi.fn();
+
+    const cancelled = await executeWorkspaceFileSave({
+      baseContents: "v1",
+      draftContents: "edited",
+      readLatest: async () => ({ ok: true, contents: "", exists: false, truncated: false }),
+      writeFile,
+      confirmConflict,
+      confirmDeleted: async () => false,
+    });
+    expect(cancelled).toEqual({ kind: "cancelled" });
+    expect(writeFile).not.toHaveBeenCalled();
+
+    const recreated = await executeWorkspaceFileSave({
+      baseContents: "v1",
+      draftContents: "edited",
+      readLatest: async () => ({ ok: true, contents: "", exists: false, truncated: false }),
+      writeFile,
+      confirmConflict,
+      confirmDeleted: async () => true,
+    });
+    expect(recreated).toEqual({ kind: "saved", contents: "edited" });
+    expect(writeFile).toHaveBeenCalledExactlyOnceWith("edited");
   });
 
   it("prompts on conflict and handles cancel, reload, and overwrite choices", async () => {
     const writeFile = vi.fn(async () => ({ ok: true as const }));
+    const confirmDeleted = vi.fn(async () => true);
 
     const cancelled = await executeWorkspaceFileSave({
       baseContents: "v1",
@@ -237,6 +292,7 @@ describe("executeWorkspaceFileSave", () => {
       readLatest: async () => ({ ok: true, contents: "remote", exists: true, truncated: false }),
       writeFile,
       confirmConflict: async () => "cancel",
+      confirmDeleted,
     });
     expect(cancelled).toEqual({ kind: "cancelled" });
     expect(writeFile).not.toHaveBeenCalled();
@@ -247,6 +303,7 @@ describe("executeWorkspaceFileSave", () => {
       readLatest: async () => ({ ok: true, contents: "remote", exists: true, truncated: false }),
       writeFile,
       confirmConflict: async () => "reload",
+      confirmDeleted,
     });
     expect(reloaded).toEqual({ kind: "reloaded", contents: "remote" });
     expect(writeFile).not.toHaveBeenCalled();
@@ -257,6 +314,7 @@ describe("executeWorkspaceFileSave", () => {
       readLatest: async () => ({ ok: true, contents: "remote", exists: true, truncated: false }),
       writeFile,
       confirmConflict: async () => "overwrite",
+      confirmDeleted,
     });
     expect(overwritten).toEqual({ kind: "saved", contents: "local" });
     expect(writeFile).toHaveBeenCalledExactlyOnceWith("local");

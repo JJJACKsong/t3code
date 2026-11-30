@@ -1,6 +1,6 @@
 import { msg, useGT, useLocale, useMessages } from "gt-react-native";
-import { useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { useRef, type ReactNode } from "react";
+import { Platform, Pressable, ScrollView, type TextInputInstance, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -53,7 +53,10 @@ export function WorkspaceFileEditor(props: {
   const locale = useLocale();
   const insets = useSafeAreaInsets();
   const topInset = useContentTopInset();
-  const [selection, setSelection] = useState<TextSelection>({ start: 0, end: 0 });
+  const selectionRef = useRef<TextSelection>({ start: 0, end: 0 });
+  const textInputRef = useRef<
+    (TextInputInstance & { readonly setSelection?: (start: number, end: number) => void }) | null
+  >(null);
 
   const stats = computeDocumentStats(props.draftContents);
   const fileName = basename(props.relativePath);
@@ -61,9 +64,12 @@ export function WorkspaceFileEditor(props: {
   const monospaceFont = Platform.OS === "ios" ? "Menlo" : "monospace";
 
   const handleMarkdownToolbarPress = (action: MarkdownActionId) => {
-    const applied = applyMarkdownAction(props.draftContents, selection, action);
+    const applied = applyMarkdownAction(props.draftContents, selectionRef.current, action);
+    selectionRef.current = applied.selection;
     props.onChangeDraft(applied.text);
-    setSelection(applied.selection);
+    requestAnimationFrame(() => {
+      textInputRef.current?.setSelection?.(applied.selection.start, applied.selection.end);
+    });
   };
 
   return (
@@ -153,11 +159,13 @@ export function WorkspaceFileEditor(props: {
         <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
           <View className="flex-1 p-3">
             <TextInput
+              ref={textInputRef}
               testID="file-editor-input"
               value={props.draftContents}
               onChangeText={props.onChangeDraft}
-              selection={selection}
-              onSelectionChange={(event) => setSelection(event.nativeEvent.selection)}
+              onSelectionChange={(event) => {
+                selectionRef.current = event.nativeEvent.selection;
+              }}
               multiline
               textAlignVertical="top"
               scrollEnabled

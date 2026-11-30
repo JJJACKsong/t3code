@@ -817,14 +817,30 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         : null,
     revision: `${fileData?.byteLength ?? 0}:${fileRefreshCount}`,
   });
+  const [savedPreviewOverride, setSavedPreviewOverride] = useState<{
+    readonly key: string | null;
+    readonly contents: string;
+  } | null>(null);
+  const editorTargetKey =
+    environmentId !== null && cwd !== null && relativePath !== null
+      ? JSON.stringify([environmentId, cwd, relativePath])
+      : null;
+  const matchingSavedOverride =
+    savedPreviewOverride !== null &&
+    savedPreviewOverride.key === editorTargetKey &&
+    savedPreviewOverride.contents !== fileData?.contents
+      ? savedPreviewOverride.contents
+      : null;
   // Until the full text arrives, the 1 MB preview shows with its partial-file notice.
-  const fileContents = fullText ?? fileData?.contents ?? null;
+  const fileContents = matchingSavedOverride ?? fullText ?? fileData?.contents ?? null;
   const fileTruncated = fileData?.truncated === true && fullText === null;
+  const readFileTruncated = fileData?.truncated === true;
   const isTextEditable = isTextEditableFile(relativePath);
   const canEditCurrentFile = canEditWorkspaceFile({
     canWriteFiles,
     isTextFile: isTextEditable,
     truncated: fileTruncated,
+    readFileTruncated,
     exists: fileData?.exists,
   });
   const canStartEditing =
@@ -832,18 +848,15 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     fileContents !== null &&
     fileQuery.error === null &&
     directoryPath === null;
-  const editorTargetKey =
-    environmentId !== null && cwd !== null && relativePath !== null
-      ? JSON.stringify([environmentId, cwd, relativePath])
-      : null;
   const [rawEditorSession, setEditorSession] =
     useState<FileEditorSessionState>(EMPTY_EDITOR_SESSION);
   const editorSession =
     rawEditorSession.key === editorTargetKey ? rawEditorSession : EMPTY_EDITOR_SESSION;
-  const isEditing =
-    editorSession.isEditing && canEditCurrentFile && cwd !== null && relativePath !== null;
-  const isDirty = isEditing && editorSession.draftContents !== editorSession.baseContents;
-  const bypassBeforeRemoveRef = useRef(false);
+  const isEditing = editorSession.isEditing && cwd !== null && relativePath !== null;
+  const hasUnsavedChanges = isEditing && editorSession.draftContents !== editorSession.baseContents;
+  const saveInFlightRef = useRef(false);
+  const leaveDialogOpenRef = useRef(false);
+  const allowRemoveRef = useRef(false);
   const assetPreviewPath =
     !metadataPending &&
     directoryPath === null &&
@@ -914,10 +927,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       cwd === null ||
       relativePath === null ||
       !canWriteFiles ||
-      editorSession.isSaving
+      editorSession.isSaving ||
+      saveInFlightRef.current
     ) {
       return false;
     }
+    saveInFlightRef.current = true;
     const targetKey = editorTargetKey;
     const baseContents = editorSession.baseContents;
     const draftContents = editorSession.draftContents;
@@ -930,152 +945,214 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       saveError: null,
     });
 
-    const outcome = await executeWorkspaceFileSave({
-      baseContents,
-      draftContents,
-      readLatest: async () => {
-        const result = await executeAtomQuery(
+    const runSave = async (): Promise<boolean> => {
+      const outcome = await executeWorkspaceFileSave({
+        baseContents,
+        draftContents,
+        readLatest: async () => {
+          const result = await executeAtomQuery(
+            appAtomRegistry,
+            projectEnvironment.readFile({
+              environmentId,
+              input: { cwd, relativePath, allowMissing: true },
+            }),
+            {
+              label: "workspace file conflict check",
+              refresh: true,
+              reportDefect: false,
+              reportFailure: false,
+            },
+          );
+          if (result._tag === "Success") {
+            const value = result.value as ProjectReadFileResult;
+            return {
+              ok: true,
+              contents: value.contents,
+              exists: value.exists !== false,
+              truncated: value.truncated,
+            };
+          }
+          if (isAtomCommandInterrupted(result)) {
+            return { ok: false, message: gt("File check was interrupted.") };
+          }
+          const err = squashAtomCommandFailure(result);
+          return {
+            ok: false,
+            message:
+              errorDisplayMessage(err, messages) ?? gt("Could not verify latest file contents."),
+          };
+        },
+        writeFile: async (contents) => {
+          const writeResult = await writeFileCommand({
+            environmentId,
+            input: { cwd, relativePath, contents },
+          });
+          if (writeResult._tag === "Success") {
+            return { ok: true };
+          }
+          if (isAtomCommandInterrupted(writeResult)) {
+            return { ok: false, message: gt("File save was interrupted.") };
+          }
+          const err = squashAtomCommandFailure(writeResult);
+          return {
+            ok: false,
+            message: errorDisplayMessage(err, messages) ?? gt("Could not save file."),
+          };
+        },
+        confirmConflict: () =>
+          new Promise<FileSaveConflictChoice>((resolve) => {
+            Dialog.alert(
+              gt("File changed outside editor"),
+              gt(
+                "This file was modified elsewhere since you started editing. Choose whether to load the latest version or overwrite it with your draft.",
+              ),
+              [
+                { text: gt("Cancel"), style: "cancel", onPress: () => resolve("cancel") },
+                { text: gt("Load latest"), onPress: () => resolve("reload") },
+                {
+                  text: gt("Overwrite & save"),
+                  style: "destructive",
+                  onPress: () => resolve("overwrite"),
+                },
+              ],
+              { cancelable: true, onDismiss: () => resolve("cancel") },
+            );
+          }),
+        confirmDeleted: () =>
+          new Promise<boolean>((resolve) => {
+            Dialog.alert(
+              gt("File deleted outside editor"),
+              gt(
+                "This file was deleted elsewhere while you were editing. Do you want to recreate it with your draft?",
+              ),
+              [
+                { text: gt("Cancel"), style: "cancel", onPress: () => resolve(false) },
+                {
+                  text: gt("Recreate & save"),
+                  style: "destructive",
+                  onPress: () => resolve(true),
+                },
+              ],
+              { cancelable: true, onDismiss: () => resolve(false) },
+            );
+          }),
+      });
+
+      if (outcome.kind === "saved") {
+        setSavedPreviewOverride({ key: targetKey, contents: outcome.contents });
+        setEditorSession((current) => ({
+          ...current,
+          key: targetKey,
+          baseContents: outcome.contents,
+          draftContents: outcome.contents,
+          isSaving: false,
+          savedNotice: true,
+          saveError: null,
+        }));
+        await executeAtomQuery(
           appAtomRegistry,
           projectEnvironment.readFile({
             environmentId,
-            input: { cwd, relativePath, allowMissing: true },
+            input: { cwd, relativePath },
           }),
           {
-            label: "workspace file conflict check",
+            label: "workspace file post-save refresh",
             refresh: true,
             reportDefect: false,
             reportFailure: false,
           },
         );
-        if (result._tag === "Success") {
-          const value = result.value as ProjectReadFileResult;
-          return {
-            ok: true,
-            contents: value.contents,
-            exists: value.exists !== false,
-            truncated: value.truncated,
-          };
-        }
-        if (isAtomCommandInterrupted(result)) {
-          return { ok: false, message: gt("File check was interrupted.") };
-        }
-        const err = squashAtomCommandFailure(result);
-        return {
-          ok: false,
-          message:
-            errorDisplayMessage(err, messages) ?? gt("Could not verify latest file contents."),
-        };
-      },
-      writeFile: async (contents) => {
-        const writeResult = await writeFileCommand({
-          environmentId,
-          input: { cwd, relativePath, contents },
-        });
-        if (writeResult._tag === "Success") {
-          return { ok: true };
-        }
-        if (isAtomCommandInterrupted(writeResult)) {
-          return { ok: false, message: gt("File save was interrupted.") };
-        }
-        const err = squashAtomCommandFailure(writeResult);
-        return {
-          ok: false,
-          message: errorDisplayMessage(err, messages) ?? gt("Could not save file."),
-        };
-      },
-      confirmConflict: () =>
-        new Promise<FileSaveConflictChoice>((resolve) => {
-          Dialog.alert(
-            gt("File changed outside editor"),
-            gt(
-              "This file was modified elsewhere since you started editing. Choose whether to load the latest version or overwrite it with your draft.",
-            ),
-            [
-              { text: gt("Cancel"), style: "cancel", onPress: () => resolve("cancel") },
-              { text: gt("Load latest"), onPress: () => resolve("reload") },
-              {
-                text: gt("Overwrite & save"),
-                style: "destructive",
-                onPress: () => resolve("overwrite"),
-              },
-            ],
-            { cancelable: true, onDismiss: () => resolve("cancel") },
-          );
-        }),
+        setFileRefreshCount((count) => count + 1);
+        fileQuery.refresh();
+        return true;
+      }
+
+      if (outcome.kind === "reloaded") {
+        setSavedPreviewOverride({ key: targetKey, contents: outcome.contents });
+        setEditorSession((current) => ({
+          ...current,
+          key: targetKey,
+          baseContents: outcome.contents,
+          draftContents: outcome.contents,
+          isSaving: false,
+          savedNotice: false,
+          saveError: null,
+        }));
+        await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.readFile({
+            environmentId,
+            input: { cwd, relativePath },
+          }),
+          {
+            label: "workspace file reload refresh",
+            refresh: true,
+            reportDefect: false,
+            reportFailure: false,
+          },
+        );
+        setFileRefreshCount((count) => count + 1);
+        fileQuery.refresh();
+        return false;
+      }
+
+      if (outcome.kind === "truncated") {
+        const msgText = gt(
+          "This file now exceeds the 1 MB preview limit and cannot be overwritten from the mobile editor.",
+        );
+        setEditorSession((current) => ({
+          ...current,
+          key: targetKey,
+          isSaving: false,
+          saveError: msgText,
+        }));
+        Dialog.alert(gt("Cannot overwrite truncated file"), msgText);
+        return false;
+      }
+
+      if (outcome.kind === "error") {
+        setEditorSession((current) => ({
+          ...current,
+          key: targetKey,
+          isSaving: false,
+          saveError: outcome.message,
+        }));
+        return false;
+      }
+
+      setEditorSession((current) => ({
+        ...current,
+        key: targetKey,
+        isSaving: false,
+      }));
+      return false;
+    };
+    return runSave().finally(() => {
+      saveInFlightRef.current = false;
     });
-
-    if (outcome.kind === "saved") {
-      setEditorSession((current) => ({
-        ...current,
-        key: targetKey,
-        baseContents: outcome.contents,
-        draftContents: outcome.contents,
-        isSaving: false,
-        savedNotice: true,
-        saveError: null,
-      }));
-      setFileRefreshCount((count) => count + 1);
-      fileQuery.refresh();
-      return true;
-    }
-
-    if (outcome.kind === "reloaded") {
-      setEditorSession((current) => ({
-        ...current,
-        key: targetKey,
-        baseContents: outcome.contents,
-        draftContents: outcome.contents,
-        isSaving: false,
-        savedNotice: false,
-        saveError: null,
-      }));
-      setFileRefreshCount((count) => count + 1);
-      fileQuery.refresh();
-      return false;
-    }
-
-    if (outcome.kind === "truncated") {
-      const msgText = gt(
-        "This file now exceeds the 1 MB preview limit and cannot be overwritten from the mobile editor.",
-      );
-      setEditorSession((current) => ({
-        ...current,
-        key: targetKey,
-        isSaving: false,
-        saveError: msgText,
-      }));
-      Dialog.alert(gt("Cannot overwrite truncated file"), msgText);
-      return false;
-    }
-
-    if (outcome.kind === "error") {
-      setEditorSession((current) => ({
-        ...current,
-        key: targetKey,
-        isSaving: false,
-        saveError: outcome.message,
-      }));
-      return false;
-    }
-
-    setEditorSession((current) => ({
-      ...current,
-      key: targetKey,
-      isSaving: false,
-    }));
-    return false;
   };
 
   const confirmLeaveWithUnsavedChanges = (proceed: () => void) => {
+    if (saveInFlightRef.current || leaveDialogOpenRef.current) {
+      return;
+    }
+    leaveDialogOpenRef.current = true;
     Dialog.alert(
       gt("Unsaved changes"),
       gt("You have unsaved changes in this file."),
       [
-        { text: gt("Continue editing"), style: "cancel" },
+        {
+          text: gt("Continue editing"),
+          style: "cancel",
+          onPress: () => {
+            leaveDialogOpenRef.current = false;
+          },
+        },
         {
           text: gt("Discard changes"),
           style: "destructive",
           onPress: () => {
+            leaveDialogOpenRef.current = false;
             setEditorSession((current) => ({
               ...current,
               key: editorTargetKey,
@@ -1091,6 +1168,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         {
           text: gt("Save and leave"),
           onPress: () => {
+            leaveDialogOpenRef.current = false;
             void performSaveDraft().then((saved) => {
               if (!saved) return;
               setEditorSession((current) => ({
@@ -1104,7 +1182,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           },
         },
       ],
-      { cancelable: true },
+      {
+        cancelable: true,
+        onDismiss: () => {
+          leaveDialogOpenRef.current = false;
+        },
+      },
     );
   };
 
@@ -1123,7 +1206,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   };
 
   const handleExitEditing = () => {
-    if (!isDirty) {
+    if (saveInFlightRef.current) {
+      return;
+    }
+    if (!hasUnsavedChanges) {
       setEditorSession((current) => ({
         ...current,
         key: editorTargetKey,
@@ -1151,13 +1237,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       preventDefault: () => void;
       data: { action: Parameters<typeof navigation.dispatch>[0] };
     }) => {
-      if (bypassBeforeRemoveRef.current) {
-        bypassBeforeRemoveRef.current = false;
+      if (allowRemoveRef.current) {
+        allowRemoveRef.current = false;
         return;
       }
       event.preventDefault();
+      if (saveInFlightRef.current || leaveDialogOpenRef.current) {
+        return;
+      }
       confirmLeaveWithUnsavedChanges(() => {
-        bypassBeforeRemoveRef.current = true;
+        allowRemoveRef.current = true;
         navigation.dispatch(event.data.action);
       });
     },
@@ -1165,9 +1254,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- guards leaving the screen with unsaved file edits
   useEffect(() => {
-    if (!isDirty) return;
+    if (!hasUnsavedChanges) return;
     return navigation.addListener("beforeRemove", onNavigationBeforeRemove);
-  }, [isDirty, navigation]);
+  }, [hasUnsavedChanges, navigation]);
 
   const navigateToFilePath = (path: string) => {
     const targetPath =
@@ -1197,7 +1286,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     else navigation.navigate("ThreadFile", destination);
   };
   const handleSelectFile = (path: string) => {
-    if (isDirty) {
+    if (hasUnsavedChanges) {
       confirmLeaveWithUnsavedChanges(() => navigateToFilePath(path));
       return;
     }
@@ -1482,7 +1571,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             relativePath={relativePath}
             isMarkdown={isMarkdownEditableFile(relativePath)}
             draftContents={editorSession.draftContents}
-            isDirty={isDirty}
+            isDirty={hasUnsavedChanges}
             isSaving={editorSession.isSaving}
             savedNotice={editorSession.savedNotice}
             saveError={editorSession.saveError}
@@ -1534,6 +1623,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             truncated={fileTruncated}
             selectable={selectingText}
             onRefresh={() => {
+              setSavedPreviewOverride(null);
               setFileRefreshCount((count) => count + 1);
               return fileQuery.refresh();
             }}
