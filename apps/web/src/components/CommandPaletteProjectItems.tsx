@@ -11,6 +11,7 @@ import {
   type CommandPaletteProject,
   ITEM_ICON_CLASS,
 } from "./CommandPalette.logic";
+import { buildNewThreadProjectSearchTerms } from "./NewThreadPicker.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./ThreadCommandSubtitle";
@@ -84,9 +85,17 @@ export function buildNewThreadInProjectItems(
     searchTerms: (project) => {
       const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
       const location = input.locationByEnvironmentId.get(project.environmentId);
+      const memberTerms =
+        group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ?? [];
       return [
-        ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ?? []),
-        ...(location ? [location.label] : []),
+        ...buildNewThreadProjectSearchTerms({
+          title: project.title,
+          workspaceRoot: project.workspaceRoot,
+          repositoryName:
+            project.repositoryIdentity?.displayName ?? project.repositoryIdentity?.canonicalKey,
+          environmentLabel: location?.label ?? null,
+        }),
+        ...memberTerms,
       ];
     },
     renderDescription: (project) => (
@@ -100,6 +109,29 @@ export function buildNewThreadInProjectItems(
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
   });
+}
+
+export function NoProjectLocationDescription(props: {
+  readonly location: CommandPaletteProjectLocation | undefined;
+}) {
+  const gt = useGT();
+  const location: CommandPaletteProjectLocation = props.location ?? {
+    kind: "remote",
+    label: gt("Remote", { $context: "machine location" }),
+    machine: "server",
+  };
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1">
+      {location.kind === "remote" ? (
+        <EnvironmentMachineIcon
+          aria-hidden
+          kind={location.machine}
+          className={COMMAND_PALETTE_META_ICON_CLASS}
+        />
+      ) : null}
+      <span className="truncate">{location.label}</span>
+    </span>
+  );
 }
 
 function ProjectLocationDescription(props: {

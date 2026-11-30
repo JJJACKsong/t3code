@@ -13,7 +13,10 @@ import {
   hasUnseenRunFailure,
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import {
   threadSearchMatchKey,
@@ -310,6 +313,14 @@ export function resolveThreadListV2Status(
   return "ready";
 }
 
+export function resolveThreadListV2CardLayout(hideProjectAndEnvironment: boolean) {
+  return {
+    titleNumberOfLines: 2,
+    showProjectAndEnvironment: !hideProjectAndEnvironment,
+    metaOnBottomLine: hideProjectAndEnvironment,
+  } as const;
+}
+
 export function threadListV2RowAccessibilityLabel(
   input: {
     readonly title: string;
@@ -446,7 +457,11 @@ export interface ThreadListV2ThreadListItem {
   readonly hasQueuedMessages: boolean;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
+  readonly hideProjectAndEnvironment?: boolean;
+  readonly cardGroupPosition?: ThreadListV2CardGroupPosition;
 }
+
+export type ThreadListV2CardGroupPosition = "solo" | "first" | "middle" | "last";
 
 export interface ThreadListV2PendingListItem {
   readonly type: "v2-pending";
@@ -454,6 +469,7 @@ export interface ThreadListV2PendingListItem {
   readonly pendingTask: PendingNewTask;
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider: boolean;
+  readonly cardGroupPosition?: ThreadListV2CardGroupPosition;
 }
 
 export interface ThreadListV2WorkingShelfListItem {
@@ -481,7 +497,41 @@ export interface ThreadListV2SettledShelfListItem {
   readonly disabled: boolean;
 }
 
+export type MobileHybridFolderStatusDot = "attention" | "failed" | "unread" | "working" | null;
+
+export interface MobileHybridProjectFolder {
+  readonly key: string;
+  readonly project: EnvironmentProject;
+  readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly activeCount: number;
+  readonly expanded: boolean;
+  readonly statusDot: MobileHybridFolderStatusDot;
+  readonly environmentLabel: string | null;
+}
+
+export interface ThreadListV2HybridFolderListItem {
+  readonly type: "hybrid-folder";
+  readonly key: string;
+  readonly folder: MobileHybridProjectFolder;
+  readonly disabled: boolean;
+  readonly showTrailingDivider: boolean;
+  readonly cardGroupPosition?: ThreadListV2CardGroupPosition;
+}
+
+export interface ThreadListV2HybridInProgressHeaderListItem {
+  readonly type: "hybrid-in-progress-header";
+  readonly key: "hybrid-in-progress-header";
+}
+
+export interface ThreadListV2HybridActivityHeaderListItem {
+  readonly type: "hybrid-activity-header";
+  readonly key: "hybrid-activity-header";
+}
+
 export type ThreadListV2ListItem =
+  | ThreadListV2HybridFolderListItem
+  | ThreadListV2HybridInProgressHeaderListItem
+  | ThreadListV2HybridActivityHeaderListItem
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
   | ThreadListV2WorkingShelfListItem
@@ -492,6 +542,9 @@ export function isThreadListV2ListItem(value: {
   readonly type: string;
 }): value is ThreadListV2ListItem {
   return (
+    value.type === "hybrid-folder" ||
+    value.type === "hybrid-in-progress-header" ||
+    value.type === "hybrid-activity-header" ||
     value.type === "v2-thread" ||
     value.type === "v2-pending" ||
     value.type === "v2-working-shelf" ||
@@ -506,6 +559,24 @@ export function threadListV2ListItemsAreEqual(
   item: ThreadListV2ListItem,
 ): boolean {
   switch (item.type) {
+    case "hybrid-folder":
+      return (
+        previous.type === "hybrid-folder" &&
+        previous.key === item.key &&
+        previous.disabled === item.disabled &&
+        previous.showTrailingDivider === item.showTrailingDivider &&
+        previous.cardGroupPosition === item.cardGroupPosition &&
+        previous.folder.key === item.folder.key &&
+        previous.folder.project === item.folder.project &&
+        previous.folder.activeCount === item.folder.activeCount &&
+        previous.folder.expanded === item.folder.expanded &&
+        previous.folder.statusDot === item.folder.statusDot &&
+        previous.folder.environmentLabel === item.folder.environmentLabel
+      );
+    case "hybrid-in-progress-header":
+      return previous.type === "hybrid-in-progress-header" && previous.key === item.key;
+    case "hybrid-activity-header":
+      return previous.type === "hybrid-activity-header" && previous.key === item.key;
     case "v2-thread":
       return (
         previous.type === "v2-thread" &&
@@ -521,7 +592,9 @@ export function threadListV2ListItemsAreEqual(
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.canMoveUp === item.canMoveUp &&
-        previous.canMoveDown === item.canMoveDown
+        previous.canMoveDown === item.canMoveDown &&
+        previous.hideProjectAndEnvironment === item.hideProjectAndEnvironment &&
+        previous.cardGroupPosition === item.cardGroupPosition
       );
     case "v2-pending":
       return (
@@ -529,7 +602,8 @@ export function threadListV2ListItemsAreEqual(
         previous.key === item.key &&
         previous.pendingTask === item.pendingTask &&
         previous.showPendingDivider === item.showPendingDivider &&
-        previous.showTrailingDivider === item.showTrailingDivider
+        previous.showTrailingDivider === item.showTrailingDivider &&
+        previous.cardGroupPosition === item.cardGroupPosition
       );
     case "v2-working-shelf":
       return (
@@ -555,10 +629,10 @@ export function threadListV2ListItemsAreEqual(
   }
 }
 
-function resolveThreadListV2ItemTimeLabel(
+export function resolveThreadListV2ItemTimeLabel(
   item: ThreadListV2Item,
   showSnoozeWakeLabel: boolean,
-  resolve: MessageResolver,
+  resolve: MessageResolver = m,
 ): string {
   const { thread, variant, snoozed } = item;
   if (showSnoozeWakeLabel) return "";

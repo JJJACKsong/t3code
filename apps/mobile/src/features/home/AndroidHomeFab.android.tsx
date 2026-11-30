@@ -12,10 +12,6 @@ import {
   type AndroidHomeFabLayout as SharedAndroidHomeFabLayout,
 } from "./AndroidHomeFab.shared";
 import { useWorkspaceState } from "../../state/workspace";
-import { useGT } from "gt-react-native";
-import { adjacentHomeEnvironment, homeListFilterEnvironments } from "./home-list-filter-menu";
-import { useHomeListOptions } from "./home-list-options";
-import { HomeEnvironmentSwipeContext } from "./thread-swipe-actions";
 import { FabScrollContext } from "./FabScrollContext";
 import { updateFabScroll } from "./fab-scroll";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -33,17 +29,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const { appearance } = useAppearancePreferences();
   const { fontScale } = useWindowDimensions();
   const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
-  const { state, environments } = useWorkspaceState();
-  const gt = useGT();
-  const choices = homeListFilterEnvironments(environments);
-  const { options, setSelectedEnvironmentId } = useHomeListOptions(
-    new Set(choices.map((choice) => choice.environmentId)),
-  );
-  const selected = choices.find((choice) => choice.environmentId === options.selectedEnvironmentId);
-  const advance = (step: 1 | -1) => {
-    setSelectedEnvironmentId(adjacentHomeEnvironment(choices, options.selectedEnvironmentId, step));
-  };
-  const swipeEnabled = !props.disabled && choices.length > 0;
+  const { state } = useWorkspaceState();
   const [expanded, setExpanded] = useState(true);
   const { scale, fabSize } = useAndroidControlSizing();
   const enabledTabs = useEnabledNavigationTabs();
@@ -74,9 +60,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   return (
     <View className="flex-1" onLayout={(event) => setLayoutWidth(event.nativeEvent.layout.width)}>
       <WorkspaceTabsContext value={context}>
-        <HomeEnvironmentSwipeContext value={swipeEnabled}>
-          <FabScrollContext value={onScroll}>{props.children}</FabScrollContext>
-        </HomeEnvironmentSwipeContext>
+        <FabScrollContext value={onScroll}>{props.children}</FabScrollContext>
       </WorkspaceTabsContext>
       {!props.disabled &&
       (!props.sidebar || floatingTabsEnabled) &&
@@ -84,8 +68,6 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
       layoutWidth !== null ? (
         <ScrollComposeButton
           key={`${appearance.baseFontSize}:${fontScale}:${layoutWidth}`}
-          environmentLabel={selected?.label ?? gt("All environments")}
-          onEnvironmentPress={() => advance(1)}
           size={size}
           expanded={floatingTabsEnabled ? false : expanded}
           onPress={props.onStartNewTask}
@@ -94,7 +76,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
             floatingTabsEnabled
               ? {
                   right: FLOATING_TABS.edge,
-                  bottom: bottomClearance,
+                  bottom: insets.bottom + FLOATING_TABS.bottom,
                 }
               : androidHomeFabPosition(insets.bottom, props.sidebar)
           }

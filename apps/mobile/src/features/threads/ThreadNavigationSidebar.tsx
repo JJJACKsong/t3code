@@ -1,5 +1,3 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import { EnvironmentPager } from "../home/EnvironmentPager";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -27,7 +25,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
-import { useProjects } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { steadyAllThreadShellsAtom, steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { useThreadSearch } from "../../state/queries";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
@@ -64,6 +62,9 @@ import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import {
+  ThreadListV2HybridActivityHeader,
+  ThreadListV2HybridFolderRow,
+  ThreadListV2HybridInProgressHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -71,6 +72,11 @@ import {
   ThreadListV2SnoozedShelfHeader,
   ThreadListV2WorkingShelfHeader,
 } from "./thread-list-v2-items";
+import { EnvironmentScopeBar } from "./EnvironmentScopeBar";
+import {
+  prependHybridFoldersToThreadListV2Items,
+  shouldShowMobileThreadEnvironmentLabel,
+} from "./mobileHybridFolders";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
@@ -113,39 +119,16 @@ interface ThreadNavigationSidebarProps {
 }
 
 export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
-  const { environments } = useWorkspaceState();
-  const choices = homeListFilterEnvironments(environments);
-  const { options, setSelectedEnvironmentId } = useHomeListOptions(
-    new Set(choices.map((e) => e.environmentId)),
-  );
   return (
     <ThreadPrDemandProvider visible={props.visible}>
       <WorkspaceSidebarColumn width={props.width}>
-        <EnvironmentPager
-          environments={choices}
-          selected={options.selectedEnvironmentId}
-          onChange={setSelectedEnvironmentId}
-        >
-          {(pageId, active) => (
-            <ThreadNavigationSidebarPane
-              {...props}
-              pageId={pageId}
-              activePage={active}
-              visible={active && props.visible}
-            />
-          )}
-        </EnvironmentPager>
+        <ThreadNavigationSidebarPane {...props} />
       </WorkspaceSidebarColumn>
     </ThreadPrDemandProvider>
   );
 }
 
-function ThreadNavigationSidebarPane(
-  props: ThreadNavigationSidebarProps & {
-    pageId: EnvironmentId | null;
-    activePage: boolean;
-  },
-) {
+function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const gt = useGT();
   const messages = useMessages();
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -185,13 +168,8 @@ function ThreadNavigationSidebarPane(
   const availableEnvironmentIds = new Set(
     environments.map((environment) => environment.environmentId),
   );
-  const {
-    options: listOptions,
-    setOrigin,
-    setSelectedEnvironmentId,
-    setSelectedProjectKey,
-  } = useHomeListOptions(availableEnvironmentIds);
-  const options = { ...listOptions, selectedEnvironmentId: props.pageId };
+  const { options, setOrigin, setSelectedEnvironmentId, setSelectedProjectKey } =
+    useHomeListOptions(availableEnvironmentIds);
   const includeNestedThreads = Platform.OS === "android";
   const selectedThreadKey = includeNestedThreads ? props.selectedThreadKey : ancestorKey;
   const shellsAtom = includeNestedThreads
@@ -289,10 +267,13 @@ function ThreadNavigationSidebarPane(
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    hybridFolderExpandedByKey,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleHybridFolder,
   } = useThreadListV2ShelfPreferences();
+  const serverConfigs = useServerConfigs();
   const now = useThreadListNow(threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
@@ -311,7 +292,7 @@ function ThreadNavigationSidebarPane(
   const pendingOrder = usePendingThreadOrder();
   const {
     layout: threadListV2Layout,
-    items: threadListV2Items,
+    items: baseThreadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
   } = useThreadListV2({
@@ -337,6 +318,38 @@ function ThreadNavigationSidebarPane(
     settledShelfExpanded,
     selectedThreadKey,
   });
+  const environmentLabelsById: Record<string, string | undefined> = {};
+  for (const [id, connection] of Object.entries(savedConnectionsById)) {
+    environmentLabelsById[id] = connection.environmentLabel;
+  }
+  for (const environment of environments) {
+    environmentLabelsById[environment.environmentId] = environment.label;
+  }
+  const showEnvironmentLabel = shouldShowMobileThreadEnvironmentLabel(
+    options.selectedEnvironmentId,
+    environments.length,
+  );
+  const threadListV2Items = prependHybridFoldersToThreadListV2Items(
+    {
+      baseItems: baseThreadListV2Items,
+      projects,
+      threads,
+      environmentId: options.selectedEnvironmentId,
+      projectFiltered: selectedProjectScope !== null,
+      searchQuery: props.searchQuery,
+      environmentsCount: environments.length,
+      environmentLabelsById,
+      serverConfigs,
+      expandedByKey: hybridFolderExpandedByKey,
+      now,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      queuedThreadKeys,
+      includeNestedThreads,
+      shelfPreferencesLoading: !shelfPreferencesLoaded,
+    },
+    messages,
+  );
   const listItems: readonly SidebarListItem[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
       ? [
@@ -398,6 +411,8 @@ function ThreadNavigationSidebarPane(
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
   const listExtraData = {
     activeNewTask,
+    environmentsCount: environments.length,
+    selectedEnvironmentId: options.selectedEnvironmentId,
     selectedThreadKey: selectedThreadKey ?? "",
     projectByKey,
     projectTitleByProjectKey,
@@ -418,6 +433,22 @@ function ThreadNavigationSidebarPane(
   };
   const renderListItem = ({ item }: { readonly item: SidebarListItem }) => {
     switch (item.type) {
+      case "hybrid-folder":
+        return (
+          <ThreadListV2HybridFolderRow
+            folder={item.folder}
+            disabled={item.disabled}
+            pane="sidebar"
+            showTrailingDivider={item.showTrailingDivider}
+            cardGroupPosition={item.cardGroupPosition}
+            onToggle={toggleHybridFolder}
+            onNewThreadInProject={props.onNewThreadInProject}
+          />
+        );
+      case "hybrid-in-progress-header":
+        return <ThreadListV2HybridInProgressHeader pane="sidebar" />;
+      case "hybrid-activity-header":
+        return <ThreadListV2HybridActivityHeader pane="sidebar" />;
       case "v2-pending": {
         const pendingScopeKey = scopedProjectKey(
           item.pendingTask.environmentId,
@@ -436,13 +467,14 @@ function ThreadNavigationSidebarPane(
             }
             project={projectByKey.get(pendingScopeKey) ?? null}
             environmentLabel={
-              Object.keys(savedConnectionsById).length > 1
+              showEnvironmentLabel
                 ? (savedConnectionsById[item.pendingTask.environmentId]?.environmentLabel ?? null)
                 : null
             }
             environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
             pane="sidebar"
             showPendingDivider={item.showPendingDivider}
+            cardGroupPosition={item.cardGroupPosition}
             onSelectPendingTask={props.onOpenPendingTask}
             onDeletePendingTask={confirmDeletePendingTask}
             fullSwipeWidth={props.width - 20}
@@ -467,11 +499,13 @@ function ThreadNavigationSidebarPane(
             snoozePresetMinute={item.snoozePresetMinute ?? ""}
             snoozeWakeLabelText={item.snoozeWakeLabelText}
             timeLabel={item.timeLabel}
+            hideProjectAndEnvironment={item.hideProjectAndEnvironment}
+            cardGroupPosition={item.cardGroupPosition}
             project={projectByKey.get(scopeKey) ?? null}
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={
-              Object.keys(savedConnectionsById).length > 1
+              showEnvironmentLabel
                 ? (savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
                 : null
             }
@@ -651,10 +685,20 @@ function ThreadNavigationSidebarPane(
     </View>
   );
 
+  const scopeBar = (
+    <EnvironmentScopeBar
+      environments={environments}
+      selectedEnvironmentId={options.selectedEnvironmentId}
+      onEnvironmentChange={setSelectedEnvironmentId}
+      gutter={Platform.OS === "ios" ? 8 : 0}
+      pane="sidebar"
+    />
+  );
+
   if (Platform.OS === "ios") {
     return (
       <>
-        {props.activePage ? header : null}
+        {header}
         <View className="flex-1">
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -662,6 +706,7 @@ function ThreadNavigationSidebarPane(
                 renderScrollComponent={NativeScrollView}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 data={listItems}
+                ListHeaderComponent={scopeBar}
                 drawDistance={500}
                 estimatedItemSize={64}
                 extraData={listExtraData}
@@ -710,6 +755,7 @@ function ThreadNavigationSidebarPane(
           overflow: "hidden",
         }}
       >
+        {environments.length >= 2 ? <View className="pt-2">{scopeBar}</View> : null}
         {listItems.length === 0 ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (
@@ -745,7 +791,7 @@ function ThreadNavigationSidebarPane(
           </SwipeableScrollGateProvider>
         )}
       </View>
-      {props.activePage ? header : null}
+      {header}
       <ThreadUndoNotice visible={props.visible} />
     </View>
   );

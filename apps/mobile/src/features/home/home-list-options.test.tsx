@@ -66,6 +66,47 @@ it("saves the scope from every update made in one event", async () => {
   act(() => root.unmount());
 });
 
+it("defers persistence until after animation frame when deferPersist is true", async () => {
+  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+  vi.useFakeTimers();
+  harness.saved = [];
+  const ENV_TWO = "env-2" as EnvironmentId;
+  let controls: ReturnType<typeof useHomeListOptions> | undefined;
+  function Probe() {
+    const result = useHomeListOptions(new Set([ENVIRONMENT, ENV_TWO]));
+    useLayoutEffect(() => {
+      controls = result;
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  await act(async () =>
+    root.render(
+      <HomeListOptionsProvider projectGroupingMode="repository">
+        <Probe />
+      </HomeListOptionsProvider>,
+    ),
+  );
+
+  act(() => {
+    controls!.setSelectedEnvironmentId(ENVIRONMENT, { deferPersist: true });
+    controls!.setSelectedEnvironmentId(ENV_TWO, { deferPersist: true });
+  });
+
+  expect(controls!.options.selectedEnvironmentId).toBe(ENV_TWO);
+  expect(harness.saved).toEqual([]);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(harness.saved).toHaveLength(1);
+  expect(harness.saved[0]).toMatchObject({
+    threadListFilters: { environmentId: ENV_TWO },
+  });
+  act(() => root.unmount());
+});
+
 it("uses the thread creator even after subsequent activity and includes delegated tasks", () => {
   const mine = makeThreadShellFixture({ latestUserAuthoredMessageAt: null });
   const agent = { ...mine, source: { ...mine.source, createdBy: "agent" as const } };
