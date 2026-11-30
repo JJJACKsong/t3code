@@ -95,8 +95,8 @@ import { EnvironmentScopeBar } from "../threads/EnvironmentScopeBar";
 import {
   prependHybridFoldersToThreadListV2Items,
   shouldShowMobileThreadEnvironmentLabel,
-  stepMobileEnvironmentScope,
 } from "../threads/mobileHybridFolders";
+import { resolveEnvironmentSwipeDirection, stepEnvironmentScopeFromRef } from "./environment-swipe";
 import { useServerConfigs } from "../../state/entities";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
@@ -381,14 +381,19 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const environmentSwipeEnabled =
     environmentIds.length >= 2 && !hasSearchQuery && v2ScopedProjectGroup === null;
+  const latestEnvironmentIdRef = useRef<EnvironmentId | null>(props.selectedEnvironmentId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps mutable swipe cursor synced with committed selectedEnvironmentId outside render
+  useLayoutEffect(() => {
+    latestEnvironmentIdRef.current = props.selectedEnvironmentId;
+  }, [props.selectedEnvironmentId]);
   const panOffsetX = useSharedValue(0);
   const environmentSwipeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: panOffsetX.get() }],
   }));
   const commitEnvironmentSwipe = useEffectEvent((direction: 1 | -1) => {
     if (openSwipeableRef.current !== null) return;
-    const nextEnvironmentId = stepMobileEnvironmentScope(
-      props.selectedEnvironmentId,
+    const nextEnvironmentId = stepEnvironmentScopeFromRef(
+      latestEnvironmentIdRef,
       environmentIds,
       direction,
     );
@@ -407,12 +412,10 @@ export function HomeScreen(props: HomeScreenProps) {
       const damped = Math.max(-32, Math.min(32, event.translationX * 0.35));
       panOffsetX.set(damped);
     })
-    .onEnd((event) => {
+    .onEnd((event, success) => {
       "worklet";
-      const triggered = Math.abs(event.translationX) > 48 || Math.abs(event.velocityX) > 450;
-      if (triggered) {
-        const direction =
-          (event.translationX !== 0 ? event.translationX : event.velocityX) < 0 ? 1 : -1;
+      const direction = resolveEnvironmentSwipeDirection(event, success);
+      if (direction !== null) {
         runOnJS(commitEnvironmentSwipe)(direction);
       }
       panOffsetX.set(withSpring(0, { damping: 24, stiffness: 280, mass: 0.7 }));
@@ -913,30 +916,12 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListV2Items.length === 0) {
-    return (
-      <ScreenContent surface="screen">
-        <GestureDetector gesture={environmentSwipeGesture}>
-          <Animated.View style={[{ flex: 1 }, environmentSwipeStyle]}>
-            {props.environments.length < 2 ? <HomeTopContentSpacer /> : null}
-            <EnvironmentScopeBar
-              environments={props.environments}
-              selectedEnvironmentId={props.selectedEnvironmentId}
-              onEnvironmentChange={props.onEnvironmentChange}
-              gutter={0}
-              pane={sidebarSurface ? "sidebar" : "screen"}
-            />
-            <View
-              className="flex-1 items-center justify-center px-4"
-              style={{ paddingBottom: insets.bottom }}
-            >
-              {v2ListEmpty}
-            </View>
-          </Animated.View>
-        </GestureDetector>
-      </ScreenContent>
+  const v2ListEmptyContent =
+    Platform.OS === "android" ? (
+      <View className="items-center justify-center px-4 py-16">{v2ListEmpty}</View>
+    ) : (
+      v2ListEmpty
     );
-  }
 
   return (
     <View className={containerClassName}>
@@ -987,7 +972,7 @@ export function HomeScreen(props: HomeScreenProps) {
                       />
                     ) : null
                   }
-                  ListEmptyComponent={v2ListEmpty}
+                  ListEmptyComponent={v2ListEmptyContent}
                   style={{ flex: 1 }}
                   automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                   contentInsetAdjustmentBehavior="never"
