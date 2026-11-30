@@ -73,6 +73,8 @@ import { threadListEnvironmentsAtom } from "../../state/presentation";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import {
+  ThreadListV2HybridActivityHeader,
+  ThreadListV2HybridFolderRow,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -80,6 +82,12 @@ import {
   ThreadListV2SnoozedShelfHeader,
   ThreadListV2WorkingShelfHeader,
 } from "../threads/thread-list-v2-items";
+import { EnvironmentScopeBar } from "../threads/EnvironmentScopeBar";
+import {
+  prependHybridFoldersToThreadListV2Items,
+  shouldShowMobileThreadEnvironmentLabel,
+} from "../threads/mobileHybridFolders";
+import { useServerConfigs } from "../../state/entities";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
@@ -398,10 +406,13 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    hybridFolderExpandedByKey,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleHybridFolder,
   } = useThreadListV2ShelfPreferences();
+  const serverConfigs = useServerConfigs();
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
@@ -420,7 +431,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const pendingOrder = usePendingThreadOrder();
   const {
     layout: threadListV2Layout,
-    items: threadListV2Items,
+    items: baseThreadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
   } = useThreadListV2({
@@ -446,6 +457,63 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded,
     selectedThreadKey,
   });
+  const environmentLabelsById = useMemo(() => {
+    const labels: Record<string, string | undefined> = {};
+    for (const [id, connection] of Object.entries(props.savedConnectionsById)) {
+      labels[id] = connection.environmentLabel;
+    }
+    for (const environment of props.environments) {
+      labels[environment.environmentId] = environment.label;
+    }
+    return labels;
+  }, [props.environments, props.savedConnectionsById]);
+  const showEnvironmentLabel = shouldShowMobileThreadEnvironmentLabel(
+    props.selectedEnvironmentId,
+    props.environments.length,
+  );
+  const threadListV2Items = useMemo(
+    () =>
+      prependHybridFoldersToThreadListV2Items(
+        {
+          baseItems: baseThreadListV2Items,
+          projects: props.projects,
+          threads: props.threads,
+          environmentId: props.selectedEnvironmentId,
+          projectFiltered: v2ScopedProjectGroup !== null,
+          searchQuery: props.searchQuery,
+          environmentsCount: props.environments.length,
+          environmentLabelsById,
+          serverConfigs,
+          expandedByKey: hybridFolderExpandedByKey,
+          now,
+          settlementEnvironmentIds,
+          snoozeEnvironmentIds,
+          queuedThreadKeys,
+          includeNestedThreads: props.includeNestedThreads === true,
+          shelfPreferencesLoading: !shelfPreferencesLoaded,
+        },
+        m,
+      ),
+    [
+      baseThreadListV2Items,
+      environmentLabelsById,
+      hybridFolderExpandedByKey,
+      m,
+      now,
+      props.environments.length,
+      props.includeNestedThreads,
+      props.projects,
+      props.searchQuery,
+      props.selectedEnvironmentId,
+      props.threads,
+      queuedThreadKeys,
+      serverConfigs,
+      settlementEnvironmentIds,
+      shelfPreferencesLoaded,
+      snoozeEnvironmentIds,
+      v2ScopedProjectGroup,
+    ],
+  );
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;
@@ -468,6 +536,21 @@ export function HomeScreen(props: HomeScreenProps) {
   }, [activateVisibleRows, swipeEnabled, threadListV2Items]);
 
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
+    if (item.type === "hybrid-folder") {
+      return (
+        <ThreadListV2HybridFolderRow
+          folder={item.folder}
+          disabled={item.disabled}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          showTrailingDivider={item.showTrailingDivider}
+          onToggle={toggleHybridFolder}
+          onNewThreadInProject={props.onNewThreadInProject}
+        />
+      );
+    }
+    if (item.type === "hybrid-activity-header") {
+      return <ThreadListV2HybridActivityHeader pane={sidebarSurface ? "sidebar" : "screen"} />;
+    }
     if (item.type === "v2-pending") {
       const pendingScopeKey = scopedProjectKey(
         item.pendingTask.environmentId,
@@ -485,7 +568,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
           project={projectByKey.get(pendingScopeKey) ?? null}
           environmentLabel={
-            Object.keys(props.savedConnectionsById).length > 1
+            showEnvironmentLabel
               ? (props.savedConnectionsById[item.pendingTask.environmentId]?.environmentLabel ??
                 null)
               : null
@@ -550,11 +633,12 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
         showTrailingDivider={item.showTrailingDivider}
+        hideProjectAndEnvironment={item.hideProjectAndEnvironment}
         project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
-          Object.keys(props.savedConnectionsById).length > 1
+          showEnvironmentLabel
             ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
             : null
         }
@@ -609,11 +693,13 @@ export function HomeScreen(props: HomeScreenProps) {
   // extraData changes invalidate every visible row; put the minute clock on items to limit updates.
   const v2ExtraData = {
     activeNewTask,
+    environmentsCount: props.environments.length,
     projectByKey,
     projectTitleByProjectKey: v2ProjectTitleByProjectKey,
     listEnvironments,
     savedConnectionsById: props.savedConnectionsById,
     searchQuery: props.searchQuery,
+    selectedEnvironmentId: props.selectedEnvironmentId,
     selectedThreadKey,
     threadSearchMatchByKey,
     workingShelfEnabled,
@@ -689,6 +775,13 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      <EnvironmentScopeBar
+        environments={props.environments}
+        selectedEnvironmentId={props.selectedEnvironmentId}
+        onEnvironmentChange={props.onEnvironmentChange}
+        gutter={Platform.OS === "android" ? 0 : sidebarSurface ? 8 : 0}
+        pane={sidebarSurface ? "sidebar" : "screen"}
+      />
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
@@ -757,6 +850,14 @@ export function HomeScreen(props: HomeScreenProps) {
   if (Platform.OS === "android" && threadListV2Items.length === 0) {
     return (
       <ScreenContent surface="screen">
+        <HomeTopContentSpacer />
+        <EnvironmentScopeBar
+          environments={props.environments}
+          selectedEnvironmentId={props.selectedEnvironmentId}
+          onEnvironmentChange={props.onEnvironmentChange}
+          gutter={0}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
         <View
           className="flex-1 items-center justify-center px-4"
           style={{ paddingBottom: insets.bottom }}

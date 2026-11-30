@@ -89,6 +89,8 @@ import {
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
+  type MobileHybridFolderStatusDot,
+  type MobileHybridProjectFolder,
   type ThreadListV2Status,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
@@ -387,6 +389,128 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="settled" />;
+});
+
+export const ThreadListV2HybridActivityHeader = memo(
+  function ThreadListV2HybridActivityHeader(props: { readonly pane?: "screen" | "sidebar" }) {
+    const gt = useGT();
+    return <ThreadListV2Section label={gt("Recent activity")} pane={props.pane} />;
+  },
+);
+
+const FOLDER_DOT_CLASS_BY_KIND: Readonly<
+  Record<Exclude<MobileHybridFolderStatusDot, null>, string>
+> = {
+  attention: "bg-warning-foreground",
+  failed: "bg-danger-foreground",
+  unread: "bg-adaptive-emerald-700-300",
+  working: "bg-adaptive-sky-600-400",
+};
+
+export const ThreadListV2HybridFolderRow = memo(function ThreadListV2HybridFolderRow(props: {
+  readonly folder: MobileHybridProjectFolder;
+  readonly disabled?: boolean;
+  readonly pane?: "screen" | "sidebar";
+  readonly showTrailingDivider?: boolean;
+  readonly onToggle: (folderKey: string) => void;
+  readonly onNewThreadInProject: (project: EnvironmentProject) => void;
+}) {
+  const gt = useGT();
+  const theme = useUniwindTheme();
+  const sidebarPane = props.pane === "sidebar";
+  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, false);
+  const { fontScale } = useWindowDimensions();
+  const titleTypography = useScaledTextRole("body");
+  const projectIconSize = titleTypography.fontSize * 1.2 * fontScale;
+  const { folder, disabled } = props;
+  const dotClassName = folder.statusDot ? FOLDER_DOT_CLASS_BY_KIND[folder.statusDot] : null;
+  const environmentText = folder.environmentLabel ? `, ${folder.environmentLabel}` : "";
+
+  const rowBody = (
+    <View className="flex-row items-center gap-2">
+      <SymbolView
+        name="chevron.right"
+        size={11}
+        tintColorClassName={rowAppearance.mutedIconTintClassName}
+        type="monochrome"
+        weight="semibold"
+        style={{ transform: [{ rotate: folder.expanded ? "90deg" : "0deg" }] }}
+      />
+      <ProjectFavicon
+        environmentId={folder.project.environmentId}
+        faviconPath={folder.project.faviconPath}
+        projectIcon={folder.project.projectIcon}
+        size={projectIconSize}
+        projectTitle={folder.project.title}
+        workspaceRoot={folder.project.workspaceRoot}
+      />
+      <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+        <Text
+          className={cn("shrink text-base font-t3-medium", rowAppearance.foregroundClassName)}
+          numberOfLines={1}
+        >
+          {folder.project.title}
+        </Text>
+        {folder.environmentLabel ? (
+          <Text
+            className={cn("shrink-0 text-xs", rowAppearance.tertiaryForegroundClassName)}
+            numberOfLines={1}
+          >
+            {folder.environmentLabel}
+          </Text>
+        ) : null}
+      </View>
+      <View className="flex-row items-center gap-2">
+        {dotClassName ? <View className={cn("h-2 w-2 rounded-full", dotClassName)} /> : null}
+        {folder.activeCount > 0 ? (
+          <Text className={cn("text-xs tabular-nums", rowAppearance.mutedForegroundClassName)}>
+            {folder.activeCount}
+          </Text>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("New thread in {project}", { project: folder.project.title })}
+          hitSlop={8}
+          onPress={() => props.onNewThreadInProject(folder.project)}
+          className="h-7 w-7 items-center justify-center rounded-md"
+          style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}
+        >
+          <SymbolView
+            name="plus"
+            size={14}
+            tintColorClassName={rowAppearance.mutedIconTintClassName}
+            type="monochrome"
+            weight="semibold"
+          />
+        </Pressable>
+      </View>
+    </View>
+  );
+
+  return (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={`${folder.project.title}${environmentText}`}
+      accessibilityState={{ expanded: folder.expanded, disabled: disabled === true }}
+      disabled={disabled}
+      onPress={() => props.onToggle(folder.key)}
+      className={rowAppearance.className}
+      interactionClassName={rowAppearance.interactionClassName}
+      interactionOpacity={rowAppearance.interactionOpacity}
+      style={rowAppearance.cardStyle}
+    >
+      {sidebarPane ? (
+        rowBody
+      ) : (
+        <View>
+          <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{rowBody}</View>
+          {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+            <View className="ml-5 h-px bg-border-subtle" />
+          ) : null}
+        </View>
+      )}
+    </RowPressable>
+  );
 });
 
 export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(props: {
@@ -762,6 +886,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
+  readonly hideProjectAndEnvironment?: boolean;
   readonly selected?: boolean;
   readonly fullSwipeWidth?: number;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -1379,11 +1504,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? primaryAction.swipeHint
       : primaryAction.swipeSnoozeHint;
 
-  const titleTextInset = props.project ? projectIconSize + 8 : 0;
+  const showProjectIcon = props.project !== null && props.hideProjectAndEnvironment !== true;
+  const visibleEnvironmentLabel =
+    props.hideProjectAndEnvironment === true ? null : props.environmentLabel;
+  const titleTextInset = showProjectIcon ? projectIconSize + 8 : 0;
   const cardContent = (
     <>
       <View className="flex-row items-start gap-2">
-        {props.project ? (
+        {showProjectIcon && props.project ? (
           <View className="justify-center" style={{ height: titleLineHeight }}>
             <ProjectFavicon
               environmentId={thread.environmentId}
@@ -1531,7 +1659,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           >
             {thread.runtime.lastError}
           </Text>
-        ) : props.environmentLabel ? (
+        ) : visibleEnvironmentLabel ? (
           <View className="min-w-0 flex-1 flex-row items-center gap-1">
             {props.environmentMachine ? (
               <EnvironmentMachineSymbol
@@ -1553,7 +1681,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               )}
               numberOfLines={1}
             >
-              {props.environmentLabel}
+              {visibleEnvironmentLabel}
             </Text>
           </View>
         ) : (
@@ -1647,6 +1775,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     cardContent
   );
 
+  const nestedChildWrapper =
+    props.hideProjectAndEnvironment === true ? (
+      <View style={{ paddingLeft: sidebarPane ? 14 : 18 }}>{fadedCardContent}</View>
+    ) : (
+      fadedCardContent
+    );
+
   const rowContent = (close: () => void) =>
     variant === "card" ? (
       <RowPressable
@@ -1670,10 +1805,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         style={rowAppearance.cardStyle}
       >
         {sidebarPane ? (
-          fadedCardContent
+          nestedChildWrapper
         ) : (
           <View>
-            <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
+            <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{nestedChildWrapper}</View>
             {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}
