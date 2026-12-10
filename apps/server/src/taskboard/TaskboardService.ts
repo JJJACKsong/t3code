@@ -95,5 +95,21 @@ const make = Effect.gen(function* () {
     ),
   });
 });
+export const createTaskboardWsHandlers = (taskboard: TaskboardService["Service"]) => ({
+  [C.WS_METHODS.taskboardList]: (input: C.TaskboardListInput) => taskboard.list(input),
+  [C.WS_METHODS.taskboardGet]: (input: C.TaskboardRef) => taskboard.get(input),
+  [C.WS_METHODS.taskboardCreate]: (input: C.TaskboardCreateInput) => taskboard.create(input),
+  [C.WS_METHODS.taskboardUpdate]: (input: C.TaskboardUpdateInput) => taskboard.update(input),
+  [C.WS_METHODS.taskboardReorder]: (input: C.TaskboardReorderInput) => taskboard.reorder(input),
+  [C.WS_METHODS.taskboardClaim]: (input: C.TaskboardClaimInput) => taskboard.claim(input),
+  [C.WS_METHODS.taskboardCommit]: (input: C.TaskboardCommitInput) => taskboard.commit(input),
+  [C.WS_METHODS.taskboardNote]: (input: C.TaskboardNoteInput) => taskboard.note(input),
+  [C.WS_METHODS.taskboardPark]: (input: C.TaskboardParkInput) => taskboard.park(input),
+  [C.WS_METHODS.taskboardClose]: (input: C.TaskboardCloseInput) => taskboard.close(input),
+  [C.WS_METHODS.taskboardReopen]: (input: C.TaskboardReopenInput) => taskboard.reopen(input),
+  [C.WS_METHODS.taskboardDelete]: (input: C.TaskboardRef) => taskboard.delete(input),
+  [C.WS_METHODS.taskboardSubscribe]: () => taskboard.subscribe(),
+});
+
 export const layer = Layer.effect(TaskboardService, make);
 export const layerLive = layer.pipe(Layer.provide(Store.layer));

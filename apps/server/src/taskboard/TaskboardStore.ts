@@ -254,6 +254,17 @@ const make = Effect.gen(function* () {
           case "claim": {
             const input = mutation.input;
             const threadId = input.threadId.trim();
+            if (!input.message?.trim() && input.nextStep === undefined) {
+              if (task.status === "done" && task.closedThreadId === threadId) break;
+              if (task.status === "parked") {
+                const [latest] = yield* sql<{ kind: string; thread_id: string }>`
+                  SELECT kind, thread_id FROM task_events
+                  WHERE task_id=${id} AND kind IN ('park','reopen')
+                  ORDER BY id DESC LIMIT 1
+                `;
+                if (latest?.kind === "park" && latest.thread_id === threadId) break;
+              }
+            }
             const kind = !task.currentThreadId
               ? "claim"
               : task.currentThreadId !== threadId

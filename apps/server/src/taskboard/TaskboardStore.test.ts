@@ -211,6 +211,53 @@ describe("TaskboardStore", () => {
       }),
     ),
   );
+  it.effect(
+    "ignores stale bare claims after the same thread already updated nextStep, parked, or closed",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const store = yield* Store.TaskboardStore;
+          const {
+            task: { id },
+          } = yield* store.mutate({
+            kind: "create",
+            input: { title: "race", nextStep: "old step" },
+          });
+          yield* store.mutate({
+            kind: "claim",
+            input: { id, threadId: "t-race", actor: "agent", nextStep: "new step" },
+          });
+          const afterBareClaim = yield* store.mutate({
+            kind: "claim",
+            input: { id, threadId: "t-race", threadTitle: "Task #1", actor: "user" },
+          });
+          expect(afterBareClaim.task.nextStep).toBe("new step");
+          expect(afterBareClaim.events.map((event) => event.kind)).toEqual(["created", "claim"]);
+
+          yield* store.mutate({
+            kind: "park",
+            input: { id, threadId: "t-race", actor: "agent", reason: "waiting on review" },
+          });
+          const afterParkedClaim = yield* store.mutate({
+            kind: "claim",
+            input: { id, threadId: "t-race", actor: "user" },
+          });
+          expect(afterParkedClaim.task.status).toBe("parked");
+          expect(afterParkedClaim.task.parkReason).toBe("waiting on review");
+
+          yield* store.mutate({
+            kind: "close",
+            input: { id, threadId: "t-race", actor: "agent", summary: "shipped" },
+          });
+          const afterClosedClaim = yield* store.mutate({
+            kind: "claim",
+            input: { id, threadId: "t-race", actor: "user" },
+          });
+          expect(afterClosedClaim.task.status).toBe("done");
+          expect(afterClosedClaim.task.closeSummary).toBe("shipped");
+        }),
+      ),
+  );
 });
 
 it.effect(
