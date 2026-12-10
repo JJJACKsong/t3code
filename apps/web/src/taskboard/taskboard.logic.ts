@@ -361,6 +361,21 @@ export function clearTaskDraftOverrides(
   return changed ? next : overrides;
 }
 
+export function clearSubmittedTaskDraftOverrides(
+  overrides: TaskboardDraftOverrides,
+  submitted: Partial<Record<keyof TaskboardDraftOverrides, string>>,
+): TaskboardDraftOverrides {
+  let changed = false;
+  const next = { ...overrides };
+  for (const field of Object.keys(submitted) as Array<keyof TaskboardDraftOverrides>) {
+    if (field in next && next[field] === submitted[field]) {
+      delete next[field];
+      changed = true;
+    }
+  }
+  return changed ? next : overrides;
+}
+
 export interface TaskboardSummaryMetrics {
   readonly total: number;
   readonly todo: number;

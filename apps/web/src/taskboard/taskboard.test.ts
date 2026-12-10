@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
+  clearSubmittedTaskDraftOverrides,
   clearTaskDraftOverrides,
   computeColumnReorder,
   computeTaskboardSummary,
@@ -335,6 +336,19 @@ describe("taskboard draft preservation & summary metrics", () => {
     expect(resolveTaskDraftFields(serverPush, cleared).description).toBe(
       "Server touched description",
     );
+
+    // Mid-flight edit C after submitting B must not be cleared when B finishes
+    const afterTypingB = updateTaskDraftOverride({}, "nextStep", "B", initial.nextStep);
+    const afterTypingC = updateTaskDraftOverride(afterTypingB, "nextStep", "C", initial.nextStep);
+    const afterSaveBCompletes = clearSubmittedTaskDraftOverrides(afterTypingC, {
+      nextStep: "B",
+    });
+    expect(afterSaveBCompletes.nextStep).toBe("C");
+
+    const afterSaveCCompletes = clearSubmittedTaskDraftOverrides(afterSaveBCompletes, {
+      nextStep: "C",
+    });
+    expect(afterSaveCCompletes.nextStep).toBeUndefined();
   });
 
   it("computes overview distribution counts, completion rate, and totals", () => {

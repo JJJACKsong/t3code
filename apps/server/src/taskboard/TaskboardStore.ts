@@ -255,6 +255,7 @@ const make = Effect.gen(function* () {
             const input = mutation.input;
             const threadId = input.threadId.trim();
             if (!input.message?.trim() && input.nextStep === undefined) {
+              if (task.currentThreadId === threadId && task.status !== "doing") break;
               if (task.status === "done" && task.closedThreadId === threadId) break;
               if (task.status === "parked") {
                 const [latest] = yield* sql<{ kind: string; thread_id: string }>`

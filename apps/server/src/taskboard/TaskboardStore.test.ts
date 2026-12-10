@@ -255,6 +255,46 @@ describe("TaskboardStore", () => {
           });
           expect(afterClosedClaim.task.status).toBe("done");
           expect(afterClosedClaim.task.closeSummary).toBe("shipped");
+
+          // Manual drawer park/close/update without threadId must also resist late bare claim(T)
+          const {
+            task: { id: manualId },
+          } = yield* store.mutate({ kind: "create", input: { title: "manual status" } });
+          yield* store.mutate({
+            kind: "claim",
+            input: { id: manualId, threadId: "t-manual", actor: "user" },
+          });
+          yield* store.mutate({
+            kind: "park",
+            input: { id: manualId, actor: "user", reason: "paused in drawer" },
+          });
+          const afterManualPark = yield* store.mutate({
+            kind: "claim",
+            input: { id: manualId, threadId: "t-manual", actor: "user" },
+          });
+          expect(afterManualPark.task.status).toBe("parked");
+          expect(afterManualPark.task.parkReason).toBe("paused in drawer");
+
+          yield* store.mutate({
+            kind: "update",
+            input: { id: manualId, status: "todo", actor: "user" },
+          });
+          const afterManualTodo = yield* store.mutate({
+            kind: "claim",
+            input: { id: manualId, threadId: "t-manual", actor: "user" },
+          });
+          expect(afterManualTodo.task.status).toBe("todo");
+
+          yield* store.mutate({
+            kind: "close",
+            input: { id: manualId, actor: "user", summary: "closed in drawer" },
+          });
+          const afterManualClose = yield* store.mutate({
+            kind: "claim",
+            input: { id: manualId, threadId: "t-manual", actor: "user" },
+          });
+          expect(afterManualClose.task.status).toBe("done");
+          expect(afterManualClose.task.closeSummary).toBe("closed in drawer");
         }),
       ),
   );

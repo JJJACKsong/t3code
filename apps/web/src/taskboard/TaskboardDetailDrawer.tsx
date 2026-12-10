@@ -48,6 +48,7 @@ import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import {
   buildTaskRelayPrompt,
+  clearSubmittedTaskDraftOverrides,
   clearTaskDraftOverrides,
   isSafeHttpUrl,
   resolveTaskDraftFields,
@@ -204,6 +205,12 @@ function TaskboardDetailDrawerContent({
     setOverrides((current) => clearTaskDraftOverrides(current, fields));
   };
 
+  const clearSubmittedDraftFields = (
+    submitted: Partial<Record<keyof TaskboardDraftOverrides, string>>,
+  ) => {
+    setOverrides((current) => clearSubmittedTaskDraftOverrides(current, submitted));
+  };
+
   const runMutation = async (
     command: (typeof taskboardEnvironment)[keyof typeof taskboardEnvironment] & {
       readonly label: string;
@@ -232,13 +239,14 @@ function TaskboardDetailDrawerContent({
   };
 
   const handleTitleBlur = async () => {
-    const trimmed = drafts.title.trim();
+    const rawTitle = drafts.title;
+    const trimmed = rawTitle.trim();
     if (!trimmed) {
-      clearDraftFields(["title"]);
+      clearSubmittedDraftFields({ title: rawTitle });
       return;
     }
     if (trimmed === task.title) {
-      clearDraftFields(["title"]);
+      clearSubmittedDraftFields({ title: rawTitle });
       return;
     }
     const ok = await runMutation(taskboardEnvironment.update, {
@@ -247,12 +255,12 @@ function TaskboardDetailDrawerContent({
       actor: "user",
       envId: environmentId,
     });
-    if (ok) clearDraftFields(["title"]);
+    if (ok) clearSubmittedDraftFields({ title: rawTitle });
   };
 
   const handleFieldUpdate = async (
     patch: Record<string, string>,
-    fieldsToClear: ReadonlyArray<keyof TaskboardDraftOverrides>,
+    submitted: Partial<Record<keyof TaskboardDraftOverrides, string>>,
   ) => {
     const ok = await runMutation(taskboardEnvironment.update, {
       id: task.id,
@@ -260,23 +268,24 @@ function TaskboardDetailDrawerContent({
       actor: "user",
       envId: environmentId,
     });
-    if (ok) clearDraftFields(fieldsToClear);
+    if (ok) clearSubmittedDraftFields(submitted);
   };
 
   const handleSaveDescription = async () => {
-    if (drafts.description === task.description) {
-      clearDraftFields(["description"]);
+    const submittedDescription = drafts.description;
+    if (submittedDescription === task.description) {
+      clearSubmittedDraftFields({ description: submittedDescription });
       setEditingDescription(false);
       return;
     }
     const ok = await runMutation(taskboardEnvironment.update, {
       id: task.id,
-      description: drafts.description,
+      description: submittedDescription,
       actor: "user",
       envId: environmentId,
     });
     if (ok) {
-      clearDraftFields(["description"]);
+      clearSubmittedDraftFields({ description: submittedDescription });
       setEditingDescription(false);
     }
   };
@@ -318,31 +327,43 @@ function TaskboardDetailDrawerContent({
 
   const handleSubmitClose = async (event: FormEvent) => {
     event.preventDefault();
-    if (!drafts.closeSummary.trim()) return;
+    const submittedSummary = drafts.closeSummary;
+    const submittedPrUrl = drafts.closePrUrl;
+    const submittedCommit = drafts.closeCommit;
+    if (!submittedSummary.trim()) return;
     const ok = await runMutation(taskboardEnvironment.close, {
       id: task.id,
-      summary: drafts.closeSummary.trim(),
-      ...(drafts.closePrUrl.trim() ? { prUrl: drafts.closePrUrl.trim() } : {}),
-      ...(drafts.closeCommit.trim() ? { commitSha: drafts.closeCommit.trim() } : {}),
+      summary: submittedSummary.trim(),
+      ...(submittedPrUrl.trim() ? { prUrl: submittedPrUrl.trim() } : {}),
+      ...(submittedCommit.trim() ? { commitSha: submittedCommit.trim() } : {}),
       actor: "user",
       envId: environmentId,
     });
     if (ok) {
-      clearDraftFields(["closeSummary", "closePrUrl", "closeCommit"]);
+      clearSubmittedDraftFields({
+        closeSummary: submittedSummary,
+        closePrUrl: submittedPrUrl,
+        closeCommit: submittedCommit,
+      });
       setCloseFormOpen(false);
     }
   };
 
   const handleSubmitPark = async (event: FormEvent) => {
     event.preventDefault();
+    const submittedParkInput = drafts.parkReasonInput;
+    const submittedParkReason = drafts.parkReason;
     const ok = await runMutation(taskboardEnvironment.park, {
       id: task.id,
-      reason: drafts.parkReasonInput.trim(),
+      reason: submittedParkInput.trim(),
       actor: "user",
       envId: environmentId,
     });
     if (ok) {
-      clearDraftFields(["parkReasonInput", "parkReason"]);
+      clearSubmittedDraftFields({
+        parkReasonInput: submittedParkInput,
+        parkReason: submittedParkReason,
+      });
       setParkFormOpen(false);
     }
   };
@@ -718,11 +739,12 @@ function TaskboardDetailDrawerContent({
               value={drafts.repo}
               onChange={(event) => setDraftField("repo", event.target.value, task.repo)}
               onBlur={() => {
-                const trimmed = drafts.repo.trim();
+                const rawRepo = drafts.repo;
+                const trimmed = rawRepo.trim();
                 if (trimmed !== task.repo) {
-                  void handleFieldUpdate({ repo: trimmed }, ["repo"]);
+                  void handleFieldUpdate({ repo: trimmed }, { repo: rawRepo });
                 } else {
-                  clearDraftFields(["repo"]);
+                  clearSubmittedDraftFields({ repo: rawRepo });
                 }
               }}
               placeholder={gt("e.g. t3code")}
@@ -739,7 +761,7 @@ function TaskboardDetailDrawerContent({
               onValueChange={(value) => {
                 const nextProjectId = !value || value === AUTO_PROJECT_VALUE ? "" : value;
                 if (nextProjectId !== task.projectId) {
-                  void handleFieldUpdate({ projectId: nextProjectId }, []);
+                  void handleFieldUpdate({ projectId: nextProjectId }, {});
                 }
               }}
             >
@@ -771,11 +793,12 @@ function TaskboardDetailDrawerContent({
               value={drafts.nextStep}
               onChange={(event) => setDraftField("nextStep", event.target.value, task.nextStep)}
               onBlur={() => {
-                const trimmed = drafts.nextStep.trim();
+                const rawNextStep = drafts.nextStep;
+                const trimmed = rawNextStep.trim();
                 if (trimmed !== task.nextStep) {
-                  void handleFieldUpdate({ nextStep: trimmed }, ["nextStep"]);
+                  void handleFieldUpdate({ nextStep: trimmed }, { nextStep: rawNextStep });
                 } else {
-                  clearDraftFields(["nextStep"]);
+                  clearSubmittedDraftFields({ nextStep: rawNextStep });
                 }
               }}
               placeholder={gt("Concrete next action…")}
@@ -798,11 +821,15 @@ function TaskboardDetailDrawerContent({
                     setDraftField("parkReason", event.target.value, task.parkReason)
                   }
                   onBlur={() => {
-                    const trimmed = drafts.parkReason.trim();
+                    const rawParkReason = drafts.parkReason;
+                    const trimmed = rawParkReason.trim();
                     if (trimmed !== task.parkReason) {
-                      void handleFieldUpdate({ parkReason: trimmed }, ["parkReason"]);
+                      void handleFieldUpdate(
+                        { parkReason: trimmed },
+                        { parkReason: rawParkReason },
+                      );
                     } else {
-                      clearDraftFields(["parkReason"]);
+                      clearSubmittedDraftFields({ parkReason: rawParkReason });
                     }
                   }}
                   placeholder={gt("Why is this paused?")}
@@ -818,14 +845,14 @@ function TaskboardDetailDrawerContent({
             <span className="text-xs font-semibold text-muted-foreground">
               <T>Background & notes</T>
             </span>
-            {!editingDescription ? (
+            {!(editingDescription || overrides.description !== undefined) ? (
               <Button size="xs" variant="ghost" onClick={() => setEditingDescription(true)}>
                 <T>Edit</T>
               </Button>
             ) : null}
           </div>
 
-          {editingDescription ? (
+          {editingDescription || overrides.description !== undefined ? (
             <div className="flex flex-col gap-2">
               <Textarea
                 rows={3}
