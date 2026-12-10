@@ -24,6 +24,8 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
   WS_METHODS,
+  CANVAS_READ_RPC_SCOPES,
+  CANVAS_WRITE_RPC_SCOPES,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -40,6 +42,13 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
+  it("requires read for canvas queries and operate for all canvas mutations", () => {
+    for (const method of Object.keys(CANVAS_READ_RPC_SCOPES))
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    for (const method of Object.keys(CANVAS_WRITE_RPC_SCOPES))
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+  });
+
   it("requires read for taskboard queries and operate for every mutation", () => {
     for (const method of [
       WS_METHODS.taskboardSubscribe,

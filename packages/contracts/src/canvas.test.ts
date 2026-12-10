@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vite-plus/test";
+import * as Schema from "effect/Schema";
+import * as C from "./canvas.ts";
+const isCanvasRef = Schema.is(C.CanvasRef);
+const isCanvasElementId = Schema.is(C.CanvasElementId);
+const isCanvasNodeInput = Schema.is(C.CanvasNodeInput);
+const isCanvasBatchMutateInput = Schema.is(C.CanvasBatchMutateInput);
+const node = (id: string, patch: Partial<C.CanvasNode> = {}): C.CanvasNode => ({
+  id,
+  canvasId: 1,
+  kind: "idea",
+  title: id,
+  body: "",
+  parentId: null,
+  linkedTaskId: null,
+  color: "neutral",
+  x: 10,
+  y: 20,
+  width: 240,
+  height: 140,
+  createdBy: "user",
+  createdAt: "now",
+  updatedAt: "now",
+  ...patch,
+});
+const edge = (sourceId: string, targetId: string): C.CanvasEdge => ({
+  id: `e_${sourceId}_${targetId}`,
+  canvasId: 1,
+  sourceId,
+  targetId,
+  label: "leads to",
+  kind: "flow",
+  createdBy: "agent",
+  createdAt: "now",
+  updatedAt: "now",
+});
+const canvas: C.Canvas = {
+  id: 1,
+  title: "Thinking",
+  description: "Context",
+  viewport: { x: 0, y: 0, zoom: 1 },
+  createdAt: "now",
+  updatedAt: "now",
+};
+const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+  a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+describe("canvas contracts", () => {
+  it("rejects unusable IDs, non-finite geometry, empty titles and invalid dimensions", () => {
+    for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+      expect(isCanvasRef({ id })).toBe(false);
+    for (const id of ["", "x y", "1", "a/b", "a".repeat(65)])
+      expect(isCanvasElementId(id)).toBe(false);
+    for (const patch of [
+      { x: Infinity },
+      { y: NaN },
+      { width: 0 },
+      { height: -1 },
+      { title: "  " },
+      { kind: "unknown" },
+    ])
+      expect(isCanvasNodeInput(patch)).toBe(false);
+    expect(
+      isCanvasBatchMutateInput({
+        id: 1,
+        nodes: [
+          { id: "n1", title: "Idea" },
+          { id: "g1", kind: "group", title: "Group" },
+        ],
+        edges: [{ sourceId: "n1", targetId: "g1" }],
+        autoLayout: true,
+      }),
+    ).toBe(true);
+  });
+  it("renders grouped semantic content, explicit relations and topology without geometry by default", () => {
+    const detail = {
+      canvas,
+      nodes: [
+        node("n4"),
+        node("n2", { parentId: "g1", body: "Evidence\nmore", linkedTaskId: 7 }),
+        node("g1", { kind: "group" }),
+        node("n1"),
+        node("n3"),
+      ],
+      edges: [edge("n1", "n2"), edge("n1", "n3")],
+    };
+    const text = C.renderCanvasMarkdown(detail);
+    expect(text).toContain("5 个节点 · 2 条关系");
+    expect(text).toContain("[g1 · group] g1\n  - [n2 · idea] n2 · 看板 #7");
+    expect(text).toContain("    Evidence\n    more");
+    expect(text).toContain("n1 --[leads to]--> n2");
+    expect(text).toContain("起点: n1");
+    expect(text).toContain("终点: n2, n3");
+    expect(text).toContain("分支点: n1");
+    expect(text).toContain("独立发散点: n4");
+    expect(text).not.toContain("geometry");
+    expect(C.renderCanvasMarkdown(detail, { includeGeometry: true })).toContain(
+      "geometry: (10, 20) 240 × 140",
+    );
+  });
+  it.each(["LR", "TB"] as const)(
+    "lays out deterministic %s layers, cycles, nested groups and isolated nodes without sibling overlaps",
+    (direction) => {
+      const nodes = [
+        node("g1", { kind: "group" }),
+        node("g2", { kind: "group", parentId: "g1" }),
+        node("n1", { parentId: "g2" }),
+        node("n2", { parentId: "g2", width: 310 }),
+        node("n3", { parentId: "g1" }),
+        node("n4"),
+        node("n5"),
+        node("n6"),
+      ];
+      const edges = [edge("n1", "n2"), edge("n2", "n1"), edge("n2", "n3"), edge("n3", "n4")];
+      const result = C.layoutCanvasGraph(nodes, edges, { direction }),
+        boxes = new Map(result.map((r) => [r.id, r]));
+      expect(result).toEqual(
+        C.layoutCanvasGraph(nodes.toReversed(), edges.toReversed(), { direction }),
+      );
+      expect(result).toHaveLength(nodes.length);
+      for (const n of nodes) {
+        const box = boxes.get(n.id)!;
+        expect(Number.isFinite(box.x + box.y + box.width + box.height)).toBe(true);
+        if (n.parentId) {
+          const parent = boxes.get(n.parentId)!;
+          expect(box.x).toBeGreaterThanOrEqual(parent.x + 32);
+          expect(box.y).toBeGreaterThanOrEqual(parent.y + 64);
+          expect(box.x + box.width).toBeLessThanOrEqual(parent.x + parent.width - 32);
+          expect(box.y + box.height).toBeLessThanOrEqual(parent.y + parent.height - 32);
+        }
+        for (const other of nodes)
+          if (n.id !== other.id && n.parentId === other.parentId)
+            expect(overlap(box, boxes.get(other.id)!)).toBe(false);
+      }
+      expect(boxes.get("n4")![direction === "LR" ? "x" : "y"]).toBeGreaterThan(
+        boxes.get("g1")![direction === "LR" ? "x" : "y"],
+      );
+    },
+  );
+  it("handles empty graphs and malformed parent cycles safely", () => {
+    expect(C.layoutCanvasGraph([], [])).toEqual([]);
+    const nodes = [
+      node("g1", { kind: "group", parentId: "g2" }),
+      node("g2", { kind: "group", parentId: "g1" }),
+      node("n1", { parentId: "missing" }),
+    ];
+    const result = C.layoutCanvasGraph(nodes, []);
+    expect(result.every(Boolean)).toBe(true);
+    expect(result).toHaveLength(3);
+    expect(C.renderCanvasMarkdown({ canvas, nodes, edges: [] })).toContain("[g1 · group]");
+  });
+});

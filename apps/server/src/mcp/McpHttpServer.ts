@@ -1,3 +1,5 @@
+import { CanvasToolkit } from "./toolkits/canvas/tools.ts";
+import * as CanvasHandlers from "./toolkits/canvas/handlers.ts";
 import { TaskboardToolkit } from "./toolkits/taskboard/tools.ts";
 import * as TaskboardHandlers from "./toolkits/taskboard/handlers.ts";
 import * as Cache from "effect/Cache";
@@ -1508,11 +1510,14 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
+export const layerCanvasToolkit = toolkitRegistration(CanvasToolkit, CanvasHandlers.layer);
+
 export const layerTaskboardToolkit = toolkitRegistration(TaskboardToolkit, TaskboardHandlers.layer);
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerTaskboardToolkit,
+  layerCanvasToolkit,
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,

@@ -80,3 +80,5 @@ export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 
 export * from "./taskboard.ts";
+
+export * from "./canvas.ts";

@@ -1,3 +1,4 @@
+import { CANVAS_WS_METHODS } from "@t3tools/contracts";
 import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,6 +13,9 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 // Trace queries and dashboards depend on these labels, including deviations from method prefixes.
 const RPC_AGGREGATES = {
+  ...(Object.fromEntries(
+    Object.values(CANVAS_WS_METHODS).map((method) => [method, "canvas"]),
+  ) as Record<(typeof CANVAS_WS_METHODS)[keyof typeof CANVAS_WS_METHODS], "canvas">),
   [WS_METHODS.taskboardSubscribe]: "taskboard",
   [WS_METHODS.taskboardList]: "taskboard",
   [WS_METHODS.taskboardGet]: "taskboard",

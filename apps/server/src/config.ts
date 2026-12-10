@@ -39,6 +39,7 @@ export interface ServerDerivedPaths {
   readonly stateDir: string;
   readonly dbPath: string;
   readonly taskboardDbPath: string;
+  readonly canvasDbPath: string;
   readonly keybindingsConfigPath: string;
   readonly settingsPath: string;
   readonly environmentThemesDir: string;
@@ -161,6 +162,7 @@ export const deriveServerPaths = Effect.fn(function* (
     stateDir,
     dbPath,
     taskboardDbPath: join(stateDir, "taskboard.sqlite"),
+    canvasDbPath: join(stateDir, "canvas.sqlite"),
     keybindingsConfigPath: join(stateDir, "keybindings.json"),
     settingsPath: join(stateDir, "settings.json"),
     environmentThemesDir: join(stateDir, "themes"),

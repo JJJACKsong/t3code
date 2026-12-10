@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./canvas": {
+      "types": "./src/canvas/index.ts",
+      "default": "./src/canvas/index.ts"
+    },
     "./taskboard": {
       "types": "./src/taskboard/index.ts",
       "default": "./src/taskboard/index.ts"
