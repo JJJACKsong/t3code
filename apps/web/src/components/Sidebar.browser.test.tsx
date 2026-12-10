@@ -1,6 +1,10 @@
 import appCss from "../index.css?inline";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -9,6 +13,7 @@ import {
   EnvironmentId,
   type LocalApi,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -572,5 +577,144 @@ describe("sidebar settled pagination", () => {
     const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+});
+
+describe("sidebar hybrid folder focus rows", () => {
+  it("gives expanded folder child and bottom recent activity row distinct data-sidebar-row ids", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    const repo = project("alpha");
+    const thread = makeThreadFixture({
+      environmentId: repo.environmentId,
+      projectId: repo.id,
+      id: ThreadId.make("shared-thread"),
+      title: "Shared thread",
+    });
+    const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    vi.mocked(useProjects).mockReturnValue([repo]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const folderButton = screen.container.querySelector<HTMLButtonElement>(
+      `[data-testid="sidebar-project-folder"] button[data-sidebar-row]`,
+    )!;
+    expect(folderButton).not.toBeNull();
+    if (folderButton.getAttribute("aria-expanded") === "false") {
+      await act(() => folderButton.click());
+    }
+
+    const rowIds = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-sidebar-row]"),
+      (el) => el.dataset.sidebarRow ?? "",
+    );
+    const hybridChildRows = rowIds.filter((id) => id.startsWith("hybrid-folder-row:"));
+    const nativeThreadRows = rowIds.filter((id) => id === threadKey);
+    expect(hybridChildRows).toHaveLength(1);
+    expect(nativeThreadRows).toHaveLength(1);
+    expect(hybridChildRows[0]).not.toBe(nativeThreadRows[0]);
+
+    const folderRow = screen.container.querySelector<HTMLElement>(
+      `[data-testid="sidebar-row-folder"][data-sidebar-row="${hybridChildRows[0]}"]`,
+    );
+    expect(folderRow).not.toBeNull();
+    const folderTitle = folderRow!.querySelector<HTMLElement>(".line-clamp-2");
+    expect(folderTitle).not.toBeNull();
+    expect(folderTitle!.textContent).toContain("Shared thread");
+    expect(folderTitle!.classList.contains("truncate")).toBe(false);
+  });
+
+  it("renders In progress section below Projects without duplicating rows in Recent activity", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+
+    const repo = project("alpha");
+    const workingThread = makeThreadFixture({
+      environmentId: repo.environmentId,
+      projectId: repo.id,
+      id: ThreadId.make("working-thread"),
+      title: "Live working thread",
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-03-09T10:05:00.000Z",
+      },
+      latestUserMessageAt: "2026-03-09T10:05:00.000Z",
+    });
+    const idleThread = makeThreadFixture({
+      environmentId: repo.environmentId,
+      projectId: repo.id,
+      id: ThreadId.make("idle-thread"),
+      title: "Recent idle thread",
+      updatedAt: "2026-03-09T10:00:00.000Z",
+    });
+    const workingKey = scopedThreadKey(
+      scopeThreadRef(workingThread.environmentId, workingThread.id),
+    );
+    const idleKey = scopedThreadKey(scopeThreadRef(idleThread.environmentId, idleThread.id));
+    vi.mocked(useProjects).mockReturnValue([repo]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([workingThread, idleThread]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const foldersHeader = screen.container.querySelector(
+      '[data-testid="sidebar-hybrid-folders-header"]',
+    );
+    const inProgressHeader = screen.container.querySelector(
+      '[data-testid="sidebar-hybrid-in-progress-header"]',
+    );
+    const activityHeader = screen.container.querySelector(
+      '[data-testid="sidebar-hybrid-activity-header"]',
+    );
+    expect(foldersHeader).not.toBeNull();
+    expect(inProgressHeader).not.toBeNull();
+    expect(activityHeader).not.toBeNull();
+
+    const orderedHeaders = Array.from(
+      screen.container.querySelectorAll(
+        '[data-testid="sidebar-hybrid-folders-header"], [data-testid="sidebar-hybrid-in-progress-header"], [data-testid="sidebar-hybrid-activity-header"]',
+      ),
+      (el) => el.getAttribute("data-testid"),
+    );
+    expect(orderedHeaders).toEqual([
+      "sidebar-hybrid-folders-header",
+      "sidebar-hybrid-in-progress-header",
+      "sidebar-hybrid-activity-header",
+    ]);
+
+    const rowIds = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-sidebar-row]"),
+      (el) => el.dataset.sidebarRow ?? "",
+    );
+    expect(rowIds.filter((id) => id === workingKey)).toHaveLength(1);
+    expect(rowIds.filter((id) => id === idleKey)).toHaveLength(1);
+    expect(rowIds.indexOf(workingKey)).toBeLessThan(rowIds.indexOf(idleKey));
+
+    // Hides In progress header when all threads are idle.
+    vi.mocked(useQuietThreadShells).mockReturnValue([idleThread]);
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-hybrid-in-progress-header"]'),
+    ).toBeNull();
   });
 });

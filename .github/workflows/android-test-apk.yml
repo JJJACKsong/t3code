@@ -1,0 +1,62 @@
+name: Android test APK
+on:
+  push:
+    branches: [android/chat-filters-zh]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      APP_VARIANT: development
+      EXPO_NO_TELEMETRY: "1"
+      T3CODE_MOBILE_UPDATES_ENABLED: "0"
+    steps:
+      - name: Check out source
+        run: |
+          git init .
+          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Install native build dependencies
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"'
+      - name: Configure T3 Connect from upstream public client settings
+        run: |
+          for key in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_RELAY_URL; do
+            grep -E "^${key}=.+" .env.example >> "$GITHUB_ENV"
+          done
+      - run: pnpm exec expo prebuild --platform android --no-install
+        working-directory: apps/mobile
+      - name: Build standalone ARM64 APK
+        working-directory: apps/mobile/android
+        env:
+          NODE_ENV: production
+        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false --max-workers=2
+      - name: Verify package and signature
+        run: |
+          apk=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.t3tools.t3code.dev'"
+          fingerprint=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | awk '/certificate SHA-256 digest:/ { print $NF; exit }')
+          test "$fingerprint" = fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
+          unzip -p "$apk" assets/app.config | jq -e '
+            .extra as $e |
+            ($e.clerk.publishableKey | strings | startswith("pk_")) and
+            ($e.clerk.jwtTemplate | strings | length > 0) and
+            ($e.relay.url | strings | startswith("https://"))' >/dev/null
+          cp "$apk" t3code-android-zh-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t3code-android-zh-arm64
+          path: t3code-android-zh-arm64.apk
+          if-no-files-found: error

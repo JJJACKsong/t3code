@@ -46,4 +46,13 @@ describe("scratchEnvironmentId", () => {
     expect(actions(null, null, null).scratchEnvironmentId(remote)).toBe(other);
     expect(actions(local, null).scratchEnvironmentId(null)).toBeNull();
   });
+
+  it("prefers the requested environment when preferFallback is enabled", () => {
+    expect(
+      actions(local, "/local/scratch").scratchEnvironmentId(remote, { preferFallback: true }),
+    ).toBe(remote);
+    expect(
+      actions(local, "/local/scratch", null).scratchEnvironmentId(remote, { preferFallback: true }),
+    ).toBe(local);
+  });
 });

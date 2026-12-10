@@ -28,10 +28,15 @@ export function getThreadListV2NewBranchMenuTitle(_branch: string, resolve: Mess
   return resolve(msg("New thread on branch"));
 }
 
+export type ThreadListV2RowGroupPosition = "solo" | "first" | "middle" | "last";
+
 export function getThreadListV2RowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
+  _options?: {
+    readonly cardGroupPosition?: ThreadListV2RowGroupPosition | undefined;
+  },
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
   const style: ViewStyle | undefined = sidebarPane
@@ -70,5 +75,6 @@ export function getThreadListV2RowAppearance(
         ? selectedBackgroundColor
         : theme["--color-drawer"]
       : theme["--color-screen"],
+    showsGroupDivider: false,
   };
 }

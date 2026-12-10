@@ -4,6 +4,8 @@ import { AsyncResult } from "effect/reactivity";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+const EMPTY_HYBRID_FOLDER_EXPANSION: Readonly<Record<string, boolean>> = {};
+
 export function useThreadListV2ShelfPreferences() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -15,6 +17,9 @@ export function useThreadListV2ShelfPreferences() {
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
+  const hybridFolderExpandedByKey = loaded
+    ? (preferencesResult.value.hybridFolderExpandedByKey ?? EMPTY_HYBRID_FOLDER_EXPANSION)
+    : EMPTY_HYBRID_FOLDER_EXPANSION;
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -41,6 +46,17 @@ export function useThreadListV2ShelfPreferences() {
       }),
     });
   };
+  const toggleHybridFolder = (folderKey: string) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        hybridFolderExpandedByKey: {
+          ...current.hybridFolderExpandedByKey,
+          [folderKey]: current.hybridFolderExpandedByKey?.[folderKey] !== true,
+        },
+      }),
+    });
+  };
 
   return {
     loaded,
@@ -48,8 +64,10 @@ export function useThreadListV2ShelfPreferences() {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    hybridFolderExpandedByKey,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleHybridFolder,
   } as const;
 }
