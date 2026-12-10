@@ -186,7 +186,8 @@ function TaskboardDetailDrawerContent({
   const [appendMode, setAppendMode] = useState<"note" | "commit">("note");
   const [appendMessage, setAppendMessage] = useState("");
   const [appendSha, setAppendSha] = useState("");
-  const [busyAction, setBusyAction] = useState(false);
+  const [inFlightMutations, setInFlightMutations] = useState(0);
+  const busyAction = inFlightMutations > 0;
 
   const envProjects = projects.filter((project) => project.environmentId === environmentId);
   const selectedProjectTitle =
@@ -198,7 +199,9 @@ function TaskboardDetailDrawerContent({
     nextValue: string,
     serverValue: string,
   ) => {
-    setOverrides((current) => updateTaskDraftOverride(current, field, nextValue, serverValue));
+    setOverrides((current) =>
+      updateTaskDraftOverride(current, field, nextValue, serverValue, busyAction),
+    );
   };
 
   const clearDraftFields = (fields: ReadonlyArray<keyof TaskboardDraftOverrides>) => {
@@ -217,14 +220,14 @@ function TaskboardDetailDrawerContent({
     },
     input: unknown,
   ): Promise<boolean> => {
-    setBusyAction(true);
+    setInFlightMutations((count) => count + 1);
     const result = await runAtomCommand(
       registry,
       command as never,
       { environmentId, input } as never,
       { label: command.label, reportFailure: false, reportDefect: true },
     );
-    setBusyAction(false);
+    setInFlightMutations((count) => Math.max(0, count - 1));
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const err = squashAtomCommandFailure(result);

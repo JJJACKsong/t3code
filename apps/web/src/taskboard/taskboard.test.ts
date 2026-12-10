@@ -349,6 +349,17 @@ describe("taskboard draft preservation & summary metrics", () => {
       nextStep: "C",
     });
     expect(afterSaveCCompletes.nextStep).toBeUndefined();
+
+    // Server=A -> submit B -> user reverts to A while B is in flight -> B resolves: A must stay preserved
+    const afterDescB = updateTaskDraftOverride({}, "description", "B", "A", false);
+    const afterRevertAInFlight = updateTaskDraftOverride(afterDescB, "description", "A", "A", true);
+    expect(afterRevertAInFlight.description).toBe("A");
+    const afterDescBCompletes = clearSubmittedTaskDraftOverrides(afterRevertAInFlight, {
+      description: "B",
+    });
+    expect(afterDescBCompletes.description).toBe("A");
+    const serverWithB = makeTask({ description: "B" });
+    expect(resolveTaskDraftFields(serverWithB, afterDescBCompletes).description).toBe("A");
   });
 
   it("computes overview distribution counts, completion rate, and totals", () => {

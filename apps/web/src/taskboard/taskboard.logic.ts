@@ -336,8 +336,9 @@ export function updateTaskDraftOverride<K extends keyof TaskboardDraftOverrides>
   field: K,
   nextValue: string,
   serverValue: string,
+  preserveMatchingOverride = false,
 ): TaskboardDraftOverrides {
-  if (nextValue === serverValue) {
+  if (!preserveMatchingOverride && nextValue === serverValue) {
     if (!(field in overrides)) return overrides;
     const next = { ...overrides };
     delete next[field];
