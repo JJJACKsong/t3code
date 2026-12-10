@@ -42,6 +42,7 @@ import { useDebouncedValue } from "~/state/queries";
 import { TaskboardColumn } from "./TaskboardColumn";
 import { TaskboardDetailDrawer } from "./TaskboardDetailDrawer";
 import { TaskboardDoneDrawer } from "./TaskboardDoneDrawer";
+import { TaskboardOverviewStrip } from "./TaskboardOverviewStrip";
 import { computeColumnReorder, parseQuickEntryInput } from "./taskboard.logic";
 import { taskboardEnvironment, useDefaultTaskboardEnvironmentId } from "./taskboardAtoms";
 import { useLaunchTaskThread, useNavigateToTaskThread } from "./useLaunchTaskThread";
@@ -425,6 +426,10 @@ export function TaskboardPage() {
                 </div>
               ) : null}
             </div>
+
+            {activeEnvironmentId !== null && !isLoading ? (
+              <TaskboardOverviewStrip tasks={allTasks} />
+            ) : null}
 
             {/* Narrow-screen 3-tab switcher */}
             <div

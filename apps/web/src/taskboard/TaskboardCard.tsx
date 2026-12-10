@@ -1,7 +1,18 @@
 import type { EnvironmentId, TaskboardTask } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { ArrowUpRightIcon, CheckIcon, CopyIcon, PlayIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  ClockIcon,
+  CopyIcon,
+  CornerDownRightIcon,
+  FolderGit2Icon,
+  GitCommitHorizontalIcon,
+  PlayIcon,
+  Repeat2Icon,
+} from "lucide-react";
 import { memo, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
@@ -16,6 +27,7 @@ import {
   isSafeHttpUrl,
   isStaleDoingTask,
 } from "./taskboard.logic";
+import styles from "./taskboardTypography.module.css";
 
 interface TaskboardCardProps {
   readonly task: TaskboardTask;
@@ -98,20 +110,21 @@ export const TaskboardCard = memo(function TaskboardCard({
       onDragOver={(event) => onDragOverCard(task.id, event)}
       onDragEnd={onDragEnd}
       className={cn(
-        "group relative flex cursor-pointer flex-col gap-2 rounded-lg border border-border bg-card p-3.5 text-left shadow-xs/5 outline-none transition-colors hover:border-foreground/20 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        "group relative flex cursor-pointer flex-col gap-2.5 rounded-lg border border-border bg-card p-4.5 text-left shadow-xs/5 outline-none transition-colors hover:border-foreground/20 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         isDragging && "scale-[0.98] opacity-50",
         isDropBefore &&
           "before:pointer-events-none before:absolute before:-top-1.5 before:inset-x-2 before:h-0.5 before:rounded-full before:bg-primary",
       )}
     >
       {/* Top row: #id + repo badge + copy AI prompt */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex min-h-6 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground tabular-nums">
             #{task.id}
           </span>
           {task.repo.trim() ? (
             <Badge variant="secondary" size="sm">
+              <FolderGit2Icon aria-hidden />
               <span className="max-w-36 truncate">{task.repo}</span>
             </Badge>
           ) : null}
@@ -133,78 +146,61 @@ export const TaskboardCard = memo(function TaskboardCard({
         </Tooltip>
       </div>
 
-      {/* Title (max 2 lines) */}
-      <h3 className="line-clamp-2 text-sm leading-snug font-medium text-foreground wrap-anywhere">
-        {task.title}
-      </h3>
+      {/* Title (15px / 1.45, max 2 lines) */}
+      <h3 className={cn(styles.cardTitle, "line-clamp-2 text-foreground")}>{task.title}</h3>
 
-      {/* Single-line hint: parkReason takes priority when parked, else nextStep */}
+      {/* Single-line hint (13px / 1.5, high-contrast) */}
       {task.status === "parked" && task.parkReason.trim() ? (
-        <p className="truncate text-xs text-warning-foreground">
+        <p className={cn(styles.cardHint, "truncate text-warning-foreground")}>
           <T context="taskboard">
             Parked: <Var>{task.parkReason}</Var>
           </T>
         </p>
       ) : task.nextStep.trim() ? (
-        <p className="truncate text-xs text-muted-foreground">
+        <p className={cn(styles.cardHint, "truncate text-foreground/75")}>
           <T context="taskboard">
             Next: <Var>{task.nextStep}</Var>
           </T>
         </p>
       ) : null}
 
-      {/* Footer metadata & primary action */}
+      {/* Metadata icons + primary action */}
       <div className="flex items-center justify-between gap-2 pt-0.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground tabular-nums">
-          <span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground tabular-nums">
+          <span className="inline-flex items-center gap-1">
+            <Repeat2Icon aria-hidden className="size-3.5 shrink-0" />
             <T>
               <Var>{task.relayCount}</Var> relays
             </T>
           </span>
-          <span aria-hidden>·</span>
-          <span>
+          <span className="inline-flex items-center gap-1">
+            <GitCommitHorizontalIcon aria-hidden className="size-3.5 shrink-0" />
             <T>
               <Var>{task.commitCount}</Var> commits
             </T>
           </span>
           {hasPr ? (
-            <>
-              <span aria-hidden>·</span>
-              <Badge variant="outline" size="sm">
-                PR
-              </Badge>
-            </>
+            <Badge variant="outline" size="sm">
+              <PullRequestGlyph.pullRequest aria-hidden />
+              <span>PR</span>
+            </Badge>
           ) : null}
           {relativeTime ? (
-            <>
-              <span aria-hidden>·</span>
-              <span className={cn(stale && "font-medium text-warning-foreground")}>
-                {stale ? (
-                  <T>
-                    <Var>{relativeTime}</Var> · Needs push
-                  </T>
-                ) : (
-                  relativeTime
-                )}
-              </span>
-            </>
-          ) : null}
-          {task.currentThreadId.trim() && task.status !== "done" ? (
-            <>
-              <span aria-hidden>·</span>
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onNavigateThread(task.currentThreadId, environmentId);
-                }}
-                className="inline-flex max-w-32 cursor-pointer items-center truncate rounded px-1 py-0.5 font-mono text-xs text-primary outline-none hover:bg-accent hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-              >
-                <span className="truncate">
-                  {task.currentThreadTitle.trim() || task.currentThreadId.slice(0, 8)}
-                </span>
-              </button>
-            </>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1",
+                stale && "font-medium text-warning-foreground",
+              )}
+            >
+              <ClockIcon aria-hidden className="size-3.5 shrink-0" />
+              {stale ? (
+                <T>
+                  <Var>{relativeTime}</Var> · Needs push
+                </T>
+              ) : (
+                relativeTime
+              )}
+            </span>
           ) : null}
         </div>
 
@@ -234,6 +230,25 @@ export const TaskboardCard = memo(function TaskboardCard({
           </span>
         </Button>
       </div>
+
+      {/* Dedicated single-line active thread link (prevents dangling middots on wrap) */}
+      {task.currentThreadId.trim() && task.status !== "done" ? (
+        <div className="border-t border-border/60 pt-2">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onNavigateThread(task.currentThreadId, environmentId);
+            }}
+            className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-xs font-medium text-primary outline-none hover:bg-accent hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            <CornerDownRightIcon aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">
+              {task.currentThreadTitle.trim() || task.currentThreadId.slice(0, 8)}
+            </span>
+          </button>
+        </div>
+      ) : null}
     </article>
   );
 });

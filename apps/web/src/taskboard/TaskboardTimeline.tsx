@@ -11,6 +11,7 @@ import {
   PlusCircleIcon,
   RotateCcwIcon,
 } from "lucide-react";
+import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
@@ -19,6 +20,7 @@ import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToCli
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { formatTaskRelativeTime, isSafeHttpUrl, projectTaskTimeline } from "./taskboard.logic";
+import styles from "./taskboardTypography.module.css";
 
 interface TaskboardTimelineProps {
   readonly task: TaskboardTask;
@@ -113,10 +115,10 @@ export function TaskboardTimeline({
           >
             {/* Vertical connector line */}
             {!isLast ? (
-              <span aria-hidden className="absolute top-6.5 bottom-0 left-3 w-px bg-border" />
+              <span aria-hidden className="absolute top-6 bottom-0 left-3 w-px bg-border" />
             ) : null}
 
-            {/* 24x24 event node */}
+            {/* 24x24 event node centered with min-h-6 headline */}
             <span
               aria-hidden
               className={cn(
@@ -162,14 +164,14 @@ export function TaskboardTimeline({
               </span>
             </div>
 
-            {/* Body text */}
+            {/* Body text (15px / 1.75) */}
             {event.message.trim() ? (
-              <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere">
+              <p className={cn(styles.drawerBodyText, "whitespace-pre-wrap text-foreground")}>
                 {event.message}
               </p>
             ) : null}
 
-            {/* Metadata row: chips on left, aligned action buttons on right */}
+            {/* Metadata row: chips on left, strictly aligned action buttons on right */}
             {event.repo.trim() ||
             event.commitSha.trim() ||
             event.threadId.trim() ||
@@ -205,6 +207,7 @@ export function TaskboardTimeline({
                           <a href={event.prUrl.trim()} target="_blank" rel="noopener noreferrer" />
                         }
                       >
+                        <PullRequestGlyph.pullRequest aria-hidden />
                         <span>PR</span>
                         <ArrowUpRightIcon />
                       </Badge>

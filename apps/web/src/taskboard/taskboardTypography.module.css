@@ -1,0 +1,27 @@
+.cardTitle {
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.cardHint {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.drawerBodyText {
+  font-size: 15px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.stackedBarSegment {
+  transition: width 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stackedBarSegment {
+    transition: none;
+  }
+}

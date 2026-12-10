@@ -15,8 +15,20 @@ import type {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, Var } from "gt-react";
-import { ArrowUpRightIcon, CheckIcon, CopyIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  CheckCircle2Icon,
+  CheckIcon,
+  CircleDotIcon,
+  CopyIcon,
+  PauseCircleIcon,
+  PlayCircleIcon,
+  PlayIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useContext, useState, type FormEvent } from "react";
+import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -34,9 +46,17 @@ import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-import { buildTaskRelayPrompt, isSafeHttpUrl } from "./taskboard.logic";
+import {
+  buildTaskRelayPrompt,
+  clearTaskDraftOverrides,
+  isSafeHttpUrl,
+  resolveTaskDraftFields,
+  updateTaskDraftOverride,
+  type TaskboardDraftOverrides,
+} from "./taskboard.logic";
 import { taskboardEnvironment } from "./taskboardAtoms";
 import { TaskboardTimeline } from "./TaskboardTimeline";
+import styles from "./taskboardTypography.module.css";
 
 interface TaskboardDetailDrawerProps {
   readonly environmentId: EnvironmentId;
@@ -60,6 +80,19 @@ const STATUS_OPTIONS: ReadonlyArray<{
 ];
 
 const AUTO_PROJECT_VALUE = "__auto__";
+
+function StatusSegmentIcon({ status }: { readonly status: TaskboardStatus }) {
+  switch (status) {
+    case "todo":
+      return <CircleDotIcon aria-hidden className="size-3.5" />;
+    case "doing":
+      return <PlayCircleIcon aria-hidden className="size-3.5" />;
+    case "parked":
+      return <PauseCircleIcon aria-hidden className="size-3.5" />;
+    case "done":
+      return <CheckCircle2Icon aria-hidden className="size-3.5" />;
+  }
+}
 
 export function TaskboardDetailDrawer({
   environmentId,
@@ -87,7 +120,7 @@ export function TaskboardDetailDrawer({
       >
         {detail ? (
           <TaskboardDetailDrawerContent
-            key={`${environmentId}:${detail.task.id}:${detail.task.updatedAt}`}
+            key={`${environmentId}:${detail.task.id}`}
             environmentId={environmentId}
             detail={detail}
             projects={projects}
@@ -139,21 +172,15 @@ function TaskboardDetailDrawerContent({
   const registry = useContext(RegistryContext);
   const { task, events } = detail;
 
-  const [titleDraft, setTitleDraft] = useState(task.title);
-  const [repoDraft, setRepoDraft] = useState(task.repo);
-  const [nextStepDraft, setNextStepDraft] = useState(task.nextStep);
-  const [parkReasonDraft, setParkReasonDraft] = useState(task.parkReason);
-  const [editingDescription, setEditingDescription] = useState(false);
-  const [descriptionDraft, setDescriptionDraft] = useState(task.description);
+  // Only dirty user edits live in `overrides`; untouched fields stay synced with live server updates.
+  const [overrides, setOverrides] = useState<TaskboardDraftOverrides>({});
+  const drafts = resolveTaskDraftFields(task, overrides);
 
+  const [editingDescription, setEditingDescription] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [closeFormOpen, setCloseFormOpen] = useState(false);
-  const [closeSummary, setCloseSummary] = useState(task.closeSummary);
-  const [closePrUrl, setClosePrUrl] = useState(task.prUrl);
-  const [closeCommit, setCloseCommit] = useState(task.closeCommit);
   const [parkFormOpen, setParkFormOpen] = useState(false);
-  const [parkReasonInput, setParkReasonInput] = useState(task.parkReason);
 
   const [appendMode, setAppendMode] = useState<"note" | "commit">("note");
   const [appendMessage, setAppendMessage] = useState("");
@@ -164,6 +191,18 @@ function TaskboardDetailDrawerContent({
   const selectedProjectTitle =
     envProjects.find((project) => project.id === task.projectId)?.title ??
     gt("Auto match by repo or Scratch");
+
+  const setDraftField = <K extends keyof TaskboardDraftOverrides>(
+    field: K,
+    nextValue: string,
+    serverValue: string,
+  ) => {
+    setOverrides((current) => updateTaskDraftOverride(current, field, nextValue, serverValue));
+  };
+
+  const clearDraftFields = (fields: ReadonlyArray<keyof TaskboardDraftOverrides>) => {
+    setOverrides((current) => clearTaskDraftOverrides(current, fields));
+  };
 
   const runMutation = async (
     command: (typeof taskboardEnvironment)[keyof typeof taskboardEnvironment] & {
@@ -193,41 +232,53 @@ function TaskboardDetailDrawerContent({
   };
 
   const handleTitleBlur = async () => {
-    const trimmed = titleDraft.trim();
+    const trimmed = drafts.title.trim();
     if (!trimmed) {
-      setTitleDraft(task.title);
+      clearDraftFields(["title"]);
       return;
     }
-    if (trimmed === task.title) return;
-    await runMutation(taskboardEnvironment.update, {
+    if (trimmed === task.title) {
+      clearDraftFields(["title"]);
+      return;
+    }
+    const ok = await runMutation(taskboardEnvironment.update, {
       id: task.id,
       title: trimmed,
       actor: "user",
       envId: environmentId,
     });
+    if (ok) clearDraftFields(["title"]);
   };
 
-  const handleFieldUpdate = async (patch: Record<string, string>) => {
-    await runMutation(taskboardEnvironment.update, {
+  const handleFieldUpdate = async (
+    patch: Record<string, string>,
+    fieldsToClear: ReadonlyArray<keyof TaskboardDraftOverrides>,
+  ) => {
+    const ok = await runMutation(taskboardEnvironment.update, {
       id: task.id,
       ...patch,
       actor: "user",
       envId: environmentId,
     });
+    if (ok) clearDraftFields(fieldsToClear);
   };
 
   const handleSaveDescription = async () => {
-    if (descriptionDraft === task.description) {
+    if (drafts.description === task.description) {
+      clearDraftFields(["description"]);
       setEditingDescription(false);
       return;
     }
     const ok = await runMutation(taskboardEnvironment.update, {
       id: task.id,
-      description: descriptionDraft,
+      description: drafts.description,
       actor: "user",
       envId: environmentId,
     });
-    if (ok) setEditingDescription(false);
+    if (ok) {
+      clearDraftFields(["description"]);
+      setEditingDescription(false);
+    }
   };
 
   const handleStatusClick = async (nextStatus: TaskboardStatus) => {
@@ -267,28 +318,31 @@ function TaskboardDetailDrawerContent({
 
   const handleSubmitClose = async (event: FormEvent) => {
     event.preventDefault();
-    if (!closeSummary.trim()) return;
+    if (!drafts.closeSummary.trim()) return;
     const ok = await runMutation(taskboardEnvironment.close, {
       id: task.id,
-      summary: closeSummary.trim(),
-      ...(closePrUrl.trim() ? { prUrl: closePrUrl.trim() } : {}),
-      ...(closeCommit.trim() ? { commitSha: closeCommit.trim() } : {}),
+      summary: drafts.closeSummary.trim(),
+      ...(drafts.closePrUrl.trim() ? { prUrl: drafts.closePrUrl.trim() } : {}),
+      ...(drafts.closeCommit.trim() ? { commitSha: drafts.closeCommit.trim() } : {}),
       actor: "user",
       envId: environmentId,
     });
-    if (ok) setCloseFormOpen(false);
+    if (ok) {
+      clearDraftFields(["closeSummary", "closePrUrl", "closeCommit"]);
+      setCloseFormOpen(false);
+    }
   };
 
   const handleSubmitPark = async (event: FormEvent) => {
     event.preventDefault();
     const ok = await runMutation(taskboardEnvironment.park, {
       id: task.id,
-      reason: parkReasonInput.trim(),
+      reason: drafts.parkReasonInput.trim(),
       actor: "user",
       envId: environmentId,
     });
     if (ok) {
-      setParkReasonDraft(parkReasonInput.trim());
+      clearDraftFields(["parkReasonInput", "parkReason"]);
       setParkFormOpen(false);
     }
   };
@@ -354,7 +408,7 @@ function TaskboardDetailDrawerContent({
     <>
       {/* Fixed Header */}
       <header className="flex shrink-0 flex-col gap-2.5 border-b border-border bg-background px-5 pt-4 pb-3.5 max-sm:px-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex min-h-7 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
               #{task.id}
@@ -437,9 +491,9 @@ function TaskboardDetailDrawerContent({
         {/* Editable Title */}
         <input
           type="text"
-          value={titleDraft}
+          value={drafts.title}
           aria-label={gt("Task title")}
-          onChange={(event) => setTitleDraft(event.target.value)}
+          onChange={(event) => setDraftField("title", event.target.value, task.title)}
           onBlur={() => void handleTitleBlur()}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -449,7 +503,7 @@ function TaskboardDetailDrawerContent({
           className="-mx-2 w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-base leading-snug font-semibold text-foreground outline-none hover:bg-muted/60 focus:border-ring focus:bg-background"
         />
 
-        {/* 4-state Segmented Control */}
+        {/* 4-state Segmented Control with status icons */}
         <div
           role="radiogroup"
           aria-label={gt("Task status")}
@@ -469,7 +523,7 @@ function TaskboardDetailDrawerContent({
                 disabled={busyAction}
                 onClick={() => void handleStatusClick(option.value)}
                 className={cn(
-                  "inline-flex h-7 cursor-pointer items-center justify-center rounded-md px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                   active
                     ? option.value === "parked"
                       ? "bg-warning-surface text-warning-foreground ring-1 ring-warning/30 ring-inset"
@@ -479,7 +533,8 @@ function TaskboardDetailDrawerContent({
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {m(option.label)}
+                <StatusSegmentIcon status={option.value} />
+                <span>{m(option.label)}</span>
               </button>
             );
           })}
@@ -509,7 +564,7 @@ function TaskboardDetailDrawerContent({
               ) : null}
             </div>
             {task.closeSummary.trim() ? (
-              <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+              <p className={cn(styles.drawerBodyText, "whitespace-pre-wrap text-foreground")}>
                 {task.closeSummary}
               </p>
             ) : null}
@@ -533,6 +588,7 @@ function TaskboardDetailDrawerContent({
                       <a href={task.prUrl.trim()} target="_blank" rel="noopener noreferrer" />
                     }
                   >
+                    <PullRequestGlyph.pullRequest aria-hidden />
                     <span>
                       <T>Pull request</T>
                     </span>
@@ -560,8 +616,10 @@ function TaskboardDetailDrawerContent({
               size="sm"
               required
               autoFocus
-              value={closeSummary}
-              onChange={(event) => setCloseSummary(event.target.value)}
+              value={drafts.closeSummary}
+              onChange={(event) =>
+                setDraftField("closeSummary", event.target.value, task.closeSummary)
+              }
               placeholder={gt("Completion summary (required)…")}
               aria-label={gt("Completion summary")}
             />
@@ -569,8 +627,8 @@ function TaskboardDetailDrawerContent({
               <Input
                 type="text"
                 size="sm"
-                value={closePrUrl}
-                onChange={(event) => setClosePrUrl(event.target.value)}
+                value={drafts.closePrUrl}
+                onChange={(event) => setDraftField("closePrUrl", event.target.value, task.prUrl)}
                 placeholder={gt("PR URL (optional)")}
                 aria-label={gt("PR URL")}
               />
@@ -578,8 +636,10 @@ function TaskboardDetailDrawerContent({
                 type="text"
                 size="sm"
                 font="mono"
-                value={closeCommit}
-                onChange={(event) => setCloseCommit(event.target.value)}
+                value={drafts.closeCommit}
+                onChange={(event) =>
+                  setDraftField("closeCommit", event.target.value, task.closeCommit)
+                }
                 placeholder={gt("Commit SHA (optional)")}
                 aria-label={gt("Commit SHA")}
               />
@@ -589,11 +649,14 @@ function TaskboardDetailDrawerContent({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setCloseFormOpen(false)}
+                onClick={() => {
+                  clearDraftFields(["closeSummary", "closePrUrl", "closeCommit"]);
+                  setCloseFormOpen(false);
+                }}
               >
                 <T>Cancel</T>
               </Button>
-              <Button type="submit" size="sm" disabled={busyAction || !closeSummary.trim()}>
+              <Button type="submit" size="sm" disabled={busyAction || !drafts.closeSummary.trim()}>
                 <T>Confirm close</T>
               </Button>
             </div>
@@ -613,8 +676,10 @@ function TaskboardDetailDrawerContent({
               type="text"
               size="sm"
               autoFocus
-              value={parkReasonInput}
-              onChange={(event) => setParkReasonInput(event.target.value)}
+              value={drafts.parkReasonInput}
+              onChange={(event) =>
+                setDraftField("parkReasonInput", event.target.value, task.parkReason)
+              }
               placeholder={gt("Reason for parking (optional)…")}
               aria-label={gt("Reason for parking")}
             />
@@ -623,7 +688,10 @@ function TaskboardDetailDrawerContent({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setParkFormOpen(false)}
+                onClick={() => {
+                  clearDraftFields(["parkReasonInput"]);
+                  setParkFormOpen(false);
+                }}
               >
                 <T>Cancel</T>
               </Button>
@@ -647,11 +715,14 @@ function TaskboardDetailDrawerContent({
               id={`tb-repo-${task.id}`}
               type="text"
               size="sm"
-              value={repoDraft}
-              onChange={(event) => setRepoDraft(event.target.value)}
+              value={drafts.repo}
+              onChange={(event) => setDraftField("repo", event.target.value, task.repo)}
               onBlur={() => {
-                if (repoDraft.trim() !== task.repo) {
-                  void handleFieldUpdate({ repo: repoDraft.trim() });
+                const trimmed = drafts.repo.trim();
+                if (trimmed !== task.repo) {
+                  void handleFieldUpdate({ repo: trimmed }, ["repo"]);
+                } else {
+                  clearDraftFields(["repo"]);
                 }
               }}
               placeholder={gt("e.g. t3code")}
@@ -668,7 +739,7 @@ function TaskboardDetailDrawerContent({
               onValueChange={(value) => {
                 const nextProjectId = !value || value === AUTO_PROJECT_VALUE ? "" : value;
                 if (nextProjectId !== task.projectId) {
-                  void handleFieldUpdate({ projectId: nextProjectId });
+                  void handleFieldUpdate({ projectId: nextProjectId }, []);
                 }
               }}
             >
@@ -697,11 +768,14 @@ function TaskboardDetailDrawerContent({
               id={`tb-next-${task.id}`}
               type="text"
               size="sm"
-              value={nextStepDraft}
-              onChange={(event) => setNextStepDraft(event.target.value)}
+              value={drafts.nextStep}
+              onChange={(event) => setDraftField("nextStep", event.target.value, task.nextStep)}
               onBlur={() => {
-                if (nextStepDraft.trim() !== task.nextStep) {
-                  void handleFieldUpdate({ nextStep: nextStepDraft.trim() });
+                const trimmed = drafts.nextStep.trim();
+                if (trimmed !== task.nextStep) {
+                  void handleFieldUpdate({ nextStep: trimmed }, ["nextStep"]);
+                } else {
+                  clearDraftFields(["nextStep"]);
                 }
               }}
               placeholder={gt("Concrete next action…")}
@@ -719,11 +793,16 @@ function TaskboardDetailDrawerContent({
                   id={`tb-park-${task.id}`}
                   type="text"
                   size="sm"
-                  value={parkReasonDraft}
-                  onChange={(event) => setParkReasonDraft(event.target.value)}
+                  value={drafts.parkReason}
+                  onChange={(event) =>
+                    setDraftField("parkReason", event.target.value, task.parkReason)
+                  }
                   onBlur={() => {
-                    if (parkReasonDraft.trim() !== task.parkReason) {
-                      void handleFieldUpdate({ parkReason: parkReasonDraft.trim() });
+                    const trimmed = drafts.parkReason.trim();
+                    if (trimmed !== task.parkReason) {
+                      void handleFieldUpdate({ parkReason: trimmed }, ["parkReason"]);
+                    } else {
+                      clearDraftFields(["parkReason"]);
                     }
                   }}
                   placeholder={gt("Why is this paused?")}
@@ -733,7 +812,7 @@ function TaskboardDetailDrawerContent({
           </div>
         </section>
 
-        {/* Description Section */}
+        {/* Description Section (15px / 1.75) */}
         <section className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-muted-foreground">
@@ -750,9 +829,11 @@ function TaskboardDetailDrawerContent({
             <div className="flex flex-col gap-2">
               <Textarea
                 rows={3}
-                value={descriptionDraft}
+                value={drafts.description}
                 autoFocus
-                onChange={(event) => setDescriptionDraft(event.target.value)}
+                onChange={(event) =>
+                  setDraftField("description", event.target.value, task.description)
+                }
                 placeholder={gt("Describe context, constraints, or acceptance criteria…")}
               />
               <div className="flex justify-end gap-2">
@@ -761,7 +842,7 @@ function TaskboardDetailDrawerContent({
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    setDescriptionDraft(task.description);
+                    clearDraftFields(["description"]);
                     setEditingDescription(false);
                   }}
                 >
@@ -789,7 +870,8 @@ function TaskboardDetailDrawerContent({
                 }
               }}
               className={cn(
-                "cursor-pointer rounded-md px-1 py-0.5 text-sm leading-relaxed whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                styles.drawerBodyText,
+                "cursor-pointer rounded-md px-1 py-0.5 whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                 task.description.trim() ? "text-foreground" : "text-muted-foreground",
               )}
             >

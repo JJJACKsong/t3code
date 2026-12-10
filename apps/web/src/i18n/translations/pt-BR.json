@@ -3156,6 +3156,8 @@
   "1e358a7392662403": "Entrada de inicialização do terminal inválida",
   "78afe8f657a424b5": "Este ambiente não conseguiu informar o uso.",
   "7e007018635dcd2b": "Esta conexão não pode alterar threads nem projetos.",
+  "25482617e5b6298b": "Taskboard ({count})",
+  "08d998274d661e13": "Taskboard",
   "4eb1f1963d5e7a3c": "Copied task prompt for AI",
   "452699245c503f2f": "Failed to copy task prompt",
   "b6d76013e67619a8": "Copy prompt for AI",
@@ -3215,6 +3217,7 @@
   "f9620aff574410af": "Parked",
   "dbe9d33c27a85860": "Task update failed",
   "45ed45ed7387ccfb": "Copied commit SHA",
+  "670a368bf4e440e4": "Auto match by repo or Scratch",
   "89584efbb3a30de3": "Delete task",
   "61fe812295758329": "Close drawer",
   "cb2b79738f64138d": "Task title",
@@ -3228,7 +3231,6 @@
   "844958d679260a91": "Reason for parking (optional)…",
   "65e761362b5b00a1": "Reason for parking",
   "a257fe9660a1f003": "e.g. t3code",
-  "670a368bf4e440e4": "Auto match by repo or Scratch",
   "b8c5929cfaae5692": "Concrete next action…",
   "fce5ecfd990d1a50": "Why is this paused?",
   "421ab9bc258e72ce": "Describe context, constraints, or acceptance criteria…",
@@ -3281,6 +3283,52 @@
   "c18fc739749b5a07": "No completed tasks yet.",
   "d120e06612b46b4f": "No completed tasks match this filter.",
   "182049c015041be2": "Reopen",
+  "46f262dee1a5cb51": "Done: {count} ({pct}%)",
+  "7976de857ac9b78a": "In progress: {count} ({pct}%)",
+  "6c8f6662520a05b2": "To do: {count} ({pct}%)",
+  "51ef1c47b902f115": "Parked: {count} ({pct}%)",
+  "f2f31f5490f53bf2": "Taskboard overview",
+  "fba78becbacaeddb": "Status distribution",
+  "61f93b0b264c0be6": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "% done"
+  ],
+  "0adddc83d185c67e": [
+    "In progress ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "80369c08c15f396a": [
+    "To do ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "3c1b4e3e3b4625c9": [
+    "Parked ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "4efa009ed851c7ea": [
+    "Done ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "bb6edb7289fb1b7d": "Task title cannot be empty",
   "55342ab7a97ffbfe": "Failed to create task",
   "6df5f9c7d33e9dc2": "Failed to reorder task",
@@ -12298,8 +12346,6 @@
   "300a948f90c4d75c": "Voltar",
   "2a50e229df85d553": "Avançar",
   "8aa6404c8018ea67": "Início do T3 Code",
-  "25482617e5b6298b": "Taskboard ({count})",
-  "08d998274d661e13": "Taskboard",
   "8e9626aa27cb188a": "Issues",
   "9d2fc1003e82feb1": "Uso",
   "20283eb1dd6119f9": "{count, plural, one {{count} anexo} other {{count} anexos}}",

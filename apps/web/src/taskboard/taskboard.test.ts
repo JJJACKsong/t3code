@@ -9,13 +9,17 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
+  clearTaskDraftOverrides,
   computeColumnReorder,
+  computeTaskboardSummary,
   isSafeHttpUrl,
   isStaleDoingTask,
   parseQuickEntryInput,
   projectTaskTimeline,
   resolveDefaultTaskboardEnvironmentId,
   resolveTargetProjectForTask,
+  resolveTaskDraftFields,
+  updateTaskDraftOverride,
 } from "./taskboard.logic";
 
 function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
@@ -289,5 +293,73 @@ describe("projectTaskTimeline & helpers", () => {
         connectedEnvironmentIds: [env2, env1],
       }),
     ).toBe(env1);
+  });
+});
+
+describe("taskboard draft preservation & summary metrics", () => {
+  it("preserves dirty draft overrides while syncing untouched fields from live updates", () => {
+    const initial = makeTask({
+      title: "Original title",
+      description: "Initial background",
+      nextStep: "Old step",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    });
+
+    let overrides = updateTaskDraftOverride(
+      {},
+      "description",
+      "Unsaved local draft edits",
+      initial.description,
+    );
+    overrides = updateTaskDraftOverride(
+      overrides,
+      "closeSummary",
+      "Draft completion note",
+      initial.closeSummary,
+    );
+
+    const serverPush = makeTask({
+      title: "Updated from server",
+      description: "Server touched description",
+      nextStep: "Fresh next step from agent",
+      updatedAt: "2026-12-01T10:05:00.000Z",
+    });
+
+    const resolved = resolveTaskDraftFields(serverPush, overrides);
+    expect(resolved.description).toBe("Unsaved local draft edits");
+    expect(resolved.closeSummary).toBe("Draft completion note");
+    expect(resolved.title).toBe("Updated from server");
+    expect(resolved.nextStep).toBe("Fresh next step from agent");
+
+    const cleared = clearTaskDraftOverrides(overrides, ["description"]);
+    expect(resolveTaskDraftFields(serverPush, cleared).description).toBe(
+      "Server touched description",
+    );
+  });
+
+  it("computes overview distribution counts, completion rate, and totals", () => {
+    const summary = computeTaskboardSummary([
+      makeTask({ id: 1, status: "done", relayCount: 2, commitCount: 3 }),
+      makeTask({ id: 2, status: "doing", relayCount: 1, commitCount: 2 }),
+      makeTask({ id: 3, status: "todo", relayCount: 0, commitCount: 0 }),
+      makeTask({ id: 4, status: "parked", relayCount: 1, commitCount: 1 }),
+    ]);
+
+    expect(summary).toEqual({
+      total: 4,
+      todo: 1,
+      doing: 1,
+      parked: 1,
+      done: 1,
+      active: 3,
+      completionRate: 25,
+      totalRelays: 4,
+      totalCommits: 6,
+      donePct: 25,
+      doingPct: 25,
+      todoPct: 25,
+      parkedPct: 25,
+    });
+    expect(computeTaskboardSummary([]).completionRate).toBe(0);
   });
 });

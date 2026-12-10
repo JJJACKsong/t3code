@@ -279,3 +279,141 @@ export function buildTaskRelayPrompt(
   );
   return lines.join("\n");
 }
+
+export interface TaskboardDraftOverrides {
+  readonly title?: string;
+  readonly repo?: string;
+  readonly nextStep?: string;
+  readonly parkReason?: string;
+  readonly description?: string;
+  readonly closeSummary?: string;
+  readonly closePrUrl?: string;
+  readonly closeCommit?: string;
+  readonly parkReasonInput?: string;
+}
+
+export interface ResolvedTaskboardDraftFields {
+  readonly title: string;
+  readonly repo: string;
+  readonly nextStep: string;
+  readonly parkReason: string;
+  readonly description: string;
+  readonly closeSummary: string;
+  readonly closePrUrl: string;
+  readonly closeCommit: string;
+  readonly parkReasonInput: string;
+}
+
+export function resolveTaskDraftFields(
+  task: Pick<
+    TaskboardTask,
+    | "title"
+    | "repo"
+    | "nextStep"
+    | "parkReason"
+    | "description"
+    | "closeSummary"
+    | "prUrl"
+    | "closeCommit"
+  >,
+  overrides: TaskboardDraftOverrides,
+): ResolvedTaskboardDraftFields {
+  return {
+    title: overrides.title ?? task.title,
+    repo: overrides.repo ?? task.repo,
+    nextStep: overrides.nextStep ?? task.nextStep,
+    parkReason: overrides.parkReason ?? task.parkReason,
+    description: overrides.description ?? task.description,
+    closeSummary: overrides.closeSummary ?? task.closeSummary,
+    closePrUrl: overrides.closePrUrl ?? task.prUrl,
+    closeCommit: overrides.closeCommit ?? task.closeCommit,
+    parkReasonInput: overrides.parkReasonInput ?? task.parkReason,
+  };
+}
+
+export function updateTaskDraftOverride<K extends keyof TaskboardDraftOverrides>(
+  overrides: TaskboardDraftOverrides,
+  field: K,
+  nextValue: string,
+  serverValue: string,
+): TaskboardDraftOverrides {
+  if (nextValue === serverValue) {
+    if (!(field in overrides)) return overrides;
+    const next = { ...overrides };
+    delete next[field];
+    return next;
+  }
+  return { ...overrides, [field]: nextValue };
+}
+
+export function clearTaskDraftOverrides(
+  overrides: TaskboardDraftOverrides,
+  fields: ReadonlyArray<keyof TaskboardDraftOverrides>,
+): TaskboardDraftOverrides {
+  let changed = false;
+  const next = { ...overrides };
+  for (const field of fields) {
+    if (field in next) {
+      delete next[field];
+      changed = true;
+    }
+  }
+  return changed ? next : overrides;
+}
+
+export interface TaskboardSummaryMetrics {
+  readonly total: number;
+  readonly todo: number;
+  readonly doing: number;
+  readonly parked: number;
+  readonly done: number;
+  readonly active: number;
+  readonly completionRate: number;
+  readonly totalRelays: number;
+  readonly totalCommits: number;
+  readonly donePct: number;
+  readonly doingPct: number;
+  readonly todoPct: number;
+  readonly parkedPct: number;
+}
+
+export function computeTaskboardSummary(
+  tasks: ReadonlyArray<Pick<TaskboardTask, "status" | "relayCount" | "commitCount">>,
+): TaskboardSummaryMetrics {
+  let todo = 0;
+  let doing = 0;
+  let parked = 0;
+  let done = 0;
+  let totalRelays = 0;
+  let totalCommits = 0;
+
+  for (const task of tasks) {
+    if (task.status === "todo") todo += 1;
+    else if (task.status === "doing") doing += 1;
+    else if (task.status === "parked") parked += 1;
+    else done += 1;
+    totalRelays += task.relayCount;
+    totalCommits += task.commitCount;
+  }
+
+  const total = todo + doing + parked + done;
+  const active = todo + doing + parked;
+  const completionRate = total > 0 ? Math.round((done / total) * 100) : 0;
+  const toPct = (count: number) => (total > 0 ? (count / total) * 100 : 0);
+
+  return {
+    total,
+    todo,
+    doing,
+    parked,
+    done,
+    active,
+    completionRate,
+    totalRelays,
+    totalCommits,
+    donePct: toPct(done),
+    doingPct: toPct(doing),
+    todoPct: toPct(todo),
+    parkedPct: toPct(parked),
+  };
+}

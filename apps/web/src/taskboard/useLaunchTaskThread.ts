@@ -65,164 +65,167 @@ export function useLaunchTaskThread() {
   });
   const [launchingTaskId, setLaunchingTaskId] = useState<number | null>(null);
 
-  const launchTaskThread = async (
+  const runLaunchTaskThread = async (
+    environmentId: EnvironmentId,
+    task: TaskboardTask,
+    events: ReadonlyArray<TaskboardEvent>,
+  ): Promise<boolean> => {
+    const projects = readProjects();
+    let project = resolveTargetProjectForTask(task, projects, environmentId);
+
+    if (!project) {
+      const scratchResult = await runAtomCommand(
+        registry,
+        projectEnvironment.openScratch,
+        { environmentId, input: {} },
+        { label: "taskboard:open-scratch", reportFailure: false, reportDefect: true },
+      );
+      if (scratchResult._tag === "Success") {
+        project = scratchResult.value;
+      } else {
+        project = projects.find((candidate) => candidate.environmentId === environmentId) ?? null;
+      }
+    }
+
+    if (!project) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not start task thread")),
+          description: m(msg("No project is available in this environment.")),
+        }),
+      );
+      return false;
+    }
+
+    const envConfig = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+    const serverSettings = envConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
+    const providers = envConfig?.providers ?? [];
+    const projectSettings = resolveProjectSettings(serverSettings, project.id, project);
+    const configuredDefault = projectSettings.settings.defaultModelSelection ?? null;
+    const fallbackResolution = resolveNewThreadModelSelection({
+      defaultSelection:
+        configuredDefault ??
+        resolveProjectDefaultProviderModelSelection(providers, serverSettings, project.id),
+      fallbackSelection: serverSettings.fallbackModelSelection ?? null,
+      providers,
+      settings: serverSettings,
+      projectId: project.id,
+      now: Date.now(),
+    });
+    const modelSelection = fallbackResolution.fallback
+      ? fallbackResolution.selection
+      : configuredDefault;
+
+    const prompt = buildTaskRelayPrompt(task, events);
+    const threadTitle = buildTaskThreadTitle(task);
+    const hasUsableModel =
+      modelSelection !== null &&
+      modelSelection.model.trim().length > 0 &&
+      modelSelection.instanceId !== NO_PROVIDER_MODEL_SELECTION.instanceId;
+
+    if (!hasUsableModel) {
+      await handleNewThread(scopeProjectRef(environmentId, project.id), { prompt });
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("Opened pre-filled draft")),
+          description: m(
+            msg("No default model is configured in this environment. Pick a model to send."),
+          ),
+        }),
+      );
+      return true;
+    }
+
+    const threadId = newThreadId();
+    const createdAt = new Date().toISOString();
+    const startResult = await startThreadTurn({
+      environmentId,
+      input: {
+        threadId,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: prompt,
+          attachments: [],
+        },
+        modelSelection,
+        titleSeed: threadTitle,
+        runtimeMode: projectSettings.settings.defaultRuntimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        bootstrap: {
+          createThread: {
+            projectId: project.id,
+            title: threadTitle,
+            modelSelection,
+            runtimeMode: projectSettings.settings.defaultRuntimeMode,
+            interactionMode: DEFAULT_INTERACTION_MODE,
+            branch: null,
+            worktreePath: null,
+            createdAt,
+          },
+        },
+        resendAfterSocketLoss: false,
+      },
+    });
+
+    if (startResult._tag === "Failure") {
+      if (isAtomCommandInterrupted(startResult)) return false;
+      const failure = squashAtomCommandFailure(startResult);
+      await handleNewThread(scopeProjectRef(environmentId, project.id), { prompt });
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Switched to pre-filled draft")),
+          description:
+            thrownErrorMessage(failure, m) ??
+            m(msg("Could not launch directly; opened a pre-filled draft instead.")),
+        }),
+      );
+      return true;
+    }
+
+    const claimResult = await runAtomCommand(
+      registry,
+      taskboardEnvironment.claim,
+      {
+        environmentId,
+        input: {
+          id: task.id,
+          threadId,
+          threadTitle,
+          actor: "user",
+          envId: environmentId,
+        },
+      },
+      { label: "taskboard:claim-launched", reportFailure: false, reportDefect: true },
+    );
+    if (claimResult._tag === "Failure" && !isAtomCommandInterrupted(claimResult)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Thread started, but task claim failed")),
+          description: thrownErrorMessage(squashAtomCommandFailure(claimResult), m) ?? undefined,
+        }),
+      );
+    }
+
+    await router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams({ environmentId, threadId }),
+    });
+    return true;
+  };
+
+  const launchTaskThread = (
     environmentId: EnvironmentId,
     task: TaskboardTask,
     events: ReadonlyArray<TaskboardEvent> = [],
   ): Promise<boolean> => {
-    if (launchingTaskId !== null) return false;
+    if (launchingTaskId !== null) return Promise.resolve(false);
     setLaunchingTaskId(task.id);
-    try {
-      const projects = readProjects();
-      let project = resolveTargetProjectForTask(task, projects, environmentId);
-
-      if (!project) {
-        const scratchResult = await runAtomCommand(
-          registry,
-          projectEnvironment.openScratch,
-          { environmentId, input: {} },
-          { label: "taskboard:open-scratch", reportFailure: false, reportDefect: true },
-        );
-        if (scratchResult._tag === "Success") {
-          project = scratchResult.value;
-        } else {
-          project = projects.find((candidate) => candidate.environmentId === environmentId) ?? null;
-        }
-      }
-
-      if (!project) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("Could not start task thread")),
-            description: m(msg("No project is available in this environment.")),
-          }),
-        );
-        return false;
-      }
-
-      const envConfig = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
-      const serverSettings = envConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
-      const providers = envConfig?.providers ?? [];
-      const projectSettings = resolveProjectSettings(serverSettings, project.id, project);
-      const configuredDefault = projectSettings.settings.defaultModelSelection ?? null;
-      const fallbackResolution = resolveNewThreadModelSelection({
-        defaultSelection:
-          configuredDefault ??
-          resolveProjectDefaultProviderModelSelection(providers, serverSettings, project.id),
-        fallbackSelection: serverSettings.fallbackModelSelection ?? null,
-        providers,
-        settings: serverSettings,
-        projectId: project.id,
-        now: Date.now(),
-      });
-      const modelSelection = fallbackResolution.fallback
-        ? fallbackResolution.selection
-        : configuredDefault;
-
-      const prompt = buildTaskRelayPrompt(task, events);
-      const threadTitle = buildTaskThreadTitle(task);
-      const hasUsableModel =
-        modelSelection !== null &&
-        modelSelection.model.trim().length > 0 &&
-        modelSelection.instanceId !== NO_PROVIDER_MODEL_SELECTION.instanceId;
-
-      if (!hasUsableModel) {
-        await handleNewThread(scopeProjectRef(environmentId, project.id), { prompt });
-        toastManager.add(
-          stackedThreadToast({
-            type: "info",
-            title: m(msg("Opened pre-filled draft")),
-            description: m(
-              msg("No default model is configured in this environment. Pick a model to send."),
-            ),
-          }),
-        );
-        return true;
-      }
-
-      const threadId = newThreadId();
-      const createdAt = new Date().toISOString();
-      const startResult = await startThreadTurn({
-        environmentId,
-        input: {
-          threadId,
-          message: {
-            messageId: newMessageId(),
-            role: "user",
-            text: prompt,
-            attachments: [],
-          },
-          modelSelection,
-          titleSeed: threadTitle,
-          runtimeMode: projectSettings.settings.defaultRuntimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
-          bootstrap: {
-            createThread: {
-              projectId: project.id,
-              title: threadTitle,
-              modelSelection,
-              runtimeMode: projectSettings.settings.defaultRuntimeMode,
-              interactionMode: DEFAULT_INTERACTION_MODE,
-              branch: null,
-              worktreePath: null,
-              createdAt,
-            },
-          },
-          resendAfterSocketLoss: false,
-        },
-      });
-
-      if (startResult._tag === "Failure") {
-        if (isAtomCommandInterrupted(startResult)) return false;
-        const failure = squashAtomCommandFailure(startResult);
-        await handleNewThread(scopeProjectRef(environmentId, project.id), { prompt });
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: m(msg("Switched to pre-filled draft")),
-            description:
-              thrownErrorMessage(failure, m) ??
-              m(msg("Could not launch directly; opened a pre-filled draft instead.")),
-          }),
-        );
-        return true;
-      }
-
-      const claimResult = await runAtomCommand(
-        registry,
-        taskboardEnvironment.claim,
-        {
-          environmentId,
-          input: {
-            id: task.id,
-            threadId,
-            threadTitle,
-            actor: "user",
-            envId: environmentId,
-            ...(task.nextStep.trim() ? { nextStep: task.nextStep } : {}),
-          },
-        },
-        { label: "taskboard:claim-launched", reportFailure: false, reportDefect: true },
-      );
-      if (claimResult._tag === "Failure" && !isAtomCommandInterrupted(claimResult)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: m(msg("Thread started, but task claim failed")),
-            description: thrownErrorMessage(squashAtomCommandFailure(claimResult), m) ?? undefined,
-          }),
-        );
-      }
-
-      await router.navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams({ environmentId, threadId }),
-      });
-      return true;
-    } finally {
-      setLaunchingTaskId(null);
-    }
+    return runLaunchTaskThread(environmentId, task, events).finally(() => setLaunchingTaskId(null));
   };
 
   return { launchTaskThread, launchingTaskId };

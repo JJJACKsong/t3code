@@ -1,0 +1,54 @@
+import { useNavigate } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import { KanbanSquareIcon } from "lucide-react";
+import { SidebarMenuButton, SidebarMenuItem, useSidebar } from "~/components/ui/sidebar";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useActiveTaskboardCount, useDefaultTaskboardEnvironmentId } from "./taskboardAtoms";
+
+export function SidebarTaskboardNavItem() {
+  const navigate = useNavigate();
+  const gt = useGT();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const activeTaskboardEnvId = useDefaultTaskboardEnvironmentId();
+  const activeTaskboardCount = useActiveTaskboardCount(activeTaskboardEnvId);
+
+  const label =
+    activeTaskboardCount > 0
+      ? gt("Taskboard ({count})", { count: activeTaskboardCount })
+      : gt("Taskboard", { $context: "sidebar link to the taskboard" });
+
+  const handleClick = () => {
+    if (isMobile) {
+      setOpenMobile(false);
+    }
+    void navigate({ to: "/board" });
+  };
+
+  return (
+    <SidebarMenuItem className="shrink-0">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <SidebarMenuButton
+              aria-label={label}
+              onClick={handleClick}
+              size="icon"
+              className="relative overflow-visible @max-[13.75rem]/sidebar-footer:size-7"
+            >
+              <KanbanSquareIcon />
+              {activeTaskboardCount > 0 ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-3xs leading-none font-semibold text-primary-foreground tabular-nums ring-1 ring-sidebar"
+                >
+                  {activeTaskboardCount > 99 ? "99+" : activeTaskboardCount}
+                </span>
+              ) : null}
+            </SidebarMenuButton>
+          }
+        />
+        <TooltipPopup side="top">{label}</TooltipPopup>
+      </Tooltip>
+    </SidebarMenuItem>
+  );
+}
