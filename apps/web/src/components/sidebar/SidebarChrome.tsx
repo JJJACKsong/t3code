@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  KanbanSquareIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -37,6 +43,10 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+import {
+  useActiveTaskboardCount,
+  useDefaultTaskboardEnvironmentId,
+} from "../../taskboard/taskboardAtoms";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -204,10 +214,12 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
+  badgeCount,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
+  badgeCount?: number;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
@@ -218,9 +230,17 @@ function SidebarUtilityItem({
               aria-label={label}
               onClick={onClick}
               size="icon"
-              className="@max-[13.75rem]/sidebar-footer:size-7"
+              className="relative overflow-visible @max-[13.75rem]/sidebar-footer:size-7"
             >
               {icon}
+              {badgeCount !== undefined && badgeCount > 0 ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-3xs leading-none font-semibold text-primary-foreground tabular-nums ring-1 ring-sidebar"
+                >
+                  {badgeCount > 99 ? "99+" : badgeCount}
+                </span>
+              ) : null}
             </SidebarMenuButton>
           }
         />
@@ -245,6 +265,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const activeTaskboardEnvId = useDefaultTaskboardEnvironmentId();
+  const activeTaskboardCount = useActiveTaskboardCount(activeTaskboardEnvId);
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -260,6 +282,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const handleIssuesClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
+  };
+  const handleBoardClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/board" });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -277,6 +303,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     closeMobileSidebar();
     void navigateToMainApp();
   };
+
+  const boardLabel =
+    activeTaskboardCount > 0
+      ? gt("Taskboard ({count})", { count: activeTaskboardCount })
+      : gt("Taskboard", { $context: "sidebar link to the taskboard" });
 
   return (
     <SidebarMenu className="@container/sidebar-footer flex-row items-center">
@@ -310,6 +341,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               onClick={handleIssuesClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<KanbanSquareIcon />}
+            label={boardLabel}
+            badgeCount={activeTaskboardCount}
+            onClick={handleBoardClick}
+          />
           <SidebarUtilityItem
             icon={<ChartNoAxesColumnIcon />}
             label={gt("Usage")}

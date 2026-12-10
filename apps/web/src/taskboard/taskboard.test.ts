@@ -1,0 +1,293 @@
+import {
+  EnvironmentId,
+  ProjectId,
+  type TaskboardEvent,
+  type TaskboardTask,
+} from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  buildTaskRelayPrompt,
+  buildTaskThreadTitle,
+  computeColumnReorder,
+  isSafeHttpUrl,
+  isStaleDoingTask,
+  parseQuickEntryInput,
+  projectTaskTimeline,
+  resolveDefaultTaskboardEnvironmentId,
+  resolveTargetProjectForTask,
+} from "./taskboard.logic";
+
+function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
+  return {
+    id: 1,
+    title: "Implement taskboard UI",
+    description: "",
+    status: "todo",
+    repo: "",
+    projectId: "",
+    parkReason: "",
+    nextStep: "",
+    currentThreadId: "",
+    currentThreadTitle: "",
+    closeSummary: "",
+    prUrl: "",
+    closeCommit: "",
+    closedThreadId: "",
+    sortOrder: 0,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    closedAt: null,
+    relayCount: 0,
+    commitCount: 0,
+    ...overrides,
+  };
+}
+
+function makeProject(overrides: Partial<EnvironmentProject> = {}): EnvironmentProject {
+  return {
+    id: ProjectId.make("proj-1"),
+    environmentId: EnvironmentId.make("env-local"),
+    title: "t3code",
+    workspaceRoot: "/Users/dev/Documents/t3code",
+    repositoryIdentity: {
+      canonicalKey: "github:acme/t3code",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/acme/t3code",
+      },
+      owner: "acme",
+      name: "t3code",
+    },
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeEvent(overrides: Partial<TaskboardEvent> = {}): TaskboardEvent {
+  return {
+    id: 1,
+    taskId: 1,
+    kind: "created",
+    actor: "user",
+    threadId: "",
+    threadTitle: "",
+    envId: "",
+    repo: "",
+    commitSha: "",
+    prUrl: "",
+    message: "created",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("parseQuickEntryInput", () => {
+  it("parses @repo prefix and trims whitespace", () => {
+    expect(parseQuickEntryInput("  @workbench   Fix shortcut  ")).toEqual({
+      ok: true,
+      repo: "workbench",
+      title: "Fix shortcut",
+    });
+  });
+
+  it("rejects blank or repo-only inputs", () => {
+    expect(parseQuickEntryInput("   ")).toEqual({ ok: false });
+    expect(parseQuickEntryInput("@workbench   ")).toEqual({ ok: false });
+  });
+
+  it("keeps plain titles without @repo", () => {
+    expect(parseQuickEntryInput("Audit dark mode contrast")).toEqual({
+      ok: true,
+      repo: "",
+      title: "Audit dark mode contrast",
+    });
+  });
+});
+
+describe("resolveTargetProjectForTask", () => {
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const projects: EnvironmentProject[] = [
+    makeProject({
+      id: ProjectId.make("proj-a1"),
+      environmentId: envA,
+      title: "Workbench UI",
+      workspaceRoot: "/code/workbench",
+      repositoryIdentity: null,
+    }),
+    makeProject({
+      id: ProjectId.make("proj-a2"),
+      environmentId: envA,
+      title: "T3 Code",
+      workspaceRoot: "/code/t3code",
+      repositoryIdentity: {
+        canonicalKey: "github:t3tools/t3code",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/t3tools/t3code",
+        },
+        owner: "t3tools",
+        name: "t3code",
+      },
+    }),
+    makeProject({
+      id: ProjectId.make("proj-b1"),
+      environmentId: envB,
+      title: "workbench",
+      workspaceRoot: "/remote/workbench",
+      repositoryIdentity: null,
+    }),
+  ];
+
+  it("prefers exact projectId in the target environment", () => {
+    const matched = resolveTargetProjectForTask(
+      { projectId: "proj-a2", repo: "workbench" },
+      projects,
+      envA,
+    );
+    expect(matched?.id).toBe("proj-a2");
+  });
+
+  it("matches by repo against workspaceRoot basename or repositoryIdentity", () => {
+    expect(
+      resolveTargetProjectForTask({ projectId: "", repo: "workbench" }, projects, envA)?.id,
+    ).toBe("proj-a1");
+    expect(
+      resolveTargetProjectForTask({ projectId: "", repo: "t3tools/t3code" }, projects, envA)?.id,
+    ).toBe("proj-a2");
+    expect(
+      resolveTargetProjectForTask({ projectId: "", repo: "missing" }, projects, envA),
+    ).toBeNull();
+  });
+
+  it("never leaks matches across environments", () => {
+    expect(
+      resolveTargetProjectForTask({ projectId: "proj-a1", repo: "t3code" }, projects, envB),
+    ).toBeNull();
+  });
+});
+
+describe("computeColumnReorder", () => {
+  const tasks = [
+    makeTask({ id: 1, status: "todo", sortOrder: 0 }),
+    makeTask({ id: 2, status: "todo", sortOrder: 10 }),
+    makeTask({ id: 3, status: "doing", sortOrder: 0 }),
+    makeTask({ id: 4, status: "doing", sortOrder: 10 }),
+  ];
+
+  it("reorders within the same column before a target card", () => {
+    expect(
+      computeColumnReorder({
+        tasks,
+        movingTaskId: 2,
+        targetStatus: "todo",
+        beforeTaskId: 1,
+      }),
+    ).toEqual({ orderedIds: [2, 1], changed: true });
+  });
+
+  it("detects no-op drops in the same position", () => {
+    expect(
+      computeColumnReorder({
+        tasks,
+        movingTaskId: 1,
+        targetStatus: "todo",
+        beforeTaskId: 2,
+      }),
+    ).toEqual({ orderedIds: [1, 2], changed: false });
+  });
+
+  it("appends cross-column move to tail when beforeTaskId is null", () => {
+    expect(
+      computeColumnReorder({
+        tasks,
+        movingTaskId: 1,
+        targetStatus: "doing",
+        beforeTaskId: null,
+      }),
+    ).toEqual({ orderedIds: [3, 4, 1], changed: true });
+  });
+});
+
+describe("buildTaskThreadTitle & buildTaskRelayPrompt", () => {
+  it("builds stable thread title and structured prompt", () => {
+    const task = makeTask({
+      id: 42,
+      title: "Polish drawer timeline alignment",
+      repo: "t3code",
+      description: "Ensure nodes align with capsule buttons.",
+      nextStep: "Verify mobile dark mode",
+    });
+    expect(buildTaskThreadTitle(task)).toBe("#42 Polish drawer timeline alignment");
+    const prompt = buildTaskRelayPrompt(task, [
+      makeEvent({ id: 1, kind: "claim", threadId: "th-1", message: "Started" }),
+    ]);
+    expect(prompt).toContain("Task #42: Polish drawer timeline alignment");
+    expect(prompt).toContain("Repo: t3code");
+    expect(prompt).toContain("Next step: Verify mobile dark mode");
+    expect(prompt).toContain("claim (th-1): Started");
+    expect(prompt).toContain("taskboard_close");
+  });
+});
+
+describe("projectTaskTimeline & helpers", () => {
+  it("tracks relay rounds and dedupes thread summaries", () => {
+    const task = makeTask({
+      status: "doing",
+      currentThreadId: "th-2",
+      currentThreadTitle: "Updated Session Two",
+    });
+    const events: TaskboardEvent[] = [
+      makeEvent({ id: 1, kind: "created" }),
+      makeEvent({ id: 2, kind: "claim", threadId: "th-1", threadTitle: "First", envId: "env-1" }),
+      makeEvent({ id: 3, kind: "commit", commitSha: "abcdef123456", message: "fix" }),
+      makeEvent({ id: 4, kind: "handoff", threadId: "th-2", threadTitle: "", envId: "env-1" }),
+    ];
+    const projection = projectTaskTimeline(task, events);
+    expect(projection.roundByEventId.get(2)).toBe(1);
+    expect(projection.roundByEventId.get(4)).toBe(2);
+    expect(projection.relays).toEqual([
+      { round: 1, threadId: "th-1", threadTitle: "First", envId: "env-1" },
+      { round: 2, threadId: "th-2", threadTitle: "Updated Session Two", envId: "env-1" },
+    ]);
+  });
+
+  it("validates http/https URLs and stale doing threshold", () => {
+    expect(isSafeHttpUrl("https://github.com/org/repo/pull/1")).toBe(true);
+    expect(isSafeHttpUrl("javascript:alert(1)")).toBe(false);
+    const now = Date.parse("2026-12-10T10:00:00.000Z");
+    expect(isStaleDoingTask({ status: "doing", updatedAt: "2026-12-06T09:00:00.000Z" }, now)).toBe(
+      true,
+    );
+    expect(isStaleDoingTask({ status: "doing", updatedAt: "2026-12-09T09:00:00.000Z" }, now)).toBe(
+      false,
+    );
+  });
+
+  it("resolves default environment id cleanly", () => {
+    const env1 = EnvironmentId.make("env-1");
+    const env2 = EnvironmentId.make("env-2");
+    expect(
+      resolveDefaultTaskboardEnvironmentId({
+        sidebarScopeEnvironmentId: env2,
+        localEnvironmentId: env1,
+        primaryEnvironmentId: env1,
+        connectedEnvironmentIds: [env1, env2],
+      }),
+    ).toBe(env2);
+    expect(
+      resolveDefaultTaskboardEnvironmentId({
+        sidebarScopeEnvironmentId: null,
+        localEnvironmentId: env1,
+        primaryEnvironmentId: null,
+        connectedEnvironmentIds: [env2, env1],
+      }),
+    ).toBe(env1);
+  });
+});
