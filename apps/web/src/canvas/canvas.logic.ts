@@ -1,0 +1,529 @@
+import type {
+  Canvas,
+  CanvasDetail,
+  CanvasEdge,
+  CanvasEdgeKind,
+  CanvasMoveNodesInput,
+  CanvasNode,
+  CanvasNodeColor,
+  CanvasNodeKind,
+} from "@t3tools/contracts";
+import type { Edge, Node } from "@xyflow/react";
+
+export const GROUP_PADDING_TOP = 64;
+export const GROUP_PADDING_X = 32;
+export const GROUP_PADDING_BOTTOM = 32;
+
+export const DEFAULT_NODE_WIDTH = 240;
+export const DEFAULT_NODE_HEIGHT = 140;
+export const DEFAULT_GROUP_WIDTH = 560;
+export const DEFAULT_GROUP_HEIGHT = 360;
+
+const DIVERGE_GAP_X = 88;
+const COLLISION_GAP = 28;
+
+export interface CanvasFlowNodeHandlers {
+  readonly onCommitTitle: (id: string, title: string) => void;
+  readonly onCancelEdit: () => void;
+  readonly onStartEdit: (id: string) => void;
+  readonly onOpenLinkedTask: (taskId: number) => void;
+}
+
+export type CanvasFlowNodeData = CanvasFlowNodeHandlers & {
+  [key: string]: unknown;
+  readonly node: CanvasNode;
+  readonly isEditing: boolean;
+};
+
+export interface CanvasFlowEdgeHandlers {
+  readonly onCommitLabel: (id: string, label: string) => void;
+  readonly onCancelEdit: () => void;
+  readonly onStartEdit: (id: string) => void;
+}
+
+export type CanvasFlowEdgeData = CanvasFlowEdgeHandlers & {
+  [key: string]: unknown;
+  readonly edge: CanvasEdge;
+  readonly isEditing: boolean;
+};
+
+export type CanvasFlowNode = Node<CanvasFlowNodeData, "canvasCard" | "canvasGroup">;
+export type CanvasFlowEdge = Edge<CanvasFlowEdgeData, "canvasEdge">;
+
+function compareElementIds(a: { readonly id: string }, b: { readonly id: string }): number {
+  return a.id.localeCompare(b.id, "en", { numeric: true });
+}
+
+function resolveValidParentMap(
+  nodes: ReadonlyArray<Pick<CanvasNode, "id" | "kind" | "parentId">>,
+): Map<string, string | null> {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const resolved = new Map<string, string | null>();
+  for (const node of nodes) {
+    let current = node.parentId;
+    const seen = new Set([node.id]);
+    let valid = true;
+    while (current !== null) {
+      const parent = byId.get(current);
+      if (!parent || parent.kind !== "group" || seen.has(current)) {
+        valid = false;
+        break;
+      }
+      seen.add(current);
+      current = parent.parentId;
+    }
+    resolved.set(
+      node.id,
+      valid && node.parentId !== null && byId.get(node.parentId)?.kind === "group"
+        ? node.parentId
+        : null,
+    );
+  }
+  return resolved;
+}
+
+function computeParentDepth(id: string, parentMap: ReadonlyMap<string, string | null>): number {
+  let depth = 0;
+  let current = parentMap.get(id) ?? null;
+  const seen = new Set([id]);
+  while (current !== null && !seen.has(current)) {
+    seen.add(current);
+    depth += 1;
+    current = parentMap.get(current) ?? null;
+  }
+  return depth;
+}
+
+/**
+ * Maps backend absolute-coordinate CanvasNodes into ReactFlow nodes:
+ * - Groups are ordered before children (topologically by depth).
+ * - Child nodes convert their coordinates relative to their parent group.
+ */
+export function toFlowNodes(
+  canvasNodes: ReadonlyArray<CanvasNode>,
+  handlers: CanvasFlowNodeHandlers,
+  editingNodeId: string | null,
+  selectedNodeIds?: ReadonlySet<string>,
+): CanvasFlowNode[] {
+  const parentMap = resolveValidParentMap(canvasNodes);
+  const byId = new Map(canvasNodes.map((node) => [node.id, node]));
+  const ordered = [...canvasNodes].toSorted((a, b) => {
+    const depthDiff = computeParentDepth(a.id, parentMap) - computeParentDepth(b.id, parentMap);
+    if (depthDiff !== 0) return depthDiff;
+    if (a.kind === "group" && b.kind !== "group") return -1;
+    if (a.kind !== "group" && b.kind === "group") return 1;
+    return compareElementIds(a, b);
+  });
+
+  return ordered.map((node) => {
+    const parentId = parentMap.get(node.id) ?? null;
+    const parent = parentId !== null ? byId.get(parentId) : undefined;
+    const depth = computeParentDepth(node.id, parentMap);
+    const position = parent
+      ? { x: node.x - parent.x, y: node.y - parent.y }
+      : { x: node.x, y: node.y };
+
+    return {
+      id: node.id,
+      type: node.kind === "group" ? "canvasGroup" : "canvasCard",
+      position,
+      width: node.width,
+      height: node.height,
+      style: { width: node.width, height: node.height },
+      ...(parentId !== null ? { parentId } : {}),
+      ...(selectedNodeIds ? { selected: selectedNodeIds.has(node.id) } : {}),
+      zIndex: node.kind === "group" ? depth : 10 + depth,
+      data: {
+        node,
+        isEditing: editingNodeId === node.id,
+        ...handlers,
+      },
+    };
+  });
+}
+
+export function resolveEdgeHandles(
+  source: Pick<CanvasNode, "x" | "y" | "width" | "height"> | undefined,
+  target: Pick<CanvasNode, "x" | "y" | "width" | "height"> | undefined,
+): { readonly sourceHandle: string; readonly targetHandle: string } {
+  if (!source || !target) {
+    return { sourceHandle: "right", targetHandle: "left" };
+  }
+  const sourceCenterX = source.x + source.width / 2;
+  const sourceCenterY = source.y + source.height / 2;
+  const targetCenterX = target.x + target.width / 2;
+  const targetCenterY = target.y + target.height / 2;
+  const dx = targetCenterX - sourceCenterX;
+  const dy = targetCenterY - sourceCenterY;
+
+  if (Math.abs(dx) >= Math.abs(dy) * 0.65) {
+    return dx >= 0
+      ? { sourceHandle: "right", targetHandle: "left" }
+      : { sourceHandle: "left", targetHandle: "right" };
+  }
+  return dy >= 0
+    ? { sourceHandle: "bottom", targetHandle: "top" }
+    : { sourceHandle: "top", targetHandle: "bottom" };
+}
+
+export function toFlowEdges(
+  canvasEdges: ReadonlyArray<CanvasEdge>,
+  canvasNodes: ReadonlyArray<CanvasNode>,
+  handlers: CanvasFlowEdgeHandlers,
+  editingEdgeId: string | null,
+  selectedEdgeIds?: ReadonlySet<string>,
+): CanvasFlowEdge[] {
+  const byId = new Map(canvasNodes.map((node) => [node.id, node]));
+  return [...canvasEdges].toSorted(compareElementIds).map((edge) => {
+    const handles = resolveEdgeHandles(byId.get(edge.sourceId), byId.get(edge.targetId));
+    return {
+      id: edge.id,
+      type: "canvasEdge",
+      source: edge.sourceId,
+      target: edge.targetId,
+      sourceHandle: handles.sourceHandle,
+      targetHandle: handles.targetHandle,
+      ...(selectedEdgeIds ? { selected: selectedEdgeIds.has(edge.id) } : {}),
+      data: {
+        edge,
+        isEditing: editingEdgeId === edge.id,
+        ...handlers,
+      },
+    };
+  });
+}
+
+export interface FlowPositionEntry {
+  readonly id: string;
+  readonly position: { readonly x: number; readonly y: number };
+  readonly parentId?: string | null | undefined;
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
+  readonly measured?: { readonly width?: number | undefined; readonly height?: number | undefined };
+}
+
+/**
+ * Resolves a ReactFlow node's absolute canvas position by summing ancestor
+ * relative positions from the flow node map.
+ */
+function resolveAbsoluteFlowPosition(
+  id: string,
+  byId: ReadonlyMap<string, FlowPositionEntry>,
+): { readonly x: number; readonly y: number } {
+  const seen = new Set<string>();
+  let x = 0;
+  let y = 0;
+  let currentId: string | null | undefined = id;
+  while (currentId && !seen.has(currentId)) {
+    seen.add(currentId);
+    const entry = byId.get(currentId);
+    if (!entry) break;
+    x += entry.position.x;
+    y += entry.position.y;
+    currentId = entry.parentId ?? null;
+  }
+  return { x, y };
+}
+
+export function collectDescendantIds(
+  rootId: string,
+  nodes: ReadonlyArray<{ readonly id: string; readonly parentId?: string | null | undefined }>,
+): Set<string> {
+  const descendants = new Set<string>();
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const parentId = queue.shift()!;
+    for (const node of nodes) {
+      if ((node.parentId ?? null) === parentId && !descendants.has(node.id)) {
+        descendants.add(node.id);
+        queue.push(node.id);
+      }
+    }
+  }
+  return descendants;
+}
+
+/**
+ * Collects backend moveNodes payloads for dragged/resized flow nodes, including
+ * all descendants when a group node is moved so absolute coordinates stay consistent.
+ */
+export function collectMoveNodesPayload(input: {
+  readonly movedFlowNodes: ReadonlyArray<FlowPositionEntry>;
+  readonly allFlowNodes: ReadonlyArray<FlowPositionEntry>;
+  readonly serverNodes: ReadonlyArray<Pick<CanvasNode, "id" | "width" | "height" | "parentId">>;
+  readonly includeSize?: boolean;
+}): CanvasMoveNodesInput["moves"] {
+  const flowMap = new Map<string, FlowPositionEntry>();
+  for (const node of input.allFlowNodes) {
+    flowMap.set(node.id, node);
+  }
+  for (const moved of input.movedFlowNodes) {
+    flowMap.set(moved.id, moved);
+  }
+
+  const serverById = new Map(input.serverNodes.map((node) => [node.id, node]));
+  const mergedList = [...flowMap.values()];
+  const targetIds = new Set<string>();
+
+  for (const moved of input.movedFlowNodes) {
+    targetIds.add(moved.id);
+    for (const childId of collectDescendantIds(moved.id, mergedList)) {
+      targetIds.add(childId);
+    }
+  }
+
+  const moves: Array<CanvasMoveNodesInput["moves"][number]> = [];
+  for (const id of targetIds) {
+    const entry = flowMap.get(id);
+    const serverNode = serverById.get(id);
+    if (!entry || !serverNode) continue;
+    const abs = resolveAbsoluteFlowPosition(id, flowMap);
+    const width = input.includeSize
+      ? (entry.measured?.width ?? entry.width ?? serverNode.width)
+      : undefined;
+    const height = input.includeSize
+      ? (entry.measured?.height ?? entry.height ?? serverNode.height)
+      : undefined;
+    moves.push({
+      id,
+      x: Math.round(abs.x),
+      y: Math.round(abs.y),
+      ...(width !== undefined && width > 0 ? { width: Math.round(width) } : {}),
+      ...(height !== undefined && height > 0 ? { height: Math.round(height) } : {}),
+    });
+  }
+
+  return moves.toSorted(compareElementIds);
+}
+
+function rectsOverlap(
+  a: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+  b: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+  gap = COLLISION_GAP,
+): boolean {
+  return (
+    a.x < b.x + b.width + gap &&
+    a.x + a.width + gap > b.x &&
+    a.y < b.y + b.height + gap &&
+    a.y + a.height + gap > b.y
+  );
+}
+
+/**
+ * Computes non-overlapping coordinates for Tab (right) or Shift+Tab (left)
+ * divergent node creation, keeping the new node in the anchor's group.
+ */
+export function computeDivergentNodePosition(input: {
+  readonly anchor: Pick<CanvasNode, "id" | "x" | "y" | "width" | "height" | "parentId">;
+  readonly direction: "left" | "right";
+  readonly existingNodes: ReadonlyArray<
+    Pick<CanvasNode, "id" | "kind" | "x" | "y" | "width" | "height" | "parentId">
+  >;
+  readonly width?: number;
+  readonly height?: number;
+}): { readonly x: number; readonly y: number; readonly parentId: string | null } {
+  const width = input.width ?? DEFAULT_NODE_WIDTH;
+  const height = input.height ?? DEFAULT_NODE_HEIGHT;
+  const x =
+    input.direction === "right"
+      ? input.anchor.x + input.anchor.width + DIVERGE_GAP_X
+      : input.anchor.x - width - DIVERGE_GAP_X;
+  let y = input.anchor.y;
+
+  const peers = input.existingNodes.filter(
+    (node) => node.id !== input.anchor.id && node.kind !== "group",
+  );
+  for (let i = 0; i <= peers.length; i += 1) {
+    const candidate = { x, y, width, height };
+    const hit = peers.find((peer) => rectsOverlap(candidate, peer));
+    if (!hit) break;
+    y = hit.y + hit.height + COLLISION_GAP;
+  }
+
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    parentId: input.anchor.parentId,
+  };
+}
+
+export function nextElementId(prefix: "n" | "g" | "e", existingIds: Iterable<string>): string {
+  let maxNumber = 0;
+  for (const id of existingIds) {
+    if (!id.startsWith(prefix)) continue;
+    const suffix = id.slice(prefix.length);
+    if (/^\d+$/.test(suffix)) {
+      const value = Number(suffix);
+      if (Number.isSafeInteger(value) && value > maxNumber) {
+        maxNumber = value;
+      }
+    }
+  }
+  return `${prefix}${maxNumber + 1}`;
+}
+
+export function buildCanvasThreadTitle(canvas: Pick<Canvas, "title">): string {
+  const cleanTitle = canvas.title.trim().replace(/\s+/gu, " ");
+  const full = `Canvas: ${cleanTitle || "Untitled"}`;
+  return full.length > 80 ? `${full.slice(0, 77)}...` : full;
+}
+
+export function buildCanvasAgentPrompt(detail: Pick<CanvasDetail, "canvas" | "markdown">): string {
+  return [
+    `Thinking Canvas #${detail.canvas.id}: ${detail.canvas.title.trim()}`,
+    "",
+    detail.markdown.trim(),
+    "",
+    `Please review, structure, and expand this thinking canvas (#${detail.canvas.id}). You can call \`canvas_read({ id: ${detail.canvas.id} })\` to inspect the latest graph and \`canvas_mutate({ id: ${detail.canvas.id}, ... })\` or \`canvas_layout({ id: ${detail.canvas.id} })\` to add nodes, edges, or groups directly.`,
+  ].join("\n");
+}
+
+export interface CanvasOutlineItem {
+  readonly node: CanvasNode;
+  readonly depth: number;
+  readonly incomingCount: number;
+  readonly outgoingCount: number;
+}
+
+export function buildCanvasOutline(
+  nodes: ReadonlyArray<CanvasNode>,
+  edges: ReadonlyArray<CanvasEdge>,
+): ReadonlyArray<CanvasOutlineItem> {
+  const parentMap = resolveValidParentMap(nodes);
+  const incomingCounts = new Map<string, number>();
+  const outgoingCounts = new Map<string, number>();
+  for (const edge of edges) {
+    outgoingCounts.set(edge.sourceId, (outgoingCounts.get(edge.sourceId) ?? 0) + 1);
+    incomingCounts.set(edge.targetId, (incomingCounts.get(edge.targetId) ?? 0) + 1);
+  }
+
+  const childrenByParent = new Map<string | null, CanvasNode[]>();
+  for (const node of [...nodes].toSorted(compareElementIds)) {
+    const parentId = parentMap.get(node.id) ?? null;
+    const list = childrenByParent.get(parentId) ?? [];
+    list.push(node);
+    childrenByParent.set(parentId, list);
+  }
+
+  const items: CanvasOutlineItem[] = [];
+  const visited = new Set<string>();
+  const visit = (parentId: string | null, depth: number) => {
+    const children = childrenByParent.get(parentId) ?? [];
+    for (const child of children) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      items.push({
+        node: child,
+        depth,
+        incomingCount: incomingCounts.get(child.id) ?? 0,
+        outgoingCount: outgoingCounts.get(child.id) ?? 0,
+      });
+      if (child.kind === "group") {
+        visit(child.id, depth + 1);
+      }
+    }
+  };
+
+  visit(null, 0);
+  return items;
+}
+
+export interface CanvasDraftOverrides {
+  readonly title?: string;
+  readonly body?: string;
+  readonly edgeLabel?: string;
+  readonly canvasTitle?: string;
+  readonly canvasDescription?: string;
+}
+
+export function resolveCanvasNodeDraftFields(
+  node: Pick<CanvasNode, "title" | "body">,
+  overrides: CanvasDraftOverrides,
+): { readonly title: string; readonly body: string } {
+  return {
+    title: overrides.title ?? node.title,
+    body: overrides.body ?? node.body,
+  };
+}
+
+export function resolveCanvasEdgeDraftFields(
+  edge: Pick<CanvasEdge, "label">,
+  overrides: CanvasDraftOverrides,
+): { readonly label: string } {
+  return {
+    label: overrides.edgeLabel ?? edge.label,
+  };
+}
+
+export function resolveCanvasMetaDraftFields(
+  canvas: Pick<Canvas, "title" | "description">,
+  overrides: CanvasDraftOverrides,
+): { readonly title: string; readonly description: string } {
+  return {
+    title: overrides.canvasTitle ?? canvas.title,
+    description: overrides.canvasDescription ?? canvas.description,
+  };
+}
+
+export function updateCanvasDraftOverride<K extends keyof CanvasDraftOverrides>(
+  overrides: CanvasDraftOverrides,
+  field: K,
+  nextValue: string,
+  serverValue: string,
+  preserveMatchingOverride = false,
+): CanvasDraftOverrides {
+  if (!preserveMatchingOverride && nextValue === serverValue) {
+    if (!(field in overrides)) return overrides;
+    const next = { ...overrides };
+    delete next[field];
+    return next;
+  }
+  return { ...overrides, [field]: nextValue };
+}
+
+export function clearSubmittedCanvasDraftOverrides(
+  overrides: CanvasDraftOverrides,
+  submitted: Partial<Record<keyof CanvasDraftOverrides, string>>,
+): CanvasDraftOverrides {
+  let changed = false;
+  const next = { ...overrides };
+  for (const field of Object.keys(submitted) as Array<keyof CanvasDraftOverrides>) {
+    if (field in next && next[field] === submitted[field]) {
+      delete next[field];
+      changed = true;
+    }
+  }
+  return changed ? next : overrides;
+}
+
+export const CANVAS_NODE_KIND_OPTIONS: ReadonlyArray<CanvasNodeKind> = [
+  "idea",
+  "question",
+  "decision",
+  "note",
+  "group",
+];
+
+export const CANVAS_NODE_COLOR_OPTIONS: ReadonlyArray<CanvasNodeColor> = [
+  "neutral",
+  "blue",
+  "green",
+  "amber",
+  "rose",
+];
+
+export const CANVAS_EDGE_KIND_OPTIONS: ReadonlyArray<CanvasEdgeKind> = [
+  "flow",
+  "branch",
+  "conflict",
+  "ref",
+];
+
+export function isSameViewport(
+  a: { readonly x: number; readonly y: number; readonly zoom: number },
+  b: { readonly x: number; readonly y: number; readonly zoom: number },
+): boolean {
+  return (
+    Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.zoom - b.zoom) < 0.005
+  );
+}

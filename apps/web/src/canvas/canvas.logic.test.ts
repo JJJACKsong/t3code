@@ -1,0 +1,253 @@
+import type { CanvasDetail, CanvasEdge, CanvasNode } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  buildCanvasAgentPrompt,
+  buildCanvasOutline,
+  buildCanvasThreadTitle,
+  clearSubmittedCanvasDraftOverrides,
+  collectMoveNodesPayload,
+  computeDivergentNodePosition,
+  nextElementId,
+  resolveCanvasNodeDraftFields,
+  resolveEdgeHandles,
+  toFlowNodes,
+  updateCanvasDraftOverride,
+} from "./canvas.logic";
+
+function makeNode(overrides: Partial<CanvasNode> = {}): CanvasNode {
+  return {
+    id: "n1",
+    canvasId: 1,
+    kind: "idea",
+    title: "Explore offline sync",
+    body: "",
+    parentId: null,
+    linkedTaskId: null,
+    color: "neutral",
+    x: 100,
+    y: 120,
+    width: 240,
+    height: 140,
+    createdBy: "user",
+    createdAt: "2026-12-10T10:00:00.000Z",
+    updatedAt: "2026-12-10T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeEdge(overrides: Partial<CanvasEdge> = {}): CanvasEdge {
+  return {
+    id: "e1",
+    canvasId: 1,
+    sourceId: "n1",
+    targetId: "n2",
+    label: "leads to",
+    kind: "flow",
+    createdBy: "user",
+    createdAt: "2026-12-10T10:00:00.000Z",
+    updatedAt: "2026-12-10T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const noopHandlers = {
+  onCommitTitle: () => {},
+  onCancelEdit: () => {},
+  onStartEdit: () => {},
+  onOpenLinkedTask: () => {},
+};
+
+describe("canvas coordinate mapping & group drag moves", () => {
+  it("orders groups before children and converts child positions to relative coordinates", () => {
+    const child = makeNode({ id: "n1", parentId: "g1", x: 132, y: 164 });
+    const group = makeNode({
+      id: "g1",
+      kind: "group",
+      title: "Architecture",
+      x: 100,
+      y: 100,
+      width: 560,
+      height: 360,
+    });
+    const standalone = makeNode({ id: "n2", x: 700, y: 100 });
+
+    // Even when child appears before group in server list, flow nodes place group first.
+    const flowNodes = toFlowNodes([child, standalone, group], noopHandlers, null);
+    expect(flowNodes.map((n) => n.id)).toEqual(["g1", "n2", "n1"]);
+
+    const flowGroup = flowNodes.find((n) => n.id === "g1")!;
+    const flowChild = flowNodes.find((n) => n.id === "n1")!;
+    expect(flowGroup.position).toEqual({ x: 100, y: 100 });
+    expect(flowChild.parentId).toBe("g1");
+    expect(flowChild.position).toEqual({ x: 32, y: 64 });
+  });
+
+  it("collects group and all recursive descendant moves in absolute coordinates on group drag", () => {
+    const g1 = makeNode({ id: "g1", kind: "group", x: 100, y: 100, width: 600, height: 420 });
+    const g2 = makeNode({
+      id: "g2",
+      kind: "group",
+      parentId: "g1",
+      x: 132,
+      y: 164,
+      width: 320,
+      height: 220,
+    });
+    const n1 = makeNode({ id: "n1", parentId: "g2", x: 164, y: 228 });
+    const n2 = makeNode({ id: "n2", x: 800, y: 100 });
+
+    const initialFlow = toFlowNodes([g1, g2, n1, n2], noopHandlers, null);
+    // Simulate user dragging g1 from (100, 100) to (250, 180)
+    const movedG1 = {
+      ...initialFlow.find((n) => n.id === "g1")!,
+      position: { x: 250, y: 180 },
+    };
+
+    const moves = collectMoveNodesPayload({
+      movedFlowNodes: [movedG1],
+      allFlowNodes: initialFlow,
+      serverNodes: [g1, g2, n1, n2],
+    });
+
+    expect(moves).toEqual([
+      { id: "g1", x: 250, y: 180 },
+      { id: "g2", x: 282, y: 244 },
+      { id: "n1", x: 314, y: 308 },
+    ]);
+  });
+
+  it("converts child drag back to absolute coordinates without moving parent", () => {
+    const g1 = makeNode({ id: "g1", kind: "group", x: 100, y: 100, width: 560, height: 360 });
+    const n1 = makeNode({ id: "n1", parentId: "g1", x: 132, y: 164 });
+    const initialFlow = toFlowNodes([g1, n1], noopHandlers, null);
+
+    const movedN1 = {
+      ...initialFlow.find((n) => n.id === "n1")!,
+      position: { x: 80, y: 90 },
+    };
+
+    const moves = collectMoveNodesPayload({
+      movedFlowNodes: [movedN1],
+      allFlowNodes: initialFlow,
+      serverNodes: [g1, n1],
+    });
+
+    expect(moves).toEqual([{ id: "n1", x: 180, y: 190 }]);
+  });
+});
+
+describe("Tab / Shift+Tab divergent positioning & ID allocation", () => {
+  it("positions right child (Tab) and left predecessor (Shift+Tab) avoiding overlaps", () => {
+    const anchor = makeNode({ id: "n1", x: 400, y: 200, width: 240, height: 140, parentId: "g1" });
+    const existingRight = makeNode({ id: "n2", x: 728, y: 200, width: 240, height: 140 });
+
+    const rightPos = computeDivergentNodePosition({
+      anchor,
+      direction: "right",
+      existingNodes: [anchor, existingRight],
+    });
+    expect(rightPos).toEqual({ x: 728, y: 368, parentId: "g1" });
+
+    const leftPos = computeDivergentNodePosition({
+      anchor,
+      direction: "left",
+      existingNodes: [anchor, existingRight],
+    });
+    expect(leftPos).toEqual({ x: 72, y: 200, parentId: "g1" });
+  });
+
+  it("allocates next monotonic short IDs per prefix", () => {
+    expect(nextElementId("n", ["n1", "n2", "n10", "g1"])).toBe("n11");
+    expect(nextElementId("g", ["n1"])).toBe("g1");
+    expect(nextElementId("e", ["e1", "e4"])).toBe("e5");
+  });
+
+  it("picks horizontal or vertical edge handles based on node positions", () => {
+    const left = makeNode({ id: "n1", x: 0, y: 100 });
+    const right = makeNode({ id: "n2", x: 340, y: 120 });
+    const below = makeNode({ id: "n3", x: 20, y: 340 });
+
+    expect(resolveEdgeHandles(left, right)).toEqual({
+      sourceHandle: "right",
+      targetHandle: "left",
+    });
+    expect(resolveEdgeHandles(right, left)).toEqual({
+      sourceHandle: "left",
+      targetHandle: "right",
+    });
+    expect(resolveEdgeHandles(left, below)).toEqual({
+      sourceHandle: "bottom",
+      targetHandle: "top",
+    });
+  });
+});
+
+describe("Agent refinement prompt & outline projection", () => {
+  it("builds Agent prompt embedding canvas id, markdown, and canvas_mutate hint", () => {
+    const detail: Pick<CanvasDetail, "canvas" | "markdown"> = {
+      canvas: {
+        id: 7,
+        title: "Storage Engine Tradeoffs",
+        description: "SQLite vs WAL",
+        viewport: { x: 0, y: 0, zoom: 1 },
+        createdAt: "2026-12-10T10:00:00.000Z",
+        updatedAt: "2026-12-10T10:00:00.000Z",
+      },
+      markdown: "# Storage Engine Tradeoffs\n\n## 节点\n- [n1 · idea] Use SQLite WAL",
+    };
+
+    expect(buildCanvasThreadTitle(detail.canvas)).toBe("Canvas: Storage Engine Tradeoffs");
+    const prompt = buildCanvasAgentPrompt(detail);
+    expect(prompt).toContain("Thinking Canvas #7: Storage Engine Tradeoffs");
+    expect(prompt).toContain("- [n1 · idea] Use SQLite WAL");
+    expect(prompt).toContain("canvas_mutate({ id: 7");
+  });
+
+  it("builds hierarchical outline with incoming/outgoing edge counts", () => {
+    const g1 = makeNode({ id: "g1", kind: "group", title: "Phase 1" });
+    const n1 = makeNode({ id: "n1", parentId: "g1", title: "Idea A" });
+    const n2 = makeNode({ id: "n2", parentId: null, title: "Idea B" });
+    const e1 = makeEdge({ id: "e1", sourceId: "n1", targetId: "n2" });
+
+    const outline = buildCanvasOutline([n2, n1, g1], [e1]);
+    expect(
+      outline.map((item) => [item.node.id, item.depth, item.incomingCount, item.outgoingCount]),
+    ).toEqual([
+      ["g1", 0, 0, 0],
+      ["n1", 1, 0, 1],
+      ["n2", 0, 1, 0],
+    ]);
+  });
+});
+
+describe("canvas inspector draft protection", () => {
+  it("preserves dirty drafts and in-flight reverts across live updates", () => {
+    const initial = makeNode({ title: "A", body: "Initial body" });
+    const afterTypingB = updateCanvasDraftOverride({}, "body", "B", initial.body, false);
+    const afterRevertInFlight = updateCanvasDraftOverride(
+      afterTypingB,
+      "body",
+      "Initial body",
+      initial.body,
+      true,
+    );
+    expect(afterRevertInFlight.body).toBe("Initial body");
+
+    // Stale submission B finishes while local value was reverted to Initial body
+    const afterBCompletes = clearSubmittedCanvasDraftOverrides(afterRevertInFlight, { body: "B" });
+    expect(afterBCompletes.body).toBe("Initial body");
+
+    // Even if server briefly pushes B, user's reverted draft wins
+    const resolved = resolveCanvasNodeDraftFields(
+      makeNode({ title: "A", body: "B" }),
+      afterBCompletes,
+    );
+    expect(resolved.body).toBe("Initial body");
+
+    // Once Initial body commit completes, override clears cleanly
+    const afterFinalCompletes = clearSubmittedCanvasDraftOverrides(afterBCompletes, {
+      body: "Initial body",
+    });
+    expect(afterFinalCompletes.body).toBeUndefined();
+  });
+});
