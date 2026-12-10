@@ -3,7 +3,7 @@ name: Windows Desktop ZH
 on:
   workflow_dispatch:
   push:
-    branches: [desktop/sidebar-zh]
+    branches: [main]
     paths-ignore: ["**.md"]
 
 permissions:
