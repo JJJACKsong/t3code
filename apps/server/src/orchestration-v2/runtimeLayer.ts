@@ -1,3 +1,4 @@
+import * as Canvas from "../canvas/CanvasService.ts";
 import * as Taskboard from "../taskboard/TaskboardService.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
@@ -436,6 +437,7 @@ export const layer = Layer.mergeAll(
 
 export const layerProduction = Layer.mergeAll(
   Taskboard.layerLive,
+  Canvas.layerLive,
   WorktreeBranchSync.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
   ),

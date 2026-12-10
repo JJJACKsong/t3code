@@ -1,3 +1,4 @@
+import { CANVAS_READ_RPC_SCOPES } from "@t3tools/contracts";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
@@ -151,6 +152,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pullRequestsStack]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsLinkedThreads]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsDetail]: AuthOrchestrationReadScope,
+  ...CANVAS_READ_RPC_SCOPES,
   [WS_METHODS.taskboardList]: AuthOrchestrationReadScope,
   [WS_METHODS.taskboardGet]: AuthOrchestrationReadScope,
   [WS_METHODS.taskboardSubscribe]: AuthOrchestrationReadScope,

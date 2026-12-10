@@ -12,10 +12,11 @@ import {
   type TaskboardSnapshot,
   type TaskboardTask,
 } from "@t3tools/contracts";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, Var } from "gt-react";
-import { CheckCircle2Icon, KanbanSquareIcon, SearchIcon, XIcon } from "lucide-react";
-import { useContext, useEffect, useRef, useState, type DragEvent } from "react";
+import { CheckCircle2Icon, KanbanSquareIcon, NetworkIcon, SearchIcon, XIcon } from "lucide-react";
+import { lazy, Suspense, useContext, useEffect, useRef, useState, type DragEvent } from "react";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
@@ -31,6 +32,7 @@ import {
 import { SidebarInset } from "~/components/ui/sidebar";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { isElectron } from "~/env";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { m } from "~/i18n/messages";
@@ -43,9 +45,14 @@ import { TaskboardColumn } from "./TaskboardColumn";
 import { TaskboardDetailDrawer } from "./TaskboardDetailDrawer";
 import { TaskboardDoneDrawer } from "./TaskboardDoneDrawer";
 import { TaskboardOverviewStrip } from "./TaskboardOverviewStrip";
+import type { BoardViewMode } from "./boardSearch";
 import { computeColumnReorder, parseQuickEntryInput } from "./taskboard.logic";
 import { taskboardEnvironment, useDefaultTaskboardEnvironmentId } from "./taskboardAtoms";
 import { useLaunchTaskThread, useNavigateToTaskThread } from "./useLaunchTaskThread";
+
+const LazyCanvasWorkspace = lazy(() =>
+  import("../canvas/CanvasWorkspace").then((mod) => ({ default: mod.CanvasWorkspace })),
+);
 
 const EMPTY_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<TaskboardSnapshot>()).pipe(
   Atom.withLabel("web-taskboard:page-empty-snapshot"),
@@ -60,6 +67,9 @@ const ACTIVE_COLUMNS: ReadonlyArray<typeof TaskboardActiveStatus.Type> = [
 export function TaskboardPage() {
   const gt = useGT();
   const registry = useContext(RegistryContext);
+  const navigate = useNavigate({ from: "/board" });
+  const search = useSearch({ from: "/_chat/board" });
+  const activeView: BoardViewMode = search.view === "canvas" ? "canvas" : "board";
   const nowIso = useNowMinute();
   const parsedNow = Date.parse(nowIso);
   const nowMs = Number.isFinite(parsedNow) ? parsedNow : 0;
@@ -90,6 +100,39 @@ export function TaskboardPage() {
   const [detailTaskId, setDetailTaskId] = useState<number | null>(null);
   const [doneDrawerOpen, setDoneDrawerOpen] = useState(false);
 
+  const effectiveDetailTaskId =
+    detailTaskId ?? (activeView === "board" && search.taskId !== undefined ? search.taskId : null);
+
+  const handleViewChange = (nextView: BoardViewMode) => {
+    if (nextView === activeView) return;
+    void navigate({
+      search: (prev) => {
+        const { taskId: _taskId, ...rest } = prev;
+        return { ...rest, view: nextView };
+      },
+    });
+  };
+
+  const handleOpenTaskFromCanvas = (taskId: number) => {
+    setDetailTaskId(taskId);
+    void navigate({
+      search: (prev) => ({ ...prev, view: "board", taskId }),
+    });
+  };
+
+  const handleCloseDetailDrawer = () => {
+    setDetailTaskId(null);
+    if (search.taskId !== undefined) {
+      void navigate({
+        search: (prev) => {
+          const { taskId: _taskId, ...rest } = prev;
+          return rest;
+        },
+        replace: true,
+      });
+    }
+  };
+
   const [draggingTaskId, setDraggingTaskId] = useState<number | null>(null);
   const [dropTargetStatus, setDropTargetStatus] = useState<
     typeof TaskboardActiveStatus.Type | null
@@ -104,11 +147,12 @@ export function TaskboardPage() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global keyboard shortcuts (/, n, Escape) scoped to the mounted board page
   useEffect(() => {
+    if (activeView !== "board") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
-        if (detailTaskId !== null) {
-          setDetailTaskId(null);
+        if (effectiveDetailTaskId !== null) {
+          handleCloseDetailDrawer();
           return;
         }
         if (doneDrawerOpen) {
@@ -138,7 +182,7 @@ export function TaskboardPage() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [detailTaskId, doneDrawerOpen, searchText]);
+  }, [activeView, doneDrawerOpen, effectiveDetailTaskId, handleCloseDetailDrawer, searchText]);
 
   const allTasks = snapshot?.tasks ?? [];
   const queryNeedle = debouncedSearch.trim().toLowerCase();
@@ -317,16 +361,50 @@ export function TaskboardPage() {
           reserveNativeControls
           className="relative bg-background"
         >
-          <WorkspaceBreadcrumb ariaLabel={gt("Taskboard breadcrumb")}>
+          <WorkspaceBreadcrumb ariaLabel={gt("Board breadcrumb")}>
             <WorkspaceBreadcrumbItem current>
               <span className="inline-flex items-center gap-1.5">
-                <KanbanSquareIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                <h1 className="truncate">
-                  <T context="page title, taskboard">Taskboard</T>
+                {activeView === "canvas" ? (
+                  <NetworkIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                ) : (
+                  <KanbanSquareIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                )}
+                <h1 className="truncate max-sm:hidden">
+                  {activeView === "canvas" ? (
+                    <T context="page title, thinking canvas">Thinking Canvas</T>
+                  ) : (
+                    <T context="page title, taskboard">Taskboard</T>
+                  )}
                 </h1>
               </span>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
+
+          <ToggleGroup
+            aria-label={gt("Board workspace mode")}
+            variant="segmented"
+            value={[activeView]}
+            onValueChange={(next) => {
+              const selected = next[0];
+              if (selected === "board" || selected === "canvas") {
+                handleViewChange(selected);
+              }
+            }}
+            className="[-webkit-app-region:no-drag]"
+          >
+            <Toggle value="board">
+              <KanbanSquareIcon aria-hidden className="size-3.5" />
+              <span>
+                <T context="board view switcher">Taskboard</T>
+              </span>
+            </Toggle>
+            <Toggle value="canvas">
+              <NetworkIcon aria-hidden className="size-3.5" />
+              <span>
+                <T context="board view switcher">Canvas</T>
+              </span>
+            </Toggle>
+          </ToggleGroup>
 
           <div className="min-w-0 flex-1" />
 
@@ -359,165 +437,183 @@ export function TaskboardPage() {
               </Select>
             ) : null}
 
-            <Button size="sm" variant="outline" onClick={() => setDoneDrawerOpen(true)}>
-              <CheckCircle2Icon aria-hidden className="text-success-foreground" />
-              <span className="tabular-nums">
-                <T>
-                  Done (<Var>{tasksByStatus.done.length}</Var>)
-                </T>
-              </span>
-            </Button>
+            {activeView === "board" ? (
+              <Button size="sm" variant="outline" onClick={() => setDoneDrawerOpen(true)}>
+                <CheckCircle2Icon aria-hidden className="text-success-foreground" />
+                <span className="tabular-nums">
+                  <T>
+                    Done (<Var>{tasksByStatus.done.length}</Var>)
+                  </T>
+                </span>
+              </Button>
+            ) : null}
           </div>
         </WorkspacePageHeader>
 
-        <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-          <WorkspacePageContainer width="expanded" className="min-h-full max-w-7xl gap-4">
-            {/* Filter & Search Bar */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="min-w-56 flex-1">
-                <InputGroup>
-                  <InputGroupAddon>
-                    <SearchIcon aria-hidden />
-                  </InputGroupAddon>
-                  <InputGroupInput
-                    ref={searchInputRef}
-                    type="text"
-                    size="sm"
-                    value={searchText}
-                    onChange={(event) => setSearchText(event.target.value)}
-                    placeholder={gt("Search tasks (/ to focus)…")}
-                    aria-label={gt("Search tasks")}
-                  />
-                  {searchText ? (
-                    <InputGroupAddon align="inline-end">
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={gt("Clear search")}
-                        onClick={() => setSearchText("")}
-                      >
-                        <XIcon />
-                      </Button>
-                    </InputGroupAddon>
-                  ) : null}
-                </InputGroup>
-              </div>
-
-              {snapshot && snapshot.repos.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1">
-                  <Button
-                    size="sm"
-                    variant={repoFilter === "" ? "secondary" : "ghost-muted"}
-                    onClick={() => setRepoFilter("")}
-                  >
-                    <T>All repos</T>
-                  </Button>
-                  {snapshot.repos.map((repo) => (
-                    <Button
-                      key={repo}
-                      size="sm"
-                      variant={repoFilter === repo ? "secondary" : "ghost-muted"}
-                      onClick={() => setRepoFilter(repoFilter === repo ? "" : repo)}
-                      className="max-w-40"
-                    >
-                      <span className="truncate">{repo}</span>
-                    </Button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-
-            {activeEnvironmentId !== null && !isLoading ? (
-              <TaskboardOverviewStrip tasks={allTasks} />
-            ) : null}
-
-            {/* Narrow-screen 3-tab switcher */}
-            <div
-              role="tablist"
-              aria-label={gt("Taskboard columns")}
-              className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/60 p-1 lg:hidden"
-            >
-              {ACTIVE_COLUMNS.map((status) => {
-                const selected = mobileColumn === status;
-                return (
-                  <button
-                    key={status}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => setMobileColumn(status)}
-                    className={cn(
-                      "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors tabular-nums",
-                      selected
-                        ? "bg-background text-foreground shadow-xs/5"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <span>
-                      {status === "todo" ? (
-                        <T>To do</T>
-                      ) : status === "doing" ? (
-                        <T>In progress</T>
-                      ) : (
-                        <T>Parked</T>
-                      )}
-                    </span>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {tasksByStatus[status].length}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {activeEnvironmentId === null ? (
-              <div className="rounded-lg border border-dashed border-border bg-card px-6 py-12 text-center text-sm text-muted-foreground">
-                <T>Connect to an environment to view its taskboard.</T>
-              </div>
-            ) : isLoading ? (
-              <div className="flex items-center justify-center py-16 text-muted-foreground">
+        {activeView === "canvas" ? (
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center text-muted-foreground">
                 <Spinner className="size-5" />
               </div>
-            ) : (
-              <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-                {ACTIVE_COLUMNS.map((status) => (
-                  <div key={status} className={cn(mobileColumn !== status && "max-lg:hidden")}>
-                    <TaskboardColumn
-                      status={status}
-                      tasks={tasksByStatus[status]}
-                      environmentId={activeEnvironmentId}
-                      nowMs={nowMs}
-                      draggingTaskId={draggingTaskId}
-                      dropTargetStatus={dropTargetStatus}
-                      dropBeforeTaskId={dropBeforeTaskId}
-                      launchingTaskId={launchingTaskId}
-                      {...(status === "todo" ? { quickEntryRef } : {})}
-                      {...(status === "todo" ? { onQuickCreate: handleQuickCreate } : {})}
-                      onOpenTask={setDetailTaskId}
-                      onLaunchTask={(task) => void handleLaunch(task)}
-                      onNavigateThread={navigateToThread}
-                      onDragStartCard={handleDragStartCard}
-                      onDragOverCard={handleDragOverCard}
-                      onDragOverColumn={handleDragOverColumn}
-                      onDragLeaveColumn={handleDragLeaveColumn}
-                      onDropColumn={(colStatus, event) => void handleDropColumn(colStatus, event)}
-                      onDragEndCard={clearDragState}
+            }
+          >
+            <LazyCanvasWorkspace
+              environmentId={activeEnvironmentId}
+              initialCanvasId={search.canvasId}
+              onOpenLinkedTask={handleOpenTaskFromCanvas}
+            />
+          </Suspense>
+        ) : (
+          <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+            <WorkspacePageContainer width="expanded" className="min-h-full max-w-7xl gap-4">
+              {/* Filter & Search Bar */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-56 flex-1">
+                  <InputGroup>
+                    <InputGroupAddon>
+                      <SearchIcon aria-hidden />
+                    </InputGroupAddon>
+                    <InputGroupInput
+                      ref={searchInputRef}
+                      type="text"
+                      size="sm"
+                      value={searchText}
+                      onChange={(event) => setSearchText(event.target.value)}
+                      placeholder={gt("Search tasks (/ to focus)…")}
+                      aria-label={gt("Search tasks")}
                     />
-                  </div>
-                ))}
-              </div>
-            )}
-          </WorkspacePageContainer>
-        </div>
+                    {searchText ? (
+                      <InputGroupAddon align="inline-end">
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          aria-label={gt("Clear search")}
+                          onClick={() => setSearchText("")}
+                        >
+                          <XIcon />
+                        </Button>
+                      </InputGroupAddon>
+                    ) : null}
+                  </InputGroup>
+                </div>
 
-        {activeEnvironmentId !== null && detailTaskId !== null ? (
+                {snapshot && snapshot.repos.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant={repoFilter === "" ? "secondary" : "ghost-muted"}
+                      onClick={() => setRepoFilter("")}
+                    >
+                      <T>All repos</T>
+                    </Button>
+                    {snapshot.repos.map((repo) => (
+                      <Button
+                        key={repo}
+                        size="sm"
+                        variant={repoFilter === repo ? "secondary" : "ghost-muted"}
+                        onClick={() => setRepoFilter(repoFilter === repo ? "" : repo)}
+                        className="max-w-40"
+                      >
+                        <span className="truncate">{repo}</span>
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              {activeEnvironmentId !== null && !isLoading ? (
+                <TaskboardOverviewStrip tasks={allTasks} />
+              ) : null}
+
+              {/* Narrow-screen 3-tab switcher */}
+              <div
+                role="tablist"
+                aria-label={gt("Taskboard columns")}
+                className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/60 p-1 lg:hidden"
+              >
+                {ACTIVE_COLUMNS.map((status) => {
+                  const selected = mobileColumn === status;
+                  return (
+                    <button
+                      key={status}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setMobileColumn(status)}
+                      className={cn(
+                        "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors tabular-nums",
+                        selected
+                          ? "bg-background text-foreground shadow-xs/5"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <span>
+                        {status === "todo" ? (
+                          <T>To do</T>
+                        ) : status === "doing" ? (
+                          <T>In progress</T>
+                        ) : (
+                          <T>Parked</T>
+                        )}
+                      </span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {tasksByStatus[status].length}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeEnvironmentId === null ? (
+                <div className="rounded-lg border border-dashed border-border bg-card px-6 py-12 text-center text-sm text-muted-foreground">
+                  <T>Connect to an environment to view its taskboard.</T>
+                </div>
+              ) : isLoading ? (
+                <div className="flex items-center justify-center py-16 text-muted-foreground">
+                  <Spinner className="size-5" />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+                  {ACTIVE_COLUMNS.map((status) => (
+                    <div key={status} className={cn(mobileColumn !== status && "max-lg:hidden")}>
+                      <TaskboardColumn
+                        status={status}
+                        tasks={tasksByStatus[status]}
+                        environmentId={activeEnvironmentId}
+                        nowMs={nowMs}
+                        draggingTaskId={draggingTaskId}
+                        dropTargetStatus={dropTargetStatus}
+                        dropBeforeTaskId={dropBeforeTaskId}
+                        launchingTaskId={launchingTaskId}
+                        {...(status === "todo" ? { quickEntryRef } : {})}
+                        {...(status === "todo" ? { onQuickCreate: handleQuickCreate } : {})}
+                        onOpenTask={setDetailTaskId}
+                        onLaunchTask={(task) => void handleLaunch(task)}
+                        onNavigateThread={navigateToThread}
+                        onDragStartCard={handleDragStartCard}
+                        onDragOverCard={handleDragOverCard}
+                        onDragOverColumn={handleDragOverColumn}
+                        onDragLeaveColumn={handleDragLeaveColumn}
+                        onDropColumn={(colStatus, event) => void handleDropColumn(colStatus, event)}
+                        onDragEndCard={clearDragState}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </WorkspacePageContainer>
+          </div>
+        )}
+
+        {activeEnvironmentId !== null && effectiveDetailTaskId !== null ? (
           <TaskboardDetailDrawer
             environmentId={activeEnvironmentId}
-            taskId={detailTaskId}
+            taskId={effectiveDetailTaskId}
             projects={projects}
             nowMs={nowMs}
             launchingTaskId={launchingTaskId}
-            onClose={() => setDetailTaskId(null)}
+            onClose={handleCloseDetailDrawer}
             onLaunch={(task, events) => void handleLaunch(task, events)}
             onNavigateThread={navigateToThread}
           />

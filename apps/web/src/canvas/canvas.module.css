@@ -1,0 +1,147 @@
+.nodeCard {
+  padding: 16px 18px;
+}
+
+.nodeTitle {
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.nodeBody {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.inspectorBody {
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.toneNeutral {
+  background-color: var(--card);
+  border-color: var(--border);
+}
+
+.toneBlue {
+  background-color: color-mix(in srgb, var(--info) 7%, var(--card));
+  border-color: color-mix(in srgb, var(--info) 34%, var(--border));
+}
+
+.toneGreen {
+  background-color: color-mix(in srgb, var(--success) 7%, var(--card));
+  border-color: color-mix(in srgb, var(--success) 34%, var(--border));
+}
+
+.toneAmber {
+  background-color: color-mix(in srgb, var(--warning) 9%, var(--card));
+  border-color: color-mix(in srgb, var(--warning) 38%, var(--border));
+}
+
+.toneRose {
+  background-color: color-mix(in srgb, var(--destructive) 7%, var(--card));
+  border-color: color-mix(in srgb, var(--destructive) 34%, var(--border));
+}
+
+.groupNeutral {
+  background-color: color-mix(in srgb, var(--muted) 55%, transparent);
+  border-color: color-mix(in srgb, var(--border) 95%, transparent);
+}
+
+.groupBlue {
+  background-color: color-mix(in srgb, var(--info) 5%, transparent);
+  border-color: color-mix(in srgb, var(--info) 32%, var(--border));
+}
+
+.groupGreen {
+  background-color: color-mix(in srgb, var(--success) 5%, transparent);
+  border-color: color-mix(in srgb, var(--success) 32%, var(--border));
+}
+
+.groupAmber {
+  background-color: color-mix(in srgb, var(--warning) 6%, transparent);
+  border-color: color-mix(in srgb, var(--warning) 35%, var(--border));
+}
+
+.groupRose {
+  background-color: color-mix(in srgb, var(--destructive) 5%, transparent);
+  border-color: color-mix(in srgb, var(--destructive) 32%, var(--border));
+}
+
+.swatchNeutral {
+  background-color: var(--card);
+  border-color: var(--border);
+}
+
+.swatchBlue {
+  background-color: color-mix(in srgb, var(--info) 24%, var(--card));
+  border-color: color-mix(in srgb, var(--info) 60%, var(--border));
+}
+
+.swatchGreen {
+  background-color: color-mix(in srgb, var(--success) 24%, var(--card));
+  border-color: color-mix(in srgb, var(--success) 60%, var(--border));
+}
+
+.swatchAmber {
+  background-color: color-mix(in srgb, var(--warning) 28%, var(--card));
+  border-color: color-mix(in srgb, var(--warning) 65%, var(--border));
+}
+
+.swatchRose {
+  background-color: color-mix(in srgb, var(--destructive) 24%, var(--card));
+  border-color: color-mix(in srgb, var(--destructive) 60%, var(--border));
+}
+
+.edgeFlow {
+  stroke: color-mix(in srgb, var(--muted-foreground) 72%, transparent);
+  stroke-width: 1.75;
+}
+
+.edgeBranch {
+  stroke: color-mix(in srgb, var(--info-foreground) 72%, transparent);
+  stroke-width: 1.75;
+  stroke-dasharray: 6 4;
+}
+
+.edgeConflict {
+  stroke: color-mix(in srgb, var(--destructive) 85%, transparent);
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+}
+
+.edgeRef {
+  stroke: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 4;
+}
+
+.edgeSelected {
+  stroke: var(--primary);
+  stroke-width: 2.25;
+}
+
+.edgeLabelConflict {
+  border-color: color-mix(in srgb, var(--destructive) 40%, var(--border));
+  color: var(--destructive-foreground);
+}
+
+.edgeLabelBranch {
+  border-color: color-mix(in srgb, var(--info) 38%, var(--border));
+  color: var(--info-foreground);
+}
+
+.desktopSidePanel {
+  width: 23rem;
+}
+
+.noDrag {
+  cursor: auto;
+}
+
+.noPan {
+  touch-action: auto;
+}

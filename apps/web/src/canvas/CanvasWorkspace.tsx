@@ -1,0 +1,1435 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { Canvas, CanvasNode, CanvasSnapshot, EnvironmentId } from "@t3tools/contracts";
+import {
+  Background,
+  BackgroundVariant,
+  ConnectionMode,
+  Controls,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+  type Connection,
+  type EdgeChangeset,
+  type NodeChangeset,
+  type OnBeforeDelete,
+  type OnConnectEnd,
+  type OnDelete,
+  type Viewport,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { msg, T, useGT, Var } from "gt-react";
+import {
+  ArrowDownUpIcon,
+  ArrowLeftRightIcon,
+  BotIcon,
+  CheckIcon,
+  CopyIcon,
+  FolderPlusIcon,
+  ListTreeIcon,
+  NetworkIcon,
+  PlusIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { useContext, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { Spinner } from "~/components/ui/spinner";
+import { toastManager } from "~/components/ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { m } from "~/i18n/messages";
+import { isEditableFocused } from "~/lib/editableFocus";
+import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
+import { CanvasCustomEdge } from "./CanvasCustomEdge";
+import { CanvasGroupNode } from "./CanvasGroupNode";
+import { CanvasNodeCard } from "./CanvasNodeCard";
+import { CanvasSidePanel, type CanvasSidePanelTab } from "./CanvasSidePanel";
+import {
+  DEFAULT_GROUP_HEIGHT,
+  DEFAULT_GROUP_WIDTH,
+  DEFAULT_NODE_HEIGHT,
+  DEFAULT_NODE_WIDTH,
+  EMPTY_TRANSIENT_OVERRIDES,
+  GROUP_PADDING_BOTTOM,
+  GROUP_PADDING_TOP,
+  GROUP_PADDING_X,
+  applyTransientFlowOverrides,
+  clearSettledTransientOverrides,
+  collectMoveNodesPayload,
+  computeDivergentNodePosition,
+  filterExplicitDeleteSelection,
+  isSameViewport,
+  nextElementId,
+  toFlowEdges,
+  toFlowNodes,
+  type CanvasFlowEdge,
+  type CanvasFlowNode,
+  type TransientFlowOverrides,
+} from "./canvas.logic";
+import { canvasEnvironment } from "./canvasAtoms";
+import { useLaunchCanvasThread } from "./useLaunchCanvasThread";
+import styles from "./canvas.module.css";
+import "./canvas.css";
+
+const EMPTY_CANVAS_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<CanvasSnapshot>()).pipe(
+  Atom.withLabel("web-canvas:empty-snapshot"),
+);
+
+const NODE_TYPES = {
+  canvasCard: CanvasNodeCard,
+  canvasGroup: CanvasGroupNode,
+};
+
+const EDGE_TYPES = {
+  canvasEdge: CanvasCustomEdge,
+};
+
+export interface CanvasWorkspaceProps {
+  readonly environmentId: EnvironmentId | null;
+  readonly initialCanvasId?: number | undefined;
+  readonly onOpenLinkedTask: (taskId: number) => void;
+}
+
+function CanvasEmptyState({
+  busy,
+  onCreateCanvas,
+}: {
+  readonly busy: boolean;
+  readonly onCreateCanvas: (title: string) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const [title, setTitle] = useState("");
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const ok = await onCreateCanvas(title.trim() || gt("Untitled Thinking Canvas"));
+    if (ok) setTitle("");
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+      <form
+        onSubmit={(event) => void handleSubmit(event)}
+        className="flex w-full max-w-md flex-col items-center gap-4 rounded-xl border border-dashed border-border bg-card p-7 text-center shadow-xs/5"
+      >
+        <div className="flex size-11 items-center justify-center rounded-xl border border-border bg-muted/60 text-foreground">
+          <NetworkIcon aria-hidden className="size-5" />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <h2 className="text-base font-semibold text-foreground">
+            <T>Start a thinking canvas</T>
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            <T>
+              Map divergent ideas, questions, decisions, and tradeoffs spatially, then share or
+              refine the graph with your agent.
+            </T>
+          </p>
+        </div>
+
+        <div className="flex w-full items-center gap-2 pt-1">
+          <Input
+            type="text"
+            size="sm"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder={gt("Canvas name (e.g. Architecture notes)...")}
+            aria-label={gt("Canvas name")}
+            className="min-w-0 flex-1"
+          />
+          <Button type="submit" size="sm" disabled={busy}>
+            {busy ? <Spinner className="size-3.5" /> : <PlusIcon />}
+            <span>
+              <T>Create</T>
+            </span>
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function CanvasBoardEditor({
+  environmentId,
+  canvases,
+  canvasId,
+  onSelectCanvas,
+  onCreateCanvas,
+  onDeleteCanvas,
+  onOpenLinkedTask,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly canvases: ReadonlyArray<Canvas>;
+  readonly canvasId: number;
+  readonly onSelectCanvas: (id: number) => void;
+  readonly onCreateCanvas: (title: string) => Promise<boolean>;
+  readonly onDeleteCanvas: (id: number) => Promise<boolean>;
+  readonly onOpenLinkedTask: (taskId: number) => void;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const reactFlow = useReactFlow<CanvasFlowNode, CanvasFlowEdge>();
+  const { launchCanvasThread, launchingCanvasId } = useLaunchCanvasThread();
+
+  const detailResult = useAtomValue(
+    canvasEnvironment.get({ environmentId, input: { id: canvasId } }),
+  );
+  const detail = AsyncResult.getOrElse(detailResult, () => null);
+  const isLoading = AsyncResult.isInitial(detailResult) && detail === null;
+
+  const [selectedNodeIds, setSelectedNodeIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
+  const [transient, setTransient] = useState<TransientFlowOverrides>(EMPTY_TRANSIENT_OVERRIDES);
+
+  const [sidePanelOpen, setSidePanelOpen] = useState(false);
+  const [sidePanelTab, setSidePanelTab] = useState<CanvasSidePanelTab>("inspector");
+  const [createFormOpen, setCreateFormOpen] = useState(false);
+  const [newCanvasTitle, setNewCanvasTitle] = useState("");
+  const [confirmDeleteCanvas, setConfirmDeleteCanvas] = useState(false);
+  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+  const [creatingTaskForNodeId, setCreatingTaskForNodeId] = useState<string | null>(null);
+
+  const resizingIdsRef = useRef<Set<string>>(new Set());
+  const nextTransientTokenRef = useRef(1);
+  const positionTokensRef = useRef<Map<string, number>>(new Map());
+  const sizeTokensRef = useRef<Map<string, number>>(new Map());
+  const viewportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears debounced viewport timer on unmount
+  useEffect(() => {
+    return () => {
+      if (viewportTimerRef.current !== null) {
+        clearTimeout(viewportTimerRef.current);
+      }
+    };
+  }, []);
+
+  const reportCommandError = (result: { readonly _tag: string }, fallback: string) => {
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result as never)) return;
+    toastManager.add({
+      type: "error",
+      title: thrownErrorMessage(squashAtomCommandFailure(result as never), m) ?? fallback,
+    });
+  };
+
+  const runCanvasCommand = async <
+    W extends { readonly environmentId: EnvironmentId; readonly input: unknown },
+  >(
+    command: Parameters<typeof runAtomCommand<W, unknown, unknown>>[1],
+    input: W["input"],
+    fallbackError: string,
+  ): Promise<boolean> => {
+    setBusyAction(true);
+    const result = await runAtomCommand(registry, command, { environmentId, input } as W, {
+      label: command.label,
+      reportFailure: false,
+      reportDefect: true,
+    }).finally(() => setBusyAction(false));
+
+    if (result._tag === "Failure") {
+      reportCommandError(result, fallbackError);
+      return false;
+    }
+    return true;
+  };
+
+  const handleCommitNodeTitle = async (id: string, title: string) => {
+    setEditingNodeId(null);
+    if (!detail) return;
+    const existing = detail.nodes.find((node) => node.id === id);
+    if (!existing || existing.title === title) return;
+    await runCanvasCommand(
+      canvasEnvironment.upsertNode,
+      { canvasId: detail.canvas.id, node: { id, title }, actor: "user" },
+      m(msg("Failed to update node title")),
+    );
+  };
+
+  const handleCommitEdgeLabel = async (id: string, label: string) => {
+    setEditingEdgeId(null);
+    if (!detail) return;
+    const existing = detail.edges.find((edge) => edge.id === id);
+    if (!existing || existing.label === label) return;
+    await runCanvasCommand(
+      canvasEnvironment.upsertEdge,
+      { canvasId: detail.canvas.id, edge: { id, label }, actor: "user" },
+      m(msg("Failed to update edge label")),
+    );
+  };
+
+  const rawFlowNodes = detail
+    ? toFlowNodes(
+        detail.nodes,
+        {
+          onCommitTitle: (id, title) => void handleCommitNodeTitle(id, title),
+          onCancelEdit: () => setEditingNodeId(null),
+          onStartEdit: (id) => setEditingNodeId(id),
+          onOpenLinkedTask,
+        },
+        editingNodeId,
+        selectedNodeIds,
+      )
+    : [];
+
+  const flowNodes: CanvasFlowNode[] = applyTransientFlowOverrides(rawFlowNodes, transient);
+
+  const flowEdges = detail
+    ? toFlowEdges(
+        detail.edges,
+        detail.nodes,
+        {
+          onCommitLabel: (id, label) => void handleCommitEdgeLabel(id, label),
+          onCancelEdit: () => setEditingEdgeId(null),
+          onStartEdit: (id) => setEditingEdgeId(id),
+        },
+        editingEdgeId,
+        selectedEdgeIds,
+      )
+    : [];
+
+  const selectedNodes = detail ? detail.nodes.filter((node) => selectedNodeIds.has(node.id)) : [];
+  const selectedEdges = detail ? detail.edges.filter((edge) => selectedEdgeIds.has(edge.id)) : [];
+  const primarySelectedNode = selectedNodes.length === 1 ? selectedNodes[0]! : null;
+  const primarySelectedEdge =
+    selectedNodes.length === 0 && selectedEdges.length === 1 ? selectedEdges[0]! : null;
+
+  const spawnConnectedIdea = async (anchor: CanvasNode, direction: "left" | "right") => {
+    if (!detail) return;
+    const nodeId = nextElementId(
+      "n",
+      detail.nodes.map((node) => node.id),
+    );
+    const edgeId = nextElementId(
+      "e",
+      detail.edges.map((edge) => edge.id),
+    );
+    const { x, y, parentId } = computeDivergentNodePosition({
+      anchor,
+      direction,
+      existingNodes: detail.nodes,
+    });
+    const edge =
+      direction === "right"
+        ? { id: edgeId, sourceId: anchor.id, targetId: nodeId, kind: "flow" as const }
+        : { id: edgeId, sourceId: nodeId, targetId: anchor.id, kind: "flow" as const };
+
+    const ok = await runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      {
+        id: detail.canvas.id,
+        nodes: [{ id: nodeId, kind: "idea", title: m(msg("New idea")), x, y, parentId }],
+        edges: [edge],
+        actor: "user",
+      },
+      m(msg("Failed to create connected idea")),
+    );
+    if (ok) {
+      setSelectedNodeIds(new Set([nodeId]));
+      setSelectedEdgeIds(new Set());
+      setEditingNodeId(nodeId);
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Tab/Shift+Tab/Escape keyboard shortcuts scoped to the mounted canvas
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableFocused(event.target)) return;
+      if (!detail) return;
+
+      if (event.key === "Tab" && selectedNodes.length === 1) {
+        event.preventDefault();
+        void spawnConnectedIdea(selectedNodes[0]!, event.shiftKey ? "left" : "right");
+      } else if (event.key === "Escape") {
+        setEditingNodeId(null);
+        setEditingEdgeId(null);
+        setCreateFormOpen(false);
+        setConfirmDeleteCanvas(false);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  const scheduleViewportSave = (viewport: Viewport) => {
+    if (!detail || isSameViewport(viewport, detail.canvas.viewport)) return;
+    if (viewportTimerRef.current !== null) {
+      clearTimeout(viewportTimerRef.current);
+    }
+    const targetCanvasId = detail.canvas.id;
+    viewportTimerRef.current = setTimeout(() => {
+      viewportTimerRef.current = null;
+      void runAtomCommand(
+        registry,
+        canvasEnvironment.update,
+        {
+          environmentId,
+          input: {
+            id: targetCanvasId,
+            viewport: {
+              x: Math.round(viewport.x * 10) / 10,
+              y: Math.round(viewport.y * 10) / 10,
+              zoom: Math.round(viewport.zoom * 1000) / 1000,
+            },
+          },
+        },
+        { label: "canvas:save-viewport", reportFailure: false, reportDefect: true },
+      );
+    }, 500);
+  };
+
+  const persistResize = async (
+    nodeId: string,
+    dimensions: { readonly width: number; readonly height: number },
+  ) => {
+    if (!detail) return;
+    const allNodes = reactFlow.getNodes();
+    const target = allNodes.find((node) => node.id === nodeId);
+    if (!target) return;
+
+    const updatedTarget = {
+      ...target,
+      width: dimensions.width,
+      height: dimensions.height,
+      measured: dimensions,
+    };
+    const moves = collectMoveNodesPayload({
+      movedFlowNodes: [updatedTarget],
+      allFlowNodes: allNodes.map((node) => (node.id === nodeId ? updatedTarget : node)),
+      serverNodes: detail.nodes,
+      includeSize: true,
+    });
+    if (moves.length === 0) return;
+    const settledPosTokens = new Map<string, number>();
+    const posToken = positionTokensRef.current.get(nodeId);
+    if (posToken !== undefined) settledPosTokens.set(nodeId, posToken);
+    const settledSizeTokens = new Map<string, number>();
+    const sizeToken = sizeTokensRef.current.get(nodeId);
+    if (sizeToken !== undefined) settledSizeTokens.set(nodeId, sizeToken);
+
+    await runCanvasCommand(
+      canvasEnvironment.moveNodes,
+      { id: detail.canvas.id, moves },
+      m(msg("Failed to resize node")),
+    ).finally(() => {
+      setTransient((current) =>
+        clearSettledTransientOverrides(current, settledPosTokens, settledSizeTokens),
+      );
+    });
+  };
+
+  const handleNodesChange = (changes: NodeChangeset<CanvasFlowNode>) => {
+    if (!detail) return;
+
+    let nextSelected: Set<string> | null = null;
+    const positionUpdates = new Map<
+      string,
+      { readonly x: number; readonly y: number; readonly token: number }
+    >();
+    const sizeUpdates = new Map<
+      string,
+      { readonly width: number; readonly height: number; readonly token: number }
+    >();
+    const finishedResizes: Array<{
+      readonly id: string;
+      readonly dimensions: { readonly width: number; readonly height: number };
+    }> = [];
+
+    for (const change of changes) {
+      if (change.type === "select") {
+        if (!nextSelected) nextSelected = new Set(selectedNodeIds);
+        if (change.selected) nextSelected.add(change.id);
+        else nextSelected.delete(change.id);
+      } else if (change.type === "position" && change.position) {
+        const token = nextTransientTokenRef.current++;
+        positionTokensRef.current.set(change.id, token);
+        positionUpdates.set(change.id, { x: change.position.x, y: change.position.y, token });
+      } else if (change.type === "dimensions" && change.dimensions) {
+        if (change.resizing === true) {
+          resizingIdsRef.current.add(change.id);
+          const token = nextTransientTokenRef.current++;
+          sizeTokensRef.current.set(change.id, token);
+          sizeUpdates.set(change.id, {
+            width: change.dimensions.width,
+            height: change.dimensions.height,
+            token,
+          });
+        } else if (change.resizing === false && resizingIdsRef.current.has(change.id)) {
+          resizingIdsRef.current.delete(change.id);
+          const token = nextTransientTokenRef.current++;
+          sizeTokensRef.current.set(change.id, token);
+          sizeUpdates.set(change.id, {
+            width: change.dimensions.width,
+            height: change.dimensions.height,
+            token,
+          });
+          finishedResizes.push({ id: change.id, dimensions: change.dimensions });
+        }
+      }
+    }
+
+    if (nextSelected) {
+      setSelectedNodeIds(nextSelected);
+    }
+    if (positionUpdates.size > 0 || sizeUpdates.size > 0) {
+      setTransient((current) => {
+        const nextPositions =
+          positionUpdates.size > 0 ? new Map(current.positions) : current.positions;
+        if (positionUpdates.size > 0) {
+          for (const [id, entry] of positionUpdates) {
+            (nextPositions as Map<string, typeof entry>).set(id, entry);
+          }
+        }
+        const nextSizes = sizeUpdates.size > 0 ? new Map(current.sizes) : current.sizes;
+        if (sizeUpdates.size > 0) {
+          for (const [id, entry] of sizeUpdates) {
+            (nextSizes as Map<string, typeof entry>).set(id, entry);
+          }
+        }
+        return {
+          nextToken: nextTransientTokenRef.current,
+          positions: nextPositions,
+          sizes: nextSizes,
+        };
+      });
+    }
+    for (const resize of finishedResizes) {
+      void persistResize(resize.id, resize.dimensions);
+    }
+  };
+
+  const handleEdgesChange = (changes: EdgeChangeset<CanvasFlowEdge>) => {
+    let nextSelected: Set<string> | null = null;
+    for (const change of changes) {
+      if (change.type === "select") {
+        if (!nextSelected) nextSelected = new Set(selectedEdgeIds);
+        if (change.selected) nextSelected.add(change.id);
+        else nextSelected.delete(change.id);
+      }
+    }
+    if (nextSelected) {
+      setSelectedEdgeIds(nextSelected);
+    }
+  };
+
+  const handleNodeDragStop = async (
+    _event: globalThis.MouseEvent | TouchEvent,
+    _node: CanvasFlowNode,
+    draggedNodes: CanvasFlowNode[],
+  ) => {
+    if (!detail || draggedNodes.length === 0) return;
+    const moves = collectMoveNodesPayload({
+      movedFlowNodes: draggedNodes,
+      allFlowNodes: reactFlow.getNodes(),
+      serverNodes: detail.nodes,
+    });
+    const settledPosTokens = new Map<string, number>();
+    for (const moved of draggedNodes) {
+      const token = positionTokensRef.current.get(moved.id);
+      if (token !== undefined) settledPosTokens.set(moved.id, token);
+    }
+    if (moves.length === 0) {
+      setTransient((current) =>
+        clearSettledTransientOverrides(current, settledPosTokens, new Map()),
+      );
+      return;
+    }
+    await runCanvasCommand(
+      canvasEnvironment.moveNodes,
+      { id: detail.canvas.id, moves },
+      m(msg("Failed to save node position")),
+    ).finally(() => {
+      setTransient((current) =>
+        clearSettledTransientOverrides(current, settledPosTokens, new Map()),
+      );
+    });
+  };
+
+  const handleConnect = async (connection: Connection) => {
+    if (!detail || !connection.source || !connection.target) return;
+    if (connection.source === connection.target) return;
+    const edgeId = nextElementId(
+      "e",
+      detail.edges.map((edge) => edge.id),
+    );
+    const ok = await runCanvasCommand(
+      canvasEnvironment.upsertEdge,
+      {
+        canvasId: detail.canvas.id,
+        edge: {
+          id: edgeId,
+          sourceId: connection.source,
+          targetId: connection.target,
+          kind: "flow",
+          label: "",
+        },
+        actor: "user",
+      },
+      m(msg("Failed to connect nodes")),
+    );
+    if (ok) {
+      setSelectedNodeIds(new Set());
+      setSelectedEdgeIds(new Set([edgeId]));
+    }
+  };
+
+  const handleConnectEnd: OnConnectEnd = (event, connectionState) => {
+    if (!detail) return;
+    if (connectionState.isValid || !connectionState.fromNode || connectionState.toNode) return;
+    const targetEl = event.target instanceof HTMLElement ? event.target : null;
+    if (targetEl?.closest(".react-flow__controls, .react-flow__minimap, .react-flow__panel")) {
+      return;
+    }
+
+    const fromNode = detail.nodes.find((node) => node.id === connectionState.fromNode!.id);
+    if (!fromNode) return;
+
+    const point =
+      "changedTouches" in event && event.changedTouches[0]
+        ? event.changedTouches[0]
+        : (event as globalThis.MouseEvent);
+    const flowPos = reactFlow.screenToFlowPosition({ x: point.clientX, y: point.clientY });
+    const x =
+      flowPos.x < fromNode.x ? Math.round(flowPos.x - DEFAULT_NODE_WIDTH) : Math.round(flowPos.x);
+    const y = Math.round(flowPos.y - DEFAULT_NODE_HEIGHT / 2);
+
+    const newNodeId = nextElementId(
+      "n",
+      detail.nodes.map((node) => node.id),
+    );
+    const newEdgeId = nextElementId(
+      "e",
+      detail.edges.map((edge) => edge.id),
+    );
+
+    void runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      {
+        id: detail.canvas.id,
+        nodes: [
+          {
+            id: newNodeId,
+            kind: "idea",
+            title: m(msg("New idea")),
+            x,
+            y,
+            parentId: fromNode.parentId,
+          },
+        ],
+        edges: [
+          {
+            id: newEdgeId,
+            sourceId: fromNode.id,
+            targetId: newNodeId,
+            kind: "flow",
+          },
+        ],
+        actor: "user",
+      },
+      m(msg("Failed to branch node")),
+    ).then((ok) => {
+      if (ok) {
+        setSelectedNodeIds(new Set([newNodeId]));
+        setSelectedEdgeIds(new Set());
+        setEditingNodeId(newNodeId);
+      }
+    });
+  };
+
+  const handleBeforeDelete: OnBeforeDelete<CanvasFlowNode, CanvasFlowEdge> = async ({
+    nodes,
+    edges,
+  }) =>
+    filterExplicitDeleteSelection({
+      requestedNodes: nodes,
+      requestedEdges: edges,
+      selectedNodeIds,
+      selectedEdgeIds,
+    });
+
+  const handleDelete: OnDelete<CanvasFlowNode, CanvasFlowEdge> = ({ nodes, edges }) => {
+    if (!detail) return;
+    const filtered = filterExplicitDeleteSelection({
+      requestedNodes: nodes,
+      requestedEdges: edges,
+      selectedNodeIds,
+      selectedEdgeIds,
+    });
+    const deleteNodeIds = filtered.nodes.map((node) => node.id);
+    const deleteEdgeIds = filtered.edges.map((edge) => edge.id);
+    if (deleteNodeIds.length === 0 && deleteEdgeIds.length === 0) return;
+
+    void runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      {
+        id: detail.canvas.id,
+        ...(deleteNodeIds.length > 0 ? { deleteNodeIds } : {}),
+        ...(deleteEdgeIds.length > 0 ? { deleteEdgeIds } : {}),
+        actor: "user",
+      },
+      m(msg("Failed to delete selection")),
+    ).then((ok) => {
+      if (ok) {
+        setSelectedNodeIds(new Set());
+        setSelectedEdgeIds(new Set());
+      }
+    });
+  };
+
+  const handleFlowDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!detail) return;
+    const targetEl = event.target instanceof HTMLElement ? event.target : null;
+    if (
+      targetEl?.closest(
+        ".react-flow__node-canvasCard, .react-flow__edge, .react-flow__edgelabel-renderer, .react-flow__panel, .react-flow__controls, .react-flow__minimap, input, textarea, button",
+      )
+    ) {
+      return;
+    }
+
+    const groupEl = targetEl?.closest<HTMLElement>("[data-canvas-group-id]");
+    const parentId = groupEl?.dataset.canvasGroupId ?? null;
+    const flowPos = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    const x = Math.round(flowPos.x - DEFAULT_NODE_WIDTH / 2);
+    const y = Math.round(flowPos.y - DEFAULT_NODE_HEIGHT / 2);
+    const nodeId = nextElementId(
+      "n",
+      detail.nodes.map((node) => node.id),
+    );
+
+    void runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      {
+        id: detail.canvas.id,
+        nodes: [{ id: nodeId, kind: "idea", title: m(msg("New idea")), x, y, parentId }],
+        actor: "user",
+      },
+      m(msg("Failed to create idea node")),
+    ).then((ok) => {
+      if (ok) {
+        setSelectedNodeIds(new Set([nodeId]));
+        setSelectedEdgeIds(new Set());
+        setEditingNodeId(nodeId);
+      }
+    });
+  };
+
+  const handleAddCenterNode = async () => {
+    if (!detail) return;
+    const paneEl = document.querySelector<HTMLElement>("[data-t3-canvas-flow]");
+    const rect = paneEl?.getBoundingClientRect();
+    const center = rect
+      ? reactFlow.screenToFlowPosition({
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        })
+      : { x: 120, y: 120 };
+    const nodeId = nextElementId(
+      "n",
+      detail.nodes.map((node) => node.id),
+    );
+
+    const ok = await runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      {
+        id: detail.canvas.id,
+        nodes: [
+          {
+            id: nodeId,
+            kind: "idea",
+            title: m(msg("New idea")),
+            x: Math.round(center.x - DEFAULT_NODE_WIDTH / 2),
+            y: Math.round(center.y - DEFAULT_NODE_HEIGHT / 2),
+          },
+        ],
+        actor: "user",
+      },
+      m(msg("Failed to create node")),
+    );
+    if (ok) {
+      setSelectedNodeIds(new Set([nodeId]));
+      setSelectedEdgeIds(new Set());
+      setEditingNodeId(nodeId);
+    }
+  };
+
+  const handleAddGroup = async () => {
+    if (!detail) return;
+    const groupId = nextElementId(
+      "g",
+      detail.nodes.map((node) => node.id),
+    );
+    const selectedNonGroups = selectedNodes.filter((node) => node.kind !== "group");
+
+    if (selectedNonGroups.length > 0) {
+      const minX = Math.min(...selectedNonGroups.map((node) => node.x));
+      const minY = Math.min(...selectedNonGroups.map((node) => node.y));
+      const maxRight = Math.max(...selectedNonGroups.map((node) => node.x + node.width));
+      const maxBottom = Math.max(...selectedNonGroups.map((node) => node.y + node.height));
+      const x = Math.round(minX - GROUP_PADDING_X);
+      const y = Math.round(minY - GROUP_PADDING_TOP);
+      const width = Math.max(280, Math.round(maxRight - minX + GROUP_PADDING_X * 2));
+      const height = Math.max(
+        180,
+        Math.round(maxBottom - minY + GROUP_PADDING_TOP + GROUP_PADDING_BOTTOM),
+      );
+
+      const ok = await runCanvasCommand(
+        canvasEnvironment.batchMutate,
+        {
+          id: detail.canvas.id,
+          nodes: [
+            {
+              id: groupId,
+              kind: "group",
+              title: m(msg("New group")),
+              x,
+              y,
+              width,
+              height,
+            },
+            ...selectedNonGroups.map((node) => ({ id: node.id, parentId: groupId })),
+          ],
+          actor: "user",
+        },
+        m(msg("Failed to create group")),
+      );
+      if (ok) {
+        setSelectedNodeIds(new Set([groupId]));
+        setEditingNodeId(groupId);
+      }
+      return;
+    }
+
+    const paneEl = document.querySelector<HTMLElement>("[data-t3-canvas-flow]");
+    const rect = paneEl?.getBoundingClientRect();
+    const center = rect
+      ? reactFlow.screenToFlowPosition({
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        })
+      : { x: 200, y: 180 };
+
+    const ok = await runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      {
+        id: detail.canvas.id,
+        nodes: [
+          {
+            id: groupId,
+            kind: "group",
+            title: m(msg("New group")),
+            x: Math.round(center.x - DEFAULT_GROUP_WIDTH / 2),
+            y: Math.round(center.y - DEFAULT_GROUP_HEIGHT / 2),
+            width: DEFAULT_GROUP_WIDTH,
+            height: DEFAULT_GROUP_HEIGHT,
+          },
+        ],
+        actor: "user",
+      },
+      m(msg("Failed to create group")),
+    );
+    if (ok) {
+      setSelectedNodeIds(new Set([groupId]));
+      setEditingNodeId(groupId);
+    }
+  };
+
+  const handleLayout = async (direction: "LR" | "TB") => {
+    if (!detail) return;
+    const ok = await runCanvasCommand(
+      canvasEnvironment.layout,
+      { id: detail.canvas.id, direction },
+      m(msg("Failed to auto-layout canvas")),
+    );
+    if (ok) {
+      requestAnimationFrame(() => {
+        void reactFlow.fitView({ padding: 0.16, duration: 280, maxZoom: 1.15 });
+      });
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    if (!detail) return;
+    const ok = await writeTextToClipboard(detail.markdown, namedClipboardTarget("canvas markdown"));
+    if (ok) {
+      setCopiedMarkdown(true);
+      toastManager.add({ type: "success", title: m(msg("Copied semantic Markdown")) });
+      setTimeout(() => setCopiedMarkdown(false), 1500);
+    }
+  };
+
+  const handlePromoteNodeToTask = async (node: CanvasNode): Promise<boolean> => {
+    if (!detail) return false;
+    setCreatingTaskForNodeId(node.id);
+    const createResult = await runAtomCommand(
+      registry,
+      taskboardEnvironment.create,
+      {
+        environmentId,
+        input: {
+          title: node.title,
+          description: node.body,
+          status: "todo",
+          actor: "user",
+          envId: environmentId,
+        },
+      },
+      { label: "canvas:promote-to-task", reportFailure: false, reportDefect: true },
+    ).finally(() => setCreatingTaskForNodeId(null));
+
+    if (createResult._tag === "Failure") {
+      reportCommandError(createResult, m(msg("Failed to create task")));
+      return false;
+    }
+
+    const createdTaskId = createResult.value.task.id;
+    const linkOk = await runCanvasCommand(
+      canvasEnvironment.upsertNode,
+      {
+        canvasId: detail.canvas.id,
+        node: { id: node.id, linkedTaskId: createdTaskId },
+        actor: "user",
+      },
+      m(msg("Task created, but failed to link canvas node")),
+    );
+    if (linkOk) {
+      toastManager.add({
+        type: "success",
+        title: m(msg("Added task #{id} to To do"), { id: createdTaskId }),
+      });
+    }
+    return linkOk;
+  };
+
+  const handleFocusNode = (nodeId: string) => {
+    setSelectedNodeIds(new Set([nodeId]));
+    setSelectedEdgeIds(new Set());
+    void reactFlow.fitView({
+      nodes: [{ id: nodeId }],
+      padding: 0.45,
+      duration: 320,
+      maxZoom: 1.2,
+    });
+  };
+
+  const handleCreateFromToolbar = async (event: FormEvent) => {
+    event.preventDefault();
+    const ok = await onCreateCanvas(newCanvasTitle.trim() || gt("Untitled Thinking Canvas"));
+    if (ok) {
+      setNewCanvasTitle("");
+      setCreateFormOpen(false);
+    }
+  };
+
+  const handleToggleSidePanel = (targetTab: CanvasSidePanelTab) => {
+    if (sidePanelOpen && sidePanelTab === targetTab) {
+      setSidePanelOpen(false);
+    } else {
+      setSidePanelTab(targetTab);
+      setSidePanelOpen(true);
+    }
+  };
+
+  const activeCanvasTitle =
+    canvases.find((candidate) => candidate.id === canvasId)?.title ??
+    detail?.canvas.title ??
+    gt("Canvas");
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      {/* Canvas Sub-Toolbar (wraps cleanly at 390px mobile width) */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Select
+            value={String(canvasId)}
+            onValueChange={(value) => {
+              const parsed = Number(value);
+              if (Number.isInteger(parsed) && parsed > 0) {
+                onSelectCanvas(parsed);
+              }
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              aria-label={gt("Active canvas")}
+              className="w-auto min-w-36 max-w-56"
+            >
+              <SelectValue>{activeCanvasTitle}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="start" alignItemWithTrigger={false}>
+              {canvases.map((candidate) => (
+                <SelectItem key={candidate.id} value={String(candidate.id)}>
+                  {candidate.title}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+
+          {createFormOpen ? (
+            <form
+              onSubmit={(event) => void handleCreateFromToolbar(event)}
+              className="flex items-center gap-1.5"
+            >
+              <Input
+                type="text"
+                size="compact"
+                autoFocus
+                value={newCanvasTitle}
+                onChange={(event) => setNewCanvasTitle(event.target.value)}
+                placeholder={gt("New canvas title...")}
+                aria-label={gt("New canvas title")}
+                className="w-40"
+              />
+              <Button type="submit" size="compact" disabled={busyAction}>
+                <T>Create</T>
+              </Button>
+              <Button
+                type="button"
+                size="compact"
+                variant="outline"
+                onClick={() => {
+                  setCreateFormOpen(false);
+                  setNewCanvasTitle("");
+                }}
+              >
+                <T>Cancel</T>
+              </Button>
+            </form>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="outline"
+                    aria-label={gt("New canvas")}
+                    onClick={() => setCreateFormOpen(true)}
+                  />
+                }
+              >
+                <PlusIcon />
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{gt("New canvas")}</TooltipPopup>
+            </Tooltip>
+          )}
+
+          {confirmDeleteCanvas ? (
+            <div className="flex items-center gap-1">
+              <Button
+                size="compact"
+                variant="destructive"
+                disabled={busyAction}
+                onClick={() => {
+                  void onDeleteCanvas(canvasId).then((ok) => {
+                    if (ok) setConfirmDeleteCanvas(false);
+                  });
+                }}
+              >
+                <T>Delete canvas</T>
+              </Button>
+              <Button
+                size="compact"
+                variant="outline"
+                onClick={() => setConfirmDeleteCanvas(false)}
+              >
+                <T>Cancel</T>
+              </Button>
+            </div>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-destructive"
+                    aria-label={gt("Delete canvas")}
+                    onClick={() => setConfirmDeleteCanvas(true)}
+                  />
+                }
+              >
+                <Trash2Icon />
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{gt("Delete canvas")}</TooltipPopup>
+            </Tooltip>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!detail || busyAction}
+            onClick={() => void handleAddCenterNode()}
+          >
+            <PlusIcon />
+            <span>
+              <T>Idea</T>
+            </span>
+          </Button>
+
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!detail || busyAction}
+            onClick={() => void handleAddGroup()}
+          >
+            <FolderPlusIcon />
+            <span>
+              <T>Group</T>
+            </span>
+          </Button>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="compact"
+                  variant="outline"
+                  disabled={!detail || busyAction || detail.nodes.length === 0}
+                  onClick={() => void handleLayout("LR")}
+                />
+              }
+            >
+              <ArrowLeftRightIcon />
+              <span>LR</span>
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">{gt("Auto-layout left to right")}</TooltipPopup>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="compact"
+                  variant="outline"
+                  disabled={!detail || busyAction || detail.nodes.length === 0}
+                  onClick={() => void handleLayout("TB")}
+                />
+              }
+            >
+              <ArrowDownUpIcon />
+              <span>TB</span>
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">{gt("Auto-layout top to bottom")}</TooltipPopup>
+          </Tooltip>
+
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!detail}
+            onClick={() => void handleCopyMarkdown()}
+          >
+            {copiedMarkdown ? <CheckIcon className="text-success-foreground" /> : <CopyIcon />}
+            <span>
+              <T>Markdown</T>
+            </span>
+          </Button>
+
+          <Button
+            size="compact"
+            variant="default"
+            disabled={!detail || launchingCanvasId === detail.canvas.id}
+            onClick={() => {
+              if (detail) {
+                void launchCanvasThread(environmentId, detail);
+              }
+            }}
+          >
+            {detail && launchingCanvasId === detail.canvas.id ? (
+              <Spinner className="size-3.5" />
+            ) : (
+              <BotIcon />
+            )}
+            <span>
+              <T>Send to Agent</T>
+            </span>
+          </Button>
+
+          <Button
+            size="compact"
+            variant={sidePanelOpen && sidePanelTab === "inspector" ? "secondary" : "outline"}
+            onClick={() => handleToggleSidePanel("inspector")}
+          >
+            <SlidersHorizontalIcon />
+            <span>
+              <T>Inspector</T>
+            </span>
+          </Button>
+
+          <Button
+            size="compact"
+            variant={sidePanelOpen && sidePanelTab === "outline" ? "secondary" : "outline"}
+            onClick={() => handleToggleSidePanel("outline")}
+          >
+            <ListTreeIcon />
+            <span>
+              <T>Outline</T>
+            </span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Main Canvas + Side Panel */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {isLoading || !detail ? (
+          <div className="flex flex-1 items-center justify-center text-muted-foreground">
+            <Spinner className="size-5" />
+          </div>
+        ) : (
+          <>
+            <div data-t3-canvas-flow="" className="relative min-w-0 flex-1">
+              <ReactFlow
+                nodes={flowNodes}
+                edges={flowEdges}
+                nodeTypes={NODE_TYPES}
+                edgeTypes={EDGE_TYPES}
+                noDragClassName={styles.noDrag ?? ""}
+                noPanClassName={styles.noPan ?? ""}
+                connectionMode={ConnectionMode.Loose}
+                defaultViewport={detail.canvas.viewport}
+                fitView={
+                  detail.nodes.length > 0 &&
+                  detail.canvas.viewport.x === 0 &&
+                  detail.canvas.viewport.y === 0 &&
+                  detail.canvas.viewport.zoom === 1
+                }
+                fitViewOptions={{ padding: 0.22, maxZoom: 1.05 }}
+                minZoom={0.2}
+                maxZoom={2}
+                zoomOnDoubleClick={false}
+                deleteKeyCode={["Backspace", "Delete"]}
+                proOptions={{ hideAttribution: true }}
+                onNodesChange={handleNodesChange}
+                onEdgesChange={handleEdgesChange}
+                onNodeDragStop={(event, node, nodes) => void handleNodeDragStop(event, node, nodes)}
+                onConnect={(connection) => void handleConnect(connection)}
+                onConnectEnd={handleConnectEnd}
+                onBeforeDelete={handleBeforeDelete}
+                onDelete={handleDelete}
+                onDoubleClick={handleFlowDoubleClick}
+                onMoveEnd={(_event, viewport) => scheduleViewportSave(viewport)}
+              >
+                <Background variant={BackgroundVariant.Dots} gap={20} size={1.25} />
+                <Controls showInteractive={false} />
+                <MiniMap pannable zoomable className="max-sm:hidden" />
+              </ReactFlow>
+
+              {detail.nodes.length === 0 ? (
+                <div className="pointer-events-none absolute inset-x-0 bottom-16 flex justify-center px-4">
+                  <div className="rounded-full border border-border bg-card/90 px-3.5 py-1.5 text-xs text-muted-foreground shadow-xs/5">
+                    <T>
+                      Double-click anywhere to add an idea, or select a node and press Tab to
+                      branch.
+                    </T>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            <CanvasSidePanel
+              open={sidePanelOpen}
+              tab={sidePanelTab}
+              detail={detail}
+              selectedNode={primarySelectedNode}
+              selectedEdge={primarySelectedEdge}
+              busyAction={busyAction}
+              creatingTaskForNodeId={creatingTaskForNodeId}
+              onTabChange={setSidePanelTab}
+              onClose={() => setSidePanelOpen(false)}
+              onUpdateCanvasMeta={(patch) =>
+                runCanvasCommand(
+                  canvasEnvironment.update,
+                  { id: detail.canvas.id, ...patch },
+                  m(msg("Failed to update canvas")),
+                )
+              }
+              onUpdateNode={(id, patch) =>
+                runCanvasCommand(
+                  canvasEnvironment.upsertNode,
+                  { canvasId: detail.canvas.id, node: { id, ...patch }, actor: "user" },
+                  m(msg("Failed to update node")),
+                )
+              }
+              onDeleteNode={(id) =>
+                runCanvasCommand(
+                  canvasEnvironment.deleteNodes,
+                  { id: detail.canvas.id, ids: [id] },
+                  m(msg("Failed to delete node")),
+                ).then((ok) => {
+                  if (ok) setSelectedNodeIds(new Set());
+                  return ok;
+                })
+              }
+              onUpdateEdge={(id, patch) =>
+                runCanvasCommand(
+                  canvasEnvironment.upsertEdge,
+                  { canvasId: detail.canvas.id, edge: { id, ...patch }, actor: "user" },
+                  m(msg("Failed to update connection")),
+                )
+              }
+              onDeleteEdge={(id) =>
+                runCanvasCommand(
+                  canvasEnvironment.deleteEdges,
+                  { id: detail.canvas.id, ids: [id] },
+                  m(msg("Failed to delete connection")),
+                ).then((ok) => {
+                  if (ok) setSelectedEdgeIds(new Set());
+                  return ok;
+                })
+              }
+              onPromoteNodeToTask={handlePromoteNodeToTask}
+              onOpenLinkedTask={onOpenLinkedTask}
+              onFocusNode={handleFocusNode}
+              onCopyMarkdown={handleCopyMarkdown}
+            />
+          </>
+        )}
+      </div>
+
+      {/* Status bar summary */}
+      {detail ? (
+        <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-background px-4 py-1 text-2xs text-muted-foreground tabular-nums">
+          <span className="truncate">
+            <T>
+              <Var>{detail.nodes.length}</Var> nodes · <Var>{detail.edges.length}</Var> connections
+            </T>
+          </span>
+          <span className="hidden sm:inline">
+            <T>Double-click canvas: new idea · Tab: branch right · Shift+Tab: precede left</T>
+          </span>
+        </footer>
+      ) : null}
+    </div>
+  );
+}
+
+export function CanvasWorkspace({
+  environmentId,
+  initialCanvasId,
+  onOpenLinkedTask,
+}: CanvasWorkspaceProps) {
+  const registry = useContext(RegistryContext);
+  const snapshotResult = useAtomValue(
+    environmentId === null ? EMPTY_CANVAS_SNAPSHOT_ATOM : canvasEnvironment.snapshot(environmentId),
+  );
+  const snapshot = AsyncResult.getOrElse(snapshotResult, () => null);
+  const isLoading = environmentId !== null && AsyncResult.isInitial(snapshotResult);
+
+  const [selectedCanvasId, setSelectedCanvasId] = useState<number | null>(initialCanvasId ?? null);
+  const [creatingCanvas, setCreatingCanvas] = useState(false);
+
+  const canvases = snapshot?.canvases ?? [];
+  const activeCanvasId =
+    selectedCanvasId !== null && canvases.some((canvas) => canvas.id === selectedCanvasId)
+      ? selectedCanvasId
+      : (canvases[0]?.id ?? null);
+
+  if (environmentId === null) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+        <div className="rounded-lg border border-dashed border-border bg-card px-6 py-12 text-center text-sm text-muted-foreground">
+          <T>Connect to an environment to view its canvases.</T>
+        </div>
+      </div>
+    );
+  }
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
+        <Spinner className="size-5" />
+      </div>
+    );
+  }
+
+  const handleCreateCanvas = async (title: string): Promise<boolean> => {
+    setCreatingCanvas(true);
+    const result = await runAtomCommand(
+      registry,
+      canvasEnvironment.create,
+      { environmentId, input: { title } },
+      { label: "canvas:create", reportFailure: false, reportDefect: true },
+    ).finally(() => setCreatingCanvas(false));
+
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add({
+          type: "error",
+          title:
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+            m(msg("Failed to create canvas")),
+        });
+      }
+      return false;
+    }
+
+    setSelectedCanvasId(result.value.canvas.id);
+    return true;
+  };
+
+  const handleDeleteCanvas = async (id: number): Promise<boolean> => {
+    const result = await runAtomCommand(
+      registry,
+      canvasEnvironment.delete,
+      { environmentId, input: { id } },
+      { label: "canvas:delete", reportFailure: false, reportDefect: true },
+    );
+
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add({
+          type: "error",
+          title:
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+            m(msg("Failed to delete canvas")),
+        });
+      }
+      return false;
+    }
+
+    if (selectedCanvasId === id) {
+      setSelectedCanvasId(null);
+    }
+    return true;
+  };
+
+  if (activeCanvasId === null) {
+    return <CanvasEmptyState busy={creatingCanvas} onCreateCanvas={handleCreateCanvas} />;
+  }
+
+  return (
+    <ReactFlowProvider>
+      <CanvasBoardEditor
+        key={`${environmentId}:${activeCanvasId}`}
+        environmentId={environmentId}
+        canvases={canvases}
+        canvasId={activeCanvasId}
+        onSelectCanvas={setSelectedCanvasId}
+        onCreateCanvas={handleCreateCanvas}
+        onDeleteCanvas={handleDeleteCanvas}
+        onOpenLinkedTask={onOpenLinkedTask}
+      />
+    </ReactFlowProvider>
+  );
+}
