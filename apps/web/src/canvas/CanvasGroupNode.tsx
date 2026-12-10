@@ -91,7 +91,7 @@ export function CanvasGroupNode({ id, data, selected }: NodeProps<CanvasFlowNode
           <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           {isEditing ? (
             <InlineGroupTitleInput
-              key={`${node.id}:${node.updatedAt}`}
+              key={node.id}
               initialTitle={node.title}
               ariaLabel={gt("Group title")}
               onCommit={(nextTitle) => onCommitTitle(id, nextTitle)}

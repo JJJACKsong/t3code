@@ -121,7 +121,7 @@ export function CanvasCustomEdge({
           >
             {isEditing && data ? (
               <InlineEdgeLabelInput
-                key={`${id}:${edge?.updatedAt ?? ""}`}
+                key={id}
                 initialLabel={edge?.label ?? ""}
                 placeholder={gt("Relationship...")}
                 ariaLabel={gt("Edge relationship label")}

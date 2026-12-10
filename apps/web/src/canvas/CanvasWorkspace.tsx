@@ -18,6 +18,7 @@ import {
   type Connection,
   type EdgeChangeset,
   type NodeChangeset,
+  type OnBeforeDelete,
   type OnConnectEnd,
   type OnDelete,
   type Viewport,
@@ -64,17 +65,22 @@ import {
   DEFAULT_GROUP_WIDTH,
   DEFAULT_NODE_HEIGHT,
   DEFAULT_NODE_WIDTH,
+  EMPTY_TRANSIENT_OVERRIDES,
   GROUP_PADDING_BOTTOM,
   GROUP_PADDING_TOP,
   GROUP_PADDING_X,
+  applyTransientFlowOverrides,
+  clearSettledTransientOverrides,
   collectMoveNodesPayload,
   computeDivergentNodePosition,
+  filterExplicitDeleteSelection,
   isSameViewport,
   nextElementId,
   toFlowEdges,
   toFlowNodes,
   type CanvasFlowEdge,
   type CanvasFlowNode,
+  type TransientFlowOverrides,
 } from "./canvas.logic";
 import { canvasEnvironment } from "./canvasAtoms";
 import { useLaunchCanvasThread } from "./useLaunchCanvasThread";
@@ -92,18 +98,6 @@ const NODE_TYPES = {
 
 const EDGE_TYPES = {
   canvasEdge: CanvasCustomEdge,
-};
-
-interface TransientFlowOverrides {
-  readonly revision: number;
-  readonly positions: ReadonlyMap<string, { readonly x: number; readonly y: number }>;
-  readonly sizes: ReadonlyMap<string, { readonly width: number; readonly height: number }>;
-}
-
-const EMPTY_TRANSIENT: TransientFlowOverrides = {
-  revision: -1,
-  positions: new Map(),
-  sizes: new Map(),
 };
 
 export interface CanvasWorkspaceProps {
@@ -203,7 +197,7 @@ function CanvasBoardEditor({
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(() => new Set());
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
-  const [transient, setTransient] = useState<TransientFlowOverrides>(EMPTY_TRANSIENT);
+  const [transient, setTransient] = useState<TransientFlowOverrides>(EMPTY_TRANSIENT_OVERRIDES);
 
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
   const [sidePanelTab, setSidePanelTab] = useState<CanvasSidePanelTab>("inspector");
@@ -215,6 +209,9 @@ function CanvasBoardEditor({
   const [creatingTaskForNodeId, setCreatingTaskForNodeId] = useState<string | null>(null);
 
   const resizingIdsRef = useRef<Set<string>>(new Set());
+  const nextTransientTokenRef = useRef(1);
+  const positionTokensRef = useRef<Map<string, number>>(new Map());
+  const sizeTokensRef = useRef<Map<string, number>>(new Map());
   const viewportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears debounced viewport timer on unmount
@@ -293,25 +290,7 @@ function CanvasBoardEditor({
       )
     : [];
 
-  const activeTransient = detail && transient.revision === detail.revision ? transient : null;
-  const flowNodes: CanvasFlowNode[] = activeTransient
-    ? rawFlowNodes.map((node) => {
-        const pos = activeTransient.positions.get(node.id);
-        const size = activeTransient.sizes.get(node.id);
-        if (!pos && !size) return node;
-        return {
-          ...node,
-          ...(pos ? { position: pos } : {}),
-          ...(size
-            ? {
-                width: size.width,
-                height: size.height,
-                style: { width: size.width, height: size.height },
-              }
-            : {}),
-        };
-      })
-    : rawFlowNodes;
+  const flowNodes: CanvasFlowNode[] = applyTransientFlowOverrides(rawFlowNodes, transient);
 
   const flowEdges = detail
     ? toFlowEdges(
@@ -441,22 +420,36 @@ function CanvasBoardEditor({
       includeSize: true,
     });
     if (moves.length === 0) return;
-    const ok = await runCanvasCommand(
+    const settledPosTokens = new Map<string, number>();
+    const posToken = positionTokensRef.current.get(nodeId);
+    if (posToken !== undefined) settledPosTokens.set(nodeId, posToken);
+    const settledSizeTokens = new Map<string, number>();
+    const sizeToken = sizeTokensRef.current.get(nodeId);
+    if (sizeToken !== undefined) settledSizeTokens.set(nodeId, sizeToken);
+
+    await runCanvasCommand(
       canvasEnvironment.moveNodes,
       { id: detail.canvas.id, moves },
       m(msg("Failed to resize node")),
-    );
-    if (!ok) {
-      setTransient(EMPTY_TRANSIENT);
-    }
+    ).finally(() => {
+      setTransient((current) =>
+        clearSettledTransientOverrides(current, settledPosTokens, settledSizeTokens),
+      );
+    });
   };
 
   const handleNodesChange = (changes: NodeChangeset<CanvasFlowNode>) => {
     if (!detail) return;
 
     let nextSelected: Set<string> | null = null;
-    let nextPositions: Map<string, { readonly x: number; readonly y: number }> | null = null;
-    let nextSizes: Map<string, { readonly width: number; readonly height: number }> | null = null;
+    const positionUpdates = new Map<
+      string,
+      { readonly x: number; readonly y: number; readonly token: number }
+    >();
+    const sizeUpdates = new Map<
+      string,
+      { readonly width: number; readonly height: number; readonly token: number }
+    >();
     const finishedResizes: Array<{
       readonly id: string;
       readonly dimensions: { readonly width: number; readonly height: number };
@@ -468,25 +461,28 @@ function CanvasBoardEditor({
         if (change.selected) nextSelected.add(change.id);
         else nextSelected.delete(change.id);
       } else if (change.type === "position" && change.position) {
-        if (!nextPositions) {
-          nextPositions = new Map(
-            transient.revision === detail.revision ? transient.positions : [],
-          );
-        }
-        nextPositions.set(change.id, change.position);
+        const token = nextTransientTokenRef.current++;
+        positionTokensRef.current.set(change.id, token);
+        positionUpdates.set(change.id, { x: change.position.x, y: change.position.y, token });
       } else if (change.type === "dimensions" && change.dimensions) {
         if (change.resizing === true) {
           resizingIdsRef.current.add(change.id);
-          if (!nextSizes) {
-            nextSizes = new Map(transient.revision === detail.revision ? transient.sizes : []);
-          }
-          nextSizes.set(change.id, change.dimensions);
+          const token = nextTransientTokenRef.current++;
+          sizeTokensRef.current.set(change.id, token);
+          sizeUpdates.set(change.id, {
+            width: change.dimensions.width,
+            height: change.dimensions.height,
+            token,
+          });
         } else if (change.resizing === false && resizingIdsRef.current.has(change.id)) {
           resizingIdsRef.current.delete(change.id);
-          if (!nextSizes) {
-            nextSizes = new Map(transient.revision === detail.revision ? transient.sizes : []);
-          }
-          nextSizes.set(change.id, change.dimensions);
+          const token = nextTransientTokenRef.current++;
+          sizeTokensRef.current.set(change.id, token);
+          sizeUpdates.set(change.id, {
+            width: change.dimensions.width,
+            height: change.dimensions.height,
+            token,
+          });
           finishedResizes.push({ id: change.id, dimensions: change.dimensions });
         }
       }
@@ -495,13 +491,27 @@ function CanvasBoardEditor({
     if (nextSelected) {
       setSelectedNodeIds(nextSelected);
     }
-    if (nextPositions || nextSizes) {
-      setTransient((current) => ({
-        revision: detail.revision,
-        positions:
-          nextPositions ?? (current.revision === detail.revision ? current.positions : new Map()),
-        sizes: nextSizes ?? (current.revision === detail.revision ? current.sizes : new Map()),
-      }));
+    if (positionUpdates.size > 0 || sizeUpdates.size > 0) {
+      setTransient((current) => {
+        const nextPositions =
+          positionUpdates.size > 0 ? new Map(current.positions) : current.positions;
+        if (positionUpdates.size > 0) {
+          for (const [id, entry] of positionUpdates) {
+            (nextPositions as Map<string, typeof entry>).set(id, entry);
+          }
+        }
+        const nextSizes = sizeUpdates.size > 0 ? new Map(current.sizes) : current.sizes;
+        if (sizeUpdates.size > 0) {
+          for (const [id, entry] of sizeUpdates) {
+            (nextSizes as Map<string, typeof entry>).set(id, entry);
+          }
+        }
+        return {
+          nextToken: nextTransientTokenRef.current,
+          positions: nextPositions,
+          sizes: nextSizes,
+        };
+      });
     }
     for (const resize of finishedResizes) {
       void persistResize(resize.id, resize.dimensions);
@@ -533,15 +543,26 @@ function CanvasBoardEditor({
       allFlowNodes: reactFlow.getNodes(),
       serverNodes: detail.nodes,
     });
-    if (moves.length === 0) return;
-    const ok = await runCanvasCommand(
+    const settledPosTokens = new Map<string, number>();
+    for (const moved of draggedNodes) {
+      const token = positionTokensRef.current.get(moved.id);
+      if (token !== undefined) settledPosTokens.set(moved.id, token);
+    }
+    if (moves.length === 0) {
+      setTransient((current) =>
+        clearSettledTransientOverrides(current, settledPosTokens, new Map()),
+      );
+      return;
+    }
+    await runCanvasCommand(
       canvasEnvironment.moveNodes,
       { id: detail.canvas.id, moves },
       m(msg("Failed to save node position")),
-    );
-    if (!ok) {
-      setTransient(EMPTY_TRANSIENT);
-    }
+    ).finally(() => {
+      setTransient((current) =>
+        clearSettledTransientOverrides(current, settledPosTokens, new Map()),
+      );
+    });
   };
 
   const handleConnect = async (connection: Connection) => {
@@ -635,10 +656,27 @@ function CanvasBoardEditor({
     });
   };
 
+  const handleBeforeDelete: OnBeforeDelete<CanvasFlowNode, CanvasFlowEdge> = async ({
+    nodes,
+    edges,
+  }) =>
+    filterExplicitDeleteSelection({
+      requestedNodes: nodes,
+      requestedEdges: edges,
+      selectedNodeIds,
+      selectedEdgeIds,
+    });
+
   const handleDelete: OnDelete<CanvasFlowNode, CanvasFlowEdge> = ({ nodes, edges }) => {
     if (!detail) return;
-    const deleteNodeIds = nodes.map((node) => node.id);
-    const deleteEdgeIds = edges.map((edge) => edge.id);
+    const filtered = filterExplicitDeleteSelection({
+      requestedNodes: nodes,
+      requestedEdges: edges,
+      selectedNodeIds,
+      selectedEdgeIds,
+    });
+    const deleteNodeIds = filtered.nodes.map((node) => node.id);
+    const deleteEdgeIds = filtered.edges.map((edge) => edge.id);
     if (deleteNodeIds.length === 0 && deleteEdgeIds.length === 0) return;
 
     void runCanvasCommand(
@@ -1187,6 +1225,7 @@ function CanvasBoardEditor({
                 onNodeDragStop={(event, node, nodes) => void handleNodeDragStop(event, node, nodes)}
                 onConnect={(connection) => void handleConnect(connection)}
                 onConnectEnd={handleConnectEnd}
+                onBeforeDelete={handleBeforeDelete}
                 onDelete={handleDelete}
                 onDoubleClick={handleFlowDoubleClick}
                 onMoveEnd={(_event, viewport) => scheduleViewportSave(viewport)}

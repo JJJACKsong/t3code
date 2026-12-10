@@ -1,17 +1,23 @@
 import type { CanvasDetail, CanvasEdge, CanvasNode } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  EMPTY_TRANSIENT_OVERRIDES,
+  applyTransientFlowOverrides,
   buildCanvasAgentPrompt,
   buildCanvasOutline,
   buildCanvasThreadTitle,
+  clearSettledTransientOverrides,
   clearSubmittedCanvasDraftOverrides,
   collectMoveNodesPayload,
   computeDivergentNodePosition,
+  filterExplicitDeleteSelection,
   nextElementId,
   resolveCanvasNodeDraftFields,
   resolveEdgeHandles,
+  shouldSubmitCanvasDraftField,
   toFlowNodes,
   updateCanvasDraftOverride,
+  type TransientFlowOverrides,
 } from "./canvas.logic";
 
 function makeNode(overrides: Partial<CanvasNode> = {}): CanvasNode {
@@ -249,5 +255,102 @@ describe("canvas inspector draft protection", () => {
       body: "Initial body",
     });
     expect(afterFinalCompletes.body).toBeUndefined();
+  });
+
+  it("submits revert to old server value while previous save is in flight and preserves draft until settled", () => {
+    // Server=A -> submit B -> user reverts to A & blurs while B is in flight
+    const overrideWithB = updateCanvasDraftOverride({}, "body", "B", "A", false);
+    const overrideRevertedToA = updateCanvasDraftOverride(overrideWithB, "body", "A", "A", true);
+    expect(overrideRevertedToA.body).toBe("A");
+
+    // Must NOT skip RPC when isBusy=true even though nextValue === serverValue ("A")
+    expect(
+      shouldSubmitCanvasDraftField({
+        nextValue: "A",
+        serverValue: "A",
+        isBusy: true,
+        allowEmpty: true,
+      }),
+    ).toBe("submit");
+
+    // When B finishes first, override "A" stays intact even if server temporarily pushes B
+    const afterBResolves = clearSubmittedCanvasDraftOverrides(overrideRevertedToA, { body: "B" });
+    expect(afterBResolves.body).toBe("A");
+    expect(resolveCanvasNodeDraftFields(makeNode({ body: "B" }), afterBResolves).body).toBe("A");
+
+    // When A finishes after B, override clears cleanly
+    const afterAResolves = clearSubmittedCanvasDraftOverrides(afterBResolves, { body: "A" });
+    expect(afterAResolves.body).toBeUndefined();
+
+    // When not busy and unchanged, skip and clear
+    expect(
+      shouldSubmitCanvasDraftField({
+        nextValue: "A",
+        serverValue: "A",
+        isBusy: false,
+        allowEmpty: true,
+      }),
+    ).toBe("skip_and_clear");
+  });
+});
+
+describe("group deletion filtering & revision-independent drag overrides", () => {
+  it("filters ReactFlow group deletion expansion down to explicitly selected nodes and edges", () => {
+    const requestedNodes = [
+      { id: "g1" },
+      { id: "n1" }, // un-selected child brought in by ReactFlow
+      { id: "n2" }, // un-selected child brought in by ReactFlow
+    ];
+    const requestedEdges = [
+      { id: "e1", source: "n1", target: "n3" }, // connected to un-selected child
+      { id: "e2", source: "g1", target: "n4" }, // connected directly to deleted group
+      { id: "e3", source: "n2", target: "n4" }, // explicitly selected by user
+    ];
+
+    const filtered = filterExplicitDeleteSelection({
+      requestedNodes,
+      requestedEdges,
+      selectedNodeIds: new Set(["g1"]),
+      selectedEdgeIds: new Set(["e3"]),
+    });
+
+    expect(filtered.nodes.map((n) => n.id)).toEqual(["g1"]);
+    expect(filtered.edges.map((e) => e.id)).toEqual(["e2", "e3"]);
+  });
+
+  it("keeps transient drag coordinates across server revision updates and clears only settled tokens", () => {
+    const serverRev1 = [makeNode({ id: "n1", x: 100, y: 100, body: "v1" })];
+    const serverRev2 = [makeNode({ id: "n1", x: 100, y: 100, body: "updated by agent" })];
+
+    const transient: TransientFlowOverrides = {
+      nextToken: 3,
+      positions: new Map([["n1", { x: 260, y: 180, token: 2 }]]),
+      sizes: EMPTY_TRANSIENT_OVERRIDES.sizes,
+    };
+
+    // Even when server revision advances and re-derives flowNodes, dragged position stays at (260, 180)
+    const flowRev2 = applyTransientFlowOverrides(
+      toFlowNodes(serverRev2, noopHandlers, null),
+      transient,
+    );
+    expect(flowRev2[0]?.position).toEqual({ x: 260, y: 180 });
+    expect(flowRev2[0]?.data.node.body).toBe("updated by agent");
+
+    // Stale moveNodes (token 1) finishing does NOT clear newer drag (token 2)
+    const afterStaleSettle = clearSettledTransientOverrides(
+      transient,
+      new Map([["n1", 1]]),
+      new Map(),
+    );
+    expect(afterStaleSettle.positions.get("n1")).toEqual({ x: 260, y: 180, token: 2 });
+
+    // Matching moveNodes (token 2) finishing clears transient override cleanly
+    const afterCurrentSettle = clearSettledTransientOverrides(
+      afterStaleSettle,
+      new Map([["n1", 2]]),
+      new Map(),
+    );
+    expect(afterCurrentSettle.positions.has("n1")).toBe(false);
+    void serverRev1;
   });
 });

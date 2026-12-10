@@ -122,7 +122,7 @@ export function CanvasNodeCard({ id, data, selected }: NodeProps<CanvasFlowNode>
 
       {isEditing ? (
         <InlineNodeTitleInput
-          key={`${node.id}:${node.updatedAt}`}
+          key={node.id}
           initialTitle={node.title}
           placeholder={gt("Node title...")}
           ariaLabel={gt("Node title")}

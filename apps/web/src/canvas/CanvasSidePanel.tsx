@@ -46,6 +46,7 @@ import {
   resolveCanvasEdgeDraftFields,
   resolveCanvasMetaDraftFields,
   resolveCanvasNodeDraftFields,
+  shouldSubmitCanvasDraftField,
   updateCanvasDraftOverride,
   type CanvasDraftOverrides,
 } from "./canvas.logic";
@@ -136,7 +137,14 @@ function NodeInspectorForm({
 
   const commitField = async (field: "title" | "body", rawValue: string, serverValue: string) => {
     const nextValue = field === "title" ? rawValue.trim() : rawValue;
-    if ((field === "title" && !nextValue) || nextValue === serverValue) {
+    if (
+      shouldSubmitCanvasDraftField({
+        nextValue,
+        serverValue,
+        isBusy,
+        allowEmpty: field !== "title",
+      }) === "skip_and_clear"
+    ) {
       setOverrides((current) => clearSubmittedCanvasDraftOverrides(current, { [field]: rawValue }));
       return;
     }
@@ -418,7 +426,14 @@ function EdgeInspectorForm({
 
   const commitLabel = async (rawLabel: string) => {
     const trimmed = rawLabel.trim();
-    if (trimmed === edge.label) {
+    if (
+      shouldSubmitCanvasDraftField({
+        nextValue: trimmed,
+        serverValue: edge.label,
+        isBusy,
+        allowEmpty: true,
+      }) === "skip_and_clear"
+    ) {
       setOverrides((current) =>
         clearSubmittedCanvasDraftOverrides(current, { edgeLabel: rawLabel }),
       );
@@ -556,7 +571,14 @@ function CanvasMetaInspectorForm({
     serverValue: string,
   ) => {
     const nextValue = field === "canvasTitle" ? rawValue.trim() : rawValue;
-    if ((field === "canvasTitle" && !nextValue) || nextValue === serverValue) {
+    if (
+      shouldSubmitCanvasDraftField({
+        nextValue,
+        serverValue,
+        isBusy,
+        allowEmpty: field !== "canvasTitle",
+      }) === "skip_and_clear"
+    ) {
       setOverrides((current) => clearSubmittedCanvasDraftOverrides(current, { [field]: rawValue }));
       return;
     }

@@ -527,3 +527,130 @@ export function isSameViewport(
     Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.zoom - b.zoom) < 0.005
   );
 }
+
+/**
+ * Filters ReactFlow's deletion set down to explicitly selected nodes and edges,
+ * preventing group deletion from silently deleting un-selected child nodes.
+ */
+export function filterExplicitDeleteSelection<
+  TNode extends { readonly id: string },
+  TEdge extends { readonly id: string; readonly source: string; readonly target: string },
+>(input: {
+  readonly requestedNodes: ReadonlyArray<TNode>;
+  readonly requestedEdges: ReadonlyArray<TEdge>;
+  readonly selectedNodeIds: ReadonlySet<string>;
+  readonly selectedEdgeIds: ReadonlySet<string>;
+}): { readonly nodes: TNode[]; readonly edges: TEdge[] } {
+  const nodes = input.requestedNodes.filter((node) => input.selectedNodeIds.has(node.id));
+  const deletedNodeIds = new Set(nodes.map((node) => node.id));
+  const edges = input.requestedEdges.filter(
+    (edge) =>
+      input.selectedEdgeIds.has(edge.id) ||
+      deletedNodeIds.has(edge.source) ||
+      deletedNodeIds.has(edge.target),
+  );
+  return { nodes, edges };
+}
+
+/**
+ * Decides whether a draft field commit should submit an RPC or skip and clear the
+ * override. When another mutation is already in flight (`isBusy`), reverting to
+ * the previous `serverValue` must still submit so it runs after the in-flight write.
+ */
+export function shouldSubmitCanvasDraftField(input: {
+  readonly nextValue: string;
+  readonly serverValue: string;
+  readonly isBusy: boolean;
+  readonly allowEmpty: boolean;
+}): "submit" | "skip_and_clear" {
+  if (!input.allowEmpty && !input.nextValue) {
+    return "skip_and_clear";
+  }
+  if (!input.isBusy && input.nextValue === input.serverValue) {
+    return "skip_and_clear";
+  }
+  return "submit";
+}
+
+export interface TransientPositionEntry {
+  readonly x: number;
+  readonly y: number;
+  readonly token: number;
+}
+
+export interface TransientSizeEntry {
+  readonly width: number;
+  readonly height: number;
+  readonly token: number;
+}
+
+export interface TransientFlowOverrides {
+  readonly nextToken: number;
+  readonly positions: ReadonlyMap<string, TransientPositionEntry>;
+  readonly sizes: ReadonlyMap<string, TransientSizeEntry>;
+}
+
+export const EMPTY_TRANSIENT_OVERRIDES: TransientFlowOverrides = {
+  nextToken: 1,
+  positions: new Map(),
+  sizes: new Map(),
+};
+
+export function applyTransientFlowOverrides(
+  flowNodes: ReadonlyArray<CanvasFlowNode>,
+  transient: TransientFlowOverrides,
+): CanvasFlowNode[] {
+  if (transient.positions.size === 0 && transient.sizes.size === 0) {
+    return flowNodes as CanvasFlowNode[];
+  }
+  return flowNodes.map((node) => {
+    const pos = transient.positions.get(node.id);
+    const size = transient.sizes.get(node.id);
+    if (!pos && !size) return node;
+    return {
+      ...node,
+      ...(pos ? { position: { x: pos.x, y: pos.y } } : {}),
+      ...(size
+        ? {
+            width: size.width,
+            height: size.height,
+            style: { width: size.width, height: size.height },
+          }
+        : {}),
+    };
+  });
+}
+
+export function clearSettledTransientOverrides(
+  transient: TransientFlowOverrides,
+  settledPositionTokens: ReadonlyMap<string, number>,
+  settledSizeTokens: ReadonlyMap<string, number>,
+): TransientFlowOverrides {
+  if (settledPositionTokens.size === 0 && settledSizeTokens.size === 0) {
+    return transient;
+  }
+  let posChanged = false;
+  const nextPositions = new Map(transient.positions);
+  for (const [id, token] of settledPositionTokens) {
+    const current = nextPositions.get(id);
+    if (current && current.token === token) {
+      nextPositions.delete(id);
+      posChanged = true;
+    }
+  }
+  let sizeChanged = false;
+  const nextSizes = new Map(transient.sizes);
+  for (const [id, token] of settledSizeTokens) {
+    const current = nextSizes.get(id);
+    if (current && current.token === token) {
+      nextSizes.delete(id);
+      sizeChanged = true;
+    }
+  }
+  if (!posChanged && !sizeChanged) return transient;
+  return {
+    nextToken: transient.nextToken,
+    positions: posChanged ? nextPositions : transient.positions,
+    sizes: sizeChanged ? nextSizes : transient.sizes,
+  };
+}
