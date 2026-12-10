@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./taskboard": {
+      "types": "./src/taskboard/index.ts",
+      "default": "./src/taskboard/index.ts"
+    },
     "./pull-request-diff-fold": {
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"

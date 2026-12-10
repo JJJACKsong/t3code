@@ -1,3 +1,5 @@
+import { TaskboardToolkit } from "./toolkits/taskboard/tools.ts";
+import * as TaskboardHandlers from "./toolkits/taskboard/handlers.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1506,8 +1508,11 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
+export const layerTaskboardToolkit = toolkitRegistration(TaskboardToolkit, TaskboardHandlers.layer);
+
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
+  layerTaskboardToolkit,
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,

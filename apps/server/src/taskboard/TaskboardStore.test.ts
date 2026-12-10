@@ -1,0 +1,246 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Store from "./TaskboardStore.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E, Store.TaskboardStore>) =>
+  effect.pipe(Effect.provide(Store.layerFromPath(":memory:")));
+describe("TaskboardStore", () => {
+  it.effect("persists quick entry, all fields, filters, global counts and event counters", () =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* Store.TaskboardStore;
+        const { task } = yield* store.mutate({
+          kind: "create",
+          input: {
+            title: "@t3code 修复看板",
+            projectId: "p",
+            description: "search me",
+            nextStep: "first",
+          },
+        });
+        expect(task).toMatchObject({
+          title: "修复看板",
+          repo: "t3code",
+          projectId: "p",
+          status: "todo",
+          relayCount: 0,
+          commitCount: 0,
+        });
+        yield* store.mutate({
+          kind: "commit",
+          input: {
+            id: task.id,
+            message: "implemented",
+            commitSha: "abc",
+            nextStep: "test",
+            prUrl: "https://example.com/pr",
+          },
+        });
+        const snapshot = yield* store.list({ q: "SEARCH", repo: "t3code", projectId: "p" });
+        expect(snapshot.tasks[0]).toMatchObject({ commitCount: 1, nextStep: "test" });
+        expect(snapshot.counts).toEqual({
+          todo: 1,
+          doing: 0,
+          parked: 0,
+          done: 0,
+          active: 1,
+          all: 1,
+        });
+        expect(snapshot.repos).toEqual(["t3code"]);
+        expect(snapshot.revision).toBe(2);
+        expect((yield* store.list({ repo: "other" })).tasks).toEqual([]);
+        expect((yield* store.get({ id: task.id })).events[1]).toMatchObject({
+          commitSha: "abc",
+          message: "implemented",
+        });
+      }),
+    ),
+  );
+  it.effect("deduplicates same-thread claims, adds notes, and records automatic handoffs", () =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* Store.TaskboardStore;
+        const {
+          task: { id },
+        } = yield* store.mutate({ kind: "create", input: { title: "relay" } });
+        yield* store.mutate({
+          kind: "claim",
+          input: { id, threadId: " a ", threadTitle: "A", envId: "env", actor: "agent" },
+        });
+        let detail = yield* store.mutate({
+          kind: "claim",
+          input: { id, threadId: "a", nextStep: "continue" },
+        });
+        expect(detail.events.map((e) => e.kind)).toEqual(["created", "claim"]);
+        expect(detail.task).toMatchObject({
+          status: "doing",
+          currentThreadTitle: "A",
+          nextStep: "continue",
+          relayCount: 1,
+        });
+        yield* store.mutate({ kind: "park", input: { id, reason: "blocked" } });
+        detail = yield* store.mutate({
+          kind: "claim",
+          input: { id, threadId: "a", message: "back" },
+        });
+        expect(detail.task).toMatchObject({ status: "doing", parkReason: "", relayCount: 1 });
+        expect(detail.events.at(-1)?.kind).toBe("note");
+        detail = yield* store.mutate({
+          kind: "claim",
+          input: { id, threadId: "b", threadTitle: "B" },
+        });
+        expect(detail.events.at(-1)).toMatchObject({
+          kind: "handoff",
+          threadId: "b",
+          threadTitle: "B",
+        });
+        expect(detail.task.relayCount).toBe(2);
+      }),
+    ),
+  );
+  it.effect(
+    "allows direct close, preserves closing data on reopen, and applies all state transitions",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const store = yield* Store.TaskboardStore;
+          const {
+            task: { id },
+          } = yield* store.mutate({ kind: "create", input: { title: "close" } });
+          let detail = yield* store.mutate({
+            kind: "close",
+            input: { id, summary: "shipped", threadId: "a", commitSha: "abc", prUrl: "pr" },
+          });
+          expect(detail.task).toMatchObject({
+            status: "done",
+            closeSummary: "shipped",
+            closeCommit: "abc",
+            closedThreadId: "a",
+            prUrl: "pr",
+          });
+          expect(detail.task.closedAt).not.toBeNull();
+          expect((yield* store.list({})).tasks).toHaveLength(0);
+          expect((yield* store.list({ status: "done" })).tasks).toHaveLength(1);
+          detail = yield* store.mutate({ kind: "reopen", input: { id, status: "doing" } });
+          expect(detail.task).toMatchObject({
+            status: "doing",
+            closedAt: null,
+            closeCommit: "abc",
+          });
+          yield* store.mutate({
+            kind: "update",
+            input: { id, status: "parked", parkReason: "waiting" },
+          });
+          detail = yield* store.mutate({ kind: "update", input: { id, status: "todo" } });
+          expect(detail.task.parkReason).toBe("");
+          detail = yield* store.mutate({ kind: "update", input: { id, status: "done" } });
+          expect(detail.task.closeSummary).toBe("Completed from board");
+          detail = yield* store.mutate({ kind: "park", input: { id } });
+          expect(detail.task).toMatchObject({ status: "parked", closedAt: null, parkReason: "" });
+          detail = yield* store.mutate({
+            kind: "note",
+            input: { id, message: "context", nextStep: "next", prUrl: "" },
+          });
+          expect(detail.task).toMatchObject({ nextStep: "next", prUrl: "" });
+        }),
+      ),
+  );
+  it.effect(
+    "reorders whole target columns transactionally and rejects invalid membership without writes",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const store = yield* Store.TaskboardStore;
+          const a = (yield* store.mutate({ kind: "create", input: { title: "a" } })).task.id;
+          const b = (yield* store.mutate({ kind: "create", input: { title: "b" } })).task.id;
+          yield* store.mutate({
+            kind: "reorder",
+            input: { id: a, status: "todo", orderedIds: [b, a] },
+          });
+          expect((yield* store.list({})).tasks.map((t) => t.id)).toEqual([b, a]);
+          yield* store.mutate({
+            kind: "reorder",
+            input: { id: a, status: "parked", orderedIds: [a], parkReason: "pause" },
+          });
+          expect((yield* store.get({ id: a })).task).toMatchObject({
+            status: "parked",
+            parkReason: "pause",
+            sortOrder: 0,
+          });
+          const before = yield* store.list({ status: "all" });
+          expect(
+            (yield* Effect.flip(
+              store.mutate({
+                kind: "reorder",
+                input: { id: b, status: "parked", orderedIds: [b, b] },
+              }),
+            )).reason,
+          ).toBe("invalid_input");
+          expect(yield* store.list({ status: "all" })).toEqual(before);
+          yield* store.mutate({
+            kind: "reorder",
+            input: { id: b, status: "parked", orderedIds: [b, a] },
+          });
+          expect(
+            (yield* store.list({ status: "parked" })).tasks.map((t) => [t.id, t.sortOrder]),
+          ).toEqual([
+            [b, 0],
+            [a, 10],
+          ]);
+        }),
+      ),
+  );
+  it.effect("rejects invalid or absent records and cascades events when deleting", () =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* Store.TaskboardStore;
+        expect(
+          (yield* Effect.flip(store.mutate({ kind: "create", input: { title: "@repo" } }))).reason,
+        ).toBe("invalid_input");
+        expect((yield* Effect.flip(store.get({ id: 999 }))).reason).toBe("not_found");
+        const {
+          task: { id },
+        } = yield* store.mutate({ kind: "create", input: { title: "delete" } });
+        yield* store.delete({ id });
+        expect((yield* store.list({ status: "all" })).counts.all).toBe(0);
+        expect((yield* Effect.flip(store.get({ id }))).reason).toBe("not_found");
+      }),
+    ),
+  );
+});
+
+it.effect(
+  "reopens a separate file database, retains revisions, and deletes events by foreign-key cascade",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-taskboard-test-" });
+      const filename = `${directory}/taskboard.sqlite`;
+      const created = yield* Effect.gen(function* () {
+        const store = yield* Store.TaskboardStore;
+        return yield* store.mutate({ kind: "create", input: { title: "durable" } });
+      }).pipe(Effect.provide(Store.layerFromPath(filename)), Effect.scoped);
+      yield* Effect.gen(function* () {
+        const store = yield* Store.TaskboardStore;
+        expect((yield* store.list({})).revision).toBe(1);
+        expect((yield* store.get({ id: created.task.id })).events).toHaveLength(1);
+        yield* store.delete({ id: created.task.id });
+      }).pipe(Effect.provide(Store.layerFromPath(filename)), Effect.scoped);
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        expect(
+          (yield* sql<{ count: number }>`SELECT COUNT(*) AS count FROM task_events`)[0]?.count,
+        ).toBe(0);
+        expect(
+          (yield* sql<{ revision: number }>`SELECT revision FROM taskboard_revision`)[0]?.revision,
+        ).toBe(2);
+        expect((yield* sql<{ journal_mode: string }>`PRAGMA journal_mode`)[0]?.journal_mode).toBe(
+          "wal",
+        );
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename, readonly: true })), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

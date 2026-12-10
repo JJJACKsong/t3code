@@ -1,3 +1,4 @@
+import * as Taskboard from "./taskboard/TaskboardService.ts";
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -1511,6 +1512,7 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const taskboard = yield* Taskboard.TaskboardService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2446,6 +2448,19 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.taskboardList]: (input) => taskboard.list(input),
+        [WS_METHODS.taskboardGet]: (input) => taskboard.get(input),
+        [WS_METHODS.taskboardCreate]: (input) => taskboard.create(input),
+        [WS_METHODS.taskboardUpdate]: (input) => taskboard.update(input),
+        [WS_METHODS.taskboardReorder]: (input) => taskboard.reorder(input),
+        [WS_METHODS.taskboardClaim]: (input) => taskboard.claim(input),
+        [WS_METHODS.taskboardCommit]: (input) => taskboard.commit(input),
+        [WS_METHODS.taskboardNote]: (input) => taskboard.note(input),
+        [WS_METHODS.taskboardPark]: (input) => taskboard.park(input),
+        [WS_METHODS.taskboardClose]: (input) => taskboard.close(input),
+        [WS_METHODS.taskboardReopen]: (input) => taskboard.reopen(input),
+        [WS_METHODS.taskboardDelete]: (input) => taskboard.delete(input),
+        [WS_METHODS.taskboardSubscribe]: () => taskboard.subscribe(),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

@@ -1,0 +1,223 @@
+import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
+import { EnvironmentAuthorizationError } from "./auth.ts";
+
+export const TaskboardStatus = Schema.Literals(["todo", "doing", "parked", "done"]);
+export type TaskboardStatus = typeof TaskboardStatus.Type;
+export const TaskboardActiveStatus = Schema.Literals(["todo", "doing", "parked"]);
+export const TaskboardId = Schema.Number.check(
+  Schema.isInt(),
+  Schema.isGreaterThan(0),
+  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+);
+const RequiredText = Schema.String.check(Schema.isPattern(/\S/));
+export const TaskboardEventKind = Schema.Literals([
+  "created",
+  "claim",
+  "handoff",
+  "commit",
+  "note",
+  "park",
+  "reopen",
+  "close",
+]);
+export const TaskboardActor = Schema.Literals(["user", "agent"]);
+export const TaskboardTask = Schema.Struct({
+  id: TaskboardId,
+  title: Schema.String,
+  description: Schema.String,
+  status: TaskboardStatus,
+  repo: Schema.String,
+  projectId: Schema.String,
+  parkReason: Schema.String,
+  nextStep: Schema.String,
+  currentThreadId: Schema.String,
+  currentThreadTitle: Schema.String,
+  closeSummary: Schema.String,
+  prUrl: Schema.String,
+  closeCommit: Schema.String,
+  closedThreadId: Schema.String,
+  sortOrder: Schema.Number,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+  closedAt: Schema.NullOr(Schema.String),
+  relayCount: Schema.Number,
+  commitCount: Schema.Number,
+});
+export type TaskboardTask = typeof TaskboardTask.Type;
+export const TaskboardEvent = Schema.Struct({
+  id: TaskboardId,
+  taskId: TaskboardId,
+  kind: TaskboardEventKind,
+  actor: TaskboardActor,
+  threadId: Schema.String,
+  threadTitle: Schema.String,
+  envId: Schema.String,
+  repo: Schema.String,
+  commitSha: Schema.String,
+  prUrl: Schema.String,
+  message: Schema.String,
+  createdAt: Schema.String,
+});
+export type TaskboardEvent = typeof TaskboardEvent.Type;
+export const TaskboardSnapshot = Schema.Struct({
+  tasks: Schema.Array(TaskboardTask),
+  revision: Schema.Number,
+  counts: Schema.Struct({
+    todo: Schema.Number,
+    doing: Schema.Number,
+    parked: Schema.Number,
+    done: Schema.Number,
+    active: Schema.Number,
+    all: Schema.Number,
+  }),
+  repos: Schema.Array(Schema.String),
+});
+export type TaskboardSnapshot = typeof TaskboardSnapshot.Type;
+export const TaskboardDetail = Schema.Struct({
+  task: TaskboardTask,
+  events: Schema.Array(TaskboardEvent),
+});
+export type TaskboardDetail = typeof TaskboardDetail.Type;
+export const TaskboardListInput = Schema.Struct({
+  status: Schema.optional(Schema.Literals(["active", "all", "todo", "doing", "parked", "done"])),
+  repo: Schema.optional(Schema.String),
+  q: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+});
+export type TaskboardListInput = typeof TaskboardListInput.Type;
+export const TaskboardRef = Schema.Struct({ id: TaskboardId });
+export type TaskboardRef = typeof TaskboardRef.Type;
+export const TaskboardEventContext = Schema.Struct({
+  actor: Schema.optional(TaskboardActor),
+  threadId: Schema.optional(Schema.String),
+  threadTitle: Schema.optional(Schema.String),
+  envId: Schema.optional(Schema.String),
+});
+export type TaskboardEventContext = typeof TaskboardEventContext.Type;
+export const TaskboardCreateInput = Schema.Struct({
+  ...TaskboardEventContext.fields,
+  title: RequiredText,
+  description: Schema.optional(Schema.String),
+  repo: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  nextStep: Schema.optional(Schema.String),
+  status: Schema.optional(Schema.Literals(["todo", "doing"])),
+});
+export type TaskboardCreateInput = typeof TaskboardCreateInput.Type;
+export const TaskboardUpdateInput = Schema.Struct({
+  ...TaskboardRef.fields,
+  ...TaskboardEventContext.fields,
+  title: Schema.optional(RequiredText),
+  description: Schema.optional(Schema.String),
+  repo: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  parkReason: Schema.optional(Schema.String),
+  nextStep: Schema.optional(Schema.String),
+  closeSummary: Schema.optional(Schema.String),
+  prUrl: Schema.optional(Schema.String),
+  closeCommit: Schema.optional(Schema.String),
+  closedThreadId: Schema.optional(Schema.String),
+  status: Schema.optional(TaskboardStatus),
+});
+export type TaskboardUpdateInput = typeof TaskboardUpdateInput.Type;
+export const TaskboardReorderInput = Schema.Struct({
+  ...TaskboardRef.fields,
+  ...TaskboardEventContext.fields,
+  status: TaskboardActiveStatus,
+  orderedIds: Schema.Array(TaskboardId),
+  parkReason: Schema.optional(Schema.String),
+});
+export type TaskboardReorderInput = typeof TaskboardReorderInput.Type;
+export const TaskboardClaimInput = Schema.Struct({
+  ...TaskboardRef.fields,
+  ...TaskboardEventContext.fields,
+  threadId: RequiredText,
+  message: Schema.optional(Schema.String),
+  nextStep: Schema.optional(Schema.String),
+});
+export type TaskboardClaimInput = typeof TaskboardClaimInput.Type;
+export const TaskboardNoteInput = Schema.Struct({
+  ...TaskboardRef.fields,
+  ...TaskboardEventContext.fields,
+  message: RequiredText,
+  nextStep: Schema.optional(Schema.String),
+  prUrl: Schema.optional(Schema.String),
+});
+export type TaskboardNoteInput = typeof TaskboardNoteInput.Type;
+export const TaskboardCommitInput = Schema.Struct({
+  ...TaskboardNoteInput.fields,
+  commitSha: Schema.optional(Schema.String),
+  repo: Schema.optional(Schema.String),
+});
+export type TaskboardCommitInput = typeof TaskboardCommitInput.Type;
+export const TaskboardParkInput = Schema.Struct({
+  ...TaskboardRef.fields,
+  ...TaskboardEventContext.fields,
+  reason: Schema.optional(Schema.String),
+  nextStep: Schema.optional(Schema.String),
+});
+export type TaskboardParkInput = typeof TaskboardParkInput.Type;
+export const TaskboardCloseInput = Schema.Struct({
+  ...TaskboardRef.fields,
+  ...TaskboardEventContext.fields,
+  summary: RequiredText,
+  prUrl: Schema.optional(Schema.String),
+  commitSha: Schema.optional(Schema.String),
+});
+export type TaskboardCloseInput = typeof TaskboardCloseInput.Type;
+export const TaskboardReopenInput = Schema.Struct({
+  ...TaskboardRef.fields,
+  ...TaskboardEventContext.fields,
+  status: Schema.optional(Schema.Literals(["todo", "doing"])),
+});
+export type TaskboardReopenInput = typeof TaskboardReopenInput.Type;
+export class TaskboardError extends Schema.TaggedError<TaskboardError>()("TaskboardError", {
+  reason: Schema.Literals(["not_found", "invalid_input", "storage"]),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.reason === "not_found"
+      ? "Task not found."
+      : this.reason === "invalid_input"
+        ? "Invalid taskboard input."
+        : "Taskboard storage failed.";
+  }
+}
+export function parseTaskboardQuickEntry(
+  title: string,
+  repo = "",
+): { title: string; repo: string } {
+  const match = /^@([^\s]+)(?:\s+(.*))?$/s.exec(title.trim());
+  const parsed = {
+    title: (match ? (match[2] ?? "") : title).trim(),
+    repo: repo || match?.[1] || "",
+  };
+  if (!parsed.title) throw new TaskboardError({ reason: "invalid_input" });
+  return parsed;
+}
+const error = Schema.Union([TaskboardError, EnvironmentAuthorizationError]);
+export const taskboardRpcs = [
+  Rpc.make("taskboard.subscribe", {
+    payload: Schema.Struct({}),
+    success: TaskboardSnapshot,
+    error,
+    stream: true,
+  }),
+  Rpc.make("taskboard.list", { payload: TaskboardListInput, success: TaskboardSnapshot, error }),
+  Rpc.make("taskboard.get", { payload: TaskboardRef, success: TaskboardDetail, error }),
+  Rpc.make("taskboard.create", { payload: TaskboardCreateInput, success: TaskboardDetail, error }),
+  Rpc.make("taskboard.update", { payload: TaskboardUpdateInput, success: TaskboardDetail, error }),
+  Rpc.make("taskboard.reorder", {
+    payload: TaskboardReorderInput,
+    success: TaskboardDetail,
+    error,
+  }),
+  Rpc.make("taskboard.claim", { payload: TaskboardClaimInput, success: TaskboardDetail, error }),
+  Rpc.make("taskboard.commit", { payload: TaskboardCommitInput, success: TaskboardDetail, error }),
+  Rpc.make("taskboard.note", { payload: TaskboardNoteInput, success: TaskboardDetail, error }),
+  Rpc.make("taskboard.park", { payload: TaskboardParkInput, success: TaskboardDetail, error }),
+  Rpc.make("taskboard.close", { payload: TaskboardCloseInput, success: TaskboardDetail, error }),
+  Rpc.make("taskboard.reopen", { payload: TaskboardReopenInput, success: TaskboardDetail, error }),
+  Rpc.make("taskboard.delete", { payload: TaskboardRef, success: Schema.Void, error }),
+] as const;

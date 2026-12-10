@@ -12,6 +12,20 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 // Trace queries and dashboards depend on these labels, including deviations from method prefixes.
 const RPC_AGGREGATES = {
+  [WS_METHODS.taskboardSubscribe]: "taskboard",
+  [WS_METHODS.taskboardList]: "taskboard",
+  [WS_METHODS.taskboardGet]: "taskboard",
+  [WS_METHODS.taskboardCreate]: "taskboard",
+  [WS_METHODS.taskboardUpdate]: "taskboard",
+  [WS_METHODS.taskboardReorder]: "taskboard",
+  [WS_METHODS.taskboardClaim]: "taskboard",
+  [WS_METHODS.taskboardCommit]: "taskboard",
+  [WS_METHODS.taskboardNote]: "taskboard",
+  [WS_METHODS.taskboardPark]: "taskboard",
+  [WS_METHODS.taskboardClose]: "taskboard",
+  [WS_METHODS.taskboardReopen]: "taskboard",
+  [WS_METHODS.taskboardDelete]: "taskboard",
+
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: "orchestration",
