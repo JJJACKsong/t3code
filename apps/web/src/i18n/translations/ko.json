@@ -3155,6 +3155,221 @@
   "1e358a7392662403": "잘못된 터미널 실행 입력",
   "78afe8f657a424b5": "이 환경에서 사용량을 보고할 수 없습니다.",
   "7e007018635dcd2b": "이 연결로는 스레드나 프로젝트를 변경할 수 없습니다.",
+  "25482617e5b6298b": "Taskboard ({count})",
+  "08d998274d661e13": "Taskboard",
+  "4eb1f1963d5e7a3c": "Copied task prompt for AI",
+  "452699245c503f2f": "Failed to copy task prompt",
+  "b6d76013e67619a8": "Copy prompt for AI",
+  "c3237cae5c61c92d": [
+    "Parked: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "090883ea54da5e5e": [
+    "Next: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "fdb75d92f50c3f75": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " relays"
+  ],
+  "bde716c34d4c84e0": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " commits"
+  ],
+  "afc64e631f1c4e02": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " · Needs push"
+  ],
+  "619cbb610ee26f64": "Start",
+  "6bc19991cf88d121": "Continue",
+  "243e70bacc5f2d79": "Quick add to-do (supports @repo title)…",
+  "bd408f6fefdbc688": "Quick add to-do",
+  "3bc2c37f1e58f9e8": "Add task",
+  "b2cb7f3819e8b980": "To do",
+  "d253c334a4c485bf": "In progress",
+  "2b1a9376c6d7c750": "Parked",
+  "1a6c01e351d94fa2": "No queued tasks. Add one above or drag cards here.",
+  "c81a802dbe2d411c": "Nothing in progress yet. Click Start on a to-do card.",
+  "96d2cc36f43db2b7": "No parked tasks right now.",
+  "8493a272979423e5": "To do",
+  "9756b09ffd8a55c6": "In progress",
+  "f9620aff574410af": "Parked",
+  "dbe9d33c27a85860": "Task update failed",
+  "45ed45ed7387ccfb": "Copied commit SHA",
+  "670a368bf4e440e4": "Auto match by repo or Scratch",
+  "89584efbb3a30de3": "Delete task",
+  "61fe812295758329": "Close drawer",
+  "cb2b79738f64138d": "Task title",
+  "95df85987ff9429d": "Task status",
+  "1bbe2a33ec144c3a": "Completion summary (required)…",
+  "f24b0f80cd514d44": "Completion summary",
+  "d0bd89c3214d1a9c": "PR URL (optional)",
+  "94ab4981985f826b": "PR URL",
+  "4a67b06c5c0730ef": "Commit SHA (optional)",
+  "ae473aeb06e85b37": "Commit SHA",
+  "844958d679260a91": "Reason for parking (optional)…",
+  "65e761362b5b00a1": "Reason for parking",
+  "a257fe9660a1f003": "e.g. t3code",
+  "b8c5929cfaae5692": "Concrete next action…",
+  "fce5ecfd990d1a50": "Why is this paused?",
+  "421ab9bc258e72ce": "Describe context, constraints, or acceptance criteria…",
+  "2217d53d120bbb51": "SHA",
+  "952481b998cca4e4": "Commit message or summary…",
+  "abab8aa5d1f6e798": "Add progress note…",
+  "c9024d8bba3bf5ce": "Activity message",
+  "0e270996b7e73d3f": "Task not found.",
+  "48c2b82db3c1303b": "Copy for AI",
+  "6d9005cd66f9fbf1": "Confirm delete",
+  "7aec7ea34ae65b4e": "Completion receipt",
+  "ded43a280aed9f20": "스레드 열기",
+  "ecb840de2fc249ba": "Pull request",
+  "dc159074d8b809e7": "Close & archive task",
+  "8cfe2880f5a567f1": "Confirm close",
+  "403115f9b777cf48": "Park task",
+  "1a641889dcc8629c": "Confirm park",
+  "80d58a3fd4e4212a": "프로젝트",
+  "39bbd757e4977de7": "Next step",
+  "115ed9380b286178": "Park reason",
+  "2cd865c76bcf6a99": "Background & notes",
+  "f5b66c481aa3e4df": "편집",
+  "39785bcdc315a7c9": "Click to add context and acceptance criteria…",
+  "a343757dfc141311": [
+    "Timeline (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "16062ac4bcd9ab9e": "Note",
+  "55eca92da063a28b": "Log commit",
+  "2c5c798252f91fdc": "추가",
+  "e335f0c1f7395c55": "Failed to reopen task",
+  "b949fa00b194db82": "Done tasks",
+  "3864990f11f13729": "Close done drawer",
+  "4ff2dddf5e59e212": "Filter completed tasks…",
+  "a8da2d9a637c82c1": "Filter completed tasks",
+  "840d2a862dfd4061": [
+    "Done (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "c18fc739749b5a07": "No completed tasks yet.",
+  "d120e06612b46b4f": "No completed tasks match this filter.",
+  "182049c015041be2": "Reopen",
+  "46f262dee1a5cb51": "Done: {count} ({pct}%)",
+  "7976de857ac9b78a": "In progress: {count} ({pct}%)",
+  "6c8f6662520a05b2": "To do: {count} ({pct}%)",
+  "51ef1c47b902f115": "Parked: {count} ({pct}%)",
+  "f2f31f5490f53bf2": "Taskboard overview",
+  "fba78becbacaeddb": "Status distribution",
+  "61f93b0b264c0be6": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "% done"
+  ],
+  "0adddc83d185c67e": [
+    "In progress ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "80369c08c15f396a": [
+    "To do ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "3c1b4e3e3b4625c9": [
+    "Parked ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "4efa009ed851c7ea": [
+    "Done ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "bb6edb7289fb1b7d": "Task title cannot be empty",
+  "55342ab7a97ffbfe": "Failed to create task",
+  "6df5f9c7d33e9dc2": "Failed to reorder task",
+  "cf0bc7b58a0fe8c6": "Taskboard breadcrumb",
+  "380f6f75f1519b3c": "Search tasks (/ to focus)…",
+  "45c3f12fa555f379": "Search tasks",
+  "701964090d7b3438": "Clear search",
+  "4df2cba6ca37ad9a": "Taskboard columns",
+  "6de58af58e4245cd": "Taskboard",
+  "71b9193b58446f0f": "All repos",
+  "5278f385fd9f8bf7": "Connect to an environment to view its taskboard.",
+  "0e6311c36e55d2fe": "Copied {target}",
+  "7b24be8e29a2efc5": "Copy thread ID",
+  "a7403abe6217ec70": "No activity recorded yet.",
+  "f5b66663a0e197b9": "Relay #1 · Main thread claimed",
+  "9d43f9c546335d68": [
+    "Relay #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " · Session handoff"
+  ],
+  "bb895c97fc995820": "Commit recorded",
+  "7dc1100421bb79e2": "Progress note",
+  "f6f2ef73168b5f48": "Task parked",
+  "987796c2241442d7": "Closed",
+  "ebae75304c609a49": "Reopened",
+  "fe5d2ae7fa3700c3": "Created",
+  "066217798e6896ad": "Agent",
+  "f66773e8f8474143": "User",
+  "108f12471a39b0e6": "{count, plural, one {{count}m ago} other {{count}m ago}}",
+  "8ac1ad304d7ac496": "{count, plural, one {{count}h ago} other {{count}h ago}}",
+  "f96657d22847e731": "{count, plural, one {{count}d ago} other {{count}d ago}}",
+  "d816b549fc8ba30d": "Could not start task thread",
+  "5a93a85f10e0155b": "No project is available in this environment.",
+  "262b1094770b6c05": "Opened pre-filled draft",
+  "8a3ca8a2f5c6ef4e": "No default model is configured in this environment. Pick a model to send.",
+  "1220901cd1360c79": "Switched to pre-filled draft",
+  "f74e3dc93140f5f4": "Could not launch directly; opened a pre-filled draft instead.",
+  "55ad2a411564d1c4": "Thread started, but task claim failed",
   "87e3e1be8d076ca6": "이 환경에 연결할 수 없습니다. 다시 시도하세요.",
   "74a8fc3d3e10acaf": "이 로그인 링크가 불완전합니다",
   "820397d04d4ea2df": "이 페이지를 닫고 에이전트에서 로그인을 다시 시작하세요.",
@@ -4098,7 +4313,6 @@
   "aa48b4d278b7fae5": "입력창에서 편집하는 중",
   "49414ffb9aed57ab": "대기열에서 제거",
   "de5c52c3f47ff209": "T3 Code에서 보냄",
-  "ded43a280aed9f20": "스레드 열기",
   "7635dd64bbbe10ec": "자동화 열기",
   "6327e4ffa0f2366d": "풀 리퀘스트를 사용할 수 없음",
   "90062342f04966ff": "풀 리퀘스트를 탐색하려면 이 환경의 T3 Code 서버를 업데이트하세요.",
@@ -8398,7 +8612,6 @@
   "0c99fa183ed512e8": "일부에서 {platform} 사용 가능",
   "e6886a7f77b73a8e": "{platform} 사용할 수 없음",
   "b0b7610d9860d18d": "이 머신에 설정되지 않았습니다.",
-  "f5b66c481aa3e4df": "편집",
   "3b20ef0670ae4b0b": "SSH로 연결된 머신",
   "121ccffacb6b8c6d": "Expo Simulators",
   "130b55a1410a8030": "Simlock 풀(알파)",
@@ -9238,7 +9451,6 @@
   "b7820a37d8ff1918": "이 폴더 안의 저장소는 그곳에 생기는 즉시 프로젝트에 포함됩니다. 다른 위치의 저장소를 가져오려면 폴더를 추가하세요.",
   "111a44209dc6e701": "제거",
   "daafb41c2b3c066f": "작업 영역 파일에 있음",
-  "2c5c798252f91fdc": "추가",
   "7e4d1ce9725c2327": "이 프로젝트의 컴퓨터 어디에 있든 저장소나 폴더를 추적합니다.",
   "477d4252dc7c3df4": "폴더 경로",
   "d00aa47a947923ee": "폴더 불러오는 중…",
@@ -11178,7 +11390,6 @@
   "b0d0aebadc521ed1": "저장된 브라우저 캡처를 이 일수가 지나면 삭제합니다. 오래된 캡처 링크는 더 이상 열리지 않습니다.",
   "fe4208562792c313": "오래된 순환 로그 삭제",
   "8debac9c8e9cff47": "비활성 순환 로그 파일을 이 일수가 지나면 삭제합니다. 현재 로그는 유지됩니다.",
-  "80d58a3fd4e4212a": "프로젝트",
   "de770505be25f1ff": "폴더",
   "ada7b9a4d96959d2": "스레드",
   "ceab58aa6cb191f3": [

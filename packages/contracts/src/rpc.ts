@@ -1,3 +1,4 @@
+import { taskboardRpcs } from "./taskboard.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -487,6 +488,20 @@ import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
+  taskboardSubscribe: "taskboard.subscribe",
+  taskboardList: "taskboard.list",
+  taskboardGet: "taskboard.get",
+  taskboardCreate: "taskboard.create",
+  taskboardUpdate: "taskboard.update",
+  taskboardReorder: "taskboard.reorder",
+  taskboardClaim: "taskboard.claim",
+  taskboardCommit: "taskboard.commit",
+  taskboardNote: "taskboard.note",
+  taskboardPark: "taskboard.park",
+  taskboardClose: "taskboard.close",
+  taskboardReopen: "taskboard.reopen",
+  taskboardDelete: "taskboard.delete",
+
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
@@ -2485,6 +2500,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  ...taskboardRpcs,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,

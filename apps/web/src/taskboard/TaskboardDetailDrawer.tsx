@@ -1,0 +1,997 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentId,
+  TaskboardDetail,
+  TaskboardEvent,
+  TaskboardStatus,
+  TaskboardTask,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { msg, T, useGT, Var } from "gt-react";
+import {
+  ArrowUpRightIcon,
+  CheckCircle2Icon,
+  CheckIcon,
+  CircleDotIcon,
+  CopyIcon,
+  PauseCircleIcon,
+  PlayCircleIcon,
+  PlayIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
+import { useContext, useState, type FormEvent } from "react";
+import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { Sheet, SheetPopup } from "~/components/ui/sheet";
+import { Spinner } from "~/components/ui/spinner";
+import { Textarea } from "~/components/ui/textarea";
+import { toastManager } from "~/components/ui/toast";
+import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { m } from "~/i18n/messages";
+import { cn } from "~/lib/utils";
+import {
+  buildTaskRelayPrompt,
+  clearSubmittedTaskDraftOverrides,
+  clearTaskDraftOverrides,
+  isSafeHttpUrl,
+  resolveTaskDraftFields,
+  updateTaskDraftOverride,
+  type TaskboardDraftOverrides,
+} from "./taskboard.logic";
+import { taskboardEnvironment } from "./taskboardAtoms";
+import { TaskboardTimeline } from "./TaskboardTimeline";
+import styles from "./taskboardTypography.module.css";
+
+interface TaskboardDetailDrawerProps {
+  readonly environmentId: EnvironmentId;
+  readonly taskId: number;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly nowMs: number;
+  readonly launchingTaskId: number | null;
+  readonly onClose: () => void;
+  readonly onLaunch: (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent>) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+}
+
+const STATUS_OPTIONS: ReadonlyArray<{
+  readonly value: TaskboardStatus;
+  readonly label: string;
+}> = [
+  { value: "todo", label: msg("To do") },
+  { value: "doing", label: msg("In progress") },
+  { value: "parked", label: msg("Parked") },
+  { value: "done", label: msg("Done") },
+];
+
+const AUTO_PROJECT_VALUE = "__auto__";
+
+function StatusSegmentIcon({ status }: { readonly status: TaskboardStatus }) {
+  switch (status) {
+    case "todo":
+      return <CircleDotIcon aria-hidden className="size-3.5" />;
+    case "doing":
+      return <PlayCircleIcon aria-hidden className="size-3.5" />;
+    case "parked":
+      return <PauseCircleIcon aria-hidden className="size-3.5" />;
+    case "done":
+      return <CheckCircle2Icon aria-hidden className="size-3.5" />;
+  }
+}
+
+export function TaskboardDetailDrawer({
+  environmentId,
+  taskId,
+  projects,
+  nowMs,
+  launchingTaskId,
+  onClose,
+  onLaunch,
+  onNavigateThread,
+}: TaskboardDetailDrawerProps) {
+  const detailResult = useAtomValue(
+    taskboardEnvironment.get({ environmentId, input: { id: taskId } }),
+  );
+  const detail = AsyncResult.getOrElse(detailResult, () => null);
+  const loading = AsyncResult.isInitial(detailResult) && detail === null;
+
+  return (
+    <Sheet open onOpenChange={(open) => !open && onClose()}>
+      <SheetPopup
+        side="right"
+        showCloseButton={false}
+        aria-label={`#${taskId}`}
+        className="w-full max-w-xl sm:max-w-xl"
+      >
+        {detail ? (
+          <TaskboardDetailDrawerContent
+            key={`${environmentId}:${detail.task.id}`}
+            environmentId={environmentId}
+            detail={detail}
+            projects={projects}
+            nowMs={nowMs}
+            isLaunching={launchingTaskId === detail.task.id}
+            onClose={onClose}
+            onLaunch={onLaunch}
+            onNavigateThread={onNavigateThread}
+          />
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-muted-foreground">
+            {loading ? (
+              <Spinner className="size-5" />
+            ) : (
+              <p className="text-sm">
+                <T>Task not found.</T>
+              </p>
+            )}
+            <Button variant="outline" size="sm" onClick={onClose}>
+              <T>Close</T>
+            </Button>
+          </div>
+        )}
+      </SheetPopup>
+    </Sheet>
+  );
+}
+
+function TaskboardDetailDrawerContent({
+  environmentId,
+  detail,
+  projects,
+  nowMs,
+  isLaunching,
+  onClose,
+  onLaunch,
+  onNavigateThread,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly detail: TaskboardDetail;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly nowMs: number;
+  readonly isLaunching: boolean;
+  readonly onClose: () => void;
+  readonly onLaunch: (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent>) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const { task, events } = detail;
+
+  // Only dirty user edits live in `overrides`; untouched fields stay synced with live server updates.
+  const [overrides, setOverrides] = useState<TaskboardDraftOverrides>({});
+  const drafts = resolveTaskDraftFields(task, overrides);
+
+  const [editingDescription, setEditingDescription] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [closeFormOpen, setCloseFormOpen] = useState(false);
+  const [parkFormOpen, setParkFormOpen] = useState(false);
+
+  const [appendMode, setAppendMode] = useState<"note" | "commit">("note");
+  const [appendMessage, setAppendMessage] = useState("");
+  const [appendSha, setAppendSha] = useState("");
+  const [inFlightMutations, setInFlightMutations] = useState(0);
+  const busyAction = inFlightMutations > 0;
+
+  const envProjects = projects.filter((project) => project.environmentId === environmentId);
+  const selectedProjectTitle =
+    envProjects.find((project) => project.id === task.projectId)?.title ??
+    gt("Auto match by repo or Scratch");
+
+  const setDraftField = <K extends keyof TaskboardDraftOverrides>(
+    field: K,
+    nextValue: string,
+    serverValue: string,
+  ) => {
+    setOverrides((current) =>
+      updateTaskDraftOverride(current, field, nextValue, serverValue, busyAction),
+    );
+  };
+
+  const clearDraftFields = (fields: ReadonlyArray<keyof TaskboardDraftOverrides>) => {
+    setOverrides((current) => clearTaskDraftOverrides(current, fields));
+  };
+
+  const clearSubmittedDraftFields = (
+    submitted: Partial<Record<keyof TaskboardDraftOverrides, string>>,
+  ) => {
+    setOverrides((current) => clearSubmittedTaskDraftOverrides(current, submitted));
+  };
+
+  const runMutation = async (
+    command: (typeof taskboardEnvironment)[keyof typeof taskboardEnvironment] & {
+      readonly label: string;
+    },
+    input: unknown,
+  ): Promise<boolean> => {
+    setInFlightMutations((count) => count + 1);
+    const result = await runAtomCommand(
+      registry,
+      command as never,
+      { environmentId, input } as never,
+      { label: command.label, reportFailure: false, reportDefect: true },
+    );
+    setInFlightMutations((count) => Math.max(0, count - 1));
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const err = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: thrownErrorMessage(err, m) ?? m(msg("Task update failed")),
+        });
+      }
+      return false;
+    }
+    return true;
+  };
+
+  const handleTitleBlur = async () => {
+    const rawTitle = drafts.title;
+    const trimmed = rawTitle.trim();
+    if (!trimmed) {
+      clearSubmittedDraftFields({ title: rawTitle });
+      return;
+    }
+    if (trimmed === task.title) {
+      clearSubmittedDraftFields({ title: rawTitle });
+      return;
+    }
+    const ok = await runMutation(taskboardEnvironment.update, {
+      id: task.id,
+      title: trimmed,
+      actor: "user",
+      envId: environmentId,
+    });
+    if (ok) clearSubmittedDraftFields({ title: rawTitle });
+  };
+
+  const handleFieldUpdate = async (
+    patch: Record<string, string>,
+    submitted: Partial<Record<keyof TaskboardDraftOverrides, string>>,
+  ) => {
+    const ok = await runMutation(taskboardEnvironment.update, {
+      id: task.id,
+      ...patch,
+      actor: "user",
+      envId: environmentId,
+    });
+    if (ok) clearSubmittedDraftFields(submitted);
+  };
+
+  const handleSaveDescription = async () => {
+    const submittedDescription = drafts.description;
+    if (submittedDescription === task.description) {
+      clearSubmittedDraftFields({ description: submittedDescription });
+      setEditingDescription(false);
+      return;
+    }
+    const ok = await runMutation(taskboardEnvironment.update, {
+      id: task.id,
+      description: submittedDescription,
+      actor: "user",
+      envId: environmentId,
+    });
+    if (ok) {
+      clearSubmittedDraftFields({ description: submittedDescription });
+      setEditingDescription(false);
+    }
+  };
+
+  const handleStatusClick = async (nextStatus: TaskboardStatus) => {
+    if (nextStatus === task.status && nextStatus !== "done") {
+      setCloseFormOpen(false);
+      setParkFormOpen(false);
+      return;
+    }
+    if (nextStatus === "done") {
+      setParkFormOpen(false);
+      setCloseFormOpen(true);
+      return;
+    }
+    if (nextStatus === "parked") {
+      setCloseFormOpen(false);
+      setParkFormOpen(true);
+      return;
+    }
+    setCloseFormOpen(false);
+    setParkFormOpen(false);
+    if (task.status === "done") {
+      await runMutation(taskboardEnvironment.reopen, {
+        id: task.id,
+        status: nextStatus,
+        actor: "user",
+        envId: environmentId,
+      });
+    } else {
+      await runMutation(taskboardEnvironment.update, {
+        id: task.id,
+        status: nextStatus,
+        actor: "user",
+        envId: environmentId,
+      });
+    }
+  };
+
+  const handleSubmitClose = async (event: FormEvent) => {
+    event.preventDefault();
+    const submittedSummary = drafts.closeSummary;
+    const submittedPrUrl = drafts.closePrUrl;
+    const submittedCommit = drafts.closeCommit;
+    if (!submittedSummary.trim()) return;
+    const ok = await runMutation(taskboardEnvironment.close, {
+      id: task.id,
+      summary: submittedSummary.trim(),
+      ...(submittedPrUrl.trim() ? { prUrl: submittedPrUrl.trim() } : {}),
+      ...(submittedCommit.trim() ? { commitSha: submittedCommit.trim() } : {}),
+      actor: "user",
+      envId: environmentId,
+    });
+    if (ok) {
+      clearSubmittedDraftFields({
+        closeSummary: submittedSummary,
+        closePrUrl: submittedPrUrl,
+        closeCommit: submittedCommit,
+      });
+      setCloseFormOpen(false);
+    }
+  };
+
+  const handleSubmitPark = async (event: FormEvent) => {
+    event.preventDefault();
+    const submittedParkInput = drafts.parkReasonInput;
+    const submittedParkReason = drafts.parkReason;
+    const ok = await runMutation(taskboardEnvironment.park, {
+      id: task.id,
+      reason: submittedParkInput.trim(),
+      actor: "user",
+      envId: environmentId,
+    });
+    if (ok) {
+      clearSubmittedDraftFields({
+        parkReasonInput: submittedParkInput,
+        parkReason: submittedParkReason,
+      });
+      setParkFormOpen(false);
+    }
+  };
+
+  const handleAppendSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const text = appendMessage.trim();
+    if (!text) return;
+    const ok =
+      appendMode === "commit"
+        ? await runMutation(taskboardEnvironment.commit, {
+            id: task.id,
+            message: text,
+            ...(appendSha.trim() ? { commitSha: appendSha.trim() } : {}),
+            actor: "user",
+            envId: environmentId,
+          })
+        : await runMutation(taskboardEnvironment.note, {
+            id: task.id,
+            message: text,
+            actor: "user",
+            envId: environmentId,
+          });
+    if (ok) {
+      setAppendMessage("");
+      setAppendSha("");
+    }
+  };
+
+  const handleDelete = async () => {
+    const ok = await runMutation(taskboardEnvironment.delete, { id: task.id });
+    if (ok) onClose();
+  };
+
+  const handleCopyPrompt = async () => {
+    try {
+      const ok = await writeTextToClipboard(
+        buildTaskRelayPrompt(task, events),
+        namedClipboardTarget("task prompt"),
+      );
+      if (ok) {
+        setCopiedPrompt(true);
+        toastManager.add({ type: "success", title: m(msg("Copied task prompt for AI")) });
+        setTimeout(() => setCopiedPrompt(false), 1500);
+      }
+    } catch {
+      // Clipboard helper shows error
+    }
+  };
+
+  const handleCopySha = async (sha: string) => {
+    try {
+      const ok = await writeTextToClipboard(sha, namedClipboardTarget("commit SHA"));
+      if (ok) {
+        toastManager.add({ type: "success", title: m(msg("Copied commit SHA")) });
+      }
+    } catch {
+      // Clipboard helper shows error
+    }
+  };
+
+  return (
+    <>
+      {/* Fixed Header */}
+      <header className="flex shrink-0 flex-col gap-2.5 border-b border-border bg-background px-5 pt-4 pb-3.5 max-sm:px-4">
+        <div className="flex min-h-7 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
+              #{task.id}
+            </span>
+            {task.repo.trim() ? (
+              <Badge variant="secondary" size="sm">
+                <span className="max-w-40 truncate">{task.repo}</span>
+              </Badge>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {task.status !== "done" ? (
+              <Button
+                size="compact"
+                variant="default"
+                disabled={isLaunching}
+                onClick={() => onLaunch(task, events)}
+              >
+                {isLaunching ? (
+                  <Spinner className="size-3.5" />
+                ) : task.status === "todo" ? (
+                  <PlayIcon />
+                ) : (
+                  <ArrowUpRightIcon />
+                )}
+                <span>
+                  {task.status === "todo" ? (
+                    <T context="taskboard action">Start</T>
+                  ) : (
+                    <T context="taskboard action">Continue</T>
+                  )}
+                </span>
+              </Button>
+            ) : null}
+
+            <Button size="compact" variant="outline" onClick={() => void handleCopyPrompt()}>
+              {copiedPrompt ? <CheckIcon className="text-success-foreground" /> : <CopyIcon />}
+              <span>
+                <T>Copy for AI</T>
+              </span>
+            </Button>
+
+            {confirmDelete ? (
+              <div className="flex items-center gap-1">
+                <Button
+                  size="compact"
+                  variant="destructive"
+                  disabled={busyAction}
+                  onClick={() => void handleDelete()}
+                >
+                  <T>Confirm delete</T>
+                </Button>
+                <Button size="compact" variant="outline" onClick={() => setConfirmDelete(false)}>
+                  <T>Cancel</T>
+                </Button>
+              </div>
+            ) : (
+              <Button
+                size="icon-xs"
+                variant="ghost-destructive"
+                aria-label={gt("Delete task")}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2Icon />
+              </Button>
+            )}
+
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Close drawer")}
+              onClick={onClose}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        </div>
+
+        {/* Editable Title */}
+        <input
+          type="text"
+          value={drafts.title}
+          aria-label={gt("Task title")}
+          onChange={(event) => setDraftField("title", event.target.value, task.title)}
+          onBlur={() => void handleTitleBlur()}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.currentTarget.blur();
+            }
+          }}
+          className="-mx-2 w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-base leading-snug font-semibold text-foreground outline-none hover:bg-muted/60 focus:border-ring focus:bg-background"
+        />
+
+        {/* 4-state Segmented Control with status icons */}
+        <div
+          role="radiogroup"
+          aria-label={gt("Task status")}
+          className="inline-flex w-fit flex-wrap items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5"
+        >
+          {STATUS_OPTIONS.map((option) => {
+            const active =
+              (closeFormOpen && option.value === "done") ||
+              (parkFormOpen && option.value === "parked") ||
+              (!closeFormOpen && !parkFormOpen && task.status === option.value);
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={busyAction}
+                onClick={() => void handleStatusClick(option.value)}
+                className={cn(
+                  "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  active
+                    ? option.value === "parked"
+                      ? "bg-warning-surface text-warning-foreground ring-1 ring-warning/30 ring-inset"
+                      : option.value === "done"
+                        ? "bg-success/10 text-success-foreground ring-1 ring-success/30 ring-inset"
+                        : "bg-background text-foreground shadow-xs/5"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <StatusSegmentIcon status={option.value} />
+                <span>{m(option.label)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      {/* Scrollable Body */}
+      <div className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4 max-sm:px-4">
+        {/* Close Receipt (when done) */}
+        {task.status === "done" ? (
+          <section className="flex flex-col gap-2 rounded-lg border border-success/30 bg-success/8 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-success-foreground">
+                <T>Completion receipt</T>
+              </span>
+              {task.closedThreadId.trim() ? (
+                <Button
+                  size="compact"
+                  variant="outline"
+                  onClick={() => onNavigateThread(task.closedThreadId, environmentId)}
+                >
+                  <span>
+                    <T>Open thread</T>
+                  </span>
+                  <ArrowUpRightIcon />
+                </Button>
+              ) : null}
+            </div>
+            {task.closeSummary.trim() ? (
+              <p className={cn(styles.drawerBodyText, "whitespace-pre-wrap text-foreground")}>
+                {task.closeSummary}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {task.closeCommit.trim() ? (
+                <Button
+                  size="micro"
+                  variant="outline"
+                  onClick={() => void handleCopySha(task.closeCommit)}
+                >
+                  <span className="font-mono tabular-nums">{task.closeCommit.slice(0, 7)}</span>
+                  <CopyIcon />
+                </Button>
+              ) : null}
+              {task.prUrl.trim() ? (
+                isSafeHttpUrl(task.prUrl) ? (
+                  <Badge
+                    variant="info"
+                    size="sm"
+                    render={
+                      <a href={task.prUrl.trim()} target="_blank" rel="noopener noreferrer" />
+                    }
+                  >
+                    <PullRequestGlyph.pullRequest aria-hidden />
+                    <span>
+                      <T>Pull request</T>
+                    </span>
+                    <ArrowUpRightIcon />
+                  </Badge>
+                ) : (
+                  <span className="text-muted-foreground">{task.prUrl}</span>
+                )
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
+        {/* Inline Close Form */}
+        {closeFormOpen ? (
+          <form
+            onSubmit={(event) => void handleSubmitClose(event)}
+            className="flex flex-col gap-2.5 rounded-lg border border-success/30 bg-card p-3.5"
+          >
+            <h3 className="text-xs font-semibold text-foreground">
+              <T>Close & archive task</T>
+            </h3>
+            <Input
+              type="text"
+              size="sm"
+              required
+              autoFocus
+              value={drafts.closeSummary}
+              onChange={(event) =>
+                setDraftField("closeSummary", event.target.value, task.closeSummary)
+              }
+              placeholder={gt("Completion summary (required)…")}
+              aria-label={gt("Completion summary")}
+            />
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Input
+                type="text"
+                size="sm"
+                value={drafts.closePrUrl}
+                onChange={(event) => setDraftField("closePrUrl", event.target.value, task.prUrl)}
+                placeholder={gt("PR URL (optional)")}
+                aria-label={gt("PR URL")}
+              />
+              <Input
+                type="text"
+                size="sm"
+                font="mono"
+                value={drafts.closeCommit}
+                onChange={(event) =>
+                  setDraftField("closeCommit", event.target.value, task.closeCommit)
+                }
+                placeholder={gt("Commit SHA (optional)")}
+                aria-label={gt("Commit SHA")}
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  clearDraftFields(["closeSummary", "closePrUrl", "closeCommit"]);
+                  setCloseFormOpen(false);
+                }}
+              >
+                <T>Cancel</T>
+              </Button>
+              <Button type="submit" size="sm" disabled={busyAction || !drafts.closeSummary.trim()}>
+                <T>Confirm close</T>
+              </Button>
+            </div>
+          </form>
+        ) : null}
+
+        {/* Inline Park Form */}
+        {parkFormOpen ? (
+          <form
+            onSubmit={(event) => void handleSubmitPark(event)}
+            className="flex flex-col gap-2.5 rounded-lg border border-warning/30 bg-card p-3.5"
+          >
+            <h3 className="text-xs font-semibold text-warning-foreground">
+              <T>Park task</T>
+            </h3>
+            <Input
+              type="text"
+              size="sm"
+              autoFocus
+              value={drafts.parkReasonInput}
+              onChange={(event) =>
+                setDraftField("parkReasonInput", event.target.value, task.parkReason)
+              }
+              placeholder={gt("Reason for parking (optional)…")}
+              aria-label={gt("Reason for parking")}
+            />
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  clearDraftFields(["parkReasonInput"]);
+                  setParkFormOpen(false);
+                }}
+              >
+                <T>Cancel</T>
+              </Button>
+              <Button type="submit" size="sm" disabled={busyAction}>
+                <T>Confirm park</T>
+              </Button>
+            </div>
+          </form>
+        ) : null}
+
+        {/* Properties Section */}
+        <section className="rounded-lg border border-border bg-card p-3.5">
+          <div className="grid grid-cols-1 items-center gap-x-3 gap-y-2 sm:grid-cols-[84px_minmax(0,1fr)]">
+            <label
+              htmlFor={`tb-repo-${task.id}`}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              <T>Repository</T>
+            </label>
+            <Input
+              id={`tb-repo-${task.id}`}
+              type="text"
+              size="sm"
+              value={drafts.repo}
+              onChange={(event) => setDraftField("repo", event.target.value, task.repo)}
+              onBlur={() => {
+                const rawRepo = drafts.repo;
+                const trimmed = rawRepo.trim();
+                if (trimmed !== task.repo) {
+                  void handleFieldUpdate({ repo: trimmed }, { repo: rawRepo });
+                } else {
+                  clearSubmittedDraftFields({ repo: rawRepo });
+                }
+              }}
+              placeholder={gt("e.g. t3code")}
+            />
+
+            <label
+              htmlFor={`tb-project-${task.id}`}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              <T>Project</T>
+            </label>
+            <Select
+              value={task.projectId || AUTO_PROJECT_VALUE}
+              onValueChange={(value) => {
+                const nextProjectId = !value || value === AUTO_PROJECT_VALUE ? "" : value;
+                if (nextProjectId !== task.projectId) {
+                  void handleFieldUpdate({ projectId: nextProjectId }, {});
+                }
+              }}
+            >
+              <SelectTrigger id={`tb-project-${task.id}`} size="sm">
+                <SelectValue>{selectedProjectTitle}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value={AUTO_PROJECT_VALUE}>
+                  {gt("Auto match by repo or Scratch")}
+                </SelectItem>
+                {envProjects.map((project) => (
+                  <SelectItem key={project.id} value={project.id}>
+                    {project.title}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+
+            <label
+              htmlFor={`tb-next-${task.id}`}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              <T>Next step</T>
+            </label>
+            <Input
+              id={`tb-next-${task.id}`}
+              type="text"
+              size="sm"
+              value={drafts.nextStep}
+              onChange={(event) => setDraftField("nextStep", event.target.value, task.nextStep)}
+              onBlur={() => {
+                const rawNextStep = drafts.nextStep;
+                const trimmed = rawNextStep.trim();
+                if (trimmed !== task.nextStep) {
+                  void handleFieldUpdate({ nextStep: trimmed }, { nextStep: rawNextStep });
+                } else {
+                  clearSubmittedDraftFields({ nextStep: rawNextStep });
+                }
+              }}
+              placeholder={gt("Concrete next action…")}
+            />
+
+            {task.status === "parked" || task.parkReason.trim() ? (
+              <>
+                <label
+                  htmlFor={`tb-park-${task.id}`}
+                  className="text-xs font-medium text-warning-foreground"
+                >
+                  <T>Park reason</T>
+                </label>
+                <Input
+                  id={`tb-park-${task.id}`}
+                  type="text"
+                  size="sm"
+                  value={drafts.parkReason}
+                  onChange={(event) =>
+                    setDraftField("parkReason", event.target.value, task.parkReason)
+                  }
+                  onBlur={() => {
+                    const rawParkReason = drafts.parkReason;
+                    const trimmed = rawParkReason.trim();
+                    if (trimmed !== task.parkReason) {
+                      void handleFieldUpdate(
+                        { parkReason: trimmed },
+                        { parkReason: rawParkReason },
+                      );
+                    } else {
+                      clearSubmittedDraftFields({ parkReason: rawParkReason });
+                    }
+                  }}
+                  placeholder={gt("Why is this paused?")}
+                />
+              </>
+            ) : null}
+          </div>
+        </section>
+
+        {/* Description Section (15px / 1.75) */}
+        <section className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-muted-foreground">
+              <T>Background & notes</T>
+            </span>
+            {!(editingDescription || overrides.description !== undefined) ? (
+              <Button size="xs" variant="ghost" onClick={() => setEditingDescription(true)}>
+                <T>Edit</T>
+              </Button>
+            ) : null}
+          </div>
+
+          {editingDescription || overrides.description !== undefined ? (
+            <div className="flex flex-col gap-2">
+              <Textarea
+                rows={3}
+                value={drafts.description}
+                autoFocus
+                onChange={(event) =>
+                  setDraftField("description", event.target.value, task.description)
+                }
+                placeholder={gt("Describe context, constraints, or acceptance criteria…")}
+              />
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    clearDraftFields(["description"]);
+                    setEditingDescription(false);
+                  }}
+                >
+                  <T>Cancel</T>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busyAction}
+                  onClick={() => void handleSaveDescription()}
+                >
+                  <T>Save</T>
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => setEditingDescription(true)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setEditingDescription(true);
+                }
+              }}
+              className={cn(
+                styles.drawerBodyText,
+                "cursor-pointer rounded-md px-1 py-0.5 whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                task.description.trim() ? "text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {task.description.trim() ? (
+                task.description
+              ) : (
+                <T>Click to add context and acceptance criteria…</T>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Timeline Section */}
+        <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3.5">
+          <h3 className="text-xs font-semibold text-muted-foreground">
+            <T>
+              Timeline (<Var>{events.length}</Var>)
+            </T>
+          </h3>
+          <TaskboardTimeline
+            task={task}
+            events={events}
+            environmentId={environmentId}
+            nowMs={nowMs}
+            onNavigateThread={onNavigateThread}
+          />
+        </section>
+      </div>
+
+      {/* Fixed Footer Append Bar */}
+      <form
+        onSubmit={(event) => void handleAppendSubmit(event)}
+        className="flex shrink-0 flex-col gap-2 border-t border-border bg-background px-5 pt-3 pb-4 max-sm:px-4"
+      >
+        <div className="inline-flex w-fit items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5">
+          <button
+            type="button"
+            onClick={() => setAppendMode("note")}
+            className={cn(
+              "inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium transition-colors",
+              appendMode === "note"
+                ? "bg-background text-foreground shadow-xs/5"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <T>Note</T>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAppendMode("commit")}
+            className={cn(
+              "inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium transition-colors",
+              appendMode === "commit"
+                ? "bg-background text-foreground shadow-xs/5"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <T>Log commit</T>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {appendMode === "commit" ? (
+            <Input
+              type="text"
+              size="sm"
+              font="mono"
+              value={appendSha}
+              onChange={(event) => setAppendSha(event.target.value)}
+              placeholder={gt("SHA")}
+              aria-label={gt("Commit SHA")}
+              className="w-28 shrink-0"
+            />
+          ) : null}
+          <Input
+            type="text"
+            size="sm"
+            value={appendMessage}
+            onChange={(event) => setAppendMessage(event.target.value)}
+            placeholder={
+              appendMode === "commit" ? gt("Commit message or summary…") : gt("Add progress note…")
+            }
+            aria-label={gt("Activity message")}
+            className="min-w-0 flex-1"
+          />
+          <Button type="submit" size="sm" disabled={busyAction || !appendMessage.trim()}>
+            <T>Add</T>
+          </Button>
+        </div>
+      </form>
+    </>
+  );
+}

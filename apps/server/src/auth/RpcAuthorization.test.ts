@@ -40,6 +40,27 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
+  it("requires read for taskboard queries and operate for every mutation", () => {
+    for (const method of [
+      WS_METHODS.taskboardSubscribe,
+      WS_METHODS.taskboardList,
+      WS_METHODS.taskboardGet,
+    ])
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    for (const method of [
+      WS_METHODS.taskboardCreate,
+      WS_METHODS.taskboardUpdate,
+      WS_METHODS.taskboardReorder,
+      WS_METHODS.taskboardClaim,
+      WS_METHODS.taskboardCommit,
+      WS_METHODS.taskboardNote,
+      WS_METHODS.taskboardPark,
+      WS_METHODS.taskboardClose,
+      WS_METHODS.taskboardReopen,
+      WS_METHODS.taskboardDelete,
+    ])
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+  });
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
