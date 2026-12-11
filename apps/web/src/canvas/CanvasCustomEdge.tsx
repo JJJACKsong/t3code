@@ -2,7 +2,7 @@ import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from "@xyf
 import { useGT } from "gt-react";
 import { useState, type KeyboardEvent } from "react";
 import { cn } from "~/lib/utils";
-import { EDGE_PATH_CLASS } from "./CanvasPresentation";
+import { CANVAS_RF_NO_DRAG, EDGE_PATH_CLASS } from "./CanvasPresentation";
 import type { CanvasFlowEdge } from "./canvas.logic";
 import styles from "./canvas.module.css";
 
@@ -44,8 +44,7 @@ function InlineEdgeLabelInput({
       onBlur={() => onCommit(draft.trim())}
       onKeyDown={handleKeyDown}
       className={cn(
-        styles.noDrag,
-        styles.noPan,
+        CANVAS_RF_NO_DRAG,
         "w-32 rounded-md border border-ring bg-popover px-2 py-0.5 text-center text-xs text-popover-foreground shadow-sm outline-none",
       )}
     />
@@ -117,7 +116,7 @@ export function CanvasCustomEdge({
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
             }}
-            className={cn(styles.noDrag, styles.noPan, "pointer-events-auto absolute z-10")}
+            className={cn(CANVAS_RF_NO_DRAG, "pointer-events-auto absolute z-10")}
           >
             {isEditing && data ? (
               <InlineEdgeLabelInput

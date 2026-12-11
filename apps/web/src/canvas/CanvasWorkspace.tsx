@@ -84,7 +84,6 @@ import {
 } from "./canvas.logic";
 import { canvasEnvironment } from "./canvasAtoms";
 import { useLaunchCanvasThread } from "./useLaunchCanvasThread";
-import styles from "./canvas.module.css";
 import "./canvas.css";
 
 const EMPTY_CANVAS_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<CanvasSnapshot>()).pipe(
@@ -1204,8 +1203,6 @@ function CanvasBoardEditor({
                 edges={flowEdges}
                 nodeTypes={NODE_TYPES}
                 edgeTypes={EDGE_TYPES}
-                noDragClassName={styles.noDrag ?? ""}
-                noPanClassName={styles.noPan ?? ""}
                 connectionMode={ConnectionMode.Loose}
                 defaultViewport={detail.canvas.viewport}
                 fitView={

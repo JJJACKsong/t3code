@@ -637,7 +637,10 @@ export function TaskboardPage() {
           )
         ) : (
           <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-            <WorkspacePageContainer width="expanded" className="min-h-full max-w-7xl gap-4">
+            <WorkspacePageContainer
+              width="expanded"
+              className="min-h-full max-w-[1600px] gap-5 px-6 sm:px-8"
+            >
               {/* Filter & Search Bar */}
               <div className="flex flex-wrap items-center gap-2">
                 <div className="min-w-56 flex-1">
@@ -763,7 +766,7 @@ export function TaskboardPage() {
                   </Button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+                <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
                   {ACTIVE_COLUMNS.map((status) => (
                     <div key={status} className={cn(mobileColumn !== status && "max-lg:hidden")}>
                       <TaskboardColumn

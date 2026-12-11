@@ -108,21 +108,21 @@ export const TaskboardColumn = memo(function TaskboardColumn({
       onDragLeave={(event) => onDragLeaveColumn(status, event)}
       onDrop={(event) => onDropColumn(status, event)}
       className={cn(
-        "flex min-h-56 flex-col gap-2.5 rounded-xl border border-border bg-muted/40 p-3 transition-colors dark:bg-card/30",
+        "flex min-h-[420px] flex-col gap-3.5 rounded-2xl border border-border bg-muted/40 p-4 transition-colors dark:bg-card/30",
         isDropTarget && "border-primary/60 bg-primary/4 dark:bg-primary/8",
       )}
     >
       {/* Column Header */}
-      <header className="flex items-center justify-between gap-2 px-1 py-0.5">
-        <div className="flex items-center gap-1.5">
+      <header className="flex items-center justify-between gap-2 px-1 py-1">
+        <div className="flex items-center gap-2">
           {status === "todo" ? (
-            <CircleDotIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            <CircleDotIcon aria-hidden className="size-4 text-muted-foreground" />
           ) : status === "doing" ? (
-            <PlayCircleIcon aria-hidden className="size-3.5 text-primary" />
+            <PlayCircleIcon aria-hidden className="size-4 text-primary" />
           ) : (
-            <PauseCircleIcon aria-hidden className="size-3.5 text-warning-foreground" />
+            <PauseCircleIcon aria-hidden className="size-4 text-warning-foreground" />
           )}
-          <h2 className="text-sm font-semibold text-foreground">
+          <h2 className="text-base font-semibold text-foreground">
             {status === "todo" ? (
               <T>To do</T>
             ) : status === "doing" ? (
@@ -167,11 +167,11 @@ export const TaskboardColumn = memo(function TaskboardColumn({
       ) : null}
 
       {/* Card List */}
-      <div className="flex min-h-16 flex-col gap-2">
+      <div className="flex min-h-20 flex-col gap-3">
         {tasks.length === 0 ? (
           <div
             className={cn(
-              "rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs leading-relaxed text-muted-foreground",
+              "rounded-xl border border-dashed border-border px-5 py-10 text-center text-sm leading-relaxed text-muted-foreground",
               isDropTarget && "border-primary text-primary",
             )}
           >

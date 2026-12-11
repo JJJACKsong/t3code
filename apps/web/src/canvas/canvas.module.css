@@ -137,11 +137,3 @@
 .desktopSidePanel {
   width: 23rem;
 }
-
-.noDrag {
-  cursor: auto;
-}
-
-.noPan {
-  touch-action: auto;
-}

@@ -116,7 +116,7 @@ export const TaskboardCard = memo(function TaskboardCard({
       onDragOver={canReorder ? (event) => onDragOverCard(task.id, event) : undefined}
       onDragEnd={canReorder ? onDragEnd : undefined}
       className={cn(
-        "group relative flex cursor-pointer flex-col gap-2.5 rounded-lg border border-border bg-card p-4.5 text-left shadow-xs/5 outline-none transition-colors hover:border-foreground/20 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        "group relative flex cursor-pointer flex-col gap-3 rounded-xl border border-border bg-card p-5 text-left shadow-xs/5 outline-none transition-colors hover:border-foreground/20 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         isDragging && "scale-[0.98] opacity-50",
         isDropBefore &&
           "before:pointer-events-none before:absolute before:-top-1.5 before:inset-x-2 before:h-0.5 before:rounded-full before:bg-primary",

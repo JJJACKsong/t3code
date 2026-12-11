@@ -3,7 +3,7 @@ import { useGT } from "gt-react";
 import { FolderIcon } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import { cn } from "~/lib/utils";
-import { GROUP_TONE_CLASS } from "./CanvasPresentation";
+import { CANVAS_RF_NO_DRAG, GROUP_TONE_CLASS } from "./CanvasPresentation";
 import type { CanvasFlowNode } from "./canvas.logic";
 import styles from "./canvas.module.css";
 
@@ -52,8 +52,7 @@ function InlineGroupTitleInput({
       onKeyDown={handleKeyDown}
       className={cn(
         styles.nodeTitle,
-        styles.noDrag,
-        styles.noPan,
+        CANVAS_RF_NO_DRAG,
         "min-w-0 flex-1 rounded-md border border-ring bg-background px-1.5 py-0.5 text-foreground outline-none",
       )}
     />

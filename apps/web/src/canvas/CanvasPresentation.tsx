@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import styles from "./canvas.module.css";
 
+export const CANVAS_RF_NO_DRAG = "nodrag nopan";
+
 export const NODE_KIND_LABELS: Record<CanvasNodeKind, string> = {
   idea: msg("Idea"),
   question: msg("Question"),

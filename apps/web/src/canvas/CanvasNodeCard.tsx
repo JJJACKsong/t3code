@@ -3,7 +3,12 @@ import { useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, BotIcon } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import { cn } from "~/lib/utils";
-import { CanvasNodeKindIcon, NODE_KIND_LABELS, NODE_TONE_CLASS } from "./CanvasPresentation";
+import {
+  CANVAS_RF_NO_DRAG,
+  CanvasNodeKindIcon,
+  NODE_KIND_LABELS,
+  NODE_TONE_CLASS,
+} from "./CanvasPresentation";
 import type { CanvasFlowNode } from "./canvas.logic";
 import styles from "./canvas.module.css";
 
@@ -55,8 +60,7 @@ function InlineNodeTitleInput({
       onKeyDown={handleKeyDown}
       className={cn(
         styles.nodeTitle,
-        styles.noDrag,
-        styles.noPan,
+        CANVAS_RF_NO_DRAG,
         "-mx-1.5 w-full rounded-md border border-ring bg-background px-1.5 py-0.5 text-foreground outline-none",
       )}
     />
@@ -109,8 +113,7 @@ export function CanvasNodeCard({ id, data, selected }: NodeProps<CanvasFlowNode>
               onOpenLinkedTask(node.linkedTaskId!);
             }}
             className={cn(
-              styles.noDrag,
-              styles.noPan,
+              CANVAS_RF_NO_DRAG,
               "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm border border-primary/25 bg-primary/10 px-1.5 py-0.5 font-mono text-2xs font-medium text-primary tabular-nums transition-colors hover:bg-primary/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             )}
           >
