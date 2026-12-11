@@ -18,7 +18,8 @@ const caller = Effect.fn("TaskboardMcp.caller")(function* (requireThread = false
       code: "capability_denied",
       message: "Subagents cannot write taskboard records; the main session owns the task timeline.",
     });
-  if (requireThread && !scope.thread)
+  const sender = scope.client?.linked === true ? scope.client.senderThread : undefined;
+  if (requireThread && !scope.thread && !sender)
     return yield* new C.OrchestratorMcpFailure({
       code: "invalid_request",
       message: "Claiming a task requires a calling thread context.",
@@ -37,9 +38,9 @@ const caller = Effect.fn("TaskboardMcp.caller")(function* (requireThread = false
     : null;
   return {
     actor: "agent" as const,
-    envId: scope.environmentId,
-    threadId: scope.thread?.threadId ?? "",
-    threadTitle: thread?.title ?? "",
+    envId: scope.thread ? scope.environmentId : (sender?.environmentId ?? scope.environmentId),
+    threadId: scope.thread?.threadId ?? sender?.threadId ?? "",
+    threadTitle: scope.thread ? (thread?.title ?? "") : (sender?.title ?? ""),
   };
 });
 export const layer = McpToolAccess.toLayer(TaskboardToolkit, {
@@ -55,53 +56,67 @@ export const layer = McpToolAccess.toLayer(TaskboardToolkit, {
       Effect.mapError(mapError),
     ),
   ),
-  taskboard_create: McpToolAccess.writes((input) =>
-    Effect.gen(function* () {
-      const context = yield* caller(false);
-      const service = yield* Taskboard.TaskboardService;
-      return yield* service.create({ ...input, ...context }).pipe(Effect.mapError(mapError));
-    }),
+  taskboard_create: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const context = yield* caller(false);
+        const service = yield* Taskboard.TaskboardService;
+        return yield* service.create({ ...input, ...context }).pipe(Effect.mapError(mapError));
+      }),
+    { linkedCallers: "allowed" },
   ),
-  taskboard_claim: McpToolAccess.writes((input) =>
-    Effect.gen(function* () {
-      const context = yield* caller(true);
-      const service = yield* Taskboard.TaskboardService;
-      return yield* service.claim({ ...input, ...context }).pipe(Effect.mapError(mapError));
-    }),
+  taskboard_claim: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const context = yield* caller(true);
+        const service = yield* Taskboard.TaskboardService;
+        return yield* service.claim({ ...input, ...context }).pipe(Effect.mapError(mapError));
+      }),
+    { linkedCallers: "allowed" },
   ),
-  taskboard_commit: McpToolAccess.writes((input) =>
-    Effect.gen(function* () {
-      const context = yield* caller(false);
-      const service = yield* Taskboard.TaskboardService;
-      return yield* service.commit({ ...input, ...context }).pipe(Effect.mapError(mapError));
-    }),
+  taskboard_commit: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const context = yield* caller(false);
+        const service = yield* Taskboard.TaskboardService;
+        return yield* service.commit({ ...input, ...context }).pipe(Effect.mapError(mapError));
+      }),
+    { linkedCallers: "allowed" },
   ),
-  taskboard_note: McpToolAccess.writes((input) =>
-    Effect.gen(function* () {
-      const context = yield* caller(false);
-      const service = yield* Taskboard.TaskboardService;
-      return yield* service.note({ ...input, ...context }).pipe(Effect.mapError(mapError));
-    }),
+  taskboard_note: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const context = yield* caller(false);
+        const service = yield* Taskboard.TaskboardService;
+        return yield* service.note({ ...input, ...context }).pipe(Effect.mapError(mapError));
+      }),
+    { linkedCallers: "allowed" },
   ),
-  taskboard_park: McpToolAccess.writes((input) =>
-    Effect.gen(function* () {
-      const context = yield* caller(false);
-      const service = yield* Taskboard.TaskboardService;
-      return yield* service.park({ ...input, ...context }).pipe(Effect.mapError(mapError));
-    }),
+  taskboard_park: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const context = yield* caller(false);
+        const service = yield* Taskboard.TaskboardService;
+        return yield* service.park({ ...input, ...context }).pipe(Effect.mapError(mapError));
+      }),
+    { linkedCallers: "allowed" },
   ),
-  taskboard_close: McpToolAccess.writes((input) =>
-    Effect.gen(function* () {
-      const context = yield* caller(false);
-      const service = yield* Taskboard.TaskboardService;
-      return yield* service.close({ ...input, ...context }).pipe(Effect.mapError(mapError));
-    }),
+  taskboard_close: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const context = yield* caller(false);
+        const service = yield* Taskboard.TaskboardService;
+        return yield* service.close({ ...input, ...context }).pipe(Effect.mapError(mapError));
+      }),
+    { linkedCallers: "allowed" },
   ),
-  taskboard_reopen: McpToolAccess.writes((input) =>
-    Effect.gen(function* () {
-      const context = yield* caller(false);
-      const service = yield* Taskboard.TaskboardService;
-      return yield* service.reopen({ ...input, ...context }).pipe(Effect.mapError(mapError));
-    }),
+  taskboard_reopen: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const context = yield* caller(false);
+        const service = yield* Taskboard.TaskboardService;
+        return yield* service.reopen({ ...input, ...context }).pipe(Effect.mapError(mapError));
+      }),
+    { linkedCallers: "allowed" },
   ),
 });

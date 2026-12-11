@@ -479,6 +479,15 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
+        if (
+          scope.thread?.subagent === true &&
+          Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) ===
+            McpInvocationContext.hiddenFromSubagents
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Subagents cannot call this main-session-only tool.",
+          });
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;

@@ -26,16 +26,31 @@ import {
 } from "./taskboard.logic";
 import { taskboardEnvironment } from "./taskboardAtoms";
 
-export function useNavigateToTaskThread(fallbackEnvironmentId: EnvironmentId | null) {
+export function useNavigateToTaskThread(
+  fallbackEnvironmentId: EnvironmentId | null,
+  viaEnvironmentId?: EnvironmentId | null,
+) {
   const router = useRouter();
   return (threadId: string, eventEnvId?: string) => {
     const rawEnvId = eventEnvId?.trim() || fallbackEnvironmentId;
-    if (!rawEnvId || !threadId.trim()) return;
+    const trimmedThreadId = threadId.trim();
+    if (!rawEnvId || !trimmedThreadId) return;
+    if (viaEnvironmentId && rawEnvId !== viaEnvironmentId) {
+      void router.navigate({
+        to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+        params: {
+          viaEnvironmentId,
+          linkedEnvironmentId: EnvironmentId.make(rawEnvId),
+          linkedThreadId: ThreadId.make(trimmedThreadId),
+        },
+      });
+      return;
+    }
     void router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams({
         environmentId: EnvironmentId.make(rawEnvId),
-        threadId: ThreadId.make(threadId.trim()),
+        threadId: ThreadId.make(trimmedThreadId),
       }),
     });
   };

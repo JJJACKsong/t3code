@@ -138,6 +138,7 @@ import {
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { ThreadTokenAnalyticsScreen } from "./features/usage/ThreadTokenAnalyticsScreen";
+import { TaskboardScreen } from "./features/taskboard/TaskboardScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
@@ -214,6 +215,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   ThreadTokenAnalytics: msg("Token analytics"),
+  Taskboard: msg("Taskboard"),
   WorkflowRun: msg("Run", { $context: "noun, page title for one workflow run" }),
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg("Set up {product}", { product: "T3 Connect" }),
@@ -774,6 +776,19 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadTokenAnalytics: createNativeStackScreen({
       screen: ThreadTokenAnalyticsScreen,
       linking: `${THREAD_LINKING_PREFIX}/analytics`,
+      options: pageRoute(),
+    }),
+    Taskboard: createNativeStackScreen({
+      screen: TaskboardScreen,
+      linking: {
+        path: "board",
+        parse: {
+          taskId: (value: string) => {
+            const parsed = Number(value);
+            return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+          },
+        },
+      },
       options: pageRoute(),
     }),
     ThreadMcpApp: createNativeStackScreen({

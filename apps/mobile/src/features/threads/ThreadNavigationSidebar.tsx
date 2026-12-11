@@ -89,6 +89,7 @@ import {
 } from "./threadListV2";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { TaskboardEntryButton } from "../taskboard/TaskboardEntryButton";
 
 type SidebarListItem =
   | ThreadListV2ListItem
@@ -115,6 +116,8 @@ interface ThreadNavigationSidebarProps {
     pr: ThreadPrPresentation,
   ) => void;
   readonly onRequestVisibility: () => void;
+  readonly onOpenTaskboard?: (() => void) | undefined;
+  readonly activeTaskboardCount?: number | undefined;
   readonly searchQuery: string;
 }
 
@@ -696,6 +699,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
 
   if (Platform.OS === "ios") {
+    const iosListHeader = (
+      <View>
+        {scopeBar}
+        {props.onOpenTaskboard ? (
+          <TaskboardEntryButton
+            count={props.activeTaskboardCount ?? 0}
+            onPress={props.onOpenTaskboard}
+            gutter={8}
+            pane="sidebar"
+          />
+        ) : null}
+      </View>
+    );
     return (
       <>
         {header}
@@ -706,7 +722,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 renderScrollComponent={NativeScrollView}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 data={listItems}
-                ListHeaderComponent={scopeBar}
+                ListHeaderComponent={iosListHeader}
                 drawDistance={500}
                 estimatedItemSize={64}
                 extraData={listExtraData}
@@ -756,6 +772,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         }}
       >
         {environments.length >= 2 ? <View className="pt-2">{scopeBar}</View> : null}
+        {props.onOpenTaskboard ? (
+          <View className={environments.length < 2 ? "pt-2" : undefined}>
+            <TaskboardEntryButton
+              count={props.activeTaskboardCount ?? 0}
+              onPress={props.onOpenTaskboard}
+              pane="sidebar"
+            />
+          </View>
+        ) : null}
         {listItems.length === 0 ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (

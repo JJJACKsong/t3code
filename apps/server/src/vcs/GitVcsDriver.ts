@@ -2774,6 +2774,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   };
 
   return {
+    head: Effect.fn("GitVcsDriver.head")((input: { readonly cwd: string }) =>
+      resolveHeadCommit(input.cwd).pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.map((commitSha) => ({ commitSha })),
+      ),
+    ),
     execute,
     checkpoints,
     detectRepository,

@@ -1,9 +1,11 @@
 import {
   parseTaskboardQuickEntry,
   type EnvironmentId,
+  type PeerLinkSummary,
   type TaskboardActiveStatus,
   type TaskboardEvent,
   type TaskboardTask,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { msg } from "gt-react";
@@ -432,4 +434,286 @@ export function computeTaskboardSummary(
     todoPct: toPct(todo),
     parkedPct: toPct(parked),
   };
+}
+
+/**
+ * Finds the taskboard item bound to a given thread:
+ * 1) Active (non-done) tasks where `currentThreadId === threadId` (doing first, then most recently updated).
+ * 2) Otherwise the most recently closed `done` task where `closedThreadId === threadId`.
+ */
+export function matchTaskForThread(
+  tasks: ReadonlyArray<TaskboardTask>,
+  threadId: string,
+): TaskboardTask | null {
+  const needle = threadId.trim();
+  if (!needle) return null;
+
+  const activeMatches = tasks
+    .filter((task) => task.status !== "done" && task.currentThreadId.trim() === needle)
+    .toSorted((a, b) => {
+      const aDoing = a.status === "doing" ? 0 : 1;
+      const bDoing = b.status === "doing" ? 0 : 1;
+      if (aDoing !== bDoing) return aDoing - bDoing;
+      return b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id;
+    });
+  if (activeMatches.length > 0) return activeMatches[0]!;
+
+  const closedMatches = tasks
+    .filter((task) => task.status === "done" && task.closedThreadId.trim() === needle)
+    .toSorted(
+      (a, b) => (b.closedAt ?? b.updatedAt).localeCompare(a.closedAt ?? a.updatedAt) || b.id - a.id,
+    );
+  return closedMatches[0] ?? null;
+}
+
+export interface ClosePrOption {
+  readonly url: string;
+  readonly number: number;
+  readonly repository: string;
+  readonly title: string | null;
+}
+
+export interface ClosePrUrlDefaults {
+  readonly initialPrUrl: string;
+  readonly autoFilled: boolean;
+  readonly needsExplicitChoice: boolean;
+  readonly prOptions: ReadonlyArray<ClosePrOption>;
+}
+
+/**
+ * Resolves initial PR URL and picker options when opening the close overlay:
+ * - Preserves non-empty `taskPrUrl`
+ * - Auto-fills when empty and exactly 1 unique visible PR exists
+ * - Leaves empty and sets `needsExplicitChoice` when 2+ unique PRs exist
+ */
+export function resolveClosePrUrlDefaults(input: {
+  readonly taskPrUrl: string;
+  readonly visiblePullRequests: ReadonlyArray<
+    Pick<ThreadPullRequestLink, "url" | "repository" | "number" | "snapshot">
+  >;
+}): ClosePrUrlDefaults {
+  const seenUrls = new Set<string>();
+  const prOptions: ClosePrOption[] = [];
+  for (const pr of input.visiblePullRequests) {
+    const url = pr.url.trim();
+    if (!url || seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    prOptions.push({
+      url,
+      number: pr.number,
+      repository: pr.repository,
+      title: pr.snapshot?.title ?? null,
+    });
+  }
+
+  const existing = input.taskPrUrl.trim();
+  if (existing.length > 0) {
+    return {
+      initialPrUrl: existing,
+      autoFilled: false,
+      needsExplicitChoice: false,
+      prOptions,
+    };
+  }
+  if (prOptions.length === 1) {
+    return {
+      initialPrUrl: prOptions[0]!.url,
+      autoFilled: true,
+      needsExplicitChoice: false,
+      prOptions,
+    };
+  }
+  if (prOptions.length > 1) {
+    return {
+      initialPrUrl: "",
+      autoFilled: false,
+      needsExplicitChoice: true,
+      prOptions,
+    };
+  }
+  return {
+    initialPrUrl: "",
+    autoFilled: false,
+    needsExplicitChoice: false,
+    prOptions: [],
+  };
+}
+
+export interface CloseCommitDefault {
+  readonly commitSha: string;
+  readonly autoFilledFromHead: boolean;
+  readonly latestHeadSha: string | null;
+  readonly hasNewerHeadCandidate: boolean;
+}
+
+/**
+ * Resolves commit SHA default for closing:
+ * - Preserves non-empty `taskCloseCommit`, surfacing `hasNewerHeadCandidate` when HEAD differs
+ * - Otherwise auto-fills with `headCommitSha` when present
+ */
+export function resolveCloseCommitDefault(input: {
+  readonly taskCloseCommit: string;
+  readonly headCommitSha: string | null;
+}): CloseCommitDefault {
+  const existing = input.taskCloseCommit.trim();
+  const head = input.headCommitSha?.trim() ?? "";
+  if (existing.length > 0) {
+    return {
+      commitSha: existing,
+      autoFilledFromHead: false,
+      latestHeadSha: head.length > 0 ? head : null,
+      hasNewerHeadCandidate: head.length > 0 && head !== existing,
+    };
+  }
+  return {
+    commitSha: head,
+    autoFilledFromHead: head.length > 0,
+    latestHeadSha: head.length > 0 ? head : null,
+    hasNewerHeadCandidate: false,
+  };
+}
+
+export type TaskboardEnvironmentOption =
+  | {
+      readonly kind: "direct";
+      readonly environmentId: EnvironmentId;
+      readonly hostEnvironmentId: undefined;
+      readonly hostLabel: undefined;
+      readonly label: string;
+      readonly readOnly: false;
+      readonly supportsReorderAndDelete: true;
+      readonly access: undefined;
+      readonly linkStatus: undefined;
+    }
+  | {
+      readonly kind: "peer";
+      readonly environmentId: EnvironmentId;
+      readonly hostEnvironmentId: EnvironmentId;
+      readonly hostLabel: string;
+      readonly label: string;
+      readonly readOnly: boolean;
+      readonly supportsReorderAndDelete: false;
+      readonly access: PeerLinkSummary["access"];
+      readonly linkStatus: PeerLinkSummary["status"];
+    };
+
+function peerLinkRank(link: Pick<PeerLinkSummary, "status" | "access">): number {
+  const statusRank = link.status === "reachable" ? 0 : link.status === "unreachable" ? 1 : 2;
+  const accessRank = link.access === "read-only" ? 1 : 0;
+  return statusRank * 10 + accessRank;
+}
+
+/**
+ * Merges directly connected environments with PeerLinks remote environments exposed
+ * by connected hosts, deduplicating peers already directly connected and picking the
+ * healthiest/most capable route when multiple hosts link to the same peer.
+ */
+export function mergeTaskboardEnvironmentOptions(input: {
+  readonly directEnvironments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+  readonly peerHosts: ReadonlyArray<{
+    readonly hostEnvironmentId: EnvironmentId;
+    readonly hostLabel: string;
+    readonly links: ReadonlyArray<
+      Pick<PeerLinkSummary, "environmentId" | "label" | "access" | "status">
+    >;
+  }>;
+}): ReadonlyArray<TaskboardEnvironmentOption> {
+  const directOptions: TaskboardEnvironmentOption[] = input.directEnvironments.map((env) => ({
+    kind: "direct",
+    environmentId: env.environmentId,
+    hostEnvironmentId: undefined,
+    hostLabel: undefined,
+    label: env.label || env.environmentId,
+    readOnly: false,
+    supportsReorderAndDelete: true,
+    access: undefined,
+    linkStatus: undefined,
+  }));
+
+  const directIds = new Set(input.directEnvironments.map((env) => env.environmentId));
+  const bestPeerById = new Map<
+    EnvironmentId,
+    Extract<TaskboardEnvironmentOption, { readonly kind: "peer" }>
+  >();
+
+  for (const host of input.peerHosts) {
+    for (const link of host.links) {
+      if (directIds.has(link.environmentId)) continue;
+      const existing = bestPeerById.get(link.environmentId);
+      if (existing !== undefined) {
+        const currentRank = peerLinkRank({
+          status: existing.linkStatus,
+          access: existing.access,
+        });
+        const candidateRank = peerLinkRank(link);
+        if (candidateRank >= currentRank) continue;
+      }
+      bestPeerById.set(link.environmentId, {
+        kind: "peer",
+        environmentId: link.environmentId,
+        hostEnvironmentId: host.hostEnvironmentId,
+        hostLabel: host.hostLabel || host.hostEnvironmentId,
+        label: link.label.trim() || link.environmentId,
+        readOnly: link.access === "read-only",
+        supportsReorderAndDelete: false,
+        access: link.access,
+        linkStatus: link.status,
+      });
+    }
+  }
+
+  return [...directOptions, ...bestPeerById.values()];
+}
+
+export type ActiveTaskboardEnvironmentResolution =
+  | { readonly status: "resolved"; readonly option: TaskboardEnvironmentOption | null }
+  | { readonly status: "resolving"; readonly option: null }
+  | { readonly status: "fallback"; readonly option: TaskboardEnvironmentOption | null };
+
+export function resolveActiveTaskboardEnvironment(input: {
+  readonly options: ReadonlyArray<TaskboardEnvironmentOption>;
+  readonly requestedEnv?: string | undefined;
+  readonly requestedVia?: string | undefined;
+  readonly defaultEnvironmentId: EnvironmentId | null;
+  readonly peerListsLoading: boolean;
+}): ActiveTaskboardEnvironmentResolution {
+  const { options, requestedEnv, requestedVia, defaultEnvironmentId, peerListsLoading } = input;
+  const fallbackOption =
+    (defaultEnvironmentId === null
+      ? undefined
+      : options.find((option) => option.environmentId === defaultEnvironmentId)) ??
+    options[0] ??
+    null;
+
+  if (requestedEnv !== undefined) {
+    const directMatch = options.find(
+      (option) => option.kind === "direct" && option.environmentId === requestedEnv,
+    );
+    if (directMatch) return { status: "resolved", option: directMatch };
+
+    if (requestedVia !== undefined) {
+      const viaPeerMatch = options.find(
+        (option) =>
+          option.kind === "peer" &&
+          option.environmentId === requestedEnv &&
+          option.hostEnvironmentId === requestedVia,
+      );
+      if (viaPeerMatch) return { status: "resolved", option: viaPeerMatch };
+    }
+
+    const peerMatch = options.find(
+      (option) => option.kind === "peer" && option.environmentId === requestedEnv,
+    );
+    if (peerMatch) return { status: "resolved", option: peerMatch };
+
+    if (peerListsLoading) {
+      return { status: "resolving", option: null };
+    }
+    return { status: "fallback", option: fallbackOption };
+  }
+
+  return { status: "resolved", option: fallbackOption };
 }

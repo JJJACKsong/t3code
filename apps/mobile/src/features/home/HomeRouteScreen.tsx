@@ -41,6 +41,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { useActiveTaskboardCount, useDefaultTaskboardEnvironmentId } from "../../state/taskboard";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -127,6 +128,8 @@ export function HomeRouteScreen() {
     [launches, listOptions.origin],
   );
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
+  const taskboardEnvironmentId = useDefaultTaskboardEnvironmentId(selectedEnvironmentId);
+  const activeTaskboardCount = useActiveTaskboardCount(taskboardEnvironmentId);
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -237,6 +240,18 @@ export function HomeRouteScreen() {
             });
           }}
           onStartNewTask={startNewTask}
+          onOpenTaskboard={
+            catalogState.hasConnections
+              ? () =>
+                  navigation.navigate(
+                    "Taskboard",
+                    taskboardEnvironmentId
+                      ? { environmentId: String(taskboardEnvironmentId) }
+                      : undefined,
+                  )
+              : undefined
+          }
+          activeTaskboardCount={activeTaskboardCount}
           includeNestedThreads={includeNestedThreads}
           pendingTasks={listOptions.origin === "agent" ? [] : pendingTasks}
           projectGroupingMode={listOptions.projectGroupingMode}

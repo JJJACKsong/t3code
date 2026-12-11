@@ -43,6 +43,7 @@ import { Sheet, SheetPopup } from "~/components/ui/sheet";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
@@ -61,6 +62,9 @@ import styles from "./taskboardTypography.module.css";
 
 interface TaskboardDetailDrawerProps {
   readonly environmentId: EnvironmentId;
+  readonly targetEnvironmentId?: EnvironmentId | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly isPeerTarget?: boolean | undefined;
   readonly taskId: number;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly nowMs: number;
@@ -97,6 +101,9 @@ function StatusSegmentIcon({ status }: { readonly status: TaskboardStatus }) {
 
 export function TaskboardDetailDrawer({
   environmentId,
+  targetEnvironmentId,
+  readOnly = false,
+  isPeerTarget = false,
   taskId,
   projects,
   nowMs,
@@ -106,7 +113,13 @@ export function TaskboardDetailDrawer({
   onNavigateThread,
 }: TaskboardDetailDrawerProps) {
   const detailResult = useAtomValue(
-    taskboardEnvironment.get({ environmentId, input: { id: taskId } }),
+    taskboardEnvironment.get({
+      environmentId,
+      input: {
+        id: taskId,
+        ...(targetEnvironmentId ? { targetEnvironmentId } : {}),
+      },
+    }),
   );
   const detail = AsyncResult.getOrElse(detailResult, () => null);
   const loading = AsyncResult.isInitial(detailResult) && detail === null;
@@ -121,8 +134,11 @@ export function TaskboardDetailDrawer({
       >
         {detail ? (
           <TaskboardDetailDrawerContent
-            key={`${environmentId}:${detail.task.id}`}
+            key={`${environmentId}:${targetEnvironmentId ?? "local"}:${detail.task.id}`}
             environmentId={environmentId}
+            targetEnvironmentId={targetEnvironmentId}
+            readOnly={readOnly}
+            isPeerTarget={isPeerTarget}
             detail={detail}
             projects={projects}
             nowMs={nowMs}
@@ -152,6 +168,9 @@ export function TaskboardDetailDrawer({
 
 function TaskboardDetailDrawerContent({
   environmentId,
+  targetEnvironmentId,
+  readOnly,
+  isPeerTarget,
   detail,
   projects,
   nowMs,
@@ -161,6 +180,9 @@ function TaskboardDetailDrawerContent({
   onNavigateThread,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly targetEnvironmentId: EnvironmentId | undefined;
+  readonly readOnly: boolean;
+  readonly isPeerTarget: boolean;
   readonly detail: TaskboardDetail;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly nowMs: number;
@@ -172,6 +194,10 @@ function TaskboardDetailDrawerContent({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const { task, events } = detail;
+  const taskEnvId = targetEnvironmentId ?? environmentId;
+  const canEditFields = !readOnly && !isPeerTarget;
+  const canDelete = !readOnly && !isPeerTarget;
+  const canLaunch = !readOnly && !isPeerTarget;
 
   // Only dirty user edits live in `overrides`; untouched fields stay synced with live server updates.
   const [overrides, setOverrides] = useState<TaskboardDraftOverrides>({});
@@ -189,7 +215,7 @@ function TaskboardDetailDrawerContent({
   const [inFlightMutations, setInFlightMutations] = useState(0);
   const busyAction = inFlightMutations > 0;
 
-  const envProjects = projects.filter((project) => project.environmentId === environmentId);
+  const envProjects = projects.filter((project) => project.environmentId === taskEnvId);
   const selectedProjectTitle =
     envProjects.find((project) => project.id === task.projectId)?.title ??
     gt("Auto match by repo or Scratch");
@@ -220,11 +246,15 @@ function TaskboardDetailDrawerContent({
     },
     input: unknown,
   ): Promise<boolean> => {
+    const payload =
+      targetEnvironmentId !== undefined && typeof input === "object" && input !== null
+        ? { ...(input as Record<string, unknown>), targetEnvironmentId }
+        : input;
     setInFlightMutations((count) => count + 1);
     const result = await runAtomCommand(
       registry,
       command as never,
-      { environmentId, input } as never,
+      { environmentId, input: payload } as never,
       { label: command.label, reportFailure: false, reportDefect: true },
     );
     setInFlightMutations((count) => Math.max(0, count - 1));
@@ -242,6 +272,7 @@ function TaskboardDetailDrawerContent({
   };
 
   const handleTitleBlur = async () => {
+    if (!canEditFields) return;
     const rawTitle = drafts.title;
     const trimmed = rawTitle.trim();
     if (!trimmed) {
@@ -265,6 +296,7 @@ function TaskboardDetailDrawerContent({
     patch: Record<string, string>,
     submitted: Partial<Record<keyof TaskboardDraftOverrides, string>>,
   ) => {
+    if (!canEditFields) return;
     const ok = await runMutation(taskboardEnvironment.update, {
       id: task.id,
       ...patch,
@@ -275,6 +307,7 @@ function TaskboardDetailDrawerContent({
   };
 
   const handleSaveDescription = async () => {
+    if (!canEditFields) return;
     const submittedDescription = drafts.description;
     if (submittedDescription === task.description) {
       clearSubmittedDraftFields({ description: submittedDescription });
@@ -294,6 +327,7 @@ function TaskboardDetailDrawerContent({
   };
 
   const handleStatusClick = async (nextStatus: TaskboardStatus) => {
+    if (readOnly) return;
     if (nextStatus === task.status && nextStatus !== "done") {
       setCloseFormOpen(false);
       setParkFormOpen(false);
@@ -309,6 +343,15 @@ function TaskboardDetailDrawerContent({
       setParkFormOpen(true);
       return;
     }
+    if (task.status !== "done" && isPeerTarget) {
+      toastManager.add({
+        type: "info",
+        title: m(
+          msg("Switching between To do and In progress is only available on direct connections."),
+        ),
+      });
+      return;
+    }
     setCloseFormOpen(false);
     setParkFormOpen(false);
     if (task.status === "done") {
@@ -316,20 +359,21 @@ function TaskboardDetailDrawerContent({
         id: task.id,
         status: nextStatus,
         actor: "user",
-        envId: environmentId,
+        envId: taskEnvId,
       });
     } else {
       await runMutation(taskboardEnvironment.update, {
         id: task.id,
         status: nextStatus,
         actor: "user",
-        envId: environmentId,
+        envId: taskEnvId,
       });
     }
   };
 
   const handleSubmitClose = async (event: FormEvent) => {
     event.preventDefault();
+    if (readOnly) return;
     const submittedSummary = drafts.closeSummary;
     const submittedPrUrl = drafts.closePrUrl;
     const submittedCommit = drafts.closeCommit;
@@ -340,7 +384,7 @@ function TaskboardDetailDrawerContent({
       ...(submittedPrUrl.trim() ? { prUrl: submittedPrUrl.trim() } : {}),
       ...(submittedCommit.trim() ? { commitSha: submittedCommit.trim() } : {}),
       actor: "user",
-      envId: environmentId,
+      envId: taskEnvId,
     });
     if (ok) {
       clearSubmittedDraftFields({
@@ -354,13 +398,14 @@ function TaskboardDetailDrawerContent({
 
   const handleSubmitPark = async (event: FormEvent) => {
     event.preventDefault();
+    if (readOnly) return;
     const submittedParkInput = drafts.parkReasonInput;
     const submittedParkReason = drafts.parkReason;
     const ok = await runMutation(taskboardEnvironment.park, {
       id: task.id,
       reason: submittedParkInput.trim(),
       actor: "user",
-      envId: environmentId,
+      envId: taskEnvId,
     });
     if (ok) {
       clearSubmittedDraftFields({
@@ -373,6 +418,7 @@ function TaskboardDetailDrawerContent({
 
   const handleAppendSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (readOnly) return;
     const text = appendMessage.trim();
     if (!text) return;
     const ok =
@@ -382,13 +428,13 @@ function TaskboardDetailDrawerContent({
             message: text,
             ...(appendSha.trim() ? { commitSha: appendSha.trim() } : {}),
             actor: "user",
-            envId: environmentId,
+            envId: taskEnvId,
           })
         : await runMutation(taskboardEnvironment.note, {
             id: task.id,
             message: text,
             actor: "user",
-            envId: environmentId,
+            envId: taskEnvId,
           });
     if (ok) {
       setAppendMessage("");
@@ -397,6 +443,13 @@ function TaskboardDetailDrawerContent({
   };
 
   const handleDelete = async () => {
+    if (!canDelete) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Deleting tasks is only available on directly connected environments.")),
+      });
+      return;
+    }
     const ok = await runMutation(taskboardEnvironment.delete, { id: task.id });
     if (ok) onClose();
   };
@@ -442,31 +495,65 @@ function TaskboardDetailDrawerContent({
                 <span className="max-w-40 truncate">{task.repo}</span>
               </Badge>
             ) : null}
+            {isPeerTarget ? (
+              <Badge variant="outline" size="sm">
+                <T>Paired</T>
+              </Badge>
+            ) : null}
+            {readOnly ? (
+              <Badge variant="warning" size="sm">
+                <T>Read-only</T>
+              </Badge>
+            ) : null}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {task.status !== "done" ? (
-              <Button
-                size="compact"
-                variant="default"
-                disabled={isLaunching}
-                onClick={() => onLaunch(task, events)}
-              >
-                {isLaunching ? (
-                  <Spinner className="size-3.5" />
-                ) : task.status === "todo" ? (
-                  <PlayIcon />
-                ) : (
-                  <ArrowUpRightIcon />
-                )}
-                <span>
-                  {task.status === "todo" ? (
-                    <T context="taskboard action">Start</T>
+            {task.status !== "done" && !readOnly ? (
+              canLaunch ? (
+                <Button
+                  size="compact"
+                  variant="default"
+                  disabled={isLaunching}
+                  onClick={() => onLaunch(task, events)}
+                >
+                  {isLaunching ? (
+                    <Spinner className="size-3.5" />
+                  ) : task.status === "todo" ? (
+                    <PlayIcon />
                   ) : (
-                    <T context="taskboard action">Continue</T>
+                    <ArrowUpRightIcon />
                   )}
-                </span>
-              </Button>
+                  <span>
+                    {task.status === "todo" ? (
+                      <T context="taskboard action">Start</T>
+                    ) : (
+                      <T context="taskboard action">Continue</T>
+                    )}
+                  </span>
+                </Button>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span className="inline-flex">
+                        <Button size="compact" variant="default" disabled>
+                          {task.status === "todo" ? <PlayIcon /> : <ArrowUpRightIcon />}
+                          <span>
+                            {task.status === "todo" ? (
+                              <T context="taskboard action">Start</T>
+                            ) : (
+                              <T context="taskboard action">Continue</T>
+                            )}
+                          </span>
+                        </Button>
+                      </span>
+                    }
+                  />
+                  <TooltipPopup side="bottom">
+                    {gt("Direct connection required to start a thread")}
+                  </TooltipPopup>
+                </Tooltip>
+              )
             ) : null}
 
             <Button size="compact" variant="outline" onClick={() => void handleCopyPrompt()}>
@@ -476,29 +563,53 @@ function TaskboardDetailDrawerContent({
               </span>
             </Button>
 
-            {confirmDelete ? (
-              <div className="flex items-center gap-1">
+            {canDelete ? (
+              confirmDelete ? (
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="compact"
+                    variant="destructive"
+                    disabled={busyAction}
+                    onClick={() => void handleDelete()}
+                  >
+                    <T>Confirm delete</T>
+                  </Button>
+                  <Button size="compact" variant="outline" onClick={() => setConfirmDelete(false)}>
+                    <T>Cancel</T>
+                  </Button>
+                </div>
+              ) : (
                 <Button
-                  size="compact"
-                  variant="destructive"
-                  disabled={busyAction}
-                  onClick={() => void handleDelete()}
+                  size="icon-xs"
+                  variant="ghost-destructive"
+                  aria-label={gt("Delete task")}
+                  onClick={() => setConfirmDelete(true)}
                 >
-                  <T>Confirm delete</T>
+                  <Trash2Icon />
                 </Button>
-                <Button size="compact" variant="outline" onClick={() => setConfirmDelete(false)}>
-                  <T>Cancel</T>
-                </Button>
-              </div>
+              )
             ) : (
-              <Button
-                size="icon-xs"
-                variant="ghost-destructive"
-                aria-label={gt("Delete task")}
-                onClick={() => setConfirmDelete(true)}
-              >
-                <Trash2Icon />
-              </Button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="inline-flex">
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-destructive"
+                        aria-label={gt("Delete task")}
+                        disabled
+                      >
+                        <Trash2Icon />
+                      </Button>
+                    </span>
+                  }
+                />
+                <TooltipPopup side="bottom">
+                  {readOnly
+                    ? gt("This paired environment is read-only")
+                    : gt("Deleting tasks is only available on directly connected environments")}
+                </TooltipPopup>
+              </Tooltip>
             )}
 
             <Button
@@ -516,6 +627,7 @@ function TaskboardDetailDrawerContent({
         <input
           type="text"
           value={drafts.title}
+          readOnly={!canEditFields}
           aria-label={gt("Task title")}
           onChange={(event) => setDraftField("title", event.target.value, task.title)}
           onBlur={() => void handleTitleBlur()}
@@ -524,7 +636,10 @@ function TaskboardDetailDrawerContent({
               event.currentTarget.blur();
             }
           }}
-          className="-mx-2 w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-base leading-snug font-semibold text-foreground outline-none hover:bg-muted/60 focus:border-ring focus:bg-background"
+          className={cn(
+            "-mx-2 w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-base leading-snug font-semibold text-foreground outline-none",
+            canEditFields && "hover:bg-muted/60 focus:border-ring focus:bg-background",
+          )}
         />
 
         {/* 4-state Segmented Control with status icons */}
@@ -538,16 +653,24 @@ function TaskboardDetailDrawerContent({
               (closeFormOpen && option.value === "done") ||
               (parkFormOpen && option.value === "parked") ||
               (!closeFormOpen && !parkFormOpen && task.status === option.value);
+            const optionDisabled =
+              busyAction ||
+              readOnly ||
+              (isPeerTarget &&
+                task.status !== "done" &&
+                (option.value === "todo" || option.value === "doing") &&
+                option.value !== task.status);
             return (
               <button
                 key={option.value}
                 type="button"
                 role="radio"
                 aria-checked={active}
-                disabled={busyAction}
+                disabled={optionDisabled}
                 onClick={() => void handleStatusClick(option.value)}
                 className={cn(
-                  "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  "inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  optionDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
                   active
                     ? option.value === "parked"
                       ? "bg-warning-surface text-warning-foreground ring-1 ring-warning/30 ring-inset"
@@ -578,7 +701,7 @@ function TaskboardDetailDrawerContent({
                 <Button
                   size="compact"
                   variant="outline"
-                  onClick={() => onNavigateThread(task.closedThreadId, environmentId)}
+                  onClick={() => onNavigateThread(task.closedThreadId, taskEnvId)}
                 >
                   <span>
                     <T>Open thread</T>
@@ -728,6 +851,18 @@ function TaskboardDetailDrawerContent({
 
         {/* Properties Section */}
         <section className="rounded-lg border border-border bg-card p-3.5">
+          {isPeerTarget ? (
+            <p className="mb-2.5 text-xs text-muted-foreground">
+              {readOnly ? (
+                <T>This paired environment is read-only.</T>
+              ) : (
+                <T>
+                  Paired remote: field edits require a direct connection. You can still park, close,
+                  reopen, or add notes.
+                </T>
+              )}
+            </p>
+          ) : null}
           <div className="grid grid-cols-1 items-center gap-x-3 gap-y-2 sm:grid-cols-[84px_minmax(0,1fr)]">
             <label
               htmlFor={`tb-repo-${task.id}`}
@@ -739,6 +874,7 @@ function TaskboardDetailDrawerContent({
               id={`tb-repo-${task.id}`}
               type="text"
               size="sm"
+              disabled={!canEditFields}
               value={drafts.repo}
               onChange={(event) => setDraftField("repo", event.target.value, task.repo)}
               onBlur={() => {
@@ -760,6 +896,7 @@ function TaskboardDetailDrawerContent({
               <T>Project</T>
             </label>
             <Select
+              disabled={!canEditFields}
               value={task.projectId || AUTO_PROJECT_VALUE}
               onValueChange={(value) => {
                 const nextProjectId = !value || value === AUTO_PROJECT_VALUE ? "" : value;
@@ -793,6 +930,7 @@ function TaskboardDetailDrawerContent({
               id={`tb-next-${task.id}`}
               type="text"
               size="sm"
+              disabled={!canEditFields}
               value={drafts.nextStep}
               onChange={(event) => setDraftField("nextStep", event.target.value, task.nextStep)}
               onBlur={() => {
@@ -819,6 +957,7 @@ function TaskboardDetailDrawerContent({
                   id={`tb-park-${task.id}`}
                   type="text"
                   size="sm"
+                  disabled={!canEditFields}
                   value={drafts.parkReason}
                   onChange={(event) =>
                     setDraftField("parkReason", event.target.value, task.parkReason)
@@ -848,14 +987,14 @@ function TaskboardDetailDrawerContent({
             <span className="text-xs font-semibold text-muted-foreground">
               <T>Background & notes</T>
             </span>
-            {!(editingDescription || overrides.description !== undefined) ? (
+            {canEditFields && !(editingDescription || overrides.description !== undefined) ? (
               <Button size="xs" variant="ghost" onClick={() => setEditingDescription(true)}>
                 <T>Edit</T>
               </Button>
             ) : null}
           </div>
 
-          {editingDescription || overrides.description !== undefined ? (
+          {canEditFields && (editingDescription || overrides.description !== undefined) ? (
             <div className="flex flex-col gap-2">
               <Textarea
                 rows={3}
@@ -890,18 +1029,24 @@ function TaskboardDetailDrawerContent({
             </div>
           ) : (
             <div
-              role="button"
-              tabIndex={0}
-              onClick={() => setEditingDescription(true)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  setEditingDescription(true);
-                }
-              }}
+              role={canEditFields ? "button" : undefined}
+              tabIndex={canEditFields ? 0 : undefined}
+              onClick={canEditFields ? () => setEditingDescription(true) : undefined}
+              onKeyDown={
+                canEditFields
+                  ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setEditingDescription(true);
+                      }
+                    }
+                  : undefined
+              }
               className={cn(
                 styles.drawerBodyText,
-                "cursor-pointer rounded-md px-1 py-0.5 whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                "rounded-md px-1 py-0.5 whitespace-pre-wrap outline-none",
+                canEditFields &&
+                  "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                 task.description.trim() ? "text-foreground" : "text-muted-foreground",
               )}
             >
@@ -924,7 +1069,7 @@ function TaskboardDetailDrawerContent({
           <TaskboardTimeline
             task={task}
             events={events}
-            environmentId={environmentId}
+            environmentId={taskEnvId}
             nowMs={nowMs}
             onNavigateThread={onNavigateThread}
           />
@@ -932,66 +1077,70 @@ function TaskboardDetailDrawerContent({
       </div>
 
       {/* Fixed Footer Append Bar */}
-      <form
-        onSubmit={(event) => void handleAppendSubmit(event)}
-        className="flex shrink-0 flex-col gap-2 border-t border-border bg-background px-5 pt-3 pb-4 max-sm:px-4"
-      >
-        <div className="inline-flex w-fit items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5">
-          <button
-            type="button"
-            onClick={() => setAppendMode("note")}
-            className={cn(
-              "inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium transition-colors",
-              appendMode === "note"
-                ? "bg-background text-foreground shadow-xs/5"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <T>Note</T>
-          </button>
-          <button
-            type="button"
-            onClick={() => setAppendMode("commit")}
-            className={cn(
-              "inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium transition-colors",
-              appendMode === "commit"
-                ? "bg-background text-foreground shadow-xs/5"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <T>Log commit</T>
-          </button>
-        </div>
+      {!readOnly ? (
+        <form
+          onSubmit={(event) => void handleAppendSubmit(event)}
+          className="flex shrink-0 flex-col gap-2 border-t border-border bg-background px-5 pt-3 pb-4 max-sm:px-4"
+        >
+          <div className="inline-flex w-fit items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5">
+            <button
+              type="button"
+              onClick={() => setAppendMode("note")}
+              className={cn(
+                "inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium transition-colors",
+                appendMode === "note"
+                  ? "bg-background text-foreground shadow-xs/5"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <T>Note</T>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAppendMode("commit")}
+              className={cn(
+                "inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium transition-colors",
+                appendMode === "commit"
+                  ? "bg-background text-foreground shadow-xs/5"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <T>Log commit</T>
+            </button>
+          </div>
 
-        <div className="flex items-center gap-2">
-          {appendMode === "commit" ? (
+          <div className="flex items-center gap-2">
+            {appendMode === "commit" ? (
+              <Input
+                type="text"
+                size="sm"
+                font="mono"
+                value={appendSha}
+                onChange={(event) => setAppendSha(event.target.value)}
+                placeholder={gt("SHA")}
+                aria-label={gt("Commit SHA")}
+                className="w-28 shrink-0"
+              />
+            ) : null}
             <Input
               type="text"
               size="sm"
-              font="mono"
-              value={appendSha}
-              onChange={(event) => setAppendSha(event.target.value)}
-              placeholder={gt("SHA")}
-              aria-label={gt("Commit SHA")}
-              className="w-28 shrink-0"
+              value={appendMessage}
+              onChange={(event) => setAppendMessage(event.target.value)}
+              placeholder={
+                appendMode === "commit"
+                  ? gt("Commit message or summary…")
+                  : gt("Add progress note…")
+              }
+              aria-label={gt("Activity message")}
+              className="min-w-0 flex-1"
             />
-          ) : null}
-          <Input
-            type="text"
-            size="sm"
-            value={appendMessage}
-            onChange={(event) => setAppendMessage(event.target.value)}
-            placeholder={
-              appendMode === "commit" ? gt("Commit message or summary…") : gt("Add progress note…")
-            }
-            aria-label={gt("Activity message")}
-            className="min-w-0 flex-1"
-          />
-          <Button type="submit" size="sm" disabled={busyAction || !appendMessage.trim()}>
-            <T>Add</T>
-          </Button>
-        </div>
-      </form>
+            <Button type="submit" size="sm" disabled={busyAction || !appendMessage.trim()}>
+              <T>Add</T>
+            </Button>
+          </div>
+        </form>
+      ) : null}
     </>
   );
 }

@@ -18,6 +18,9 @@ interface TaskboardColumnProps {
   readonly dropTargetStatus: typeof TaskboardActiveStatus.Type | null;
   readonly dropBeforeTaskId: number | null;
   readonly launchingTaskId: number | null;
+  readonly canReorder?: boolean | undefined;
+  readonly canLaunch?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
   readonly quickEntryRef?: RefObject<HTMLInputElement | null>;
   readonly onQuickCreate?: (raw: string) => Promise<boolean>;
   readonly onOpenTask: (taskId: number) => void;
@@ -53,6 +56,9 @@ export const TaskboardColumn = memo(function TaskboardColumn({
   dropTargetStatus,
   dropBeforeTaskId,
   launchingTaskId,
+  canReorder = true,
+  canLaunch = true,
+  readOnly = false,
   quickEntryRef,
   onQuickCreate,
   onOpenTask,
@@ -71,7 +77,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = quickEntryRef ?? localInputRef;
 
-  const isDropTarget = dropTargetStatus === status;
+  const isDropTarget = canReorder && dropTargetStatus === status;
 
   const handleQuickSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -132,7 +138,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
       </header>
 
       {/* Quick Entry (To do column only) */}
-      {status === "todo" && onQuickCreate ? (
+      {status === "todo" && onQuickCreate && !readOnly ? (
         <form onSubmit={(event) => void handleQuickSubmit(event)}>
           <InputGroup>
             <InputGroupInput
@@ -187,6 +193,9 @@ export const TaskboardColumn = memo(function TaskboardColumn({
               isDragging={draggingTaskId === task.id}
               isDropBefore={isDropTarget && dropBeforeTaskId === task.id}
               isLaunching={launchingTaskId === task.id}
+              canReorder={canReorder}
+              canLaunch={canLaunch}
+              readOnly={readOnly}
               onOpen={onOpenTask}
               onLaunch={onLaunchTask}
               onNavigateThread={onNavigateThread}

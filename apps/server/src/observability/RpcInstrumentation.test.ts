@@ -84,3 +84,24 @@ it.effect("instruments every canvas RPC with its method and aggregate", () =>
     }
   }).pipe(Effect.provide(rpcInstrumentationLayer)),
 );
+
+it.effect("attributes vcs.head to vcs", () =>
+  Effect.gen(function* () {
+    const middleware = yield* RpcInstrumentation;
+    yield* middleware(
+      Effect.gen(function* () {
+        const span = yield* Effect.currentSpan;
+        assert.equal(span.name, "ws.rpc.vcs.head");
+        assert.equal(span.attributes.get("rpc.aggregate"), "vcs");
+      }).pipe(Effect.orDie) as never,
+      {
+        client: new Rpc.ServerClient(0),
+        requestId: RequestId(1),
+        remoteParentSpan: undefined,
+        rpc: Rpc.make(WS_METHODS.vcsHead),
+        payload: {},
+        headers: Headers.empty,
+      },
+    );
+  }).pipe(Effect.provide(rpcInstrumentationLayer)),
+);

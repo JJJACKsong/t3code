@@ -4,6 +4,8 @@ export interface BoardSearch {
   readonly view?: BoardViewMode;
   readonly canvasId?: number;
   readonly taskId?: number;
+  readonly env?: string;
+  readonly via?: string;
 }
 
 function positiveIntParam(value: unknown): number | undefined {
@@ -17,13 +19,23 @@ function positiveIntParam(value: unknown): number | undefined {
   return undefined;
 }
 
+function nonEmptyStringParam(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 export function boardSearchFromUrl(raw: Record<string, unknown>): BoardSearch {
   const view = raw.view === "canvas" ? "canvas" : raw.view === "board" ? "board" : undefined;
   const canvasId = positiveIntParam(raw.canvasId);
   const taskId = positiveIntParam(raw.taskId);
+  const env = nonEmptyStringParam(raw.env);
+  const via = nonEmptyStringParam(raw.via);
   return {
     ...(view === undefined ? {} : { view }),
     ...(canvasId === undefined ? {} : { canvasId }),
     ...(taskId === undefined ? {} : { taskId }),
+    ...(env === undefined ? {} : { env }),
+    ...(via === undefined ? {} : { via }),
   };
 }

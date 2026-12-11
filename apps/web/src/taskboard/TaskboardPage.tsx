@@ -6,7 +6,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  EnvironmentId,
   type TaskboardActiveStatus,
   type TaskboardEvent,
   type TaskboardSnapshot,
@@ -15,11 +14,28 @@ import {
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, Var } from "gt-react";
-import { CheckCircle2Icon, KanbanSquareIcon, NetworkIcon, SearchIcon, XIcon } from "lucide-react";
-import { lazy, Suspense, useContext, useEffect, useRef, useState, type DragEvent } from "react";
+import {
+  CheckCircle2Icon,
+  KanbanSquareIcon,
+  NetworkIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
+import {
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import {
@@ -39,14 +55,22 @@ import { m } from "~/i18n/messages";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
+import { environmentIdsKey } from "~/state/environmentAtomList";
 import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environments";
+import { peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
 import { useDebouncedValue } from "~/state/queries";
+import { useEnvironmentQuery } from "~/state/query";
 import { TaskboardColumn } from "./TaskboardColumn";
 import { TaskboardDetailDrawer } from "./TaskboardDetailDrawer";
 import { TaskboardDoneDrawer } from "./TaskboardDoneDrawer";
 import { TaskboardOverviewStrip } from "./TaskboardOverviewStrip";
 import type { BoardViewMode } from "./boardSearch";
-import { computeColumnReorder, parseQuickEntryInput } from "./taskboard.logic";
+import {
+  computeColumnReorder,
+  mergeTaskboardEnvironmentOptions,
+  parseQuickEntryInput,
+  resolveActiveTaskboardEnvironment,
+} from "./taskboard.logic";
 import { taskboardEnvironment, useDefaultTaskboardEnvironmentId } from "./taskboardAtoms";
 import { useLaunchTaskThread, useNavigateToTaskThread } from "./useLaunchTaskThread";
 
@@ -77,31 +101,98 @@ export function TaskboardPage() {
   const { environments } = useEnvironments();
   const connectedIds = useConnectedEnvironmentIds();
   const defaultEnvironmentId = useDefaultTaskboardEnvironmentId();
+  const peerHosts = usePeerLinkHosts();
+  const peerHostIds = peerHosts.map((host) => host.environmentId);
+  const peerLinkLists = useAtomValue(peerLinkListsAtom(environmentIdsKey(peerHostIds)));
+  const peerListsLoading =
+    peerHosts.length > 0 && peerLinkLists.some((result) => AsyncResult.isInitial(result));
 
-  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
-  const activeEnvironmentId =
-    selectedEnvironmentId !== null &&
-    (connectedIds.length === 0 || connectedIds.includes(selectedEnvironmentId))
-      ? selectedEnvironmentId
-      : defaultEnvironmentId;
+  const environmentOptions = mergeTaskboardEnvironmentOptions({
+    directEnvironments: connectedIds.map((envId) => ({
+      environmentId: envId,
+      label: environments.find((env) => env.environmentId === envId)?.label ?? envId,
+    })),
+    peerHosts: peerHosts.map((host, index) => {
+      const listResult = peerLinkLists[index];
+      return {
+        hostEnvironmentId: host.environmentId,
+        hostLabel: host.label,
+        links: listResult?._tag === "Success" ? listResult.value.links : [],
+      };
+    }),
+  });
 
-  const snapshotResult = useAtomValue(
-    activeEnvironmentId === null
-      ? EMPTY_SNAPSHOT_ATOM
-      : taskboardEnvironment.snapshot(activeEnvironmentId),
+  const activeResolution = resolveActiveTaskboardEnvironment({
+    options: environmentOptions,
+    requestedEnv: search.env,
+    requestedVia: search.via,
+    defaultEnvironmentId,
+    peerListsLoading,
+  });
+  const activeTarget = activeResolution.option;
+  const isResolvingEnv = activeResolution.status === "resolving";
+  const rpcEnvironmentId = activeTarget
+    ? activeTarget.kind === "peer"
+      ? activeTarget.hostEnvironmentId
+      : activeTarget.environmentId
+    : null;
+  const targetEnvironmentId =
+    activeTarget?.kind === "peer" ? activeTarget.environmentId : undefined;
+  const isPeerTarget = activeTarget?.kind === "peer";
+  const isReadOnly = activeTarget?.readOnly === true;
+  const canReorder = activeTarget?.supportsReorderAndDelete === true;
+  const canLaunch = activeTarget?.kind === "direct";
+  const activeEnvKey = activeTarget
+    ? `${activeTarget.kind}:${activeTarget.hostEnvironmentId ?? ""}:${activeTarget.environmentId}`
+    : "";
+
+  const directSnapshotResult = useAtomValue(
+    activeTarget?.kind === "direct"
+      ? taskboardEnvironment.snapshot(activeTarget.environmentId)
+      : EMPTY_SNAPSHOT_ATOM,
   );
-  const snapshot = AsyncResult.getOrElse(snapshotResult, () => null);
-  const isLoading = activeEnvironmentId !== null && AsyncResult.isInitial(snapshotResult);
+  const peerListQuery = useEnvironmentQuery(
+    activeTarget?.kind === "peer"
+      ? taskboardEnvironment.list({
+          environmentId: activeTarget.hostEnvironmentId,
+          input: { targetEnvironmentId: activeTarget.environmentId },
+        })
+      : null,
+  );
+  const snapshot =
+    activeTarget?.kind === "peer"
+      ? peerListQuery.data
+      : AsyncResult.getOrElse(directSnapshotResult, () => null);
+  const isLoading =
+    isResolvingEnv ||
+    (activeTarget?.kind === "peer"
+      ? peerListQuery.data === null && peerListQuery.error === null
+      : activeTarget !== null && AsyncResult.isInitial(directSnapshotResult));
 
   const [searchText, setSearchText] = useState("");
   const debouncedSearch = useDebouncedValue(searchText, 160);
   const [repoFilter, setRepoFilter] = useState("");
   const [mobileColumn, setMobileColumn] = useState<typeof TaskboardActiveStatus.Type>("todo");
-  const [detailTaskId, setDetailTaskId] = useState<number | null>(null);
-  const [doneDrawerOpen, setDoneDrawerOpen] = useState(false);
+  const [detailSelection, setDetailSelection] = useState<{
+    readonly envKey: string;
+    readonly taskId: number;
+  } | null>(null);
+  const [doneDrawerSelection, setDoneDrawerSelection] = useState<string | null>(null);
+  const detailTaskId = detailSelection?.envKey === activeEnvKey ? detailSelection.taskId : null;
+  const doneDrawerOpen = activeEnvKey.length > 0 && doneDrawerSelection === activeEnvKey;
+  const setDetailTaskId = (taskId: number | null) => {
+    setDetailSelection(taskId === null || !activeEnvKey ? null : { envKey: activeEnvKey, taskId });
+  };
+  const setDoneDrawerOpen = (open: boolean) => {
+    setDoneDrawerSelection(open && activeEnvKey ? activeEnvKey : null);
+  };
 
-  const effectiveDetailTaskId =
-    detailTaskId ?? (activeView === "board" && search.taskId !== undefined ? search.taskId : null);
+  const canUseSearchTaskId =
+    activeView === "board" &&
+    search.taskId !== undefined &&
+    activeTarget !== null &&
+    (search.env === undefined || activeTarget.environmentId === search.env);
+  const effectiveDetailTaskId = detailTaskId ?? (canUseSearchTaskId ? search.taskId! : null);
 
   const handleViewChange = (nextView: BoardViewMode) => {
     if (nextView === activeView) return;
@@ -143,7 +234,14 @@ export function TaskboardPage() {
   const quickEntryRef = useRef<HTMLInputElement | null>(null);
 
   const { launchTaskThread, launchingTaskId } = useLaunchTaskThread();
-  const navigateToThread = useNavigateToTaskThread(activeEnvironmentId);
+  const navigateToThread = useNavigateToTaskThread(
+    activeTarget?.environmentId ?? null,
+    activeTarget?.kind === "peer" ? activeTarget.hostEnvironmentId : null,
+  );
+
+  const onEscapeCloseDetail = useEffectEvent(() => {
+    handleCloseDetailDrawer();
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global keyboard shortcuts (/, n, Escape) scoped to the mounted board page
   useEffect(() => {
@@ -152,11 +250,11 @@ export function TaskboardPage() {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
         if (effectiveDetailTaskId !== null) {
-          handleCloseDetailDrawer();
+          onEscapeCloseDetail();
           return;
         }
         if (doneDrawerOpen) {
-          setDoneDrawerOpen(false);
+          setDoneDrawerSelection(null);
           return;
         }
         if (searchText.length > 0) {
@@ -182,7 +280,7 @@ export function TaskboardPage() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeView, doneDrawerOpen, effectiveDetailTaskId, handleCloseDetailDrawer, searchText]);
+  }, [activeView, doneDrawerOpen, effectiveDetailTaskId, searchText]);
 
   const allTasks = snapshot?.tasks ?? [];
   const queryNeedle = debouncedSearch.trim().toLowerCase();
@@ -212,7 +310,7 @@ export function TaskboardPage() {
   };
 
   const handleQuickCreate = async (raw: string): Promise<boolean> => {
-    if (!activeEnvironmentId) return false;
+    if (!rpcEnvironmentId || isReadOnly) return false;
     const parsed = parseQuickEntryInput(raw, repoFilter);
     if (!parsed.ok) {
       toastManager.add({
@@ -225,13 +323,14 @@ export function TaskboardPage() {
       registry,
       taskboardEnvironment.create,
       {
-        environmentId: activeEnvironmentId,
+        environmentId: rpcEnvironmentId,
         input: {
+          ...(targetEnvironmentId ? { targetEnvironmentId } : {}),
           title: parsed.title,
           ...(parsed.repo ? { repo: parsed.repo } : {}),
           status: "todo",
           actor: "user",
-          envId: activeEnvironmentId,
+          envId: targetEnvironmentId ?? rpcEnvironmentId,
         },
       },
       { label: "taskboard:quick-create", reportFailure: false, reportDefect: true },
@@ -251,8 +350,8 @@ export function TaskboardPage() {
   };
 
   const handleLaunch = async (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent> = []) => {
-    if (!activeEnvironmentId) return;
-    await launchTaskThread(activeEnvironmentId, task, events);
+    if (!activeTarget || activeTarget.kind !== "direct") return;
+    await launchTaskThread(activeTarget.environmentId, task, events);
   };
 
   const clearDragState = () => {
@@ -307,11 +406,21 @@ export function TaskboardPage() {
     event: DragEvent<HTMLElement>,
   ) => {
     event.preventDefault();
+    if (!canReorder) {
+      clearDragState();
+      toastManager.add({
+        type: "info",
+        title: m(
+          msg("Drag-and-drop reordering is only available on directly connected environments."),
+        ),
+      });
+      return;
+    }
     const rawId = Number(event.dataTransfer.getData("text/plain"));
     const movingId = draggingTaskId ?? (Number.isInteger(rawId) && rawId > 0 ? rawId : null);
     const beforeId = dropTargetStatus === targetStatus ? dropBeforeTaskId : null;
     clearDragState();
-    if (!activeEnvironmentId || movingId === null) return;
+    if (!rpcEnvironmentId || movingId === null) return;
 
     const { orderedIds, changed } = computeColumnReorder({
       tasks: allTasks,
@@ -325,13 +434,13 @@ export function TaskboardPage() {
       registry,
       taskboardEnvironment.reorder,
       {
-        environmentId: activeEnvironmentId,
+        environmentId: rpcEnvironmentId,
         input: {
           id: movingId,
           status: targetStatus,
           orderedIds,
           actor: "user",
-          envId: activeEnvironmentId,
+          envId: rpcEnvironmentId,
         },
       },
       { label: "taskboard:reorder", reportFailure: false, reportDefect: true },
@@ -346,12 +455,26 @@ export function TaskboardPage() {
     }
   };
 
-  const environmentOptions = connectedIds.map((envId) => ({
-    environmentId: envId,
-    label: environments.find((env) => env.environmentId === envId)?.label ?? envId,
-  }));
-  const activeEnvironmentLabel =
-    environmentOptions.find((option) => option.environmentId === activeEnvironmentId)?.label ?? "";
+  const handleSelectEnvironment = (nextEnvironmentId: string | null) => {
+    if (!nextEnvironmentId) return;
+    const nextOption = environmentOptions.find(
+      (option) => option.environmentId === nextEnvironmentId,
+    );
+    if (!nextOption) return;
+    setRepoFilter("");
+    setDetailTaskId(null);
+    setDoneDrawerOpen(false);
+    clearDragState();
+    void navigate({
+      search: (prev) => {
+        const { taskId: _taskId, via: _via, ...rest } = prev;
+        return nextOption.kind === "peer"
+          ? { ...rest, env: nextOption.environmentId, via: nextOption.hostEnvironmentId }
+          : { ...rest, env: nextOption.environmentId };
+      },
+      replace: true,
+    });
+  };
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -409,32 +532,72 @@ export function TaskboardPage() {
           <div className="min-w-0 flex-1" />
 
           <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
-            {environmentOptions.length > 1 && activeEnvironmentId ? (
-              <Select
-                value={activeEnvironmentId}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  setSelectedEnvironmentId(EnvironmentId.make(value));
-                  setRepoFilter("");
-                  setDetailTaskId(null);
-                  setDoneDrawerOpen(false);
-                }}
-              >
+            {(environmentOptions.length > 1 || isPeerTarget) && activeTarget ? (
+              <Select value={activeTarget.environmentId} onValueChange={handleSelectEnvironment}>
                 <SelectTrigger
                   size="sm"
                   aria-label={gt("Environment")}
-                  className="w-auto min-w-32 max-w-44"
+                  className="w-auto min-w-32 max-w-60"
                 >
-                  <SelectValue>{activeEnvironmentLabel}</SelectValue>
+                  <SelectValue>
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <span className="truncate">{activeTarget.label}</span>
+                      {activeTarget.kind === "peer" ? (
+                        <Badge variant="secondary" size="sm">
+                          <T>Paired</T>
+                        </Badge>
+                      ) : null}
+                      {activeTarget.readOnly ? (
+                        <Badge variant="warning" size="sm">
+                          <T>Read-only</T>
+                        </Badge>
+                      ) : null}
+                    </span>
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   {environmentOptions.map((option) => (
                     <SelectItem key={option.environmentId} value={option.environmentId}>
-                      {option.label}
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="truncate">{option.label}</span>
+                        {option.kind === "peer" ? (
+                          <Badge variant="secondary" size="sm">
+                            <T>Paired</T>
+                          </Badge>
+                        ) : null}
+                        {option.readOnly ? (
+                          <Badge variant="warning" size="sm">
+                            <T>Read-only</T>
+                          </Badge>
+                        ) : null}
+                        {option.linkStatus === "unreachable" ? (
+                          <Badge variant="error" size="sm">
+                            <T>Offline</T>
+                          </Badge>
+                        ) : null}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectPopup>
               </Select>
+            ) : null}
+
+            {activeView === "board" && isPeerTarget ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={peerListQuery.isPending}
+                onClick={() => peerListQuery.refresh()}
+                aria-label={gt("Refresh remote taskboard")}
+              >
+                <RefreshCwIcon
+                  aria-hidden
+                  className={cn(peerListQuery.isPending && "animate-spin")}
+                />
+                <span>
+                  <T>Refresh</T>
+                </span>
+              </Button>
             ) : null}
 
             {activeView === "board" ? (
@@ -451,19 +614,27 @@ export function TaskboardPage() {
         </WorkspacePageHeader>
 
         {activeView === "canvas" ? (
-          <Suspense
-            fallback={
-              <div className="flex flex-1 items-center justify-center text-muted-foreground">
-                <Spinner className="size-5" />
+          isPeerTarget ? (
+            <div className="flex flex-1 items-center justify-center p-6">
+              <div className="max-w-md rounded-lg border border-dashed border-border bg-card px-6 py-8 text-center text-sm text-muted-foreground">
+                <T>Thinking Canvas requires a direct connection to this environment.</T>
               </div>
-            }
-          >
-            <LazyCanvasWorkspace
-              environmentId={activeEnvironmentId}
-              initialCanvasId={search.canvasId}
-              onOpenLinkedTask={handleOpenTaskFromCanvas}
-            />
-          </Suspense>
+            </div>
+          ) : (
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center text-muted-foreground">
+                  <Spinner className="size-5" />
+                </div>
+              }
+            >
+              <LazyCanvasWorkspace
+                environmentId={activeTarget?.environmentId ?? null}
+                initialCanvasId={search.canvasId}
+                onOpenLinkedTask={handleOpenTaskFromCanvas}
+              />
+            </Suspense>
+          )
         ) : (
           <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
             <WorkspacePageContainer width="expanded" className="min-h-full max-w-7xl gap-4">
@@ -522,7 +693,7 @@ export function TaskboardPage() {
                 ) : null}
               </div>
 
-              {activeEnvironmentId !== null && !isLoading ? (
+              {activeTarget !== null && !isLoading ? (
                 <TaskboardOverviewStrip tasks={allTasks} />
               ) : null}
 
@@ -565,13 +736,31 @@ export function TaskboardPage() {
                 })}
               </div>
 
-              {activeEnvironmentId === null ? (
+              {isLoading ? (
+                <div className="flex items-center justify-center py-16 text-muted-foreground">
+                  <Spinner className="size-5" />
+                </div>
+              ) : activeTarget === null ? (
                 <div className="rounded-lg border border-dashed border-border bg-card px-6 py-12 text-center text-sm text-muted-foreground">
                   <T>Connect to an environment to view its taskboard.</T>
                 </div>
-              ) : isLoading ? (
-                <div className="flex items-center justify-center py-16 text-muted-foreground">
-                  <Spinner className="size-5" />
+              ) : isPeerTarget && peerListQuery.error && snapshot === null ? (
+                <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-destructive/40 bg-card px-6 py-10 text-center">
+                  <p className="text-sm text-foreground">{peerListQuery.error}</p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={peerListQuery.isPending}
+                    onClick={() => peerListQuery.refresh()}
+                  >
+                    <RefreshCwIcon
+                      aria-hidden
+                      className={cn(peerListQuery.isPending && "animate-spin")}
+                    />
+                    <span>
+                      <T>Retry</T>
+                    </span>
+                  </Button>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
@@ -580,14 +769,19 @@ export function TaskboardPage() {
                       <TaskboardColumn
                         status={status}
                         tasks={tasksByStatus[status]}
-                        environmentId={activeEnvironmentId}
+                        environmentId={activeTarget.environmentId}
                         nowMs={nowMs}
                         draggingTaskId={draggingTaskId}
                         dropTargetStatus={dropTargetStatus}
                         dropBeforeTaskId={dropBeforeTaskId}
                         launchingTaskId={launchingTaskId}
+                        canReorder={canReorder}
+                        canLaunch={canLaunch}
+                        readOnly={isReadOnly}
                         {...(status === "todo" ? { quickEntryRef } : {})}
-                        {...(status === "todo" ? { onQuickCreate: handleQuickCreate } : {})}
+                        {...(status === "todo" && !isReadOnly
+                          ? { onQuickCreate: handleQuickCreate }
+                          : {})}
                         onOpenTask={setDetailTaskId}
                         onLaunchTask={(task) => void handleLaunch(task)}
                         onNavigateThread={navigateToThread}
@@ -606,9 +800,12 @@ export function TaskboardPage() {
           </div>
         )}
 
-        {activeEnvironmentId !== null && effectiveDetailTaskId !== null ? (
+        {rpcEnvironmentId !== null && effectiveDetailTaskId !== null ? (
           <TaskboardDetailDrawer
-            environmentId={activeEnvironmentId}
+            environmentId={rpcEnvironmentId}
+            targetEnvironmentId={targetEnvironmentId}
+            readOnly={isReadOnly}
+            isPeerTarget={isPeerTarget}
             taskId={effectiveDetailTaskId}
             projects={projects}
             nowMs={nowMs}
@@ -619,9 +816,11 @@ export function TaskboardPage() {
           />
         ) : null}
 
-        {activeEnvironmentId !== null && doneDrawerOpen ? (
+        {rpcEnvironmentId !== null && doneDrawerOpen ? (
           <TaskboardDoneDrawer
-            environmentId={activeEnvironmentId}
+            environmentId={rpcEnvironmentId}
+            targetEnvironmentId={targetEnvironmentId}
+            readOnly={isReadOnly}
             tasks={tasksByStatus.done}
             nowMs={nowMs}
             onClose={() => setDoneDrawerOpen(false)}

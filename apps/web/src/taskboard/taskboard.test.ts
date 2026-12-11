@@ -1,11 +1,15 @@
 import {
   EnvironmentId,
   ProjectId,
+  type PeerLinkSummary,
   type TaskboardEvent,
   type TaskboardTask,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+import { boardSearchFromUrl } from "./boardSearch";
 import {
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
@@ -15,8 +19,13 @@ import {
   computeTaskboardSummary,
   isSafeHttpUrl,
   isStaleDoingTask,
+  matchTaskForThread,
+  mergeTaskboardEnvironmentOptions,
   parseQuickEntryInput,
   projectTaskTimeline,
+  resolveActiveTaskboardEnvironment,
+  resolveCloseCommitDefault,
+  resolveClosePrUrlDefaults,
   resolveDefaultTaskboardEnvironmentId,
   resolveTargetProjectForTask,
   resolveTaskDraftFields,
@@ -386,5 +395,279 @@ describe("taskboard draft preservation & summary metrics", () => {
       parkedPct: 25,
     });
     expect(computeTaskboardSummary([]).completionRate).toBe(0);
+  });
+});
+
+function makePullRequest(
+  overrides: Partial<ThreadPullRequestLink> & { readonly number: number; readonly url: string },
+): ThreadPullRequestLink {
+  return {
+    host: "github.com",
+    repository: "acme/t3code",
+    source: "manual",
+    linkedAt: "2026-12-01T10:00:00.000Z",
+    snapshot: null,
+    stack: null,
+    ...overrides,
+  };
+}
+
+function makePeerLink(
+  overrides: Partial<PeerLinkSummary> & { readonly environmentId: EnvironmentId },
+): PeerLinkSummary {
+  const now = DateTime.makeUnsafe("2026-12-01T10:00:00.000Z");
+  return {
+    label: "Peer Machine",
+    urls: ["https://peer.example.com"],
+    access: "full-access",
+    linkedAt: now,
+    expiresAt: now,
+    lastReachedAt: now,
+    lastError: null,
+    status: "reachable",
+    ...overrides,
+  };
+}
+
+describe("boardSearchFromUrl", () => {
+  it("parses env, via, taskId, canvasId, and view safely", () => {
+    expect(
+      boardSearchFromUrl({
+        view: "board",
+        taskId: "42",
+        env: " env-remote ",
+        via: "env-host",
+      }),
+    ).toEqual({
+      view: "board",
+      taskId: 42,
+      env: "env-remote",
+      via: "env-host",
+    });
+
+    expect(boardSearchFromUrl({ env: "   ", via: 123, taskId: "0" })).toEqual({});
+  });
+});
+
+describe("matchTaskForThread", () => {
+  it("prefers active currentThreadId over closedThreadId and picks latest closed fallback", () => {
+    const tasks = [
+      makeTask({
+        id: 1,
+        status: "done",
+        closedThreadId: "th-1",
+        closedAt: "2026-12-01T08:00:00.000Z",
+      }),
+      makeTask({
+        id: 2,
+        status: "done",
+        closedThreadId: "th-1",
+        closedAt: "2026-12-01T12:00:00.000Z",
+      }),
+      makeTask({
+        id: 3,
+        status: "parked",
+        currentThreadId: "th-1",
+        updatedAt: "2026-12-01T09:00:00.000Z",
+      }),
+      makeTask({
+        id: 4,
+        status: "doing",
+        currentThreadId: "th-1",
+        updatedAt: "2026-12-01T07:00:00.000Z",
+      }),
+    ];
+
+    expect(matchTaskForThread(tasks, "th-1")?.id).toBe(4);
+    expect(
+      matchTaskForThread(
+        tasks.filter((task) => task.status === "done"),
+        "th-1",
+      )?.id,
+    ).toBe(2);
+    expect(matchTaskForThread(tasks, "th-missing")).toBeNull();
+    expect(matchTaskForThread(tasks, "   ")).toBeNull();
+  });
+});
+
+describe("close overlay auto-fill defaults", () => {
+  it("preserves existing PR URL, auto-fills single PR, and requires explicit choice for multiple PRs", () => {
+    const pr1 = makePullRequest({ number: 101, url: "https://github.com/acme/t3code/pull/101" });
+    const pr2 = makePullRequest({ number: 102, url: "https://github.com/acme/t3code/pull/102" });
+
+    expect(
+      resolveClosePrUrlDefaults({
+        taskPrUrl: "https://github.com/acme/t3code/pull/99",
+        visiblePullRequests: [pr1, pr2],
+      }),
+    ).toMatchObject({
+      initialPrUrl: "https://github.com/acme/t3code/pull/99",
+      autoFilled: false,
+      needsExplicitChoice: false,
+    });
+
+    expect(
+      resolveClosePrUrlDefaults({
+        taskPrUrl: "",
+        visiblePullRequests: [pr1, pr1],
+      }),
+    ).toMatchObject({
+      initialPrUrl: pr1.url,
+      autoFilled: true,
+      needsExplicitChoice: false,
+    });
+
+    const multi = resolveClosePrUrlDefaults({
+      taskPrUrl: "",
+      visiblePullRequests: [pr1, pr2],
+    });
+    expect(multi.initialPrUrl).toBe("");
+    expect(multi.autoFilled).toBe(false);
+    expect(multi.needsExplicitChoice).toBe(true);
+    expect(multi.prOptions).toHaveLength(2);
+  });
+
+  it("auto-fills HEAD SHA when empty and flags newer HEAD when task already has closeCommit", () => {
+    expect(resolveCloseCommitDefault({ taskCloseCommit: "", headCommitSha: "abc1234" })).toEqual({
+      commitSha: "abc1234",
+      autoFilledFromHead: true,
+      latestHeadSha: "abc1234",
+      hasNewerHeadCandidate: false,
+    });
+
+    expect(
+      resolveCloseCommitDefault({ taskCloseCommit: "1111111", headCommitSha: "2222222" }),
+    ).toEqual({
+      commitSha: "1111111",
+      autoFilledFromHead: false,
+      latestHeadSha: "2222222",
+      hasNewerHeadCandidate: true,
+    });
+
+    expect(resolveCloseCommitDefault({ taskCloseCommit: "", headCommitSha: null })).toEqual({
+      commitSha: "",
+      autoFilledFromHead: false,
+      latestHeadSha: null,
+      hasNewerHeadCandidate: false,
+    });
+  });
+});
+
+describe("mergeTaskboardEnvironmentOptions & resolveActiveTaskboardEnvironment", () => {
+  const localEnv = EnvironmentId.make("env-local");
+  const directRemoteEnv = EnvironmentId.make("env-direct");
+  const peerA = EnvironmentId.make("env-peer-a");
+  const peerReadOnly = EnvironmentId.make("env-peer-ro");
+
+  it("merges direct and PeerLinks options, deduplicates direct IDs, and prefers reachable writable routes", () => {
+    const options = mergeTaskboardEnvironmentOptions({
+      directEnvironments: [
+        { environmentId: localEnv, label: "Local" },
+        { environmentId: directRemoteEnv, label: "Direct Remote" },
+      ],
+      peerHosts: [
+        {
+          hostEnvironmentId: localEnv,
+          hostLabel: "Local",
+          links: [
+            makePeerLink({ environmentId: directRemoteEnv, label: "Duplicate Direct" }),
+            makePeerLink({
+              environmentId: peerA,
+              label: "Peer A via Local",
+              status: "unreachable",
+              access: "read-only",
+            }),
+            makePeerLink({
+              environmentId: peerReadOnly,
+              label: "Peer RO",
+              status: "reachable",
+              access: "read-only",
+            }),
+          ],
+        },
+        {
+          hostEnvironmentId: directRemoteEnv,
+          hostLabel: "Direct Remote",
+          links: [
+            makePeerLink({
+              environmentId: peerA,
+              label: "Peer A via Direct",
+              status: "reachable",
+              access: "full-access",
+            }),
+          ],
+        },
+      ],
+    });
+
+    expect(options.map((option) => option.environmentId)).toEqual([
+      localEnv,
+      directRemoteEnv,
+      peerA,
+      peerReadOnly,
+    ]);
+    const resolvedPeerA = options.find((option) => option.environmentId === peerA);
+    expect(resolvedPeerA).toMatchObject({
+      kind: "peer",
+      hostEnvironmentId: directRemoteEnv,
+      readOnly: false,
+      supportsReorderAndDelete: false,
+    });
+    const resolvedPeerRo = options.find((option) => option.environmentId === peerReadOnly);
+    expect(resolvedPeerRo).toMatchObject({
+      kind: "peer",
+      hostEnvironmentId: localEnv,
+      readOnly: true,
+      supportsReorderAndDelete: false,
+    });
+  });
+
+  it("resolves ?env= deep links and defers fallback while peer lists are loading", () => {
+    const options = mergeTaskboardEnvironmentOptions({
+      directEnvironments: [{ environmentId: localEnv, label: "Local" }],
+      peerHosts: [
+        {
+          hostEnvironmentId: localEnv,
+          hostLabel: "Local",
+          links: [makePeerLink({ environmentId: peerA, label: "Peer A" })],
+        },
+      ],
+    });
+
+    expect(
+      resolveActiveTaskboardEnvironment({
+        options,
+        requestedEnv: peerA,
+        defaultEnvironmentId: localEnv,
+        peerListsLoading: false,
+      }),
+    ).toMatchObject({
+      status: "resolved",
+      option: { environmentId: peerA, kind: "peer" },
+    });
+
+    expect(
+      resolveActiveTaskboardEnvironment({
+        options: options.slice(0, 1),
+        requestedEnv: peerA,
+        defaultEnvironmentId: localEnv,
+        peerListsLoading: true,
+      }),
+    ).toEqual({
+      status: "resolving",
+      option: null,
+    });
+
+    expect(
+      resolveActiveTaskboardEnvironment({
+        options: options.slice(0, 1),
+        requestedEnv: peerA,
+        defaultEnvironmentId: localEnv,
+        peerListsLoading: false,
+      }),
+    ).toMatchObject({
+      status: "fallback",
+      option: { environmentId: localEnv, kind: "direct" },
+    });
   });
 });

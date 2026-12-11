@@ -508,3 +508,8 @@ export const GitActionProgressEvent = Schema.Union([
   GitActionFailedEvent,
 ]);
 export type GitActionProgressEvent = typeof GitActionProgressEvent.Type;
+
+export const VcsHeadInput = Schema.Struct({ cwd: Schema.String });
+export type VcsHeadInput = typeof VcsHeadInput.Type;
+export const VcsHeadResult = Schema.Struct({ commitSha: Schema.NullOr(Schema.String) });
+export type VcsHeadResult = typeof VcsHeadResult.Type;
