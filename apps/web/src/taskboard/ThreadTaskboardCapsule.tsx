@@ -280,7 +280,10 @@ export function ThreadTaskboardCapsule({
         }}
       >
         <DialogPopup className="max-w-md">
-          <form onSubmit={(event) => void handleCloseSubmit(event)}>
+          <form
+            className="flex min-h-0 flex-col"
+            onSubmit={(event) => void handleCloseSubmit(event)}
+          >
             <DialogHeader>
               <DialogTitle>
                 <T context="thread taskboard capsule">Close & archive task</T>
