@@ -18,6 +18,8 @@ export interface SidebarThreadHeaderProps {
   projectScope: ReactNode;
   /** The desktop thread-origin filter, between the project scope and the new-thread button. */
   originFilter?: ReactNode | undefined;
+  /** The taskboard entry button, beside the sidebar header icon actions. */
+  taskboard?: ReactNode | undefined;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
@@ -37,6 +39,7 @@ export function SidebarThreadHeader({
   hasProjects,
   projectScope,
   originFilter,
+  taskboard,
   onNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
@@ -102,6 +105,7 @@ export function SidebarThreadHeader({
       <div className="flex shrink-0 items-center">
         {hasProjects ? projectScope : null}
         {originFilter}
+        {taskboard}
         <SidebarHeaderIconButton
           label={gt("New thread")}
           tooltip={
@@ -143,7 +147,7 @@ export function SidebarHeaderIconButton({
   children?: ReactNode;
 } & Omit<
   ComponentProps<typeof SidebarMenuButton>,
-  "children" | "className" | "tooltip" | "isActive" | "aria-label"
+  "children" | "className" | "tooltip" | "aria-label"
 >) {
   return (
     <Tooltip>

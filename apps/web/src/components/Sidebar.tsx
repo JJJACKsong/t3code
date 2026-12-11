@@ -266,6 +266,7 @@ import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarT
 import { SidebarEnvironmentScopePill } from "./sidebar/SidebarEnvironmentScopePill";
 import { SidebarEnvironmentBar } from "./sidebar/SidebarEnvironmentBar";
 import { SidebarThreadOriginMenu } from "./sidebar/SidebarThreadOriginMenu";
+import { SidebarTaskboardHeaderButton } from "../taskboard/SidebarTaskboardNavItem";
 import {
   buildSidebarEnvironmentOptions,
   resolveSidebarEnvironmentScope,
@@ -3530,6 +3531,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 activeSearchResultIndex={activeSearchResultIndex}
                 onClearSearch={clearThreadSearch}
                 originFilter={originFilter}
+                taskboard={<SidebarTaskboardHeaderButton />}
               />
               <SidebarEnvironmentBar
                 scope={environmentScope}
