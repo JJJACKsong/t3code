@@ -108,12 +108,12 @@ export const TaskboardColumn = memo(function TaskboardColumn({
       onDragLeave={(event) => onDragLeaveColumn(status, event)}
       onDrop={(event) => onDropColumn(status, event)}
       className={cn(
-        "flex min-h-[420px] flex-col gap-3.5 rounded-2xl border border-border bg-muted/40 p-4 transition-colors dark:bg-card/30",
+        "flex h-full min-h-0 flex-1 flex-col gap-3.5 overflow-hidden rounded-2xl border border-border bg-muted/40 p-4 transition-colors dark:bg-card/30",
         isDropTarget && "border-primary/60 bg-primary/4 dark:bg-primary/8",
       )}
     >
       {/* Column Header */}
-      <header className="flex items-center justify-between gap-2 px-1 py-1">
+      <header className="flex shrink-0 items-center justify-between gap-2 px-1 py-1">
         <div className="flex items-center gap-2">
           {status === "todo" ? (
             <CircleDotIcon aria-hidden className="size-4 text-muted-foreground" />
@@ -139,7 +139,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
 
       {/* Quick Entry (To do column only) */}
       {status === "todo" && onQuickCreate && !readOnly ? (
-        <form onSubmit={(event) => void handleQuickSubmit(event)}>
+        <form className="shrink-0" onSubmit={(event) => void handleQuickSubmit(event)}>
           <InputGroup>
             <InputGroupInput
               ref={inputRef}
@@ -167,7 +167,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
       ) : null}
 
       {/* Card List */}
-      <div className="flex min-h-20 flex-col gap-3">
+      <div className="-mr-1.5 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain pr-1.5 pb-1">
         {tasks.length === 0 ? (
           <div
             className={cn(

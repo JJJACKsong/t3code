@@ -16,6 +16,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, Var } from "gt-react";
 import {
   CheckCircle2Icon,
+  FolderGit2Icon,
   KanbanSquareIcon,
   NetworkIcon,
   RefreshCwIcon,
@@ -87,6 +88,8 @@ const ACTIVE_COLUMNS: ReadonlyArray<typeof TaskboardActiveStatus.Type> = [
   "doing",
   "parked",
 ];
+
+const ALL_REPOS_VALUE = "__all__";
 
 export function TaskboardPage() {
   const gt = useGT();
@@ -283,9 +286,20 @@ export function TaskboardPage() {
   }, [activeView, doneDrawerOpen, effectiveDetailTaskId, searchText]);
 
   const allTasks = snapshot?.tasks ?? [];
+  const effectiveRepoFilter =
+    repoFilter && snapshot && snapshot.repos.includes(repoFilter) ? repoFilter : "";
+  const activeRepoCounts = new Map<string, number>();
+  let activeTotalCount = 0;
+  for (const task of allTasks) {
+    if (task.status === "done") continue;
+    activeTotalCount += 1;
+    if (task.repo) {
+      activeRepoCounts.set(task.repo, (activeRepoCounts.get(task.repo) ?? 0) + 1);
+    }
+  }
   const queryNeedle = debouncedSearch.trim().toLowerCase();
   const filterByQueryAndRepo = (task: TaskboardTask) => {
-    if (repoFilter && task.repo !== repoFilter) return false;
+    if (effectiveRepoFilter && task.repo !== effectiveRepoFilter) return false;
     if (!queryNeedle) return true;
     return (
       task.title.toLowerCase().includes(queryNeedle) ||
@@ -311,7 +325,7 @@ export function TaskboardPage() {
 
   const handleQuickCreate = async (raw: string): Promise<boolean> => {
     if (!rpcEnvironmentId || isReadOnly) return false;
-    const parsed = parseQuickEntryInput(raw, repoFilter);
+    const parsed = parseQuickEntryInput(raw, effectiveRepoFilter);
     if (!parsed.ok) {
       toastManager.add({
         type: "error",
@@ -636,13 +650,13 @@ export function TaskboardPage() {
             </Suspense>
           )
         ) : (
-          <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <WorkspacePageContainer
               width="expanded"
-              className="min-h-full max-w-[1600px] gap-5 px-6 sm:px-8"
+              className="min-h-0 flex-1 max-w-[1600px] gap-4 overflow-hidden px-6 pt-4 pb-5 sm:px-8"
             >
               {/* Filter & Search Bar */}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <div className="min-w-56 flex-1">
                   <InputGroup>
                     <InputGroupAddon>
@@ -673,25 +687,85 @@ export function TaskboardPage() {
                 </div>
 
                 {snapshot && snapshot.repos.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <Button
-                      size="sm"
-                      variant={repoFilter === "" ? "secondary" : "ghost-muted"}
-                      onClick={() => setRepoFilter("")}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Select
+                      value={effectiveRepoFilter || ALL_REPOS_VALUE}
+                      onValueChange={(next) => {
+                        if (next === null || next === ALL_REPOS_VALUE) {
+                          setRepoFilter("");
+                        } else {
+                          setRepoFilter(next);
+                        }
+                      }}
                     >
-                      <T>All repos</T>
-                    </Button>
-                    {snapshot.repos.map((repo) => (
-                      <Button
-                        key={repo}
+                      <SelectTrigger
                         size="sm"
-                        variant={repoFilter === repo ? "secondary" : "ghost-muted"}
-                        onClick={() => setRepoFilter(repoFilter === repo ? "" : repo)}
-                        className="max-w-40"
+                        aria-label={gt("Repository")}
+                        className="w-auto min-w-36 max-w-56"
                       >
-                        <span className="truncate">{repo}</span>
+                        <SelectValue>
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <FolderGit2Icon
+                              aria-hidden
+                              className={cn(
+                                "size-3.5 shrink-0",
+                                effectiveRepoFilter ? "text-primary" : "text-muted-foreground",
+                              )}
+                            />
+                            <span className="truncate">
+                              {effectiveRepoFilter ? effectiveRepoFilter : <T>All repos</T>}
+                            </span>
+                            <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                              {effectiveRepoFilter
+                                ? (activeRepoCounts.get(effectiveRepoFilter) ?? 0)
+                                : activeTotalCount}
+                            </span>
+                          </span>
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup
+                        align="end"
+                        alignItemWithTrigger={false}
+                        className="max-h-72 min-w-48"
+                      >
+                        <SelectItem value={ALL_REPOS_VALUE}>
+                          <span className="flex w-full min-w-0 items-center justify-between gap-3">
+                            <span className="truncate">
+                              <T>All repos</T>
+                            </span>
+                            <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                              {activeTotalCount}
+                            </span>
+                          </span>
+                        </SelectItem>
+                        {snapshot.repos.map((repo) => (
+                          <SelectItem key={repo} value={repo}>
+                            <span className="flex w-full min-w-0 items-center justify-between gap-3">
+                              <span className="inline-flex min-w-0 items-center gap-1.5">
+                                <FolderGit2Icon
+                                  aria-hidden
+                                  className="size-3.5 shrink-0 text-muted-foreground"
+                                />
+                                <span className="truncate">{repo}</span>
+                              </span>
+                              <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                                {activeRepoCounts.get(repo) ?? 0}
+                              </span>
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                    {effectiveRepoFilter ? (
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={gt("All repositories")}
+                        onClick={() => setRepoFilter("")}
+                      >
+                        <XIcon />
                       </Button>
-                    ))}
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -704,7 +778,7 @@ export function TaskboardPage() {
               <div
                 role="tablist"
                 aria-label={gt("Taskboard columns")}
-                className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/60 p-1 lg:hidden"
+                className="grid shrink-0 grid-cols-3 gap-1 rounded-lg border border-border bg-muted/60 p-1 lg:hidden"
               >
                 {ACTIVE_COLUMNS.map((status) => {
                   const selected = mobileColumn === status;
@@ -740,7 +814,7 @@ export function TaskboardPage() {
               </div>
 
               {isLoading ? (
-                <div className="flex items-center justify-center py-16 text-muted-foreground">
+                <div className="flex flex-1 items-center justify-center py-16 text-muted-foreground">
                   <Spinner className="size-5" />
                 </div>
               ) : activeTarget === null ? (
@@ -766,9 +840,15 @@ export function TaskboardPage() {
                   </Button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
+                <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 gap-5 overflow-hidden lg:grid-cols-3">
                   {ACTIVE_COLUMNS.map((status) => (
-                    <div key={status} className={cn(mobileColumn !== status && "max-lg:hidden")}>
+                    <div
+                      key={status}
+                      className={cn(
+                        "flex min-h-0 flex-col",
+                        mobileColumn !== status && "max-lg:hidden",
+                      )}
+                    >
                       <TaskboardColumn
                         status={status}
                         tasks={tasksByStatus[status]}

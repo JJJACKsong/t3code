@@ -60,7 +60,7 @@ export function TaskboardOverviewStrip({ tasks }: TaskboardOverviewStripProps) {
   return (
     <section
       aria-label={gt("Taskboard overview")}
-      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3.5 py-2.5 shadow-xs/5"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3.5 py-2.5 shadow-xs/5"
     >
       {/* Stacked distribution bar */}
       <div className="flex min-w-0 flex-1 items-center gap-3">
