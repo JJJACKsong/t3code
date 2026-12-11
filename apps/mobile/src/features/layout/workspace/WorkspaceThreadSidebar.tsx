@@ -13,6 +13,10 @@ import { openSettings } from "../../settings/settings-navigation";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
+import {
+  useActiveTaskboardCount,
+  useDefaultTaskboardEnvironmentId,
+} from "../../../state/taskboard";
 
 type Route = { readonly name: string; readonly params?: object };
 
@@ -48,6 +52,8 @@ export function WorkspaceThreadSidebar() {
   const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
+  const taskboardEnvironmentId = useDefaultTaskboardEnvironmentId();
+  const activeTaskboardCount = useActiveTaskboardCount(taskboardEnvironmentId);
   const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
     selectDetail({ name: "Thread", params });
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
@@ -89,6 +95,15 @@ export function WorkspaceThreadSidebar() {
       }
       onOpenThreadPullRequests={openThreadPullRequests}
       onSearchQueryChange={setPrimarySidebarSearchQuery}
+      onOpenTaskboard={
+        taskboardEnvironmentId
+          ? () =>
+              navigation.navigate("Taskboard", {
+                environmentId: String(taskboardEnvironmentId),
+              })
+          : undefined
+      }
+      activeTaskboardCount={activeTaskboardCount}
       searchQuery={primarySidebarSearchQuery}
     />
   );

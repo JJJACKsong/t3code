@@ -1,0 +1,765 @@
+import { RegistryContext } from "@effect/atom-react";
+import {
+  EnvironmentId,
+  ProjectId,
+  type TaskboardDetail,
+  type TaskboardSnapshot,
+  type TaskboardTask,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { act, createElement, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+const mocks = vi.hoisted(() => ({
+  snapshotResult: null as AsyncResult.AsyncResult<TaskboardSnapshot, unknown> | null,
+  peerListQuery: {
+    data: null as TaskboardSnapshot | null,
+    error: null as string | null,
+    isPending: false,
+    refresh: vi.fn(),
+  },
+  detailQuery: {
+    data: null as TaskboardDetail | null,
+    error: null as string | null,
+    isPending: false,
+    refresh: vi.fn(),
+  },
+  peerHostsState: {
+    directEnvironments: [{ environmentId: "env-1" as EnvironmentId, label: "Mac Studio" }],
+    peerHosts: [] as Array<{
+      readonly hostEnvironmentId: EnvironmentId;
+      readonly hostLabel: string;
+      readonly links: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly label: string;
+        readonly access:
+          | "read-only"
+          | "auto"
+          | "full-access"
+          | "approval-required"
+          | "auto-accept-edits";
+        readonly status: "reachable" | "unreachable" | "expired";
+      }>;
+    }>,
+    peerListsLoading: false,
+  },
+  projects: [
+    {
+      id: "proj-1" as ProjectId,
+      environmentId: "env-1" as EnvironmentId,
+      title: "t3code",
+      workspaceRoot: "/Users/dev/t3code",
+      scripts: [],
+      isScratch: false,
+    },
+  ],
+  runAtomCommand: vi.fn(),
+  createNewTaskDraft: vi.fn(() => "draft-new-1"),
+  setComposerDraftText: vi.fn(),
+  waitForComposerDraftsLoaded: vi.fn(async () => {}),
+  navDispatch: vi.fn(),
+  navNavigate: vi.fn(),
+  goBack: vi.fn(),
+  openScratch: vi.fn(),
+  dialogAlert: vi.fn(),
+}));
+
+vi.mock("react-native", () => ({
+  Linking: { openURL: vi.fn(async () => {}) },
+  Modal: (props: { visible?: boolean; children?: ReactNode }) =>
+    props.visible !== false
+      ? createElement("div", { "data-testid": "rn-modal" }, props.children)
+      : null,
+  Platform: { OS: "ios", Version: "18.0" },
+  Pressable: (props: {
+    testID?: string;
+    onPress?: () => void;
+    disabled?: boolean;
+    children?: ReactNode;
+    accessibilityLabel?: string;
+    accessibilityState?: { selected?: boolean; disabled?: boolean };
+  }) =>
+    createElement(
+      "button",
+      {
+        type: "button",
+        "data-testid": props.testID,
+        "aria-label": props.accessibilityLabel,
+        "aria-pressed": props.accessibilityState?.selected,
+        disabled: Boolean(props.disabled),
+        onClick: props.disabled ? undefined : props.onPress,
+      },
+      props.children,
+    ),
+  ScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+  TextInput: (props: Record<string, unknown>) =>
+    createElement("input", { "data-testid": props.testID as string | undefined }),
+  View: (props: { testID?: string; children?: ReactNode }) =>
+    createElement("div", { "data-testid": props.testID }, props.children),
+}));
+
+vi.mock("@react-navigation/native", () => ({
+  StackActions: {
+    push: (name: string, params?: object) => ({ type: "PUSH", payload: { name, params } }),
+  },
+  useNavigation: () => ({
+    canGoBack: () => true,
+    goBack: mocks.goBack,
+    navigate: mocks.navNavigate,
+    dispatch: mocks.navDispatch,
+  }),
+}));
+
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaProvider: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+  SafeAreaView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: vi.fn(async () => {}),
+}));
+
+vi.mock("gt-react-native", () => ({
+  msg: (text: string) => text,
+  useGT: () => (text: string, vars?: Record<string, string | number>) =>
+    vars ? text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? "")) : text,
+  useMessages: () => (text: string, vars?: Record<string, string | number>) =>
+    vars ? text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? "")) : text,
+}));
+
+vi.mock("../../components/ui/AppActivityIndicator", () => ({
+  AppActivityIndicator: () => createElement("span", { "data-testid": "spinner" }, "loading"),
+}));
+
+vi.mock("../../components/ui/AppBar", () => ({
+  AppBar: (props: {
+    title: string;
+    subtitle?: string | null;
+    actions?: ReadonlyArray<{ accessibilityLabel: string; onPress: () => void }>;
+    search?: { value: string; onChangeText: (value: string) => void; placeholder: string };
+  }) =>
+    createElement(
+      "header",
+      { "data-testid": "app-bar" },
+      createElement("span", null, props.title),
+      props.subtitle ? createElement("span", null, ` - ${props.subtitle}`) : null,
+      props.search
+        ? createElement("input", {
+            "data-testid": "appbar-search",
+            value: props.search.value,
+            placeholder: props.search.placeholder,
+            onChange: (event: { target: { value: string } }) =>
+              props.search?.onChangeText(event.target.value),
+          })
+        : null,
+      ...(props.actions ?? []).map((action) =>
+        createElement(
+          "button",
+          {
+            key: action.accessibilityLabel,
+            type: "button",
+            "aria-label": action.accessibilityLabel,
+            onClick: action.onPress,
+          },
+          action.accessibilityLabel,
+        ),
+      ),
+    ),
+}));
+
+vi.mock("../../components/ui/AppSymbol", () => ({
+  SymbolView: (props: { name: string }) => createElement("span", null, String(props.name)),
+}));
+
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: (props: { children?: ReactNode }) => createElement("span", null, props.children),
+  AppTextInput: (props: {
+    testID?: string;
+    value?: string;
+    editable?: boolean;
+    placeholder?: string;
+    onChangeText?: (value: string) => void;
+    onSubmitEditing?: () => void;
+  }) =>
+    createElement("input", {
+      "data-testid": props.testID,
+      value: props.value ?? "",
+      disabled: props.editable === false,
+      placeholder: props.placeholder,
+      onChange: (event: { target: { value: string } }) => props.onChangeText?.(event.target.value),
+      onKeyDown: (event: { key: string }) => {
+        if (event.key === "Enter") props.onSubmitEditing?.();
+      },
+    }),
+}));
+
+vi.mock("../../components/ui/Button", () => ({
+  Button: (props: { testID?: string; label: string; disabled?: boolean; onPress: () => void }) =>
+    createElement(
+      "button",
+      {
+        type: "button",
+        "data-testid": props.testID,
+        disabled: Boolean(props.disabled),
+        onClick: props.disabled ? undefined : props.onPress,
+      },
+      props.label,
+    ),
+}));
+
+vi.mock("../../components/ui/Dialog", () => ({
+  alert: mocks.dialogAlert,
+}));
+
+vi.mock("../../components/ui/EmptyState", () => ({
+  EmptyState: (props: {
+    title: string;
+    detail: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  }) =>
+    createElement(
+      "div",
+      { "data-testid": "empty-state" },
+      createElement("strong", null, props.title),
+      createElement("p", null, props.detail),
+      props.actionLabel && props.onAction
+        ? createElement("button", { type: "button", onClick: props.onAction }, props.actionLabel)
+        : null,
+    ),
+}));
+
+vi.mock("../../components/ui/ErrorBanner", () => ({
+  ErrorBanner: (props: { message: string }) =>
+    createElement("div", { "data-testid": "error-banner" }, props.message),
+}));
+
+vi.mock("../../components/ui/Notice", () => ({
+  Notice: (props: { message: string }) =>
+    createElement("div", { "data-testid": "notice" }, props.message),
+}));
+
+vi.mock("../../components/ui/RefreshControl", () => ({
+  RefreshControl: () => null,
+}));
+
+vi.mock("../../components/ui/ScreenContent", () => ({
+  ScreenContent: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+}));
+
+vi.mock("../../components/ui/ScreenScrollView", () => ({
+  ScreenScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+  ScreenScrollViewSurface: (props: { children?: ReactNode }) =>
+    createElement("div", null, props.children),
+}));
+
+vi.mock("../../components/ui/SegmentedControl", () => ({
+  SegmentedControl: (props: {
+    options: readonly { value: string; label: string }[];
+    selected: string;
+    onSelect: (value: string) => void;
+  }) =>
+    createElement(
+      "div",
+      { "data-testid": "segmented-control" },
+      ...props.options.map((option) =>
+        createElement(
+          "button",
+          {
+            key: option.value,
+            type: "button",
+            "data-testid": `segment-${option.value}`,
+            "aria-pressed": props.selected === option.value,
+            onClick: () => props.onSelect(option.value),
+          },
+          option.label,
+        ),
+      ),
+    ),
+}));
+
+vi.mock("../../components/ui/SheetHeader", () => ({
+  SheetHeader: (props: { title: string; subtitle?: string; onClose?: () => void }) =>
+    createElement(
+      "div",
+      { "data-testid": "sheet-header" },
+      createElement("span", null, props.title),
+      props.subtitle ? createElement("span", null, props.subtitle) : null,
+      props.onClose
+        ? createElement("button", { type: "button", onClick: props.onClose }, "Close")
+        : null,
+    ),
+}));
+
+vi.mock("../../lib/clock", () => ({
+  useNowMinuteMs: () => Date.parse("2026-12-11T10:00:00.000Z"),
+}));
+
+vi.mock("../../lib/uuid", () => ({
+  uuidv4: () => "req-uuid-1",
+}));
+
+vi.mock("../../state/entities", () => ({
+  useProjects: () => mocks.projects,
+}));
+
+vi.mock("../../state/projects", () => ({
+  projectEnvironment: { openScratch: { label: "openScratch" } },
+}));
+
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: () => mocks.openScratch,
+}));
+
+vi.mock("../../state/use-composer-drafts", () => ({
+  createNewTaskDraft: mocks.createNewTaskDraft,
+  setComposerDraftText: mocks.setComposerDraftText,
+  waitForComposerDraftsLoaded: mocks.waitForComposerDraftsLoaded,
+}));
+
+vi.mock("../../state/query", () => ({
+  formatEnvironmentQueryError: (cause: unknown) => String(cause),
+  useEnvironmentQuery: (atom: { kind?: string } | null) => {
+    if (!atom) {
+      return {
+        data: null,
+        successResult: null,
+        error: null,
+        failure: null,
+        isPending: false,
+        isSuccess: false,
+        refresh: vi.fn(),
+      };
+    }
+    if (atom.kind === "get") {
+      return {
+        ...mocks.detailQuery,
+        successResult: null,
+        failure: null,
+        isSuccess: mocks.detailQuery.data !== null,
+      };
+    }
+    return {
+      ...mocks.peerListQuery,
+      successResult: null,
+      failure: null,
+      isSuccess: mocks.peerListQuery.data !== null,
+    };
+  },
+}));
+
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>();
+  return {
+    ...actual,
+    runAtomCommand: mocks.runAtomCommand,
+  };
+});
+
+vi.mock("../../state/taskboard", () => {
+  const snapshotAtom = Atom.make(
+    () => mocks.snapshotResult ?? AsyncResult.initial<TaskboardSnapshot, unknown>(),
+  );
+  return {
+    taskboardEnvironment: {
+      snapshot: () => snapshotAtom,
+      list: (args: unknown) => ({ kind: "list", args }),
+      get: (args: unknown) => ({ kind: "get", args }),
+      create: { label: "taskboard:create" },
+      update: { label: "taskboard:update" },
+      note: { label: "taskboard:note" },
+      commit: { label: "taskboard:commit" },
+      park: { label: "taskboard:park" },
+      close: { label: "taskboard:close" },
+      reopen: { label: "taskboard:reopen" },
+      delete: { label: "taskboard:delete" },
+    },
+    useDefaultTaskboardEnvironmentId: () =>
+      mocks.peerHostsState.directEnvironments[0]?.environmentId ?? null,
+    useTaskboardPeerHosts: () => mocks.peerHostsState,
+  };
+});
+
+import { TaskboardEntryButton } from "./TaskboardEntryButton";
+import { TaskboardScreen } from "./TaskboardScreen";
+
+function sampleTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
+  return {
+    id: 101,
+    title: "Add native mobile taskboard",
+    description: "Reuse client-runtime taskboard atoms",
+    status: "todo",
+    repo: "t3code",
+    projectId: "",
+    parkReason: "",
+    nextStep: "Wire Stack route",
+    currentThreadId: "",
+    currentThreadTitle: "",
+    closeSummary: "",
+    prUrl: "",
+    closeCommit: "",
+    closedThreadId: "",
+    sortOrder: 100,
+    createdAt: "2026-12-11T08:00:00.000Z",
+    updatedAt: "2026-12-11T09:30:00.000Z",
+    closedAt: null,
+    relayCount: 1,
+    commitCount: 2,
+    ...overrides,
+  };
+}
+
+function sampleSnapshot(): TaskboardSnapshot {
+  const tasks: TaskboardTask[] = [
+    sampleTask({ id: 101, status: "todo", title: "Draft mobile taskboard" }),
+    sampleTask({
+      id: 102,
+      status: "doing",
+      title: "Build task timeline",
+      currentThreadId: "thread-99",
+      currentThreadTitle: "Timeline session",
+    }),
+    sampleTask({
+      id: 103,
+      status: "parked",
+      title: "Offline sync queue",
+      parkReason: "Waiting on server schema",
+    }),
+    sampleTask({
+      id: 104,
+      status: "done",
+      title: "Add contracts",
+      closeSummary: "Added RPCs and tests",
+      closeCommit: "abc1234deadbeef",
+      closedAt: "2026-12-11T09:00:00.000Z",
+    }),
+  ];
+  return {
+    tasks,
+    revision: 4,
+    counts: { todo: 1, doing: 1, parked: 1, done: 1, active: 3, all: 4 },
+    repos: ["t3code"],
+  };
+}
+
+function renderWithRegistry(renderNode: () => ReactNode) {
+  const registry = AtomRegistry.make();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  return {
+    host,
+    render: async () => {
+      await act(async () => {
+        root.render(createElement(RegistryContext.Provider, { value: registry }, renderNode()));
+      });
+    },
+    unmount: async () => {
+      await act(async () => root.unmount());
+    },
+  };
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  descriptor?.set?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("TaskboardScreen", () => {
+  beforeEach(() => {
+    mocks.snapshotResult = AsyncResult.initial();
+    mocks.peerListQuery.data = null;
+    mocks.peerListQuery.error = null;
+    mocks.peerListQuery.isPending = false;
+    mocks.peerListQuery.refresh.mockClear();
+    mocks.detailQuery.data = null;
+    mocks.detailQuery.error = null;
+    mocks.detailQuery.isPending = false;
+    mocks.detailQuery.refresh.mockClear();
+    mocks.peerHostsState = {
+      directEnvironments: [{ environmentId: "env-1" as EnvironmentId, label: "Mac Studio" }],
+      peerHosts: [],
+      peerListsLoading: false,
+    };
+    mocks.runAtomCommand.mockReset();
+    mocks.runAtomCommand.mockResolvedValue({ _tag: "Success", value: {} });
+    mocks.createNewTaskDraft.mockClear();
+    mocks.setComposerDraftText.mockClear();
+    mocks.waitForComposerDraftsLoaded.mockClear();
+    mocks.navDispatch.mockClear();
+    mocks.navNavigate.mockClear();
+    mocks.dialogAlert.mockClear();
+  });
+
+  it("renders initial loading and empty states", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen route={{ key: "board", name: "Taskboard", params: undefined } as never} />
+    ));
+    await mounted.render();
+    expect(mounted.host.querySelector('[data-testid="taskboard-loading"]')).not.toBeNull();
+
+    mocks.peerHostsState = { directEnvironments: [], peerHosts: [], peerListsLoading: false };
+    await mounted.render();
+    expect(mounted.host.querySelector('[data-testid="taskboard-no-environment"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it("renders groups, filters, quick entry, launch draft, detail actions, and done reopen", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    const snapshot = sampleSnapshot();
+    mocks.snapshotResult = AsyncResult.success(snapshot);
+    mocks.detailQuery.data = {
+      task: snapshot.tasks[0]!,
+      events: [
+        {
+          id: 1,
+          taskId: 101,
+          kind: "claim",
+          actor: "agent",
+          threadId: "thread-55",
+          threadTitle: "Relay #1 session",
+          envId: "env-1",
+          repo: "t3code",
+          commitSha: "",
+          prUrl: "",
+          message: "Claimed from board",
+          createdAt: "2026-12-11T09:10:00.000Z",
+        },
+      ],
+    };
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={{ key: "board", name: "Taskboard", params: { environmentId: "env-1" } } as never}
+      />
+    ));
+    await mounted.render();
+
+    // Overview strip & To do tab active by default
+    expect(mounted.host.textContent).toContain("25% done");
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-101"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).toBeNull();
+
+    // Quick entry with @repo syntax
+    const quickInput = mounted.host.querySelector<HTMLInputElement>(
+      '[data-testid="taskboard-quick-entry-input"]',
+    )!;
+    await act(async () => {
+      setInputValue(quickInput, "@mobile Fix swipe");
+    });
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-quick-entry-submit"] button')
+        ?.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      { label: "taskboard:create" },
+      expect.objectContaining({
+        environmentId: "env-1",
+        input: expect.objectContaining({
+          title: "Fix swipe",
+          repo: "mobile",
+          status: "todo",
+        }),
+      }),
+      expect.anything(),
+    );
+
+    // Launch task into pre-filled mobile draft flow
+    const card = mounted.host.querySelector('[data-testid="taskboard-card-101"]')!;
+    const startButton = Array.from(card.querySelectorAll("button")).find(
+      (button) => button.textContent === "Start",
+    )!;
+    await act(async () => {
+      startButton.click();
+    });
+    expect(mocks.createNewTaskDraft).toHaveBeenCalledWith({
+      environmentId: "env-1",
+      projectId: "proj-1",
+    });
+    expect(mocks.setComposerDraftText).toHaveBeenCalledWith(
+      "draft-new-1",
+      expect.stringContaining("Task #101: Draft mobile taskboard"),
+    );
+    expect(mocks.navDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "PUSH",
+        payload: expect.objectContaining({
+          name: "Thread",
+          params: expect.objectContaining({
+            draft: expect.objectContaining({
+              draftId: "draft-new-1",
+              environmentId: "env-1",
+              projectId: "proj-1",
+            }),
+          }),
+        }),
+      }),
+    );
+
+    // Switch to In progress and Parked tabs
+    await act(async () => {
+      mounted.host.querySelector<HTMLButtonElement>('[data-testid="segment-doing"]')?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).not.toBeNull();
+
+    await act(async () => {
+      mounted.host.querySelector<HTMLButtonElement>('[data-testid="segment-parked"]')?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-103"]')).not.toBeNull();
+    expect(mounted.host.textContent).toContain("Waiting on server schema");
+
+    // Open Done modal & reopen task
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-done-button"]')
+        ?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-done-modal"]')).not.toBeNull();
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-reopen-104"] button')
+        ?.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      { label: "taskboard:reopen" },
+      expect.objectContaining({
+        environmentId: "env-1",
+        input: expect.objectContaining({ id: 104, status: "todo" }),
+      }),
+      expect.anything(),
+    );
+
+    // Open task detail modal from Done modal -> close task form & timeline thread jump
+    const doneCard = mounted.host.querySelector('[data-testid="taskboard-done-card-104"]')!;
+    const openDoneTaskButton = Array.from(doneCard.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Add contracts"),
+    )!;
+    await act(async () => {
+      openDoneTaskButton.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-detail-modal"]')).not.toBeNull();
+    expect(mounted.host.textContent).toContain("Relay #1 · Main thread claimed");
+
+    // Close task flow
+    await act(async () => {
+      mounted.host.querySelector<HTMLButtonElement>('[data-testid="detail-status-done"]')?.click();
+    });
+    const summaryInput = mounted.host.querySelector<HTMLInputElement>(
+      '[data-testid="taskboard-close-summary-input"]',
+    )!;
+    await act(async () => {
+      setInputValue(summaryInput, "All verified");
+    });
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-close-confirm"] button')
+        ?.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      { label: "taskboard:close" },
+      expect.objectContaining({
+        input: expect.objectContaining({ id: 101, summary: "All verified" }),
+      }),
+      expect.anything(),
+    );
+
+    // Click timeline relay thread baton
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="timeline-open-thread-1"]')
+        ?.click();
+    });
+    expect(mocks.navDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "PUSH",
+        payload: {
+          name: "Thread",
+          params: { environmentId: "env-1", threadId: "thread-55" },
+        },
+      }),
+    );
+
+    await mounted.unmount();
+  });
+
+  it("handles read-only PeerLinks environment gracefully", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    mocks.peerHostsState = {
+      directEnvironments: [{ environmentId: "env-host" as EnvironmentId, label: "Desktop" }],
+      peerHosts: [
+        {
+          hostEnvironmentId: "env-host" as EnvironmentId,
+          hostLabel: "Desktop",
+          links: [
+            {
+              environmentId: "env-peer-ro" as EnvironmentId,
+              label: "Build Box",
+              access: "read-only",
+              status: "reachable",
+            },
+          ],
+        },
+      ],
+      peerListsLoading: false,
+    };
+    mocks.peerListQuery.data = sampleSnapshot();
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={
+          {
+            key: "board",
+            name: "Taskboard",
+            params: { environmentId: "env-host", targetEnvironmentId: "env-peer-ro" },
+          } as never
+        }
+      />
+    ));
+    await mounted.render();
+
+    expect(mounted.host.querySelector('[data-testid="taskboard-readonly-notice"]')).not.toBeNull();
+    const quickInput = mounted.host.querySelector<HTMLInputElement>(
+      '[data-testid="taskboard-quick-entry-input"]',
+    )!;
+    expect(quickInput.disabled).toBe(true);
+    const card = mounted.host.querySelector('[data-testid="taskboard-card-101"]')!;
+    expect(card.textContent).not.toContain("Start");
+
+    await mounted.unmount();
+  });
+
+  it("renders TaskboardEntryButton with active count badge", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    const onPress = vi.fn();
+    const mounted = renderWithRegistry(() => <TaskboardEntryButton count={7} onPress={onPress} />);
+    await mounted.render();
+    const button = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="taskboard-entry-button"]',
+    )!;
+    expect(button.textContent).toContain("Taskboard");
+    expect(button.textContent).toContain("7");
+    await act(async () => {
+      button.click();
+    });
+    expect(onPress).toHaveBeenCalledTimes(1);
+    await mounted.unmount();
+  });
+});
+
+void Effect;

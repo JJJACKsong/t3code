@@ -122,6 +122,7 @@ import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
+import { TaskboardEntryButton } from "../taskboard/TaskboardEntryButton";
 
 interface HomeScreenProps {
   readonly includeNestedThreads?: boolean;
@@ -175,6 +176,8 @@ interface HomeScreenProps {
   readonly onDeletePendingTask: (pendingTask: PendingNewTask) => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
+  readonly onOpenTaskboard?: (() => void) | undefined;
+  readonly activeTaskboardCount?: number | undefined;
 }
 
 const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 72;
@@ -808,6 +811,15 @@ export function HomeScreen(props: HomeScreenProps) {
             }}
           >
             <View className="w-full max-w-[430px]">
+              {props.onOpenTaskboard && props.catalogState.hasConnections ? (
+                <View className="mb-4">
+                  <TaskboardEntryButton
+                    count={props.activeTaskboardCount ?? 0}
+                    onPress={props.onOpenTaskboard}
+                    pane={sidebarSurface ? "sidebar" : "screen"}
+                  />
+                </View>
+              ) : null}
               <EmptyState
                 title={emptyState.title}
                 detail={emptyState.detail}
@@ -870,6 +882,14 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+        />
+      ) : null}
+      {props.onOpenTaskboard ? (
+        <TaskboardEntryButton
+          count={props.activeTaskboardCount ?? 0}
+          onPress={props.onOpenTaskboard}
+          gutter={Platform.OS === "android" ? 0 : sidebarSurface ? 8 : 0}
+          pane={sidebarSurface ? "sidebar" : "screen"}
         />
       ) : null}
     </>

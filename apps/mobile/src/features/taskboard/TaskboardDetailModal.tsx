@@ -1,0 +1,741 @@
+import { RegistryContext } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  TaskboardDetail,
+  TaskboardEvent,
+  TaskboardStatus,
+  TaskboardTask,
+} from "@t3tools/contracts";
+import { msg, useGT, useMessages } from "gt-react-native";
+import { useContext, useState } from "react";
+import { Modal, Platform, Pressable, ScrollView, View } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { ErrorBanner } from "../../components/ui/ErrorBanner";
+import { Notice } from "../../components/ui/Notice";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { SheetHeader } from "../../components/ui/SheetHeader";
+import { cn } from "../../lib/cn";
+import { m } from "../../i18n/messages";
+import { useEnvironmentQuery } from "../../state/query";
+import { taskboardEnvironment } from "../../state/taskboard";
+import { canTransitionTaskStatus, type MobileTaskboardPermissions } from "./taskboard-mobile";
+import { TaskboardTimeline } from "./TaskboardTimeline";
+
+const STATUS_OPTIONS: ReadonlyArray<{ readonly value: TaskboardStatus; readonly label: string }> = [
+  { value: "todo", label: msg("To do") },
+  { value: "doing", label: msg("In progress") },
+  { value: "parked", label: msg("Parked") },
+  { value: "done", label: msg("Done") },
+];
+
+export function TaskboardDetailModal(props: {
+  readonly taskId: number | null;
+  readonly environmentId: EnvironmentId;
+  readonly targetEnvironmentId?: EnvironmentId | undefined;
+  readonly permissions: MobileTaskboardPermissions;
+  readonly nowMs: number;
+  readonly launchingTaskId: number | null;
+  readonly onClose: () => void;
+  readonly onLaunch: (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent>) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+}) {
+  const gt = useGT();
+  const detailQuery = useEnvironmentQuery(
+    props.taskId !== null
+      ? taskboardEnvironment.get({
+          environmentId: props.environmentId,
+          input: {
+            id: props.taskId,
+            ...(props.targetEnvironmentId
+              ? { targetEnvironmentId: props.targetEnvironmentId }
+              : {}),
+          },
+        })
+      : null,
+  );
+
+  if (props.taskId === null) return null;
+
+  const detail = detailQuery.data;
+  const isLoading = detailQuery.isPending && detail === null;
+
+  return (
+    <Modal
+      visible
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={props.onClose}
+    >
+      <SafeAreaProvider style={{ flex: 1 }}>
+        <View testID="taskboard-detail-modal" className="flex-1 bg-screen">
+          <SafeAreaView style={{ flex: 1 }}>
+            <SheetHeader
+              presentation="inline"
+              title={`#${props.taskId}`}
+              subtitle={detail?.task.repo.trim() ? detail.task.repo : undefined}
+              onClose={props.onClose}
+              accessibilityLabel={gt("Close task details")}
+            />
+            {detail ? (
+              <TaskboardDetailContent
+                key={`${props.environmentId}:${props.targetEnvironmentId ?? "local"}:${detail.task.id}`}
+                environmentId={props.environmentId}
+                targetEnvironmentId={props.targetEnvironmentId}
+                permissions={props.permissions}
+                detail={detail}
+                nowMs={props.nowMs}
+                isLaunching={props.launchingTaskId === detail.task.id}
+                onClose={props.onClose}
+                onLaunch={props.onLaunch}
+                onNavigateThread={props.onNavigateThread}
+              />
+            ) : isLoading ? (
+              <View className="flex-1 items-center justify-center gap-3 px-6">
+                <AppActivityIndicator />
+                <Text className="text-sm text-foreground-muted">{gt("Loading task…")}</Text>
+              </View>
+            ) : (
+              <View className="flex-1 justify-center px-4">
+                <EmptyState
+                  variant="card"
+                  title={detailQuery.error ? gt("Could not load task") : gt("Task not found")}
+                  detail={detailQuery.error ?? gt("This task may have been deleted.")}
+                  actionLabel={gt("Retry")}
+                  onAction={detailQuery.refresh}
+                />
+              </View>
+            )}
+          </SafeAreaView>
+        </View>
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+function TaskboardDetailContent(props: {
+  readonly environmentId: EnvironmentId;
+  readonly targetEnvironmentId: EnvironmentId | undefined;
+  readonly permissions: MobileTaskboardPermissions;
+  readonly detail: TaskboardDetail;
+  readonly nowMs: number;
+  readonly isLaunching: boolean;
+  readonly onClose: () => void;
+  readonly onLaunch: (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent>) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const registry = useContext(RegistryContext);
+  const { task, events } = props.detail;
+  const { permissions } = props;
+  const taskEnvId = props.targetEnvironmentId ?? props.environmentId;
+
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const [nextStepDraft, setNextStepDraft] = useState<string | null>(null);
+  const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
+  const [repoDraft, setRepoDraft] = useState<string | null>(null);
+
+  const [parkFormOpen, setParkFormOpen] = useState(false);
+  const [parkReasonInput, setParkReasonInput] = useState(task.parkReason);
+  const [closeFormOpen, setCloseFormOpen] = useState(false);
+  const [closeSummary, setCloseSummary] = useState(task.closeSummary);
+  const [closePrUrl, setClosePrUrl] = useState(task.prUrl);
+  const [closeCommit, setCloseCommit] = useState(task.closeCommit);
+
+  const [appendMode, setAppendMode] = useState<"note" | "commit">("note");
+  const [appendMessage, setAppendMessage] = useState("");
+  const [appendSha, setAppendSha] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const [busy, setBusy] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
+
+  const effectiveTitle = titleDraft ?? task.title;
+  const effectiveNextStep = nextStepDraft ?? task.nextStep;
+  const effectiveDescription = descriptionDraft ?? task.description;
+  const effectiveRepo = repoDraft ?? task.repo;
+
+  const runMutation = async (
+    command: (typeof taskboardEnvironment)[keyof typeof taskboardEnvironment] & {
+      readonly label: string;
+    },
+    input: Record<string, unknown>,
+  ): Promise<boolean> => {
+    setFeedbackError(null);
+    setFeedbackNotice(null);
+    setBusy(true);
+    const payload =
+      props.targetEnvironmentId !== undefined
+        ? { ...input, targetEnvironmentId: props.targetEnvironmentId }
+        : input;
+    const result = await runAtomCommand(
+      registry,
+      command as never,
+      { environmentId: props.environmentId, input: payload } as never,
+      { label: command.label, reportFailure: false, reportDefect: true },
+    );
+    setBusy(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        setFeedbackError(
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Task update failed")),
+        );
+      }
+      return false;
+    }
+    return true;
+  };
+
+  const handleSaveFields = async () => {
+    if (!permissions.canEditFields) return;
+    const trimmedTitle = effectiveTitle.trim();
+    if (!trimmedTitle) {
+      setFeedbackError(gt("Task title cannot be empty"));
+      return;
+    }
+    const ok = await runMutation(taskboardEnvironment.update, {
+      id: task.id,
+      title: trimmedTitle,
+      repo: effectiveRepo.trim(),
+      nextStep: effectiveNextStep.trim(),
+      description: effectiveDescription,
+      actor: "user",
+      envId: taskEnvId,
+    });
+    if (ok) {
+      setTitleDraft(null);
+      setRepoDraft(null);
+      setNextStepDraft(null);
+      setDescriptionDraft(null);
+      setFeedbackNotice(gt("Saved changes"));
+    }
+  };
+
+  const hasUnsavedFieldChanges =
+    (titleDraft !== null && titleDraft.trim() !== task.title) ||
+    (repoDraft !== null && repoDraft.trim() !== task.repo) ||
+    (nextStepDraft !== null && nextStepDraft.trim() !== task.nextStep) ||
+    (descriptionDraft !== null && descriptionDraft !== task.description);
+
+  const handleSelectStatus = async (nextStatus: TaskboardStatus) => {
+    setFeedbackError(null);
+    setFeedbackNotice(null);
+    if (nextStatus === task.status && nextStatus !== "done") {
+      setParkFormOpen(false);
+      setCloseFormOpen(false);
+      return;
+    }
+    const check = canTransitionTaskStatus(task.status, nextStatus, permissions);
+    if (!check.allowed) {
+      if (check.reason) setFeedbackNotice(resolve(check.reason));
+      return;
+    }
+    if (nextStatus === "done") {
+      setParkFormOpen(false);
+      setCloseFormOpen(true);
+      return;
+    }
+    if (nextStatus === "parked") {
+      setCloseFormOpen(false);
+      setParkFormOpen(true);
+      return;
+    }
+    setParkFormOpen(false);
+    setCloseFormOpen(false);
+    if (task.status === "done") {
+      await runMutation(taskboardEnvironment.reopen, {
+        id: task.id,
+        status: nextStatus,
+        actor: "user",
+        envId: taskEnvId,
+      });
+    } else {
+      await runMutation(taskboardEnvironment.update, {
+        id: task.id,
+        status: nextStatus,
+        actor: "user",
+        envId: taskEnvId,
+      });
+    }
+  };
+
+  const handleSubmitPark = async () => {
+    if (!permissions.canParkAndClose) return;
+    const ok = await runMutation(taskboardEnvironment.park, {
+      id: task.id,
+      reason: parkReasonInput.trim(),
+      actor: "user",
+      envId: taskEnvId,
+    });
+    if (ok) setParkFormOpen(false);
+  };
+
+  const handleSubmitClose = async () => {
+    if (!permissions.canParkAndClose) return;
+    if (!closeSummary.trim()) {
+      setFeedbackError(gt("Close summary cannot be empty"));
+      return;
+    }
+    const ok = await runMutation(taskboardEnvironment.close, {
+      id: task.id,
+      summary: closeSummary.trim(),
+      ...(closePrUrl.trim() ? { prUrl: closePrUrl.trim() } : {}),
+      ...(closeCommit.trim() ? { commitSha: closeCommit.trim() } : {}),
+      actor: "user",
+      envId: taskEnvId,
+    });
+    if (ok) setCloseFormOpen(false);
+  };
+
+  const handleAppendSubmit = async () => {
+    if (!permissions.canNoteAndCommit) return;
+    const text = appendMessage.trim();
+    if (!text) {
+      setFeedbackError(gt("Message cannot be empty"));
+      return;
+    }
+    const ok =
+      appendMode === "commit"
+        ? await runMutation(taskboardEnvironment.commit, {
+            id: task.id,
+            message: text,
+            ...(appendSha.trim() ? { commitSha: appendSha.trim() } : {}),
+            actor: "user",
+            envId: taskEnvId,
+          })
+        : await runMutation(taskboardEnvironment.note, {
+            id: task.id,
+            message: text,
+            actor: "user",
+            envId: taskEnvId,
+          });
+    if (ok) {
+      setAppendMessage("");
+      setAppendSha("");
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!permissions.canDelete) return;
+    const ok = await runMutation(taskboardEnvironment.delete, { id: task.id });
+    if (ok) props.onClose();
+  };
+
+  return (
+    <ScrollView
+      className="flex-1"
+      contentContainerClassName="gap-4 px-4 pt-2 pb-10"
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+    >
+      {feedbackError ? <ErrorBanner message={feedbackError} /> : null}
+      {feedbackNotice ? <Notice message={feedbackNotice} icon="info.circle" /> : null}
+      {permissions.isReadOnly ? (
+        <Notice
+          message={gt(
+            "This linked environment is read-only. You can inspect details and timelines.",
+          )}
+          icon="info.circle"
+        />
+      ) : permissions.isPeerTarget ? (
+        <Notice
+          message={gt(
+            "Linked environment: you can add notes, commits, park, close, or reopen. Editing fields, deleting, and launching require a direct connection.",
+          )}
+          icon="info.circle"
+        />
+      ) : null}
+
+      {/* Title + Status + Primary Launch */}
+      <View className="gap-3 rounded-xl border border-border-subtle bg-card p-3.5">
+        {permissions.canEditFields ? (
+          <TextInput
+            testID="taskboard-detail-title-input"
+            value={effectiveTitle}
+            onChangeText={setTitleDraft}
+            placeholder={gt("Task title")}
+            accessibilityLabel={gt("Task title")}
+            className="min-h-11 rounded-xl px-3 py-2 text-base font-t3-semibold"
+          />
+        ) : (
+          <Text className="text-base font-t3-semibold text-foreground">{task.title}</Text>
+        )}
+
+        <View className="flex-row flex-wrap gap-1.5">
+          {STATUS_OPTIONS.map((option) => {
+            const active = task.status === option.value;
+            const check = canTransitionTaskStatus(task.status, option.value, permissions);
+            return (
+              <Pressable
+                key={option.value}
+                testID={`detail-status-${option.value}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active, disabled: !check.allowed && !active }}
+                onPress={() => void handleSelectStatus(option.value)}
+                className={cn(
+                  "rounded-full border px-3 py-1.5 active:opacity-75",
+                  active
+                    ? "border-primary bg-primary"
+                    : check.allowed
+                      ? "border-border-subtle bg-screen"
+                      : "border-border-subtle bg-subtle opacity-50",
+                )}
+              >
+                <Text
+                  className={cn(
+                    "text-xs font-t3-medium",
+                    active ? "text-primary-foreground" : "text-foreground-secondary",
+                  )}
+                >
+                  {resolve(option.label)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {task.status !== "done" ? (
+          <View className="gap-1.5 pt-0.5">
+            <View testID="taskboard-detail-launch">
+              <Button
+                tone={task.status === "todo" ? "primary" : "secondary"}
+                icon={task.status === "todo" ? "play" : "arrow.up.right"}
+                label={
+                  task.status === "todo"
+                    ? gt("Start", { $context: "taskboard action" })
+                    : gt("Continue", { $context: "taskboard action" })
+                }
+                fullWidth
+                loading={props.isLaunching}
+                disabled={!permissions.canLaunch || props.isLaunching || busy}
+                onPress={() => props.onLaunch(task, events)}
+              />
+            </View>
+            {!permissions.canLaunch ? (
+              <Text className="text-center text-xs text-foreground-muted">
+                {gt("Direct connection required to start or continue a thread.")}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
+          <View className="gap-2 rounded-lg bg-subtle p-3">
+            {task.closeSummary.trim() ? (
+              <Text className="text-sm text-foreground">{task.closeSummary}</Text>
+            ) : null}
+            {permissions.canReopen ? (
+              <View testID="taskboard-detail-reopen">
+                <Button
+                  tone="secondary"
+                  size="compact"
+                  icon="arrow.uturn.backward"
+                  label={gt("Reopen task")}
+                  disabled={busy}
+                  onPress={() => void handleSelectStatus("todo")}
+                />
+              </View>
+            ) : null}
+          </View>
+        )}
+      </View>
+
+      {/* Park inline form */}
+      {parkFormOpen && permissions.canParkAndClose ? (
+        <View
+          testID="taskboard-park-form"
+          className="gap-2.5 rounded-xl border border-warning-border bg-card p-3.5"
+        >
+          <Text className="text-sm font-t3-semibold text-foreground">{gt("Park task")}</Text>
+          <TextInput
+            testID="taskboard-park-reason-input"
+            value={parkReasonInput}
+            onChangeText={setParkReasonInput}
+            placeholder={gt("Why is this paused? (optional)")}
+            accessibilityLabel={gt("Park reason")}
+            className="min-h-11 rounded-xl px-3 py-2 text-sm"
+          />
+          <View className="flex-row gap-2">
+            <View testID="taskboard-park-confirm">
+              <Button
+                tone="primary"
+                size="compact"
+                label={gt("Confirm park")}
+                disabled={busy}
+                onPress={() => void handleSubmitPark()}
+              />
+            </View>
+            <Button
+              tone="text"
+              size="compact"
+              label={gt("Cancel")}
+              onPress={() => setParkFormOpen(false)}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {/* Close / Archive inline form */}
+      {closeFormOpen && permissions.canParkAndClose ? (
+        <View
+          testID="taskboard-close-form"
+          className="gap-2.5 rounded-xl border border-border bg-card p-3.5"
+        >
+          <Text className="text-sm font-t3-semibold text-foreground">
+            {gt("Close & archive task")}
+          </Text>
+          <TextInput
+            testID="taskboard-close-summary-input"
+            multiline
+            value={closeSummary}
+            onChangeText={setCloseSummary}
+            placeholder={gt("Summary of what was completed (required)")}
+            accessibilityLabel={gt("Completion summary")}
+            textAlignVertical="top"
+            className="min-h-20 rounded-xl px-3 py-2.5 text-sm"
+          />
+          <TextInput
+            testID="taskboard-close-pr-input"
+            value={closePrUrl}
+            onChangeText={setClosePrUrl}
+            placeholder={gt("PR URL (optional)")}
+            accessibilityLabel={gt("PR URL")}
+            autoCapitalize="none"
+            className="min-h-11 rounded-xl px-3 py-2 text-sm"
+          />
+          <TextInput
+            testID="taskboard-close-sha-input"
+            value={closeCommit}
+            onChangeText={setCloseCommit}
+            placeholder={gt("Commit SHA (optional)")}
+            accessibilityLabel={gt("Commit SHA")}
+            autoCapitalize="none"
+            className="min-h-11 rounded-xl px-3 py-2 font-mono text-sm"
+          />
+          <View className="flex-row gap-2">
+            <View testID="taskboard-close-confirm">
+              <Button
+                tone="primary"
+                size="compact"
+                icon="checkmark.circle"
+                label={gt("Close task")}
+                disabled={busy || !closeSummary.trim()}
+                onPress={() => void handleSubmitClose()}
+              />
+            </View>
+            <Button
+              tone="text"
+              size="compact"
+              label={gt("Cancel")}
+              onPress={() => setCloseFormOpen(false)}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {/* Editable fields: Next step / Repo / Description */}
+      <View className="gap-3 rounded-xl border border-border-subtle bg-card p-3.5">
+        <View className="gap-1.5">
+          <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Next step")}</Text>
+          {permissions.canEditFields ? (
+            <TextInput
+              testID="taskboard-detail-next-step-input"
+              value={effectiveNextStep}
+              onChangeText={setNextStepDraft}
+              placeholder={gt("What should happen next?")}
+              accessibilityLabel={gt("Next step")}
+              className="min-h-11 rounded-xl px-3 py-2 text-sm"
+            />
+          ) : (
+            <Text className="text-sm text-foreground">{task.nextStep.trim() || gt("None")}</Text>
+          )}
+        </View>
+
+        <View className="gap-1.5">
+          <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Repository")}</Text>
+          {permissions.canEditFields ? (
+            <TextInput
+              testID="taskboard-detail-repo-input"
+              value={effectiveRepo}
+              onChangeText={setRepoDraft}
+              placeholder={gt("Repository tag (optional)")}
+              accessibilityLabel={gt("Repository")}
+              autoCapitalize="none"
+              className="min-h-11 rounded-xl px-3 py-2 text-sm"
+            />
+          ) : (
+            <Text className="text-sm text-foreground">{task.repo.trim() || gt("None")}</Text>
+          )}
+        </View>
+
+        <View className="gap-1.5">
+          <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Background")}</Text>
+          {permissions.canEditFields ? (
+            <TextInput
+              testID="taskboard-detail-description-input"
+              multiline
+              value={effectiveDescription}
+              onChangeText={setDescriptionDraft}
+              placeholder={gt("Context, links, acceptance criteria…")}
+              accessibilityLabel={gt("Background")}
+              textAlignVertical="top"
+              className="min-h-20 rounded-xl px-3 py-2.5 text-sm"
+            />
+          ) : (
+            <Text className="text-sm leading-relaxed text-foreground">
+              {task.description.trim() || gt("No background description.")}
+            </Text>
+          )}
+        </View>
+
+        {permissions.canEditFields && hasUnsavedFieldChanges ? (
+          <View testID="taskboard-detail-save-fields">
+            <Button
+              tone="primary"
+              size="compact"
+              icon="checkmark"
+              label={gt("Save changes")}
+              disabled={busy}
+              onPress={() => void handleSaveFields()}
+            />
+          </View>
+        ) : null}
+      </View>
+
+      {/* Add Note / Commit */}
+      {permissions.canNoteAndCommit ? (
+        <View className="gap-2.5 rounded-xl border border-border-subtle bg-card p-3.5">
+          <SegmentedControl
+            variant="card"
+            size="compact"
+            role="tab"
+            options={[
+              { value: "note", label: gt("Add note") },
+              { value: "commit", label: gt("Record commit") },
+            ]}
+            selected={appendMode}
+            onSelect={(value) => setAppendMode(value)}
+          />
+          <TextInput
+            testID="taskboard-append-message-input"
+            multiline
+            value={appendMessage}
+            onChangeText={setAppendMessage}
+            placeholder={
+              appendMode === "commit"
+                ? gt("What did this commit accomplish?")
+                : gt("Write a progress note…")
+            }
+            accessibilityLabel={
+              appendMode === "commit" ? gt("Commit message") : gt("Progress note")
+            }
+            textAlignVertical="top"
+            className="min-h-18 rounded-xl px-3 py-2 text-sm"
+          />
+          {appendMode === "commit" ? (
+            <TextInput
+              testID="taskboard-append-sha-input"
+              value={appendSha}
+              onChangeText={setAppendSha}
+              placeholder={gt("Commit SHA (optional)")}
+              accessibilityLabel={gt("Commit SHA")}
+              autoCapitalize="none"
+              className="min-h-11 rounded-xl px-3 py-2 font-mono text-sm"
+            />
+          ) : null}
+          <View testID="taskboard-append-submit">
+            <Button
+              tone="secondary"
+              size="compact"
+              icon={appendMode === "commit" ? "git.commit" : "plus.bubble"}
+              label={appendMode === "commit" ? gt("Add commit") : gt("Add note")}
+              disabled={busy || !appendMessage.trim()}
+              onPress={() => void handleAppendSubmit()}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {/* Timeline */}
+      <View className="gap-3 rounded-xl border border-border-subtle bg-card p-3.5">
+        <Text className="text-sm font-t3-semibold text-foreground">{gt("Timeline")}</Text>
+        <TaskboardTimeline
+          task={task}
+          events={events}
+          environmentId={taskEnvId}
+          nowMs={props.nowMs}
+          onNavigateThread={props.onNavigateThread}
+        />
+      </View>
+
+      {/* Delete section */}
+      <View className="gap-2 rounded-xl border border-border-subtle bg-card p-3.5">
+        {!permissions.canDelete ? (
+          <>
+            <View testID="taskboard-delete-button">
+              <Button
+                tone="danger"
+                size="compact"
+                icon="trash"
+                label={gt("Delete task")}
+                disabled
+                onPress={() => {}}
+              />
+            </View>
+            <Text className="text-xs text-foreground-muted">
+              {permissions.isReadOnly
+                ? gt("This linked environment is read-only.")
+                : gt("Deleting tasks is only available on directly connected environments.")}
+            </Text>
+          </>
+        ) : confirmDelete ? (
+          <View className="gap-2">
+            <Text className="text-xs text-danger-foreground">
+              {gt("Delete task #{id}? This removes its timeline permanently.", { id: task.id })}
+            </Text>
+            <View className="flex-row gap-2">
+              <View testID="taskboard-delete-confirm">
+                <Button
+                  tone="danger"
+                  size="compact"
+                  icon="trash"
+                  label={gt("Confirm delete")}
+                  disabled={busy}
+                  onPress={() => void handleDelete()}
+                />
+              </View>
+              <Button
+                tone="text"
+                size="compact"
+                label={gt("Cancel")}
+                onPress={() => setConfirmDelete(false)}
+              />
+            </View>
+          </View>
+        ) : (
+          <View testID="taskboard-delete-button">
+            <Button
+              tone="danger"
+              size="compact"
+              icon="trash"
+              label={gt("Delete task")}
+              disabled={busy}
+              onPress={() => setConfirmDelete(true)}
+            />
+          </View>
+        )}
+      </View>
+    </ScrollView>
+  );
+}

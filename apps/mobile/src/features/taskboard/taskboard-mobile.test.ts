@@ -1,0 +1,377 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  EnvironmentId,
+  ProjectId,
+  type TaskboardEvent,
+  type TaskboardTask,
+} from "@t3tools/contracts";
+import { decodeOptions } from "gt-react-native";
+import { describe, expect, it } from "vite-plus/test";
+
+import type { MessageResolver } from "../../i18n/messages";
+import {
+  buildTaskRelayPrompt,
+  buildTaskThreadTitle,
+  canTransitionTaskStatus,
+  computeTaskboardSummary,
+  countActiveTasksByStatus,
+  filterAndSortDoneTasks,
+  filterAndSortMobileTasks,
+  formatTaskRelativeTime,
+  isSafeHttpUrl,
+  isStaleDoingTask,
+  mergeTaskboardEnvironmentOptions,
+  parseQuickEntryInput,
+  projectTaskTimeline,
+  resolveActiveTaskboardEnvironment,
+  resolveMobileTaskboardPermissions,
+  resolveTargetProjectForTask,
+} from "./taskboard-mobile";
+
+const mockResolve = ((raw: string, vars?: Record<string, unknown>) => {
+  const decoded = decodeOptions(raw);
+  const text = typeof decoded?.$_source === "string" ? decoded.$_source : raw;
+  const params =
+    typeof decoded?.$_source === "string" ? (decoded as Record<string, unknown>) : vars;
+  if (!params) return text;
+  if (text.includes("{count, plural,")) {
+    const count = Number(params.count ?? 0);
+    if (text.includes("m ago")) return `${count}m ago`;
+    if (text.includes("h ago")) return `${count}h ago`;
+    if (text.includes("d ago")) return `${count}d ago`;
+  }
+  return text.replace(/\{(\w+)\}/g, (_, key: string) => String(params[key] ?? ""));
+}) as MessageResolver;
+
+function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
+  return {
+    id: 1,
+    title: "Implement mobile taskboard",
+    description: "Build native screen and modals",
+    status: "todo",
+    repo: "t3code",
+    projectId: "",
+    parkReason: "",
+    nextStep: "Add quick entry",
+    currentThreadId: "",
+    currentThreadTitle: "",
+    closeSummary: "",
+    prUrl: "",
+    closeCommit: "",
+    closedThreadId: "",
+    sortOrder: 100,
+    createdAt: "2026-12-10T00:00:00.000Z",
+    updatedAt: "2026-12-10T02:00:00.000Z",
+    closedAt: null,
+    relayCount: 1,
+    commitCount: 2,
+    ...overrides,
+  };
+}
+
+function makeEvent(overrides: Partial<TaskboardEvent> = {}): TaskboardEvent {
+  return {
+    id: 1,
+    taskId: 1,
+    kind: "created",
+    actor: "user",
+    threadId: "",
+    threadTitle: "",
+    envId: "",
+    repo: "",
+    commitSha: "",
+    prUrl: "",
+    message: "",
+    createdAt: "2026-12-10T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("taskboard-mobile pure logic", () => {
+  it("parses @repo quick entry and rejects empty titles", () => {
+    expect(parseQuickEntryInput("  @t3code  Fix mobile header  ")).toEqual({
+      ok: true,
+      repo: "t3code",
+      title: "Fix mobile header",
+    });
+    expect(parseQuickEntryInput("Plain task", "fallback-repo")).toEqual({
+      ok: true,
+      repo: "fallback-repo",
+      title: "Plain task",
+    });
+    expect(parseQuickEntryInput("   ")).toEqual({ ok: false });
+    expect(parseQuickEntryInput("@t3code")).toEqual({ ok: false });
+  });
+
+  it("filters, searches, counts, and sorts active & done tasks", () => {
+    const tasks = [
+      makeTask({ id: 3, status: "todo", repo: "web", sortOrder: 200, title: "Web polish" }),
+      makeTask({ id: 1, status: "todo", repo: "mobile", sortOrder: 100, title: "Mobile UI" }),
+      makeTask({ id: 2, status: "doing", repo: "mobile", sortOrder: 50, title: "Sync atoms" }),
+      makeTask({ id: 4, status: "parked", repo: "server", parkReason: "Waiting on schema" }),
+      makeTask({
+        id: 5,
+        status: "done",
+        repo: "mobile",
+        title: "Shipped auth",
+        closeSummary: "Merged PR #12",
+        closedAt: "2026-12-10T05:00:00.000Z",
+      }),
+      makeTask({
+        id: 6,
+        status: "done",
+        repo: "web",
+        title: "Old task",
+        closedAt: "2026-12-09T05:00:00.000Z",
+      }),
+    ];
+
+    expect(filterAndSortMobileTasks(tasks, { status: "todo" }).map((task) => task.id)).toEqual([
+      1, 3,
+    ]);
+    expect(
+      filterAndSortMobileTasks(tasks, { status: "todo", repoFilter: "mobile" }).map(
+        (task) => task.id,
+      ),
+    ).toEqual([1]);
+    expect(
+      filterAndSortMobileTasks(tasks, { status: "doing", searchQuery: "#2" }).map(
+        (task) => task.id,
+      ),
+    ).toEqual([2]);
+    expect(countActiveTasksByStatus(tasks, { repoFilter: "mobile" })).toEqual({
+      todo: 1,
+      doing: 1,
+      parked: 0,
+    });
+    expect(filterAndSortDoneTasks(tasks).map((task) => task.id)).toEqual([5, 6]);
+    expect(filterAndSortDoneTasks(tasks, "PR #12").map((task) => task.id)).toEqual([5]);
+  });
+
+  it("computes summary metrics accurately", () => {
+    const empty = computeTaskboardSummary([]);
+    expect(empty.total).toBe(0);
+    expect(empty.completionRate).toBe(0);
+
+    const summary = computeTaskboardSummary([
+      makeTask({ id: 1, status: "done", relayCount: 2, commitCount: 3 }),
+      makeTask({ id: 2, status: "doing", relayCount: 1, commitCount: 1 }),
+      makeTask({ id: 3, status: "todo", relayCount: 0, commitCount: 0 }),
+      makeTask({ id: 4, status: "parked", relayCount: 1, commitCount: 0 }),
+    ]);
+    expect(summary).toMatchObject({
+      total: 4,
+      todo: 1,
+      doing: 1,
+      parked: 1,
+      done: 1,
+      active: 3,
+      completionRate: 25,
+      totalRelays: 4,
+      totalCommits: 4,
+      donePct: 25,
+      doingPct: 25,
+      todoPct: 25,
+      parkedPct: 25,
+    });
+  });
+
+  it("merges direct and peer link environments, preferring direct and healthiest peers", () => {
+    const envLocal = EnvironmentId.make("env-local");
+    const envPeer = EnvironmentId.make("env-peer");
+    const envHostA = EnvironmentId.make("env-host-a");
+    const envHostB = EnvironmentId.make("env-host-b");
+
+    const options = mergeTaskboardEnvironmentOptions({
+      directEnvironments: [{ environmentId: envLocal, label: "MacBook" }],
+      peerHosts: [
+        {
+          hostEnvironmentId: envHostA,
+          hostLabel: "Host A",
+          links: [
+            {
+              environmentId: envLocal,
+              label: "MacBook Duplicate",
+              access: "full-access",
+              status: "reachable",
+            },
+            {
+              environmentId: envPeer,
+              label: "GPU Box",
+              access: "read-only",
+              status: "unreachable",
+            },
+          ],
+        },
+        {
+          hostEnvironmentId: envHostB,
+          hostLabel: "Host B",
+          links: [
+            { environmentId: envPeer, label: "GPU Box", access: "auto", status: "reachable" },
+          ],
+        },
+      ],
+    });
+
+    expect(options).toHaveLength(2);
+    expect(options[0]).toMatchObject({ kind: "direct", environmentId: envLocal, readOnly: false });
+    expect(options[1]).toMatchObject({
+      kind: "peer",
+      environmentId: envPeer,
+      hostEnvironmentId: envHostB,
+      readOnly: false,
+      supportsEditAndDelete: false,
+    });
+
+    expect(
+      resolveActiveTaskboardEnvironment({
+        options: [options[0]!],
+        requestedEnv: envPeer,
+        defaultEnvironmentId: envLocal,
+        peerListsLoading: true,
+      }),
+    ).toEqual({ status: "resolving", option: null });
+
+    expect(
+      resolveActiveTaskboardEnvironment({
+        options,
+        requestedEnv: envPeer,
+        defaultEnvironmentId: envLocal,
+        peerListsLoading: false,
+      }),
+    ).toEqual({ status: "resolved", option: options[1]! });
+  });
+
+  it("resolves permissions and status transition guards for direct, writable peer, and read-only peer", () => {
+    const env1 = EnvironmentId.make("env-1");
+    const host = EnvironmentId.make("env-host");
+    const directPerms = resolveMobileTaskboardPermissions({
+      kind: "direct",
+      environmentId: env1,
+      hostEnvironmentId: undefined,
+      hostLabel: undefined,
+      label: "Local",
+      readOnly: false,
+      supportsEditAndDelete: true,
+      access: undefined,
+      linkStatus: undefined,
+    });
+    expect(directPerms.canLaunch).toBe(true);
+    expect(directPerms.canDelete).toBe(true);
+    expect(canTransitionTaskStatus("todo", "doing", directPerms).allowed).toBe(true);
+
+    const peerWritablePerms = resolveMobileTaskboardPermissions({
+      kind: "peer",
+      environmentId: env1,
+      hostEnvironmentId: host,
+      hostLabel: "Host",
+      label: "Remote",
+      readOnly: false,
+      supportsEditAndDelete: false,
+      access: "auto",
+      linkStatus: "reachable",
+    });
+    expect(peerWritablePerms.canCreate).toBe(true);
+    expect(peerWritablePerms.canLaunch).toBe(false);
+    expect(peerWritablePerms.canDelete).toBe(false);
+    expect(canTransitionTaskStatus("todo", "doing", peerWritablePerms).allowed).toBe(false);
+    expect(canTransitionTaskStatus("todo", "parked", peerWritablePerms).allowed).toBe(true);
+    expect(canTransitionTaskStatus("done", "todo", peerWritablePerms).allowed).toBe(true);
+
+    const peerReadOnlyPerms = resolveMobileTaskboardPermissions({
+      kind: "peer",
+      environmentId: env1,
+      hostEnvironmentId: host,
+      hostLabel: "Host",
+      label: "Readonly",
+      readOnly: true,
+      supportsEditAndDelete: false,
+      access: "read-only",
+      linkStatus: "reachable",
+    });
+    expect(peerReadOnlyPerms.isReadOnly).toBe(true);
+    expect(peerReadOnlyPerms.canCreate).toBe(false);
+    expect(peerReadOnlyPerms.canReopen).toBe(false);
+    expect(canTransitionTaskStatus("todo", "done", peerReadOnlyPerms).allowed).toBe(false);
+  });
+
+  it("projects relay timeline, formats prompts, resolves projects, and formats relative time", () => {
+    const task = makeTask({
+      id: 42,
+      title: "Fix sync lag",
+      repo: "t3code",
+      description: "Reconcile snapshots cleanly",
+      nextStep: "Run integration tests",
+      currentThreadId: "thread-2",
+      currentThreadTitle: "Relay #2",
+    });
+    const events: TaskboardEvent[] = [
+      makeEvent({ id: 1, kind: "created" }),
+      makeEvent({
+        id: 2,
+        kind: "claim",
+        threadId: "thread-1",
+        threadTitle: "Init",
+        envId: "env-1",
+      }),
+      makeEvent({
+        id: 3,
+        kind: "commit",
+        commitSha: "abcdef1234567",
+        message: "Added batching",
+      }),
+      makeEvent({
+        id: 4,
+        kind: "handoff",
+        threadId: "thread-2",
+        threadTitle: "Old title",
+        envId: "env-1",
+      }),
+    ];
+    const timeline = projectTaskTimeline(task, events);
+    expect(timeline.roundByEventId.get(2)).toBe(1);
+    expect(timeline.roundByEventId.get(4)).toBe(2);
+    expect(timeline.relays).toHaveLength(2);
+    expect(timeline.relays[1]?.threadTitle).toBe("Relay #2");
+
+    expect(buildTaskThreadTitle(task)).toBe("#42 Fix sync lag");
+    const prompt = buildTaskRelayPrompt(task, events);
+    expect(prompt).toContain("Task #42: Fix sync lag");
+    expect(prompt).toContain("Next step: Run integration tests");
+    expect(prompt).toContain("commit [abcdef1]: Added batching");
+
+    const envId = EnvironmentId.make("env-1");
+    const projects: EnvironmentProject[] = [
+      {
+        id: ProjectId.make("proj-1"),
+        environmentId: envId,
+        title: "T3 Code",
+        workspaceRoot: "/Users/dev/t3code",
+        repositoryIdentity: {
+          provider: "github",
+          owner: "t3tools",
+          name: "t3code",
+          displayName: "t3tools/t3code",
+        },
+        scripts: [],
+        isScratch: false,
+      } as unknown as EnvironmentProject,
+    ];
+    expect(resolveTargetProjectForTask(task, projects, envId)?.id).toBe("proj-1");
+
+    expect(isSafeHttpUrl("https://github.com/org/repo/pull/1")).toBe(true);
+    expect(isSafeHttpUrl("javascript:alert(1)")).toBe(false);
+
+    const now = Date.parse("2026-12-10T06:00:00.000Z");
+    expect(
+      isStaleDoingTask(makeTask({ status: "doing", updatedAt: "2026-12-01T00:00:00.000Z" }), now),
+    ).toBe(true);
+    expect(
+      isStaleDoingTask(makeTask({ status: "todo", updatedAt: "2026-12-01T00:00:00.000Z" }), now),
+    ).toBe(false);
+    expect(formatTaskRelativeTime("2026-12-10T05:59:30.000Z", now, mockResolve)).toBe("just now");
+    expect(formatTaskRelativeTime("2026-12-10T05:50:00.000Z", now, mockResolve)).toBe("10m ago");
+    expect(formatTaskRelativeTime("2026-12-10T03:00:00.000Z", now, mockResolve)).toBe("3h ago");
+    expect(formatTaskRelativeTime("2026-12-08T06:00:00.000Z", now, mockResolve)).toBe("2d ago");
+  });
+});
