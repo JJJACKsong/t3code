@@ -10,6 +10,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { formatTaskRelativeTime, isSafeHttpUrl, projectTaskTimeline } from "./taskboard-mobile";
 
+const ACTIVITY_PAGE_SIZE = 20;
+
 function eventNodeIcon(kind: TaskboardEvent["kind"]): AppSymbolName {
   switch (kind) {
     case "claim":
@@ -54,8 +56,9 @@ export function TaskboardTimeline(props: {
   const gt = useGT();
   const resolve = useMessages();
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const ordered = [...props.events].sort((a, b) => a.id - b.id);
-  const { roundByEventId } = projectTaskTimeline(props.task, ordered);
+  const [visibleCount, setVisibleCount] = useState(ACTIVITY_PAGE_SIZE);
+  const { ordered, roundByEventId } = projectTaskTimeline(props.task, props.events);
+  const visible = ordered.slice(-visibleCount);
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -77,8 +80,21 @@ export function TaskboardTimeline(props: {
 
   return (
     <View testID="taskboard-timeline" className="gap-0">
-      {ordered.map((event, index) => {
-        const isLast = index === ordered.length - 1;
+      {ordered.length > visible.length ? (
+        <Pressable
+          testID="taskboard-load-earlier"
+          accessibilityRole="button"
+          onPress={() => setVisibleCount((count) => count + ACTIVITY_PAGE_SIZE)}
+          className="mb-3 min-h-11 flex-row items-center justify-center gap-1.5 rounded-xl bg-subtle active:opacity-70"
+        >
+          <SymbolView name="chevron.up" size={12} tintColorClassName="accent-primary" />
+          <Text className="text-xs font-t3-medium text-primary-text">
+            {gt("Load earlier activity")}
+          </Text>
+        </Pressable>
+      ) : null}
+      {visible.map((event, index) => {
+        const isLast = index === visible.length - 1;
         const round = roundByEventId.get(event.id);
         const targetEnvId = event.envId.trim() || String(props.environmentId);
         const prSafe = isSafeHttpUrl(event.prUrl);

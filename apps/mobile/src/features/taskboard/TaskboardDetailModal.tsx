@@ -14,14 +14,13 @@ import type {
 } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useContext, useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, View } from "react-native";
+import { Modal, Pressable, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { Notice } from "../../components/ui/Notice";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -30,6 +29,7 @@ import { m } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { canTransitionTaskStatus, type MobileTaskboardPermissions } from "./taskboard-mobile";
+import { TaskboardDetailScroll } from "./TaskboardDetailScroll";
 import { TaskboardTimeline } from "./TaskboardTimeline";
 
 const STATUS_OPTIONS: ReadonlyArray<{ readonly value: TaskboardStatus; readonly label: string }> = [
@@ -80,13 +80,14 @@ export function TaskboardDetailModal(props: {
       <SafeAreaProvider style={{ flex: 1 }}>
         <View testID="taskboard-detail-modal" className="flex-1 bg-screen">
           <SafeAreaView style={{ flex: 1 }}>
-            <SheetHeader
-              presentation="inline"
-              title={`#${props.taskId}`}
-              subtitle={detail?.task.repo.trim() ? detail.task.repo : undefined}
-              onClose={props.onClose}
-              accessibilityLabel={gt("Close task details")}
-            />
+            {!detail ? (
+              <SheetHeader
+                presentation="inline"
+                title={`#${props.taskId}`}
+                onClose={props.onClose}
+                accessibilityLabel={gt("Close task details")}
+              />
+            ) : null}
             {detail ? (
               <TaskboardDetailContent
                 key={`${props.environmentId}:${props.targetEnvironmentId ?? "local"}:${detail.task.id}`}
@@ -144,6 +145,7 @@ function TaskboardDetailContent(props: {
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [nextStepDraft, setNextStepDraft] = useState<string | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
+  const [backgroundExpanded, setBackgroundExpanded] = useState(false);
   const [repoDraft, setRepoDraft] = useState<string | null>(null);
 
   const [parkFormOpen, setParkFormOpen] = useState(false);
@@ -166,6 +168,9 @@ function TaskboardDetailContent(props: {
   const effectiveNextStep = nextStepDraft ?? task.nextStep;
   const effectiveDescription = descriptionDraft ?? task.description;
   const effectiveRepo = repoDraft ?? task.repo;
+  const longBackground =
+    task.description.length > 160 || task.description.split("\n", 6).length > 5;
+  const showBackground = !longBackground || backgroundExpanded;
 
   const runMutation = async (
     command: (typeof taskboardEnvironment)[keyof typeof taskboardEnvironment] & {
@@ -215,10 +220,10 @@ function TaskboardDetailContent(props: {
       envId: taskEnvId,
     });
     if (ok) {
-      setTitleDraft(null);
-      setRepoDraft(null);
-      setNextStepDraft(null);
-      setDescriptionDraft(null);
+      setTitleDraft((draft) => (draft === titleDraft ? null : draft));
+      setRepoDraft((draft) => (draft === repoDraft ? null : draft));
+      setNextStepDraft((draft) => (draft === nextStepDraft ? null : draft));
+      setDescriptionDraft((draft) => (draft === descriptionDraft ? null : draft));
       setFeedbackNotice(gt("Saved changes"));
     }
   };
@@ -333,16 +338,8 @@ function TaskboardDetailContent(props: {
     if (ok) props.onClose();
   };
 
-  return (
-    <ScrollView
-      className="flex-1"
-      contentContainerClassName="gap-4 px-4 pt-2 pb-10"
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-    >
-      {feedbackError ? <ErrorBanner message={feedbackError} /> : null}
-      {feedbackNotice ? <Notice message={feedbackNotice} icon="info.circle" /> : null}
+  const overview = (
+    <>
       {permissions.isReadOnly ? (
         <Notice
           message={gt(
@@ -364,6 +361,11 @@ function TaskboardDetailContent(props: {
         {permissions.canEditFields ? (
           <TextInput
             testID="taskboard-detail-title-input"
+            multiline
+            scrollEnabled={false}
+            textAlignVertical="top"
+            submitBehavior="blurAndSubmit"
+            returnKeyType="done"
             value={effectiveTitle}
             onChangeText={setTitleDraft}
             placeholder={gt("Task title")}
@@ -386,7 +388,7 @@ function TaskboardDetailContent(props: {
                 accessibilityState={{ selected: active, disabled: !check.allowed && !active }}
                 onPress={() => void handleSelectStatus(option.value)}
                 className={cn(
-                  "rounded-full border px-3 py-1.5 active:opacity-75",
+                  "min-h-10 justify-center rounded-full border px-3 py-1.5 active:opacity-75",
                   active
                     ? "border-primary bg-primary"
                     : check.allowed
@@ -543,199 +545,254 @@ function TaskboardDetailContent(props: {
           </View>
         </View>
       ) : null}
+    </>
+  );
 
-      {/* Editable fields: Next step / Repo / Description */}
-      <View className="gap-3 rounded-xl border border-border-subtle bg-card p-3.5">
-        <View className="gap-1.5">
-          <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Next step")}</Text>
-          {permissions.canEditFields ? (
-            <TextInput
-              testID="taskboard-detail-next-step-input"
-              value={effectiveNextStep}
-              onChangeText={setNextStepDraft}
-              placeholder={gt("What should happen next?")}
-              accessibilityLabel={gt("Next step")}
-              className="min-h-11 rounded-xl px-3 py-2 text-sm"
-            />
-          ) : (
-            <Text className="text-sm text-foreground">{task.nextStep.trim() || gt("None")}</Text>
-          )}
-        </View>
-
-        <View className="gap-1.5">
-          <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Repository")}</Text>
-          {permissions.canEditFields ? (
-            <TextInput
-              testID="taskboard-detail-repo-input"
-              value={effectiveRepo}
-              onChangeText={setRepoDraft}
-              placeholder={gt("Repository tag (optional)")}
-              accessibilityLabel={gt("Repository")}
-              autoCapitalize="none"
-              className="min-h-11 rounded-xl px-3 py-2 text-sm"
-            />
-          ) : (
-            <Text className="text-sm text-foreground">{task.repo.trim() || gt("None")}</Text>
-          )}
-        </View>
-
-        <View className="gap-1.5">
-          <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Background")}</Text>
-          {permissions.canEditFields ? (
-            <TextInput
-              testID="taskboard-detail-description-input"
-              multiline
-              value={effectiveDescription}
-              onChangeText={setDescriptionDraft}
-              placeholder={gt("Context, links, acceptance criteria…")}
-              accessibilityLabel={gt("Background")}
-              textAlignVertical="top"
-              className="min-h-20 rounded-xl px-3 py-2.5 text-sm"
-            />
-          ) : (
-            <Text className="text-sm leading-relaxed text-foreground">
-              {task.description.trim() || gt("No background description.")}
-            </Text>
-          )}
-        </View>
-
-        {permissions.canEditFields && hasUnsavedFieldChanges ? (
-          <View testID="taskboard-detail-save-fields">
-            <Button
-              tone="primary"
-              size="compact"
-              icon="checkmark"
-              label={gt("Save changes")}
-              disabled={busy}
-              onPress={() => void handleSaveFields()}
-            />
-          </View>
-        ) : null}
+  const fields = (
+    <>
+      <View className="gap-1.5">
+        <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Next step")}</Text>
+        {permissions.canEditFields ? (
+          <TextInput
+            testID="taskboard-detail-next-step-input"
+            multiline
+            scrollEnabled={false}
+            textAlignVertical="top"
+            submitBehavior="blurAndSubmit"
+            returnKeyType="done"
+            value={effectiveNextStep}
+            onChangeText={setNextStepDraft}
+            placeholder={gt("What should happen next?")}
+            accessibilityLabel={gt("Next step")}
+            className="min-h-11 rounded-xl px-3 py-2 text-sm"
+          />
+        ) : (
+          <Text className="text-sm text-foreground">{task.nextStep.trim() || gt("None")}</Text>
+        )}
       </View>
 
-      {/* Add Note / Commit */}
-      {permissions.canNoteAndCommit ? (
-        <View className="gap-2.5 rounded-xl border border-border-subtle bg-card p-3.5">
-          <SegmentedControl
-            variant="card"
-            size="compact"
-            role="tab"
-            options={[
-              { value: "note", label: gt("Add note") },
-              { value: "commit", label: gt("Record commit") },
-            ]}
-            selected={appendMode}
-            onSelect={(value) => setAppendMode(value)}
-          />
+      <View className="gap-1.5">
+        <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Repository")}</Text>
+        {permissions.canEditFields ? (
           <TextInput
-            testID="taskboard-append-message-input"
-            multiline
-            value={appendMessage}
-            onChangeText={setAppendMessage}
-            placeholder={
-              appendMode === "commit"
-                ? gt("What did this commit accomplish?")
-                : gt("Write a progress note…")
-            }
-            accessibilityLabel={
-              appendMode === "commit" ? gt("Commit message") : gt("Progress note")
-            }
-            textAlignVertical="top"
-            className="min-h-18 rounded-xl px-3 py-2 text-sm"
+            testID="taskboard-detail-repo-input"
+            value={effectiveRepo}
+            onChangeText={setRepoDraft}
+            placeholder={gt("Repository tag (optional)")}
+            accessibilityLabel={gt("Repository")}
+            autoCapitalize="none"
+            className="min-h-11 rounded-xl px-3 py-2 text-sm"
           />
-          {appendMode === "commit" ? (
-            <TextInput
-              testID="taskboard-append-sha-input"
-              value={appendSha}
-              onChangeText={setAppendSha}
-              placeholder={gt("Commit SHA (optional)")}
-              accessibilityLabel={gt("Commit SHA")}
-              autoCapitalize="none"
-              className="min-h-11 rounded-xl px-3 py-2 font-mono text-sm"
-            />
-          ) : null}
-          <View testID="taskboard-append-submit">
-            <Button
-              tone="secondary"
-              size="compact"
-              icon={appendMode === "commit" ? "git.commit" : "plus.bubble"}
-              label={appendMode === "commit" ? gt("Add commit") : gt("Add note")}
-              disabled={busy || !appendMessage.trim()}
-              onPress={() => void handleAppendSubmit()}
-            />
-          </View>
-        </View>
-      ) : null}
+        ) : (
+          <Text className="text-sm text-foreground">{task.repo.trim() || gt("None")}</Text>
+        )}
+      </View>
 
-      {/* Timeline */}
-      <View className="gap-3 rounded-xl border border-border-subtle bg-card p-3.5">
-        <Text className="text-sm font-t3-semibold text-foreground">{gt("Timeline")}</Text>
-        <TaskboardTimeline
-          task={task}
-          events={events}
-          environmentId={taskEnvId}
-          nowMs={props.nowMs}
-          onNavigateThread={props.onNavigateThread}
+      <View className="gap-1.5">
+        {longBackground ? (
+          <Pressable
+            testID="taskboard-detail-toggle-background"
+            accessibilityRole="button"
+            accessibilityLabel={
+              showBackground ? gt("Collapse description") : gt("Expand description")
+            }
+            accessibilityState={{ expanded: showBackground }}
+            onPress={() => setBackgroundExpanded(!backgroundExpanded)}
+            className="min-h-11 flex-row items-center justify-between gap-2 active:opacity-70"
+          >
+            <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Background")}</Text>
+            <Text className="text-xs font-t3-medium text-primary-text">
+              {showBackground ? gt("Show less") : gt("Show more")}
+            </Text>
+          </Pressable>
+        ) : (
+          <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Background")}</Text>
+        )}
+        {showBackground && permissions.canEditFields ? (
+          <TextInput
+            testID="taskboard-detail-description-input"
+            multiline
+            scrollEnabled={false}
+            value={effectiveDescription}
+            onChangeText={setDescriptionDraft}
+            placeholder={gt("Context, links, acceptance criteria…")}
+            accessibilityLabel={gt("Background")}
+            textAlignVertical="top"
+            className="min-h-20 rounded-xl px-3 py-2.5 text-sm"
+          />
+        ) : (
+          <Text
+            numberOfLines={showBackground ? undefined : 4}
+            className="text-sm leading-relaxed text-foreground"
+          >
+            {effectiveDescription.trim() || gt("No background description.")}
+          </Text>
+        )}
+      </View>
+    </>
+  );
+
+  const append = permissions.canNoteAndCommit ? (
+    <>
+      <SegmentedControl
+        variant="card"
+        size="compact"
+        role="tab"
+        options={[
+          { value: "note", label: gt("Add note") },
+          { value: "commit", label: gt("Record commit") },
+        ]}
+        selected={appendMode}
+        onSelect={(value) => setAppendMode(value)}
+      />
+      <TextInput
+        testID="taskboard-append-message-input"
+        multiline
+        value={appendMessage}
+        onChangeText={setAppendMessage}
+        placeholder={
+          appendMode === "commit"
+            ? gt("What did this commit accomplish?")
+            : gt("Write a progress note…")
+        }
+        accessibilityLabel={appendMode === "commit" ? gt("Commit message") : gt("Progress note")}
+        textAlignVertical="top"
+        className="min-h-18 rounded-xl px-3 py-2 text-sm"
+      />
+      {appendMode === "commit" ? (
+        <TextInput
+          testID="taskboard-append-sha-input"
+          value={appendSha}
+          onChangeText={setAppendSha}
+          placeholder={gt("Commit SHA (optional)")}
+          accessibilityLabel={gt("Commit SHA")}
+          autoCapitalize="none"
+          className="min-h-11 rounded-xl px-3 py-2 font-mono text-sm"
+        />
+      ) : null}
+      <View testID="taskboard-append-submit">
+        <Button
+          tone="secondary"
+          size="compact"
+          icon={appendMode === "commit" ? "git.commit" : "plus.bubble"}
+          label={appendMode === "commit" ? gt("Add commit") : gt("Add note")}
+          disabled={busy || !appendMessage.trim()}
+          onPress={() => void handleAppendSubmit()}
         />
       </View>
+    </>
+  ) : null;
 
-      {/* Delete section */}
-      <View className="gap-2 rounded-xl border border-border-subtle bg-card p-3.5">
-        {!permissions.canDelete ? (
-          <>
+  const timeline = (
+    <>
+      <Text className="text-sm font-t3-semibold text-foreground">{gt("Timeline")}</Text>
+      <TaskboardTimeline
+        task={task}
+        events={events}
+        environmentId={taskEnvId}
+        nowMs={props.nowMs}
+        onNavigateThread={props.onNavigateThread}
+      />
+    </>
+  );
+
+  return (
+    <>
+      <SheetHeader
+        presentation="inline"
+        title={`#${task.id}`}
+        subtitle={task.repo.trim() ? task.repo : undefined}
+        onClose={props.onClose}
+        accessibilityLabel={gt("Close task details")}
+        trailing={
+          permissions.canEditFields && hasUnsavedFieldChanges ? (
+            <View testID="taskboard-detail-save-fields">
+              <Button
+                tone="primary"
+                size="compact"
+                label={gt("Save")}
+                accessibilityLabel={gt("Save changes")}
+                disabled={busy}
+                onPress={() => void handleSaveFields()}
+              />
+            </View>
+          ) : null
+        }
+      />
+      {feedbackError ? (
+        <Notice tone="danger" message={feedbackError} onDismiss={() => setFeedbackError(null)} />
+      ) : null}
+      {feedbackNotice ? (
+        <Notice
+          message={feedbackNotice}
+          icon="info.circle"
+          onDismiss={() => setFeedbackNotice(null)}
+        />
+      ) : null}
+      <TaskboardDetailScroll
+        overview={overview}
+        fields={fields}
+        append={append}
+        timeline={timeline}
+        hasEvents={events.length > 0}
+      >
+        <View className="gap-2 rounded-xl border border-border-subtle bg-card p-3.5">
+          {!permissions.canDelete ? (
+            <>
+              <View testID="taskboard-delete-button">
+                <Button
+                  tone="danger"
+                  size="compact"
+                  icon="trash"
+                  label={gt("Delete task")}
+                  disabled
+                  onPress={() => {}}
+                />
+              </View>
+              <Text className="text-xs text-foreground-muted">
+                {permissions.isReadOnly
+                  ? gt("This linked environment is read-only.")
+                  : gt("Deleting tasks is only available on directly connected environments.")}
+              </Text>
+            </>
+          ) : confirmDelete ? (
+            <View className="gap-2">
+              <Text className="text-xs text-danger-foreground">
+                {gt("Delete task #{id}? This removes its timeline permanently.", { id: task.id })}
+              </Text>
+              <View className="flex-row gap-2">
+                <View testID="taskboard-delete-confirm">
+                  <Button
+                    tone="danger"
+                    size="compact"
+                    icon="trash"
+                    label={gt("Confirm delete")}
+                    disabled={busy}
+                    onPress={() => void handleDelete()}
+                  />
+                </View>
+                <Button
+                  tone="text"
+                  size="compact"
+                  label={gt("Cancel")}
+                  onPress={() => setConfirmDelete(false)}
+                />
+              </View>
+            </View>
+          ) : (
             <View testID="taskboard-delete-button">
               <Button
                 tone="danger"
                 size="compact"
                 icon="trash"
                 label={gt("Delete task")}
-                disabled
-                onPress={() => {}}
+                disabled={busy}
+                onPress={() => setConfirmDelete(true)}
               />
             </View>
-            <Text className="text-xs text-foreground-muted">
-              {permissions.isReadOnly
-                ? gt("This linked environment is read-only.")
-                : gt("Deleting tasks is only available on directly connected environments.")}
-            </Text>
-          </>
-        ) : confirmDelete ? (
-          <View className="gap-2">
-            <Text className="text-xs text-danger-foreground">
-              {gt("Delete task #{id}? This removes its timeline permanently.", { id: task.id })}
-            </Text>
-            <View className="flex-row gap-2">
-              <View testID="taskboard-delete-confirm">
-                <Button
-                  tone="danger"
-                  size="compact"
-                  icon="trash"
-                  label={gt("Confirm delete")}
-                  disabled={busy}
-                  onPress={() => void handleDelete()}
-                />
-              </View>
-              <Button
-                tone="text"
-                size="compact"
-                label={gt("Cancel")}
-                onPress={() => setConfirmDelete(false)}
-              />
-            </View>
-          </View>
-        ) : (
-          <View testID="taskboard-delete-button">
-            <Button
-              tone="danger"
-              size="compact"
-              icon="trash"
-              label={gt("Delete task")}
-              disabled={busy}
-              onPress={() => setConfirmDelete(true)}
-            />
-          </View>
-        )}
-      </View>
-    </ScrollView>
+          )}
+        </View>
+      </TaskboardDetailScroll>
+    </>
   );
 }

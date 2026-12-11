@@ -80,6 +80,7 @@ export interface TaskThreadRelaySummary {
 }
 
 export interface TaskTimelineProjection {
+  readonly ordered: ReadonlyArray<TaskboardEvent>;
   readonly relays: ReadonlyArray<TaskThreadRelaySummary>;
   readonly roundByEventId: ReadonlyMap<number, number>;
 }
@@ -135,6 +136,7 @@ export function projectTaskTimeline(
   }
 
   return {
+    ordered: sorted,
     relays: threadOrder.map((tid) => threadMap.get(tid)!),
     roundByEventId,
   };

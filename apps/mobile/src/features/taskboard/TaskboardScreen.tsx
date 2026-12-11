@@ -15,8 +15,8 @@ import {
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useContext, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { useContext, useRef, useState } from "react";
+import { Pressable, ScrollView, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -33,6 +33,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView, ScreenScrollViewSurface } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
@@ -154,6 +155,9 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const resolve = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const barOverlap = useBarOverlap();
+  const taskList = useRef<ScrollViewInstance>(null);
+  const showFirstResult = () => taskList.current?.scrollTo({ y: 0, animated: false });
   const registry = useContext(RegistryContext);
   const nowMs = useNowMinuteMs();
   const projects = useProjects();
@@ -287,6 +291,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   };
 
   const selectEnvironmentOption = (option: TaskboardEnvironmentOption) => {
+    showFirstResult();
     setSelectedEnv({
       env: option.environmentId,
       ...(option.kind === "peer" ? { via: option.hostEnvironmentId } : {}),
@@ -447,6 +452,117 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
       : activeTarget.label
     : null;
 
+  const filters =
+    activeTarget && snapshot && !isInitialLoading ? (
+      <View
+        className="w-full max-w-[720px] self-center gap-2 border-b border-border-subtle px-4 py-2"
+        style={{ marginTop: barOverlap }}
+      >
+        <SegmentedControl
+          variant="card"
+          size="compact"
+          role="tab"
+          options={[
+            {
+              value: "todo",
+              label: gt("To do ({count})", { count: tabCounts.todo }),
+            },
+            {
+              value: "doing",
+              label: gt("In progress ({count})", { count: tabCounts.doing }),
+            },
+            {
+              value: "parked",
+              label: gt("Parked ({count})", { count: tabCounts.parked }),
+            },
+          ]}
+          selected={activeTab}
+          onSelect={(value) => {
+            setActiveTab(value);
+            showFirstResult();
+          }}
+        />
+
+        <View className="flex-row items-center justify-between gap-2">
+          {snapshot.repos.length > 0 ? (
+            <View
+              testID="taskboard-repo-filter-bar"
+              className="min-w-0 shrink flex-row items-center gap-1.5"
+            >
+              <View className="min-w-0 shrink">
+                <ListFilterMenu
+                  label={
+                    effectiveRepoFilter
+                      ? `${effectiveRepoFilter} (${activeRepoCounts.byRepo.get(effectiveRepoFilter) ?? 0})`
+                      : `${gt("All repos")} (${activeRepoCounts.total})`
+                  }
+                  accessibilityLabel={gt("Repository")}
+                  active={effectiveRepoFilter !== ""}
+                  actions={[
+                    {
+                      id: "__all__",
+                      title: `${gt("All repos")} (${activeRepoCounts.total})`,
+                      state: effectiveRepoFilter === "" ? "on" : "off",
+                    },
+                    ...snapshot.repos.map((repo) => ({
+                      id: JSON.stringify(repo),
+                      title: `${repo} (${activeRepoCounts.byRepo.get(repo) ?? 0})`,
+                      state: effectiveRepoFilter === repo ? ("on" as const) : ("off" as const),
+                    })),
+                  ]}
+                  onSelect={(id) => {
+                    showFirstResult();
+                    if (id === "__all__") {
+                      setRepoFilter("");
+                      return;
+                    }
+                    const matched = snapshot.repos.find((repo) => JSON.stringify(repo) === id);
+                    if (matched !== undefined) setRepoFilter(matched);
+                  }}
+                />
+              </View>
+              {effectiveRepoFilter !== "" ? (
+                <Pressable
+                  testID="taskboard-repo-filter-clear"
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("All repos")}
+                  hitSlop={6}
+                  className="h-8 w-8 items-center justify-center active:opacity-75"
+                  onPress={() => {
+                    setRepoFilter("");
+                    showFirstResult();
+                  }}
+                >
+                  <SymbolView
+                    name="xmark.circle.fill"
+                    size={18}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+          <Pressable
+            testID="taskboard-done-button"
+            accessibilityRole="button"
+            accessibilityLabel={gt("Done ({count})", { count: summary.done })}
+            onPress={() => setDoneModalEnvKey(activeEnvKey)}
+            hitSlop={6}
+            className="ms-auto min-h-8 shrink-0 flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
+          >
+            <SymbolView
+              name="checkmark.circle"
+              size={13}
+              tintColorClassName="accent-adaptive-emerald-700-300"
+            />
+            <Text className="text-xs font-t3-medium tabular-nums text-foreground">
+              {gt("Done ({count})", { count: summary.done })}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    ) : null;
+
   return (
     <View testID="taskboard-screen" className="flex-1 bg-screen">
       <AppBar
@@ -457,7 +573,10 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
           activeTarget
             ? {
                 value: searchText,
-                onChangeText: setSearchText,
+                onChangeText: (text) => {
+                  setSearchText(text);
+                  showFirstResult();
+                },
                 placeholder: gt("Search tasks…"),
                 accessibilityLabel: gt("Search tasks"),
               }
@@ -470,17 +589,6 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                   title: gt("Switch environment"),
                   icon: "server.rack",
                   items: environmentMenuItems,
-                },
-              ]
-            : undefined
-        }
-        actions={
-          activeTarget
-            ? [
-                {
-                  accessibilityLabel: gt("Done ({count})", { count: summary.done }),
-                  icon: "checkmark.circle",
-                  onPress: () => setDoneModalEnvKey(activeEnvKey),
                 },
               ]
             : undefined
@@ -499,6 +607,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
 
       <ScreenScrollViewSurface value="bg-screen">
         <ScreenContent surface="screen">
+          {filters}
           {isInitialLoading ? (
             <View
               testID="taskboard-loading"
@@ -509,6 +618,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
             </View>
           ) : (
             <ScreenScrollView
+              ref={taskList}
               contentInsetAdjustmentBehavior="automatic"
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
@@ -605,87 +715,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                     />
                   ) : null}
 
-                  <TaskboardOverviewStrip
-                    tasks={tasks}
-                    onOpenDone={() => setDoneModalEnvKey(activeEnvKey)}
-                  />
-
-                  <SegmentedControl
-                    variant="card"
-                    size="compact"
-                    role="tab"
-                    options={[
-                      {
-                        value: "todo",
-                        label: gt("To do ({count})", { count: tabCounts.todo }),
-                      },
-                      {
-                        value: "doing",
-                        label: gt("In progress ({count})", { count: tabCounts.doing }),
-                      },
-                      {
-                        value: "parked",
-                        label: gt("Parked ({count})", { count: tabCounts.parked }),
-                      },
-                    ]}
-                    selected={activeTab}
-                    onSelect={(value) => setActiveTab(value)}
-                  />
-
-                  {snapshot && snapshot.repos.length > 0 ? (
-                    <View
-                      testID="taskboard-repo-filter-bar"
-                      className="flex-row items-center gap-1.5"
-                    >
-                      <ListFilterMenu
-                        label={
-                          effectiveRepoFilter
-                            ? `${effectiveRepoFilter} (${activeRepoCounts.byRepo.get(effectiveRepoFilter) ?? 0})`
-                            : `${gt("All repos")} (${activeRepoCounts.total})`
-                        }
-                        accessibilityLabel={gt("Repository")}
-                        active={effectiveRepoFilter !== ""}
-                        actions={[
-                          {
-                            id: "__all__",
-                            title: `${gt("All repos")} (${activeRepoCounts.total})`,
-                            state: effectiveRepoFilter === "" ? "on" : "off",
-                          },
-                          ...snapshot.repos.map((repo) => ({
-                            id: JSON.stringify(repo),
-                            title: `${repo} (${activeRepoCounts.byRepo.get(repo) ?? 0})`,
-                            state:
-                              effectiveRepoFilter === repo ? ("on" as const) : ("off" as const),
-                          })),
-                        ]}
-                        onSelect={(id) => {
-                          if (id === "__all__") {
-                            setRepoFilter("");
-                            return;
-                          }
-                          const matched = snapshot.repos.find(
-                            (repo) => JSON.stringify(repo) === id,
-                          );
-                          if (matched !== undefined) setRepoFilter(matched);
-                        }}
-                      />
-                      {effectiveRepoFilter !== "" ? (
-                        <Pressable
-                          testID="taskboard-repo-filter-clear"
-                          accessibilityRole="button"
-                          accessibilityLabel={gt("All repos")}
-                          className="h-8 w-8 items-center justify-center active:opacity-75"
-                          onPress={() => setRepoFilter("")}
-                        >
-                          <SymbolView
-                            name="xmark.circle.fill"
-                            size={18}
-                            tintColorClassName="accent-icon-muted"
-                          />
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  ) : null}
+                  <TaskboardOverviewStrip summary={summary} />
 
                   {activeTab === "todo" ? (
                     <View className="gap-1.5">

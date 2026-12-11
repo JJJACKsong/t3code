@@ -9,9 +9,21 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, useImperativeHandle, type ReactNode, type Ref } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+type MockView = {
+  testID?: string;
+  children?: ReactNode;
+  onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void;
+};
+type MockScrollView = MockView & {
+  ref?: Ref<{ scrollTo: (target: { y: number }) => void }>;
+  onContentSizeChange?: (width: number, height: number) => void;
+  onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+  onScrollBeginDrag?: () => void;
+};
 
 const mocks = vi.hoisted(() => ({
   snapshotResult: null as AsyncResult.AsyncResult<TaskboardSnapshot, unknown> | null,
@@ -57,6 +69,9 @@ const mocks = vi.hoisted(() => ({
     },
   ],
   runAtomCommand: vi.fn(),
+  scrollTo: vi.fn(),
+  detailScroll: {} as MockScrollView,
+  sections: new Map<string, MockView>(),
   createNewTaskDraft: vi.fn(() => "draft-new-1"),
   setComposerDraftText: vi.fn(),
   waitForComposerDraftsLoaded: vi.fn(async () => {}),
@@ -68,6 +83,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+  Keyboard: { dismiss: vi.fn() },
   Linking: { openURL: vi.fn(async () => {}) },
   Modal: (props: { visible?: boolean; children?: ReactNode }) =>
     props.visible !== false
@@ -94,11 +110,17 @@ vi.mock("react-native", () => ({
       },
       props.children,
     ),
-  ScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+  ScrollView: (props: MockScrollView) => {
+    useImperativeHandle(props.ref, () => ({ scrollTo: mocks.scrollTo }));
+    if (props.testID === "taskboard-detail-scroll") mocks.detailScroll = props;
+    return createElement("div", { "data-testid": props.testID }, props.children);
+  },
   TextInput: (props: Record<string, unknown>) =>
     createElement("input", { "data-testid": props.testID as string | undefined }),
-  View: (props: { testID?: string; children?: ReactNode }) =>
-    createElement("div", { "data-testid": props.testID }, props.children),
+  View: (props: MockView) => {
+    if (props.testID && props.onLayout) mocks.sections.set(props.testID, props);
+    return createElement("div", { "data-testid": props.testID }, props.children);
+  },
 }));
 
 vi.mock("@react-navigation/native", () => ({
@@ -252,7 +274,10 @@ vi.mock("../../components/ui/ScreenContent", () => ({
 }));
 
 vi.mock("../../components/ui/ScreenScrollView", () => ({
-  ScreenScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+  ScreenScrollView: (props: MockScrollView) => {
+    useImperativeHandle(props.ref, () => ({ scrollTo: mocks.scrollTo }));
+    return createElement("div", null, props.children);
+  },
   ScreenScrollViewSurface: (props: { children?: ReactNode }) =>
     createElement("div", null, props.children),
 }));
@@ -283,10 +308,16 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
 }));
 
 vi.mock("../../components/ui/SheetHeader", () => ({
-  SheetHeader: (props: { title: string; subtitle?: string; onClose?: () => void }) =>
+  SheetHeader: (props: {
+    title: string;
+    subtitle?: string;
+    onClose?: () => void;
+    trailing?: ReactNode;
+  }) =>
     createElement(
       "div",
       { "data-testid": "sheet-header" },
+      props.trailing,
       createElement("span", null, props.title),
       props.subtitle ? createElement("span", null, props.subtitle) : null,
       props.onClose
@@ -294,6 +325,9 @@ vi.mock("../../components/ui/SheetHeader", () => ({
         : null,
     ),
 }));
+
+vi.mock("../../lib/appState", () => ({ useReduceMotionEnabled: () => true }));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 
 vi.mock("../../lib/clock", () => ({
   useNowMinuteMs: () => Date.parse("2026-12-11T10:00:00.000Z"),
@@ -423,6 +457,7 @@ vi.mock("../../state/taskboard", () => {
 
 import { TaskboardEntryButton } from "./TaskboardEntryButton";
 import { TaskboardScreen } from "./TaskboardScreen";
+import { TaskboardTimeline } from "./TaskboardTimeline";
 import { ThreadTaskboardCapsule } from "./ThreadTaskboardCapsule";
 
 function sampleTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
@@ -524,6 +559,9 @@ describe("TaskboardScreen", () => {
       peerHosts: [],
       peerListsLoading: false,
     };
+    mocks.scrollTo.mockClear();
+    mocks.sections.clear();
+    mocks.detailScroll = {};
     mocks.runAtomCommand.mockReset();
     mocks.runAtomCommand.mockResolvedValue({ _tag: "Success", value: {} });
     mocks.createNewTaskDraft.mockClear();
@@ -651,6 +689,7 @@ describe("TaskboardScreen", () => {
       mounted.host.querySelector<HTMLButtonElement>('[data-testid="segment-doing"]')?.click();
     });
     expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).not.toBeNull();
+    expect(mocks.scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ y: 0 }));
 
     await act(async () => {
       mounted.host.querySelector<HTMLButtonElement>('[data-testid="segment-parked"]')?.click();
@@ -734,6 +773,186 @@ describe("TaskboardScreen", () => {
     await mounted.unmount();
   });
 
+  it("reveals older events in batches without renumbering relays", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const events = Array.from({ length: 41 }, (_, index) => ({
+      id: 41 - index,
+      taskId: 101,
+      kind: "handoff" as const,
+      actor: "agent" as const,
+      message: "",
+      createdAt: "2026-12-11T09:10:00.000Z",
+      repo: "",
+      commitSha: "",
+      prUrl: "",
+      envId: "env-1",
+      threadId: `thread-${index}`,
+      threadTitle: "",
+    }));
+    const mounted = renderWithRegistry(() => (
+      <TaskboardTimeline
+        task={sampleTask()}
+        events={events}
+        environmentId={EnvironmentId.make("env-1")}
+        nowMs={Date.parse("2026-12-11T10:00:00.000Z")}
+        onNavigateThread={vi.fn()}
+      />
+    ));
+    await mounted.render();
+    const relays = () =>
+      Array.from(mounted.host.querySelectorAll('[data-testid^="timeline-open-thread-"]'));
+    const earlier = () =>
+      mounted.host.querySelector<HTMLButtonElement>('[data-testid="taskboard-load-earlier"]');
+    expect(relays()).toHaveLength(20);
+    expect(relays()[0]!.getAttribute("data-testid")).toBe("timeline-open-thread-22");
+    expect(mounted.host.textContent).toContain("Relay #41 · Session handoff");
+    await act(async () => earlier()!.click());
+    expect(relays()).toHaveLength(40);
+    await act(async () => earlier()!.click());
+    expect(relays()).toHaveLength(41);
+    expect(mounted.host.textContent).toContain("Relay #1 · Main thread claimed");
+    expect(earlier()).toBeNull();
+    await mounted.unmount();
+  });
+
+  it("tracks scrolling, follows layout changes and jumps to the latest event above the delete action", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    mocks.snapshotResult = AsyncResult.success(sampleSnapshot());
+    mocks.detailQuery.data = {
+      task: sampleTask(),
+      events: [
+        {
+          id: 1,
+          taskId: 101,
+          kind: "note",
+          actor: "user",
+          message: "Progress",
+          createdAt: "2026-12-11T09:10:00.000Z",
+          repo: "",
+          commitSha: "",
+          prUrl: "",
+          envId: "",
+          threadId: "",
+          threadTitle: "",
+        },
+      ],
+    };
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={{ key: "board", name: "Taskboard", params: { taskId: 101 } } as never}
+      />
+    ));
+    await mounted.render();
+    const jump = (section: string) =>
+      mounted.host.querySelector<HTMLButtonElement>(`[data-testid="taskboard-jump-${section}"]`)!;
+    const layout = (section: string, y: number, height: number) =>
+      mocks.sections.get(`taskboard-section-${section}`)!.onLayout!({
+        nativeEvent: { layout: { y, height } },
+      });
+    const scroll = (y: number) =>
+      mocks.detailScroll.onScroll!({ nativeEvent: { contentOffset: { y } } });
+    await act(async () => {
+      mocks.detailScroll.onLayout!({ nativeEvent: { layout: { y: 0, height: 500 } } });
+      mocks.detailScroll.onContentSizeChange!(360, 3000);
+      layout("fields", 200, 480);
+      layout("append", 700, 180);
+      layout("timeline", 900, 1900);
+      scroll(750);
+    });
+    expect(jump("append").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      mocks.detailScroll.onContentSizeChange!(360, 3500);
+      layout("append", 1200, 180);
+      layout("timeline", 1400, 1900);
+    });
+    expect(jump("fields").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => jump("timeline").click());
+    expect(mocks.scrollTo).toHaveBeenLastCalledWith({ y: 1392, animated: false });
+    await act(async () => jump("latest").click());
+    expect(mocks.scrollTo).toHaveBeenLastCalledWith({ y: 2808, animated: false });
+    await act(async () => scroll(2808));
+    expect(jump("timeline").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => jump("overview").click());
+    expect(mocks.scrollTo).toHaveBeenLastCalledWith({ y: 0, animated: false });
+
+    // Both the add form and timeline fit on the last screen.
+    await act(async () => {
+      scroll(0);
+      layout("timeline", 1400, 100);
+      mocks.detailScroll.onContentSizeChange!(360, 1600);
+      jump("append").click();
+      scroll(1100);
+    });
+    expect(jump("append").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => jump("timeline").click());
+    expect(jump("timeline").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      mocks.detailScroll.onScrollBeginDrag!();
+      scroll(210);
+    });
+    expect(jump("fields").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      mocks.detailScroll.onLayout!({ nativeEvent: { layout: { y: 0, height: 1700 } } });
+    });
+    expect(jump("overview")).toBeNull();
+    await mounted.unmount();
+  });
+
+  it("keeps edits to a long background when collapsed and saves all drafts from the header", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const description = "Long task background. ".repeat(80);
+    mocks.snapshotResult = AsyncResult.success(sampleSnapshot());
+    mocks.detailQuery.data = { task: sampleTask({ description }), events: [] };
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={{ key: "board", name: "Taskboard", params: { taskId: 101 } } as never}
+      />
+    ));
+    await mounted.render();
+    const field = (name: string) =>
+      mounted.host.querySelector<HTMLInputElement>(
+        `[data-testid="taskboard-detail-${name}-input"]`,
+      );
+    const toggle = () =>
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-detail-toggle-background"]')!
+        .click();
+    const save = () =>
+      mounted.host.querySelector<HTMLButtonElement>(
+        '[data-testid="sheet-header"] [data-testid="taskboard-detail-save-fields"] button',
+      );
+    expect(field("description")).toBeNull();
+    expect(save()).toBeNull();
+    await act(async () => toggle());
+    const updated = description + "Keep this last sentence.";
+    await act(async () => {
+      setInputValue(field("description")!, updated);
+      setInputValue(field("title")!, "A longer task title");
+      setInputValue(field("next-step")!, "Keep the beginning and the end");
+    });
+    await act(async () => toggle());
+    expect(field("description")).toBeNull();
+    await act(async () => save()!.click());
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      { label: "taskboard:update" },
+      expect.objectContaining({
+        input: expect.objectContaining({
+          id: 101,
+          title: "A longer task title",
+          nextStep: "Keep the beginning and the end",
+          description: updated,
+        }),
+      }),
+      expect.anything(),
+    );
+    expect(save()).toBeNull();
+    await mounted.unmount();
+  });
+
   it("handles read-only PeerLinks environment gracefully", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
@@ -778,6 +997,11 @@ describe("TaskboardScreen", () => {
     expect(quickInput.disabled).toBe(true);
     const card = mounted.host.querySelector('[data-testid="taskboard-card-101"]')!;
     expect(card.textContent).not.toContain("Start");
+    mocks.detailQuery.data = { task: sampleTask(), events: [] };
+    await act(async () => card.querySelector("button")!.click());
+    expect(mounted.host.querySelector('[data-testid="taskboard-jump-fields"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-jump-append"]')).toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-jump-latest"]')).toBeNull();
 
     await mounted.unmount();
   });
@@ -876,6 +1100,7 @@ describe("TaskboardScreen", () => {
       teamOption.click();
     });
 
+    expect(mocks.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ y: 0 }));
     expect(menu.getAttribute("data-label")).toBe("team (1)");
     expect(mounted.host.querySelector('[data-testid="taskboard-card-101"]')).not.toBeNull();
     expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).toBeNull();
