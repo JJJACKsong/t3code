@@ -247,16 +247,28 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const [detailSelection, setDetailSelection] = useState<{
     readonly envKey: string;
     readonly taskId: number;
-  } | null>(() =>
-    route.params?.taskId !== undefined && activeEnvKey
-      ? { envKey: activeEnvKey, taskId: route.params.taskId }
-      : null,
-  );
+  } | null>(null);
   const [initialTaskConsumed, setInitialTaskConsumed] = useState(false);
   const [doneModalEnvKey, setDoneModalEnvKey] = useState<string | null>(null);
 
+  const routeRequestedEnv = route.params?.targetEnvironmentId ?? route.params?.environmentId;
+  const routeRequestedVia = route.params?.targetEnvironmentId
+    ? route.params?.environmentId
+    : undefined;
+  const routeEnvMatches =
+    activeTarget !== null &&
+    (routeRequestedEnv === undefined ||
+      (activeTarget.environmentId === routeRequestedEnv &&
+        (routeRequestedVia === undefined ||
+          (activeTarget.kind === "peer" && activeTarget.hostEnvironmentId === routeRequestedVia))));
+
   const routeTaskId =
-    !initialTaskConsumed && route.params?.taskId !== undefined ? route.params.taskId : null;
+    !initialTaskConsumed &&
+    routeEnvMatches &&
+    activeEnvKey.length > 0 &&
+    route.params?.taskId !== undefined
+      ? route.params.taskId
+      : null;
   const detailTaskId =
     detailSelection?.envKey === activeEnvKey ? detailSelection.taskId : routeTaskId;
   const doneModalOpen = activeEnvKey.length > 0 && doneModalEnvKey === activeEnvKey;
@@ -276,6 +288,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
       env: option.environmentId,
       ...(option.kind === "peer" ? { via: option.hostEnvironmentId } : {}),
     });
+    setInitialTaskConsumed(true);
     setRepoFilter("");
     setQuickError(null);
     setDetailSelection(null);

@@ -8,6 +8,7 @@ import {
 import type {
   EnvironmentId,
   TaskboardStatus,
+  TaskboardTask,
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -15,7 +16,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, GitCommitHorizontalIcon, XIcon } from "lucide-react";
-import { useContext, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -78,13 +79,43 @@ export function ThreadTaskboardCapsule({
   visiblePullRequests = [],
   gitStatusCwd = null,
 }: ThreadTaskboardCapsuleProps) {
-  const gt = useGT();
-  const registry = useContext(RegistryContext);
-  const navigate = useNavigate();
-
   const snapshotResult = useAtomValue(taskboardEnvironment.snapshot(activeThreadEnvironmentId));
   const snapshot = AsyncResult.getOrElse(snapshotResult, () => null);
   const task = snapshot ? matchTaskForThread(snapshot.tasks, activeThreadId) : null;
+
+  if (!task) return null;
+
+  return (
+    <ThreadTaskboardCapsuleContent
+      key={`${activeThreadEnvironmentId}:${activeThreadId}:${task.id}`}
+      activeThreadEnvironmentId={activeThreadEnvironmentId}
+      activeThreadId={activeThreadId}
+      activeThreadTitle={activeThreadTitle}
+      task={task}
+      visiblePullRequests={visiblePullRequests}
+      gitStatusCwd={gitStatusCwd}
+    />
+  );
+}
+
+function ThreadTaskboardCapsuleContent({
+  activeThreadEnvironmentId,
+  activeThreadId,
+  activeThreadTitle,
+  task,
+  visiblePullRequests,
+  gitStatusCwd,
+}: {
+  readonly activeThreadEnvironmentId: EnvironmentId;
+  readonly activeThreadId: ThreadId;
+  readonly activeThreadTitle: string;
+  readonly task: TaskboardTask;
+  readonly visiblePullRequests: ReadonlyArray<ThreadPullRequestLink>;
+  readonly gitStatusCwd: string | null;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const navigate = useNavigate();
 
   const [closeOpen, setCloseOpen] = useState(false);
   const [summary, setSummary] = useState("");
@@ -97,7 +128,12 @@ export function ThreadTaskboardCapsule({
   const commitDirtyRef = useRef(false);
   const headRequestSeqRef = useRef(0);
 
-  if (!task) return null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate in-flight vcs.head RPC when thread/task key unmounts
+  useEffect(() => {
+    return () => {
+      headRequestSeqRef.current += 1;
+    };
+  }, []);
 
   const prDefaults = resolveClosePrUrlDefaults({
     taskPrUrl: task.prUrl,

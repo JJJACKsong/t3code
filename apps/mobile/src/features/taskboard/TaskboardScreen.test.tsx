@@ -760,6 +760,48 @@ describe("TaskboardScreen", () => {
     expect(onPress).toHaveBeenCalledTimes(1);
     await mounted.unmount();
   });
+
+  it("does not auto-open a deep-linked taskId when falling back to a different environment", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    mocks.peerHostsState = {
+      directEnvironments: [{ environmentId: "env-b" as EnvironmentId, label: "Env B" }],
+      peerHosts: [],
+      peerListsLoading: false,
+    };
+    mocks.snapshotResult = AsyncResult.success(sampleSnapshot());
+
+    const mismatched = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={
+          {
+            key: "board",
+            name: "Taskboard",
+            params: { environmentId: "env-a-missing", taskId: 101 },
+          } as never
+        }
+      />
+    ));
+    await mismatched.render();
+    expect(mismatched.host.querySelector('[data-testid="taskboard-detail-modal"]')).toBeNull();
+    await mismatched.unmount();
+
+    const matched = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={
+          {
+            key: "board",
+            name: "Taskboard",
+            params: { environmentId: "env-b", taskId: 101 },
+          } as never
+        }
+      />
+    ));
+    await matched.render();
+    expect(matched.host.querySelector('[data-testid="taskboard-detail-modal"]')).not.toBeNull();
+    await matched.unmount();
+  });
 });
 
 void Effect;
