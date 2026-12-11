@@ -16,7 +16,9 @@ const shared = {
     ThreadManagement.ThreadManagementService,
   ],
 };
-const id = C.TaskboardRef.fields;
+const environmentId = C.OrchestratorMcpEnvironmentTarget;
+const { targetEnvironmentId: _targetEnvironmentId, ...listFields } = C.TaskboardListInput.fields;
+const id = { id: C.TaskboardRef.fields.id, environmentId };
 const message = C.TaskboardNoteInput.fields.message;
 const nextStep = Schema.optional(Schema.String);
 const prUrl = Schema.optional(Schema.String);
@@ -25,13 +27,13 @@ export const TaskboardToolkit = Toolkit.make(
   Tool.make("taskboard_list", {
     ...shared,
     description: "List local taskboard cards and status counts. Defaults to active tasks.",
-    parameters: C.TaskboardListInput,
+    parameters: Schema.Struct({ ...listFields, environmentId }),
     success: C.TaskboardSnapshot,
   }),
   Tool.make("taskboard_show", {
     ...shared,
     description: "Read a task and its relay timeline.",
-    parameters: C.TaskboardRef,
+    parameters: Schema.Struct(id),
     success: C.TaskboardDetail,
   }),
   Tool.make("taskboard_create", {
@@ -39,6 +41,7 @@ export const TaskboardToolkit = Toolkit.make(
     description:
       "Create a task for work that spans sessions. Supports @repo title quick entry. Main sessions only.",
     parameters: Schema.Struct({
+      environmentId,
       title: C.TaskboardCreateInput.fields.title,
       description: Schema.optional(Schema.String),
       repo: Schema.optional(Schema.String),

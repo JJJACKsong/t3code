@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
+import { EnvironmentId } from "./baseSchemas.ts";
 import { EnvironmentAuthorizationError } from "./auth.ts";
 
 export const TaskboardStatus = Schema.Literals(["todo", "doing", "parked", "done"]);
@@ -80,13 +81,17 @@ export const TaskboardDetail = Schema.Struct({
 });
 export type TaskboardDetail = typeof TaskboardDetail.Type;
 export const TaskboardListInput = Schema.Struct({
+  targetEnvironmentId: Schema.optional(EnvironmentId),
   status: Schema.optional(Schema.Literals(["active", "all", "todo", "doing", "parked", "done"])),
   repo: Schema.optional(Schema.String),
   q: Schema.optional(Schema.String),
   projectId: Schema.optional(Schema.String),
 });
 export type TaskboardListInput = typeof TaskboardListInput.Type;
-export const TaskboardRef = Schema.Struct({ id: TaskboardId });
+export const TaskboardRef = Schema.Struct({
+  id: TaskboardId,
+  targetEnvironmentId: Schema.optional(EnvironmentId),
+});
 export type TaskboardRef = typeof TaskboardRef.Type;
 export const TaskboardEventContext = Schema.Struct({
   actor: Schema.optional(TaskboardActor),
@@ -96,6 +101,7 @@ export const TaskboardEventContext = Schema.Struct({
 });
 export type TaskboardEventContext = typeof TaskboardEventContext.Type;
 export const TaskboardCreateInput = Schema.Struct({
+  targetEnvironmentId: Schema.optional(EnvironmentId),
   ...TaskboardEventContext.fields,
   title: RequiredText,
   description: Schema.optional(Schema.String),
@@ -173,10 +179,21 @@ export const TaskboardReopenInput = Schema.Struct({
 });
 export type TaskboardReopenInput = typeof TaskboardReopenInput.Type;
 export class TaskboardError extends Schema.TaggedError<TaskboardError>()("TaskboardError", {
-  reason: Schema.Literals(["not_found", "invalid_input", "storage"]),
+  reason: Schema.Literals([
+    "not_found",
+    "invalid_input",
+    "storage",
+    "forbidden",
+    "unsupported_remote_operation",
+    "unreachable",
+  ]),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
+    if (this.reason === "forbidden") return "Taskboard access denied.";
+    if (this.reason === "unsupported_remote_operation")
+      return "This taskboard operation is only available locally.";
+    if (this.reason === "unreachable") return "The linked taskboard could not be reached.";
     return this.reason === "not_found"
       ? "Task not found."
       : this.reason === "invalid_input"

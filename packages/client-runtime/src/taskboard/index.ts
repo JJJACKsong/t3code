@@ -1,5 +1,6 @@
 import { type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createAtomCommandScheduler,
@@ -18,8 +19,33 @@ export function createTaskboardEnvironmentAtoms<R, E>(
   const snapshot = Atom.family((environmentId: EnvironmentId) =>
     snapshots({ environmentId, input: {} }),
   );
-  const refreshTrigger = ({ environmentId }: { environmentId: EnvironmentId }) =>
-    snapshot(environmentId);
+  const remoteRevision = Atom.family((_key: string) => Atom.make(0));
+  const remoteKey = (environmentId: EnvironmentId, targetEnvironmentId: EnvironmentId) =>
+    JSON.stringify([environmentId, targetEnvironmentId]);
+  const refreshTrigger = ({
+    environmentId,
+    input,
+  }: {
+    environmentId: EnvironmentId;
+    input: { targetEnvironmentId?: EnvironmentId | undefined };
+  }) =>
+    input.targetEnvironmentId === undefined || input.targetEnvironmentId === environmentId
+      ? snapshot(environmentId)
+      : remoteRevision(remoteKey(environmentId, input.targetEnvironmentId));
+  const onSuccess = (
+    {
+      environmentId,
+      input,
+    }: { environmentId: EnvironmentId; input: { targetEnvironmentId?: EnvironmentId | undefined } },
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => {
+      if (input.targetEnvironmentId !== undefined && input.targetEnvironmentId !== environmentId)
+        registry.update(
+          remoteRevision(remoteKey(environmentId, input.targetEnvironmentId)),
+          (revision) => revision + 1,
+        );
+    });
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
     mode: "serial" as const,
@@ -42,60 +68,70 @@ export function createTaskboardEnvironmentAtoms<R, E>(
       tag: WS_METHODS.taskboardCreate,
       scheduler,
       concurrency,
+      onSuccess,
     }),
     update: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:update",
       tag: WS_METHODS.taskboardUpdate,
       scheduler,
       concurrency,
+      onSuccess,
     }),
     reorder: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:reorder",
       tag: WS_METHODS.taskboardReorder,
       scheduler,
       concurrency,
+      onSuccess,
     }),
     claim: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:claim",
       tag: WS_METHODS.taskboardClaim,
       scheduler,
       concurrency,
+      onSuccess,
     }),
     commit: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:commit",
       tag: WS_METHODS.taskboardCommit,
       scheduler,
       concurrency,
+      onSuccess,
     }),
     note: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:note",
       tag: WS_METHODS.taskboardNote,
       scheduler,
       concurrency,
+      onSuccess,
     }),
     park: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:park",
       tag: WS_METHODS.taskboardPark,
       scheduler,
       concurrency,
+      onSuccess,
     }),
     close: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:close",
       tag: WS_METHODS.taskboardClose,
       scheduler,
       concurrency,
+      onSuccess,
     }),
     reopen: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:reopen",
       tag: WS_METHODS.taskboardReopen,
       scheduler,
       concurrency,
+      onSuccess,
     }),
     delete: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:delete",
       tag: WS_METHODS.taskboardDelete,
       scheduler,
       concurrency,
+      onSuccess,
     }),
   };
 }

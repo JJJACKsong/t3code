@@ -6,6 +6,10 @@ import {
   TaskboardDetail,
   TaskboardSnapshot,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -166,4 +170,207 @@ it.effect("refuses claim without a calling thread", () =>
     }),
     Effect.provideService(McpSchema.McpServerClient, client),
   ),
+);
+
+it.effect("records authenticated linked sender identity and ignores unlinked sender claims", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const sender = {
+      environmentId: EnvironmentId.make("source-env"),
+      threadId: ThreadId.make("source-thread"),
+      title: "Source title",
+    };
+    const clientScope = {
+      ...scope,
+      thread: undefined,
+      client: {
+        sessionId: "link",
+        label: "peer",
+        access: "full-access" as const,
+        linked: true,
+        senderThread: sender,
+      },
+    };
+    const created = yield* server
+      .callTool({ name: "taskboard_create", arguments: { title: "linked" } })
+      .pipe(Effect.provideService(Invocation.McpInvocationContext, clientScope));
+    const detail = yield* decodeDetail(created.structuredContent);
+    expect(detail.events[0]).toMatchObject({
+      actor: "agent",
+      envId: sender.environmentId,
+      threadId: sender.threadId,
+      threadTitle: sender.title,
+    });
+    const claimed = yield* server
+      .callTool({ name: "taskboard_claim", arguments: { id: detail.task.id } })
+      .pipe(Effect.provideService(Invocation.McpInvocationContext, clientScope));
+    expect((yield* decodeDetail(claimed.structuredContent)).task).toMatchObject({
+      currentThreadId: sender.threadId,
+    });
+    const unlinked = yield* server
+      .callTool({ name: "taskboard_claim", arguments: { id: detail.task.id } })
+      .pipe(
+        Effect.provideService(Invocation.McpInvocationContext, {
+          ...clientScope,
+          client: { ...clientScope.client, linked: false },
+        }),
+      );
+    expect(unlinked.isError).toBe(true);
+    const readOnly = yield* server
+      .callTool({ name: "taskboard_note", arguments: { id: detail.task.id, message: "no" } })
+      .pipe(
+        Effect.provideService(Invocation.McpInvocationContext, {
+          ...clientScope,
+          client: { ...clientScope.client, access: "read-only" },
+        }),
+      );
+    expect(readOnly.isError).toBe(true);
+    expect(JSON.stringify(readOnly.content)).toContain("read-only");
+    const local = yield* server
+      .callTool({
+        name: "taskboard_note",
+        arguments: { id: detail.task.id, message: "local wins" },
+      })
+      .pipe(
+        Effect.provideService(Invocation.McpInvocationContext, {
+          ...clientScope,
+          thread: scope.thread,
+        }),
+      );
+    expect((yield* decodeDetail(local.structuredContent)).events.at(-1)).toMatchObject({
+      threadId,
+      envId: scope.environmentId,
+      threadTitle: "Automatic title",
+    });
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(Invocation.McpInvocationContext, scope),
+    Effect.provideService(McpSchema.McpServerClient, client),
+  ),
+);
+
+it.effect(
+  "routes environmentId through PeerForwarding with caller limits and blocks subagents before forwarding",
+  () => {
+    const calls: Array<{
+      tool: string;
+      environmentId: EnvironmentId;
+      sender?: unknown;
+      arguments: Record<string, unknown>;
+      limits: PeerMcpClient.PeerCallLimits;
+    }> = [];
+    let remoteDetail: TaskboardDetail | undefined;
+    const forwarding = PeerForwarding.layer.pipe(
+      Layer.provide(Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(true) })),
+      Layer.provide(
+        Layer.mock(PeerMcpClient.PeerMcpClient)({
+          call: (input) =>
+            Effect.gen(function* () {
+              calls.push(input);
+              // oxlint-disable-next-line t3code/no-inline-schema-compile -- The peer supplies a different decoder for each tool.
+              return yield* Schema.decodeEffect(input.success)(
+                input.tool === "taskboard_list"
+                  ? {
+                      revision: 42,
+                      tasks: [],
+                      repos: [],
+                      counts: { todo: 0, doing: 0, parked: 0, done: 0, active: 0, all: 0 },
+                    }
+                  : remoteDetail,
+              ).pipe(Effect.orDie);
+            }),
+        }),
+      ),
+      Layer.provide(Testkit.liveThreadsLayer),
+      Layer.provide(NodeCrypto.layer),
+    );
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const environmentId = EnvironmentId.make("remote-env");
+      const result = yield* server.callTool({
+        name: "taskboard_list",
+        arguments: { environmentId, status: "all" },
+      });
+      expect(result.isError, JSON.stringify(result)).not.toBe(true);
+      expect((yield* decodeSnapshot(result.structuredContent)).revision).toBe(42);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({
+        tool: "taskboard_list",
+        environmentId,
+        sender: { environmentId: scope.environmentId, threadId },
+        arguments: { status: "all" },
+        limits: { interactionMode: "default" },
+      });
+      expect(calls[0]?.arguments).not.toHaveProperty("environmentId");
+      const service = yield* Service.TaskboardService;
+      remoteDetail = yield* service.create({ title: "routing fixture" });
+      const id = remoteDetail.task.id;
+      for (const [name, arguments_] of [
+        ["taskboard_show", { id }],
+        ["taskboard_create", { title: "remote" }],
+        ["taskboard_claim", { id }],
+        ["taskboard_commit", { id, message: "step" }],
+        ["taskboard_note", { id, message: "note" }],
+        ["taskboard_park", { id }],
+        ["taskboard_close", { id, summary: "done" }],
+        ["taskboard_reopen", { id }],
+      ] as const) {
+        const forwarded = yield* server.callTool({
+          name,
+          arguments: { ...arguments_, environmentId },
+        });
+        expect((yield* decodeDetail(forwarded.structuredContent)).task.id).toBe(id);
+      }
+      expect(calls).toHaveLength(9);
+      for (const call of calls) expect(call.arguments).not.toHaveProperty("environmentId");
+      // Supplying this environment is still a local call.
+      yield* server.callTool({
+        name: "taskboard_list",
+        arguments: { environmentId: scope.environmentId },
+      });
+      const refused = yield* server
+        .callTool({ name: "taskboard_note", arguments: { environmentId, id, message: "no" } })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, {
+            ...scope,
+            thread: undefined,
+            client: { sessionId: "read-only", label: "test", access: "read-only" },
+          }),
+        );
+      expect(refused.isError).toBe(true);
+      const toolkit = yield* TaskboardToolkit;
+      for (const name of [
+        "taskboard_create",
+        "taskboard_claim",
+        "taskboard_commit",
+        "taskboard_note",
+        "taskboard_park",
+        "taskboard_close",
+        "taskboard_reopen",
+      ] as const) {
+        const blocked = yield* toolkit
+          .handle(name, { environmentId, id: 1, title: "no", message: "no", summary: "no" })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.provideService(Invocation.McpInvocationContext, {
+              ...scope,
+              thread: { ...scope.thread!, subagent: true },
+            }),
+          );
+        expect(JSON.stringify(blocked)).toContain("Subagents cannot");
+      }
+      expect(calls).toHaveLength(9);
+      expect((yield* service.list({ status: "all" })).revision).toBe(1);
+    }).pipe(
+      Effect.provide(
+        Access.HandlersLayer.layer(Handlers.layer).pipe(
+          Layer.provideMerge(layer),
+          Layer.provide(forwarding),
+        ),
+      ),
+      Effect.provideService(Invocation.McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpServerClient, client),
+    );
+  },
 );

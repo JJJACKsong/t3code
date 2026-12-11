@@ -42,6 +42,9 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
+  it("authorizes vcs.head with the existing source-control read grant", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.vcsHead)).toBe(AuthOrchestrationReadScope);
+  });
   it("requires read for canvas queries and operate for all canvas mutations", () => {
     for (const method of Object.keys(CANVAS_READ_RPC_SCOPES))
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);

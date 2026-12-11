@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as C from "./taskboard.ts";
+import { EnvironmentId } from "./baseSchemas.ts";
 import * as Schema from "effect/Schema";
 import {
   TaskboardId,
@@ -55,4 +57,29 @@ describe("taskboard contracts", () => {
       ].map((op) => `taskboard.${op}`),
     );
   });
+});
+
+const targetCases = (
+  [
+    [C.TaskboardListInput, {}],
+    [C.TaskboardRef, { id: 1 }],
+    [C.TaskboardCreateInput, { title: "task" }],
+    [C.TaskboardUpdateInput, { id: 1 }],
+    [C.TaskboardReorderInput, { id: 1, status: "todo", orderedIds: [1] }],
+    [C.TaskboardClaimInput, { id: 1, threadId: "thread" }],
+    [C.TaskboardCommitInput, { id: 1, message: "step" }],
+    [C.TaskboardNoteInput, { id: 1, message: "note" }],
+    [C.TaskboardParkInput, { id: 1 }],
+    [C.TaskboardCloseInput, { id: 1, summary: "done" }],
+    [C.TaskboardReopenInput, { id: 1 }],
+  ] as const
+).map(([schema, input]) => ({ input, decode: Schema.decodeUnknownSync(schema) }));
+
+it("retains a typed target on every unary taskboard payload", () => {
+  const targetEnvironmentId = EnvironmentId.make("peer");
+  for (const { decode, input } of targetCases) {
+    expect(decode({ ...input, targetEnvironmentId })).toMatchObject({ targetEnvironmentId });
+    expect(decode(input)).not.toHaveProperty("targetEnvironmentId");
+    expect(() => decode({ ...input, targetEnvironmentId: 1 })).toThrow();
+  }
 });

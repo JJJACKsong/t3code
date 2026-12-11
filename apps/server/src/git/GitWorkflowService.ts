@@ -38,6 +38,9 @@ import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 export class GitWorkflowService extends Context.Service<
   GitWorkflowService,
   {
+    readonly head: (input: {
+      readonly cwd: string;
+    }) => Effect.Effect<{ readonly commitSha: string | null }>;
     readonly repositoryRoot: (cwd: string) => Effect.Effect<string | null, GitManagerServiceError>;
     readonly hasCommit: (input: {
       readonly cwd: string;
@@ -291,6 +294,12 @@ export const make = Effect.gen(function* () {
       ensureGit(operation, input.cwd).pipe(Effect.andThen(run(input)));
 
   return GitWorkflowService.of({
+    head: Effect.fn("GitWorkflowService.head")((input) =>
+      registry.get("git").pipe(
+        Effect.flatMap((driver) => driver.head(input)),
+        Effect.orElseSucceed(() => ({ commitSha: null })),
+      ),
+    ),
     repositoryRoot: Effect.fn("GitWorkflowService.repositoryRoot")(function (cwd) {
       return registry.detect({ cwd }).pipe(
         Effect.map((handle) => (handle?.kind === "git" ? handle.repository.rootPath : null)),
