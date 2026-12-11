@@ -36,6 +36,9 @@ interface TaskboardCardProps {
   readonly isDragging: boolean;
   readonly isDropBefore: boolean;
   readonly isLaunching: boolean;
+  readonly canReorder?: boolean | undefined;
+  readonly canLaunch?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
   readonly onOpen: (taskId: number) => void;
   readonly onLaunch: (task: TaskboardTask) => void;
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
@@ -51,6 +54,9 @@ export const TaskboardCard = memo(function TaskboardCard({
   isDragging,
   isDropBefore,
   isLaunching,
+  canReorder = true,
+  canLaunch = true,
+  readOnly = false,
   onOpen,
   onLaunch,
   onNavigateThread,
@@ -98,7 +104,7 @@ export const TaskboardCard = memo(function TaskboardCard({
 
   return (
     <article
-      draggable
+      draggable={canReorder}
       tabIndex={0}
       aria-label={`#${task.id} ${task.title}`}
       data-task-id={task.id}
@@ -106,9 +112,9 @@ export const TaskboardCard = memo(function TaskboardCard({
       data-drop-before={isDropBefore ? "true" : undefined}
       onClick={() => onOpen(task.id)}
       onKeyDown={handleCardKeyDown}
-      onDragStart={(event) => onDragStart(task.id, event)}
-      onDragOver={(event) => onDragOverCard(task.id, event)}
-      onDragEnd={onDragEnd}
+      onDragStart={canReorder ? (event) => onDragStart(task.id, event) : undefined}
+      onDragOver={canReorder ? (event) => onDragOverCard(task.id, event) : undefined}
+      onDragEnd={canReorder ? onDragEnd : undefined}
       className={cn(
         "group relative flex cursor-pointer flex-col gap-2.5 rounded-lg border border-border bg-card p-4.5 text-left shadow-xs/5 outline-none transition-colors hover:border-foreground/20 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         isDragging && "scale-[0.98] opacity-50",
@@ -204,31 +210,65 @@ export const TaskboardCard = memo(function TaskboardCard({
           ) : null}
         </div>
 
-        <Button
-          size="xs"
-          variant={task.status === "todo" ? "default" : "outline"}
-          disabled={isLaunching}
-          onClick={(event) => {
-            event.stopPropagation();
-            onLaunch(task);
-          }}
-          className="shrink-0"
-        >
-          {isLaunching ? (
-            <Spinner className="size-3" />
-          ) : task.status === "todo" ? (
-            <PlayIcon />
+        {!readOnly ? (
+          canLaunch ? (
+            <Button
+              size="xs"
+              variant={task.status === "todo" ? "default" : "outline"}
+              disabled={isLaunching}
+              onClick={(event) => {
+                event.stopPropagation();
+                onLaunch(task);
+              }}
+              className="shrink-0"
+            >
+              {isLaunching ? (
+                <Spinner className="size-3" />
+              ) : task.status === "todo" ? (
+                <PlayIcon />
+              ) : (
+                <ArrowUpRightIcon />
+              )}
+              <span>
+                {task.status === "todo" ? (
+                  <T context="taskboard action">Start</T>
+                ) : (
+                  <T context="taskboard action">Continue</T>
+                )}
+              </span>
+            </Button>
           ) : (
-            <ArrowUpRightIcon />
-          )}
-          <span>
-            {task.status === "todo" ? (
-              <T context="taskboard action">Start</T>
-            ) : (
-              <T context="taskboard action">Continue</T>
-            )}
-          </span>
-        </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    className="inline-flex shrink-0"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <Button
+                      size="xs"
+                      variant={task.status === "todo" ? "default" : "outline"}
+                      disabled
+                      className="shrink-0"
+                    >
+                      {task.status === "todo" ? <PlayIcon /> : <ArrowUpRightIcon />}
+                      <span>
+                        {task.status === "todo" ? (
+                          <T context="taskboard action">Start</T>
+                        ) : (
+                          <T context="taskboard action">Continue</T>
+                        )}
+                      </span>
+                    </Button>
+                  </span>
+                }
+              />
+              <TooltipPopup side="top">
+                {gt("Direct connection required to start a thread")}
+              </TooltipPopup>
+            </Tooltip>
+          )
+        ) : null}
       </div>
 
       {/* Dedicated single-line active thread link (prevents dangling middots on wrap) */}

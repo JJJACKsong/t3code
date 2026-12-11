@@ -20,6 +20,8 @@ import { taskboardEnvironment } from "./taskboardAtoms";
 
 interface TaskboardDoneDrawerProps {
   readonly environmentId: EnvironmentId;
+  readonly targetEnvironmentId?: EnvironmentId | undefined;
+  readonly readOnly?: boolean | undefined;
   readonly tasks: ReadonlyArray<TaskboardTask>;
   readonly nowMs: number;
   readonly onClose: () => void;
@@ -28,6 +30,8 @@ interface TaskboardDoneDrawerProps {
 
 export function TaskboardDoneDrawer({
   environmentId,
+  targetEnvironmentId,
+  readOnly = false,
   tasks,
   nowMs,
   onClose,
@@ -50,13 +54,20 @@ export function TaskboardDoneDrawer({
     : tasks;
 
   const handleReopen = async (taskId: number) => {
+    if (readOnly) return;
     setReopeningId(taskId);
     const result = await runAtomCommand(
       registry,
       taskboardEnvironment.reopen,
       {
         environmentId,
-        input: { id: taskId, status: "todo", actor: "user", envId: environmentId },
+        input: {
+          id: taskId,
+          status: "todo",
+          actor: "user",
+          envId: targetEnvironmentId ?? environmentId,
+          ...(targetEnvironmentId ? { targetEnvironmentId } : {}),
+        },
       },
       { label: "taskboard:reopen", reportFailure: false, reportDefect: true },
     );
@@ -147,7 +158,7 @@ export function TaskboardDoneDrawer({
                     <Button
                       size="compact"
                       variant="outline"
-                      disabled={reopeningId === task.id}
+                      disabled={readOnly || reopeningId === task.id}
                       onClick={() => void handleReopen(task.id)}
                     >
                       <RotateCcwIcon />
