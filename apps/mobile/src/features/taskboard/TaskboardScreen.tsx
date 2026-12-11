@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -50,6 +51,7 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
+import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { linkedThreadRouteParams } from "../threads/linkedThreadRoute";
 import { TaskboardCard } from "./TaskboardCard";
 import { TaskboardDetailModal } from "./TaskboardDetailModal";
@@ -58,6 +60,7 @@ import { TaskboardOverviewStrip } from "./TaskboardOverviewStrip";
 import {
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
+  computeActiveRepoCounts,
   computeTaskboardSummary,
   countActiveTasksByStatus,
   filterAndSortMobileTasks,
@@ -302,6 +305,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
 
   const tasks = snapshot?.tasks ?? [];
   const summary = computeTaskboardSummary(tasks);
+  const activeRepoCounts = computeActiveRepoCounts(tasks);
   const effectiveRepoFilter = repoFilter && snapshot?.repos.includes(repoFilter) ? repoFilter : "";
   const tabCounts = countActiveTasksByStatus(tasks, {
     repoFilter: effectiveRepoFilter,
@@ -629,60 +633,58 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                   />
 
                   {snapshot && snapshot.repos.length > 0 ? (
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={{ gap: 8 }}
+                    <View
+                      testID="taskboard-repo-filter-bar"
+                      className="flex-row items-center gap-1.5"
                     >
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: effectiveRepoFilter === "" }}
-                        onPress={() => setRepoFilter("")}
-                        className={cn(
-                          "rounded-full border px-3 py-1 active:opacity-75",
-                          effectiveRepoFilter === ""
-                            ? "border-primary bg-primary"
-                            : "border-border-subtle bg-card",
-                        )}
-                      >
-                        <Text
-                          className={cn(
-                            "text-xs font-t3-medium",
-                            effectiveRepoFilter === ""
-                              ? "text-primary-foreground"
-                              : "text-foreground-secondary",
-                          )}
+                      <ListFilterMenu
+                        label={
+                          effectiveRepoFilter
+                            ? `${effectiveRepoFilter} (${activeRepoCounts.byRepo.get(effectiveRepoFilter) ?? 0})`
+                            : `${gt("All repos")} (${activeRepoCounts.total})`
+                        }
+                        accessibilityLabel={gt("Repository")}
+                        active={effectiveRepoFilter !== ""}
+                        actions={[
+                          {
+                            id: "__all__",
+                            title: `${gt("All repos")} (${activeRepoCounts.total})`,
+                            state: effectiveRepoFilter === "" ? "on" : "off",
+                          },
+                          ...snapshot.repos.map((repo) => ({
+                            id: JSON.stringify(repo),
+                            title: `${repo} (${activeRepoCounts.byRepo.get(repo) ?? 0})`,
+                            state:
+                              effectiveRepoFilter === repo ? ("on" as const) : ("off" as const),
+                          })),
+                        ]}
+                        onSelect={(id) => {
+                          if (id === "__all__") {
+                            setRepoFilter("");
+                            return;
+                          }
+                          const matched = snapshot.repos.find(
+                            (repo) => JSON.stringify(repo) === id,
+                          );
+                          if (matched !== undefined) setRepoFilter(matched);
+                        }}
+                      />
+                      {effectiveRepoFilter !== "" ? (
+                        <Pressable
+                          testID="taskboard-repo-filter-clear"
+                          accessibilityRole="button"
+                          accessibilityLabel={gt("All repos")}
+                          className="h-8 w-8 items-center justify-center active:opacity-75"
+                          onPress={() => setRepoFilter("")}
                         >
-                          {gt("All repos")}
-                        </Text>
-                      </Pressable>
-                      {snapshot.repos.map((repo) => {
-                        const selected = effectiveRepoFilter === repo;
-                        return (
-                          <Pressable
-                            key={repo}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected }}
-                            onPress={() => setRepoFilter(selected ? "" : repo)}
-                            className={cn(
-                              "rounded-full border px-3 py-1 active:opacity-75",
-                              selected
-                                ? "border-primary bg-primary"
-                                : "border-border-subtle bg-card",
-                            )}
-                          >
-                            <Text
-                              className={cn(
-                                "text-xs font-t3-medium",
-                                selected ? "text-primary-foreground" : "text-foreground-secondary",
-                              )}
-                            >
-                              {repo}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </ScrollView>
+                          <SymbolView
+                            name="xmark.circle.fill"
+                            size={18}
+                            tintColorClassName="accent-icon-muted"
+                          />
+                        </Pressable>
+                      ) : null}
+                    </View>
                   ) : null}
 
                   {activeTab === "todo" ? (

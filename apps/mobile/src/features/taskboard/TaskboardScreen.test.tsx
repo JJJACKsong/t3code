@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
+  ThreadId,
   type TaskboardDetail,
   type TaskboardSnapshot,
   type TaskboardTask,
@@ -310,6 +311,43 @@ vi.mock("../../state/projects", () => ({
   projectEnvironment: { openScratch: { label: "openScratch" } },
 }));
 
+vi.mock("../../state/vcs", () => ({
+  vcsEnvironment: { head: { label: "vcs:head" } },
+}));
+
+vi.mock("../layout/workspace/ListFilterMenu", () => ({
+  ListFilterMenu: (props: {
+    label: string;
+    accessibilityLabel: string;
+    active?: boolean;
+    actions: ReadonlyArray<{ id?: string; title: string; state?: "on" | "off" }>;
+    onSelect: (id: string) => void;
+  }) =>
+    createElement(
+      "div",
+      {
+        "data-testid": "list-filter-menu",
+        "data-label": props.label,
+        "data-active": props.active ? "true" : "false",
+        "aria-label": props.accessibilityLabel,
+      },
+      createElement("span", null, props.label),
+      ...props.actions.map((action) =>
+        createElement(
+          "button",
+          {
+            key: action.id ?? action.title,
+            type: "button",
+            "data-menu-action-id": action.id ?? action.title,
+            "aria-pressed": action.state === "on",
+            onClick: () => props.onSelect(action.id ?? action.title),
+          },
+          action.title,
+        ),
+      ),
+    ),
+}));
+
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mocks.openScratch,
 }));
@@ -385,6 +423,7 @@ vi.mock("../../state/taskboard", () => {
 
 import { TaskboardEntryButton } from "./TaskboardEntryButton";
 import { TaskboardScreen } from "./TaskboardScreen";
+import { ThreadTaskboardCapsule } from "./ThreadTaskboardCapsule";
 
 function sampleTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
   return {
@@ -412,7 +451,7 @@ function sampleTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
   };
 }
 
-function sampleSnapshot(): TaskboardSnapshot {
+function sampleSnapshot(overrides: Partial<TaskboardSnapshot> = {}): TaskboardSnapshot {
   const tasks: TaskboardTask[] = [
     sampleTask({ id: 101, status: "todo", title: "Draft mobile taskboard" }),
     sampleTask({
@@ -442,6 +481,7 @@ function sampleSnapshot(): TaskboardSnapshot {
     revision: 4,
     counts: { todo: 1, doing: 1, parked: 1, done: 1, active: 3, all: 4 },
     repos: ["t3code"],
+    ...overrides,
   };
 }
 
@@ -801,6 +841,166 @@ describe("TaskboardScreen", () => {
     await matched.render();
     expect(matched.host.querySelector('[data-testid="taskboard-detail-modal"]')).not.toBeNull();
     await matched.unmount();
+  });
+
+  it("filters tasks via the repository dropdown menu and clears the active filter", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({
+        repos: ["team", "gear-guide"],
+        tasks: [
+          sampleTask({ id: 101, status: "todo", repo: "team", title: "Team task" }),
+          sampleTask({ id: 102, status: "todo", repo: "gear-guide", title: "Gear task" }),
+          sampleTask({ id: 103, status: "done", repo: "team", title: "Done team task" }),
+        ],
+      }),
+    );
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen route={{ key: "board", name: "Taskboard", params: undefined } as never} />
+    ));
+    await mounted.render();
+
+    const menu = mounted.host.querySelector('[data-testid="list-filter-menu"]')!;
+    expect(menu.getAttribute("data-label")).toBe("All repos (2)");
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-101"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).not.toBeNull();
+
+    const teamOption = menu.querySelector<HTMLButtonElement>(
+      `[data-menu-action-id='${JSON.stringify("team")}']`,
+    )!;
+    expect(teamOption.textContent).toBe("team (1)");
+    await act(async () => {
+      teamOption.click();
+    });
+
+    expect(menu.getAttribute("data-label")).toBe("team (1)");
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-101"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).toBeNull();
+
+    const clearButton = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="taskboard-repo-filter-clear"]',
+    )!;
+    await act(async () => {
+      clearButton.click();
+    });
+
+    expect(menu.getAttribute("data-label")).toBe("All repos (2)");
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it("renders ThreadTaskboardCapsule, navigates to taskboard, and closes task with PR + HEAD defaults", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({
+        tasks: [
+          sampleTask({
+            id: 205,
+            status: "doing",
+            title: "Sync Android capsule",
+            currentThreadId: "thread-205",
+            prUrl: "",
+            closeCommit: "",
+          }),
+        ],
+      }),
+    );
+    mocks.runAtomCommand.mockImplementation(async (_registry, command: { label?: string }) => {
+      if (command.label === "vcs:head") {
+        return { _tag: "Success", value: { commitSha: "abcdef1234567" } };
+      }
+      return { _tag: "Success", value: {} };
+    });
+
+    const mounted = renderWithRegistry(() => (
+      <ThreadTaskboardCapsule
+        environmentId={EnvironmentId.make("env-1")}
+        threadId={ThreadId.make("thread-205")}
+        threadTitle="Android capsule thread"
+        visiblePullRequests={[
+          {
+            url: "https://github.com/org/repo/pull/88",
+            host: "github.com",
+            repository: "org/repo",
+            number: 88,
+            snapshot: null,
+          } as never,
+        ]}
+        gitStatusCwd="/Users/dev/t3code"
+      />
+    ));
+    await mounted.render();
+
+    const openBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-capsule-open"]',
+    )!;
+    expect(openBtn.textContent).toContain("#205");
+    expect(openBtn.textContent).toContain("Sync Android capsule");
+
+    await act(async () => {
+      openBtn.click();
+    });
+    expect(mocks.navNavigate).toHaveBeenCalledWith("Taskboard", {
+      environmentId: "env-1",
+      taskId: 205,
+    });
+
+    const closeBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-capsule-close"]',
+    )!;
+    await act(async () => {
+      closeBtn.click();
+    });
+
+    const prInput = mounted.host.querySelector<HTMLInputElement>(
+      '[data-testid="thread-taskboard-close-pr"]',
+    )!;
+    const commitInput = mounted.host.querySelector<HTMLInputElement>(
+      '[data-testid="thread-taskboard-close-commit"]',
+    )!;
+    expect(prInput.value).toBe("https://github.com/org/repo/pull/88");
+    expect(commitInput.value).toBe("abcdef1234567");
+
+    const summaryInput = mounted.host.querySelector<HTMLInputElement>(
+      '[data-testid="thread-taskboard-close-summary"]',
+    )!;
+    await act(async () => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      valueSetter.call(summaryInput, "Shipped mobile capsule");
+      summaryInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const confirmBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-close-confirm"] button',
+    )!;
+    await act(async () => {
+      confirmBtn.click();
+    });
+
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      { label: "taskboard:close" },
+      expect.objectContaining({
+        environmentId: "env-1",
+        input: expect.objectContaining({
+          id: 205,
+          summary: "Shipped mobile capsule",
+          prUrl: "https://github.com/org/repo/pull/88",
+          commitSha: "abcdef1234567",
+          threadId: "thread-205",
+        }),
+      }),
+      expect.anything(),
+    );
+    await mounted.unmount();
   });
 });
 

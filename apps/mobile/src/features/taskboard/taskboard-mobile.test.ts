@@ -13,6 +13,7 @@ import {
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
   canTransitionTaskStatus,
+  computeActiveRepoCounts,
   computeTaskboardSummary,
   countActiveTasksByStatus,
   filterAndSortDoneTasks,
@@ -20,10 +21,13 @@ import {
   formatTaskRelativeTime,
   isSafeHttpUrl,
   isStaleDoingTask,
+  matchTaskForThread,
   mergeTaskboardEnvironmentOptions,
   parseQuickEntryInput,
   projectTaskTimeline,
   resolveActiveTaskboardEnvironment,
+  resolveCloseCommitDefault,
+  resolveClosePrUrlDefaults,
   resolveMobileTaskboardPermissions,
   resolveTargetProjectForTask,
 } from "./taskboard-mobile";
@@ -373,5 +377,96 @@ describe("taskboard-mobile pure logic", () => {
     expect(formatTaskRelativeTime("2026-12-10T05:50:00.000Z", now, mockResolve)).toBe("10m ago");
     expect(formatTaskRelativeTime("2026-12-10T03:00:00.000Z", now, mockResolve)).toBe("3h ago");
     expect(formatTaskRelativeTime("2026-12-08T06:00:00.000Z", now, mockResolve)).toBe("2d ago");
+  });
+
+  it("computes active repo counts excluding done tasks", () => {
+    const counts = computeActiveRepoCounts([
+      makeTask({ id: 1, status: "todo", repo: "team" }),
+      makeTask({ id: 2, status: "doing", repo: "team" }),
+      makeTask({ id: 3, status: "parked", repo: "gear-guide" }),
+      makeTask({ id: 4, status: "todo", repo: "" }),
+      makeTask({ id: 5, status: "done", repo: "team" }),
+    ]);
+
+    expect(counts.total).toBe(4);
+    expect(counts.byRepo.get("team")).toBe(2);
+    expect(counts.byRepo.get("gear-guide")).toBe(1);
+    expect(counts.byRepo.has("")).toBe(false);
+  });
+
+  it("matches bound task for a thread with doing > other active > closed precedence", () => {
+    const parked = makeTask({
+      id: 10,
+      status: "parked",
+      currentThreadId: "thread-1",
+      updatedAt: "2026-12-10T10:00:00.000Z",
+    });
+    const doing = makeTask({
+      id: 11,
+      status: "doing",
+      currentThreadId: "thread-1",
+      updatedAt: "2026-12-10T09:00:00.000Z",
+    });
+    const done = makeTask({
+      id: 12,
+      status: "done",
+      closedThreadId: "thread-2",
+      closedAt: "2026-12-10T11:00:00.000Z",
+    });
+
+    expect(matchTaskForThread([parked, doing, done], "thread-1")?.id).toBe(11);
+    expect(matchTaskForThread([parked, done], "thread-1")?.id).toBe(10);
+    expect(matchTaskForThread([parked, done], "thread-2")?.id).toBe(12);
+    expect(matchTaskForThread([parked, done], "thread-other")).toBeNull();
+  });
+
+  it("resolves close PR URL and HEAD commit defaults", () => {
+    const pr1 = {
+      url: "https://github.com/org/repo/pull/10",
+      number: 10,
+      repository: "org/repo",
+      snapshot: { title: "Ship mobile capsule" } as never,
+    };
+    const pr2 = {
+      url: "https://github.com/org/repo/pull/11",
+      number: 11,
+      repository: "org/repo",
+      snapshot: { title: "Follow-up" } as never,
+    };
+
+    expect(resolveClosePrUrlDefaults({ taskPrUrl: "", visiblePullRequests: [pr1] })).toEqual({
+      initialPrUrl: pr1.url,
+      autoFilled: true,
+      prOptions: [
+        { url: pr1.url, number: 10, repository: "org/repo", title: "Ship mobile capsule" },
+      ],
+    });
+    expect(resolveClosePrUrlDefaults({ taskPrUrl: "", visiblePullRequests: [pr1, pr2] })).toEqual({
+      initialPrUrl: "",
+      autoFilled: false,
+      prOptions: [
+        { url: pr1.url, number: 10, repository: "org/repo", title: "Ship mobile capsule" },
+        { url: pr2.url, number: 11, repository: "org/repo", title: "Follow-up" },
+      ],
+    });
+    expect(
+      resolveClosePrUrlDefaults({
+        taskPrUrl: "https://github.com/org/repo/pull/99",
+        visiblePullRequests: [pr1],
+      }).initialPrUrl,
+    ).toBe("https://github.com/org/repo/pull/99");
+
+    expect(resolveCloseCommitDefault({ taskCloseCommit: "", headCommitSha: "abc1234" })).toEqual({
+      commitSha: "abc1234",
+      autoFilledFromHead: true,
+      latestHeadSha: "abc1234",
+    });
+    expect(
+      resolveCloseCommitDefault({ taskCloseCommit: "def5678", headCommitSha: "abc1234" }),
+    ).toEqual({
+      commitSha: "def5678",
+      autoFilledFromHead: false,
+      latestHeadSha: "abc1234",
+    });
   });
 });

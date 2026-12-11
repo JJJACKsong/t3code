@@ -7,6 +7,7 @@ import {
   type TaskboardEvent,
   type TaskboardStatus,
   type TaskboardTask,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
@@ -570,4 +571,140 @@ export function canTransitionTaskStatus(
     };
   }
   return { allowed: true };
+}
+
+export interface ActiveRepoCounts {
+  readonly total: number;
+  readonly byRepo: ReadonlyMap<string, number>;
+}
+
+/** Counts active (non-done) tasks overall and per repository tag. */
+export function computeActiveRepoCounts(tasks: ReadonlyArray<TaskboardTask>): ActiveRepoCounts {
+  const byRepo = new Map<string, number>();
+  let total = 0;
+  for (const task of tasks) {
+    if (task.status === "done") continue;
+    total += 1;
+    if (task.repo) {
+      byRepo.set(task.repo, (byRepo.get(task.repo) ?? 0) + 1);
+    }
+  }
+  return { total, byRepo };
+}
+
+/**
+ * Finds the taskboard item bound to a given thread:
+ * 1) Active (non-done) tasks where `currentThreadId === threadId` (doing first, then most recently updated).
+ * 2) Otherwise the most recently closed `done` task where `closedThreadId === threadId`.
+ */
+export function matchTaskForThread(
+  tasks: ReadonlyArray<TaskboardTask>,
+  threadId: string,
+): TaskboardTask | null {
+  const needle = threadId.trim();
+  if (!needle) return null;
+
+  const activeMatches = tasks
+    .filter((task) => task.status !== "done" && task.currentThreadId.trim() === needle)
+    .sort((a, b) => {
+      const aDoing = a.status === "doing" ? 0 : 1;
+      const bDoing = b.status === "doing" ? 0 : 1;
+      if (aDoing !== bDoing) return aDoing - bDoing;
+      return b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id;
+    });
+  if (activeMatches.length > 0) return activeMatches[0]!;
+
+  const closedMatches = tasks
+    .filter((task) => task.status === "done" && task.closedThreadId.trim() === needle)
+    .sort(
+      (a, b) => (b.closedAt ?? b.updatedAt).localeCompare(a.closedAt ?? a.updatedAt) || b.id - a.id,
+    );
+  return closedMatches[0] ?? null;
+}
+
+export interface ClosePrOption {
+  readonly url: string;
+  readonly number: number;
+  readonly repository: string;
+  readonly title: string | null;
+}
+
+export interface ClosePrUrlDefaults {
+  readonly initialPrUrl: string;
+  readonly autoFilled: boolean;
+  readonly prOptions: ReadonlyArray<ClosePrOption>;
+}
+
+/**
+ * Resolves initial PR URL and picker options when closing a task from a thread:
+ * - Preserves non-empty `taskPrUrl`
+ * - Auto-fills when empty and exactly 1 unique visible PR exists
+ * - Leaves empty and exposes `prOptions` when 2+ unique PRs exist
+ */
+export function resolveClosePrUrlDefaults(input: {
+  readonly taskPrUrl: string;
+  readonly visiblePullRequests: ReadonlyArray<
+    Pick<ThreadPullRequestLink, "url" | "repository" | "number" | "snapshot">
+  >;
+}): ClosePrUrlDefaults {
+  const seenUrls = new Set<string>();
+  const prOptions: ClosePrOption[] = [];
+  for (const pr of input.visiblePullRequests) {
+    const url = pr.url.trim();
+    if (!url || seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    prOptions.push({
+      url,
+      number: pr.number,
+      repository: pr.repository,
+      title: pr.snapshot?.title ?? null,
+    });
+  }
+
+  const existing = input.taskPrUrl.trim();
+  if (existing.length > 0) {
+    return {
+      initialPrUrl: existing,
+      autoFilled: false,
+      prOptions,
+    };
+  }
+  if (prOptions.length === 1) {
+    return {
+      initialPrUrl: prOptions[0]!.url,
+      autoFilled: true,
+      prOptions,
+    };
+  }
+  return {
+    initialPrUrl: "",
+    autoFilled: false,
+    prOptions,
+  };
+}
+
+export interface CloseCommitDefault {
+  readonly commitSha: string;
+  readonly autoFilledFromHead: boolean;
+  readonly latestHeadSha: string | null;
+}
+
+export function resolveCloseCommitDefault(input: {
+  readonly taskCloseCommit: string;
+  readonly headCommitSha: string | null;
+}): CloseCommitDefault {
+  const existing = input.taskCloseCommit.trim();
+  const head = input.headCommitSha?.trim() ?? "";
+  if (existing.length > 0) {
+    return {
+      commitSha: existing,
+      autoFilledFromHead: false,
+      latestHeadSha: head.length > 0 ? head : null,
+    };
+  }
+  return {
+    commitSha: head,
+    autoFilledFromHead: head.length > 0,
+    latestHeadSha: head.length > 0 ? head : null,
+  };
 }
