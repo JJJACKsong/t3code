@@ -27,10 +27,18 @@ type PeerLinkListAtomResult = AsyncResult.AsyncResult<
 
 const peerLinkListsByKeyAtom = Atom.family((idsKey: string) => {
   const ids = idsKey ? idsKey.split("\0").map((id) => EnvironmentId.make(id)) : [];
-  return Atom.make((get): ReadonlyArray<PeerLinkListAtomResult> =>
-    ids.map((environmentId) => get(peerLinkEnvironment.list({ environmentId, input: {} }))),
-  ).pipe(Atom.withLabel("mobile-taskboard:peer-link-lists"));
+  return Atom.make((get): ReadonlyMap<EnvironmentId, PeerLinkListAtomResult> => {
+    const results = new Map<EnvironmentId, PeerLinkListAtomResult>();
+    for (const environmentId of ids) {
+      results.set(environmentId, get(peerLinkEnvironment.list({ environmentId, input: {} })));
+    }
+    return results;
+  }).pipe(Atom.withLabel("mobile-taskboard:peer-link-lists"));
 });
+
+function isTransientlyConnectingPhase(phase: string): boolean {
+  return phase === "connecting" || phase === "reconnecting";
+}
 
 export function useDefaultTaskboardEnvironmentId(
   preferredEnvironmentId?: EnvironmentId | null,
@@ -39,14 +47,18 @@ export function useDefaultTaskboardEnvironmentId(
   const connected = environments.filter(
     (environment) => environment.connection.phase === "connected",
   );
-  if (
-    preferredEnvironmentId !== undefined &&
-    preferredEnvironmentId !== null &&
-    connected.some((environment) => environment.environmentId === preferredEnvironmentId)
-  ) {
-    return preferredEnvironmentId;
+  const reconnecting = environments.filter((environment) =>
+    isTransientlyConnectingPhase(environment.connection.phase),
+  );
+  if (preferredEnvironmentId !== undefined && preferredEnvironmentId !== null) {
+    if (
+      connected.some((environment) => environment.environmentId === preferredEnvironmentId) ||
+      reconnecting.some((environment) => environment.environmentId === preferredEnvironmentId)
+    ) {
+      return preferredEnvironmentId;
+    }
   }
-  return connected[0]?.environmentId ?? null;
+  return connected[0]?.environmentId ?? reconnecting[0]?.environmentId ?? null;
 }
 
 export function useActiveTaskboardCount(environmentId: EnvironmentId | null): number {
@@ -71,6 +83,10 @@ export function useTaskboardPeerHosts(): {
     readonly environmentId: EnvironmentId;
     readonly label: string;
   }>;
+  readonly reconnectingDirectEnvironments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
   readonly peerHosts: ReadonlyArray<TaskboardPeerHostSnapshot>;
   readonly peerListsLoading: boolean;
 } {
@@ -78,33 +94,51 @@ export function useTaskboardPeerHosts(): {
   const connected = environments.filter(
     (environment) => environment.connection.phase === "connected",
   );
+  const reconnecting = environments.filter((environment) =>
+    isTransientlyConnectingPhase(environment.connection.phase),
+  );
   const directEnvironments = connected.map((environment) => ({
     environmentId: environment.environmentId,
     label: environment.label || String(environment.environmentId),
   }));
-  const linkCapableHosts = connected.filter((environment) =>
+  const reconnectingDirectEnvironments = reconnecting.map((environment) => ({
+    environmentId: environment.environmentId,
+    label: environment.label || String(environment.environmentId),
+  }));
+  const activeEnvironments = [...connected, ...reconnecting];
+  const connectedIds = new Set(connected.map((environment) => environment.environmentId));
+  const linkCapableHosts = activeEnvironments.filter((environment) =>
     offersLinkedEnvironments(environment.serverConfig),
   );
   const readableHosts = useEnvironmentsWithScope(linkCapableHosts, AuthAccessReadScope);
   const peerHostEnvs = linkCapableHosts.filter((environment) =>
     readableHosts.has(environment.environmentId),
   );
-  const hostIdsKey = peerHostEnvs.map((environment) => environment.environmentId).join("\0");
+  const hostIdsKey = [...new Set(peerHostEnvs.map((environment) => environment.environmentId))]
+    .sort()
+    .join("\0");
   const peerLinkLists = useAtomValue(peerLinkListsByKeyAtom(hostIdsKey));
-  const peerListsLoading =
-    peerHostEnvs.length > 0 && peerLinkLists.some((result) => AsyncResult.isInitial(result));
+  // Only connected hosts count as actively loading peer lists; a reconnecting host must not stall resolution.
+  const peerListsLoading = peerHostEnvs.some((host) => {
+    if (!connectedIds.has(host.environmentId)) return false;
+    const listResult = peerLinkLists.get(host.environmentId);
+    return listResult !== undefined && AsyncResult.isInitial(listResult);
+  });
 
-  const peerHosts: TaskboardPeerHostSnapshot[] = peerHostEnvs.map((host, index) => {
-    const listResult = peerLinkLists[index];
+  const peerHosts: TaskboardPeerHostSnapshot[] = peerHostEnvs.map((host) => {
+    const listResult = peerLinkLists.get(host.environmentId);
+    const links =
+      listResult === undefined ? [] : (AsyncResult.getOrElse(listResult, () => null)?.links ?? []);
     return {
       hostEnvironmentId: host.environmentId,
       hostLabel: host.label || String(host.environmentId),
-      links: listResult?._tag === "Success" ? listResult.value.links : [],
+      links,
     };
   });
 
   return {
     directEnvironments,
+    reconnectingDirectEnvironments,
     peerHosts,
     peerListsLoading,
   };

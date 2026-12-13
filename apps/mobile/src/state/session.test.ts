@@ -84,6 +84,11 @@ it("reacts to grant revocation, failure, and regrant without a connection list c
   useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const observed = harness.lastAtom;
   if (!observed) throw new Error("Missing worker grant atom");
+  useEnvironmentsWithScope(
+    [{ environmentId: primary }, { environmentId: secondary }],
+    AuthOrchestrationOperateScope,
+  );
+  expect(harness.lastAtom).toBe(observed);
   const changes: unknown[] = [];
   releases.push(appAtomRegistry.subscribe(observed, (value) => changes.push(value)));
   appAtomRegistry.set(source(secondary), AsyncResult.success(session(true)));

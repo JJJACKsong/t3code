@@ -20,6 +20,7 @@ type MockView = {
 };
 type MockScrollView = MockView & {
   ref?: Ref<{ scrollTo: (target: { y: number }) => void }>;
+  refreshControl?: ReactNode;
   onContentSizeChange?: (width: number, height: number) => void;
   onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
   onScrollBeginDrag?: () => void;
@@ -41,6 +42,10 @@ const mocks = vi.hoisted(() => ({
   },
   peerHostsState: {
     directEnvironments: [{ environmentId: "env-1" as EnvironmentId, label: "Mac Studio" }],
+    reconnectingDirectEnvironments: [] as Array<{
+      readonly environmentId: EnvironmentId;
+      readonly label: string;
+    }>,
     peerHosts: [] as Array<{
       readonly hostEnvironmentId: EnvironmentId;
       readonly hostLabel: string;
@@ -162,6 +167,7 @@ vi.mock("../../components/ui/AppBar", () => ({
     title: string;
     subtitle?: string | null;
     actions?: ReadonlyArray<{ accessibilityLabel: string; onPress: () => void }>;
+    refresh?: { accessibilityLabel: string; disabled?: boolean; onPress: () => void };
     search?: { value: string; onChangeText: (value: string) => void; placeholder: string };
   }) =>
     createElement(
@@ -177,6 +183,19 @@ vi.mock("../../components/ui/AppBar", () => ({
             onChange: (event: { target: { value: string } }) =>
               props.search?.onChangeText(event.target.value),
           })
+        : null,
+      props.refresh
+        ? createElement(
+            "button",
+            {
+              type: "button",
+              "data-testid": "appbar-refresh",
+              "aria-label": props.refresh.accessibilityLabel,
+              disabled: Boolean(props.refresh.disabled),
+              onClick: props.refresh.disabled ? undefined : props.refresh.onPress,
+            },
+            props.refresh.accessibilityLabel,
+          )
         : null,
       ...(props.actions ?? []).map((action) =>
         createElement(
@@ -266,7 +285,13 @@ vi.mock("../../components/ui/Notice", () => ({
 }));
 
 vi.mock("../../components/ui/RefreshControl", () => ({
-  RefreshControl: () => null,
+  RefreshControl: (props: { refreshing: boolean; onRefresh?: () => void }) =>
+    createElement("button", {
+      type: "button",
+      "data-testid": "taskboard-refresh-control",
+      "data-refreshing": props.refreshing ? "true" : "false",
+      onClick: props.onRefresh,
+    }),
 }));
 
 vi.mock("../../components/ui/ScreenContent", () => ({
@@ -276,7 +301,7 @@ vi.mock("../../components/ui/ScreenContent", () => ({
 vi.mock("../../components/ui/ScreenScrollView", () => ({
   ScreenScrollView: (props: MockScrollView) => {
     useImperativeHandle(props.ref, () => ({ scrollTo: mocks.scrollTo }));
-    return createElement("div", null, props.children);
+    return createElement("div", null, props.refreshControl, props.children);
   },
   ScreenScrollViewSurface: (props: { children?: ReactNode }) =>
     createElement("div", null, props.children),
@@ -525,6 +550,7 @@ function renderWithRegistry(renderNode: () => ReactNode) {
   const host = document.createElement("div");
   const root = createRoot(host);
   return {
+    registry,
     host,
     render: async () => {
       await act(async () => {
@@ -556,6 +582,7 @@ describe("TaskboardScreen", () => {
     mocks.detailQuery.refresh.mockClear();
     mocks.peerHostsState = {
       directEnvironments: [{ environmentId: "env-1" as EnvironmentId, label: "Mac Studio" }],
+      reconnectingDirectEnvironments: [],
       peerHosts: [],
       peerListsLoading: false,
     };
@@ -582,7 +609,12 @@ describe("TaskboardScreen", () => {
     await mounted.render();
     expect(mounted.host.querySelector('[data-testid="taskboard-loading"]')).not.toBeNull();
 
-    mocks.peerHostsState = { directEnvironments: [], peerHosts: [], peerListsLoading: false };
+    mocks.peerHostsState = {
+      directEnvironments: [],
+      reconnectingDirectEnvironments: [],
+      peerHosts: [],
+      peerListsLoading: false,
+    };
     await mounted.render();
     expect(mounted.host.querySelector('[data-testid="taskboard-no-environment"]')).not.toBeNull();
     await mounted.unmount();
@@ -959,6 +991,7 @@ describe("TaskboardScreen", () => {
 
     mocks.peerHostsState = {
       directEnvironments: [{ environmentId: "env-host" as EnvironmentId, label: "Desktop" }],
+      reconnectingDirectEnvironments: [],
       peerHosts: [
         {
           hostEnvironmentId: "env-host" as EnvironmentId,
@@ -1031,6 +1064,7 @@ describe("TaskboardScreen", () => {
 
     mocks.peerHostsState = {
       directEnvironments: [{ environmentId: "env-b" as EnvironmentId, label: "Env B" }],
+      reconnectingDirectEnvironments: [],
       peerHosts: [],
       peerListsLoading: false,
     };
@@ -1225,6 +1259,202 @@ describe("TaskboardScreen", () => {
       }),
       expect.anything(),
     );
+    await mounted.unmount();
+  });
+
+  it("keeps RefreshControl idle on live direct subscriptions and settles manual refreshes reliably", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    vi.useFakeTimers();
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+
+    const initialSnapshot = sampleSnapshot({ revision: 4 });
+    mocks.snapshotResult = AsyncResult.success(initialSnapshot, { waiting: true });
+    mocks.peerHostsState = {
+      directEnvironments: [
+        { environmentId: "env-1" as EnvironmentId, label: "Mac Studio" },
+        { environmentId: "env-2" as EnvironmentId, label: "MacBook Air" },
+      ],
+      reconnectingDirectEnvironments: [],
+      peerHosts: [],
+      peerListsLoading: false,
+    };
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={{ key: "board", name: "Taskboard", params: { environmentId: "env-1" } } as never}
+      />
+    ));
+    const refreshSpy = vi.spyOn(mounted.registry, "refresh");
+    await mounted.render();
+
+    const refreshControl = () =>
+      mounted.host.querySelector<HTMLButtonElement>('[data-testid="taskboard-refresh-control"]');
+    const appBarRefresh = () =>
+      mounted.host.querySelector<HTMLButtonElement>('[data-testid="appbar-refresh"]');
+
+    // Ongoing live subscription emits waiting:true permanently; neither control may stick.
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("false");
+    expect(appBarRefresh()?.disabled).toBe(false);
+
+    // Pull-to-refresh enters refreshing state and triggers subscription refresh.
+    await act(async () => {
+      refreshControl()?.click();
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("true");
+    expect(appBarRefresh()?.disabled).toBe(true);
+
+    // Fresh snapshot from the restarted live stream (still waiting:true) clears refreshing.
+    mocks.snapshotResult = AsyncResult.success(sampleSnapshot({ revision: 5 }), { waiting: true });
+    await act(async () => {
+      mounted.registry.refresh(refreshSpy.mock.calls[0]![0]!);
+    });
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("false");
+    expect(appBarRefresh()?.disabled).toBe(false);
+
+    // Switching environments mid-refresh clears refreshing immediately.
+    await act(async () => {
+      appBarRefresh()?.click();
+    });
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("true");
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-env-pill-env-2"]')
+        ?.click();
+    });
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("false");
+
+    // Stalled refresh that never emits a new snapshot clears via safety timeout.
+    await act(async () => {
+      refreshControl()?.click();
+    });
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("true");
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("false");
+
+    await mounted.unmount();
+  });
+
+  it("does not jump environments or drop detail modal when the active direct environment briefly reconnects", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    const snapshot = sampleSnapshot();
+    mocks.snapshotResult = AsyncResult.success(snapshot, { waiting: true });
+    mocks.detailQuery.data = { task: snapshot.tasks[0]!, events: [] };
+    mocks.peerHostsState = {
+      directEnvironments: [
+        { environmentId: "env-1" as EnvironmentId, label: "Mac Studio" },
+        { environmentId: "env-2" as EnvironmentId, label: "MacBook Air" },
+      ],
+      reconnectingDirectEnvironments: [],
+      peerHosts: [],
+      peerListsLoading: false,
+    };
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen route={{ key: "board", name: "Taskboard", params: undefined } as never} />
+    ));
+    await mounted.render();
+    expect(mounted.host.querySelector('[data-testid="app-bar"]')?.textContent).toContain(
+      "Mac Studio",
+    );
+
+    // Open task detail modal before connection jitter.
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-card-101"] button')
+        ?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-detail-modal"]')).not.toBeNull();
+
+    // Active direct environment briefly transitions from connected to reconnecting.
+    mocks.peerHostsState = {
+      directEnvironments: [{ environmentId: "env-2" as EnvironmentId, label: "MacBook Air" }],
+      reconnectingDirectEnvironments: [
+        { environmentId: "env-1" as EnvironmentId, label: "Mac Studio" },
+      ],
+      peerHosts: [],
+      peerListsLoading: false,
+    };
+    await mounted.render();
+
+    expect(mounted.host.querySelector('[data-testid="app-bar"]')?.textContent).toContain(
+      "Mac Studio",
+    );
+    expect(mounted.host.querySelector('[data-testid="taskboard-loading"]')).toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-no-environment"]')).toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-101"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-detail-modal"]')).not.toBeNull();
+
+    await mounted.unmount();
+  });
+
+  it("only shows RefreshControl on peer environments during explicit user refresh", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    mocks.peerHostsState = {
+      directEnvironments: [{ environmentId: "env-host" as EnvironmentId, label: "Studio" }],
+      reconnectingDirectEnvironments: [],
+      peerHosts: [
+        {
+          hostEnvironmentId: "env-host" as EnvironmentId,
+          hostLabel: "Studio",
+          links: [
+            {
+              environmentId: "env-peer" as EnvironmentId,
+              label: "DESKTOP-M1U8AC",
+              access: "auto",
+              status: "reachable",
+            },
+          ],
+        },
+      ],
+      peerListsLoading: false,
+    };
+    mocks.peerListQuery.data = sampleSnapshot();
+    mocks.peerListQuery.isPending = true;
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={
+          {
+            key: "board",
+            name: "Taskboard",
+            params: { environmentId: "env-host", targetEnvironmentId: "env-peer" },
+          } as never
+        }
+      />
+    ));
+    await mounted.render();
+
+    const refreshControl = () =>
+      mounted.host.querySelector<HTMLButtonElement>('[data-testid="taskboard-refresh-control"]');
+
+    // Background SWR revalidation must not pop out RefreshControl.
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("false");
+
+    // User pull-to-refresh spins until the query settles.
+    mocks.peerListQuery.isPending = false;
+    await mounted.render();
+    await act(async () => {
+      refreshControl()?.click();
+    });
+    expect(mocks.peerListQuery.refresh).toHaveBeenCalledTimes(1);
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("true");
+
+    mocks.peerListQuery.isPending = true;
+    await mounted.render();
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("true");
+
+    mocks.peerListQuery.isPending = false;
+    await mounted.render();
+    expect(refreshControl()?.getAttribute("data-refreshing")).toBe("false");
+
     await mounted.unmount();
   });
 });

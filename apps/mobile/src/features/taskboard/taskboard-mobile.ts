@@ -5,10 +5,12 @@ import {
   type PeerLinkSummary,
   type TaskboardActiveStatus,
   type TaskboardEvent,
+  type TaskboardSnapshot,
   type TaskboardStatus,
   type TaskboardTask,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import type { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -450,6 +452,49 @@ export function mergeTaskboardEnvironmentOptions(input: {
   return [...directOptions, ...bestPeerById.values()];
 }
 
+export interface TaskboardDirectEnvironmentEntry {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
+/**
+ * Retains transiently reconnecting direct environments only when they are already active,
+ * explicitly requested (without a peer `via` host), or when no connected environments exist.
+ */
+export function selectVisibleDirectEnvironments(input: {
+  readonly directEnvironments: ReadonlyArray<TaskboardDirectEnvironmentEntry>;
+  readonly reconnectingDirectEnvironments?: ReadonlyArray<TaskboardDirectEnvironmentEntry>;
+  readonly peerHosts: ReadonlyArray<{
+    readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId">>;
+  }>;
+  readonly requestedEnv?: string | undefined;
+  readonly requestedVia?: string | undefined;
+  readonly pinnedTarget?: TaskboardEnvironmentOption | null | undefined;
+}): ReadonlyArray<TaskboardDirectEnvironmentEntry> {
+  const reconnecting = input.reconnectingDirectEnvironments ?? [];
+  if (reconnecting.length === 0) return input.directEnvironments;
+
+  const connectedIds = new Set(input.directEnvironments.map((env) => env.environmentId));
+  const hasAnyPeerLinks = input.peerHosts.some((host) => host.links.length > 0);
+  const keepAllReconnecting = input.directEnvironments.length === 0 && !hasAnyPeerLinks;
+  const keepDirectIds = new Set<string>();
+  if (input.requestedEnv !== undefined && input.requestedVia === undefined) {
+    keepDirectIds.add(input.requestedEnv);
+  }
+  if (input.pinnedTarget?.kind === "direct") {
+    keepDirectIds.add(input.pinnedTarget.environmentId);
+  }
+
+  const promoted = reconnecting.filter(
+    (env) =>
+      !connectedIds.has(env.environmentId) &&
+      (keepAllReconnecting || keepDirectIds.has(env.environmentId)),
+  );
+  return promoted.length === 0
+    ? input.directEnvironments
+    : [...input.directEnvironments, ...promoted];
+}
+
 export type ActiveTaskboardEnvironmentResolution =
   | { readonly status: "resolved"; readonly option: TaskboardEnvironmentOption | null }
   | { readonly status: "resolving"; readonly option: null }
@@ -460,9 +505,26 @@ export function resolveActiveTaskboardEnvironment(input: {
   readonly requestedEnv?: string | undefined;
   readonly requestedVia?: string | undefined;
   readonly defaultEnvironmentId: EnvironmentId | null;
+  readonly pinnedTarget?: TaskboardEnvironmentOption | null | undefined;
   readonly peerListsLoading: boolean;
 }): ActiveTaskboardEnvironmentResolution {
-  const { options, requestedEnv, requestedVia, defaultEnvironmentId, peerListsLoading } = input;
+  const {
+    options,
+    requestedEnv,
+    requestedVia,
+    defaultEnvironmentId,
+    pinnedTarget,
+    peerListsLoading,
+  } = input;
+  const pinnedMatch =
+    pinnedTarget !== undefined && pinnedTarget !== null
+      ? options.find(
+          (option) =>
+            option.kind === pinnedTarget.kind &&
+            option.environmentId === pinnedTarget.environmentId &&
+            option.hostEnvironmentId === pinnedTarget.hostEnvironmentId,
+        )
+      : undefined;
   const fallbackOption =
     (defaultEnvironmentId === null
       ? undefined
@@ -497,7 +559,77 @@ export function resolveActiveTaskboardEnvironment(input: {
     return { status: "fallback", option: fallbackOption };
   }
 
-  return { status: "resolved", option: fallbackOption };
+  return { status: "resolved", option: pinnedMatch ?? fallbackOption };
+}
+
+export type TaskboardManualRefreshState =
+  | {
+      readonly token: number;
+      readonly kind: "direct";
+      readonly envKey: string;
+      readonly baseline: AsyncResult.AsyncResult<TaskboardSnapshot, unknown>;
+    }
+  | {
+      readonly token: number;
+      readonly kind: "peer";
+      readonly envKey: string;
+      readonly sawPending: boolean;
+      readonly startSuccess: AsyncResult.Success<TaskboardSnapshot, unknown> | null;
+      readonly startError: string | null;
+    };
+
+/**
+ * Reconciles an explicit user-triggered refresh against the active target's current state.
+ * Ongoing live subscriptions keep `waiting: true` permanently, so settlement is detected by
+ * a new emission rather than `!result.waiting`.
+ */
+export function reconcileTaskboardManualRefresh(
+  current: TaskboardManualRefreshState | null,
+  input: {
+    readonly activeEnvKey: string;
+    readonly targetKind: "direct" | "peer" | null;
+    readonly directResult: AsyncResult.AsyncResult<TaskboardSnapshot, unknown>;
+    readonly peerIsPending: boolean;
+    readonly peerSuccessResult: AsyncResult.Success<TaskboardSnapshot, unknown> | null;
+    readonly peerError: string | null;
+  },
+): TaskboardManualRefreshState | null {
+  if (current === null) return null;
+  if (
+    input.targetKind === null ||
+    current.kind !== input.targetKind ||
+    current.envKey !== input.activeEnvKey
+  ) {
+    return null;
+  }
+  if (current.kind === "direct") {
+    const next = input.directResult;
+    if (next === current.baseline || next._tag === "Initial") return current;
+    if (next._tag === "Failure") {
+      return next.waiting ? current : null;
+    }
+    if (
+      current.baseline._tag === "Success" &&
+      !current.baseline.waiting &&
+      next.waiting &&
+      next.value === current.baseline.value &&
+      next.timestamp === current.baseline.timestamp
+    ) {
+      return current;
+    }
+    return null;
+  }
+  if (input.peerIsPending) {
+    return current.sawPending ? current : { ...current, sawPending: true };
+  }
+  if (
+    current.sawPending ||
+    input.peerSuccessResult !== current.startSuccess ||
+    (input.peerError !== null && input.peerError !== current.startError)
+  ) {
+    return null;
+  }
+  return current;
 }
 
 export interface MobileTaskboardPermissions {

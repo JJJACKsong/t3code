@@ -11,7 +11,6 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
@@ -65,24 +64,28 @@ export function useEnvironmentScopeDenied(
   );
 }
 
+const environmentsWithScopeAtom = Atom.family((key: string) => {
+  const [scope, ...ids] = JSON.parse(key) as [AuthEnvironmentScope, ...EnvironmentId[]];
+  return Atom.make((get) => {
+    const permitted = new Set<EnvironmentId>();
+    for (const environmentId of ids) {
+      if (sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), scope)) {
+        permitted.add(environmentId);
+      }
+    }
+    return permitted;
+  });
+});
+
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
   scope: AuthEnvironmentScope,
 ): ReadonlySet<EnvironmentId> {
-  const permittedEnvironments = useMemo(
-    () =>
-      Atom.make((get) => {
-        const permitted = new Set<EnvironmentId>();
-        for (const { environmentId } of environments) {
-          if (sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), scope)) {
-            permitted.add(environmentId);
-          }
-        }
-        return permitted;
-      }),
-    [environments, scope],
-  );
-  return useAtomValue(permittedEnvironments);
+  const key = JSON.stringify([
+    scope,
+    ...environments.map((environment) => environment.environmentId),
+  ]);
+  return useAtomValue(environmentsWithScopeAtom(key));
 }
 
 export function readEnvironmentScope(

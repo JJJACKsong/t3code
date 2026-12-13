@@ -235,6 +235,7 @@ function TaskboardDetailContent(props: {
     (descriptionDraft !== null && descriptionDraft !== task.description);
 
   const handleSelectStatus = async (nextStatus: TaskboardStatus) => {
+    if (busy) return;
     setFeedbackError(null);
     setFeedbackNotice(null);
     if (nextStatus === task.status && nextStatus !== "done") {
@@ -385,7 +386,11 @@ function TaskboardDetailContent(props: {
                 key={option.value}
                 testID={`detail-status-${option.value}`}
                 accessibilityRole="button"
-                accessibilityState={{ selected: active, disabled: !check.allowed && !active }}
+                disabled={busy}
+                accessibilityState={{
+                  selected: active,
+                  disabled: busy || (!check.allowed && !active),
+                }}
                 onPress={() => void handleSelectStatus(option.value)}
                 className={cn(
                   "min-h-10 justify-center rounded-full border px-3 py-1.5 active:opacity-75",

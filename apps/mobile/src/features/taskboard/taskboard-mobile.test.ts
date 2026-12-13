@@ -3,8 +3,11 @@ import {
   EnvironmentId,
   ProjectId,
   type TaskboardEvent,
+  type TaskboardSnapshot,
   type TaskboardTask,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { decodeOptions } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -25,11 +28,13 @@ import {
   mergeTaskboardEnvironmentOptions,
   parseQuickEntryInput,
   projectTaskTimeline,
+  reconcileTaskboardManualRefresh,
   resolveActiveTaskboardEnvironment,
   resolveCloseCommitDefault,
   resolveClosePrUrlDefaults,
   resolveMobileTaskboardPermissions,
   resolveTargetProjectForTask,
+  selectVisibleDirectEnvironments,
 } from "./taskboard-mobile";
 
 const mockResolve = ((raw: string, vars?: Record<string, unknown>) => {
@@ -467,6 +472,190 @@ describe("taskboard-mobile pure logic", () => {
       commitSha: "def5678",
       autoFilledFromHead: false,
       latestHeadSha: "abc1234",
+    });
+  });
+
+  it("reconciles manual refresh state for live direct subscriptions and peer queries", () => {
+    const snap1: TaskboardSnapshot = {
+      tasks: [],
+      revision: 1,
+      counts: { todo: 0, doing: 0, parked: 0, done: 0, active: 0, all: 0 },
+      repos: [],
+    };
+    const snap2: TaskboardSnapshot = { ...snap1, revision: 2 };
+
+    // Live direct subscription starts with waiting:true and settles on next emission or terminal failure.
+    const liveBaseline = AsyncResult.success(snap1, { waiting: true });
+    const liveRefresh = {
+      token: 1,
+      kind: "direct" as const,
+      envKey: "direct::env-1",
+      baseline: liveBaseline,
+    };
+    expect(
+      reconcileTaskboardManualRefresh(liveRefresh, {
+        activeEnvKey: "direct::env-1",
+        targetKind: "direct",
+        directResult: liveBaseline,
+        peerIsPending: false,
+        peerSuccessResult: null,
+        peerError: null,
+      }),
+    ).toBe(liveRefresh);
+    expect(
+      reconcileTaskboardManualRefresh(liveRefresh, {
+        activeEnvKey: "direct::env-1",
+        targetKind: "direct",
+        directResult: AsyncResult.success(snap2, { waiting: true }),
+        peerIsPending: false,
+        peerSuccessResult: null,
+        peerError: null,
+      }),
+    ).toBeNull();
+    expect(
+      reconcileTaskboardManualRefresh(liveRefresh, {
+        activeEnvKey: "direct::env-1",
+        targetKind: "direct",
+        directResult: AsyncResult.failure(Cause.fail(new Error("dropped"))),
+        peerIsPending: false,
+        peerSuccessResult: null,
+        peerError: null,
+      }),
+    ).toBeNull();
+
+    // Refreshing from a non-waiting success ignores the synchronous waiting wrapper.
+    const settledBaseline = AsyncResult.success(snap1);
+    const settledRefresh = {
+      token: 2,
+      kind: "direct" as const,
+      envKey: "direct::env-1",
+      baseline: settledBaseline,
+    };
+    expect(
+      reconcileTaskboardManualRefresh(settledRefresh, {
+        activeEnvKey: "direct::env-1",
+        targetKind: "direct",
+        directResult: AsyncResult.waiting(settledBaseline),
+        peerIsPending: false,
+        peerSuccessResult: null,
+        peerError: null,
+      }),
+    ).toBe(settledRefresh);
+
+    // Refreshing from a failure ignores intermediate waiting failure until settled.
+    const failedBaseline = AsyncResult.failure<TaskboardSnapshot, Error>(
+      Cause.fail(new Error("offline")),
+    );
+    const retryRefresh = {
+      token: 3,
+      kind: "direct" as const,
+      envKey: "direct::env-1",
+      baseline: failedBaseline,
+    };
+    expect(
+      reconcileTaskboardManualRefresh(retryRefresh, {
+        activeEnvKey: "direct::env-1",
+        targetKind: "direct",
+        directResult: AsyncResult.waiting(failedBaseline),
+        peerIsPending: false,
+        peerSuccessResult: null,
+        peerError: null,
+      }),
+    ).toBe(retryRefresh);
+
+    // Peer refresh tracks pending -> settled and clears on env switch.
+    const peerRefresh = {
+      token: 4,
+      kind: "peer" as const,
+      envKey: "peer:host-1:peer-1",
+      sawPending: false,
+      startSuccess: AsyncResult.success(snap1),
+      startError: null,
+    };
+    const sawPending = reconcileTaskboardManualRefresh(peerRefresh, {
+      activeEnvKey: "peer:host-1:peer-1",
+      targetKind: "peer",
+      directResult: AsyncResult.initial(),
+      peerIsPending: true,
+      peerSuccessResult: peerRefresh.startSuccess,
+      peerError: null,
+    });
+    expect(sawPending).toEqual({ ...peerRefresh, sawPending: true });
+    expect(
+      reconcileTaskboardManualRefresh(sawPending, {
+        activeEnvKey: "peer:host-1:peer-1",
+        targetKind: "peer",
+        directResult: AsyncResult.initial(),
+        peerIsPending: false,
+        peerSuccessResult: AsyncResult.success(snap2),
+        peerError: null,
+      }),
+    ).toBeNull();
+    expect(
+      reconcileTaskboardManualRefresh(sawPending, {
+        activeEnvKey: "direct::env-1",
+        targetKind: "direct",
+        directResult: liveBaseline,
+        peerIsPending: false,
+        peerSuccessResult: null,
+        peerError: null,
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps active reconnecting direct environments visible without shadowing explicit peer routes or adding unrequested offline hosts", () => {
+    const env1 = EnvironmentId.make("env-1");
+    const env2 = EnvironmentId.make("env-2");
+    const envOffline = EnvironmentId.make("env-offline");
+    const pinnedDirect = {
+      kind: "direct" as const,
+      environmentId: env1,
+      hostEnvironmentId: undefined,
+      hostLabel: undefined,
+      label: "Mac Studio",
+      readOnly: false as const,
+      supportsEditAndDelete: true as const,
+      access: undefined,
+      linkStatus: undefined,
+    };
+
+    const visible = selectVisibleDirectEnvironments({
+      directEnvironments: [{ environmentId: env2, label: "MacBook Air" }],
+      reconnectingDirectEnvironments: [
+        { environmentId: env1, label: "Mac Studio" },
+        { environmentId: envOffline, label: "Old PC" },
+      ],
+      peerHosts: [],
+      pinnedTarget: pinnedDirect,
+    });
+    expect(visible.map((env) => env.environmentId)).toEqual([env2, env1]);
+
+    // Explicit requestedVia peer route must not be shadowed by a reconnecting direct config.
+    const explicitPeerVisible = selectVisibleDirectEnvironments({
+      directEnvironments: [{ environmentId: env2, label: "MacBook Air" }],
+      reconnectingDirectEnvironments: [{ environmentId: env1, label: "Mac Studio" }],
+      peerHosts: [{ links: [{ environmentId: env1 }] }],
+      requestedEnv: env1,
+      requestedVia: env2,
+      pinnedTarget: null,
+    });
+    expect(explicitPeerVisible.map((env) => env.environmentId)).toEqual([env2]);
+
+    // Pinned direct environment stays selected when no explicit env is requested.
+    const merged = mergeTaskboardEnvironmentOptions({
+      directEnvironments: visible,
+      peerHosts: [],
+    });
+    expect(
+      resolveActiveTaskboardEnvironment({
+        options: merged,
+        defaultEnvironmentId: env2,
+        pinnedTarget: pinnedDirect,
+        peerListsLoading: false,
+      }),
+    ).toEqual({
+      status: "resolved",
+      option: expect.objectContaining({ kind: "direct", environmentId: env1 }),
     });
   });
 });

@@ -45,7 +45,7 @@ export function TaskboardDoneModal(props: {
   const filtered = filterAndSortDoneTasks(props.tasks, query);
 
   const handleReopen = async (taskId: number) => {
-    if (props.readOnly) return;
+    if (props.readOnly || reopeningId !== null) return;
     setErrorMessage(null);
     setReopeningId(taskId);
     const result = await runAtomCommand(
@@ -156,7 +156,7 @@ export function TaskboardDoneModal(props: {
                             icon="arrow.uturn.backward"
                             label={gt("Reopen")}
                             loading={reopeningId === task.id}
-                            disabled={props.readOnly || reopeningId === task.id}
+                            disabled={props.readOnly || reopeningId !== null}
                             onPress={() => void handleReopen(task.id)}
                           />
                         </View>

@@ -15,7 +15,7 @@ import {
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -67,12 +67,17 @@ import {
   filterAndSortMobileTasks,
   mergeTaskboardEnvironmentOptions,
   parseQuickEntryInput,
+  reconcileTaskboardManualRefresh,
   resolveActiveTaskboardEnvironment,
   resolveMobileTaskboardPermissions,
   resolveTargetProjectForTask,
+  selectVisibleDirectEnvironments,
   type TaskboardActiveTab,
   type TaskboardEnvironmentOption,
+  type TaskboardManualRefreshState,
 } from "./taskboard-mobile";
+
+const MANUAL_REFRESH_TIMEOUT_MS = 10_000;
 
 export type TaskboardParams = {
   readonly environmentId?: string;
@@ -163,17 +168,15 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const projects = useProjects();
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
 
-  const { directEnvironments, peerHosts, peerListsLoading } = useTaskboardPeerHosts();
+  const { directEnvironments, reconnectingDirectEnvironments, peerHosts, peerListsLoading } =
+    useTaskboardPeerHosts();
   const defaultEnvironmentId = useDefaultTaskboardEnvironmentId();
-  const environmentOptions = mergeTaskboardEnvironmentOptions({
-    directEnvironments,
-    peerHosts,
-  });
 
   const [selectedEnv, setSelectedEnv] = useState<{
     readonly env: string;
     readonly via?: string;
   } | null>(null);
+  const [pinnedTarget, setPinnedTarget] = useState<TaskboardEnvironmentOption | null>(null);
 
   const requestedEnv =
     selectedEnv?.env ?? route.params?.targetEnvironmentId ?? route.params?.environmentId;
@@ -184,14 +187,40 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
         ? route.params?.environmentId
         : undefined;
 
+  const visibleDirectEnvironments = selectVisibleDirectEnvironments({
+    directEnvironments,
+    reconnectingDirectEnvironments,
+    peerHosts,
+    requestedEnv,
+    requestedVia,
+    pinnedTarget,
+  });
+  const environmentOptions = mergeTaskboardEnvironmentOptions({
+    directEnvironments: visibleDirectEnvironments,
+    peerHosts,
+  });
+
   const activeResolution = resolveActiveTaskboardEnvironment({
     options: environmentOptions,
     requestedEnv,
     requestedVia,
     defaultEnvironmentId,
+    pinnedTarget,
     peerListsLoading,
   });
   const activeTarget = activeResolution.option;
+  const samePinnedTarget =
+    (pinnedTarget === null && activeTarget === null) ||
+    (pinnedTarget !== null &&
+      activeTarget !== null &&
+      pinnedTarget.kind === activeTarget.kind &&
+      pinnedTarget.environmentId === activeTarget.environmentId &&
+      pinnedTarget.hostEnvironmentId === activeTarget.hostEnvironmentId &&
+      pinnedTarget.label === activeTarget.label &&
+      pinnedTarget.readOnly === activeTarget.readOnly);
+  if (!samePinnedTarget && activeResolution.status !== "resolving") {
+    setPinnedTarget(activeTarget);
+  }
   const isResolvingEnv = activeResolution.status === "resolving";
   const permissions = resolveMobileTaskboardPermissions(activeTarget);
 
@@ -223,6 +252,42 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
       : null,
   );
 
+  const [manualRefresh, setManualRefresh] = useState<TaskboardManualRefreshState | null>(null);
+  const refreshTokenRef = useRef(0);
+  const quickCreateSeqRef = useRef(0);
+  const launchSeqRef = useRef(0);
+
+  const reconciledRefresh = reconcileTaskboardManualRefresh(manualRefresh, {
+    activeEnvKey,
+    targetKind: activeTarget?.kind ?? null,
+    directResult: directSnapshotResult,
+    peerIsPending: peerListQuery.isPending,
+    peerSuccessResult: peerListQuery.successResult,
+    peerError: peerListQuery.error,
+  });
+  if (reconciledRefresh !== manualRefresh) {
+    setManualRefresh(reconciledRefresh);
+  }
+
+  const refreshToken = reconciledRefresh?.token ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear stalled manual refresh spinner if the stream or query never settles
+  useEffect(() => {
+    if (refreshToken === null) return;
+    const timer = setTimeout(() => {
+      setManualRefresh((current) => (current?.token === refreshToken ? null : current));
+    }, MANUAL_REFRESH_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [refreshToken]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate in-flight async handlers when TaskboardScreen unmounts
+  useEffect(
+    () => () => {
+      quickCreateSeqRef.current += 1;
+      launchSeqRef.current += 1;
+    },
+    [],
+  );
+
   const snapshot =
     activeTarget?.kind === "peer"
       ? peerListQuery.data
@@ -238,10 +303,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
     (activeTarget?.kind === "peer"
       ? peerListQuery.isPending && peerListQuery.data === null
       : activeTarget?.kind === "direct" && AsyncResult.isInitial(directSnapshotResult));
-  const isRefreshing =
-    activeTarget?.kind === "peer"
-      ? peerListQuery.isPending && peerListQuery.data !== null
-      : activeTarget?.kind === "direct" && directSnapshotResult.waiting && snapshot !== null;
+  const isRefreshing = reconciledRefresh !== null;
 
   const [activeTab, setActiveTab] = useState<TaskboardActiveTab>("todo");
   const [searchText, setSearchText] = useState("");
@@ -292,6 +354,12 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
 
   const selectEnvironmentOption = (option: TaskboardEnvironmentOption) => {
     showFirstResult();
+    quickCreateSeqRef.current += 1;
+    launchSeqRef.current += 1;
+    setQuickSubmitting(false);
+    setLaunchingTaskId(null);
+    setManualRefresh(null);
+    setPinnedTarget(option);
     setSelectedEnv({
       env: option.environmentId,
       ...(option.kind === "peer" ? { via: option.hostEnvironmentId } : {}),
@@ -304,8 +372,28 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   };
 
   const handleRefresh = () => {
-    if (activeTarget?.kind === "peer") peerListQuery.refresh();
-    else if (activeTarget?.kind === "direct") refreshDirectSnapshot();
+    if (!activeTarget || isInitialLoading || isRefreshing) return;
+    const token = refreshTokenRef.current + 1;
+    refreshTokenRef.current = token;
+    if (activeTarget.kind === "peer") {
+      setManualRefresh({
+        token,
+        kind: "peer",
+        envKey: activeEnvKey,
+        sawPending: peerListQuery.isPending,
+        startSuccess: peerListQuery.successResult,
+        startError: peerListQuery.error,
+      });
+      peerListQuery.refresh();
+    } else {
+      setManualRefresh({
+        token,
+        kind: "direct",
+        envKey: activeEnvKey,
+        baseline: directSnapshotResult,
+      });
+      refreshDirectSnapshot();
+    }
   };
 
   const tasks = snapshot?.tasks ?? [];
@@ -330,6 +418,8 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
       setQuickError(gt("Task title cannot be empty"));
       return;
     }
+    const requestSeq = quickCreateSeqRef.current + 1;
+    quickCreateSeqRef.current = requestSeq;
     setQuickSubmitting(true);
     const result = await runAtomCommand(
       registry,
@@ -347,6 +437,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
       },
       { label: "taskboard:quick-create", reportFailure: false, reportDefect: true },
     );
+    if (requestSeq !== quickCreateSeqRef.current) return;
     setQuickSubmitting(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -399,6 +490,8 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
     events: ReadonlyArray<TaskboardEvent> = [],
   ) => {
     if (!activeTarget || activeTarget.kind !== "direct" || launchingTaskId !== null) return;
+    const requestSeq = launchSeqRef.current + 1;
+    launchSeqRef.current = requestSeq;
     setLaunchingTaskId(task.id);
     const prepared = await prepareTaskDraftParams({
       task,
@@ -407,6 +500,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
       projects,
       openScratch,
     });
+    if (requestSeq !== launchSeqRef.current) return;
     setLaunchingTaskId(null);
     if (!prepared.ok) {
       Dialog.alert(
@@ -627,7 +721,9 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
               contentContainerClassName="gap-3.5 px-4 pt-3"
               contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 16 }}
               refreshControl={
-                <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />
+                activeTarget ? (
+                  <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />
+                ) : undefined
               }
             >
               {environmentOptions.length > 1 ? (
