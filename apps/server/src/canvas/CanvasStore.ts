@@ -43,6 +43,9 @@ const decodeMoves = Schema.decodeEffect(C.CanvasMoveNodesInput);
 const imageDataJson = Schema.fromJsonString(C.CanvasImageData);
 const decodeImageJson = Schema.decodeUnknownSync(imageDataJson);
 const encodeImageJson = Schema.encodeSync(imageDataJson);
+const edgeAnchorJson = Schema.fromJsonString(C.CanvasEdgeAnchor);
+const decodeEdgeAnchorJson = Schema.decodeUnknownSync(edgeAnchorJson);
+const encodeEdgeAnchorJson = Schema.encodeSync(edgeAnchorJson);
 const storageError = (cause: unknown) =>
   isCanvasError(cause) ? cause : new C.CanvasError({ reason: "storage", cause });
 const canvasColumns = `id, title, description, viewport_x AS "viewportX", viewport_y AS "viewportY", viewport_zoom AS "viewportZoom", created_at AS "createdAt", updated_at AS "updatedAt"`;
@@ -106,10 +109,22 @@ const edgeColumns = {
   targetId: "target_id",
   label: "label",
   kind: "kind",
+  anchorJson: "anchor_json",
   createdBy: "created_by",
   createdAt: "created_at",
   updatedAt: "updated_at",
 } as const;
+type CanvasEdgeRow = Omit<C.CanvasEdge, "anchor"> & {
+  readonly anchorJson: string | null;
+};
+const fromEdgeRow = ({ anchorJson, ...row }: CanvasEdgeRow): C.CanvasEdge => ({
+  ...row,
+  anchor: anchorJson === null ? null : decodeEdgeAnchorJson(anchorJson),
+});
+const toEdgeRow = (edge: C.CanvasEdge): CanvasEdgeRow => {
+  const { anchor, ...rest } = edge;
+  return { ...rest, anchorJson: anchor === null ? null : encodeEdgeAnchorJson(anchor) };
+};
 const selectColumns = (columns: Record<string, string>) =>
   Object.entries(columns)
     .map(([key, column]) => `${column} AS "${key}"`)
@@ -191,10 +206,14 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
   }
   yield* sql.unsafe(`CREATE TABLE IF NOT EXISTS canvas_edges (
     id TEXT NOT NULL, canvas_id INTEGER NOT NULL REFERENCES canvases(id) ON DELETE CASCADE, source_id TEXT NOT NULL, target_id TEXT NOT NULL,
-    label TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('flow','branch','conflict','ref')), created_by TEXT NOT NULL CHECK(created_by IN ('user','agent')),
+    label TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('flow','branch','conflict','ref')), anchor_json TEXT, created_by TEXT NOT NULL CHECK(created_by IN ('user','agent')),
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(canvas_id,id), CHECK(source_id<>target_id),
     FOREIGN KEY(canvas_id,source_id) REFERENCES canvas_nodes(canvas_id,id) ON DELETE CASCADE,
     FOREIGN KEY(canvas_id,target_id) REFERENCES canvas_nodes(canvas_id,id) ON DELETE CASCADE)`);
+  const edgeTableCols = yield* sql<{ name: string }>`PRAGMA table_info(canvas_edges)`;
+  if (!edgeTableCols.some((column) => column.name === "anchor_json")) {
+    yield* sql`ALTER TABLE canvas_edges ADD COLUMN anchor_json TEXT`;
+  }
   yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS canvas_unparent AFTER DELETE ON canvas_nodes BEGIN
     UPDATE canvas_nodes SET parent_id=NULL WHERE canvas_id=OLD.canvas_id AND parent_id=OLD.id; END`);
   yield* sql`CREATE INDEX IF NOT EXISTS canvas_nodes_parent ON canvas_nodes(canvas_id,parent_id)`;
@@ -224,10 +243,11 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
         [input.id],
       );
       const nodes = nodeRows.map(fromNodeRow);
-      const edges = yield* sql.unsafe<C.CanvasEdge>(
+      const edgeRows = yield* sql.unsafe<CanvasEdgeRow>(
         `SELECT ${selectColumns(edgeColumns)} FROM canvas_edges WHERE canvas_id=? ORDER BY id`,
         [input.id],
       );
+      const edges = edgeRows.map(fromEdgeRow);
       return {
         canvas,
         nodes,
@@ -302,13 +322,14 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
     );
   });
   const saveEdge = Effect.fn("CanvasStore.saveEdge")(function* (edge: C.CanvasEdge) {
+    const row = toEdgeRow(edge);
     const entries = Object.entries(edgeColumns);
     yield* sql.unsafe(
       `INSERT INTO canvas_edges (${entries.map(([, c]) => c).join(",")}) VALUES (${entries.map(() => "?").join(",")}) ON CONFLICT(canvas_id,id) DO UPDATE SET ${entries
         .filter(([k]) => k !== "id" && k !== "canvasId")
         .map(([, c]) => `${c}=excluded.${c}`)
         .join(",")}`,
-      entries.map(([k]) => edge[k as keyof C.CanvasEdge]),
+      entries.map(([k]) => row[k as keyof CanvasEdgeRow]),
     );
   });
   const batchMutate = Effect.fn("CanvasStore.batchMutate")(function* (
@@ -435,6 +456,8 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
             const sourceId = patch.sourceId ?? old?.sourceId,
               targetId = patch.targetId ?? old?.targetId;
             if (!sourceId || !targetId) return yield* invalid();
+            const nextAnchor = patch.anchor !== undefined ? patch.anchor : (old?.anchor ?? null);
+            if (nextAnchor !== null && nextAnchor.end <= nextAnchor.start) return yield* invalid();
             edges.set(id, {
               id,
               canvasId: decoded.id,
@@ -446,8 +469,36 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
               ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)),
               sourceId,
               targetId,
+              anchor: nextAnchor,
               updatedAt: at,
             });
+          }
+          // Reconcile text-pointer edge anchors whenever source text or target image annotations changed.
+          for (const [edgeId, edge] of edges.entries()) {
+            if (!edge.anchor) continue;
+            const sourceNode = nodes.get(edge.sourceId);
+            const targetNode = nodes.get(edge.targetId);
+            if (!sourceNode || !targetNode) continue;
+            const sourceText = edge.anchor.field === "title" ? sourceNode.title : sourceNode.body;
+            let reconciled = C.reconcileCanvasEdgeAnchor(edge.anchor, sourceText);
+            if (reconciled && reconciled.targetAnnotationId !== null) {
+              const targetHasAnnotation =
+                targetNode.image?.annotations.some(
+                  (ann) => ann.id === reconciled!.targetAnnotationId,
+                ) ?? false;
+              if (!targetHasAnnotation) {
+                reconciled = { ...reconciled, targetAnnotationId: null };
+              }
+            }
+            const changedAnchor =
+              reconciled === null
+                ? true
+                : reconciled.start !== edge.anchor.start ||
+                  reconciled.end !== edge.anchor.end ||
+                  reconciled.targetAnnotationId !== edge.anchor.targetAnnotationId;
+            if (changedAnchor) {
+              edges.set(edgeId, { ...edge, anchor: reconciled, updatedAt: at });
+            }
           }
           yield* Effect.try({ try: () => validateGraph(nodes, edges), catch: invalid });
           const depth = (n: C.CanvasNode) => {

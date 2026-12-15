@@ -248,11 +248,26 @@ export function buildTaskThreadTitle(task: Pick<TaskboardTask, "id" | "title">):
   return full.length > 80 ? `${full.slice(0, 77)}...` : full;
 }
 
+export function orderTaskboardTargetThreads<
+  T extends { readonly id: string; readonly updatedAt: string },
+>(threads: readonly T[], claimedThreadId: string): T[] {
+  return threads.toSorted(
+    (a, b) =>
+      Number(b.id === claimedThreadId) - Number(a.id === claimedThreadId) ||
+      b.updatedAt.localeCompare(a.updatedAt),
+  );
+}
+
 export function buildTaskRelayPrompt(
   task: TaskboardTask,
   events: ReadonlyArray<TaskboardEvent> = [],
+  options?: { readonly extraInstruction?: string },
 ): string {
-  const lines: string[] = [`Task #${task.id}: ${task.title.trim()}`];
+  const instruction = options?.extraInstruction?.trim();
+  const lines: string[] = [
+    ...(instruction ? [instruction, ""] : []),
+    `Task #${task.id}: ${task.title.trim()}`,
+  ];
   if (task.repo.trim()) {
     lines.push(`Repo: ${task.repo.trim()}`);
   }

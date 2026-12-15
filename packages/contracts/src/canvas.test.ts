@@ -24,16 +24,22 @@ const node = (id: string, patch: Partial<C.CanvasNode> = {}): C.CanvasNode => ({
   updatedAt: "now",
   ...patch,
 });
-const edge = (sourceId: string, targetId: string): C.CanvasEdge => ({
+const edge = (
+  sourceId: string,
+  targetId: string,
+  patch: Partial<C.CanvasEdge> = {},
+): C.CanvasEdge => ({
   id: `e_${sourceId}_${targetId}`,
   canvasId: 1,
   sourceId,
   targetId,
   label: "leads to",
   kind: "flow",
+  anchor: null,
   createdBy: "agent",
   createdAt: "now",
   updatedAt: "now",
+  ...patch,
 });
 const canvas: C.Canvas = {
   id: 1,
@@ -253,6 +259,81 @@ describe("canvas contracts", () => {
     });
     expect(multilineMd).toContain(
       "  - #1 [pin @ 50%,50%] 第一段：点击卡片时翻转\n\n    第二段：展开详情弹窗",
+    );
+
+    const shifted = C.reconcileCanvasEdgeAnchor(
+      {
+        field: "title",
+        start: 1,
+        end: 3,
+        quote: "这个",
+        targetAnnotationId: "a1",
+        color: "rose",
+      },
+      "把这里的这个做成翻转动画",
+    );
+    expect(shifted).toMatchObject({ start: 4, end: 6, quote: "这个" });
+    expect(
+      C.reconcileCanvasEdgeAnchor(
+        {
+          field: "title",
+          start: 0,
+          end: 2,
+          quote: "不存在",
+          targetAnnotationId: null,
+          color: "blue",
+        },
+        "把这里的这个做成翻转动画",
+      ),
+    ).toBeNull();
+
+    const pointerMd = C.renderCanvasMarkdown({
+      canvas,
+      nodes: [
+        node("n1", { title: "把这个改成这个效果" }),
+        node("n2", {
+          kind: "image",
+          title: "卡片原图",
+          image: {
+            ...validImage,
+            annotations: [
+              { id: "a1", kind: "pin", x: 0.5, y: 0.5, color: "rose", text: "翻转卡片" },
+            ],
+          },
+        }),
+        node("n3", { title: "https://jitter.video/template/card-flip/" }),
+      ],
+      edges: [
+        edge("n1", "n2", {
+          id: "e1",
+          kind: "ref",
+          label: "这个 → #1",
+          anchor: {
+            field: "title",
+            start: 1,
+            end: 3,
+            quote: "这个",
+            targetAnnotationId: "a1",
+            color: "rose",
+          },
+        }),
+        edge("n1", "n3", {
+          id: "e2",
+          kind: "ref",
+          label: "这个",
+          anchor: {
+            field: "title",
+            start: 5,
+            end: 7,
+            quote: "这个",
+            targetAnnotationId: null,
+            color: "blue",
+          },
+        }),
+      ],
+    });
+    expect(pointerMd).toContain(
+      "把「这个」(→ 图片 n2「卡片原图」#1: 翻转卡片)改成「这个」(→ n3「https://jitter.video/template/card-flip/」)效果",
     );
   });
 });

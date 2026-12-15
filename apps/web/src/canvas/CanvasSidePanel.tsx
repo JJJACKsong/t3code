@@ -829,6 +829,9 @@ function CanvasMetaInspectorForm({
             <T>Double-click image node: annotate image</T>
           </li>
           <li>
+            <T>Press L on selected card: highlight text to point to a target</T>
+          </li>
+          <li>
             <T>Delete / Backspace: remove selected</T>
           </li>
         </ul>

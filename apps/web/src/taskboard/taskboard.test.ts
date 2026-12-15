@@ -21,6 +21,7 @@ import {
   isStaleDoingTask,
   matchTaskForThread,
   mergeTaskboardEnvironmentOptions,
+  orderTaskboardTargetThreads,
   parseQuickEntryInput,
   projectTaskTimeline,
   resolveActiveTaskboardEnvironment,
@@ -670,4 +671,24 @@ describe("mergeTaskboardEnvironmentOptions & resolveActiveTaskboardEnvironment",
       option: { environmentId: localEnv, kind: "direct" },
     });
   });
+});
+
+it("prepends trimmed instructions without changing the default relay prompt", () => {
+  const task = makeTask();
+  const events = [makeEvent({ message: "Started" })];
+  const original = buildTaskRelayPrompt(task, events);
+  expect(buildTaskRelayPrompt(task, events, { extraInstruction: "  Run tests  " })).toBe(
+    "Run tests\n\n" + original,
+  );
+  expect(buildTaskRelayPrompt(task, events, { extraInstruction: "  " })).toBe(original);
+});
+it("pins the claimed thread and orders other threads by recency without mutating the list", () => {
+  const threads = [
+    { id: "b", updatedAt: "2026-12-02" },
+    { id: "a", updatedAt: "2026-12-01" },
+    { id: "c", updatedAt: "2026-12-03" },
+  ];
+  expect(orderTaskboardTargetThreads(threads, "a").map((t) => t.id)).toEqual(["a", "c", "b"]);
+  expect(orderTaskboardTargetThreads(threads, "missing").map((t) => t.id)).toEqual(["c", "b", "a"]);
+  expect(threads.map((t) => t.id)).toEqual(["b", "a", "c"]);
 });

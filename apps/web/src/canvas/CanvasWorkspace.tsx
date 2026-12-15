@@ -40,6 +40,7 @@ import {
   BotIcon,
   CheckIcon,
   CopyIcon,
+  CrosshairIcon,
   FolderPlusIcon,
   ImagePlusIcon,
   ListTreeIcon,
@@ -81,6 +82,7 @@ import { CanvasGroupNode } from "./CanvasGroupNode";
 import { CanvasImageAnnotatorDialog } from "./CanvasImageAnnotatorDialog";
 import { CanvasImageNode } from "./CanvasImageNode";
 import { CanvasNodeCard } from "./CanvasNodeCard";
+import { CanvasSendToAgentDialog } from "./CanvasSendToAgentDialog";
 import { CanvasSidePanel, type CanvasSidePanelTab } from "./CanvasSidePanel";
 import { extractImageFilesFromDataTransfer, uploadCanvasImageFile } from "./canvasImageUpload";
 import {
@@ -100,14 +102,15 @@ import {
   filterExplicitDeleteSelection,
   isSameViewport,
   nextElementId,
+  pickNextPointerColor,
   toFlowEdges,
   toFlowNodes,
   type CanvasFlowEdge,
   type CanvasFlowNode,
+  type CanvasPointerDraftSelection,
   type TransientFlowOverrides,
 } from "./canvas.logic";
 import { canvasEnvironment } from "./canvasAtoms";
-import { useLaunchCanvasThread } from "./useLaunchCanvasThread";
 import "./canvas.css";
 
 const EMPTY_CANVAS_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<CanvasSnapshot>()).pipe(
@@ -209,7 +212,6 @@ function CanvasBoardEditor({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const reactFlow = useReactFlow<CanvasFlowNode, CanvasFlowEdge>();
-  const { launchCanvasThread, launchingCanvasId } = useLaunchCanvasThread();
 
   const detailResult = useAtomValue(
     canvasEnvironment.get({ environmentId, input: { id: canvasId } }),
@@ -240,6 +242,17 @@ function CanvasBoardEditor({
     readonly nodeId: string;
     readonly annotationId: string | null;
   } | null>(null);
+  const [sendDialogOpen, setSendDialogOpen] = useState(false);
+  const [pickingTextNodeId, setPickingTextNodeId] = useState<string | null>(null);
+  const [activePointerDraft, setActivePointerDraft] = useState<CanvasPointerDraftSelection | null>(
+    null,
+  );
+  const [hoveredPointerEdgeId, setHoveredPointerEdgeId] = useState<string | null>(null);
+
+  const flowContainerRef = useRef<HTMLDivElement | null>(null);
+  const pointingBeamSvgRef = useRef<SVGSVGElement | null>(null);
+  const pointingBeamPathRef = useRef<SVGPathElement | null>(null);
+  const pointingSourceElRef = useRef<HTMLElement | null>(null);
 
   const resizingIdsRef = useRef<Set<string>>(new Set());
   const nextTransientTokenRef = useRef(1);
@@ -326,6 +339,110 @@ function CanvasBoardEditor({
     );
   };
 
+  const handleStartPointerFromSpan = async (
+    selection: CanvasPointerDraftSelection,
+    pendingContent?: { readonly title: string; readonly body: string },
+  ) => {
+    setEditingNodeId(null);
+    setPickingTextNodeId(null);
+    if (pendingContent) {
+      await handleCommitNodeContent(
+        selection.sourceNodeId,
+        pendingContent.title,
+        pendingContent.body,
+      );
+    }
+    setActivePointerDraft(selection);
+    pointingSourceElRef.current = null;
+  };
+
+  const handlePickPointerTarget = async (
+    targetNodeId: string,
+    targetAnnotationId: string | null = null,
+  ) => {
+    const draft = activePointerDraft;
+    if (!detail || !draft || targetNodeId === draft.sourceNodeId) return;
+    setActivePointerDraft(null);
+    pointingSourceElRef.current = null;
+    const edgeId = nextElementId(
+      "e",
+      detail.edges.map((edge) => edge.id),
+    );
+    const color = pickNextPointerColor(detail.edges, draft.sourceNodeId);
+    const targetNode = detail.nodes.find((node) => node.id === targetNodeId);
+    let annotationNum: number | null = null;
+    if (targetAnnotationId && targetNode?.image) {
+      const idx = targetNode.image.annotations.findIndex((ann) => ann.id === targetAnnotationId);
+      if (idx !== -1) annotationNum = idx + 1;
+    }
+    const label = annotationNum !== null ? `${draft.quote} → #${annotationNum}` : draft.quote;
+
+    const ok = await runCanvasCommand(
+      canvasEnvironment.upsertEdge,
+      {
+        canvasId: detail.canvas.id,
+        edge: {
+          id: edgeId,
+          sourceId: draft.sourceNodeId,
+          targetId: targetNodeId,
+          kind: "ref",
+          label,
+          anchor: {
+            field: draft.field,
+            start: draft.start,
+            end: draft.end,
+            quote: draft.quote,
+            targetAnnotationId,
+            color,
+          },
+        },
+        actor: "user",
+      },
+      m(msg("Failed to link text pointer")),
+    );
+    if (ok) {
+      toastManager.add({
+        type: "success",
+        title: m(
+          msg("Linked “{quote}” to {target}", {
+            quote: draft.quote,
+            target: targetNode?.title ?? targetNodeId,
+          }),
+        ),
+      });
+    }
+  };
+
+  const handleFocusPointerTarget = (
+    targetNodeId: string,
+    targetAnnotationId: string | null = null,
+  ) => {
+    setSelectedNodeIds(new Set([targetNodeId]));
+    setSelectedEdgeIds(new Set());
+    void reactFlow.fitView({
+      nodes: [{ id: targetNodeId }],
+      padding: 0.45,
+      duration: 320,
+      maxZoom: 1.2,
+    });
+    if (targetAnnotationId && detail) {
+      const targetNode = detail.nodes.find((node) => node.id === targetNodeId);
+      if (targetNode?.image) {
+        setAnnotatingTarget({ nodeId: targetNodeId, annotationId: targetAnnotationId });
+      }
+    }
+  };
+
+  const handleDeletePointerEdge = async (edgeId: string) => {
+    if (!detail) return;
+    setHoveredPointerEdgeId((current) => (current === edgeId ? null : current));
+    await runCanvasCommand(
+      canvasEnvironment.deleteEdges,
+      { id: detail.canvas.id, ids: [edgeId] },
+      m(msg("Failed to delete connection")),
+    );
+  };
+
   const onStableCommitNodeTitle = useStableCallback((id: string, title: string) => {
     void handleCommitNodeTitle(id, title);
   });
@@ -333,10 +450,43 @@ function CanvasBoardEditor({
     void handleCommitNodeContent(id, title, body);
   });
   const onStableCancelNodeEdit = useStableCallback(() => setEditingNodeId(null));
-  const onStableStartNodeEdit = useStableCallback((id: string) => setEditingNodeId(id));
+  const onStableStartNodeEdit = useStableCallback((id: string) => {
+    setPickingTextNodeId(null);
+    setEditingNodeId(id);
+  });
   const onStableOpenLinkedTask = useStableCallback((taskId: number) => onOpenLinkedTask(taskId));
   const onStableOpenAnnotator = useStableCallback((nodeId: string, annotationId?: string) => {
     setAnnotatingTarget({ nodeId, annotationId: annotationId ?? null });
+  });
+  const onStableStartTextPick = useStableCallback((nodeId: string) => {
+    setEditingNodeId(null);
+    setActivePointerDraft(null);
+    setPickingTextNodeId(nodeId);
+  });
+  const onStableCancelTextPick = useStableCallback(() => setPickingTextNodeId(null));
+  const onStableStartPointerFromSpan = useStableCallback(
+    (
+      selection: CanvasPointerDraftSelection,
+      pendingContent?: { readonly title: string; readonly body: string },
+    ) => {
+      void handleStartPointerFromSpan(selection, pendingContent);
+    },
+  );
+  const onStablePickPointerTarget = useStableCallback(
+    (targetNodeId: string, targetAnnotationId?: string | null) => {
+      void handlePickPointerTarget(targetNodeId, targetAnnotationId ?? null);
+    },
+  );
+  const onStableHoverPointerEdge = useStableCallback((edgeId: string | null) => {
+    setHoveredPointerEdgeId(edgeId);
+  });
+  const onStableFocusPointerTarget = useStableCallback(
+    (targetNodeId: string, targetAnnotationId?: string | null) => {
+      handleFocusPointerTarget(targetNodeId, targetAnnotationId ?? null);
+    },
+  );
+  const onStableDeletePointerEdge = useStableCallback((edgeId: string) => {
+    void handleDeletePointerEdge(edgeId);
   });
   const onStableCommitEdgeLabel = useStableCallback((id: string, label: string) => {
     void handleCommitEdgeLabel(id, label);
@@ -352,6 +502,13 @@ function CanvasBoardEditor({
     onStartEdit: onStableStartNodeEdit,
     onOpenLinkedTask: onStableOpenLinkedTask,
     onOpenAnnotator: onStableOpenAnnotator,
+    onStartTextPick: onStableStartTextPick,
+    onCancelTextPick: onStableCancelTextPick,
+    onStartPointerFromSpan: onStableStartPointerFromSpan,
+    onPickPointerTarget: onStablePickPointerTarget,
+    onHoverPointerEdge: onStableHoverPointerEdge,
+    onFocusPointerTarget: onStableFocusPointerTarget,
+    onDeletePointerEdge: onStableDeletePointerEdge,
   };
 
   const edgeHandlers = {
@@ -364,14 +521,26 @@ function CanvasBoardEditor({
   const detailEdges = detail?.edges ?? null;
 
   const rawFlowNodes = detailNodes
-    ? toFlowNodes(detailNodes, nodeHandlers, editingNodeId, selectedNodeIds, measuredSizes)
+    ? toFlowNodes(detailNodes, nodeHandlers, editingNodeId, selectedNodeIds, measuredSizes, {
+        edges: detailEdges ?? [],
+        pickingTextNodeId,
+        pointingSourceNodeId: activePointerDraft?.sourceNodeId ?? null,
+        hoveredPointerEdgeId,
+      })
     : [];
 
   const flowNodes: CanvasFlowNode[] = applyTransientFlowOverrides(rawFlowNodes, transient);
 
   const flowEdges =
     detailEdges && detailNodes
-      ? toFlowEdges(detailEdges, detailNodes, edgeHandlers, editingEdgeId, selectedEdgeIds)
+      ? toFlowEdges(
+          detailEdges,
+          detailNodes,
+          edgeHandlers,
+          editingEdgeId,
+          selectedEdgeIds,
+          hoveredPointerEdgeId,
+        )
       : [];
 
   const selectedNodes = detail ? detail.nodes.filter((node) => selectedNodeIds.has(node.id)) : [];
@@ -386,8 +555,7 @@ function CanvasBoardEditor({
       : null;
 
   const resolveViewportCenterFlowPos = () => {
-    const paneEl = document.querySelector<HTMLElement>("[data-t3-canvas-flow]");
-    const rect = paneEl?.getBoundingClientRect();
+    const rect = flowContainerRef.current?.getBoundingClientRect();
     return rect
       ? reactFlow.screenToFlowPosition({
           x: rect.left + rect.width / 2,
@@ -401,6 +569,7 @@ function CanvasBoardEditor({
     options?: {
       readonly clientPoint?: { readonly x: number; readonly y: number } | null;
       readonly parentId?: string | null;
+      readonly linkFromPointer?: CanvasPointerDraftSelection | null;
     },
   ) => {
     if (!detail || files.length === 0) return;
@@ -457,18 +626,53 @@ function CanvasBoardEditor({
       };
     });
 
+    const linkPointer = options?.linkFromPointer ?? null;
+    const pointerEdges =
+      linkPointer && createdIds[0]
+        ? [
+            {
+              id: nextElementId(
+                "e",
+                detail.edges.map((edge) => edge.id),
+              ),
+              sourceId: linkPointer.sourceNodeId,
+              targetId: createdIds[0],
+              kind: "ref" as const,
+              label: linkPointer.quote,
+              anchor: {
+                field: linkPointer.field,
+                start: linkPointer.start,
+                end: linkPointer.end,
+                quote: linkPointer.quote,
+                targetAnnotationId: null,
+                color: pickNextPointerColor(detail.edges, linkPointer.sourceNodeId),
+              },
+            },
+          ]
+        : undefined;
+
     const ok = await runCanvasCommand(
       canvasEnvironment.batchMutate,
-      { id: detail.canvas.id, nodes: nodePatches, actor: "user" },
+      {
+        id: detail.canvas.id,
+        nodes: nodePatches,
+        ...(pointerEdges ? { edges: pointerEdges } : {}),
+        actor: "user",
+      },
       m(msg("Failed to insert image")),
     );
     if (ok) {
       setSelectedNodeIds(new Set(createdIds));
       setSelectedEdgeIds(new Set());
+      if (linkPointer) {
+        setActivePointerDraft(null);
+        pointingSourceElRef.current = null;
+      }
       toastManager.add({
         type: "success",
-        title:
-          uploaded.length === 1
+        title: linkPointer
+          ? m(msg("Pasted image and linked “{quote}”", { quote: linkPointer.quote }))
+          : uploaded.length === 1
             ? m(msg("Inserted image onto canvas"))
             : m(msg("Inserted {count} images onto canvas", { count: uploaded.length })),
       });
@@ -654,30 +858,64 @@ function CanvasBoardEditor({
   };
 
   const onWindowKeyDown = useStableCallback((event: KeyboardEvent) => {
-    if (annotatingTarget !== null) return;
+    if (annotatingTarget !== null || sendDialogOpen) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (isEditableFocused(event.target)) return;
     if (!detail) return;
 
-    if (event.key === "Tab" && selectedNodes.length === 1) {
-      event.preventDefault();
-      void spawnConnectedIdea(selectedNodes[0]!, event.shiftKey ? "left" : "right");
-    } else if (event.key === "Escape") {
+    if (event.key === "Escape") {
+      setActivePointerDraft(null);
+      pointingSourceElRef.current = null;
+      setPickingTextNodeId(null);
       setEditingNodeId(null);
       setEditingEdgeId(null);
       setCreateFormOpen(false);
       setConfirmDeleteCanvas(false);
+      return;
+    }
+
+    if (activePointerDraft !== null) return;
+
+    if (event.key === "Tab" && selectedNodes.length === 1) {
+      event.preventDefault();
+      void spawnConnectedIdea(selectedNodes[0]!, event.shiftKey ? "left" : "right");
+    } else if (
+      event.key.toLowerCase() === "l" &&
+      selectedNodes.length === 1 &&
+      selectedNodes[0]!.kind !== "image" &&
+      selectedNodes[0]!.kind !== "group"
+    ) {
+      event.preventDefault();
+      setEditingNodeId(null);
+      setPickingTextNodeId((current) =>
+        current === selectedNodes[0]!.id ? null : selectedNodes[0]!.id,
+      );
+    } else if (event.key === "Enter" && selectedNodes.length === 1) {
+      event.preventDefault();
+      setPickingTextNodeId(null);
+      setEditingNodeId(selectedNodes[0]!.id);
+    } else if (
+      event.key === " " &&
+      selectedNodes.length === 1 &&
+      selectedNodes[0]!.kind === "image" &&
+      selectedNodes[0]!.image !== null
+    ) {
+      event.preventDefault();
+      setAnnotatingTarget({ nodeId: selectedNodes[0]!.id, annotationId: null });
     }
   });
 
   const onWindowPaste = useStableCallback((event: ClipboardEvent) => {
-    if (annotatingTarget !== null) return;
+    if (annotatingTarget !== null || sendDialogOpen) return;
     if (!detail) return;
     if (isEditableFocused(event.target)) return;
     const files = extractImageFilesFromDataTransfer(event.clipboardData);
     if (files.length === 0) return;
     event.preventDefault();
-    void insertImageFiles(files, { clientPoint: lastPointerClientRef.current });
+    void insertImageFiles(files, {
+      clientPoint: lastPointerClientRef.current,
+      linkFromPointer: activePointerDraft,
+    });
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds window keyboard, paste, and drag-overlay reset listeners once per mounted canvas
@@ -1150,8 +1388,7 @@ function CanvasBoardEditor({
 
   const handleAddCenterNode = async () => {
     if (!detail) return;
-    const paneEl = document.querySelector<HTMLElement>("[data-t3-canvas-flow]");
-    const rect = paneEl?.getBoundingClientRect();
+    const rect = flowContainerRef.current?.getBoundingClientRect();
     const center = rect
       ? reactFlow.screenToFlowPosition({
           x: rect.left + rect.width / 2,
@@ -1235,8 +1472,7 @@ function CanvasBoardEditor({
       return;
     }
 
-    const paneEl = document.querySelector<HTMLElement>("[data-t3-canvas-flow]");
-    const rect = paneEl?.getBoundingClientRect();
+    const rect = flowContainerRef.current?.getBoundingClientRect();
     const center = rect
       ? reactFlow.screenToFlowPosition({
           x: rect.left + rect.width / 2,
@@ -1591,18 +1827,10 @@ function CanvasBoardEditor({
           <Button
             size="compact"
             variant="default"
-            disabled={!detail || launchingCanvasId === detail.canvas.id}
-            onClick={() => {
-              if (detail) {
-                void launchCanvasThread(environmentId, detail);
-              }
-            }}
+            disabled={!detail}
+            onClick={() => setSendDialogOpen(true)}
           >
-            {detail && launchingCanvasId === detail.canvas.id ? (
-              <Spinner className="size-3.5" />
-            ) : (
-              <BotIcon />
-            )}
+            <BotIcon />
             <span>
               <T>Send to Agent</T>
             </span>
@@ -1641,6 +1869,7 @@ function CanvasBoardEditor({
         ) : (
           <>
             <div
+              ref={flowContainerRef}
               data-t3-canvas-flow=""
               onDragEnter={handleFlowDragEnter}
               onDragOver={handleFlowDragOver}
@@ -1648,9 +1877,49 @@ function CanvasBoardEditor({
               onDrop={handleFlowDrop}
               onPointerMove={(event) => {
                 lastPointerClientRef.current = { x: event.clientX, y: event.clientY };
+                if (
+                  activePointerDraft &&
+                  flowContainerRef.current &&
+                  pointingBeamSvgRef.current &&
+                  pointingBeamPathRef.current
+                ) {
+                  let sourceEl = pointingSourceElRef.current;
+                  if (
+                    !sourceEl ||
+                    !sourceEl.isConnected ||
+                    sourceEl.dataset.canvasNodeId !== activePointerDraft.sourceNodeId
+                  ) {
+                    sourceEl = flowContainerRef.current.querySelector<HTMLElement>(
+                      `[data-canvas-node-id="${activePointerDraft.sourceNodeId}"]`,
+                    );
+                    pointingSourceElRef.current = sourceEl;
+                  }
+                  if (sourceEl) {
+                    const containerRect = flowContainerRef.current.getBoundingClientRect();
+                    const sourceRect = sourceEl.getBoundingClientRect();
+                    const x1 = sourceRect.left + sourceRect.width / 2 - containerRect.left;
+                    const y1 = sourceRect.top + sourceRect.height / 2 - containerRect.top;
+                    const x2 = event.clientX - containerRect.left;
+                    const y2 = event.clientY - containerRect.top;
+                    pointingBeamPathRef.current.setAttribute(
+                      "d",
+                      `M ${x1} ${y1} Q ${(x1 + x2) / 2} ${Math.min(y1, y2) - 36} ${x2} ${y2}`,
+                    );
+                    pointingBeamSvgRef.current.style.opacity = "1";
+                  }
+                }
               }}
               onPointerLeave={() => {
                 lastPointerClientRef.current = null;
+                if (pointingBeamSvgRef.current) {
+                  pointingBeamSvgRef.current.style.opacity = "0";
+                }
+              }}
+              onClick={() => {
+                if (activePointerDraft) {
+                  setActivePointerDraft(null);
+                  pointingSourceElRef.current = null;
+                }
               }}
               className="relative min-w-0 flex-1"
             >
@@ -1688,6 +1957,63 @@ function CanvasBoardEditor({
                 <Controls showInteractive={false} />
                 <MiniMap pannable zoomable className="max-sm:hidden" />
               </ReactFlow>
+
+              {activePointerDraft ? (
+                <>
+                  <svg
+                    ref={pointingBeamSvgRef}
+                    style={{ opacity: 0 }}
+                    className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
+                  >
+                    <defs>
+                      <marker
+                        id="canvas-live-pointer-arrow"
+                        viewBox="0 0 10 10"
+                        refX="8.5"
+                        refY="5"
+                        markerWidth="7"
+                        markerHeight="7"
+                        orient="auto"
+                      >
+                        <path d="M 1 1.5 L 9 5 L 1 8.5 z" className="fill-primary" />
+                      </marker>
+                    </defs>
+                    <path
+                      ref={pointingBeamPathRef}
+                      d=""
+                      fill="none"
+                      strokeWidth={2.5}
+                      strokeDasharray="6 4"
+                      markerEnd="url(#canvas-live-pointer-arrow)"
+                      className="stroke-primary"
+                    />
+                  </svg>
+                  <div
+                    onClick={(event) => event.stopPropagation()}
+                    className="absolute inset-x-0 top-3 z-30 flex justify-center px-4"
+                  >
+                    <div className="flex items-center gap-2 rounded-full border border-primary/40 bg-card/95 px-3.5 py-1.5 text-xs text-foreground shadow-sm backdrop-blur-xs">
+                      <CrosshairIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+                      <span>
+                        <T>
+                          Pointing “<Var>{activePointerDraft.quote}</Var>”: click an image, mark, or
+                          card, or press Cmd/Ctrl+V to paste & link
+                        </T>
+                      </span>
+                      <Button
+                        size="micro"
+                        variant="outline"
+                        onClick={() => {
+                          setActivePointerDraft(null);
+                          pointingSourceElRef.current = null;
+                        }}
+                      >
+                        <T>Cancel</T>
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              ) : null}
 
               {isDraggingFiles ? (
                 <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 backdrop-blur-xs">
@@ -1792,6 +2118,15 @@ function CanvasBoardEditor({
           onBranchAnnotationToNode={(annotation, index) =>
             handleBranchAnnotationToNode(annotatingNode, annotation, index)
           }
+        />
+      ) : null}
+
+      {sendDialogOpen && detail ? (
+        <CanvasSendToAgentDialog
+          environmentId={environmentId}
+          detail={detail}
+          selectedNodeIds={selectedNodeIds}
+          onClose={() => setSendDialogOpen(false)}
         />
       ) : null}
 

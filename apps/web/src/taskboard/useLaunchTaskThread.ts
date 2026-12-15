@@ -1,3 +1,4 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { RegistryContext } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -56,6 +57,11 @@ export function useNavigateToTaskThread(
   };
 }
 
+interface LaunchTaskOptions {
+  readonly preferredProject?: EnvironmentProject | null;
+  readonly extraInstruction?: string;
+}
+
 export function useLaunchTaskThread() {
   const registry = useContext(RegistryContext);
   const router = useRouter();
@@ -66,11 +72,12 @@ export function useLaunchTaskThread() {
     environmentId: EnvironmentId,
     task: TaskboardTask,
     events: ReadonlyArray<TaskboardEvent>,
+    options?: LaunchTaskOptions,
   ): Promise<boolean> => {
-    const projects = readProjects();
-    const preferredProject = resolveTargetProjectForTask(task, projects, environmentId);
+    const preferredProject =
+      options?.preferredProject ?? resolveTargetProjectForTask(task, readProjects(), environmentId);
     const threadTitle = buildTaskThreadTitle(task);
-    const prompt = buildTaskRelayPrompt(task, events);
+    const prompt = buildTaskRelayPrompt(task, events, options);
 
     const launchResult = await launchEnvironmentThread({
       environmentId,
@@ -122,10 +129,13 @@ export function useLaunchTaskThread() {
     environmentId: EnvironmentId,
     task: TaskboardTask,
     events: ReadonlyArray<TaskboardEvent> = [],
+    options?: LaunchTaskOptions,
   ): Promise<boolean> => {
     if (launchingTaskId !== null) return Promise.resolve(false);
     setLaunchingTaskId(task.id);
-    return runLaunchTaskThread(environmentId, task, events).finally(() => setLaunchingTaskId(null));
+    return runLaunchTaskThread(environmentId, task, events, options).finally(() =>
+      setLaunchingTaskId(null),
+    );
   };
 
   return { launchTaskThread, launchingTaskId };

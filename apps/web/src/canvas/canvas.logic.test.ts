@@ -13,17 +13,21 @@ import {
   buildCanvasOutline,
   buildCanvasThreadTitle,
   buildFreehandSvgPath,
+  buildScopedCanvasDetail,
   clearSettledTransientOverrides,
   clearSubmittedCanvasDraftOverrides,
   collectMoveNodesPayload,
+  collectNodeTextPointers,
   computeDivergentNodePosition,
   computeImageInsertPositions,
   filterExplicitDeleteSelection,
   nextAnnotationId,
   nextElementId,
   normalizeAnnotationRect,
+  pickNextPointerColor,
   resolveCanvasNodeDraftFields,
   resolveEdgeHandles,
+  segmentAnchoredText,
   shouldSubmitCanvasDraftField,
   simplifyFreehandPoints,
   splitCanvasCardInlineText,
@@ -65,6 +69,7 @@ function makeEdge(overrides: Partial<CanvasEdge> = {}): CanvasEdge {
     targetId: "n2",
     label: "leads to",
     kind: "flow",
+    anchor: null,
     createdBy: "user",
     createdAt: "2026-12-10T10:00:00.000Z",
     updatedAt: "2026-12-10T10:00:00.000Z",
@@ -532,5 +537,98 @@ describe("image nodes, multi-image placement, and annotation geometry", () => {
     expect(isCanvasImageFile({ name: "notes.txt", type: "text/plain" })).toBe(false);
     expect(deriveCanvasImageTitle({ name: "homepage-v2.png" }, "Image")).toBe("homepage-v2");
     expect(deriveCanvasImageTitle({ name: "image.png" }, "Image")).toBe("Image");
+  });
+
+  it("collects and segments inline text pointers and scopes canvas agent prompts with attached images", () => {
+    const source = makeNode({ id: "n1", title: "把这个改成这个效果" });
+    const imgTarget = makeNode({
+      id: "n2",
+      kind: "image",
+      title: "首页截图",
+      image: {
+        attachmentId: "canvas-1-11111111-1111-4111-8111-111111111111",
+        width: 1200,
+        height: 800,
+        annotations: [{ id: "a1", kind: "pin", x: 0.4, y: 0.5, color: "rose", text: "商品卡片" }],
+      },
+    });
+    const refTarget = makeNode({ id: "n3", title: "https://jitter.video/template/card-flip/" });
+    const unrelated = makeNode({ id: "n4", title: "Unrelated note" });
+
+    const edges = [
+      makeEdge({
+        id: "e1",
+        sourceId: "n1",
+        targetId: "n2",
+        kind: "ref",
+        label: "这个 → #1",
+        anchor: {
+          field: "title",
+          start: 1,
+          end: 3,
+          quote: "这个",
+          targetAnnotationId: "a1",
+          color: "rose",
+        },
+      }),
+      makeEdge({
+        id: "e2",
+        sourceId: "n1",
+        targetId: "n3",
+        kind: "ref",
+        label: "这个",
+        anchor: {
+          field: "title",
+          start: 5,
+          end: 7,
+          quote: "这个",
+          targetAnnotationId: null,
+          color: "blue",
+        },
+      }),
+    ];
+
+    const nodesById = new Map([source, imgTarget, refTarget, unrelated].map((n) => [n.id, n]));
+    const pointers = collectNodeTextPointers(source, edges, nodesById);
+    expect(pointers).toHaveLength(2);
+    expect(pointers[0]).toMatchObject({ index: 1, quote: "这个", targetAnnotationIndex: 1 });
+    expect(pointers[1]).toMatchObject({ index: 2, quote: "这个", targetAnnotationIndex: null });
+    expect(pickNextPointerColor(edges, "n1")).toBe("amber");
+
+    const segments = segmentAnchoredText(source.title, pointers, "title");
+    expect(segments.map((s) => s.type)).toEqual(["text", "pointer", "text", "pointer", "text"]);
+    expect(segments.map((s) => s.text).join("")).toBe(source.title);
+
+    const detail: CanvasDetail = {
+      canvas: {
+        id: 4,
+        title: "gear-guide前端改进",
+        description: "",
+        viewport: { x: 0, y: 0, zoom: 1 },
+        createdAt: "2026-12-15T00:00:00.000Z",
+        updatedAt: "2026-12-15T00:00:00.000Z",
+      },
+      nodes: [source, imgTarget, refTarget, unrelated],
+      edges,
+      revision: 1,
+      markdown: "",
+    };
+    const scoped = buildScopedCanvasDetail(detail, new Set(["n1"]));
+    expect(scoped.nodes.map((n) => n.id)).toEqual(["n1", "n2", "n3"]);
+    expect(scoped.edges.map((e) => e.id)).toEqual(["e1", "e2"]);
+
+    const prompt = buildCanvasAgentPrompt(scoped, {
+      extraInstruction: "直接按图实现翻转动画",
+      scopedSelection: true,
+      attachedImages: [
+        { nodeId: "n2", title: "首页截图", fileName: "n2-首页截图.png", annotationCount: 1 },
+      ],
+    });
+    expect(prompt).toContain("直接按图实现翻转动画");
+    expect(prompt).toContain("## Attached Canvas Images");
+    expect(prompt).toContain("`n2-首页截图.png` (1 annotations rendered on image)");
+    expect(prompt).toContain(
+      "把「这个」(→ 图片 n2「首页截图」#1: 商品卡片)改成「这个」(→ n3「https://jitter.video/template/card-flip/」)效果",
+    );
   });
 });

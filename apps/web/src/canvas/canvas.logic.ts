@@ -1,16 +1,19 @@
-import type {
-  Canvas,
-  CanvasAnnotationColor,
-  CanvasAnnotationPoint,
-  CanvasDetail,
-  CanvasEdge,
-  CanvasEdgeKind,
-  CanvasImageAnnotation,
-  CanvasMoveNodesInput,
-  CanvasNode,
-  CanvasNodeColor,
-  CanvasNodeKind,
-  EnvironmentId,
+import {
+  reconcileCanvasEdgeAnchor,
+  renderCanvasMarkdown,
+  type Canvas,
+  type CanvasAnnotationColor,
+  type CanvasAnnotationPoint,
+  type CanvasDetail,
+  type CanvasEdge,
+  type CanvasEdgeAnchorField,
+  type CanvasEdgeKind,
+  type CanvasImageAnnotation,
+  type CanvasMoveNodesInput,
+  type CanvasNode,
+  type CanvasNodeColor,
+  type CanvasNodeKind,
+  type EnvironmentId,
 } from "@t3tools/contracts";
 import type { Edge, Node } from "@xyflow/react";
 
@@ -26,6 +29,29 @@ export const DEFAULT_GROUP_HEIGHT = 360;
 const DIVERGE_GAP_X = 88;
 const COLLISION_GAP = 28;
 
+export interface CanvasTextPointerItem {
+  readonly edgeId: string;
+  readonly index: number;
+  readonly field: CanvasEdgeAnchorField;
+  readonly start: number;
+  readonly end: number;
+  readonly quote: string;
+  readonly color: CanvasAnnotationColor;
+  readonly targetId: string;
+  readonly targetTitle: string;
+  readonly targetKind: CanvasNodeKind;
+  readonly targetAnnotationId: string | null;
+  readonly targetAnnotationIndex: number | null;
+}
+
+export interface CanvasPointerDraftSelection {
+  readonly sourceNodeId: string;
+  readonly field: CanvasEdgeAnchorField;
+  readonly start: number;
+  readonly end: number;
+  readonly quote: string;
+}
+
 export interface CanvasFlowNodeHandlers {
   readonly environmentId: EnvironmentId;
   readonly onCommitTitle: (id: string, title: string) => void;
@@ -34,12 +60,31 @@ export interface CanvasFlowNodeHandlers {
   readonly onStartEdit: (id: string) => void;
   readonly onOpenLinkedTask: (taskId: number) => void;
   readonly onOpenAnnotator: (nodeId: string, annotationId?: string) => void;
+  readonly onStartTextPick?: (nodeId: string) => void;
+  readonly onCancelTextPick?: () => void;
+  readonly onStartPointerFromSpan?: (
+    selection: CanvasPointerDraftSelection,
+    pendingContent?: { readonly title: string; readonly body: string },
+  ) => void;
+  readonly onPickPointerTarget?: (targetNodeId: string, targetAnnotationId?: string | null) => void;
+  readonly onHoverPointerEdge?: (edgeId: string | null) => void;
+  readonly onFocusPointerTarget?: (
+    targetNodeId: string,
+    targetAnnotationId?: string | null,
+  ) => void;
+  readonly onDeletePointerEdge?: (edgeId: string) => void;
 }
 
 export type CanvasFlowNodeData = CanvasFlowNodeHandlers & {
   [key: string]: unknown;
   readonly node: CanvasNode;
   readonly isEditing: boolean;
+  readonly textPointers?: ReadonlyArray<CanvasTextPointerItem>;
+  readonly isPickingText?: boolean;
+  readonly isPointingActive?: boolean;
+  readonly isPointingSource?: boolean;
+  readonly isHighlightedPointerTarget?: boolean;
+  readonly highlightedAnnotationId?: string | null;
 };
 
 export interface CanvasFlowEdgeHandlers {
@@ -52,6 +97,9 @@ export type CanvasFlowEdgeData = CanvasFlowEdgeHandlers & {
   [key: string]: unknown;
   readonly edge: CanvasEdge;
   readonly isEditing: boolean;
+  readonly isPointerHighlighted?: boolean;
+  readonly pointerIndex?: number | null;
+  readonly targetAnnotationIndex?: number | null;
 };
 
 export type CanvasFlowNode = Node<CanvasFlowNodeData, "canvasCard" | "canvasGroup" | "canvasImage">;
@@ -101,6 +149,150 @@ function computeParentDepth(id: string, parentMap: ReadonlyMap<string, string | 
   return depth;
 }
 
+export interface CanvasFlowPointerOverlayState {
+  readonly edges: ReadonlyArray<CanvasEdge>;
+  readonly pickingTextNodeId: string | null;
+  readonly pointingSourceNodeId: string | null;
+  readonly hoveredPointerEdgeId: string | null;
+}
+
+const POINTER_COLOR_CYCLE: ReadonlyArray<CanvasAnnotationColor> = [
+  "rose",
+  "blue",
+  "amber",
+  "green",
+  "purple",
+];
+
+export function pickNextPointerColor(
+  existingEdges: ReadonlyArray<Pick<CanvasEdge, "sourceId" | "anchor">>,
+  sourceNodeId: string,
+): CanvasAnnotationColor {
+  const usedCount = existingEdges.filter(
+    (edge) => edge.sourceId === sourceNodeId && edge.anchor !== null,
+  ).length;
+  return POINTER_COLOR_CYCLE[usedCount % POINTER_COLOR_CYCLE.length] ?? "blue";
+}
+
+function indexAnchoredEdgesBySource(edges: ReadonlyArray<CanvasEdge>): Map<string, CanvasEdge[]> {
+  const bySource = new Map<string, CanvasEdge[]>();
+  for (const edge of edges) {
+    if (!edge.anchor) continue;
+    const bucket = bySource.get(edge.sourceId);
+    if (bucket) {
+      bucket.push(edge);
+    } else {
+      bySource.set(edge.sourceId, [edge]);
+    }
+  }
+  return bySource;
+}
+
+export function collectNodeTextPointers(
+  node: Pick<CanvasNode, "id" | "title" | "body">,
+  edges: ReadonlyArray<CanvasEdge>,
+  nodesById: ReadonlyMap<string, CanvasNode>,
+): CanvasTextPointerItem[] {
+  const candidates: Array<{
+    readonly edge: CanvasEdge;
+    readonly field: CanvasEdgeAnchorField;
+    readonly start: number;
+    readonly end: number;
+    readonly quote: string;
+    readonly color: CanvasAnnotationColor;
+    readonly targetAnnotationId: string | null;
+  }> = [];
+
+  for (const edge of edges) {
+    if (edge.sourceId !== node.id || !edge.anchor) continue;
+    const text = edge.anchor.field === "title" ? node.title : node.body;
+    const reconciled = reconcileCanvasEdgeAnchor(edge.anchor, text);
+    if (!reconciled) continue;
+    candidates.push({
+      edge,
+      field: reconciled.field,
+      start: reconciled.start,
+      end: reconciled.end,
+      quote: reconciled.quote,
+      color: reconciled.color,
+      targetAnnotationId: reconciled.targetAnnotationId,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.field !== b.field) return a.field === "title" ? -1 : 1;
+    if (a.start !== b.start) return a.start - b.start;
+    if (a.end !== b.end) return a.end - b.end;
+    return compareElementIds(a.edge, b.edge);
+  });
+
+  return candidates.map((entry, idx) => {
+    const target = nodesById.get(entry.edge.targetId);
+    let targetAnnotationIndex: number | null = null;
+    if (entry.targetAnnotationId && target?.image) {
+      const found = target.image.annotations.findIndex((a) => a.id === entry.targetAnnotationId);
+      if (found !== -1) targetAnnotationIndex = found + 1;
+    }
+    return {
+      edgeId: entry.edge.id,
+      index: idx + 1,
+      field: entry.field,
+      start: entry.start,
+      end: entry.end,
+      quote: entry.quote,
+      color: entry.color,
+      targetId: entry.edge.targetId,
+      targetTitle: target?.title ?? entry.edge.targetId,
+      targetKind: target?.kind ?? "idea",
+      targetAnnotationId: entry.targetAnnotationId,
+      targetAnnotationIndex,
+    };
+  });
+}
+
+export type AnchoredTextSegment =
+  | { readonly type: "text"; readonly start: number; readonly text: string }
+  | {
+      readonly type: "pointer";
+      readonly start: number;
+      readonly text: string;
+      readonly pointer: CanvasTextPointerItem;
+    };
+
+export function segmentAnchoredText(
+  text: string,
+  pointers: ReadonlyArray<CanvasTextPointerItem>,
+  field: CanvasEdgeAnchorField,
+): AnchoredTextSegment[] {
+  const fieldPointers = pointers
+    .filter((pointer) => pointer.field === field)
+    .toSorted((a, b) => a.start - b.start || a.end - b.end);
+  if (fieldPointers.length === 0) {
+    return [{ type: "text", start: 0, text }];
+  }
+  const segments: AnchoredTextSegment[] = [];
+  let cursor = 0;
+  for (const pointer of fieldPointers) {
+    if (pointer.start < cursor || pointer.end > text.length || pointer.end <= pointer.start) {
+      continue;
+    }
+    if (pointer.start > cursor) {
+      segments.push({ type: "text", start: cursor, text: text.slice(cursor, pointer.start) });
+    }
+    segments.push({
+      type: "pointer",
+      start: pointer.start,
+      text: text.slice(pointer.start, pointer.end),
+      pointer,
+    });
+    cursor = pointer.end;
+  }
+  if (cursor < text.length) {
+    segments.push({ type: "text", start: cursor, text: text.slice(cursor) });
+  }
+  return segments;
+}
+
 /**
  * Maps backend absolute-coordinate CanvasNodes into ReactFlow nodes:
  * - Groups are ordered before children (topologically by depth).
@@ -112,11 +304,20 @@ export function toFlowNodes(
   editingNodeId: string | null,
   selectedNodeIds?: ReadonlySet<string>,
   measuredSizes?: ReadonlyMap<string, { readonly width: number; readonly height: number }>,
+  pointerState?: CanvasFlowPointerOverlayState,
 ): CanvasFlowNode[] {
   const parentMap = resolveValidParentMap(canvasNodes);
   const byId = new Map(canvasNodes.map((node) => [node.id, node]));
+  const depthById = new Map<string, number>();
+  for (const node of canvasNodes) {
+    depthById.set(node.id, computeParentDepth(node.id, parentMap));
+  }
+  const anchoredBySource = pointerState ? indexAnchoredEdgesBySource(pointerState.edges) : null;
+  const hoveredEdge = pointerState?.hoveredPointerEdgeId
+    ? (pointerState.edges.find((edge) => edge.id === pointerState.hoveredPointerEdgeId) ?? null)
+    : null;
   const ordered = [...canvasNodes].toSorted((a, b) => {
-    const depthDiff = computeParentDepth(a.id, parentMap) - computeParentDepth(b.id, parentMap);
+    const depthDiff = (depthById.get(a.id) ?? 0) - (depthById.get(b.id) ?? 0);
     if (depthDiff !== 0) return depthDiff;
     if (a.kind === "group" && b.kind !== "group") return -1;
     if (a.kind !== "group" && b.kind === "group") return 1;
@@ -126,11 +327,19 @@ export function toFlowNodes(
   return ordered.map((node) => {
     const parentId = parentMap.get(node.id) ?? null;
     const parent = parentId !== null ? byId.get(parentId) : undefined;
-    const depth = computeParentDepth(node.id, parentMap);
+    const depth = depthById.get(node.id) ?? 0;
     const position = parent
       ? { x: node.x - parent.x, y: node.y - parent.y }
       : { x: node.x, y: node.y };
     const measured = measuredSizes?.get(node.id) ?? { width: node.width, height: node.height };
+    const sourceAnchoredEdges = anchoredBySource?.get(node.id);
+    const textPointers = sourceAnchoredEdges
+      ? collectNodeTextPointers(node, sourceAnchoredEdges, byId)
+      : undefined;
+    const isHighlightedPointerTarget = hoveredEdge?.targetId === node.id;
+    const highlightedAnnotationId = isHighlightedPointerTarget
+      ? (hoveredEdge?.anchor?.targetAnnotationId ?? null)
+      : null;
 
     return {
       id: node.id,
@@ -154,6 +363,16 @@ export function toFlowNodes(
       data: {
         node,
         isEditing: editingNodeId === node.id,
+        ...(textPointers && textPointers.length > 0 ? { textPointers } : {}),
+        ...(pointerState
+          ? {
+              isPickingText: pointerState.pickingTextNodeId === node.id,
+              isPointingActive: pointerState.pointingSourceNodeId !== null,
+              isPointingSource: pointerState.pointingSourceNodeId === node.id,
+              isHighlightedPointerTarget,
+              highlightedAnnotationId,
+            }
+          : {}),
         ...handlers,
       },
     };
@@ -190,10 +409,30 @@ export function toFlowEdges(
   handlers: CanvasFlowEdgeHandlers,
   editingEdgeId: string | null,
   selectedEdgeIds?: ReadonlySet<string>,
+  hoveredPointerEdgeId?: string | null,
 ): CanvasFlowEdge[] {
   const byId = new Map(canvasNodes.map((node) => [node.id, node]));
+  const anchoredBySource = indexAnchoredEdgesBySource(canvasEdges);
+  const pointerIndexByEdgeId = new Map<string, number>();
+  for (const [sourceId, sourceEdges] of anchoredBySource) {
+    const sourceNode = byId.get(sourceId);
+    if (!sourceNode) continue;
+    const pointers = collectNodeTextPointers(sourceNode, sourceEdges, byId);
+    for (const pointer of pointers) {
+      pointerIndexByEdgeId.set(pointer.edgeId, pointer.index);
+    }
+  }
   return [...canvasEdges].toSorted(compareElementIds).map((edge) => {
-    const handles = resolveEdgeHandles(byId.get(edge.sourceId), byId.get(edge.targetId));
+    const targetNode = byId.get(edge.targetId);
+    const handles = resolveEdgeHandles(byId.get(edge.sourceId), targetNode);
+    let targetAnnotationIndex: number | null = null;
+    if (edge.anchor?.targetAnnotationId && targetNode?.image) {
+      const idx = targetNode.image.annotations.findIndex(
+        (ann) => ann.id === edge.anchor!.targetAnnotationId,
+      );
+      if (idx !== -1) targetAnnotationIndex = idx + 1;
+    }
+    const isPointerHighlighted = hoveredPointerEdgeId === edge.id;
     return {
       id: edge.id,
       type: "canvasEdge",
@@ -205,6 +444,9 @@ export function toFlowEdges(
       data: {
         edge,
         isEditing: editingEdgeId === edge.id,
+        isPointerHighlighted,
+        pointerIndex: pointerIndexByEdgeId.get(edge.id) ?? null,
+        targetAnnotationIndex,
         ...handlers,
       },
     };
@@ -386,14 +628,68 @@ export function buildCanvasThreadTitle(canvas: Pick<Canvas, "title">): string {
   return full.length > 80 ? `${full.slice(0, 77)}...` : full;
 }
 
-export function buildCanvasAgentPrompt(detail: Pick<CanvasDetail, "canvas" | "markdown">): string {
-  return [
-    `Thinking Canvas #${detail.canvas.id}: ${detail.canvas.title.trim()}`,
-    "",
+export interface CanvasAgentImageAttachmentMeta {
+  readonly nodeId: string;
+  readonly title: string;
+  readonly fileName: string;
+  readonly annotationCount: number;
+}
+
+export function buildScopedCanvasDetail(
+  detail: CanvasDetail,
+  selectedNodeIds: ReadonlySet<string>,
+): CanvasDetail {
+  if (selectedNodeIds.size === 0) return detail;
+  const includedIds = new Set<string>(selectedNodeIds);
+  // Include any target node directly referenced by a selected node's text-pointer edge so
+  // inline "这个" references always stay grounded.
+  for (const edge of detail.edges) {
+    if (selectedNodeIds.has(edge.sourceId) && edge.anchor !== null) {
+      includedIds.add(edge.targetId);
+    }
+  }
+  const nodes = detail.nodes.filter((node) => includedIds.has(node.id));
+  const edges = detail.edges.filter(
+    (edge) => includedIds.has(edge.sourceId) && includedIds.has(edge.targetId),
+  );
+  return {
+    ...detail,
+    nodes,
+    edges,
+    markdown: renderCanvasMarkdown({ canvas: detail.canvas, nodes, edges }),
+  };
+}
+
+export function buildCanvasAgentPrompt(
+  detail: Pick<CanvasDetail, "canvas" | "markdown">,
+  options?: {
+    readonly extraInstruction?: string;
+    readonly attachedImages?: ReadonlyArray<CanvasAgentImageAttachmentMeta>;
+    readonly scopedSelection?: boolean;
+  },
+): string {
+  const parts: string[] = [];
+  const extra = options?.extraInstruction?.trim();
+  if (extra) {
+    parts.push(extra, "");
+  }
+  const scopeTag = options?.scopedSelection ? " (selected subset)" : "";
+  parts.push(`Thinking Canvas #${detail.canvas.id}: ${detail.canvas.title.trim()}${scopeTag}`, "");
+  if (options?.attachedImages && options.attachedImages.length > 0) {
+    parts.push("## Attached Canvas Images");
+    for (const img of options.attachedImages) {
+      const annText =
+        img.annotationCount > 0 ? ` (${img.annotationCount} annotations rendered on image)` : "";
+      parts.push(`- [${img.nodeId}] ${img.title} → \`${img.fileName}\`${annText}`);
+    }
+    parts.push("");
+  }
+  parts.push(
     detail.markdown.trim(),
     "",
-    `Please review, structure, and expand this thinking canvas (#${detail.canvas.id}). You can call \`canvas_read({ id: ${detail.canvas.id} })\` to inspect the latest graph and \`canvas_mutate({ id: ${detail.canvas.id}, ... })\` or \`canvas_layout({ id: ${detail.canvas.id} })\` to add nodes, edges, or groups directly.`,
-  ].join("\n");
+    `Please review and act on this thinking canvas (#${detail.canvas.id}). You can call \`canvas_read({ id: ${detail.canvas.id} })\` to inspect the latest graph and \`canvas_mutate({ id: ${detail.canvas.id}, ... })\` or \`canvas_layout({ id: ${detail.canvas.id} })\` to update nodes, edges, or groups directly.`,
+  );
+  return parts.join("\n");
 }
 
 export interface CanvasOutlineItem {

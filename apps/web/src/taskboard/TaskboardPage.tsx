@@ -73,7 +73,8 @@ import {
   resolveActiveTaskboardEnvironment,
 } from "./taskboard.logic";
 import { taskboardEnvironment, useDefaultTaskboardEnvironmentId } from "./taskboardAtoms";
-import { useLaunchTaskThread, useNavigateToTaskThread } from "./useLaunchTaskThread";
+import { TaskboardSendToAgentDialog } from "./TaskboardSendToAgentDialog";
+import { useNavigateToTaskThread } from "./useLaunchTaskThread";
 
 const LazyCanvasWorkspace = lazy(() =>
   import("../canvas/CanvasWorkspace").then((mod) => ({ default: mod.CanvasWorkspace })),
@@ -236,7 +237,12 @@ export function TaskboardPage() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const quickEntryRef = useRef<HTMLInputElement | null>(null);
 
-  const { launchTaskThread, launchingTaskId } = useLaunchTaskThread();
+  const [sendTarget, setSendTarget] = useState<{
+    envKey: string;
+    task: TaskboardTask;
+    events: readonly TaskboardEvent[];
+  } | null>(null);
+  const sending = sendTarget?.envKey === activeEnvKey ? sendTarget : null;
   const navigateToThread = useNavigateToTaskThread(
     activeTarget?.environmentId ?? null,
     activeTarget?.kind === "peer" ? activeTarget.hostEnvironmentId : null,
@@ -248,7 +254,7 @@ export function TaskboardPage() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global keyboard shortcuts (/, n, Escape) scoped to the mounted board page
   useEffect(() => {
-    if (activeView !== "board") return;
+    if (activeView !== "board" || sending) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
@@ -283,44 +289,53 @@ export function TaskboardPage() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeView, doneDrawerOpen, effectiveDetailTaskId, searchText]);
+  }, [sending, activeView, doneDrawerOpen, effectiveDetailTaskId, searchText]);
 
   const allTasks = snapshot?.tasks ?? [];
   const effectiveRepoFilter =
     repoFilter && snapshot && snapshot.repos.includes(repoFilter) ? repoFilter : "";
   const activeRepoCounts = new Map<string, number>();
   let activeTotalCount = 0;
-  for (const task of allTasks) {
-    if (task.status === "done") continue;
-    activeTotalCount += 1;
-    if (task.repo) {
-      activeRepoCounts.set(task.repo, (activeRepoCounts.get(task.repo) ?? 0) + 1);
-    }
-  }
   const queryNeedle = debouncedSearch.trim().toLowerCase();
-  const filterByQueryAndRepo = (task: TaskboardTask) => {
-    if (effectiveRepoFilter && task.repo !== effectiveRepoFilter) return false;
-    if (!queryNeedle) return true;
-    return (
-      task.title.toLowerCase().includes(queryNeedle) ||
-      task.description.toLowerCase().includes(queryNeedle) ||
-      task.repo.toLowerCase().includes(queryNeedle)
-    );
-  };
-
+  const todoTasks: TaskboardTask[] = [];
+  const doingTasks: TaskboardTask[] = [];
+  const parkedTasks: TaskboardTask[] = [];
+  const doneTasks: TaskboardTask[] = [];
+  if (activeView === "board") {
+    for (const task of allTasks) {
+      if (task.status === "done") {
+        doneTasks.push(task);
+        continue;
+      }
+      activeTotalCount += 1;
+      if (task.repo) {
+        activeRepoCounts.set(task.repo, (activeRepoCounts.get(task.repo) ?? 0) + 1);
+      }
+      if (effectiveRepoFilter && task.repo !== effectiveRepoFilter) continue;
+      if (
+        queryNeedle &&
+        !task.title.toLowerCase().includes(queryNeedle) &&
+        !task.description.toLowerCase().includes(queryNeedle) &&
+        !task.repo.toLowerCase().includes(queryNeedle)
+      ) {
+        continue;
+      }
+      if (task.status === "todo") todoTasks.push(task);
+      else if (task.status === "doing") doingTasks.push(task);
+      else if (task.status === "parked") parkedTasks.push(task);
+    }
+    const compareActive = (a: TaskboardTask, b: TaskboardTask) =>
+      a.sortOrder - b.sortOrder || a.id - b.id;
+    todoTasks.sort(compareActive);
+    doingTasks.sort(compareActive);
+    parkedTasks.sort(compareActive);
+    doneTasks.sort((a, b) => (b.closedAt ?? b.updatedAt).localeCompare(a.closedAt ?? a.updatedAt));
+  }
   const tasksByStatus = {
-    todo: allTasks
-      .filter((task) => task.status === "todo" && filterByQueryAndRepo(task))
-      .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
-    doing: allTasks
-      .filter((task) => task.status === "doing" && filterByQueryAndRepo(task))
-      .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
-    parked: allTasks
-      .filter((task) => task.status === "parked" && filterByQueryAndRepo(task))
-      .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
-    done: allTasks
-      .filter((task) => task.status === "done")
-      .toSorted((a, b) => (b.closedAt ?? b.updatedAt).localeCompare(a.closedAt ?? a.updatedAt)),
+    todo: todoTasks,
+    doing: doingTasks,
+    parked: parkedTasks,
+    done: doneTasks,
   };
 
   const handleQuickCreate = async (raw: string): Promise<boolean> => {
@@ -363,9 +378,9 @@ export function TaskboardPage() {
     return true;
   };
 
-  const handleLaunch = async (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent> = []) => {
+  const handleLaunch = (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent> = []) => {
     if (!activeTarget || activeTarget.kind !== "direct") return;
-    await launchTaskThread(activeTarget.environmentId, task, events);
+    setSendTarget({ envKey: activeEnvKey, task, events });
   };
 
   const clearDragState = () => {
@@ -857,7 +872,7 @@ export function TaskboardPage() {
                         draggingTaskId={draggingTaskId}
                         dropTargetStatus={dropTargetStatus}
                         dropBeforeTaskId={dropBeforeTaskId}
-                        launchingTaskId={launchingTaskId}
+                        launchingTaskId={null}
                         canReorder={canReorder}
                         canLaunch={canLaunch}
                         readOnly={isReadOnly}
@@ -892,13 +907,21 @@ export function TaskboardPage() {
             taskId={effectiveDetailTaskId}
             projects={projects}
             nowMs={nowMs}
-            launchingTaskId={launchingTaskId}
+            launchingTaskId={null}
             onClose={handleCloseDetailDrawer}
             onLaunch={(task, events) => void handleLaunch(task, events)}
             onNavigateThread={navigateToThread}
           />
         ) : null}
 
+        {sending && activeTarget?.kind === "direct" ? (
+          <TaskboardSendToAgentDialog
+            environmentId={activeTarget.environmentId}
+            task={sending.task}
+            initialEvents={sending.events}
+            onClose={() => setSendTarget(null)}
+          />
+        ) : null}
         {rpcEnvironmentId !== null && doneDrawerOpen ? (
           <TaskboardDoneDrawer
             environmentId={rpcEnvironmentId}

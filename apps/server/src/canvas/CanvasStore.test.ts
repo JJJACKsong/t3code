@@ -415,6 +415,56 @@ it.effect(
         );
         expect(foreignErr.reason).toBe("invalid_input");
 
+        // Persist inline text-to-target edge anchor, reconcile offsets on text edits, and clear missing annotation refs.
+        const anchored = yield* store.batchMutate({
+          id: 1,
+          nodes: [{ id: "n1", title: "把这个做成翻转" }],
+          edges: [
+            {
+              id: "e1",
+              sourceId: "n1",
+              targetId: "n2",
+              kind: "ref",
+              label: "这个 → #1",
+              anchor: {
+                field: "title",
+                start: 1,
+                end: 3,
+                quote: "这个",
+                targetAnnotationId: "a1",
+                color: "rose",
+              },
+            },
+          ],
+        });
+        expect(anchored.edges[0]?.anchor).toMatchObject({
+          field: "title",
+          start: 1,
+          end: 3,
+          quote: "这个",
+          targetAnnotationId: "a1",
+        });
+
+        const shifted = yield* store.batchMutate({
+          id: 1,
+          nodes: [
+            { id: "n1", title: "请把前面的这个做成翻转" },
+            {
+              id: "n2",
+              image: {
+                ...imgNode.image!,
+                annotations: [],
+              },
+            },
+          ],
+        });
+        expect(shifted.edges[0]?.anchor).toMatchObject({
+          start: 5,
+          end: 7,
+          quote: "这个",
+          targetAnnotationId: null,
+        });
+
         // Deleting the image node removes its attachment file on disk.
         yield* store.batchMutate({ id: 1, deleteNodeIds: ["n2"] });
         expect(yield* fs.exists(`${attachmentsDir}/${imgNode.image!.attachmentId}.png`)).toBe(

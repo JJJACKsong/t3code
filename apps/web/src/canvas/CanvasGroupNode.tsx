@@ -65,18 +65,47 @@ export const CanvasGroupNode = memo(function CanvasGroupNode({
   selected,
 }: NodeProps<CanvasFlowNode>) {
   const gt = useGT();
-  const { node, isEditing, onCommitTitle, onCancelEdit, onStartEdit } = data;
+  const {
+    node,
+    isEditing,
+    isPointingActive = false,
+    isPointingSource = false,
+    isHighlightedPointerTarget = false,
+    onCommitTitle,
+    onCancelEdit,
+    onStartEdit,
+    onPickPointerTarget,
+  } = data;
+  const isTargetCandidate = isPointingActive && !isPointingSource;
 
   return (
     <div
       data-canvas-group-id={id}
+      onClick={
+        isTargetCandidate
+          ? (event) => {
+              event.stopPropagation();
+              onPickPointerTarget?.(id, null);
+            }
+          : undefined
+      }
       className={cn(
         GROUP_TONE_CLASS[node.color],
         "relative flex h-full w-full flex-col rounded-2xl border border-dashed transition-colors",
-        selected ? "border-primary ring-2 ring-ring/40" : "hover:border-foreground/30",
+        isHighlightedPointerTarget
+          ? "border-primary ring-2 ring-primary/70"
+          : isTargetCandidate
+            ? "cursor-crosshair border-primary/60 hover:border-primary hover:ring-2 hover:ring-primary/50"
+            : selected
+              ? "border-primary ring-2 ring-ring/40"
+              : "hover:border-foreground/30",
       )}
     >
-      <NodeResizer isVisible={Boolean(selected)} minWidth={280} minHeight={180} />
+      <NodeResizer
+        isVisible={Boolean(selected) && !isPointingActive}
+        minWidth={280}
+        minHeight={180}
+      />
 
       <Handle id="top" type="source" position={Position.Top} />
       <Handle id="right" type="source" position={Position.Right} />

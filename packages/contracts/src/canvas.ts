@@ -40,9 +40,22 @@ export const CanvasElementId = Schema.String.check(
 );
 const finite = Schema.Number.check(Schema.isFinite());
 const positive = finite.check(Schema.isGreaterThan(0));
+const nonNegativeInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+const positiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
 const unit = finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(1));
 const positiveUnit = unit.check(Schema.isGreaterThan(0));
 const title = Schema.String.check(Schema.isPattern(/\S/));
+export const CanvasEdgeAnchorField = Schema.Literals(["title", "body"]);
+export type CanvasEdgeAnchorField = typeof CanvasEdgeAnchorField.Type;
+export const CanvasEdgeAnchor = Schema.Struct({
+  field: CanvasEdgeAnchorField,
+  start: nonNegativeInt,
+  end: positiveInt,
+  quote: title,
+  targetAnnotationId: Schema.NullOr(CanvasElementId),
+  color: CanvasAnnotationColor,
+});
+export type CanvasEdgeAnchor = typeof CanvasEdgeAnchor.Type;
 export const CanvasAnnotationPoint = Schema.Struct({ x: unit, y: unit });
 export type CanvasAnnotationPoint = typeof CanvasAnnotationPoint.Type;
 const annotationBase = {
@@ -132,6 +145,7 @@ export const CanvasEdge = Schema.Struct({
   targetId: CanvasElementId,
   label: Schema.String,
   kind: CanvasEdgeKind,
+  anchor: Schema.NullOr(CanvasEdgeAnchor),
   createdBy: CanvasActor,
   createdAt: Schema.String,
   updatedAt: Schema.String,
@@ -185,6 +199,7 @@ export const CanvasEdgeInput = Schema.Struct({
   targetId: Schema.optional(CanvasElementId),
   label: Schema.optional(Schema.String),
   kind: Schema.optional(CanvasEdgeKind),
+  anchor: Schema.optional(Schema.NullOr(CanvasEdgeAnchor)),
 });
 export type CanvasEdgeInput = typeof CanvasEdgeInput.Type;
 const actor = Schema.optional(CanvasActor);
@@ -339,6 +354,40 @@ export function computeCanvasImageNodeSize(
     height: Math.round(displayHeight) + 52,
   };
 }
+export function reconcileCanvasEdgeAnchor(
+  anchor: CanvasEdgeAnchor,
+  text: string,
+): CanvasEdgeAnchor | null {
+  const { quote } = anchor;
+  if (!quote.trim()) return null;
+  if (
+    anchor.start >= 0 &&
+    anchor.end > anchor.start &&
+    anchor.end <= text.length &&
+    text.slice(anchor.start, anchor.end) === quote
+  ) {
+    return anchor;
+  }
+  let bestIndex = -1;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  let searchFrom = 0;
+  while (searchFrom <= text.length - quote.length) {
+    const found = text.indexOf(quote, searchFrom);
+    if (found === -1) break;
+    const distance = Math.abs(found - anchor.start);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = found;
+    }
+    searchFrom = found + 1;
+  }
+  if (bestIndex === -1) return null;
+  return {
+    ...anchor,
+    start: bestIndex,
+    end: bestIndex + quote.length,
+  };
+}
 const formatCanvasAnnotationLines = (
   annotation: CanvasImageAnnotation,
   index: number,
@@ -381,6 +430,47 @@ export function renderCanvasMarkdown(
 ): string {
   const { canvas, nodes, edges } = detail;
   const line = (text: string) => text.replaceAll(/\s*\n\s*/g, " ");
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const formatTargetRef = (edge: CanvasEdge): string => {
+    const target = nodeById.get(edge.targetId);
+    if (!target) return edge.targetId;
+    const targetTitle = line(target.title);
+    const kindPrefix = target.kind === "image" ? "图片 " : "";
+    const annotationId = edge.anchor?.targetAnnotationId ?? null;
+    if (annotationId && target.image) {
+      const annIdx = target.image.annotations.findIndex((ann) => ann.id === annotationId);
+      if (annIdx !== -1) {
+        const annNote = line(target.image.annotations[annIdx]!.text.trim());
+        return `${kindPrefix}${target.id}「${targetTitle}」#${annIdx + 1}${annNote ? `: ${annNote}` : ""}`;
+      }
+    }
+    return `${kindPrefix}${target.id}「${targetTitle}」`;
+  };
+  const annotateTextField = (
+    nodeId: string,
+    field: CanvasEdgeAnchorField,
+    text: string,
+  ): string => {
+    const anchored = edges
+      .filter((edge) => edge.sourceId === nodeId && edge.anchor?.field === field)
+      .map((edge) => {
+        const resolved = reconcileCanvasEdgeAnchor(edge.anchor!, text);
+        return resolved ? { edge, anchor: resolved } : null;
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .sort((a, b) => a.anchor.start - b.anchor.start || a.anchor.end - b.anchor.end);
+    if (anchored.length === 0) return text;
+    let cursor = 0;
+    let result = "";
+    for (const { edge, anchor } of anchored) {
+      if (anchor.start < cursor) continue;
+      result += text.slice(cursor, anchor.start);
+      result += `「${text.slice(anchor.start, anchor.end)}」(→ ${formatTargetRef(edge)})`;
+      cursor = anchor.end;
+    }
+    result += text.slice(cursor);
+    return result;
+  };
   const lines = [
     `# ${line(canvas.title)}`,
     `${nodes.length} 个节点 · ${edges.length} 条关系`,
@@ -394,10 +484,14 @@ export function renderCanvasMarkdown(
     if (visited.has(node.id)) return;
     visited.add(node.id);
     const prefix = "  ".repeat(depth);
+    const renderedTitle = annotateTextField(node.id, "title", node.title);
     lines.push(
-      `${prefix}- [${node.id} · ${node.kind}] ${line(node.title)}${node.linkedTaskId === null ? "" : ` · 看板 #${node.linkedTaskId}`}`,
+      `${prefix}- [${node.id} · ${node.kind}] ${line(renderedTitle)}${node.linkedTaskId === null ? "" : ` · 看板 #${node.linkedTaskId}`}`,
     );
-    if (node.body) lines.push(...node.body.split("\n").map((s) => `${prefix}  ${s}`));
+    if (node.body) {
+      const renderedBody = annotateTextField(node.id, "body", node.body);
+      lines.push(...renderedBody.split("\n").map((s) => `${prefix}  ${s}`));
+    }
     if (node.image) {
       lines.push(
         `${prefix}  image: ${node.image.attachmentId} (${Math.round(node.image.width)}×${Math.round(node.image.height)}${node.image.annotations.length > 0 ? ` · ${node.image.annotations.length} 条批注` : ""})`,
@@ -414,10 +508,13 @@ export function renderCanvasMarkdown(
   for (const node of nodes.filter((n) => n.parentId === null).sort(orderId)) emit(node, 0);
   for (const node of [...nodes].sort(orderId)) emit(node, 0);
   lines.push("", "## 关系");
-  for (const edge of [...edges].sort(orderId))
+  for (const edge of [...edges].sort(orderId)) {
+    const anchorNote = edge.anchor ? ` · 划词「${line(edge.anchor.quote)}」` : "";
+    const targetRef = edge.anchor?.targetAnnotationId ? ` → ${formatTargetRef(edge)}` : "";
     lines.push(
-      `- ${edge.sourceId} --[${line(edge.label || edge.kind)}]--> ${edge.targetId} (${edge.id} · ${edge.kind})`,
+      `- ${edge.sourceId} --[${line(edge.label || edge.kind)}]--> ${edge.targetId} (${edge.id} · ${edge.kind}${anchorNote}${targetRef})`,
     );
+  }
   const incoming = new Map<string, Set<string>>(),
     outgoing = new Map<string, Set<string>>();
   for (const edge of edges) {

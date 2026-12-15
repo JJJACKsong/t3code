@@ -13,9 +13,11 @@ import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { CanvasAnnotationOverlay } from "./CanvasAnnotationOverlay";
-import { CANVAS_RF_NO_DRAG, NODE_TONE_CLASS } from "./CanvasPresentation";
+import { ANNOTATION_COLOR_HEX, CANVAS_RF_NO_DRAG, NODE_TONE_CLASS } from "./CanvasPresentation";
 import type { CanvasFlowNode } from "./canvas.logic";
 import styles from "./canvas.module.css";
+
+const MAX_CARD_ANNOTATION_PREVIEW = 3;
 
 function InlineImageTitleInput({
   initialTitle,
@@ -82,11 +84,16 @@ export const CanvasImageNode = memo(function CanvasImageNode({
     environmentId,
     node,
     isEditing,
+    isPointingActive = false,
+    isPointingSource = false,
+    isHighlightedPointerTarget = false,
+    highlightedAnnotationId = null,
     onCommitTitle,
     onCancelEdit,
     onStartEdit,
     onOpenLinkedTask,
     onOpenAnnotator,
+    onPickPointerTarget,
   } = data;
 
   const image = node.image;
@@ -99,19 +106,49 @@ export const CanvasImageNode = memo(function CanvasImageNode({
 
   const imageSrc = assetState._tag === "Success" ? assetState.url : null;
   const imageLoadError = image !== null && failedAttachmentId === image.attachmentId;
-  const annotationCount = image?.annotations.length ?? 0;
+  const annotations = image?.annotations ?? [];
+  const annotationCount = annotations.length;
+  const previewAnnotations = annotations.slice(0, MAX_CARD_ANNOTATION_PREVIEW);
+  const overflowCount = Math.max(0, annotationCount - previewAnnotations.length);
+  const isTargetCandidate = isPointingActive && !isPointingSource;
+
+  const handleAnnotationSelect = (annotationId: string) => {
+    if (isTargetCandidate && onPickPointerTarget) {
+      onPickPointerTarget(id, annotationId);
+      return;
+    }
+    onOpenAnnotator(id, annotationId);
+  };
 
   return (
     <div
       data-canvas-node-id={id}
       data-canvas-image-node=""
+      onClick={
+        isTargetCandidate
+          ? (event) => {
+              event.stopPropagation();
+              onPickPointerTarget?.(id, null);
+            }
+          : undefined
+      }
       className={cn(
         NODE_TONE_CLASS[node.color],
         "relative flex h-full w-full flex-col rounded-xl border text-left shadow-xs/5 transition-colors",
-        selected ? "border-primary ring-2 ring-ring/45" : "hover:border-foreground/25",
+        isHighlightedPointerTarget
+          ? "border-primary ring-2 ring-primary/70"
+          : isTargetCandidate
+            ? "cursor-crosshair border-primary/60 hover:border-primary hover:ring-2 hover:ring-primary/55"
+            : selected
+              ? "border-primary ring-2 ring-ring/45"
+              : "hover:border-foreground/25",
       )}
     >
-      <NodeResizer isVisible={Boolean(selected)} minWidth={200} minHeight={150} />
+      <NodeResizer
+        isVisible={Boolean(selected) && !isPointingActive}
+        minWidth={200}
+        minHeight={150}
+      />
 
       <Handle id="top" type="source" position={Position.Top} />
       <Handle id="right" type="source" position={Position.Right} />
@@ -122,6 +159,7 @@ export const CanvasImageNode = memo(function CanvasImageNode({
         {/* Header bar */}
         <div
           onDoubleClick={(event) => {
+            if (isPointingActive) return;
             event.stopPropagation();
             onStartEdit(id);
           }}
@@ -153,7 +191,7 @@ export const CanvasImageNode = memo(function CanvasImageNode({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {image ? (
+            {image && !isPointingActive ? (
               <button
                 type="button"
                 onPointerDown={(event) => event.stopPropagation()}
@@ -195,6 +233,7 @@ export const CanvasImageNode = memo(function CanvasImageNode({
         {/* Image stage with live vector annotation overlay */}
         <div
           onDoubleClick={(event) => {
+            if (isPointingActive) return;
             event.stopPropagation();
             if (image) onOpenAnnotator(id);
           }}
@@ -249,19 +288,74 @@ export const CanvasImageNode = memo(function CanvasImageNode({
                 onError={() => setFailedAttachmentId(image.attachmentId)}
                 className="block h-full w-full object-fill select-none"
               />
-              {image.annotations.length > 0 ? (
+              {annotationCount > 0 ? (
                 <CanvasAnnotationOverlay
                   imageWidth={image.width}
                   imageHeight={image.height}
-                  annotations={image.annotations}
+                  annotations={annotations}
+                  selectedId={highlightedAnnotationId}
+                  hoveredId={highlightedAnnotationId}
                   compact
                   idPrefix={`card-${node.id}`}
-                  onSelectAnnotation={(annotationId) => onOpenAnnotator(id, annotationId)}
+                  onSelectAnnotation={handleAnnotationSelect}
                 />
               ) : null}
             </div>
           )}
         </div>
+
+        {/* Compact annotation summary strip directly visible on the canvas card */}
+        {previewAnnotations.length > 0 ? (
+          <div className="flex shrink-0 flex-col gap-0.5 border-t border-border/50 bg-background/55 px-2 py-1.5">
+            {previewAnnotations.map((annotation, index) => {
+              const colors = ANNOTATION_COLOR_HEX[annotation.color];
+              const isHighlighted = highlightedAnnotationId === annotation.id;
+              const summaryText = annotation.text.trim().replaceAll(/\s*\n\s*/g, " ");
+              return (
+                <button
+                  key={annotation.id}
+                  type="button"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    handleAnnotationSelect(annotation.id);
+                  }}
+                  className={cn(
+                    CANVAS_RF_NO_DRAG,
+                    "flex w-full cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-left text-2xs transition-colors",
+                    isHighlighted
+                      ? "bg-primary/15 text-foreground ring-1 ring-primary/50"
+                      : "text-foreground/90 hover:bg-accent/70",
+                  )}
+                >
+                  <span
+                    style={{ backgroundColor: colors.stroke, color: colors.textOnFill }}
+                    className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-3xs font-bold tabular-nums"
+                  >
+                    {index + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{summaryText || gt("No note")}</span>
+                </button>
+              );
+            })}
+            {overflowCount > 0 ? (
+              <button
+                type="button"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenAnnotator(id);
+                }}
+                className={cn(
+                  CANVAS_RF_NO_DRAG,
+                  "cursor-pointer px-1 pt-0.5 text-left text-3xs font-medium text-muted-foreground hover:text-foreground",
+                )}
+              >
+                +{overflowCount} {gt("more")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {node.body.trim() ? (
           <div className="shrink-0 border-t border-border/50 px-2.5 py-1.5">
