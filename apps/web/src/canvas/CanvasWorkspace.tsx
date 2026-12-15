@@ -10,6 +10,7 @@ import {
   computeCanvasImageNodeSize,
   type Canvas,
   type CanvasImageAnnotation,
+  type CanvasEdge,
   type CanvasNode,
   type CanvasSnapshot,
   type EnvironmentId,
@@ -37,6 +38,8 @@ import { msg, T, useGT, Var } from "gt-react";
 import {
   ArrowDownUpIcon,
   ArrowLeftRightIcon,
+  Undo2Icon,
+  Redo2Icon,
   BotIcon,
   CheckIcon,
   CopyIcon,
@@ -94,6 +97,7 @@ import {
   GROUP_PADDING_BOTTOM,
   GROUP_PADDING_TOP,
   GROUP_PADDING_X,
+  buildCanvasRestorePatch,
   applyTransientFlowOverrides,
   clearSettledTransientOverrides,
   collectMoveNodesPayload,
@@ -282,13 +286,19 @@ function CanvasBoardEditor({
     });
   };
 
+  type Snapshot = { nodes: CanvasNode[]; edges: CanvasEdge[] };
+  const [undoStack, setUndoStack] = useState<Snapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<Snapshot[]>([]);
+  const snapshot = () => (detail ? { nodes: [...detail.nodes], edges: [...detail.edges] } : null);
   const runCanvasCommand = async <
     W extends { readonly environmentId: EnvironmentId; readonly input: unknown },
   >(
     command: Parameters<typeof runAtomCommand<W, unknown, unknown>>[1],
     input: W["input"],
     fallbackError: string,
+    recordHistory = true,
   ): Promise<boolean> => {
+    const before = recordHistory ? snapshot() : null;
     setBusyAction(true);
     const result = await runAtomCommand(registry, command, { environmentId, input } as W, {
       label: command.label,
@@ -300,7 +310,28 @@ function CanvasBoardEditor({
       reportCommandError(result, fallbackError);
       return false;
     }
+    if (before) {
+      setUndoStack((stack) => [...stack.slice(-29), before]);
+      setRedoStack([]);
+    }
     return true;
+  };
+  const restoreHistory = async (redo: boolean) => {
+    const target = (redo ? redoStack : undoStack).at(-1);
+    const before = snapshot();
+    if (!target || !before || !detail || busyAction) return;
+    const ok = await runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      { id: detail.canvas.id, actor: "user", ...buildCanvasRestorePatch(before, target) },
+      redo ? m(msg("Failed to redo")) : m(msg("Failed to undo")),
+      false,
+    );
+    if (!ok) return;
+    (redo ? setRedoStack : setUndoStack)((stack) => stack.slice(0, -1));
+    (redo ? setUndoStack : setRedoStack)((stack) => [...stack.slice(-29), before]);
+    setActivePointerDraft(null);
+    pointingSourceElRef.current = null;
+    setPickingTextNodeId(null);
   };
 
   const handleCommitNodeTitle = async (id: string, title: string) => {
@@ -859,6 +890,14 @@ function CanvasBoardEditor({
 
   const onWindowKeyDown = useStableCallback((event: KeyboardEvent) => {
     if (annotatingTarget !== null || sendDialogOpen) return;
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !isEditableFocused(event.target)) {
+      const key = event.key.toLowerCase();
+      if (key === "z" || key === "y") {
+        event.preventDefault();
+        void restoreHistory(key === "y" || event.shiftKey);
+        return;
+      }
+    }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (isEditableFocused(event.target)) return;
     if (!detail) return;
@@ -1364,6 +1403,7 @@ function CanvasBoardEditor({
     const parentId = groupEl?.dataset.canvasGroupId ?? null;
     void insertImageFiles(files, {
       clientPoint: { x: event.clientX, y: event.clientY },
+      linkFromPointer: activePointerDraft,
       parentId,
     });
   };
@@ -1539,6 +1579,7 @@ function CanvasBoardEditor({
         environmentId,
         input: {
           title: node.title,
+          canvasId: detail.canvas.id,
           description: node.body,
           status: "todo",
           actor: "user",
@@ -1778,6 +1819,38 @@ function CanvasBoardEditor({
             onChange={handleReplaceImageFileInput}
           />
 
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="compact"
+                  variant="outline"
+                  aria-label={gt("Undo")}
+                  disabled={!detail || busyAction || undoStack.length === 0}
+                  onClick={() => void restoreHistory(false)}
+                />
+              }
+            >
+              <Undo2Icon />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">{gt("Undo")}</TooltipPopup>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="compact"
+                  variant="outline"
+                  aria-label={gt("Redo")}
+                  disabled={!detail || busyAction || redoStack.length === 0}
+                  onClick={() => void restoreHistory(true)}
+                />
+              }
+            >
+              <Redo2Icon />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">{gt("Redo")}</TooltipPopup>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger
               render={
@@ -2054,6 +2127,7 @@ function CanvasBoardEditor({
                   canvasEnvironment.update,
                   { id: detail.canvas.id, ...patch },
                   m(msg("Failed to update canvas")),
+                  false,
                 )
               }
               onUpdateNode={(id, patch) =>

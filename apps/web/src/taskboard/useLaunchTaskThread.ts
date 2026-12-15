@@ -60,6 +60,7 @@ export function useNavigateToTaskThread(
 interface LaunchTaskOptions {
   readonly preferredProject?: EnvironmentProject | null;
   readonly extraInstruction?: string;
+  readonly prompt?: string;
 }
 
 export function useLaunchTaskThread() {
@@ -77,7 +78,7 @@ export function useLaunchTaskThread() {
     const preferredProject =
       options?.preferredProject ?? resolveTargetProjectForTask(task, readProjects(), environmentId);
     const threadTitle = buildTaskThreadTitle(task);
-    const prompt = buildTaskRelayPrompt(task, events, options);
+    const prompt = options?.prompt ?? buildTaskRelayPrompt(task, events, options);
 
     const launchResult = await launchEnvironmentThread({
       environmentId,

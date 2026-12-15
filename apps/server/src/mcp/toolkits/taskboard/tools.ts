@@ -46,6 +46,7 @@ export const TaskboardToolkit = Toolkit.make(
       description: Schema.optional(Schema.String),
       repo: Schema.optional(Schema.String),
       projectId: Schema.optional(Schema.String),
+      canvasId: C.TaskboardCreateInput.fields.canvasId,
       status: C.TaskboardCreateInput.fields.status,
       nextStep,
     }),

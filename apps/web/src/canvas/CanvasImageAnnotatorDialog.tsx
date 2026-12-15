@@ -24,14 +24,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type PointerEvent,
-  type WheelEvent,
-} from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -205,7 +198,16 @@ export function CanvasImageAnnotatorDialog({
 
   const imageFrameRef = useRef<HTMLDivElement | null>(null);
   const interactionRef = useRef<DragInteraction | null>(null);
-  const noteInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
+  const [floatingId, setFloatingId] = useState<string | null>(null);
+  const floating = annotations.find((item) => item.id === floatingId);
+  const point = floating?.kind === "freehand" ? floating.points.at(-1) : floating;
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const panRef = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(
+    null,
+  );
+  const [space, setSpace] = useState(false);
+  const [panning, setPanning] = useState(false);
+
   const textUndoOriginRef = useRef<{
     readonly id: string;
     readonly snapshot: CanvasImageAnnotation[];
@@ -233,16 +235,18 @@ export function CanvasImageAnnotatorDialog({
     setAnnotations(next);
   };
 
-  const focusNoteSoon = (id: string) => {
-    requestAnimationFrame(() => {
-      const el = noteInputRefs.current.get(id);
-      if (el) {
-        el.focus();
-        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      }
-    });
+  const beginNote = (id: string) => {
+    setSelectedId(id);
+    textUndoOriginRef.current = { id, snapshot: annotations, pushed: false };
   };
-
+  const updateNoteText = (id: string, text: string) => {
+    const origin = textUndoOriginRef.current;
+    if (origin && origin.id === id && !origin.pushed) {
+      origin.pushed = true;
+      pushHistory(origin.snapshot);
+    }
+    setAnnotations((current) => current.map((item) => (item.id === id ? { ...item, text } : item)));
+  };
   const handleUndo = () => {
     if (undoStack.length === 0) return;
     const previous = undoStack[undoStack.length - 1]!;
@@ -288,6 +292,11 @@ export function CanvasImageAnnotatorDialog({
     }
 
     if (isEditableFocused(event.target)) return;
+    if (event.code === "Space" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      if (!event.repeat) setSpace(true);
+      return;
+    }
 
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
       event.preventDefault();
@@ -321,7 +330,31 @@ export function CanvasImageAnnotatorDialog({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds annotator window keydown listener once per dialog mount
   useEffect(() => {
     window.addEventListener("keydown", onWindowKeyDown, true);
-    return () => window.removeEventListener("keydown", onWindowKeyDown, true);
+    const releaseSpace = (event: KeyboardEvent) => {
+      if (event.code === "Space") setSpace(false);
+    };
+    const reset = () => {
+      setSpace(false);
+      setPanning(false);
+      panRef.current = null;
+    };
+    const viewport = viewportRef.current;
+    // React delegates wheel events passively, so cancel browser zoom on the viewport itself.
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1);
+      setZoom((current) => Math.max(0.5, Math.min(3.5, current * Math.exp(-delta * 0.003))));
+    };
+    viewport?.addEventListener("wheel", wheel, { passive: false });
+    window.addEventListener("keyup", releaseSpace, true);
+    window.addEventListener("blur", reset);
+    return () => {
+      viewport?.removeEventListener("wheel", wheel);
+      window.removeEventListener("keyup", releaseSpace, true);
+      window.removeEventListener("blur", reset);
+      window.removeEventListener("keydown", onWindowKeyDown, true);
+    };
   }, [onWindowKeyDown]);
 
   if (!image) return null;
@@ -353,7 +386,7 @@ export function CanvasImageAnnotatorDialog({
           : { id, kind: "text", x: pt.x, y: pt.y, color, text: "" };
       commitChange([...annotations, created]);
       setSelectedId(id);
-      focusNoteSoon(id);
+      setFloatingId(id);
       return;
     }
 
@@ -511,7 +544,7 @@ export function CanvasImageAnnotatorDialog({
         };
         commitChange([...annotations, created]);
         setSelectedId(id);
-        focusNoteSoon(id);
+        setFloatingId(id);
       }
     } else if (active.mode === "draw-arrow" && pt) {
       const dist = Math.hypot(pt.x - active.start.x, pt.y - active.start.y);
@@ -529,7 +562,7 @@ export function CanvasImageAnnotatorDialog({
         };
         commitChange([...annotations, created]);
         setSelectedId(id);
-        focusNoteSoon(id);
+        setFloatingId(id);
       }
     } else if (active.mode === "draw-freehand") {
       const simplified = simplifyFreehandPoints(active.points);
@@ -544,6 +577,7 @@ export function CanvasImageAnnotatorDialog({
         };
         commitChange([...annotations, created]);
         setSelectedId(id);
+        setFloatingId(id);
       }
     } else if ((active.mode === "move" || active.mode === "resize") && active.moved) {
       pushHistory(active.snapshotBefore);
@@ -561,13 +595,6 @@ export function CanvasImageAnnotatorDialog({
     if (active.mode === "move" || active.mode === "resize") {
       setAnnotations(active.snapshotBefore);
     }
-  };
-
-  const handleStageWheel = (event: WheelEvent<HTMLDivElement>) => {
-    if (!event.ctrlKey && !event.metaKey) return;
-    event.preventDefault();
-    const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
-    setZoom((current) => Math.max(0.5, Math.min(3, Math.round(current * factor * 100) / 100)));
   };
 
   const handleExportPng = async () => {
@@ -621,7 +648,13 @@ export function CanvasImageAnnotatorDialog({
     { id: "text", label: gt("Text label"), shortcut: "T", icon: TypeIcon },
   ];
 
-  const stageCursorClass = tool === "select" ? "cursor-default" : "cursor-crosshair";
+  const stageCursorClass = panning
+    ? "cursor-grabbing"
+    : space
+      ? "cursor-grab"
+      : tool === "select"
+        ? "cursor-default"
+        : "cursor-crosshair";
 
   return (
     <Dialog
@@ -782,13 +815,51 @@ export function CanvasImageAnnotatorDialog({
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
             {/* Left: Interactive image canvas */}
             <div
-              onWheel={handleStageWheel}
               className={cn(
                 styles.annotatorScrollStage,
                 "relative flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
               )}
             >
-              <div className="scrollbar-gutter-both flex min-h-0 flex-1 overflow-auto p-5">
+              <div
+                ref={viewportRef}
+                onPointerDownCapture={(event) => {
+                  if (
+                    isEditableFocused(event.target) ||
+                    interactionRef.current ||
+                    panRef.current ||
+                    !(event.button === 1 || (space && event.button === 0))
+                  )
+                    return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const el = event.currentTarget;
+                  el.setPointerCapture(event.pointerId);
+                  panRef.current = {
+                    id: event.pointerId,
+                    x: event.clientX,
+                    y: event.clientY,
+                    left: el.scrollLeft,
+                    top: el.scrollTop,
+                  };
+                  setPanning(true);
+                }}
+                onPointerMove={(event) => {
+                  const pan = panRef.current;
+                  if (!pan || pan.id !== event.pointerId) return;
+                  event.currentTarget.scrollLeft = pan.left + pan.x - event.clientX;
+                  event.currentTarget.scrollTop = pan.top + pan.y - event.clientY;
+                }}
+                onLostPointerCapture={(event) => {
+                  if (panRef.current?.id === event.pointerId) {
+                    panRef.current = null;
+                    setPanning(false);
+                  }
+                }}
+                className={cn(
+                  "scrollbar-gutter-both flex min-h-0 flex-1 overflow-auto p-5",
+                  panning ? "cursor-grabbing" : space ? "cursor-grab" : null,
+                )}
+              >
                 {assetState._tag === "Failure" || imageLoadError ? (
                   <div className="m-auto flex flex-col items-center gap-2.5 text-center text-xs text-muted-foreground">
                     <ImageOffIcon aria-hidden className="size-6" />
@@ -849,6 +920,43 @@ export function CanvasImageAnnotatorDialog({
                       onAnnotationPointerDown={handleAnnotationPointerDown}
                       onHandlePointerDown={handleHandlePointerDown}
                     />
+                    {floating && point ? (
+                      <div
+                        key={floating.id}
+                        className="absolute z-10 w-52 max-w-full rounded-md bg-background shadow-lg select-text"
+                        style={{
+                          left: `clamp(0px, ${point.x * 100}% + 8px, 100% - 13rem)`,
+                          top: `clamp(0px, ${point.y * 100}% + 8px, 100% - 5rem)`,
+                        }}
+                        onPointerDown={(event) => event.stopPropagation()}
+                      >
+                        <Textarea
+                          autoFocus
+                          rows={2}
+                          size="sm"
+                          aria-label={gt("Annotation note")}
+                          placeholder={gt("Add a note...")}
+                          value={floating.text}
+                          onFocus={() => beginNote(floating.id)}
+                          onBlur={() => {
+                            textUndoOriginRef.current = null;
+                            setFloatingId(null);
+                          }}
+                          onChange={(event) => updateNoteText(floating.id, event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing) return;
+                            if (
+                              event.key === "Escape" ||
+                              (event.key === "Enter" && !event.shiftKey)
+                            ) {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              setFloatingId(null);
+                            }
+                          }}
+                        />
+                      </div>
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -878,7 +986,7 @@ export function CanvasImageAnnotatorDialog({
                     variant="ghost"
                     aria-label={gt("Zoom in")}
                     onClick={() =>
-                      setZoom((current) => Math.min(3, Math.round((current + 0.25) * 100) / 100))
+                      setZoom((current) => Math.min(3.5, Math.round((current + 0.25) * 100) / 100))
                     }
                   >
                     <ZoomInIcon />
@@ -1023,21 +1131,10 @@ export function CanvasImageAnnotatorDialog({
                           </div>
 
                           <Textarea
-                            ref={(el) => {
-                              if (el) noteInputRefs.current.set(annotation.id, el);
-                              else noteInputRefs.current.delete(annotation.id);
-                            }}
                             rows={3}
                             size="sm"
                             value={annotation.text}
-                            onFocus={() => {
-                              setSelectedId(annotation.id);
-                              textUndoOriginRef.current = {
-                                id: annotation.id,
-                                snapshot: annotations,
-                                pushed: false,
-                              };
-                            }}
+                            onFocus={() => beginNote(annotation.id)}
                             onBlur={() => {
                               if (textUndoOriginRef.current?.id === annotation.id) {
                                 textUndoOriginRef.current = null;
@@ -1057,19 +1154,7 @@ export function CanvasImageAnnotatorDialog({
                                 event.stopPropagation();
                               }
                             }}
-                            onChange={(event) => {
-                              const nextText = event.target.value;
-                              const origin = textUndoOriginRef.current;
-                              if (origin && origin.id === annotation.id && !origin.pushed) {
-                                origin.pushed = true;
-                                pushHistory(origin.snapshot);
-                              }
-                              setAnnotations((current) =>
-                                current.map((item) =>
-                                  item.id === annotation.id ? { ...item, text: nextText } : item,
-                                ),
-                              );
-                            }}
+                            onChange={(event) => updateNoteText(annotation.id, event.target.value)}
                             placeholder={
                               annotation.kind === "text"
                                 ? gt("Type label shown on image...")

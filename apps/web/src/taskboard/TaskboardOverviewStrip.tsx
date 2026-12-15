@@ -7,10 +7,11 @@ import { computeTaskboardSummary } from "./taskboard.logic";
 import styles from "./taskboardTypography.module.css";
 
 interface TaskboardOverviewStripProps {
+  readonly onOpenDone: () => void;
   readonly tasks: ReadonlyArray<TaskboardTask>;
 }
 
-export function TaskboardOverviewStrip({ tasks }: TaskboardOverviewStripProps) {
+export function TaskboardOverviewStrip({ tasks, onOpenDone }: TaskboardOverviewStripProps) {
   const gt = useGT();
   const summary = computeTaskboardSummary(tasks);
 
@@ -123,14 +124,18 @@ export function TaskboardOverviewStrip({ tasks }: TaskboardOverviewStripProps) {
             </T>
           </span>
         </span>
-        <span className="inline-flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onOpenDone}
+          className="cursor-pointer hover:underline inline-flex items-center gap-1.5"
+        >
           <span aria-hidden className="size-2 rounded-full bg-success" />
           <span>
             <T>
               Done <Var>{summary.done}</Var>
             </T>
           </span>
-        </span>
+        </button>
         <span aria-hidden className="hidden h-3 w-px bg-border sm:inline-block" />
         <span className="inline-flex items-center gap-1">
           <Repeat2Icon aria-hidden className="size-3.5" />

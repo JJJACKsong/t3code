@@ -60,6 +60,7 @@ function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
     status: "todo",
     repo: "t3code",
     projectId: "",
+    canvasId: null,
     parkReason: "",
     nextStep: "Add quick entry",
     currentThreadId: "",

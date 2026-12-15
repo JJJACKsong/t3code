@@ -30,6 +30,7 @@ export const TaskboardTask = Schema.Struct({
   status: TaskboardStatus,
   repo: Schema.String,
   projectId: Schema.String,
+  canvasId: Schema.NullOr(TaskboardId),
   parkReason: Schema.String,
   nextStep: Schema.String,
   currentThreadId: Schema.String,
@@ -107,6 +108,7 @@ export const TaskboardCreateInput = Schema.Struct({
   description: Schema.optional(Schema.String),
   repo: Schema.optional(Schema.String),
   projectId: Schema.optional(Schema.String),
+  canvasId: Schema.optional(Schema.NullOr(TaskboardId)),
   nextStep: Schema.optional(Schema.String),
   status: Schema.optional(Schema.Literals(["todo", "doing"])),
 });
@@ -118,6 +120,7 @@ export const TaskboardUpdateInput = Schema.Struct({
   description: Schema.optional(Schema.String),
   repo: Schema.optional(Schema.String),
   projectId: Schema.optional(Schema.String),
+  canvasId: Schema.optional(Schema.NullOr(TaskboardId)),
   parkReason: Schema.optional(Schema.String),
   nextStep: Schema.optional(Schema.String),
   closeSummary: Schema.optional(Schema.String),

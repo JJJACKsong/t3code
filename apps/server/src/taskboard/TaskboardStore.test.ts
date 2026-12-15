@@ -9,6 +9,24 @@ import * as Store from "./TaskboardStore.ts";
 const run = <A, E>(effect: Effect.Effect<A, E, Store.TaskboardStore>) =>
   effect.pipe(Effect.provide(Store.layerFromPath(":memory:")));
 describe("TaskboardStore", () => {
+  it.effect("creates, links and unlinks tasks with a canvas", () =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* Store.TaskboardStore;
+        const { task } = yield* store.mutate({ kind: "create", input: { title: "plain" } });
+        expect(task.canvasId).toBeNull();
+        const linked = yield* store.mutate({
+          kind: "create",
+          input: { title: "linked", canvasId: 7 },
+        });
+        expect(linked.task.canvasId).toBe(7);
+        for (const canvasId of [8, null]) {
+          yield* store.mutate({ kind: "update", input: { id: task.id, canvasId } });
+          expect((yield* store.get({ id: task.id })).task.canvasId).toBe(canvasId);
+        }
+      }),
+    ),
+  );
   it.effect("persists quick entry, all fields, filters, global counts and event counters", () =>
     run(
       Effect.gen(function* () {
@@ -299,6 +317,29 @@ describe("TaskboardStore", () => {
       ),
   );
 });
+
+it.effect("migrates legacy tasks without canvas_id on reopen", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-taskboard-migration-" });
+    const filename = `${directory}/legacy.sqlite`;
+    const created = yield* Effect.gen(function* () {
+      const store = yield* Store.TaskboardStore;
+      return yield* store.mutate({ kind: "create", input: { title: "legacy" } });
+    }).pipe(Effect.provide(Store.layerFromPath(filename)), Effect.scoped);
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`ALTER TABLE tasks DROP COLUMN canvas_id`;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })), Effect.scoped);
+    yield* Effect.gen(function* () {
+      const store = yield* Store.TaskboardStore;
+      expect((yield* store.get({ id: created.task.id })).task).toMatchObject({
+        title: "legacy",
+        canvasId: null,
+      });
+    }).pipe(Effect.provide(Store.layerFromPath(filename)), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect(
   "reopens a separate file database, retains revisions, and deletes events by foreign-key cascade",

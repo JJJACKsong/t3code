@@ -250,10 +250,11 @@ export function buildTaskThreadTitle(task: Pick<TaskboardTask, "id" | "title">):
 
 export function orderTaskboardTargetThreads<
   T extends { readonly id: string; readonly updatedAt: string },
->(threads: readonly T[], claimedThreadId: string): T[] {
+>(threads: readonly T[], claimedThreadId: string, recentThreadId?: string | null): T[] {
   return threads.toSorted(
     (a, b) =>
       Number(b.id === claimedThreadId) - Number(a.id === claimedThreadId) ||
+      Number(b.id === recentThreadId) - Number(a.id === recentThreadId) ||
       b.updatedAt.localeCompare(a.updatedAt),
   );
 }
@@ -731,4 +732,23 @@ export function resolveActiveTaskboardEnvironment(input: {
   }
 
   return { status: "resolved", option: fallbackOption };
+}
+
+export function matchesTaskboardSearch(task: TaskboardTask, query: string) {
+  const q = query.trim().toLowerCase();
+  if (/^#\d+$/.test(q)) return Number(q.slice(1)) === task.id;
+  return (
+    String(task.id) === q ||
+    [task.title, task.description, task.repo].some((field) => field.toLowerCase().includes(q))
+  );
+}
+export function toggleMarkdownChecklistLine(markdown: string, lineIndex: number) {
+  const lines = markdown.split("\n");
+  const line = lines[lineIndex];
+  if (line === undefined) return markdown;
+  lines[lineIndex] = line.replace(
+    /^(\s*- \[)([ xX])(\](?=\s|$))/,
+    (_, prefix, mark, end) => prefix + (mark === " " ? "x" : " ") + end,
+  );
+  return lines.join("\n");
 }

@@ -1,3 +1,14 @@
+import { Atom } from "effect/reactivity";
+import type { CanvasDetail } from "@t3tools/contracts";
+import { canvasEnvironment } from "../canvas/canvasAtoms";
+import {
+  buildCanvasAgentPrompt,
+  type CanvasAgentImageAttachmentMeta,
+} from "../canvas/canvas.logic";
+import { renderAnnotatedImageToBlob } from "../canvas/CanvasAnnotationOverlay";
+import { useAssetUrls } from "~/assets/assetUrls";
+import { randomUUID } from "~/lib/utils";
+import { CanvasPicker, type CanvasOptions } from "./TaskboardCanvasPicker";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
@@ -39,7 +50,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { useComposerDraftStore, type ComposerImageAttachment } from "~/composerDraftStore";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { m } from "~/i18n/messages";
@@ -64,12 +75,69 @@ function writeStoredProjectId(environmentId: EnvironmentId, projectId: string) {
   }
 }
 
+function canvasImageExtension(mimeType: string): string {
+  switch (mimeType) {
+    case "image/jpeg":
+      return "jpg";
+    case "image/webp":
+      return "webp";
+    case "image/gif":
+      return "gif";
+    default:
+      return "png";
+  }
+}
+
+const emptyDetail = Atom.make(AsyncResult.initial<CanvasDetail>());
+function loadDestination(env: EnvironmentId) {
+  try {
+    return {
+      mode: localStorage.getItem("taskboard:mode:" + env),
+      thread: localStorage.getItem("taskboard:thread:" + env),
+    };
+  } catch {
+    return null;
+  }
+}
+function remember(env: EnvironmentId, thread?: string) {
+  try {
+    localStorage.setItem("taskboard:mode:" + env, thread ? "thread" : "project");
+    if (thread) localStorage.setItem("taskboard:thread:" + env, thread);
+  } catch {
+    /* Storage can be disabled. */
+  }
+}
+function attachFiles(
+  target: Parameters<ReturnType<typeof useComposerDraftStore.getState>["addImages"]>[0],
+  files: File[],
+) {
+  if (!files.length) return;
+  const images: ComposerImageAttachment[] = [];
+  try {
+    for (const file of files)
+      images.push({
+        type: "image",
+        id: randomUUID(),
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        file,
+        previewUrl: URL.createObjectURL(file),
+      });
+    useComposerDraftStore.getState().addImages(target, images, { allowDuplicates: true });
+  } catch (error) {
+    for (const image of images) URL.revokeObjectURL(image.previewUrl);
+    throw error;
+  }
+}
 export function TaskboardSendToAgentDialog({
+  canvases,
+  onOpenCanvas,
   environmentId,
   task,
   initialEvents,
   onClose,
-}: {
+}: CanvasOptions & {
   readonly environmentId: EnvironmentId;
   readonly task: TaskboardTask;
   readonly initialEvents?: ReadonlyArray<TaskboardEvent>;
@@ -90,6 +158,7 @@ export function TaskboardSendToAgentDialog({
 
   const envProjects = allProjects.filter((project) => project.environmentId === environmentId);
   const projectById = new Map(envProjects.map((project) => [project.id, project]));
+  const [recent] = useState(() => loadDestination(environmentId));
   const envThreads = orderTaskboardTargetThreads(
     allThreads.filter(
       (thread) =>
@@ -98,13 +167,17 @@ export function TaskboardSendToAgentDialog({
         thread.delegatedFrom === null,
     ),
     claimedId,
+    recent?.thread,
   );
   const [mode, setDestinationMode] = useState<"project" | "thread" | null>(null);
   const destinationMode =
-    mode ??
-    (liveTask.status === "doing" && envThreads.some((t) => t.id === claimedId)
-      ? "thread"
-      : "project");
+    envThreads.length === 0
+      ? "project"
+      : (mode ??
+        (recent?.mode === "thread" ||
+        (liveTask.status === "doing" && envThreads.some((t) => t.id === claimedId))
+          ? "thread"
+          : "project"));
   const [stored] = useState(() => readStoredProjectId(environmentId));
   const [projectChoice, setSelectedProjectId] = useState<string | null>(null);
   const selectedProjectId =
@@ -135,7 +208,76 @@ export function TaskboardSendToAgentDialog({
 
   const selectedThreadId = threadChoice ?? filteredThreads[0]?.id;
   const targetThread = filteredThreads.find((t) => t.id === selectedThreadId);
-  const prompt = buildTaskRelayPrompt(liveTask, liveEvents, { extraInstruction });
+
+  const [choice, setChoice] = useState<number | null | undefined>(undefined);
+  const [attach, setAttach] = useState<boolean | undefined>(undefined);
+  const selected = choice === undefined ? liveTask.canvasId : choice;
+  const attachedCanvasId = (attach ?? selected !== null) ? selected : null;
+  const canvasResult = useAtomValue(
+    attachedCanvasId === null
+      ? emptyDetail
+      : canvasEnvironment.get({ environmentId, input: { id: attachedCanvasId } }),
+  );
+  const canvas = AsyncResult.getOrElse(canvasResult, () => null);
+  const images = (canvas?.nodes ?? []).flatMap((node) =>
+    node.image ? [{ id: node.id, title: node.title, image: node.image }] : [],
+  );
+  const urls = useAssetUrls(
+    environmentId,
+    images.map(({ image }) => ({ _tag: "attachment" as const, attachmentId: image.attachmentId })),
+  );
+  const previewCanvasMeta: CanvasAgentImageAttachmentMeta[] = images.map(
+    ({ id, title, image }) => ({
+      nodeId: id,
+      title,
+      fileName: `${id}.png`,
+      annotationCount: image.annotations.length,
+    }),
+  );
+  const buildFullPrompt = (attachedImages?: ReadonlyArray<CanvasAgentImageAttachmentMeta>) =>
+    [
+      buildTaskRelayPrompt(liveTask, liveEvents, { extraInstruction }),
+      canvas ? buildCanvasAgentPrompt(canvas, attachedImages ? { attachedImages } : undefined) : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  const prompt = buildFullPrompt(previewCanvasMeta.length > 0 ? previewCanvasMeta : undefined);
+  const prepareImages = async (): Promise<{
+    readonly files: File[];
+    readonly meta: CanvasAgentImageAttachmentMeta[];
+  }> => {
+    const prepared = await Promise.all(
+      images.map(async ({ id, title, image }, index) => {
+        const url = urls[index];
+        if (!url) throw new Error(gt("Canvas image unavailable"));
+        const blob = image.annotations.length
+          ? await renderAnnotatedImageToBlob({
+              imageUrl: url,
+              imageWidth: image.width,
+              imageHeight: image.height,
+              annotations: image.annotations,
+            })
+          : await fetch(url).then((response) => (response.ok ? response.blob() : null));
+        if (!blob) throw new Error(gt("Could not attach canvas image"));
+        const mime = blob.type && blob.type.startsWith("image/") ? blob.type : "image/png";
+        const fileName = `${id}.${canvasImageExtension(mime)}`;
+        return {
+          file: new File([blob], fileName, { type: mime }),
+          meta: {
+            nodeId: id,
+            title,
+            fileName,
+            annotationCount: image.annotations.length,
+          },
+        };
+      }),
+    );
+    return {
+      files: prepared.map((item) => item.file),
+      meta: prepared.map((item) => item.meta),
+    };
+  };
+
   const handleCopyPrompt = async () => {
     const ok = await writeTextToClipboard(prompt, namedClipboardTarget("task agent prompt"));
     if (ok) {
@@ -146,6 +288,11 @@ export function TaskboardSendToAgentDialog({
   };
 
   const submit = async (direct: boolean) => {
+    const prepared =
+      direct || images.length === 0 ? { files: [], meta: [] } : await prepareImages();
+    const finalPrompt = buildFullPrompt(
+      !direct && prepared.meta.length > 0 ? prepared.meta : undefined,
+    );
     if (destinationMode === "project") {
       if (!targetProject) return;
       writeStoredProjectId(environmentId, targetProject.id);
@@ -153,12 +300,19 @@ export function TaskboardSendToAgentDialog({
         if (
           await launchTaskThread(environmentId, liveTask, liveEvents, {
             preferredProject: targetProject,
-            extraInstruction,
+            prompt: finalPrompt,
           })
-        )
+        ) {
+          remember(environmentId);
           onClose();
+        }
       } else {
-        await handleNewThread(scopeProjectRef(environmentId, targetProject.id), { prompt });
+        const created = await handleNewThread(scopeProjectRef(environmentId, targetProject.id), {
+          prompt: finalPrompt,
+        });
+        if (!created) return;
+        attachFiles(created.draftId, prepared.files);
+        remember(environmentId);
         onClose();
       }
       return;
@@ -185,7 +339,9 @@ export function TaskboardSendToAgentDialog({
     const store = useComposerDraftStore.getState();
     const threadRef = scopeThreadRef(environmentId, targetThread.id);
     const existing = store.getComposerDraft(threadRef)?.prompt.trim() ?? "";
-    store.setPrompt(threadRef, existing ? `${existing}\n\n${prompt}` : prompt);
+    attachFiles(threadRef, prepared.files);
+    remember(environmentId, targetThread.id);
+    store.setPrompt(threadRef, existing ? `${existing}\n\n${finalPrompt}` : finalPrompt);
     onClose();
     await router.navigate({
       to: "/$environmentId/$threadId",
@@ -193,7 +349,7 @@ export function TaskboardSendToAgentDialog({
     });
   };
   const loadingDetail = AsyncResult.isInitial(result) && detail === null;
-  const busy = submitting || loadingDetail;
+  const busy = submitting || loadingDetail || (attachedCanvasId !== null && !canvas);
   const canSubmit = !busy && Boolean(destinationMode === "project" ? targetProject : targetThread);
   const handleSubmit = (direct: boolean) => {
     if (!canSubmit) return;
@@ -361,6 +517,11 @@ export function TaskboardSendToAgentDialog({
                               <T>Claimed</T>
                             </Badge>
                           ) : null}
+                          {thread.id === recent?.thread && thread.id !== claimedId ? (
+                            <Badge variant="outline" size="sm">
+                              <T>Recent</T>
+                            </Badge>
+                          ) : null}
                           {projectName ? (
                             <Badge variant="secondary" size="sm">
                               {projectName}
@@ -385,7 +546,38 @@ export function TaskboardSendToAgentDialog({
                 />
               </label>
             ) : null}
-            {/* Optional extra instruction */}
+            <div className="grid gap-2 text-xs">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={submitting || selected === null}
+                  checked={attachedCanvasId !== null}
+                  onChange={(e) => setAttach(e.target.checked)}
+                />
+                <T>Attach linked canvas</T>
+              </label>
+              <CanvasPicker
+                canvases={canvases}
+                value={selected}
+                disabled={submitting}
+                onOpenCanvas={(id) => {
+                  if (!submitting) {
+                    onClose();
+                    onOpenCanvas(id);
+                  }
+                }}
+                onChange={(id) => {
+                  setChoice(id);
+                  setAttach(id !== null);
+                }}
+              />
+              {attachedCanvasId !== null && AsyncResult.isFailure(canvasResult) && (
+                <T>Could not load canvas. Choose another canvas or uncheck to continue.</T>
+              )}
+              {images.length > 0 && (
+                <T>Open in composer to include images. Direct send includes canvas text only.</T>
+              )}
+            </div>
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="taskboard-send-extra-instruction"
@@ -403,6 +595,14 @@ export function TaskboardSendToAgentDialog({
               />
             </div>
           </div>
+          <details className="mt-3 text-xs">
+            <summary className="cursor-pointer">
+              <T>Preview prompt</T>
+            </summary>
+            <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted p-2 whitespace-pre-wrap wrap-anywhere">
+              {prompt}
+            </pre>
+          </details>
         </DialogPanel>
 
         <DialogFooter>

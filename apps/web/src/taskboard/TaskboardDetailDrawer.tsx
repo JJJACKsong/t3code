@@ -1,3 +1,6 @@
+import { CanvasPicker, type CanvasOptions } from "./TaskboardCanvasPicker";
+import { TaskboardNotes } from "./TaskboardNotes";
+import { toggleMarkdownChecklistLine } from "./taskboard.logic";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -60,7 +63,8 @@ import { taskboardEnvironment } from "./taskboardAtoms";
 import { TaskboardTimeline } from "./TaskboardTimeline";
 import styles from "./taskboardTypography.module.css";
 
-interface TaskboardDetailDrawerProps {
+interface TaskboardDetailDrawerProps extends CanvasOptions {
+  readonly availableRepos: ReadonlyArray<string>;
   readonly environmentId: EnvironmentId;
   readonly targetEnvironmentId?: EnvironmentId | undefined;
   readonly readOnly?: boolean | undefined;
@@ -106,6 +110,9 @@ export function TaskboardDetailDrawer({
   isPeerTarget = false,
   taskId,
   projects,
+  canvases,
+  onOpenCanvas,
+  availableRepos,
   nowMs,
   launchingTaskId,
   onClose,
@@ -141,6 +148,9 @@ export function TaskboardDetailDrawer({
             isPeerTarget={isPeerTarget}
             detail={detail}
             projects={projects}
+            canvases={canvases}
+            onOpenCanvas={onOpenCanvas}
+            availableRepos={availableRepos}
             nowMs={nowMs}
             isLaunching={launchingTaskId === detail.task.id}
             onClose={onClose}
@@ -173,12 +183,16 @@ function TaskboardDetailDrawerContent({
   isPeerTarget,
   detail,
   projects,
+  canvases,
+  onOpenCanvas,
+  availableRepos,
   nowMs,
   isLaunching,
   onClose,
   onLaunch,
   onNavigateThread,
-}: {
+}: CanvasOptions & {
+  readonly availableRepos: ReadonlyArray<string>;
   readonly environmentId: EnvironmentId;
   readonly targetEnvironmentId: EnvironmentId | undefined;
   readonly readOnly: boolean;
@@ -864,13 +878,40 @@ function TaskboardDetailDrawerContent({
             </p>
           ) : null}
           <div className="grid grid-cols-1 items-center gap-x-3 gap-y-2 sm:grid-cols-[84px_minmax(0,1fr)]">
+            {!isPeerTarget && (
+              <>
+                <span className="text-xs text-muted-foreground">
+                  <T>Linked canvas</T>
+                </span>
+                <CanvasPicker
+                  canvases={canvases}
+                  onOpenCanvas={onOpenCanvas}
+                  value={task.canvasId}
+                  disabled={!canEditFields || busyAction}
+                  onChange={(canvasId) =>
+                    void runMutation(taskboardEnvironment.update, {
+                      id: task.id,
+                      canvasId,
+                      actor: "user",
+                      envId: taskEnvId,
+                    })
+                  }
+                />
+              </>
+            )}
             <label
               htmlFor={`tb-repo-${task.id}`}
               className="text-xs font-medium text-muted-foreground"
             >
               <T>Repository</T>
             </label>
+            <datalist id={"repos-" + task.id}>
+              {availableRepos.map((repo) => (
+                <option key={repo} value={repo} />
+              ))}
+            </datalist>
             <Input
+              list={"repos-" + task.id}
               id={`tb-repo-${task.id}`}
               type="text"
               size="sm"
@@ -999,6 +1040,19 @@ function TaskboardDetailDrawerContent({
               <Textarea
                 rows={3}
                 value={drafts.description}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    clearDraftFields(["description"]);
+                    setEditingDescription(false);
+                  }
+                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    if (!busyAction) void handleSaveDescription();
+                  }
+                }}
                 autoFocus
                 onChange={(event) =>
                   setDraftField("description", event.target.value, task.description)
@@ -1035,7 +1089,10 @@ function TaskboardDetailDrawerContent({
               onKeyDown={
                 canEditFields
                   ? (event) => {
-                      if (event.key === "Enter" || event.key === " ") {
+                      if (
+                        event.target === event.currentTarget &&
+                        (event.key === "Enter" || event.key === " ")
+                      ) {
                         event.preventDefault();
                         setEditingDescription(true);
                       }
@@ -1051,7 +1108,18 @@ function TaskboardDetailDrawerContent({
               )}
             >
               {task.description.trim() ? (
-                task.description
+                <TaskboardNotes
+                  text={task.description}
+                  disabled={!canEditFields || busyAction}
+                  onToggle={(line) =>
+                    void runMutation(taskboardEnvironment.update, {
+                      id: task.id,
+                      description: toggleMarkdownChecklistLine(task.description, line),
+                      actor: "user",
+                      envId: taskEnvId,
+                    })
+                  }
+                />
               ) : (
                 <T>Click to add context and acceptance criteria…</T>
               )}
@@ -1122,9 +1190,20 @@ function TaskboardDetailDrawerContent({
                 className="w-28 shrink-0"
               />
             ) : null}
-            <Input
-              type="text"
+            <Textarea
+              rows={1}
               size="sm"
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.keyCode !== 229
+                ) {
+                  e.preventDefault();
+                  if (!busyAction && appendMessage.trim()) e.currentTarget.form?.requestSubmit();
+                }
+              }}
               value={appendMessage}
               onChange={(event) => setAppendMessage(event.target.value)}
               placeholder={
@@ -1133,7 +1212,7 @@ function TaskboardDetailDrawerContent({
                   : gt("Add progress note…")
               }
               aria-label={gt("Activity message")}
-              className="min-w-0 flex-1"
+              className="min-w-0 flex-1 [&_textarea]:max-h-28"
             />
             <Button type="submit" size="sm" disabled={busyAction || !appendMessage.trim()}>
               <T>Add</T>

@@ -51,6 +51,27 @@ import {
 
 const LAST_CANVAS_PROJECT_KEY = "t3code:canvas-send-project:v1";
 
+function readDestination(environmentId: EnvironmentId) {
+  try {
+    const mode = window.localStorage.getItem("t3code:canvas-send-mode:" + environmentId);
+    const threadId = window.localStorage.getItem("t3code:canvas-send-thread:" + environmentId);
+    return { mode, threadId };
+  } catch {
+    return { mode: null, threadId: null };
+  }
+}
+function rememberDestination(environmentId: EnvironmentId, threadId: string | null) {
+  try {
+    window.localStorage.setItem(
+      "t3code:canvas-send-mode:" + environmentId,
+      threadId ? "thread" : "project",
+    );
+    if (threadId)
+      window.localStorage.setItem("t3code:canvas-send-thread:" + environmentId, threadId);
+  } catch {
+    // Storage may be unavailable in private browsing.
+  }
+}
 function readStoredProjectId(environmentId: EnvironmentId): string | null {
   try {
     return window.localStorage.getItem(`${LAST_CANVAS_PROJECT_KEY}:${environmentId}`);
@@ -104,6 +125,7 @@ export function CanvasSendToAgentDialog({
 
   const envProjects = allProjects.filter((project) => project.environmentId === environmentId);
   const projectById = new Map(envProjects.map((project) => [project.id, project]));
+  const [recent] = useState(() => readDestination(environmentId));
   const envThreads = allThreads
     .filter(
       (thread) =>
@@ -111,9 +133,15 @@ export function CanvasSendToAgentDialog({
         thread.archivedAt === null &&
         thread.delegatedFrom === null,
     )
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    .toSorted(
+      (a, b) =>
+        Number(b.id === recent.threadId) - Number(a.id === recent.threadId) ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
 
-  const [destinationMode, setDestinationMode] = useState<"project" | "thread">("project");
+  const [destinationMode, setDestinationMode] = useState<"project" | "thread">(() =>
+    recent.mode === "thread" && envThreads.length ? "thread" : "project",
+  );
   const [scopeMode, setScopeMode] = useState<"selected" | "all">(() =>
     selectedNodeIds.size > 0 ? "selected" : "all",
   );
@@ -161,34 +189,8 @@ export function CanvasSendToAgentDialog({
       ? threadChoice
       : (filteredThreads[0]?.id ?? "");
 
-  const previewAttachedMeta: CanvasAgentImageAttachmentMeta[] = includeImages
-    ? imageNodes.map((node) => ({
-        nodeId: node.id,
-        title: node.title,
-        fileName: buildSafeAttachmentFileName(
-          node,
-          node.image.annotations.length > 0 ? "image/png" : "image/png",
-        ),
-        annotationCount: node.image.annotations.length,
-      }))
-    : [];
-
-  const handleCopyPrompt = async () => {
-    const prompt = buildCanvasAgentPrompt(scopedDetail, {
-      extraInstruction,
-      attachedImages: previewAttachedMeta,
-      scopedSelection: effectiveScope === "selected",
-    });
-    const ok = await writeTextToClipboard(prompt, namedClipboardTarget("canvas agent prompt"));
-    if (ok) {
-      setCopiedPrompt(true);
-      toastManager.add({ type: "success", title: m(msg("Copied agent prompt")) });
-      setTimeout(() => setCopiedPrompt(false), 1500);
-    }
-  };
-
   const prepareComposerImages = async (): Promise<{
-    readonly attachments: ComposerImageAttachment[];
+    readonly attachments: Omit<ComposerImageAttachment, "previewUrl">[];
     readonly meta: CanvasAgentImageAttachmentMeta[];
     readonly failedCount: number;
   }> => {
@@ -226,7 +228,7 @@ export function CanvasSendToAgentDialog({
               name: fileName,
               mimeType,
               sizeBytes: file.size,
-              previewUrl: URL.createObjectURL(file),
+
               file,
             },
             meta: {
@@ -242,7 +244,7 @@ export function CanvasSendToAgentDialog({
       }),
     );
 
-    const attachments: ComposerImageAttachment[] = [];
+    const attachments: Omit<ComposerImageAttachment, "previewUrl">[] = [];
     const meta: CanvasAgentImageAttachmentMeta[] = [];
     let failedCount = 0;
     for (const item of settled) {
@@ -255,6 +257,33 @@ export function CanvasSendToAgentDialog({
     }
 
     return { attachments, meta, failedCount };
+  };
+
+  const previewAttachedMeta: CanvasAgentImageAttachmentMeta[] = includeImages
+    ? imageNodes.map((node) => ({
+        nodeId: node.id,
+        title: node.title,
+        fileName: buildSafeAttachmentFileName(node, "image/png"),
+        annotationCount: node.image.annotations.length,
+      }))
+    : [];
+  const renderPrompt = (meta: CanvasAgentImageAttachmentMeta[]) =>
+    buildCanvasAgentPrompt(scopedDetail, {
+      extraInstruction,
+      attachedImages: meta,
+      scopedSelection: effectiveScope === "selected",
+    });
+  const previewPromptText = renderPrompt(previewAttachedMeta);
+  const handleCopyPrompt = async () => {
+    const ok = await writeTextToClipboard(
+      previewPromptText,
+      namedClipboardTarget("canvas agent prompt"),
+    );
+    if (ok) {
+      setCopiedPrompt(true);
+      toastManager.add({ type: "success", title: m(msg("Copied agent prompt")) });
+      setTimeout(() => setCopiedPrompt(false), 1500);
+    }
   };
 
   const revokeAttachments = (attachments: ReadonlyArray<ComposerImageAttachment>) => {
@@ -290,13 +319,12 @@ export function CanvasSendToAgentDialog({
       return;
     }
 
-    const { attachments, meta, failedCount } = await prepareComposerImages();
-    const prompt = buildCanvasAgentPrompt(scopedDetail, {
-      extraInstruction,
-      attachedImages: meta,
-      scopedSelection: effectiveScope === "selected",
-    });
-
+    const { attachments: files, meta, failedCount } = await prepareComposerImages();
+    const attachments = files.map((file) => ({
+      ...file,
+      previewUrl: URL.createObjectURL(file.file),
+    }));
+    const prompt = renderPrompt(meta);
     if (failedCount > 0) {
       toastManager.add({
         type: "warning",
@@ -314,6 +342,7 @@ export function CanvasSendToAgentDialog({
       if (attachments.length > 0) {
         store.addImages(threadRef, attachments, { allowDuplicates: true });
       }
+      rememberDestination(environmentId, targetThread.id);
       onClose();
       await router.navigate({
         to: "/$environmentId/$threadId",
@@ -334,6 +363,7 @@ export function CanvasSendToAgentDialog({
       revokeAttachments(attachments);
       throw error;
     });
+    if (created) rememberDestination(environmentId, null);
     if (created && attachments.length > 0) {
       store.addImages(created.draftId, attachments, { allowDuplicates: true });
     } else if (!created) {
@@ -490,6 +520,11 @@ export function CanvasSendToAgentDialog({
                           <span className="min-w-0 flex-1 truncate font-medium">
                             {thread.title}
                           </span>
+                          {recent.threadId === thread.id ? (
+                            <Badge variant="secondary" size="sm">
+                              <T>Recent</T>
+                            </Badge>
+                          ) : null}
                           {projectName ? (
                             <Badge variant="secondary" size="sm">
                               {projectName}
@@ -583,6 +618,14 @@ export function CanvasSendToAgentDialog({
                 placeholder={gt("e.g. Implement these UI changes directly and run tests...")}
               />
             </div>
+            <details className="min-w-0 text-xs">
+              <summary className="cursor-pointer font-medium">
+                <T>Preview prompt</T>
+              </summary>
+              <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted p-3 whitespace-pre-wrap wrap-anywhere">
+                {previewPromptText}
+              </pre>
+            </details>
           </div>
         </DialogPanel>
 

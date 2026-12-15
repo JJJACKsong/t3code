@@ -2,7 +2,15 @@ import type { CanvasEdgeAnchorField } from "@t3tools/contracts";
 import { Handle, NodeResizer, Position, type NodeProps } from "@xyflow/react";
 import { useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, BotIcon, CrosshairIcon, XIcon } from "lucide-react";
-import { memo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { cn } from "~/lib/utils";
 import {
   ANNOTATION_COLOR_HEX,
@@ -349,10 +357,23 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
   const titleTextRef = useRef<HTMLDivElement | null>(null);
   const bodyTextRef = useRef<HTMLParagraphElement | null>(null);
 
+  const [altSelectingField, setAltSelectingField] = useState<CanvasEdgeAnchorField | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release temporary selection even when the mouse leaves the card
+  useEffect(() => {
+    if (!altSelectingField) return;
+    const reset = () => setAltSelectingField(null);
+    window.addEventListener("mouseup", reset);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("mouseup", reset);
+      window.removeEventListener("blur", reset);
+    };
+  }, [altSelectingField]);
   const isTargetCandidate = isPointingActive && !isPointingSource;
 
   const handleFieldMouseUp = (field: CanvasEdgeAnchorField) => (event: MouseEvent) => {
-    if (!isPickingText || !onStartPointerFromSpan) return;
+    if ((!isPickingText && altSelectingField !== field) || !onStartPointerFromSpan) return;
+    setAltSelectingField(null);
     event.stopPropagation();
     const container = field === "title" ? titleTextRef.current : bodyTextRef.current;
     if (!container) return;
@@ -495,16 +516,42 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
         <>
           <div
             ref={titleTextRef}
-            onPointerDown={isPickingText ? (event) => event.stopPropagation() : undefined}
-            onMouseUp={isPickingText ? handleFieldMouseUp("title") : undefined}
+            onPointerDown={(event) => {
+              if (isPickingText) event.stopPropagation();
+              else if (
+                !isEditing &&
+                !isPointingActive &&
+                onStartPointerFromSpan &&
+                event.altKey &&
+                event.button === 0
+              ) {
+                event.stopPropagation();
+                setAltSelectingField("title");
+              }
+            }}
+            onMouseDown={(event) => {
+              if (
+                isPickingText ||
+                altSelectingField === "title" ||
+                (!isEditing &&
+                  !isPointingActive &&
+                  onStartPointerFromSpan &&
+                  event.altKey &&
+                  event.button === 0)
+              ) {
+                event.stopPropagation();
+              }
+            }}
+            onPointerCancel={() => setAltSelectingField(null)}
+            onMouseUp={handleFieldMouseUp("title")}
             className={cn(
               styles.nodeTitle,
-              isPickingText
+              isPickingText || altSelectingField === "title"
                 ? cn(CANVAS_RF_NO_DRAG, "cursor-text select-text text-foreground")
                 : "line-clamp-3 text-foreground",
             )}
           >
-            {isPickingText
+            {isPickingText || altSelectingField === "title"
               ? node.title
               : renderSegmentedText({
                   text: node.title,
@@ -519,11 +566,37 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
           {node.body.trim() ? (
             <p
               ref={bodyTextRef}
-              onPointerDown={isPickingText ? (event) => event.stopPropagation() : undefined}
-              onMouseUp={isPickingText ? handleFieldMouseUp("body") : undefined}
+              onPointerDown={(event) => {
+                if (isPickingText) event.stopPropagation();
+                else if (
+                  !isEditing &&
+                  !isPointingActive &&
+                  onStartPointerFromSpan &&
+                  event.altKey &&
+                  event.button === 0
+                ) {
+                  event.stopPropagation();
+                  setAltSelectingField("body");
+                }
+              }}
+              onMouseDown={(event) => {
+                if (
+                  isPickingText ||
+                  altSelectingField === "body" ||
+                  (!isEditing &&
+                    !isPointingActive &&
+                    onStartPointerFromSpan &&
+                    event.altKey &&
+                    event.button === 0)
+                ) {
+                  event.stopPropagation();
+                }
+              }}
+              onPointerCancel={() => setAltSelectingField(null)}
+              onMouseUp={handleFieldMouseUp("body")}
               className={cn(
                 styles.nodeBody,
-                isPickingText
+                isPickingText || altSelectingField === "body"
                   ? cn(
                       CANVAS_RF_NO_DRAG,
                       "cursor-text whitespace-pre-wrap select-text text-muted-foreground",
@@ -531,7 +604,7 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
                   : "line-clamp-6 whitespace-pre-wrap text-muted-foreground",
               )}
             >
-              {isPickingText
+              {isPickingText || altSelectingField === "body"
                 ? node.body
                 : renderSegmentedText({
                     text: node.body,

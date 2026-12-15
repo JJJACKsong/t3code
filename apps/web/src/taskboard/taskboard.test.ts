@@ -11,6 +11,8 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import { boardSearchFromUrl } from "./boardSearch";
 import {
+  matchesTaskboardSearch,
+  toggleMarkdownChecklistLine,
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
   clearSubmittedTaskDraftOverrides,
@@ -41,6 +43,7 @@ function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
     status: "todo",
     repo: "",
     projectId: "",
+    canvasId: null,
     parkReason: "",
     nextStep: "",
     currentThreadId: "",
@@ -691,4 +694,18 @@ it("pins the claimed thread and orders other threads by recency without mutating
   expect(orderTaskboardTargetThreads(threads, "a").map((t) => t.id)).toEqual(["a", "c", "b"]);
   expect(orderTaskboardTargetThreads(threads, "missing").map((t) => t.id)).toEqual(["c", "b", "a"]);
   expect(threads.map((t) => t.id)).toEqual(["b", "a", "c"]);
+});
+
+it("searches exact task numbers and text fields", () => {
+  const task = makeTask({ id: 42, title: "Build", description: "Notes", repo: "Web" });
+  for (const q of ["#42", "42", " bui ", "NOTES", "WEB", ""])
+    expect(matchesTaskboardSearch(task, q)).toBe(true);
+  for (const q of ["#4", "4", "#420", "missing"])
+    expect(matchesTaskboardSearch(task, q)).toBe(false);
+});
+it("toggles only the requested checklist line and preserves line endings", () => {
+  const text = "- [ ] one\r\n  - [X] two\r\n- three";
+  expect(toggleMarkdownChecklistLine(text, 0)).toBe(text.replace("[ ]", "[x]"));
+  expect(toggleMarkdownChecklistLine(text, 1)).toBe(text.replace("[X]", "[ ]"));
+  for (const i of [-1, 2, 3]) expect(toggleMarkdownChecklistLine(text, i)).toBe(text);
 });

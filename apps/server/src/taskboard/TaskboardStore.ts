@@ -39,6 +39,7 @@ const taskColumns = {
   status: "status",
   repo: "repo",
   projectId: "project_id",
+  canvasId: "canvas_id",
   parkReason: "park_reason",
   nextStep: "next_step",
   currentThreadId: "current_thread_id",
@@ -83,10 +84,14 @@ const make = Effect.gen(function* () {
   yield* sql.unsafe(`CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'todo' CHECK(status IN ('todo','doing','parked','done')),
-    repo TEXT NOT NULL DEFAULT '', project_id TEXT NOT NULL DEFAULT '', park_reason TEXT NOT NULL DEFAULT '', next_step TEXT NOT NULL DEFAULT '',
+    repo TEXT NOT NULL DEFAULT '', project_id TEXT NOT NULL DEFAULT '', canvas_id INTEGER, park_reason TEXT NOT NULL DEFAULT '', next_step TEXT NOT NULL DEFAULT '',
     current_thread_id TEXT NOT NULL DEFAULT '', current_thread_title TEXT NOT NULL DEFAULT '', close_summary TEXT NOT NULL DEFAULT '',
     pr_url TEXT NOT NULL DEFAULT '', close_commit TEXT NOT NULL DEFAULT '', closed_thread_id TEXT NOT NULL DEFAULT '',
     sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, closed_at TEXT)`);
+  const columns = yield* sql<{ name: string }>`PRAGMA table_info(tasks)`;
+  if (!columns.some((column) => column.name === "canvas_id")) {
+    yield* sql`ALTER TABLE tasks ADD COLUMN canvas_id INTEGER`;
+  }
   yield* sql.unsafe(`CREATE TABLE IF NOT EXISTS task_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK(kind IN ('created','claim','handoff','commit','note','park','reopen','close')),
@@ -222,8 +227,8 @@ const make = Effect.gen(function* () {
         });
         const rows = yield* sql<{
           id: number;
-        }>`INSERT INTO tasks (title, description, status, repo, project_id, next_step, created_at, updated_at)
-        VALUES (${parsed.title}, ${input.description ?? ""}, ${input.status ?? "todo"}, ${parsed.repo}, ${input.projectId ?? ""}, ${input.nextStep ?? ""}, ${at}, ${at}) RETURNING id`;
+        }>`INSERT INTO tasks (title, description, status, repo, project_id, canvas_id, next_step, created_at, updated_at)
+        VALUES (${parsed.title}, ${input.description ?? ""}, ${input.status ?? "todo"}, ${parsed.repo}, ${input.projectId ?? ""}, ${input.canvasId ?? null}, ${input.nextStep ?? ""}, ${at}, ${at}) RETURNING id`;
         id = rows[0]!.id;
         yield* event(id, "created", { ...input, repo: parsed.repo }, parsed.title, at);
       } else {

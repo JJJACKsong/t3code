@@ -493,6 +493,7 @@ function sampleTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
     status: "todo",
     repo: "t3code",
     projectId: "",
+    canvasId: null,
     parkReason: "",
     nextStep: "Wire Stack route",
     currentThreadId: "",

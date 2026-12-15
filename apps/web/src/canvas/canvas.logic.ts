@@ -1279,3 +1279,62 @@ export function clearSettledTransientOverrides(
     sizes: sizeChanged ? nextSizes : transient.sizes,
   };
 }
+
+type CanvasGraph = Pick<CanvasDetail, "nodes" | "edges">;
+
+function graphDiff<T extends { readonly id: string }, U>(
+  before: readonly T[],
+  after: readonly T[],
+  project: (item: T) => U,
+) {
+  const remaining = new Map(before.map((item) => [item.id, item]));
+  const changes: U[] = [];
+  for (const item of after) {
+    const previous = remaining.get(item.id);
+    remaining.delete(item.id);
+    if (previous === item) continue;
+    const next = project(item);
+    if (!previous || JSON.stringify(project(previous)) !== JSON.stringify(next)) changes.push(next);
+  }
+  return { changes, deleted: [...remaining.keys()] };
+}
+
+export function buildCanvasRestorePatch(current: CanvasGraph, target: CanvasGraph) {
+  // Only compare writable fields. Restoring a snapshot changes server timestamps.
+  const nodes = graphDiff(
+    current.nodes,
+    target.nodes,
+    ({ id, kind, title, body, parentId, linkedTaskId, image, color, x, y, width, height }) => ({
+      id,
+      kind,
+      title,
+      body,
+      parentId,
+      linkedTaskId,
+      image,
+      color,
+      x,
+      y,
+      width,
+      height,
+    }),
+  );
+  const edges = graphDiff(
+    current.edges,
+    target.edges,
+    ({ id, sourceId, targetId, label, kind, anchor }) => ({
+      id,
+      sourceId,
+      targetId,
+      label,
+      kind,
+      anchor,
+    }),
+  );
+  return {
+    nodes: nodes.changes,
+    edges: edges.changes,
+    deleteNodeIds: nodes.deleted,
+    deleteEdgeIds: edges.deleted,
+  };
+}

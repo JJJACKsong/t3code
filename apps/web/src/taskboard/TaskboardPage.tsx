@@ -69,6 +69,7 @@ import type { BoardViewMode } from "./boardSearch";
 import {
   computeColumnReorder,
   mergeTaskboardEnvironmentOptions,
+  matchesTaskboardSearch,
   parseQuickEntryInput,
   resolveActiveTaskboardEnvironment,
 } from "./taskboard.logic";
@@ -80,6 +81,9 @@ const LazyCanvasWorkspace = lazy(() =>
   import("../canvas/CanvasWorkspace").then((mod) => ({ default: mod.CanvasWorkspace })),
 );
 
+import { canvasEnvironment } from "../canvas/canvasAtoms";
+import type { CanvasSnapshot } from "@t3tools/contracts";
+const emptyCanvas = Atom.make(AsyncResult.initial<CanvasSnapshot>());
 const EMPTY_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<TaskboardSnapshot>()).pipe(
   Atom.withLabel("web-taskboard:page-empty-snapshot"),
 );
@@ -291,6 +295,56 @@ export function TaskboardPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [sending, activeView, doneDrawerOpen, effectiveDetailTaskId, searchText]);
 
+  const canvasResult = useAtomValue(
+    activeTarget?.kind === "direct"
+      ? canvasEnvironment.snapshot(activeTarget.environmentId)
+      : emptyCanvas,
+  );
+  const canvases = AsyncResult.getOrElse(canvasResult, () => null)?.canvases ?? [];
+  const canvasTitleById = new Map(canvases.map((c) => [c.id, c.title]));
+  const handleOpenCanvas = (canvasId: number) => {
+    if (activeTarget?.kind !== "direct") return;
+    setDetailTaskId(null);
+    setDoneDrawerOpen(false);
+    setSendTarget(null);
+    void navigate({
+      search: ({ taskId: _id, ...rest }) => ({ ...rest, view: "canvas", canvasId }),
+    });
+  };
+  const handleQuickAction = async (id: number, status: "done" | "parked" | "todo") => {
+    if (activeTarget?.kind !== "direct" || isReadOnly) return;
+    const environmentId = activeTarget.environmentId;
+    const input = { id, actor: "user" as const, envId: environmentId };
+    const options = { label: "taskboard:quick-action", reportFailure: false, reportDefect: true };
+    const result =
+      status === "parked"
+        ? await runAtomCommand(
+            registry,
+            taskboardEnvironment.park,
+            { environmentId, input },
+            options,
+          )
+        : await runAtomCommand(
+            registry,
+            taskboardEnvironment.update,
+            { environmentId, input: { ...input, status } },
+            options,
+          );
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result))
+        toastManager.add({ type: "error", title: gt("Task update failed") });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title:
+        status === "done"
+          ? gt("Task marked done")
+          : status === "parked"
+            ? gt("Task parked")
+            : gt("Task resumed"),
+    });
+  };
   const allTasks = snapshot?.tasks ?? [];
   const effectiveRepoFilter =
     repoFilter && snapshot && snapshot.repos.includes(repoFilter) ? repoFilter : "";
@@ -301,25 +355,21 @@ export function TaskboardPage() {
   const doingTasks: TaskboardTask[] = [];
   const parkedTasks: TaskboardTask[] = [];
   const doneTasks: TaskboardTask[] = [];
+  const overviewTasks: TaskboardTask[] = [];
   if (activeView === "board") {
     for (const task of allTasks) {
+      const matchesRepo = !effectiveRepoFilter || task.repo === effectiveRepoFilter;
+      if (matchesRepo) overviewTasks.push(task);
       if (task.status === "done") {
-        doneTasks.push(task);
+        if (matchesRepo) doneTasks.push(task);
         continue;
       }
       activeTotalCount += 1;
       if (task.repo) {
         activeRepoCounts.set(task.repo, (activeRepoCounts.get(task.repo) ?? 0) + 1);
       }
-      if (effectiveRepoFilter && task.repo !== effectiveRepoFilter) continue;
-      if (
-        queryNeedle &&
-        !task.title.toLowerCase().includes(queryNeedle) &&
-        !task.description.toLowerCase().includes(queryNeedle) &&
-        !task.repo.toLowerCase().includes(queryNeedle)
-      ) {
-        continue;
-      }
+      if (!matchesRepo) continue;
+      if (queryNeedle && !matchesTaskboardSearch(task, queryNeedle)) continue;
       if (task.status === "todo") todoTasks.push(task);
       else if (task.status === "doing") doingTasks.push(task);
       else if (task.status === "parked") parkedTasks.push(task);
@@ -786,7 +836,10 @@ export function TaskboardPage() {
               </div>
 
               {activeTarget !== null && !isLoading ? (
-                <TaskboardOverviewStrip tasks={allTasks} />
+                <TaskboardOverviewStrip
+                  onOpenDone={() => setDoneDrawerOpen(true)}
+                  tasks={overviewTasks}
+                />
               ) : null}
 
               {/* Narrow-screen 3-tab switcher */}
@@ -865,6 +918,10 @@ export function TaskboardPage() {
                       )}
                     >
                       <TaskboardColumn
+                        repos={snapshot?.repos ?? []}
+                        canvasTitleById={canvasTitleById}
+                        onOpenCanvas={handleOpenCanvas}
+                        onQuickAction={handleQuickAction}
                         status={status}
                         tasks={tasksByStatus[status]}
                         environmentId={activeTarget.environmentId}
@@ -900,6 +957,9 @@ export function TaskboardPage() {
 
         {rpcEnvironmentId !== null && effectiveDetailTaskId !== null ? (
           <TaskboardDetailDrawer
+            availableRepos={snapshot?.repos ?? []}
+            canvases={canvases}
+            onOpenCanvas={handleOpenCanvas}
             environmentId={rpcEnvironmentId}
             targetEnvironmentId={targetEnvironmentId}
             readOnly={isReadOnly}
@@ -916,6 +976,8 @@ export function TaskboardPage() {
 
         {sending && activeTarget?.kind === "direct" ? (
           <TaskboardSendToAgentDialog
+            canvases={canvases}
+            onOpenCanvas={handleOpenCanvas}
             environmentId={activeTarget.environmentId}
             task={sending.task}
             initialEvents={sending.events}

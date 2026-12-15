@@ -102,6 +102,7 @@ export const CanvasImageNode = memo(function CanvasImageNode({
     : null;
   const assetState = useAssetUrlState(environmentId, resource);
   const refreshAssetUrl = useAssetUrlRefresh(environmentId, resource);
+  const [hoveredSummaryAnnotationId, setHoveredSummaryAnnotationId] = useState<string | null>(null);
   const [failedAttachmentId, setFailedAttachmentId] = useState<string | null>(null);
 
   const imageSrc = assetState._tag === "Success" ? assetState.url : null;
@@ -294,7 +295,8 @@ export const CanvasImageNode = memo(function CanvasImageNode({
                   imageHeight={image.height}
                   annotations={annotations}
                   selectedId={highlightedAnnotationId}
-                  hoveredId={highlightedAnnotationId}
+                  hoveredId={highlightedAnnotationId ?? hoveredSummaryAnnotationId}
+                  onHoverAnnotation={setHoveredSummaryAnnotationId}
                   compact
                   idPrefix={`card-${node.id}`}
                   onSelectAnnotation={handleAnnotationSelect}
@@ -309,11 +311,15 @@ export const CanvasImageNode = memo(function CanvasImageNode({
           <div className="flex shrink-0 flex-col gap-0.5 border-t border-border/50 bg-background/55 px-2 py-1.5">
             {previewAnnotations.map((annotation, index) => {
               const colors = ANNOTATION_COLOR_HEX[annotation.color];
-              const isHighlighted = highlightedAnnotationId === annotation.id;
+              const isHighlighted =
+                highlightedAnnotationId === annotation.id ||
+                hoveredSummaryAnnotationId === annotation.id;
               const summaryText = annotation.text.trim().replaceAll(/\s*\n\s*/g, " ");
               return (
                 <button
                   key={annotation.id}
+                  onMouseEnter={() => setHoveredSummaryAnnotationId(annotation.id)}
+                  onMouseLeave={() => setHoveredSummaryAnnotationId(null)}
                   type="button"
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {

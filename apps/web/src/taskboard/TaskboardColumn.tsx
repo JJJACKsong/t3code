@@ -12,6 +12,10 @@ import { TaskboardCard } from "./TaskboardCard";
 interface TaskboardColumnProps {
   readonly status: typeof TaskboardActiveStatus.Type;
   readonly tasks: ReadonlyArray<TaskboardTask>;
+  readonly repos?: ReadonlyArray<string>;
+  readonly canvasTitleById: ReadonlyMap<number, string>;
+  readonly onOpenCanvas: (id: number) => void;
+  readonly onQuickAction: (id: number, status: "done" | "parked" | "todo") => Promise<void>;
   readonly environmentId: EnvironmentId;
   readonly nowMs: number;
   readonly draggingTaskId: number | null;
@@ -50,6 +54,10 @@ interface TaskboardColumnProps {
 export const TaskboardColumn = memo(function TaskboardColumn({
   status,
   tasks,
+  repos = [],
+  canvasTitleById,
+  onOpenCanvas,
+  onQuickAction,
   environmentId,
   nowMs,
   draggingTaskId,
@@ -77,6 +85,21 @@ export const TaskboardColumn = memo(function TaskboardColumn({
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = quickEntryRef ?? localInputRef;
 
+  const [focused, setFocused] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const suggestions =
+    focused && /^@\S*$/.test(draftTitle)
+      ? repos
+          .filter(
+            (repo) =>
+              !/\s/.test(repo) && repo.toLowerCase().startsWith(draftTitle.slice(1).toLowerCase()),
+          )
+          .slice(0, 8)
+      : [];
+  const complete = (repo: string) => {
+    setDraftTitle("@" + repo + " ");
+    inputRef.current?.focus();
+  };
   const isDropTarget = canReorder && dropTargetStatus === status;
 
   const handleQuickSubmit = async (event: FormEvent) => {
@@ -139,7 +162,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
 
       {/* Quick Entry (To do column only) */}
       {status === "todo" && onQuickCreate && !readOnly ? (
-        <form className="shrink-0" onSubmit={(event) => void handleQuickSubmit(event)}>
+        <form className="relative shrink-0" onSubmit={(event) => void handleQuickSubmit(event)}>
           <InputGroup>
             <InputGroupInput
               ref={inputRef}
@@ -147,7 +170,31 @@ export const TaskboardColumn = memo(function TaskboardColumn({
               size="sm"
               value={draftTitle}
               disabled={submitting}
-              onChange={(event) => setDraftTitle(event.target.value)}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onChange={(event) => {
+                setCursor(0);
+                setFocused(true);
+                setDraftTitle(event.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || !suggestions.length) return;
+                if (e.key === "Escape") {
+                  setFocused(false);
+                  return;
+                }
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setCursor(
+                    (cursor + (e.key === "ArrowDown" ? 1 : -1) + suggestions.length) %
+                      suggestions.length,
+                  );
+                }
+                if (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) {
+                  e.preventDefault();
+                  complete(suggestions[cursor] ?? suggestions[0]!);
+                }
+              }}
               placeholder={gt("Quick add to-do (supports @repo title)…")}
               aria-label={gt("Quick add to-do")}
             />
@@ -163,6 +210,24 @@ export const TaskboardColumn = memo(function TaskboardColumn({
               </Button>
             </InputGroupAddon>
           </InputGroup>
+          {suggestions.length > 0 && (
+            <div className="absolute inset-x-0 top-full z-20 rounded-lg border bg-popover p-1 shadow-md">
+              {suggestions.map((repo, i) => (
+                <button
+                  type="button"
+                  key={repo}
+                  className={cn(
+                    "block w-full truncate rounded px-2 py-1 text-left text-xs hover:bg-accent",
+                    i === cursor && "bg-accent",
+                  )}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => complete(repo)}
+                >
+                  @{repo}
+                </button>
+              ))}
+            </div>
+          )}
         </form>
       ) : null}
 
@@ -186,6 +251,11 @@ export const TaskboardColumn = memo(function TaskboardColumn({
         ) : (
           tasks.map((task) => (
             <TaskboardCard
+              canvasTitle={
+                task.canvasId !== null ? (canvasTitleById.get(task.canvasId) ?? null) : null
+              }
+              onOpenCanvas={onOpenCanvas}
+              onQuickAction={onQuickAction}
               key={task.id}
               task={task}
               environmentId={environmentId}

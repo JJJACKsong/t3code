@@ -10,6 +10,7 @@ import {
   applyTransientFlowOverrides,
   areCanvasAnnotationsEqual,
   buildCanvasAgentPrompt,
+  buildCanvasRestorePatch,
   buildCanvasOutline,
   buildCanvasThreadTitle,
   buildFreehandSvgPath,
@@ -630,5 +631,102 @@ describe("image nodes, multi-image placement, and annotation geometry", () => {
     expect(prompt).toContain(
       "把「这个」(→ 图片 n2「首页截图」#1: 商品卡片)改成「这个」(→ n3「https://jitter.video/template/card-flip/」)效果",
     );
+  });
+});
+
+describe("buildCanvasRestorePatch", () => {
+  const empty = { nodes: [], edges: [] };
+  const image = makeNode({
+    kind: "image",
+    parentId: "g",
+    linkedTaskId: 42,
+    image: {
+      attachmentId: "canvas-1-11111111-1111-4111-8111-111111111111",
+      width: 800,
+      height: 600,
+      annotations: [{ id: "a1", kind: "pin", x: 0.4, y: 0.5, color: "rose", text: "note" }],
+    },
+  });
+  const edge = makeEdge({
+    anchor: {
+      field: "title",
+      start: 0,
+      end: 2,
+      quote: "Ex",
+      targetAnnotationId: "a1",
+      color: "rose",
+    },
+  });
+  const graph = {
+    nodes: [makeNode({ id: "g", kind: "group" }), image, makeNode({ id: "n2" })],
+    edges: [edge],
+  };
+  it("ignores timestamps and ordering", () => {
+    expect(
+      buildCanvasRestorePatch(graph, {
+        nodes: graph.nodes.toReversed().map((n) => ({ ...n, updatedAt: "later" })),
+        edges: [{ ...edge, updatedAt: "later" }],
+      }),
+    ).toEqual({ ...empty, deleteNodeIds: [], deleteEdgeIds: [] });
+  });
+  it("recreates deleted images, group membership and anchored edges", () => {
+    const patch = buildCanvasRestorePatch(empty, graph);
+    expect(patch.nodes).toHaveLength(3);
+    expect(patch.nodes[1]).toMatchObject({
+      id: image.id,
+      image: image.image,
+      parentId: "g",
+      linkedTaskId: 42,
+      x: 100,
+      y: 120,
+      width: 240,
+      height: 140,
+    });
+    expect(patch.edges).toEqual([
+      {
+        id: edge.id,
+        sourceId: edge.sourceId,
+        targetId: edge.targetId,
+        label: edge.label,
+        kind: edge.kind,
+        anchor: edge.anchor,
+      },
+    ]);
+    expect(buildCanvasRestorePatch(graph, empty)).toEqual({
+      ...empty,
+      deleteNodeIds: ["g", "n1", "n2"],
+      deleteEdgeIds: ["e1"],
+    });
+  });
+  it("clears nullable fields and only submits modified records", () => {
+    const target = {
+      nodes: [makeNode({ x: -20, height: 300 }), makeNode({ id: "n2" })],
+      edges: [makeEdge()],
+    };
+    expect(
+      buildCanvasRestorePatch({ ...graph, edges: [edge, makeEdge({ id: "extra" })] }, target),
+    ).toEqual({
+      nodes: [
+        expect.objectContaining({
+          image: null,
+          parentId: null,
+          linkedTaskId: null,
+          x: -20,
+          height: 300,
+        }),
+      ],
+      edges: [expect.objectContaining({ anchor: null })],
+      deleteNodeIds: ["g"],
+      deleteEdgeIds: ["extra"],
+    });
+  });
+  it("detects nested annotation edits", () => {
+    const changed = { ...image, image: { ...image.image!, annotations: [] } };
+    expect(
+      buildCanvasRestorePatch(graph, {
+        ...graph,
+        nodes: [graph.nodes[0]!, changed, graph.nodes[2]!],
+      }).nodes,
+    ).toEqual([expect.objectContaining({ image: changed.image })]);
   });
 });

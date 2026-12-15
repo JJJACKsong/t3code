@@ -23,6 +23,7 @@ interface CanvasAnnotationOverlayProps {
   readonly allowSelect?: boolean;
   readonly compact?: boolean;
   readonly idPrefix: string;
+  readonly onHoverAnnotation?: (id: string | null) => void;
   readonly onSelectAnnotation?: (id: string) => void;
   readonly onAnnotationPointerDown?: (
     event: PointerEvent<SVGGElement>,
@@ -75,6 +76,7 @@ export const CanvasAnnotationOverlay = memo(function CanvasAnnotationOverlay({
   allowSelect = true,
   compact = false,
   idPrefix,
+  onHoverAnnotation,
   onSelectAnnotation,
   onAnnotationPointerDown,
   onHandlePointerDown,
@@ -159,6 +161,8 @@ export const CanvasAnnotationOverlay = memo(function CanvasAnnotationOverlay({
             <g
               key={annotation.id}
               className={pointerClass}
+              onMouseEnter={clickable ? () => onHoverAnnotation?.(annotation.id) : undefined}
+              onMouseLeave={clickable ? () => onHoverAnnotation?.(null) : undefined}
               onPointerDown={handleGroupPointerDown}
               filter={shadowFilter}
             >
@@ -214,7 +218,13 @@ export const CanvasAnnotationOverlay = memo(function CanvasAnnotationOverlay({
             { handle: "se", cx: rx + rw, cy: ry + rh },
           ];
           return (
-            <g key={annotation.id} className={pointerClass} onPointerDown={handleGroupPointerDown}>
+            <g
+              key={annotation.id}
+              className={pointerClass}
+              onMouseEnter={clickable ? () => onHoverAnnotation?.(annotation.id) : undefined}
+              onMouseLeave={clickable ? () => onHoverAnnotation?.(null) : undefined}
+              onPointerDown={handleGroupPointerDown}
+            >
               {annotation.text.trim() ? <title>{annotation.text.trim()}</title> : null}
               <rect
                 x={rx}
@@ -278,7 +288,13 @@ export const CanvasAnnotationOverlay = memo(function CanvasAnnotationOverlay({
           const x2 = annotation.x2 * vbWidth;
           const y2 = annotation.y2 * vbHeight;
           return (
-            <g key={annotation.id} className={pointerClass} onPointerDown={handleGroupPointerDown}>
+            <g
+              key={annotation.id}
+              className={pointerClass}
+              onMouseEnter={clickable ? () => onHoverAnnotation?.(annotation.id) : undefined}
+              onMouseLeave={clickable ? () => onHoverAnnotation?.(null) : undefined}
+              onPointerDown={handleGroupPointerDown}
+            >
               {annotation.text.trim() ? <title>{annotation.text.trim()}</title> : null}
               {/* Wider invisible hit target so thin arrows are easy to select and drag. */}
               <line
@@ -392,6 +408,8 @@ export const CanvasAnnotationOverlay = memo(function CanvasAnnotationOverlay({
             <g
               key={annotation.id}
               className={pointerClass}
+              onMouseEnter={clickable ? () => onHoverAnnotation?.(annotation.id) : undefined}
+              onMouseLeave={clickable ? () => onHoverAnnotation?.(null) : undefined}
               onPointerDown={handleGroupPointerDown}
               filter={shadowFilter}
             >
@@ -428,7 +446,13 @@ export const CanvasAnnotationOverlay = memo(function CanvasAnnotationOverlay({
         const pathData = buildFreehandSvgPath(annotation.points, vbWidth, vbHeight);
         const anchor = badgeAnchor(annotation, vbWidth, vbHeight);
         return (
-          <g key={annotation.id} className={pointerClass} onPointerDown={handleGroupPointerDown}>
+          <g
+            key={annotation.id}
+            className={pointerClass}
+            onMouseEnter={clickable ? () => onHoverAnnotation?.(annotation.id) : undefined}
+            onMouseLeave={clickable ? () => onHoverAnnotation?.(null) : undefined}
+            onPointerDown={handleGroupPointerDown}
+          >
             {annotation.text.trim() ? <title>{annotation.text.trim()}</title> : null}
             <path
               d={pathData}

@@ -1,3 +1,8 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import type { ThreadId } from "@t3tools/contracts";
+import { useQuietThreadShell } from "~/state/entities";
+import { NetworkIcon, PauseCircleIcon, RotateCcwIcon } from "lucide-react";
 import type { EnvironmentId, TaskboardTask } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -31,6 +36,9 @@ import styles from "./taskboardTypography.module.css";
 
 interface TaskboardCardProps {
   readonly task: TaskboardTask;
+  readonly canvasTitle: string | null;
+  readonly onOpenCanvas: (id: number) => void;
+  readonly onQuickAction: (id: number, status: "done" | "parked" | "todo") => Promise<void>;
   readonly environmentId: EnvironmentId;
   readonly nowMs: number;
   readonly isDragging: boolean;
@@ -49,6 +57,9 @@ interface TaskboardCardProps {
 
 export const TaskboardCard = memo(function TaskboardCard({
   task,
+  canvasTitle,
+  onOpenCanvas,
+  onQuickAction,
   environmentId,
   nowMs,
   isDragging,
@@ -68,6 +79,14 @@ export const TaskboardCard = memo(function TaskboardCard({
   const resolve = useMessages();
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
+  const active = task.status === "doing" && task.currentThreadId.trim().length > 0;
+  const shell = useQuietThreadShell(
+    active ? scopeThreadRef(environmentId, task.currentThreadId as ThreadId) : null,
+  );
+  const waiting = shell?.hasPendingUserInput || shell?.hasPendingApprovals;
+  const running = threadRuntimeIsActive(shell?.runtime);
+  const stateLabel = waiting ? gt("Waiting for input") : running ? gt("Running") : gt("Idle");
+  const [pending, setPending] = useState(false);
   const stale = isStaleDoingTask(task, nowMs);
   const relativeTime = formatTaskRelativeTime(task.updatedAt, nowMs, resolve);
   const hasPr = isSafeHttpUrl(task.prUrl);
@@ -135,22 +154,78 @@ export const TaskboardCard = memo(function TaskboardCard({
             </Badge>
           ) : null}
         </div>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt("Copy prompt for AI")}
-                onClick={(event) => void handleCopyPrompt(event)}
-              />
-            }
-          >
-            {copiedPrompt ? <CheckIcon className="text-success-foreground" /> : <CopyIcon />}
-          </TooltipTrigger>
-          <TooltipPopup side="top">{gt("Copy prompt for AI")}</TooltipPopup>
-        </Tooltip>
+        <div className="flex shrink-0 items-center">
+          {!readOnly && canLaunch && task.status !== "done" && (
+            <div className="flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+              {(["done", task.status === "parked" ? "todo" : "parked"] as const).map((status) => {
+                const label =
+                  status === "done"
+                    ? gt("Mark done")
+                    : status === "parked"
+                      ? gt("Park")
+                      : gt("Resume");
+                return (
+                  <Tooltip key={status}>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          disabled={pending}
+                          aria-label={label}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setPending(true);
+                            void onQuickAction(task.id, status).finally(() => setPending(false));
+                          }}
+                        />
+                      }
+                    >
+                      {status === "done" ? (
+                        <CheckIcon />
+                      ) : status === "parked" ? (
+                        <PauseCircleIcon />
+                      ) : (
+                        <RotateCcwIcon />
+                      )}
+                    </TooltipTrigger>
+                    <TooltipPopup>{label}</TooltipPopup>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          )}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt("Copy prompt for AI")}
+                  onClick={(event) => void handleCopyPrompt(event)}
+                />
+              }
+            >
+              {copiedPrompt ? <CheckIcon className="text-success-foreground" /> : <CopyIcon />}
+            </TooltipTrigger>
+            <TooltipPopup side="top">{gt("Copy prompt for AI")}</TooltipPopup>
+          </Tooltip>
+        </div>
       </div>
+      {task.canvasId !== null && (
+        <button
+          type="button"
+          disabled={!canLaunch}
+          className="inline-flex max-w-full items-center gap-1 self-start rounded-full bg-muted px-2 py-1 text-xs enabled:hover:underline"
+          onClick={(event) => {
+            event.stopPropagation();
+            if (task.canvasId !== null) onOpenCanvas(task.canvasId);
+          }}
+        >
+          <NetworkIcon className="size-3 shrink-0" />
+          <span className="truncate">{canvasTitle ?? `#${task.canvasId}`}</span>
+        </button>
+      )}
 
       {/* Title (15px / 1.45, max 2 lines) */}
       <h3 className={cn(styles.cardTitle, "line-clamp-2 text-foreground")}>{task.title}</h3>
@@ -282,6 +357,26 @@ export const TaskboardCard = memo(function TaskboardCard({
             }}
             className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-xs font-medium text-primary outline-none hover:bg-accent hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           >
+            {active && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      aria-label={stateLabel}
+                      className={cn(
+                        "size-2 shrink-0 rounded-full",
+                        waiting
+                          ? "bg-warning"
+                          : running
+                            ? "animate-pulse bg-primary"
+                            : "bg-muted-foreground/50",
+                      )}
+                    />
+                  }
+                />
+                <TooltipPopup>{stateLabel}</TooltipPopup>
+              </Tooltip>
+            )}
             <CornerDownRightIcon aria-hidden className="size-3.5 shrink-0" />
             <span className="truncate">
               {task.currentThreadTitle.trim() || task.currentThreadId.slice(0, 8)}
