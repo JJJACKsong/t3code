@@ -227,5 +227,32 @@ describe("canvas contracts", () => {
     expect(md).toContain("#3 [arrow @ 20%,30%→50%,50%] Align button");
     expect(md).toContain("#4 [text @ 70%,20%] Keep this");
     expect(md).toContain("#5 [freehand @ 10%,10%..30%,20%] Sketch");
+
+    const multilineMd = C.renderCanvasMarkdown({
+      canvas,
+      nodes: [
+        node("n2", {
+          kind: "image",
+          title: "Card Flip Spec",
+          image: {
+            ...validImage,
+            annotations: [
+              {
+                id: "a1",
+                kind: "pin",
+                x: 0.5,
+                y: 0.5,
+                color: "rose",
+                text: "第一段：点击卡片时翻转\n\n第二段：展开详情弹窗",
+              },
+            ],
+          },
+        }),
+      ],
+      edges: [],
+    });
+    expect(multilineMd).toContain(
+      "  - #1 [pin @ 50%,50%] 第一段：点击卡片时翻转\n\n    第二段：展开详情弹窗",
+    );
   });
 });

@@ -8,7 +8,7 @@ import {
   MessageSquarePlusIcon,
   RotateCwIcon,
 } from "lucide-react";
-import { useState, type CSSProperties, type KeyboardEvent } from "react";
+import { memo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
@@ -43,6 +43,7 @@ function InlineImageTitleInput({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
       commit();
@@ -71,7 +72,11 @@ function InlineImageTitleInput({
   );
 }
 
-export function CanvasImageNode({ id, data, selected }: NodeProps<CanvasFlowNode>) {
+export const CanvasImageNode = memo(function CanvasImageNode({
+  id,
+  data,
+  selected,
+}: NodeProps<CanvasFlowNode>) {
   const gt = useGT();
   const {
     environmentId,
@@ -102,7 +107,7 @@ export function CanvasImageNode({ id, data, selected }: NodeProps<CanvasFlowNode
       data-canvas-image-node=""
       className={cn(
         NODE_TONE_CLASS[node.color],
-        "relative flex h-full w-full flex-col overflow-hidden rounded-xl border text-left shadow-xs/5 transition-colors",
+        "relative flex h-full w-full flex-col rounded-xl border text-left shadow-xs/5 transition-colors",
         selected ? "border-primary ring-2 ring-ring/45" : "hover:border-foreground/25",
       )}
     >
@@ -113,158 +118,164 @@ export function CanvasImageNode({ id, data, selected }: NodeProps<CanvasFlowNode
       <Handle id="bottom" type="source" position={Position.Bottom} />
       <Handle id="left" type="source" position={Position.Left} />
 
-      {/* Header bar */}
-      <div
-        onDoubleClick={(event) => {
-          event.stopPropagation();
-          onStartEdit(id);
-        }}
-        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-2.5"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
-          <ImageIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          {isEditing ? (
-            <InlineImageTitleInput
-              key={node.id}
-              initialTitle={node.title}
-              placeholder={gt("Image title...")}
-              ariaLabel={gt("Image title")}
-              onCommit={(nextTitle) => onCommitTitle(id, nextTitle)}
-              onCancel={onCancelEdit}
-            />
-          ) : (
-            <span className="truncate font-medium text-foreground">{node.title}</span>
-          )}
-          <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums opacity-75">
-            {node.id}
-          </span>
-          {node.createdBy === "agent" ? (
-            <BotIcon aria-label={gt("Created by agent")} className="size-3 shrink-0 text-primary" />
-          ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {image ? (
-            <button
-              type="button"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenAnnotator(id);
-              }}
-              aria-label={gt("Annotate image")}
-              className={cn(
-                CANVAS_RF_NO_DRAG,
-                "inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background/80 px-1.5 py-0.5 text-2xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-              )}
-            >
-              <MessageSquarePlusIcon aria-hidden className="size-3 text-primary" />
-              <span>{annotationCount > 0 ? String(annotationCount) : gt("Annotate")}</span>
-            </button>
-          ) : null}
-
-          {node.linkedTaskId !== null ? (
-            <button
-              type="button"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenLinkedTask(node.linkedTaskId!);
-              }}
-              className={cn(
-                CANVAS_RF_NO_DRAG,
-                "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm border border-primary/25 bg-primary/10 px-1.5 py-0.5 font-mono text-2xs font-medium text-primary tabular-nums transition-colors hover:bg-primary/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-              )}
-            >
-              <span>#{node.linkedTaskId}</span>
-              <ArrowUpRightIcon aria-hidden className="size-2.5" />
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      {/* Image stage with live vector annotation overlay */}
-      <div
-        onDoubleClick={(event) => {
-          event.stopPropagation();
-          if (image) onOpenAnnotator(id);
-        }}
-        className={cn(
-          styles.imageStage,
-          "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/30 p-1.5",
-        )}
-      >
-        {!image ? (
-          <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
-            <ImageOffIcon aria-hidden className="size-5" />
-            <span>{gt("Image unavailable")}</span>
-          </div>
-        ) : assetState._tag === "Failure" || imageLoadError ? (
-          <div className="flex flex-col items-center gap-2 p-2 text-center text-xs text-muted-foreground">
-            <ImageOffIcon aria-hidden className="size-5" />
-            <span>{gt("Failed to load image")}</span>
-            <button
-              type="button"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                setFailedAttachmentId(null);
-                void refreshAssetUrl();
-              }}
-              className={cn(
-                CANVAS_RF_NO_DRAG,
-                "inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-2xs font-medium text-foreground hover:bg-accent",
-              )}
-            >
-              <RotateCwIcon aria-hidden className="size-3" />
-              <span>{gt("Retry")}</span>
-            </button>
-          </div>
-        ) : imageSrc === null ? (
-          <Spinner className="size-4" />
-        ) : (
-          <div
-            style={
-              {
-                "--canvas-image-aspect": String(image.width / image.height),
-              } as CSSProperties
-            }
-            className={cn(styles.imageAspectFrame, "relative overflow-hidden rounded-md")}
-          >
-            <img
-              src={imageSrc}
-              alt={node.title}
-              draggable={false}
-              onLoad={() => setFailedAttachmentId(null)}
-              onError={() => setFailedAttachmentId(image.attachmentId)}
-              className="block h-full w-full object-fill select-none"
-            />
-            {image.annotations.length > 0 ? (
-              <CanvasAnnotationOverlay
-                imageWidth={image.width}
-                imageHeight={image.height}
-                annotations={image.annotations}
-                compact
-                idPrefix={`card-${node.id}`}
-                onSelectAnnotation={(annotationId) => onOpenAnnotator(id, annotationId)}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit]">
+        {/* Header bar */}
+        <div
+          onDoubleClick={(event) => {
+            event.stopPropagation();
+            onStartEdit(id);
+          }}
+          className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-2.5"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+            <ImageIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            {isEditing ? (
+              <InlineImageTitleInput
+                key={node.id}
+                initialTitle={node.title}
+                placeholder={gt("Image title...")}
+                ariaLabel={gt("Image title")}
+                onCommit={(nextTitle) => onCommitTitle(id, nextTitle)}
+                onCancel={onCancelEdit}
+              />
+            ) : (
+              <span className="truncate font-medium text-foreground">{node.title}</span>
+            )}
+            <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums opacity-75">
+              {node.id}
+            </span>
+            {node.createdBy === "agent" ? (
+              <BotIcon
+                aria-label={gt("Created by agent")}
+                className="size-3 shrink-0 text-primary"
               />
             ) : null}
           </div>
-        )}
-      </div>
 
-      {node.body.trim() ? (
-        <div className="shrink-0 border-t border-border/50 px-2.5 py-1.5">
-          <p
-            className={cn(
-              styles.nodeBody,
-              "line-clamp-2 whitespace-pre-wrap text-muted-foreground",
-            )}
-          >
-            {node.body}
-          </p>
+          <div className="flex shrink-0 items-center gap-1">
+            {image ? (
+              <button
+                type="button"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenAnnotator(id);
+                }}
+                aria-label={gt("Annotate image")}
+                className={cn(
+                  CANVAS_RF_NO_DRAG,
+                  "inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background/80 px-1.5 py-0.5 text-2xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                )}
+              >
+                <MessageSquarePlusIcon aria-hidden className="size-3 text-primary" />
+                <span>{annotationCount > 0 ? String(annotationCount) : gt("Annotate")}</span>
+              </button>
+            ) : null}
+
+            {node.linkedTaskId !== null ? (
+              <button
+                type="button"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenLinkedTask(node.linkedTaskId!);
+                }}
+                className={cn(
+                  CANVAS_RF_NO_DRAG,
+                  "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm border border-primary/25 bg-primary/10 px-1.5 py-0.5 font-mono text-2xs font-medium text-primary tabular-nums transition-colors hover:bg-primary/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                )}
+              >
+                <span>#{node.linkedTaskId}</span>
+                <ArrowUpRightIcon aria-hidden className="size-2.5" />
+              </button>
+            ) : null}
+          </div>
         </div>
-      ) : null}
+
+        {/* Image stage with live vector annotation overlay */}
+        <div
+          onDoubleClick={(event) => {
+            event.stopPropagation();
+            if (image) onOpenAnnotator(id);
+          }}
+          className={cn(
+            styles.imageStage,
+            "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/30 p-1.5",
+          )}
+        >
+          {!image ? (
+            <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
+              <ImageOffIcon aria-hidden className="size-5" />
+              <span>{gt("Image unavailable")}</span>
+            </div>
+          ) : assetState._tag === "Failure" || imageLoadError ? (
+            <div className="flex flex-col items-center gap-2 p-2 text-center text-xs text-muted-foreground">
+              <ImageOffIcon aria-hidden className="size-5" />
+              <span>{gt("Failed to load image")}</span>
+              <button
+                type="button"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setFailedAttachmentId(null);
+                  void refreshAssetUrl();
+                }}
+                className={cn(
+                  CANVAS_RF_NO_DRAG,
+                  "inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-2xs font-medium text-foreground hover:bg-accent",
+                )}
+              >
+                <RotateCwIcon aria-hidden className="size-3" />
+                <span>{gt("Retry")}</span>
+              </button>
+            </div>
+          ) : imageSrc === null ? (
+            <Spinner className="size-4" />
+          ) : (
+            <div
+              style={
+                {
+                  "--canvas-image-aspect": String(image.width / image.height),
+                } as CSSProperties
+              }
+              className={cn(styles.imageAspectFrame, "relative overflow-hidden rounded-md")}
+            >
+              <img
+                src={imageSrc}
+                alt={node.title}
+                draggable={false}
+                decoding="async"
+                onLoad={() => setFailedAttachmentId(null)}
+                onError={() => setFailedAttachmentId(image.attachmentId)}
+                className="block h-full w-full object-fill select-none"
+              />
+              {image.annotations.length > 0 ? (
+                <CanvasAnnotationOverlay
+                  imageWidth={image.width}
+                  imageHeight={image.height}
+                  annotations={image.annotations}
+                  compact
+                  idPrefix={`card-${node.id}`}
+                  onSelectAnnotation={(annotationId) => onOpenAnnotator(id, annotationId)}
+                />
+              ) : null}
+            </div>
+          )}
+        </div>
+
+        {node.body.trim() ? (
+          <div className="shrink-0 border-t border-border/50 px-2.5 py-1.5">
+            <p
+              className={cn(
+                styles.nodeBody,
+                "line-clamp-3 whitespace-pre-wrap text-muted-foreground",
+              )}
+            >
+              {node.body}
+            </p>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
-}
+});

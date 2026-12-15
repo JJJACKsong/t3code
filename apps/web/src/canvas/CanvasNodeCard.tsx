@@ -1,7 +1,7 @@
 import { Handle, NodeResizer, Position, type NodeProps } from "@xyflow/react";
 import { useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, BotIcon } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { memo, useState, type KeyboardEvent } from "react";
 import { cn } from "~/lib/utils";
 import {
   CANVAS_RF_NO_DRAG,
@@ -9,36 +9,41 @@ import {
   NODE_KIND_LABELS,
   NODE_TONE_CLASS,
 } from "./CanvasPresentation";
-import type { CanvasFlowNode } from "./canvas.logic";
+import { splitCanvasCardInlineText, type CanvasFlowNode } from "./canvas.logic";
 import styles from "./canvas.module.css";
 
 function InlineNodeTitleInput({
   initialTitle,
+  initialBody,
   placeholder,
   ariaLabel,
   onCommit,
   onCancel,
 }: {
   readonly initialTitle: string;
+  readonly initialBody: string;
   readonly placeholder: string;
   readonly ariaLabel: string;
-  readonly onCommit: (nextTitle: string) => void;
+  readonly onCommit: (nextTitle: string, nextBody: string) => void;
   readonly onCancel: () => void;
 }) {
-  const [draft, setDraft] = useState(initialTitle);
+  const [draft, setDraft] = useState(() =>
+    initialBody.trim() ? `${initialTitle}\n${initialBody}` : initialTitle,
+  );
 
   const commit = () => {
-    const trimmed = draft.trim();
-    if (!trimmed) {
+    const parsed = splitCanvasCardInlineText(draft);
+    if (!parsed) {
       onCancel();
       return;
     }
-    onCommit(trimmed);
+    onCommit(parsed.title, parsed.body);
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation();
-    if (event.key === "Enter") {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       commit();
     } else if (event.key === "Escape") {
@@ -48,29 +53,45 @@ function InlineNodeTitleInput({
   };
 
   return (
-    <input
-      type="text"
+    <textarea
       autoFocus
+      rows={initialBody.trim() ? 3 : 2}
       value={draft}
       aria-label={ariaLabel}
       placeholder={placeholder}
       onChange={(event) => setDraft(event.target.value)}
-      onFocus={(event) => event.currentTarget.select()}
+      onFocus={(event) => {
+        if (!initialBody.trim()) {
+          event.currentTarget.select();
+        }
+      }}
       onBlur={commit}
       onKeyDown={handleKeyDown}
       className={cn(
         styles.nodeTitle,
         CANVAS_RF_NO_DRAG,
-        "-mx-1.5 w-full rounded-md border border-ring bg-background px-1.5 py-0.5 text-foreground outline-none",
+        "field-sizing-content -mx-1.5 max-h-40 w-full resize-none rounded-md border border-ring bg-background px-1.5 py-0.5 whitespace-pre-wrap text-foreground outline-none",
       )}
     />
   );
 }
 
-export function CanvasNodeCard({ id, data, selected }: NodeProps<CanvasFlowNode>) {
+export const CanvasNodeCard = memo(function CanvasNodeCard({
+  id,
+  data,
+  selected,
+}: NodeProps<CanvasFlowNode>) {
   const gt = useGT();
   const resolve = useMessages();
-  const { node, isEditing, onCommitTitle, onCancelEdit, onStartEdit, onOpenLinkedTask } = data;
+  const {
+    node,
+    isEditing,
+    onCommitTitle,
+    onCommitContent,
+    onCancelEdit,
+    onStartEdit,
+    onOpenLinkedTask,
+  } = data;
   const kindLabel = resolve(NODE_KIND_LABELS[node.kind]);
 
   return (
@@ -127,22 +148,33 @@ export function CanvasNodeCard({ id, data, selected }: NodeProps<CanvasFlowNode>
         <InlineNodeTitleInput
           key={node.id}
           initialTitle={node.title}
+          initialBody={node.body}
           placeholder={gt("Node title...")}
           ariaLabel={gt("Node title")}
-          onCommit={(nextTitle) => onCommitTitle(id, nextTitle)}
+          onCommit={(nextTitle, nextBody) => {
+            if (onCommitContent) {
+              onCommitContent(id, nextTitle, nextBody);
+            } else {
+              onCommitTitle(id, nextTitle);
+            }
+          }}
           onCancel={onCancelEdit}
         />
       ) : (
-        <div className={cn(styles.nodeTitle, "line-clamp-2 text-foreground")}>{node.title}</div>
+        <>
+          <div className={cn(styles.nodeTitle, "line-clamp-2 text-foreground")}>{node.title}</div>
+          {node.body.trim() ? (
+            <p
+              className={cn(
+                styles.nodeBody,
+                "line-clamp-6 whitespace-pre-wrap text-muted-foreground",
+              )}
+            >
+              {node.body}
+            </p>
+          ) : null}
+        </>
       )}
-
-      {node.body.trim() ? (
-        <p
-          className={cn(styles.nodeBody, "line-clamp-3 whitespace-pre-wrap text-muted-foreground")}
-        >
-          {node.body}
-        </p>
-      ) : null}
     </div>
   );
-}
+});

@@ -147,6 +147,21 @@
   height: min(100cqh, calc(100cqw / var(--canvas-image-aspect, 1)));
 }
 
+.annotatorScrollStage {
+  container-type: size;
+}
+
+.annotatorZoomFrame {
+  width: calc(
+    min(calc(100cqw - 2.5rem), calc((100cqh - 2.5rem) * var(--canvas-image-aspect, 1))) *
+      var(--canvas-zoom, 1)
+  );
+  height: calc(
+    min(calc(100cqh - 2.5rem), calc((100cqw - 2.5rem) / var(--canvas-image-aspect, 1))) *
+      var(--canvas-zoom, 1)
+  );
+}
+
 .annotatorSurface {
   width: min(94vw, 76rem);
   height: min(90vh, 54rem);

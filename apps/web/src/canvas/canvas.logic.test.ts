@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   EMPTY_TRANSIENT_OVERRIDES,
   applyTransientFlowOverrides,
+  areCanvasAnnotationsEqual,
   buildCanvasAgentPrompt,
   buildCanvasOutline,
   buildCanvasThreadTitle,
@@ -25,9 +26,11 @@ import {
   resolveEdgeHandles,
   shouldSubmitCanvasDraftField,
   simplifyFreehandPoints,
+  splitCanvasCardInlineText,
   toFlowNodes,
   translateCanvasAnnotation,
   updateCanvasDraftOverride,
+  wrapAnnotationTextLines,
   type TransientFlowOverrides,
 } from "./canvas.logic";
 import { deriveCanvasImageTitle, isCanvasImageFile } from "./canvasImageUpload";
@@ -371,11 +374,13 @@ describe("group deletion filtering & revision-independent drag overrides", () =>
 });
 
 describe("image nodes, multi-image placement, and annotation geometry", () => {
-  it("maps image nodes to canvasImage flow node type", () => {
+  it("maps image nodes to canvasImage flow node type and preserves measured dimensions for ReactFlow handles", () => {
     const imageNode = makeNode({
       id: "n5",
       kind: "image",
       title: "Landing screenshot",
+      width: 376,
+      height: 265,
       image: {
         attachmentId: "canvas-1-11111111-1111-4111-8111-111111111111",
         width: 1280,
@@ -385,6 +390,83 @@ describe("image nodes, multi-image placement, and annotation geometry", () => {
     });
     const flowNodes = toFlowNodes([imageNode], noopHandlers, null);
     expect(flowNodes[0]?.type).toBe("canvasImage");
+    expect(flowNodes[0]?.measured).toEqual({ width: 376, height: 265 });
+
+    const withObserved = toFlowNodes(
+      [imageNode],
+      noopHandlers,
+      null,
+      new Set(["n5"]),
+      new Map([["n5", { width: 378, height: 267 }]]),
+    );
+    expect(withObserved[0]?.measured).toEqual({ width: 378, height: 267 });
+
+    const resized = applyTransientFlowOverrides(withObserved, {
+      nextToken: 2,
+      positions: new Map(),
+      sizes: new Map([["n5", { width: 420, height: 310, token: 1 }]]),
+    });
+    expect(resized[0]?.measured).toEqual({ width: 420, height: 310 });
+  });
+
+  it("wraps multi-paragraph annotation text and splits multi-paragraph inline card edits", () => {
+    expect(wrapAnnotationTextLines("第一段\n\n第二段\n第三行", "#1", 20, 16)).toEqual([
+      "第一段",
+      "",
+      "第二段",
+      "第三行",
+    ]);
+    expect(wrapAnnotationTextLines("   \n  ", "#2", 20, 16)).toEqual(["#2"]);
+
+    const wrapped = wrapAnnotationTextLines("一二三四五六七八九十", "#1", 5, 16);
+    expect(wrapped.length).toBeGreaterThan(1);
+    expect(wrapped.join("")).toBe("一二三四五六七八九十");
+
+    expect(splitCanvasCardInlineText("卡片标题\n\n第一段说明\n第二段说明")).toEqual({
+      title: "卡片标题",
+      body: "第一段说明\n第二段说明",
+    });
+    expect(splitCanvasCardInlineText("单行标题")).toEqual({
+      title: "单行标题",
+      body: "",
+    });
+    expect(splitCanvasCardInlineText("   \n  ")).toBeNull();
+
+    const baseAnnotations = [
+      { id: "a1", kind: "pin" as const, x: 0.2, y: 0.3, color: "rose" as const, text: "Hi" },
+      {
+        id: "a2",
+        kind: "freehand" as const,
+        points: [
+          { x: 0.1, y: 0.1 },
+          { x: 0.4, y: 0.5 },
+        ],
+        color: "blue" as const,
+        text: "",
+      },
+    ];
+    expect(areCanvasAnnotationsEqual(baseAnnotations, [...baseAnnotations])).toBe(true);
+    expect(
+      areCanvasAnnotationsEqual(baseAnnotations, [
+        { ...baseAnnotations[0]!, text: "Hi\nThere" },
+        baseAnnotations[1]!,
+      ]),
+    ).toBe(false);
+    expect(
+      areCanvasAnnotationsEqual(baseAnnotations, [
+        baseAnnotations[0]!,
+        {
+          id: "a2",
+          kind: "freehand",
+          points: [
+            { x: 0.1, y: 0.1 },
+            { x: 0.45, y: 0.5 },
+          ],
+          color: "blue",
+          text: "",
+        },
+      ]),
+    ).toBe(false);
   });
 
   it("allocates annotation IDs, normalizes rects, simplifies freehand strokes, and clamps translations", () => {

@@ -1,7 +1,7 @@
 import { Handle, NodeResizer, Position, type NodeProps } from "@xyflow/react";
 import { useGT } from "gt-react";
 import { FolderIcon } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { memo, useState, type KeyboardEvent } from "react";
 import { cn } from "~/lib/utils";
 import { CANVAS_RF_NO_DRAG, GROUP_TONE_CLASS } from "./CanvasPresentation";
 import type { CanvasFlowNode } from "./canvas.logic";
@@ -59,7 +59,11 @@ function InlineGroupTitleInput({
   );
 }
 
-export function CanvasGroupNode({ id, data, selected }: NodeProps<CanvasFlowNode>) {
+export const CanvasGroupNode = memo(function CanvasGroupNode({
+  id,
+  data,
+  selected,
+}: NodeProps<CanvasFlowNode>) {
   const gt = useGT();
   const { node, isEditing, onCommitTitle, onCancelEdit, onStartEdit } = data;
 
@@ -106,4 +110,4 @@ export function CanvasGroupNode({ id, data, selected }: NodeProps<CanvasFlowNode
       </div>
     </div>
   );
-}
+});

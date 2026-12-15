@@ -29,6 +29,7 @@ const COLLISION_GAP = 28;
 export interface CanvasFlowNodeHandlers {
   readonly environmentId: EnvironmentId;
   readonly onCommitTitle: (id: string, title: string) => void;
+  readonly onCommitContent?: (id: string, title: string, body: string) => void;
   readonly onCancelEdit: () => void;
   readonly onStartEdit: (id: string) => void;
   readonly onOpenLinkedTask: (taskId: number) => void;
@@ -110,6 +111,7 @@ export function toFlowNodes(
   handlers: CanvasFlowNodeHandlers,
   editingNodeId: string | null,
   selectedNodeIds?: ReadonlySet<string>,
+  measuredSizes?: ReadonlyMap<string, { readonly width: number; readonly height: number }>,
 ): CanvasFlowNode[] {
   const parentMap = resolveValidParentMap(canvasNodes);
   const byId = new Map(canvasNodes.map((node) => [node.id, node]));
@@ -128,6 +130,7 @@ export function toFlowNodes(
     const position = parent
       ? { x: node.x - parent.x, y: node.y - parent.y }
       : { x: node.x, y: node.y };
+    const measured = measuredSizes?.get(node.id) ?? { width: node.width, height: node.height };
 
     return {
       id: node.id,
@@ -140,6 +143,10 @@ export function toFlowNodes(
       position,
       width: node.width,
       height: node.height,
+      // Always provide `measured` so @xyflow/system's `adoptUserNodes` preserves
+      // `internals.handleBounds` across controlled re-renders instead of wiping
+      // handle coordinates and blocking edge dragging.
+      measured: { width: measured.width, height: measured.height },
       style: { width: node.width, height: node.height },
       ...(parentId !== null ? { parentId } : {}),
       ...(selectedNodeIds ? { selected: selectedNodeIds.has(node.id) } : {}),
@@ -674,6 +681,129 @@ export function translateCanvasAnnotation(
   }
 }
 
+export function areCanvasAnnotationsEqual(
+  a: ReadonlyArray<CanvasImageAnnotation>,
+  b: ReadonlyArray<CanvasImageAnnotation>,
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (left === right) continue;
+    if (
+      left.id !== right.id ||
+      left.kind !== right.kind ||
+      left.color !== right.color ||
+      left.text !== right.text
+    ) {
+      return false;
+    }
+    if (left.kind === "pin" && right.kind === "pin") {
+      if (left.x !== right.x || left.y !== right.y) return false;
+    } else if (left.kind === "text" && right.kind === "text") {
+      if (left.x !== right.x || left.y !== right.y) return false;
+    } else if (left.kind === "rect" && right.kind === "rect") {
+      if (
+        left.x !== right.x ||
+        left.y !== right.y ||
+        left.width !== right.width ||
+        left.height !== right.height
+      ) {
+        return false;
+      }
+    } else if (left.kind === "arrow" && right.kind === "arrow") {
+      if (
+        left.x !== right.x ||
+        left.y !== right.y ||
+        left.x2 !== right.x2 ||
+        left.y2 !== right.y2
+      ) {
+        return false;
+      }
+    } else if (left.kind === "freehand" && right.kind === "freehand") {
+      if (left.points.length !== right.points.length) return false;
+      for (let j = 0; j < left.points.length; j += 1) {
+        if (left.points[j]!.x !== right.points[j]!.x || left.points[j]!.y !== right.points[j]!.y) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+export function measureAnnotationTextUnits(line: string): number {
+  let units = 0;
+  for (const ch of line) {
+    units += ch.charCodeAt(0) > 255 ? 1.05 : 0.62;
+  }
+  return units;
+}
+
+/**
+ * Splits annotation text into display lines while preserving explicit paragraph
+ * breaks (`\n`, including blank lines) and soft-wrapping long lines to fit
+ * within `maxLineUnits` character-width units.
+ */
+export function wrapAnnotationTextLines(
+  text: string,
+  fallbackLabel: string,
+  maxLineUnits = 28,
+  maxLines = 16,
+): string[] {
+  const normalized = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  if (!normalized.trim()) {
+    return [fallbackLabel];
+  }
+  const paragraphs = normalized.split("\n");
+  const lines: string[] = [];
+  const limit = Math.max(4, maxLineUnits);
+
+  for (const paragraph of paragraphs) {
+    if (lines.length >= maxLines) break;
+    if (paragraph.length === 0) {
+      lines.push("");
+      continue;
+    }
+    let current = "";
+    let currentUnits = 0;
+    for (const ch of paragraph) {
+      const chUnits = ch.charCodeAt(0) > 255 ? 1.05 : 0.62;
+      if (current.length > 0 && currentUnits + chUnits > limit) {
+        lines.push(current);
+        if (lines.length >= maxLines) break;
+        current = ch;
+        currentUnits = chUnits;
+      } else {
+        current += ch;
+        currentUnits += chUnits;
+      }
+    }
+    if (lines.length < maxLines && current.length > 0) {
+      lines.push(current);
+    }
+  }
+
+  return lines.length > 0 ? lines : [fallbackLabel];
+}
+
+export function splitCanvasCardInlineText(
+  rawText: string,
+): { readonly title: string; readonly body: string } | null {
+  const normalized = rawText.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  const lines = normalized.split("\n");
+  const firstNonEmptyIndex = lines.findIndex((line) => line.trim().length > 0);
+  if (firstNonEmptyIndex === -1) return null;
+  const title = lines[firstNonEmptyIndex]!.trim();
+  const rest = lines
+    .slice(firstNonEmptyIndex + 1)
+    .join("\n")
+    .replace(/^\n+/, "")
+    .replace(/\s+$/, "");
+  return { title, body: rest };
+}
+
 export function computeImageInsertPositions(input: {
   readonly origin: { readonly x: number; readonly y: number };
   readonly sizes: ReadonlyArray<{ readonly width: number; readonly height: number }>;
@@ -812,6 +942,7 @@ export function applyTransientFlowOverrides(
         ? {
             width: size.width,
             height: size.height,
+            measured: { width: size.width, height: size.height },
             style: { width: size.width, height: size.height },
           }
         : {}),

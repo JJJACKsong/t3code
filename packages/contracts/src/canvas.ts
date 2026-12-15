@@ -339,24 +339,41 @@ export function computeCanvasImageNodeSize(
     height: Math.round(displayHeight) + 52,
   };
 }
-const formatCanvasAnnotationLine = (annotation: CanvasImageAnnotation, index: number): string => {
-  const note = annotation.text.trim().replaceAll(/\s*\n\s*/g, " ");
-  const suffix = note ? ` ${note}` : "";
+const formatCanvasAnnotationLines = (
+  annotation: CanvasImageAnnotation,
+  index: number,
+  prefix: string,
+): string[] => {
+  const normalized = annotation.text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").trim();
+  const noteLines = normalized ? normalized.split("\n") : [];
+  const firstLine = noteLines[0]?.trim() ?? "";
+  const suffix = firstLine ? ` ${firstLine}` : "";
+  let header: string;
   switch (annotation.kind) {
     case "pin":
-      return `#${index + 1} [pin @ ${pct(annotation.x)},${pct(annotation.y)}]${suffix}`;
+      header = `#${index + 1} [pin @ ${pct(annotation.x)},${pct(annotation.y)}]${suffix}`;
+      break;
     case "rect":
-      return `#${index + 1} [rect @ ${pct(annotation.x)},${pct(annotation.y)}→${pct(Math.min(1, annotation.x + annotation.width))},${pct(Math.min(1, annotation.y + annotation.height))}]${suffix}`;
+      header = `#${index + 1} [rect @ ${pct(annotation.x)},${pct(annotation.y)}→${pct(Math.min(1, annotation.x + annotation.width))},${pct(Math.min(1, annotation.y + annotation.height))}]${suffix}`;
+      break;
     case "arrow":
-      return `#${index + 1} [arrow @ ${pct(annotation.x)},${pct(annotation.y)}→${pct(annotation.x2)},${pct(annotation.y2)}]${suffix}`;
+      header = `#${index + 1} [arrow @ ${pct(annotation.x)},${pct(annotation.y)}→${pct(annotation.x2)},${pct(annotation.y2)}]${suffix}`;
+      break;
     case "text":
-      return `#${index + 1} [text @ ${pct(annotation.x)},${pct(annotation.y)}]${suffix}`;
+      header = `#${index + 1} [text @ ${pct(annotation.x)},${pct(annotation.y)}]${suffix}`;
+      break;
     case "freehand": {
       const xs = annotation.points.map((p) => p.x);
       const ys = annotation.points.map((p) => p.y);
-      return `#${index + 1} [freehand @ ${pct(Math.min(...xs))},${pct(Math.min(...ys))}..${pct(Math.max(...xs))},${pct(Math.max(...ys))}]${suffix}`;
+      header = `#${index + 1} [freehand @ ${pct(Math.min(...xs))},${pct(Math.min(...ys))}..${pct(Math.max(...xs))},${pct(Math.max(...ys))}]${suffix}`;
+      break;
     }
   }
+  const output = [`${prefix}  - ${header}`];
+  for (const extra of noteLines.slice(1)) {
+    output.push(extra.length > 0 ? `${prefix}    ${extra}` : "");
+  }
+  return output;
 };
 export function renderCanvasMarkdown(
   detail: Pick<CanvasDetail, "canvas" | "nodes" | "edges">,
@@ -386,7 +403,7 @@ export function renderCanvasMarkdown(
         `${prefix}  image: ${node.image.attachmentId} (${Math.round(node.image.width)}×${Math.round(node.image.height)}${node.image.annotations.length > 0 ? ` · ${node.image.annotations.length} 条批注` : ""})`,
       );
       for (const [index, annotation] of node.image.annotations.entries()) {
-        lines.push(`${prefix}  - ${formatCanvasAnnotationLine(annotation, index)}`);
+        lines.push(...formatCanvasAnnotationLines(annotation, index, prefix));
       }
     }
     if (options?.includeGeometry)

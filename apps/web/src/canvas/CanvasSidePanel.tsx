@@ -164,6 +164,7 @@ function ImageInspectorSection({
               src={imageSrc}
               alt={node.title}
               draggable={false}
+              decoding="async"
               className="block h-full w-full object-fill"
             />
             {image.annotations.length > 0 ? (
@@ -226,7 +227,7 @@ function ImageInspectorSection({
                 >
                   {index + 1}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-foreground">
+                <span className="line-clamp-4 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere text-foreground">
                   {annotation.text.trim() || gt("No note")}
                 </span>
               </button>

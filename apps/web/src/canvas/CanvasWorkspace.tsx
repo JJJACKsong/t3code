@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { deletePendingAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -70,8 +71,10 @@ import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
 import { isEditableFocused } from "~/lib/editableFocus";
+import { attachmentEnvironment } from "~/state/attachments";
 import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
 import { CanvasCustomEdge } from "./CanvasCustomEdge";
 import { CanvasGroupNode } from "./CanvasGroupNode";
@@ -219,6 +222,9 @@ function CanvasBoardEditor({
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
   const [transient, setTransient] = useState<TransientFlowOverrides>(EMPTY_TRANSIENT_OVERRIDES);
+  const [measuredSizes, setMeasuredSizes] = useState<
+    ReadonlyMap<string, { readonly width: number; readonly height: number }>
+  >(() => new Map());
 
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
   const [sidePanelTab, setSidePanelTab] = useState<CanvasSidePanelTab>("inspector");
@@ -296,6 +302,18 @@ function CanvasBoardEditor({
     );
   };
 
+  const handleCommitNodeContent = async (id: string, title: string, body: string) => {
+    setEditingNodeId(null);
+    if (!detail) return;
+    const existing = detail.nodes.find((node) => node.id === id);
+    if (!existing || (existing.title === title && existing.body === body)) return;
+    await runCanvasCommand(
+      canvasEnvironment.upsertNode,
+      { canvasId: detail.canvas.id, node: { id, title, body }, actor: "user" },
+      m(msg("Failed to update node")),
+    );
+  };
+
   const handleCommitEdgeLabel = async (id: string, label: string) => {
     setEditingEdgeId(null);
     if (!detail) return;
@@ -308,38 +326,53 @@ function CanvasBoardEditor({
     );
   };
 
-  const rawFlowNodes = detail
-    ? toFlowNodes(
-        detail.nodes,
-        {
-          environmentId,
-          onCommitTitle: (id, title) => void handleCommitNodeTitle(id, title),
-          onCancelEdit: () => setEditingNodeId(null),
-          onStartEdit: (id) => setEditingNodeId(id),
-          onOpenLinkedTask,
-          onOpenAnnotator: (nodeId, annotationId) =>
-            setAnnotatingTarget({ nodeId, annotationId: annotationId ?? null }),
-        },
-        editingNodeId,
-        selectedNodeIds,
-      )
+  const onStableCommitNodeTitle = useStableCallback((id: string, title: string) => {
+    void handleCommitNodeTitle(id, title);
+  });
+  const onStableCommitNodeContent = useStableCallback((id: string, title: string, body: string) => {
+    void handleCommitNodeContent(id, title, body);
+  });
+  const onStableCancelNodeEdit = useStableCallback(() => setEditingNodeId(null));
+  const onStableStartNodeEdit = useStableCallback((id: string) => setEditingNodeId(id));
+  const onStableOpenLinkedTask = useStableCallback((taskId: number) => onOpenLinkedTask(taskId));
+  const onStableOpenAnnotator = useStableCallback((nodeId: string, annotationId?: string) => {
+    setAnnotatingTarget({ nodeId, annotationId: annotationId ?? null });
+  });
+  const onStableCommitEdgeLabel = useStableCallback((id: string, label: string) => {
+    void handleCommitEdgeLabel(id, label);
+  });
+  const onStableCancelEdgeEdit = useStableCallback(() => setEditingEdgeId(null));
+  const onStableStartEdgeEdit = useStableCallback((id: string) => setEditingEdgeId(id));
+
+  const nodeHandlers = {
+    environmentId,
+    onCommitTitle: onStableCommitNodeTitle,
+    onCommitContent: onStableCommitNodeContent,
+    onCancelEdit: onStableCancelNodeEdit,
+    onStartEdit: onStableStartNodeEdit,
+    onOpenLinkedTask: onStableOpenLinkedTask,
+    onOpenAnnotator: onStableOpenAnnotator,
+  };
+
+  const edgeHandlers = {
+    onCommitLabel: onStableCommitEdgeLabel,
+    onCancelEdit: onStableCancelEdgeEdit,
+    onStartEdit: onStableStartEdgeEdit,
+  };
+
+  const detailNodes = detail?.nodes ?? null;
+  const detailEdges = detail?.edges ?? null;
+
+  const rawFlowNodes = detailNodes
+    ? toFlowNodes(detailNodes, nodeHandlers, editingNodeId, selectedNodeIds, measuredSizes)
     : [];
 
   const flowNodes: CanvasFlowNode[] = applyTransientFlowOverrides(rawFlowNodes, transient);
 
-  const flowEdges = detail
-    ? toFlowEdges(
-        detail.edges,
-        detail.nodes,
-        {
-          onCommitLabel: (id, label) => void handleCommitEdgeLabel(id, label),
-          onCancelEdit: () => setEditingEdgeId(null),
-          onStartEdit: (id) => setEditingEdgeId(id),
-        },
-        editingEdgeId,
-        selectedEdgeIds,
-      )
-    : [];
+  const flowEdges =
+    detailEdges && detailNodes
+      ? toFlowEdges(detailEdges, detailNodes, edgeHandlers, editingEdgeId, selectedEdgeIds)
+      : [];
 
   const selectedNodes = detail ? detail.nodes.filter((node) => selectedNodeIds.has(node.id)) : [];
   const selectedEdges = detail ? detail.edges.filter((edge) => selectedEdgeIds.has(edge.id)) : [];
@@ -439,6 +472,15 @@ function CanvasBoardEditor({
             ? m(msg("Inserted image onto canvas"))
             : m(msg("Inserted {count} images onto canvas", { count: uploaded.length })),
       });
+    } else {
+      for (const item of uploaded) {
+        deletePendingAttachmentUpload({
+          registry,
+          remove: attachmentEnvironment.remove,
+          environmentId,
+          attachmentId: item.attachmentId,
+        });
+      }
     }
   };
 
@@ -481,6 +523,13 @@ function CanvasBoardEditor({
     );
     if (ok) {
       toastManager.add({ type: "success", title: m(msg("Replaced image")) });
+    } else {
+      deletePendingAttachmentUpload({
+        registry,
+        remove: attachmentEnvironment.remove,
+        environmentId,
+        attachmentId: result.attachmentId,
+      });
     }
   };
 
@@ -529,14 +578,16 @@ function CanvasBoardEditor({
       direction: "right",
       existingNodes: detail.nodes,
     });
-    const noteText = annotation.text.trim();
-    const firstLine = noteText.split("\n")[0]?.trim() ?? "";
+    const noteText = annotation.text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").trim();
+    const noteLines = noteText ? noteText.split("\n") : [];
+    const firstLine = noteLines[0]?.trim() ?? "";
     const title = firstLine
       ? firstLine.length > 64
         ? `${firstLine.slice(0, 61)}...`
         : firstLine
       : m(msg("Annotation #{number}", { number: index + 1 }));
-    const body = noteText.length > firstLine.length ? noteText : "";
+    const restBody = noteLines.slice(1).join("\n").replace(/^\n+/, "").trimEnd();
+    const body = firstLine.length > 64 ? noteText : restBody;
 
     const ok = await runCanvasCommand(
       canvasEnvironment.batchMutate,
@@ -602,42 +653,55 @@ function CanvasBoardEditor({
     }
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Tab/Shift+Tab/Escape and clipboard image paste shortcuts scoped to the mounted canvas
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (annotatingTarget !== null) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableFocused(event.target)) return;
-      if (!detail) return;
+  const onWindowKeyDown = useStableCallback((event: KeyboardEvent) => {
+    if (annotatingTarget !== null) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isEditableFocused(event.target)) return;
+    if (!detail) return;
 
-      if (event.key === "Tab" && selectedNodes.length === 1) {
-        event.preventDefault();
-        void spawnConnectedIdea(selectedNodes[0]!, event.shiftKey ? "left" : "right");
-      } else if (event.key === "Escape") {
-        setEditingNodeId(null);
-        setEditingEdgeId(null);
-        setCreateFormOpen(false);
-        setConfirmDeleteCanvas(false);
+    if (event.key === "Tab" && selectedNodes.length === 1) {
+      event.preventDefault();
+      void spawnConnectedIdea(selectedNodes[0]!, event.shiftKey ? "left" : "right");
+    } else if (event.key === "Escape") {
+      setEditingNodeId(null);
+      setEditingEdgeId(null);
+      setCreateFormOpen(false);
+      setConfirmDeleteCanvas(false);
+    }
+  });
+
+  const onWindowPaste = useStableCallback((event: ClipboardEvent) => {
+    if (annotatingTarget !== null) return;
+    if (!detail) return;
+    if (isEditableFocused(event.target)) return;
+    const files = extractImageFilesFromDataTransfer(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void insertImageFiles(files, { clientPoint: lastPointerClientRef.current });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds window keyboard, paste, and drag-overlay reset listeners once per mounted canvas
+  useEffect(() => {
+    const resetDragOverlay = () => {
+      if (dragDepthRef.current !== 0) {
+        dragDepthRef.current = 0;
+        setIsDraggingFiles(false);
       }
     };
 
-    const onPaste = (event: ClipboardEvent) => {
-      if (annotatingTarget !== null) return;
-      if (!detail) return;
-      if (isEditableFocused(event.target)) return;
-      const files = extractImageFilesFromDataTransfer(event.clipboardData);
-      if (files.length === 0) return;
-      event.preventDefault();
-      void insertImageFiles(files, { clientPoint: lastPointerClientRef.current });
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("paste", onPaste);
+    window.addEventListener("keydown", onWindowKeyDown);
+    window.addEventListener("paste", onWindowPaste);
+    window.addEventListener("dragend", resetDragOverlay);
+    window.addEventListener("drop", resetDragOverlay);
+    window.addEventListener("blur", resetDragOverlay);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("paste", onPaste);
+      window.removeEventListener("keydown", onWindowKeyDown);
+      window.removeEventListener("paste", onWindowPaste);
+      window.removeEventListener("dragend", resetDragOverlay);
+      window.removeEventListener("drop", resetDragOverlay);
+      window.removeEventListener("blur", resetDragOverlay);
     };
-  });
+  }, [onWindowKeyDown, onWindowPaste]);
 
   const scheduleViewportSave = (viewport: Viewport) => {
     if (!detail || isSameViewport(viewport, detail.canvas.viewport)) return;
@@ -722,6 +786,7 @@ function CanvasBoardEditor({
       readonly id: string;
       readonly dimensions: { readonly width: number; readonly height: number };
     }> = [];
+    const measuredUpdates = new Map<string, { readonly width: number; readonly height: number }>();
 
     for (const change of changes) {
       if (change.type === "select") {
@@ -733,13 +798,20 @@ function CanvasBoardEditor({
         positionTokensRef.current.set(change.id, token);
         positionUpdates.set(change.id, { x: change.position.x, y: change.position.y, token });
       } else if (change.type === "dimensions" && change.dimensions) {
+        const { width, height } = change.dimensions;
+        if (width > 0 && height > 0) {
+          const prev = measuredSizes.get(change.id);
+          if (!prev || prev.width !== width || prev.height !== height) {
+            measuredUpdates.set(change.id, { width, height });
+          }
+        }
         if (change.resizing === true) {
           resizingIdsRef.current.add(change.id);
           const token = nextTransientTokenRef.current++;
           sizeTokensRef.current.set(change.id, token);
           sizeUpdates.set(change.id, {
-            width: change.dimensions.width,
-            height: change.dimensions.height,
+            width,
+            height,
             token,
           });
         } else if (change.resizing === false && resizingIdsRef.current.has(change.id)) {
@@ -747,8 +819,8 @@ function CanvasBoardEditor({
           const token = nextTransientTokenRef.current++;
           sizeTokensRef.current.set(change.id, token);
           sizeUpdates.set(change.id, {
-            width: change.dimensions.width,
-            height: change.dimensions.height,
+            width,
+            height,
             token,
           });
           finishedResizes.push({ id: change.id, dimensions: change.dimensions });
@@ -758,6 +830,15 @@ function CanvasBoardEditor({
 
     if (nextSelected) {
       setSelectedNodeIds(nextSelected);
+    }
+    if (measuredUpdates.size > 0) {
+      setMeasuredSizes((current) => {
+        const next = new Map(current);
+        for (const [id, dims] of measuredUpdates) {
+          next.set(id, dims);
+        }
+        return next;
+      });
     }
     if (positionUpdates.size > 0 || sizeUpdates.size > 0) {
       setTransient((current) => {
@@ -1579,6 +1660,7 @@ function CanvasBoardEditor({
                 nodeTypes={NODE_TYPES}
                 edgeTypes={EDGE_TYPES}
                 connectionMode={ConnectionMode.Loose}
+                connectionRadius={32}
                 defaultViewport={detail.canvas.viewport}
                 fitView={
                   detail.nodes.length > 0 &&

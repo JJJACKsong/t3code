@@ -1,7 +1,11 @@
 import type { CanvasImageAnnotation } from "@t3tools/contracts";
-import type { PointerEvent } from "react";
+import { memo, type PointerEvent } from "react";
 import { ANNOTATION_COLOR_HEX } from "./CanvasPresentation";
-import { buildFreehandSvgPath } from "./canvas.logic";
+import {
+  buildFreehandSvgPath,
+  measureAnnotationTextUnits,
+  wrapAnnotationTextLines,
+} from "./canvas.logic";
 
 const OVERLAY_HALO = "var(--color-white)";
 const OVERLAY_SHADOW = "var(--color-black)";
@@ -16,6 +20,7 @@ interface CanvasAnnotationOverlayProps {
   readonly selectedId?: string | null;
   readonly hoveredId?: string | null;
   readonly interactive?: boolean;
+  readonly allowSelect?: boolean;
   readonly compact?: boolean;
   readonly idPrefix: string;
   readonly onSelectAnnotation?: (id: string) => void;
@@ -59,7 +64,7 @@ function badgeAnchor(
   }
 }
 
-export function CanvasAnnotationOverlay({
+export const CanvasAnnotationOverlay = memo(function CanvasAnnotationOverlay({
   imageWidth,
   imageHeight,
   annotations,
@@ -67,6 +72,7 @@ export function CanvasAnnotationOverlay({
   selectedId = null,
   hoveredId = null,
   interactive = false,
+  allowSelect = true,
   compact = false,
   idPrefix,
   onSelectAnnotation,
@@ -81,6 +87,7 @@ export function CanvasAnnotationOverlay({
   const fontSize = 15 * unitScale;
   const handleRadius = 7.5 * unitScale;
   const items = draftAnnotation ? [...annotations, draftAnnotation] : annotations;
+  const shadowFilter = compact ? undefined : `url(#${idPrefix}-shadow)`;
 
   return (
     <svg
@@ -89,15 +96,17 @@ export function CanvasAnnotationOverlay({
       className="pointer-events-none absolute inset-0 h-full w-full overflow-visible select-none"
     >
       <defs>
-        <filter id={`${idPrefix}-shadow`} x="-25%" y="-25%" width="150%" height="150%">
-          <feDropShadow
-            dx="0"
-            dy="1.5"
-            stdDeviation="2"
-            floodColor={OVERLAY_SHADOW}
-            floodOpacity="0.35"
-          />
-        </filter>
+        {!compact ? (
+          <filter id={`${idPrefix}-shadow`} x="-25%" y="-25%" width="150%" height="150%">
+            <feDropShadow
+              dx="0"
+              dy="1.5"
+              stdDeviation="2"
+              floodColor={OVERLAY_SHADOW}
+              floodOpacity="0.35"
+            />
+          </filter>
+        ) : null}
         {items.map((annotation) => {
           if (annotation.kind !== "arrow") return null;
           const colors = ANNOTATION_COLOR_HEX[annotation.color];
@@ -125,7 +134,7 @@ export function CanvasAnnotationOverlay({
         const isHovered = !isDraft && hoveredId === annotation.id;
         const colors = ANNOTATION_COLOR_HEX[annotation.color];
         const numberLabel = String(index + 1);
-        const clickable = !isDraft && (interactive || Boolean(onSelectAnnotation));
+        const clickable = !isDraft && allowSelect && (interactive || Boolean(onSelectAnnotation));
         const pointerClass = clickable
           ? interactive
             ? "pointer-events-auto cursor-move"
@@ -151,7 +160,7 @@ export function CanvasAnnotationOverlay({
               key={annotation.id}
               className={pointerClass}
               onPointerDown={handleGroupPointerDown}
-              filter={`url(#${idPrefix}-shadow)`}
+              filter={shadowFilter}
             >
               {annotation.text.trim() ? <title>{annotation.text.trim()}</title> : null}
               {isSelected ? (
@@ -219,7 +228,7 @@ export function CanvasAnnotationOverlay({
                 strokeWidth={isSelected ? strokeWidth * 1.25 : strokeWidth}
               />
               {!isDraft ? (
-                <g filter={`url(#${idPrefix}-shadow)`}>
+                <g filter={shadowFilter}>
                   <circle
                     cx={rx}
                     cy={ry}
@@ -242,7 +251,7 @@ export function CanvasAnnotationOverlay({
                   </text>
                 </g>
               ) : null}
-              {interactive && isSelected && onHandlePointerDown
+              {interactive && allowSelect && isSelected && onHandlePointerDown
                 ? corners.map((corner) => (
                     <circle
                       key={corner.handle}
@@ -301,7 +310,7 @@ export function CanvasAnnotationOverlay({
                 markerEnd={`url(#${idPrefix}-arrow-${annotation.id})`}
               />
               {!isDraft ? (
-                <g filter={`url(#${idPrefix}-shadow)`}>
+                <g filter={shadowFilter}>
                   <circle
                     cx={x1}
                     cy={y1}
@@ -324,7 +333,7 @@ export function CanvasAnnotationOverlay({
                   </text>
                 </g>
               ) : null}
-              {interactive && isSelected && onHandlePointerDown ? (
+              {interactive && allowSelect && isSelected && onHandlePointerDown ? (
                 <>
                   <circle
                     cx={x1}
@@ -355,19 +364,20 @@ export function CanvasAnnotationOverlay({
         if (annotation.kind === "text") {
           const tx = annotation.x * vbWidth;
           const ty = annotation.y * vbHeight;
-          const labelText = annotation.text.trim() || `#${numberLabel}`;
-          const lines = labelText.split("\n").slice(0, 4);
-          const maxLineUnits = Math.max(
-            4,
-            ...lines.map((line) =>
-              Array.from(line).reduce((acc, ch) => acc + (ch.charCodeAt(0) > 255 ? 1.05 : 0.62), 0),
-            ),
-          );
           const textFontSize = 15 * unitScale;
           const padX = 11 * unitScale;
           const padY = 7 * unitScale;
-          const lineHeight = textFontSize * 1.32;
-          const boxWidth = Math.min(vbWidth * 0.72, maxLineUnits * textFontSize + padX * 2);
+          const lineHeight = textFontSize * 1.35;
+          const maxBoxWidth = vbWidth * 0.72;
+          const maxLineUnits = Math.max(8, (maxBoxWidth - padX * 2) / textFontSize);
+          const lines = wrapAnnotationTextLines(
+            annotation.text,
+            `#${numberLabel}`,
+            maxLineUnits,
+            16,
+          );
+          const widestUnits = Math.max(4, ...lines.map((line) => measureAnnotationTextUnits(line)));
+          const boxWidth = Math.min(maxBoxWidth, widestUnits * textFontSize + padX * 2);
           const boxHeight = lines.length * lineHeight + padY * 2;
           const clampedX = Math.max(6, Math.min(vbWidth - boxWidth - 6, tx));
           const clampedY = Math.max(6, Math.min(vbHeight - boxHeight - 6, ty));
@@ -383,7 +393,7 @@ export function CanvasAnnotationOverlay({
               key={annotation.id}
               className={pointerClass}
               onPointerDown={handleGroupPointerDown}
-              filter={`url(#${idPrefix}-shadow)`}
+              filter={shadowFilter}
             >
               <rect
                 x={clampedX}
@@ -407,7 +417,7 @@ export function CanvasAnnotationOverlay({
                   fontWeight={600}
                   fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
                 >
-                  {line.text}
+                  {line.text || "\u00A0"}
                 </text>
               ))}
             </g>
@@ -446,7 +456,7 @@ export function CanvasAnnotationOverlay({
               strokeLinejoin="round"
             />
             {!isDraft ? (
-              <g filter={`url(#${idPrefix}-shadow)`}>
+              <g filter={shadowFilter}>
                 <circle
                   cx={anchor.x}
                   cy={anchor.y}
@@ -474,7 +484,7 @@ export function CanvasAnnotationOverlay({
       })}
     </svg>
   );
-}
+});
 
 export async function renderAnnotatedImageToBlob(input: {
   readonly imageUrl: string;
@@ -482,11 +492,12 @@ export async function renderAnnotatedImageToBlob(input: {
   readonly imageHeight: number;
   readonly annotations: ReadonlyArray<CanvasImageAnnotation>;
 }): Promise<Blob | null> {
-  const response = await fetch(input.imageUrl);
-  if (!response.ok) return null;
-  const sourceBlob = await response.blob();
-  const bitmap = await createImageBitmap(sourceBlob, { imageOrientation: "from-image" });
+  let bitmap: ImageBitmap | null = null;
   try {
+    const response = await fetch(input.imageUrl);
+    if (!response.ok) return null;
+    const sourceBlob = await response.blob();
+    bitmap = await createImageBitmap(sourceBlob, { imageOrientation: "from-image" });
     const width = bitmap.width || Math.round(input.imageWidth);
     const height = bitmap.height || Math.round(input.imageHeight);
     const canvas = document.createElement("canvas");
@@ -588,15 +599,17 @@ export async function renderAnnotatedImageToBlob(input: {
         ctx.restore();
         drawBadge(x1, y1, num, colors.stroke, colors.textOnFill, 11 * scale);
       } else if (annotation.kind === "text") {
-        const lines = (annotation.text.trim() || `#${num}`).split("\n").slice(0, 4);
         const textFontSize = Math.round(15 * scale);
         const padX = 11 * scale;
         const padY = 7 * scale;
-        const lineHeight = textFontSize * 1.32;
+        const lineHeight = textFontSize * 1.35;
+        const maxBoxW = width * 0.72;
+        const maxLineUnits = Math.max(8, (maxBoxW - padX * 2) / textFontSize);
+        const lines = wrapAnnotationTextLines(annotation.text, `#${num}`, maxLineUnits, 16);
         ctx.save();
         ctx.font = `600 ${textFontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
         const maxWidth = Math.max(40 * scale, ...lines.map((line) => ctx.measureText(line).width));
-        const boxW = Math.min(width * 0.72, maxWidth + padX * 2);
+        const boxW = Math.min(maxBoxW, maxWidth + padX * 2);
         const boxH = lines.length * lineHeight + padY * 2;
         const bx = Math.max(6, Math.min(width - boxW - 6, annotation.x * width));
         const by = Math.max(6, Math.min(height - boxH - 6, annotation.y * height));
@@ -615,7 +628,9 @@ export async function renderAnnotatedImageToBlob(input: {
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         lines.forEach((line, lineIndex) => {
-          ctx.fillText(line, bx + padX, by + padY + lineHeight * (lineIndex + 0.5));
+          if (line.length > 0) {
+            ctx.fillText(line, bx + padX, by + padY + lineHeight * (lineIndex + 0.5));
+          }
         });
       } else if (annotation.kind === "freehand" && annotation.points.length >= 2) {
         ctx.save();
@@ -649,7 +664,9 @@ export async function renderAnnotatedImageToBlob(input: {
     });
 
     return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  } catch {
+    return null;
   } finally {
-    bitmap.close();
+    bitmap?.close();
   }
 }

@@ -1,6 +1,6 @@
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from "@xyflow/react";
 import { useGT } from "gt-react";
-import { useState, type KeyboardEvent } from "react";
+import { memo, useState, type KeyboardEvent } from "react";
 import { cn } from "~/lib/utils";
 import { CANVAS_RF_NO_DRAG, EDGE_PATH_CLASS } from "./CanvasPresentation";
 import type { CanvasFlowEdge } from "./canvas.logic";
@@ -51,7 +51,7 @@ function InlineEdgeLabelInput({
   );
 }
 
-export function CanvasCustomEdge({
+export const CanvasCustomEdge = memo(function CanvasCustomEdge({
   id,
   sourceX,
   sourceY,
@@ -152,4 +152,4 @@ export function CanvasCustomEdge({
       ) : null}
     </>
   );
-}
+});

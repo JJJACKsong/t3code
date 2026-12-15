@@ -10,10 +10,12 @@ import {
   ArrowUpRightIcon,
   DownloadIcon,
   GitBranchPlusIcon,
+  ImageOffIcon,
   MapPinIcon,
   MousePointer2Icon,
   PencilIcon,
   Redo2Icon,
+  RotateCwIcon,
   SquareIcon,
   Trash2Icon,
   TypeIcon,
@@ -30,7 +32,7 @@ import {
   type PointerEvent,
   type WheelEvent,
 } from "react";
-import { useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
@@ -38,6 +40,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { cn } from "~/lib/utils";
@@ -49,6 +52,7 @@ import {
 import { ANNOTATION_COLOR_HEX, ANNOTATION_COLOR_LABELS } from "./CanvasPresentation";
 import {
   CANVAS_ANNOTATION_COLOR_OPTIONS,
+  areCanvasAnnotationsEqual,
   clampUnit,
   nextAnnotationId,
   normalizeAnnotationRect,
@@ -178,7 +182,10 @@ export function CanvasImageAnnotatorDialog({
     ? ({ _tag: "attachment", attachmentId: image.attachmentId } as const)
     : null;
   const assetState = useAssetUrlState(environmentId, resource);
+  const refreshAssetUrl = useAssetUrlRefresh(environmentId, resource);
   const imageSrc = assetState._tag === "Success" ? assetState.url : null;
+  const [failedAttachmentId, setFailedAttachmentId] = useState<string | null>(null);
+  const imageLoadError = image !== null && failedAttachmentId === image.attachmentId;
 
   const [annotations, setAnnotations] = useState<CanvasImageAnnotation[]>(() => [
     ...(image?.annotations ?? []),
@@ -192,16 +199,29 @@ export function CanvasImageAnnotatorDialog({
   const [draft, setDraft] = useState<CanvasImageAnnotation | null>(null);
   const [zoom, setZoom] = useState(1);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [branchingId, setBranchingId] = useState<string | null>(null);
 
   const imageFrameRef = useRef<HTMLDivElement | null>(null);
   const interactionRef = useRef<DragInteraction | null>(null);
   const noteInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
+  const textUndoOriginRef = useRef<{
+    readonly id: string;
+    readonly snapshot: CanvasImageAnnotation[];
+    pushed: boolean;
+  } | null>(null);
 
-  const initialSerialized = JSON.stringify(image?.annotations ?? []);
-  const currentSerialized = JSON.stringify(annotations);
-  const isDirty = currentSerialized !== initialSerialized;
+  const isDirty = !areCanvasAnnotationsEqual(annotations, image?.annotations ?? []);
+
+  const requestClose = () => {
+    if (saving) return;
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  };
 
   const pushHistory = (prev: CanvasImageAnnotation[]) => {
     setUndoStack((stack) => [...stack.slice(-39), prev]);
@@ -252,56 +272,57 @@ export function CanvasImageAnnotatorDialog({
   const handleSave = async () => {
     const ok = await onSave(annotations);
     if (ok) {
+      setConfirmDiscard(false);
       onClose();
     }
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scoped annotator tool, undo/redo, save, and delete shortcuts
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!saving) {
-          void handleSave();
-        }
-        return;
+  const onWindowKeyDown = useStableCallback((event: KeyboardEvent) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!saving) {
+        void handleSave();
       }
+      return;
+    }
 
-      if (isEditableFocused(event.target)) return;
+    if (isEditableFocused(event.target)) return;
 
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.shiftKey) handleRedo();
-        else handleUndo();
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") {
-        event.preventDefault();
-        event.stopPropagation();
-        handleRedo();
-        return;
-      }
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.shiftKey) handleRedo();
+      else handleUndo();
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") {
+      event.preventDefault();
+      event.stopPropagation();
+      handleRedo();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
 
-      const key = event.key.toLowerCase();
-      if (key === "v") setTool("select");
-      else if (key === "p" || key === "1") setTool("pin");
-      else if (key === "r" || key === "2") setTool("rect");
-      else if (key === "a" || key === "3") setTool("arrow");
-      else if (key === "d" || key === "4") setTool("freehand");
-      else if (key === "t" || key === "5") setTool("text");
-      else if ((event.key === "Backspace" || event.key === "Delete") && selectedId) {
-        event.preventDefault();
-        event.stopPropagation();
-        handleDeleteAnnotation(selectedId);
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    const key = event.key.toLowerCase();
+    if (key === "v") setTool("select");
+    else if (key === "p" || key === "1") setTool("pin");
+    else if (key === "r" || key === "2") setTool("rect");
+    else if (key === "a" || key === "3") setTool("arrow");
+    else if (key === "d" || key === "4") setTool("freehand");
+    else if (key === "t" || key === "5") setTool("text");
+    else if ((event.key === "Backspace" || event.key === "Delete") && selectedId) {
+      event.preventDefault();
+      event.stopPropagation();
+      handleDeleteAnnotation(selectedId);
+    }
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds annotator window keydown listener once per dialog mount
+  useEffect(() => {
+    window.addEventListener("keydown", onWindowKeyDown, true);
+    return () => window.removeEventListener("keydown", onWindowKeyDown, true);
+  }, [onWindowKeyDown]);
 
   if (!image) return null;
 
@@ -529,6 +550,19 @@ export function CanvasImageAnnotatorDialog({
     }
   };
 
+  const handleStagePointerCancel = (event: PointerEvent<HTMLDivElement>) => {
+    const active = interactionRef.current;
+    if (!active) return;
+    interactionRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setDraft(null);
+    if (active.mode === "move" || active.mode === "resize") {
+      setAnnotations(active.snapshotBefore);
+    }
+  };
+
   const handleStageWheel = (event: WheelEvent<HTMLDivElement>) => {
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
@@ -593,7 +627,7 @@ export function CanvasImageAnnotatorDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !saving) onClose();
+        if (!open) requestClose();
       }}
     >
       <DialogPopup variant="media" showCloseButton={false}>
@@ -737,7 +771,7 @@ export function CanvasImageAnnotatorDialog({
                 variant="ghost"
                 aria-label={gt("Close", { $context: "button, closes the dialog" })}
                 disabled={saving}
-                onClick={onClose}
+                onClick={requestClose}
               >
                 <XIcon />
               </Button>
@@ -749,55 +783,72 @@ export function CanvasImageAnnotatorDialog({
             {/* Left: Interactive image canvas */}
             <div
               onWheel={handleStageWheel}
-              className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40"
+              className={cn(
+                styles.annotatorScrollStage,
+                "relative flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
+              )}
             >
-              <div className="scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-auto p-5">
-                {imageSrc === null ? (
-                  <Spinner className="size-6" />
+              <div className="scrollbar-gutter-both flex min-h-0 flex-1 overflow-auto p-5">
+                {assetState._tag === "Failure" || imageLoadError ? (
+                  <div className="m-auto flex flex-col items-center gap-2.5 text-center text-xs text-muted-foreground">
+                    <ImageOffIcon aria-hidden className="size-6" />
+                    <span>{gt("Failed to load image")}</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setFailedAttachmentId(null);
+                        void refreshAssetUrl();
+                      }}
+                    >
+                      <RotateCwIcon />
+                      <span>{gt("Retry")}</span>
+                    </Button>
+                  </div>
+                ) : imageSrc === null ? (
+                  <div className="m-auto">
+                    <Spinner className="size-6" />
+                  </div>
                 ) : (
                   <div
+                    ref={imageFrameRef}
+                    style={
+                      {
+                        "--canvas-image-aspect": String(image.width / image.height),
+                        "--canvas-zoom": String(zoom),
+                      } as CSSProperties
+                    }
+                    onPointerDown={handleStagePointerDown}
+                    onPointerMove={handleStagePointerMove}
+                    onPointerUp={handleStagePointerUp}
+                    onPointerCancel={handleStagePointerCancel}
                     className={cn(
-                      styles.imageStage,
-                      "flex h-full w-full items-center justify-center",
+                      styles.annotatorZoomFrame,
+                      stageCursorClass,
+                      "relative m-auto shrink-0 touch-none overflow-hidden rounded-lg border border-border bg-background shadow-sm select-none",
                     )}
                   >
-                    <div
-                      ref={imageFrameRef}
-                      style={
-                        {
-                          "--canvas-image-aspect": String(image.width / image.height),
-                          transform: zoom === 1 ? undefined : `scale(${zoom})`,
-                          transformOrigin: "center center",
-                        } as CSSProperties
-                      }
-                      onPointerDown={handleStagePointerDown}
-                      onPointerMove={handleStagePointerMove}
-                      onPointerUp={handleStagePointerUp}
-                      className={cn(
-                        styles.imageAspectFrame,
-                        stageCursorClass,
-                        "relative shrink-0 touch-none overflow-hidden rounded-lg border border-border bg-background shadow-sm select-none",
-                      )}
-                    >
-                      <img
-                        src={imageSrc}
-                        alt={node.title}
-                        draggable={false}
-                        className="block h-full w-full object-fill select-none"
-                      />
-                      <CanvasAnnotationOverlay
-                        imageWidth={image.width}
-                        imageHeight={image.height}
-                        annotations={annotations}
-                        draftAnnotation={draft}
-                        selectedId={selectedId}
-                        hoveredId={hoveredId}
-                        interactive
-                        idPrefix={`annotator-${node.id}`}
-                        onAnnotationPointerDown={handleAnnotationPointerDown}
-                        onHandlePointerDown={handleHandlePointerDown}
-                      />
-                    </div>
+                    <img
+                      src={imageSrc}
+                      alt={node.title}
+                      draggable={false}
+                      onLoad={() => setFailedAttachmentId(null)}
+                      onError={() => setFailedAttachmentId(image.attachmentId)}
+                      className="block h-full w-full object-fill select-none"
+                    />
+                    <CanvasAnnotationOverlay
+                      imageWidth={image.width}
+                      imageHeight={image.height}
+                      annotations={annotations}
+                      draftAnnotation={draft}
+                      selectedId={selectedId}
+                      hoveredId={hoveredId}
+                      interactive
+                      allowSelect={tool === "select"}
+                      idPrefix={`annotator-${node.id}`}
+                      onAnnotationPointerDown={handleAnnotationPointerDown}
+                      onHandlePointerDown={handleHandlePointerDown}
+                    />
                   </div>
                 )}
               </div>
@@ -976,12 +1027,43 @@ export function CanvasImageAnnotatorDialog({
                               if (el) noteInputRefs.current.set(annotation.id, el);
                               else noteInputRefs.current.delete(annotation.id);
                             }}
-                            rows={2}
+                            rows={3}
                             size="sm"
                             value={annotation.text}
-                            onFocus={() => setSelectedId(annotation.id)}
+                            onFocus={() => {
+                              setSelectedId(annotation.id);
+                              textUndoOriginRef.current = {
+                                id: annotation.id,
+                                snapshot: annotations,
+                                pushed: false,
+                              };
+                            }}
+                            onBlur={() => {
+                              if (textUndoOriginRef.current?.id === annotation.id) {
+                                textUndoOriginRef.current = null;
+                              }
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.nativeEvent.isComposing) return;
+                              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                if (!saving) {
+                                  void handleSave();
+                                }
+                                return;
+                              }
+                              if (event.key === "Enter") {
+                                event.stopPropagation();
+                              }
+                            }}
                             onChange={(event) => {
                               const nextText = event.target.value;
+                              const origin = textUndoOriginRef.current;
+                              if (origin && origin.id === annotation.id && !origin.pushed) {
+                                origin.pushed = true;
+                                pushHistory(origin.snapshot);
+                              }
                               setAnnotations((current) =>
                                 current.map((item) =>
                                   item.id === annotation.id ? { ...item, text: nextText } : item,
@@ -1005,25 +1087,67 @@ export function CanvasImageAnnotatorDialog({
 
           {/* Footer */}
           <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-4 py-2.5">
-            <span className="hidden text-2xs text-muted-foreground sm:inline">
-              <T>Shortcuts: V Select · P Pin · R Box · A Arrow · D Pen · T Text · Del Remove</T>
-            </span>
-            <div className="ml-auto flex items-center gap-2">
-              <Button size="sm" variant="outline" disabled={saving} onClick={onClose}>
-                <T>Cancel</T>
-              </Button>
-              <Button
-                size="sm"
-                variant="default"
-                disabled={saving}
-                onClick={() => void handleSave()}
-              >
-                {saving ? <Spinner className="size-3.5" /> : null}
-                <span>
-                  <T>Save annotations</T>
+            {confirmDiscard && isDirty ? (
+              <>
+                <span className="text-xs font-medium text-warning-foreground">
+                  <T>You have unsaved annotations. Discard changes?</T>
                 </span>
-              </Button>
-            </div>
+                <div className="ml-auto flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => setConfirmDiscard(false)}
+                  >
+                    <T>Keep editing</T>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={saving}
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      onClose();
+                    }}
+                  >
+                    <T>Discard</T>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="default"
+                    disabled={saving}
+                    onClick={() => void handleSave()}
+                  >
+                    {saving ? <Spinner className="size-3.5" /> : null}
+                    <span>
+                      <T>Save annotations</T>
+                    </span>
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="hidden text-2xs text-muted-foreground sm:inline">
+                  <T>Shortcuts: V Select · P Pin · R Box · A Arrow · D Pen · T Text · Del Remove</T>
+                </span>
+                <div className="ml-auto flex items-center gap-2">
+                  <Button size="sm" variant="outline" disabled={saving} onClick={requestClose}>
+                    <T>Cancel</T>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="default"
+                    disabled={saving}
+                    onClick={() => void handleSave()}
+                  >
+                    {saving ? <Spinner className="size-3.5" /> : null}
+                    <span>
+                      <T>Save annotations</T>
+                    </span>
+                  </Button>
+                </div>
+              </>
+            )}
           </footer>
         </div>
       </DialogPopup>
