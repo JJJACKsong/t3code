@@ -5,6 +5,7 @@ import type {
   CanvasNode,
   CanvasNodeColor,
   CanvasNodeKind,
+  EnvironmentId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -12,14 +13,17 @@ import {
   ArrowUpRightIcon,
   CheckIcon,
   CopyIcon,
+  ImagePlusIcon,
   KanbanSquareIcon,
   ListTreeIcon,
+  MessageSquarePlusIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   UnlinkIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
+import { useAssetUrlState } from "~/assets/assetUrls";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -50,7 +54,9 @@ import {
   updateCanvasDraftOverride,
   type CanvasDraftOverrides,
 } from "./canvas.logic";
+import { CanvasAnnotationOverlay } from "./CanvasAnnotationOverlay";
 import {
+  ANNOTATION_COLOR_HEX,
   CanvasNodeKindIcon,
   EDGE_KIND_LABELS,
   NODE_COLOR_LABELS,
@@ -62,6 +68,7 @@ import styles from "./canvas.module.css";
 export type CanvasSidePanelTab = "inspector" | "outline";
 
 interface CanvasSidePanelProps {
+  readonly environmentId: EnvironmentId;
   readonly open: boolean;
   readonly tab: CanvasSidePanelTab;
   readonly detail: CanvasDetail;
@@ -94,6 +101,8 @@ interface CanvasSidePanelProps {
   readonly onDeleteEdge: (id: string) => Promise<boolean>;
   readonly onPromoteNodeToTask: (node: CanvasNode) => Promise<boolean>;
   readonly onOpenLinkedTask: (taskId: number) => void;
+  readonly onOpenAnnotator: (nodeId: string, annotationId?: string) => void;
+  readonly onReplaceNodeImage: (nodeId: string) => void;
   readonly onFocusNode: (nodeId: string) => void;
   readonly onCopyMarkdown: () => Promise<void>;
 }
@@ -101,7 +110,136 @@ interface CanvasSidePanelProps {
 const NO_PARENT_VALUE = "__root__";
 const EDGE_LABEL_PRESETS = ["前置", "导致", "备选", "反例"] as const;
 
+function ImageInspectorSection({
+  environmentId,
+  node,
+  busyAction,
+  onOpenAnnotator,
+  onReplaceNodeImage,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly node: CanvasNode;
+  readonly busyAction: boolean;
+  readonly onOpenAnnotator: (nodeId: string, annotationId?: string) => void;
+  readonly onReplaceNodeImage: (nodeId: string) => void;
+}) {
+  const gt = useGT();
+  const image = node.image;
+  const resource = image
+    ? ({ _tag: "attachment", attachmentId: image.attachmentId } as const)
+    : null;
+  const assetState = useAssetUrlState(environmentId, resource);
+  const imageSrc = assetState._tag === "Success" ? assetState.url : null;
+
+  if (!image) return null;
+
+  return (
+    <section className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted-foreground">
+          <T>Image & annotations</T>
+        </span>
+        <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+          {Math.round(image.width)}×{Math.round(image.height)}
+        </span>
+      </div>
+
+      <div
+        onClick={() => onOpenAnnotator(node.id)}
+        className={cn(
+          styles.imageStage,
+          "relative flex h-40 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-border/70 bg-muted/40 p-1.5 transition-colors hover:border-primary/50",
+        )}
+      >
+        {imageSrc ? (
+          <div
+            style={
+              {
+                "--canvas-image-aspect": String(image.width / image.height),
+              } as CSSProperties
+            }
+            className={cn(styles.imageAspectFrame, "relative overflow-hidden rounded-sm")}
+          >
+            <img
+              src={imageSrc}
+              alt={node.title}
+              draggable={false}
+              className="block h-full w-full object-fill"
+            />
+            {image.annotations.length > 0 ? (
+              <CanvasAnnotationOverlay
+                imageWidth={image.width}
+                imageHeight={image.height}
+                annotations={image.annotations}
+                compact
+                idPrefix={`inspector-${node.id}`}
+              />
+            ) : null}
+          </div>
+        ) : (
+          <Spinner className="size-4" />
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="default"
+          disabled={busyAction}
+          onClick={() => onOpenAnnotator(node.id)}
+          className="flex-1"
+        >
+          <MessageSquarePlusIcon />
+          <span>
+            <T>
+              Annotate (<Var>{image.annotations.length}</Var>)
+            </T>
+          </span>
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busyAction}
+          onClick={() => onReplaceNodeImage(node.id)}
+        >
+          <ImagePlusIcon />
+          <span>
+            <T>Replace</T>
+          </span>
+        </Button>
+      </div>
+
+      {image.annotations.length > 0 ? (
+        <div className="flex flex-col gap-1 pt-0.5">
+          {image.annotations.map((annotation, index) => {
+            const colors = ANNOTATION_COLOR_HEX[annotation.color];
+            return (
+              <button
+                key={annotation.id}
+                type="button"
+                onClick={() => onOpenAnnotator(node.id, annotation.id)}
+                className="flex w-full cursor-pointer items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left text-xs transition-colors hover:border-border hover:bg-accent/50"
+              >
+                <span
+                  style={{ backgroundColor: colors.stroke, color: colors.textOnFill }}
+                  className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full text-2xs font-bold tabular-nums"
+                >
+                  {index + 1}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-foreground">
+                  {annotation.text.trim() || gt("No note")}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function NodeInspectorForm({
+  environmentId,
   node,
   allNodes,
   busyAction,
@@ -110,7 +248,10 @@ function NodeInspectorForm({
   onDeleteNode,
   onPromoteNodeToTask,
   onOpenLinkedTask,
+  onOpenAnnotator,
+  onReplaceNodeImage,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly node: CanvasNode;
   readonly allNodes: ReadonlyArray<CanvasNode>;
   readonly busyAction: boolean;
@@ -119,6 +260,8 @@ function NodeInspectorForm({
   readonly onDeleteNode: CanvasSidePanelProps["onDeleteNode"];
   readonly onPromoteNodeToTask: CanvasSidePanelProps["onPromoteNodeToTask"];
   readonly onOpenLinkedTask: CanvasSidePanelProps["onOpenLinkedTask"];
+  readonly onOpenAnnotator: CanvasSidePanelProps["onOpenAnnotator"];
+  readonly onReplaceNodeImage: CanvasSidePanelProps["onReplaceNodeImage"];
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -226,36 +369,48 @@ function NodeInspectorForm({
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor={`canvas-node-kind-${node.id}`}
-            className="text-xs font-medium text-muted-foreground"
-          >
-            <T>Node type</T>
-          </label>
-          <Select
-            value={node.kind}
-            onValueChange={(value) => {
-              if (!value || value === node.kind) return;
-              void onUpdateNode(node.id, { kind: value as CanvasNodeKind });
-            }}
-          >
-            <SelectTrigger id={`canvas-node-kind-${node.id}`} size="sm">
-              <SelectValue>{resolve(NODE_KIND_LABELS[node.kind])}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              {CANVAS_NODE_KIND_OPTIONS.map((kind) => (
-                <SelectItem key={kind} value={kind}>
-                  <span className="inline-flex items-center gap-1.5">
-                    <CanvasNodeKindIcon kind={kind} />
-                    <span>{resolve(NODE_KIND_LABELS[kind])}</span>
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </div>
+      {node.kind === "image" ? (
+        <ImageInspectorSection
+          environmentId={environmentId}
+          node={node}
+          busyAction={isBusy}
+          onOpenAnnotator={onOpenAnnotator}
+          onReplaceNodeImage={onReplaceNodeImage}
+        />
+      ) : null}
+
+      <div className={node.kind === "image" ? "flex flex-col gap-1.5" : "grid grid-cols-2 gap-3"}>
+        {node.kind !== "image" ? (
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor={`canvas-node-kind-${node.id}`}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              <T>Node type</T>
+            </label>
+            <Select
+              value={node.kind}
+              onValueChange={(value) => {
+                if (!value || value === node.kind) return;
+                void onUpdateNode(node.id, { kind: value as CanvasNodeKind });
+              }}
+            >
+              <SelectTrigger id={`canvas-node-kind-${node.id}`} size="sm">
+                <SelectValue>{resolve(NODE_KIND_LABELS[node.kind])}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {CANVAS_NODE_KIND_OPTIONS.map((kind) => (
+                  <SelectItem key={kind} value={kind}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <CanvasNodeKindIcon kind={kind} />
+                      <span>{resolve(NODE_KIND_LABELS[kind])}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+        ) : null}
 
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-muted-foreground">
@@ -667,6 +822,12 @@ function CanvasMetaInspectorForm({
             <T>Drag handle to blank canvas: branch & connect</T>
           </li>
           <li>
+            <T>Drag & drop or paste (Cmd/Ctrl+V): insert images</T>
+          </li>
+          <li>
+            <T>Double-click image node: annotate image</T>
+          </li>
+          <li>
             <T>Delete / Backspace: remove selected</T>
           </li>
         </ul>
@@ -783,6 +944,7 @@ function CanvasOutlineView({
 function CanvasSidePanelContent(props: CanvasSidePanelProps) {
   const gt = useGT();
   const {
+    environmentId,
     tab,
     detail,
     selectedNode,
@@ -798,6 +960,8 @@ function CanvasSidePanelContent(props: CanvasSidePanelProps) {
     onDeleteEdge,
     onPromoteNodeToTask,
     onOpenLinkedTask,
+    onOpenAnnotator,
+    onReplaceNodeImage,
     onFocusNode,
     onCopyMarkdown,
   } = props;
@@ -851,6 +1015,7 @@ function CanvasSidePanelContent(props: CanvasSidePanelProps) {
         ) : selectedNode ? (
           <NodeInspectorForm
             key={`${detail.canvas.id}:${selectedNode.id}`}
+            environmentId={environmentId}
             node={selectedNode}
             allNodes={detail.nodes}
             busyAction={busyAction}
@@ -859,6 +1024,8 @@ function CanvasSidePanelContent(props: CanvasSidePanelProps) {
             onDeleteNode={onDeleteNode}
             onPromoteNodeToTask={onPromoteNodeToTask}
             onOpenLinkedTask={onOpenLinkedTask}
+            onOpenAnnotator={onOpenAnnotator}
+            onReplaceNodeImage={onReplaceNodeImage}
           />
         ) : selectedEdge ? (
           <EdgeInspectorForm

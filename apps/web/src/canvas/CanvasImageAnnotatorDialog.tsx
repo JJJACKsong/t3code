@@ -1,0 +1,1032 @@
+import type {
+  CanvasAnnotationColor,
+  CanvasAnnotationPoint,
+  CanvasImageAnnotation,
+  CanvasNode,
+  EnvironmentId,
+} from "@t3tools/contracts";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
+import {
+  ArrowUpRightIcon,
+  DownloadIcon,
+  GitBranchPlusIcon,
+  MapPinIcon,
+  MousePointer2Icon,
+  PencilIcon,
+  Redo2Icon,
+  SquareIcon,
+  Trash2Icon,
+  TypeIcon,
+  Undo2Icon,
+  XIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type WheelEvent,
+} from "react";
+import { useAssetUrlState } from "~/assets/assetUrls";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
+import { Spinner } from "~/components/ui/spinner";
+import { Textarea } from "~/components/ui/textarea";
+import { toastManager } from "~/components/ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { m } from "~/i18n/messages";
+import { isEditableFocused } from "~/lib/editableFocus";
+import { cn } from "~/lib/utils";
+import {
+  CanvasAnnotationOverlay,
+  renderAnnotatedImageToBlob,
+  type AnnotationHandleKind,
+} from "./CanvasAnnotationOverlay";
+import { ANNOTATION_COLOR_HEX, ANNOTATION_COLOR_LABELS } from "./CanvasPresentation";
+import {
+  CANVAS_ANNOTATION_COLOR_OPTIONS,
+  clampUnit,
+  nextAnnotationId,
+  normalizeAnnotationRect,
+  simplifyFreehandPoints,
+  translateCanvasAnnotation,
+} from "./canvas.logic";
+import styles from "./canvas.module.css";
+
+type AnnotatorTool = "select" | "pin" | "rect" | "arrow" | "freehand" | "text";
+
+type DragInteraction =
+  | {
+      readonly mode: "draw-rect";
+      readonly start: CanvasAnnotationPoint;
+    }
+  | {
+      readonly mode: "draw-arrow";
+      readonly start: CanvasAnnotationPoint;
+    }
+  | {
+      readonly mode: "draw-freehand";
+      readonly points: CanvasAnnotationPoint[];
+    }
+  | {
+      readonly mode: "move";
+      readonly id: string;
+      readonly start: CanvasAnnotationPoint;
+      readonly original: CanvasImageAnnotation;
+      readonly snapshotBefore: CanvasImageAnnotation[];
+      moved: boolean;
+    }
+  | {
+      readonly mode: "resize";
+      readonly id: string;
+      readonly handle: AnnotationHandleKind;
+      readonly original: CanvasImageAnnotation;
+      readonly snapshotBefore: CanvasImageAnnotation[];
+      moved: boolean;
+    };
+
+const ANNOTATION_KIND_LABELS: Record<CanvasImageAnnotation["kind"], string> = {
+  pin: msg("Pin", { $context: "canvas image annotation" }),
+  rect: msg("Box", { $context: "canvas image annotation" }),
+  arrow: msg("Arrow", { $context: "canvas image annotation" }),
+  freehand: msg("Draw", { $context: "canvas image annotation" }),
+  text: msg("Text", { $context: "canvas image annotation" }),
+};
+
+function AnnotationKindIcon({
+  kind,
+  className = "size-3.5 shrink-0",
+}: {
+  readonly kind: CanvasImageAnnotation["kind"];
+  readonly className?: string;
+}) {
+  switch (kind) {
+    case "pin":
+      return <MapPinIcon aria-hidden className={className} />;
+    case "rect":
+      return <SquareIcon aria-hidden className={className} />;
+    case "arrow":
+      return <ArrowUpRightIcon aria-hidden className={className} />;
+    case "freehand":
+      return <PencilIcon aria-hidden className={className} />;
+    case "text":
+      return <TypeIcon aria-hidden className={className} />;
+  }
+}
+
+function resizeAnnotation(
+  original: CanvasImageAnnotation,
+  handle: AnnotationHandleKind,
+  point: CanvasAnnotationPoint,
+): CanvasImageAnnotation {
+  if (original.kind === "rect") {
+    const left = original.x;
+    const top = original.y;
+    const right = original.x + original.width;
+    const bottom = original.y + original.height;
+    const nextRect =
+      handle === "nw"
+        ? normalizeAnnotationRect(point, { x: right, y: bottom })
+        : handle === "ne"
+          ? normalizeAnnotationRect({ x: left, y: point.y }, { x: point.x, y: bottom })
+          : handle === "sw"
+            ? normalizeAnnotationRect({ x: point.x, y: top }, { x: right, y: point.y })
+            : normalizeAnnotationRect({ x: left, y: top }, point);
+    return { ...original, ...nextRect };
+  }
+  if (original.kind === "arrow") {
+    if (handle === "start") {
+      return { ...original, x: clampUnit(point.x), y: clampUnit(point.y) };
+    }
+    if (handle === "end") {
+      return { ...original, x2: clampUnit(point.x), y2: clampUnit(point.y) };
+    }
+  }
+  return original;
+}
+
+export interface CanvasImageAnnotatorDialogProps {
+  readonly environmentId: EnvironmentId;
+  readonly node: CanvasNode;
+  readonly initialAnnotationId?: string | null;
+  readonly saving: boolean;
+  readonly onClose: () => void;
+  readonly onSave: (annotations: ReadonlyArray<CanvasImageAnnotation>) => Promise<boolean>;
+  readonly onBranchAnnotationToNode?: (
+    annotation: CanvasImageAnnotation,
+    index: number,
+  ) => Promise<boolean>;
+}
+
+export function CanvasImageAnnotatorDialog({
+  environmentId,
+  node,
+  initialAnnotationId = null,
+  saving,
+  onClose,
+  onSave,
+  onBranchAnnotationToNode,
+}: CanvasImageAnnotatorDialogProps) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const image = node.image;
+  const resource = image
+    ? ({ _tag: "attachment", attachmentId: image.attachmentId } as const)
+    : null;
+  const assetState = useAssetUrlState(environmentId, resource);
+  const imageSrc = assetState._tag === "Success" ? assetState.url : null;
+
+  const [annotations, setAnnotations] = useState<CanvasImageAnnotation[]>(() => [
+    ...(image?.annotations ?? []),
+  ]);
+  const [undoStack, setUndoStack] = useState<CanvasImageAnnotation[][]>([]);
+  const [redoStack, setRedoStack] = useState<CanvasImageAnnotation[][]>([]);
+  const [tool, setTool] = useState<AnnotatorTool>(() => (initialAnnotationId ? "select" : "pin"));
+  const [color, setColor] = useState<CanvasAnnotationColor>("rose");
+  const [selectedId, setSelectedId] = useState<string | null>(initialAnnotationId);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<CanvasImageAnnotation | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [branchingId, setBranchingId] = useState<string | null>(null);
+
+  const imageFrameRef = useRef<HTMLDivElement | null>(null);
+  const interactionRef = useRef<DragInteraction | null>(null);
+  const noteInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
+
+  const initialSerialized = JSON.stringify(image?.annotations ?? []);
+  const currentSerialized = JSON.stringify(annotations);
+  const isDirty = currentSerialized !== initialSerialized;
+
+  const pushHistory = (prev: CanvasImageAnnotation[]) => {
+    setUndoStack((stack) => [...stack.slice(-39), prev]);
+    setRedoStack([]);
+  };
+
+  const commitChange = (next: CanvasImageAnnotation[], snapshotBefore = annotations) => {
+    pushHistory(snapshotBefore);
+    setAnnotations(next);
+  };
+
+  const focusNoteSoon = (id: string) => {
+    requestAnimationFrame(() => {
+      const el = noteInputRefs.current.get(id);
+      if (el) {
+        el.focus();
+        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    });
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1]!;
+    setUndoStack((stack) => stack.slice(0, -1));
+    setRedoStack((stack) => [...stack, annotations]);
+    setAnnotations(previous);
+    if (selectedId && !previous.some((item) => item.id === selectedId)) {
+      setSelectedId(null);
+    }
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1]!;
+    setRedoStack((stack) => stack.slice(0, -1));
+    setUndoStack((stack) => [...stack, annotations]);
+    setAnnotations(next);
+  };
+
+  const handleDeleteAnnotation = (id: string) => {
+    commitChange(annotations.filter((item) => item.id !== id));
+    if (selectedId === id) {
+      setSelectedId(null);
+    }
+  };
+
+  const handleSave = async () => {
+    const ok = await onSave(annotations);
+    if (ok) {
+      onClose();
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scoped annotator tool, undo/redo, save, and delete shortcuts
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!saving) {
+          void handleSave();
+        }
+        return;
+      }
+
+      if (isEditableFocused(event.target)) return;
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        event.stopPropagation();
+        handleRedo();
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+      const key = event.key.toLowerCase();
+      if (key === "v") setTool("select");
+      else if (key === "p" || key === "1") setTool("pin");
+      else if (key === "r" || key === "2") setTool("rect");
+      else if (key === "a" || key === "3") setTool("arrow");
+      else if (key === "d" || key === "4") setTool("freehand");
+      else if (key === "t" || key === "5") setTool("text");
+      else if ((event.key === "Backspace" || event.key === "Delete") && selectedId) {
+        event.preventDefault();
+        event.stopPropagation();
+        handleDeleteAnnotation(selectedId);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  });
+
+  if (!image) return null;
+
+  const clientToUnit = (clientX: number, clientY: number): CanvasAnnotationPoint | null => {
+    const rect = imageFrameRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: clampUnit((clientX - rect.left) / rect.width),
+      y: clampUnit((clientY - rect.top) / rect.height),
+    };
+  };
+
+  const handleStagePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const pt = clientToUnit(event.clientX, event.clientY);
+    if (!pt) return;
+
+    if (tool === "select") {
+      setSelectedId(null);
+      return;
+    }
+
+    if (tool === "pin" || tool === "text") {
+      const id = nextAnnotationId(annotations);
+      const created: CanvasImageAnnotation =
+        tool === "pin"
+          ? { id, kind: "pin", x: pt.x, y: pt.y, color, text: "" }
+          : { id, kind: "text", x: pt.x, y: pt.y, color, text: "" };
+      commitChange([...annotations, created]);
+      setSelectedId(id);
+      focusNoteSoon(id);
+      return;
+    }
+
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (tool === "rect") {
+      interactionRef.current = { mode: "draw-rect", start: pt };
+      setDraft({
+        id: "draft",
+        kind: "rect",
+        ...normalizeAnnotationRect(pt, pt),
+        color,
+        text: "",
+      });
+    } else if (tool === "arrow") {
+      interactionRef.current = { mode: "draw-arrow", start: pt };
+      setDraft({
+        id: "draft",
+        kind: "arrow",
+        x: pt.x,
+        y: pt.y,
+        x2: pt.x,
+        y2: pt.y,
+        color,
+        text: "",
+      });
+    } else if (tool === "freehand") {
+      interactionRef.current = { mode: "draw-freehand", points: [pt] };
+      setDraft({
+        id: "draft",
+        kind: "freehand",
+        points: [pt, pt],
+        color,
+        text: "",
+      });
+    }
+  };
+
+  const handleAnnotationPointerDown = (
+    event: PointerEvent<SVGGElement>,
+    annotation: CanvasImageAnnotation,
+  ) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    setSelectedId(annotation.id);
+    if (tool !== "select") {
+      setTool("select");
+    }
+    const pt = clientToUnit(event.clientX, event.clientY);
+    if (!pt) return;
+    imageFrameRef.current?.setPointerCapture(event.pointerId);
+    interactionRef.current = {
+      mode: "move",
+      id: annotation.id,
+      start: pt,
+      original: annotation,
+      snapshotBefore: annotations,
+      moved: false,
+    };
+  };
+
+  const handleHandlePointerDown = (
+    event: PointerEvent<SVGCircleElement>,
+    annotation: CanvasImageAnnotation,
+    handle: AnnotationHandleKind,
+  ) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    setSelectedId(annotation.id);
+    imageFrameRef.current?.setPointerCapture(event.pointerId);
+    interactionRef.current = {
+      mode: "resize",
+      id: annotation.id,
+      handle,
+      original: annotation,
+      snapshotBefore: annotations,
+      moved: false,
+    };
+  };
+
+  const handleStagePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const active = interactionRef.current;
+    if (!active) return;
+    const pt = clientToUnit(event.clientX, event.clientY);
+    if (!pt) return;
+
+    if (active.mode === "draw-rect") {
+      setDraft({
+        id: "draft",
+        kind: "rect",
+        ...normalizeAnnotationRect(active.start, pt),
+        color,
+        text: "",
+      });
+    } else if (active.mode === "draw-arrow") {
+      setDraft({
+        id: "draft",
+        kind: "arrow",
+        x: active.start.x,
+        y: active.start.y,
+        x2: pt.x,
+        y2: pt.y,
+        color,
+        text: "",
+      });
+    } else if (active.mode === "draw-freehand") {
+      const prev = active.points[active.points.length - 1]!;
+      const dx = pt.x - prev.x;
+      const dy = pt.y - prev.y;
+      if (dx * dx + dy * dy >= 0.00002) {
+        active.points.push(pt);
+        setDraft({
+          id: "draft",
+          kind: "freehand",
+          points: active.points.length >= 2 ? [...active.points] : [active.points[0]!, pt],
+          color,
+          text: "",
+        });
+      }
+    } else if (active.mode === "move") {
+      const dx = pt.x - active.start.x;
+      const dy = pt.y - active.start.y;
+      if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001) {
+        active.moved = true;
+      }
+      const moved = translateCanvasAnnotation(active.original, dx, dy);
+      setAnnotations((current) => current.map((item) => (item.id === active.id ? moved : item)));
+    } else if (active.mode === "resize") {
+      active.moved = true;
+      const resized = resizeAnnotation(active.original, active.handle, pt);
+      setAnnotations((current) => current.map((item) => (item.id === active.id ? resized : item)));
+    }
+  };
+
+  const handleStagePointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const active = interactionRef.current;
+    if (!active) return;
+    interactionRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+
+    const pt = clientToUnit(event.clientX, event.clientY);
+    setDraft(null);
+
+    if (active.mode === "draw-rect" && pt) {
+      const rect = normalizeAnnotationRect(active.start, pt);
+      if (rect.width >= 0.012 || rect.height >= 0.012) {
+        const id = nextAnnotationId(annotations);
+        const created: CanvasImageAnnotation = {
+          id,
+          kind: "rect",
+          ...rect,
+          color,
+          text: "",
+        };
+        commitChange([...annotations, created]);
+        setSelectedId(id);
+        focusNoteSoon(id);
+      }
+    } else if (active.mode === "draw-arrow" && pt) {
+      const dist = Math.hypot(pt.x - active.start.x, pt.y - active.start.y);
+      if (dist >= 0.015) {
+        const id = nextAnnotationId(annotations);
+        const created: CanvasImageAnnotation = {
+          id,
+          kind: "arrow",
+          x: active.start.x,
+          y: active.start.y,
+          x2: pt.x,
+          y2: pt.y,
+          color,
+          text: "",
+        };
+        commitChange([...annotations, created]);
+        setSelectedId(id);
+        focusNoteSoon(id);
+      }
+    } else if (active.mode === "draw-freehand") {
+      const simplified = simplifyFreehandPoints(active.points);
+      if (simplified.length >= 2) {
+        const id = nextAnnotationId(annotations);
+        const created: CanvasImageAnnotation = {
+          id,
+          kind: "freehand",
+          points: simplified,
+          color,
+          text: "",
+        };
+        commitChange([...annotations, created]);
+        setSelectedId(id);
+      }
+    } else if ((active.mode === "move" || active.mode === "resize") && active.moved) {
+      pushHistory(active.snapshotBefore);
+    }
+  };
+
+  const handleStageWheel = (event: WheelEvent<HTMLDivElement>) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
+    setZoom((current) => Math.max(0.5, Math.min(3, Math.round(current * factor * 100) / 100)));
+  };
+
+  const handleExportPng = async () => {
+    if (!imageSrc || exporting) return;
+    setExporting(true);
+    const blob = await renderAnnotatedImageToBlob({
+      imageUrl: imageSrc,
+      imageWidth: image.width,
+      imageHeight: image.height,
+      annotations,
+    }).finally(() => setExporting(false));
+
+    if (!blob) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Failed to export annotated image")),
+      });
+      return;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    const safeName = (node.title.trim() || "canvas-image").replace(/[^\w\u4e00-\u9fa5-]+/g, "-");
+    link.download = `${safeName}-annotated.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toastManager.add({
+      type: "success",
+      title: m(msg("Exported annotated PNG")),
+    });
+  };
+
+  const handleBranch = async (annotation: CanvasImageAnnotation, index: number) => {
+    if (!onBranchAnnotationToNode || branchingId !== null) return;
+    setBranchingId(annotation.id);
+    await onBranchAnnotationToNode(annotation, index).finally(() => setBranchingId(null));
+  };
+
+  const toolButtons: ReadonlyArray<{
+    readonly id: AnnotatorTool;
+    readonly label: string;
+    readonly shortcut: string;
+    readonly icon: typeof MousePointer2Icon;
+  }> = [
+    { id: "select", label: gt("Select / Move"), shortcut: "V", icon: MousePointer2Icon },
+    { id: "pin", label: gt("Pin note"), shortcut: "P", icon: MapPinIcon },
+    { id: "rect", label: gt("Rectangle"), shortcut: "R", icon: SquareIcon },
+    { id: "arrow", label: gt("Arrow"), shortcut: "A", icon: ArrowUpRightIcon },
+    { id: "freehand", label: gt("Freehand pen"), shortcut: "D", icon: PencilIcon },
+    { id: "text", label: gt("Text label"), shortcut: "T", icon: TypeIcon },
+  ];
+
+  const stageCursorClass = tool === "select" ? "cursor-default" : "cursor-crosshair";
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving) onClose();
+      }}
+    >
+      <DialogPopup variant="media" showCloseButton={false}>
+        <div
+          className={cn(
+            styles.annotatorSurface,
+            "flex flex-col overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-2xl",
+          )}
+        >
+          {/* Top bar */}
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="min-w-0 truncate text-sm">
+                <DialogTitle>{node.title}</DialogTitle>
+              </div>
+              <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                {Math.round(image.width)}×{Math.round(image.height)}
+              </span>
+              {isDirty ? (
+                <Badge variant="warning" size="sm">
+                  <T>Unsaved</T>
+                </Badge>
+              ) : null}
+            </div>
+
+            {/* Drawing tool palette */}
+            <div className="flex flex-wrap items-center gap-1">
+              {toolButtons.map((entry) => {
+                const Icon = entry.icon;
+                const active = tool === entry.id;
+                return (
+                  <Tooltip key={entry.id}>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          size="compact"
+                          variant={active ? "secondary" : "ghost"}
+                          aria-label={entry.label}
+                          aria-pressed={active}
+                          onClick={() => setTool(entry.id)}
+                        />
+                      }
+                    >
+                      <Icon />
+                      <span className="hidden md:inline">{entry.label}</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom">
+                      {entry.label} ({entry.shortcut})
+                    </TooltipPopup>
+                  </Tooltip>
+                );
+              })}
+
+              <div className="mx-1 h-4 w-px bg-border" />
+
+              {/* Color swatches */}
+              <div className="flex items-center gap-1">
+                {CANVAS_ANNOTATION_COLOR_OPTIONS.map((swatch) => {
+                  const active = color === swatch;
+                  return (
+                    <button
+                      key={swatch}
+                      type="button"
+                      aria-label={resolve(ANNOTATION_COLOR_LABELS[swatch])}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setColor(swatch);
+                        if (selectedId) {
+                          commitChange(
+                            annotations.map((item) =>
+                              item.id === selectedId ? { ...item, color: swatch } : item,
+                            ),
+                          );
+                        }
+                      }}
+                      style={{ backgroundColor: ANNOTATION_COLOR_HEX[swatch].stroke }}
+                      className={cn(
+                        "size-5 cursor-pointer rounded-full border border-background/80 transition-transform hover:scale-110",
+                        active && "ring-2 ring-primary ring-offset-1 ring-offset-card",
+                      )}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="mx-1 h-4 w-px bg-border" />
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={undoStack.length === 0}
+                      aria-label={gt("Undo")}
+                      onClick={handleUndo}
+                    />
+                  }
+                >
+                  <Undo2Icon />
+                </TooltipTrigger>
+                <TooltipPopup side="bottom">{gt("Undo")}</TooltipPopup>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={redoStack.length === 0}
+                      aria-label={gt("Redo")}
+                      onClick={handleRedo}
+                    />
+                  }
+                >
+                  <Redo2Icon />
+                </TooltipTrigger>
+                <TooltipPopup side="bottom">{gt("Redo")}</TooltipPopup>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={!imageSrc || exporting}
+                      aria-label={gt("Export annotated PNG")}
+                      onClick={() => void handleExportPng()}
+                    />
+                  }
+                >
+                  {exporting ? <Spinner className="size-3.5" /> : <DownloadIcon />}
+                </TooltipTrigger>
+                <TooltipPopup side="bottom">{gt("Export annotated PNG")}</TooltipPopup>
+              </Tooltip>
+
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt("Close", { $context: "button, closes the dialog" })}
+                disabled={saving}
+                onClick={onClose}
+              >
+                <XIcon />
+              </Button>
+            </div>
+          </header>
+
+          {/* Body: Interactive Stage + Annotation List */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+            {/* Left: Interactive image canvas */}
+            <div
+              onWheel={handleStageWheel}
+              className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40"
+            >
+              <div className="scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-auto p-5">
+                {imageSrc === null ? (
+                  <Spinner className="size-6" />
+                ) : (
+                  <div
+                    className={cn(
+                      styles.imageStage,
+                      "flex h-full w-full items-center justify-center",
+                    )}
+                  >
+                    <div
+                      ref={imageFrameRef}
+                      style={
+                        {
+                          "--canvas-image-aspect": String(image.width / image.height),
+                          transform: zoom === 1 ? undefined : `scale(${zoom})`,
+                          transformOrigin: "center center",
+                        } as CSSProperties
+                      }
+                      onPointerDown={handleStagePointerDown}
+                      onPointerMove={handleStagePointerMove}
+                      onPointerUp={handleStagePointerUp}
+                      className={cn(
+                        styles.imageAspectFrame,
+                        stageCursorClass,
+                        "relative shrink-0 touch-none overflow-hidden rounded-lg border border-border bg-background shadow-sm select-none",
+                      )}
+                    >
+                      <img
+                        src={imageSrc}
+                        alt={node.title}
+                        draggable={false}
+                        className="block h-full w-full object-fill select-none"
+                      />
+                      <CanvasAnnotationOverlay
+                        imageWidth={image.width}
+                        imageHeight={image.height}
+                        annotations={annotations}
+                        draftAnnotation={draft}
+                        selectedId={selectedId}
+                        hoveredId={hoveredId}
+                        interactive
+                        idPrefix={`annotator-${node.id}`}
+                        onAnnotationPointerDown={handleAnnotationPointerDown}
+                        onHandlePointerDown={handleHandlePointerDown}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Bottom floating zoom bar */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-card/95 px-2 py-1 shadow-xs/5">
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt("Zoom out")}
+                    onClick={() =>
+                      setZoom((current) => Math.max(0.5, Math.round((current - 0.25) * 100) / 100))
+                    }
+                  >
+                    <ZoomOutIcon />
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => setZoom(1)}
+                    className="min-w-12 cursor-pointer rounded px-1.5 py-0.5 text-center font-mono text-2xs text-foreground tabular-nums hover:bg-accent"
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt("Zoom in")}
+                    onClick={() =>
+                      setZoom((current) => Math.min(3, Math.round((current + 0.25) * 100) / 100))
+                    }
+                  >
+                    <ZoomInIcon />
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Annotation notes panel */}
+            <aside className="flex h-60 shrink-0 flex-col border-t border-border bg-background md:h-auto md:w-84 md:border-t-0 md:border-l">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
+                <span className="text-xs font-medium text-foreground">
+                  <T>
+                    Annotations (<Var>{annotations.length}</Var>)
+                  </T>
+                </span>
+
+                {annotations.length > 0 ? (
+                  confirmClearAll ? (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="micro"
+                        variant="destructive"
+                        onClick={() => {
+                          commitChange([]);
+                          setSelectedId(null);
+                          setConfirmClearAll(false);
+                        }}
+                      >
+                        <T>Clear</T>
+                      </Button>
+                      <Button
+                        size="micro"
+                        variant="outline"
+                        onClick={() => setConfirmClearAll(false)}
+                      >
+                        <T>Cancel</T>
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      size="micro"
+                      variant="ghost-destructive"
+                      onClick={() => setConfirmClearAll(true)}
+                    >
+                      <T>Clear all</T>
+                    </Button>
+                  )
+                ) : null}
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-3">
+                {annotations.length === 0 ? (
+                  <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
+                    <MapPinIcon aria-hidden className="size-5 opacity-60" />
+                    <p>
+                      <T>
+                        Click anywhere on the image to drop a numbered pin, or switch to Box, Arrow,
+                        Pen, or Text to mark regions.
+                      </T>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {annotations.map((annotation, index) => {
+                      const selected = selectedId === annotation.id;
+                      const colors = ANNOTATION_COLOR_HEX[annotation.color];
+                      return (
+                        <div
+                          key={annotation.id}
+                          onClick={() => setSelectedId(annotation.id)}
+                          onMouseEnter={() => setHoveredId(annotation.id)}
+                          onMouseLeave={() => setHoveredId(null)}
+                          className={cn(
+                            "flex flex-col gap-2 rounded-lg border p-2.5 transition-colors",
+                            selected
+                              ? "border-primary bg-primary/5"
+                              : "border-border bg-card hover:border-foreground/25",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                style={{
+                                  backgroundColor: colors.stroke,
+                                  color: colors.textOnFill,
+                                }}
+                                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-2xs font-bold tabular-nums"
+                              >
+                                {index + 1}
+                              </span>
+                              <AnnotationKindIcon
+                                kind={annotation.kind}
+                                className="size-3.5 text-muted-foreground"
+                              />
+                              <span className="text-xs font-medium text-foreground">
+                                {resolve(ANNOTATION_KIND_LABELS[annotation.kind])}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              {onBranchAnnotationToNode ? (
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={
+                                      <Button
+                                        size="icon-xs"
+                                        variant="ghost"
+                                        disabled={branchingId === annotation.id}
+                                        aria-label={gt("Branch annotation as canvas node")}
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          void handleBranch(annotation, index);
+                                        }}
+                                      />
+                                    }
+                                  >
+                                    {branchingId === annotation.id ? (
+                                      <Spinner className="size-3" />
+                                    ) : (
+                                      <GitBranchPlusIcon />
+                                    )}
+                                  </TooltipTrigger>
+                                  <TooltipPopup side="top">
+                                    {gt("Branch annotation as canvas node")}
+                                  </TooltipPopup>
+                                </Tooltip>
+                              ) : null}
+
+                              <Button
+                                size="icon-xs"
+                                variant="ghost-destructive"
+                                aria-label={gt("Delete annotation")}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  handleDeleteAnnotation(annotation.id);
+                                }}
+                              >
+                                <Trash2Icon />
+                              </Button>
+                            </div>
+                          </div>
+
+                          <Textarea
+                            ref={(el) => {
+                              if (el) noteInputRefs.current.set(annotation.id, el);
+                              else noteInputRefs.current.delete(annotation.id);
+                            }}
+                            rows={2}
+                            size="sm"
+                            value={annotation.text}
+                            onFocus={() => setSelectedId(annotation.id)}
+                            onChange={(event) => {
+                              const nextText = event.target.value;
+                              setAnnotations((current) =>
+                                current.map((item) =>
+                                  item.id === annotation.id ? { ...item, text: nextText } : item,
+                                ),
+                              );
+                            }}
+                            placeholder={
+                              annotation.kind === "text"
+                                ? gt("Type label shown on image...")
+                                : gt("Add note or feedback for this mark...")
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </aside>
+          </div>
+
+          {/* Footer */}
+          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-4 py-2.5">
+            <span className="hidden text-2xs text-muted-foreground sm:inline">
+              <T>Shortcuts: V Select · P Pin · R Box · A Arrow · D Pen · T Text · Del Remove</T>
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              <Button size="sm" variant="outline" disabled={saving} onClick={onClose}>
+                <T>Cancel</T>
+              </Button>
+              <Button
+                size="sm"
+                variant="default"
+                disabled={saving}
+                onClick={() => void handleSave()}
+              >
+                {saving ? <Spinner className="size-3.5" /> : null}
+                <span>
+                  <T>Save annotations</T>
+                </span>
+              </Button>
+            </div>
+          </footer>
+        </div>
+      </DialogPopup>
+    </Dialog>
+  );
+}

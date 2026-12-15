@@ -298,3 +298,128 @@ it.effect(
       expect(yield* fs.exists(`${directory}/taskboard.sqlite`)).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "migrates legacy canvas_nodes table, claims pending image uploads, persists annotations, and cleans up removed images",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-canvas-img-test-" });
+      const filename = `${directory}/canvas.sqlite`;
+      const attachmentsDir = `${directory}/attachments`;
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+
+      // Seed a legacy v1 schema without 'image' kind or image_json column.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.unsafe(`CREATE TABLE canvases (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+          viewport_x REAL NOT NULL DEFAULT 0, viewport_y REAL NOT NULL DEFAULT 0, viewport_zoom REAL NOT NULL DEFAULT 1 CHECK(viewport_zoom>0), created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+        yield* sql.unsafe(`CREATE TABLE canvas_nodes (
+          id TEXT NOT NULL, canvas_id INTEGER NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK(kind IN ('idea','question','decision','note','group')), title TEXT NOT NULL, body TEXT NOT NULL,
+          parent_id TEXT, linked_task_id INTEGER, color TEXT NOT NULL CHECK(color IN ('neutral','blue','green','amber','rose')),
+          x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL CHECK(width>0), height REAL NOT NULL CHECK(height>0),
+          created_by TEXT NOT NULL CHECK(created_by IN ('user','agent')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(canvas_id,id))`);
+        yield* sql.unsafe(`CREATE TABLE canvas_edges (
+          id TEXT NOT NULL, canvas_id INTEGER NOT NULL REFERENCES canvases(id) ON DELETE CASCADE, source_id TEXT NOT NULL, target_id TEXT NOT NULL,
+          label TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('flow','branch','conflict','ref')), created_by TEXT NOT NULL CHECK(created_by IN ('user','agent')),
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(canvas_id,id), CHECK(source_id<>target_id),
+          FOREIGN KEY(canvas_id,source_id) REFERENCES canvas_nodes(canvas_id,id) ON DELETE CASCADE,
+          FOREIGN KEY(canvas_id,target_id) REFERENCES canvas_nodes(canvas_id,id) ON DELETE CASCADE)`);
+        yield* sql`INSERT INTO canvases (id,title,description,created_at,updated_at) VALUES (1,'Legacy','', '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`;
+        yield* sql`INSERT INTO canvas_nodes (id,canvas_id,kind,title,body,parent_id,linked_task_id,color,x,y,width,height,created_by,created_at,updated_at)
+          VALUES ('n1',1,'idea','Existing','',NULL,NULL,'neutral',0,0,240,140,'user','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })), Effect.scoped);
+
+      const pendingId = "pending-11111111-1111-4111-8111-111111111111";
+      yield* fs.writeFile(`${attachmentsDir}/${pendingId}.png`, new Uint8Array([137, 80, 78, 71]));
+
+      yield* Effect.gen(function* () {
+        const store = yield* Store.CanvasStore;
+        const before = yield* store.get({ id: 1 });
+        expect(before.nodes).toHaveLength(1);
+        expect(before.nodes[0]?.image).toBeNull();
+
+        const added = yield* store.batchMutate({
+          id: 1,
+          nodes: [
+            {
+              id: "n2",
+              kind: "image",
+              title: "Homepage screenshot",
+              image: {
+                attachmentId: pendingId,
+                width: 1200,
+                height: 800,
+                annotations: [
+                  { id: "a1", kind: "pin", x: 0.5, y: 0.25, color: "rose", text: "Fix alignment" },
+                ],
+              },
+            },
+          ],
+        });
+        const imgNode = added.nodes.find((n) => n.id === "n2")!;
+        expect(imgNode.kind).toBe("image");
+        expect(imgNode.image?.attachmentId).toMatch(/^canvas-1-/);
+        expect(imgNode.image?.annotations).toHaveLength(1);
+        expect(added.markdown).toContain("#1 [pin @ 50%,25%] Fix alignment");
+        expect(yield* fs.exists(`${attachmentsDir}/${pendingId}.png`)).toBe(false);
+        expect(yield* fs.exists(`${attachmentsDir}/${imgNode.image!.attachmentId}.png`)).toBe(true);
+
+        // Updating annotations preserves the claimed attachment file.
+        const updated = yield* store.batchMutate({
+          id: 1,
+          nodes: [
+            {
+              id: "n2",
+              image: {
+                ...imgNode.image!,
+                annotations: [
+                  ...imgNode.image!.annotations,
+                  {
+                    id: "a2",
+                    kind: "rect",
+                    x: 0.1,
+                    y: 0.2,
+                    width: 0.3,
+                    height: 0.4,
+                    color: "blue",
+                    text: "Hero section",
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        expect(updated.nodes.find((n) => n.id === "n2")?.image?.annotations).toHaveLength(2);
+        expect(yield* fs.exists(`${attachmentsDir}/${imgNode.image!.attachmentId}.png`)).toBe(true);
+
+        // Reject foreign attachment IDs.
+        const foreignErr = yield* Effect.flip(
+          store.batchMutate({
+            id: 1,
+            nodes: [
+              {
+                kind: "image",
+                title: "Stolen",
+                image: {
+                  attachmentId: "thread-9-22222222-2222-4222-8222-222222222222",
+                  width: 100,
+                  height: 100,
+                  annotations: [],
+                },
+              },
+            ],
+          }),
+        );
+        expect(foreignErr.reason).toBe("invalid_input");
+
+        // Deleting the image node removes its attachment file on disk.
+        yield* store.batchMutate({ id: 1, deleteNodeIds: ["n2"] });
+        expect(yield* fs.exists(`${attachmentsDir}/${imgNode.image!.attachmentId}.png`)).toBe(
+          false,
+        );
+      }).pipe(Effect.provide(Store.layerFromPath(filename, { attachmentsDir })), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

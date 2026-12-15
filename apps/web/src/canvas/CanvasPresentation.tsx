@@ -1,9 +1,15 @@
-import type { CanvasEdgeKind, CanvasNodeColor, CanvasNodeKind } from "@t3tools/contracts";
+import type {
+  CanvasAnnotationColor,
+  CanvasEdgeKind,
+  CanvasNodeColor,
+  CanvasNodeKind,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
 import {
   CheckCircle2Icon,
   FolderIcon,
   HelpCircleIcon,
+  ImageIcon,
   LightbulbIcon,
   StickyNoteIcon,
 } from "lucide-react";
@@ -17,6 +23,28 @@ export const NODE_KIND_LABELS: Record<CanvasNodeKind, string> = {
   decision: msg("Decision"),
   note: msg("Note", { $context: "canvas node kind" }),
   group: msg("Group"),
+  image: msg("Image"),
+};
+
+export const ANNOTATION_COLOR_LABELS: Record<CanvasAnnotationColor, string> = {
+  rose: msg("Red"),
+  amber: msg("Amber"),
+  blue: msg("Blue"),
+  green: msg("Green"),
+  purple: msg("Purple"),
+  neutral: msg("Ink"),
+};
+
+export const ANNOTATION_COLOR_HEX: Record<
+  CanvasAnnotationColor,
+  { readonly stroke: string; readonly textOnFill: string }
+> = {
+  rose: { stroke: "#ef4444", textOnFill: "#ffffff" },
+  amber: { stroke: "#f59e0b", textOnFill: "#18181b" },
+  blue: { stroke: "#3b82f6", textOnFill: "#ffffff" },
+  green: { stroke: "#22c55e", textOnFill: "#ffffff" },
+  purple: { stroke: "#a855f7", textOnFill: "#ffffff" },
+  neutral: { stroke: "#18181b", textOnFill: "#ffffff" },
 };
 
 export const NODE_COLOR_LABELS: Record<CanvasNodeColor, string> = {
@@ -83,5 +111,7 @@ export function CanvasNodeKindIcon({
       return <StickyNoteIcon aria-hidden className={className} />;
     case "group":
       return <FolderIcon aria-hidden className={className} />;
+    case "image":
+      return <ImageIcon aria-hidden className={className} />;
   }
 }

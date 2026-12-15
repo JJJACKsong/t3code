@@ -137,3 +137,17 @@
 .desktopSidePanel {
   width: 23rem;
 }
+
+.imageStage {
+  container-type: size;
+}
+
+.imageAspectFrame {
+  width: min(100cqw, calc(100cqh * var(--canvas-image-aspect, 1)));
+  height: min(100cqh, calc(100cqw / var(--canvas-image-aspect, 1)));
+}
+
+.annotatorSurface {
+  width: min(94vw, 76rem);
+  height: min(90vh, 54rem);
+}

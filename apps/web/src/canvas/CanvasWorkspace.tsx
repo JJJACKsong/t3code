@@ -5,7 +5,14 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { Canvas, CanvasNode, CanvasSnapshot, EnvironmentId } from "@t3tools/contracts";
+import {
+  computeCanvasImageNodeSize,
+  type Canvas,
+  type CanvasImageAnnotation,
+  type CanvasNode,
+  type CanvasSnapshot,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import {
   Background,
   BackgroundVariant,
@@ -33,13 +40,23 @@ import {
   CheckIcon,
   CopyIcon,
   FolderPlusIcon,
+  ImagePlusIcon,
   ListTreeIcon,
   NetworkIcon,
   PlusIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useContext, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+  type MouseEvent,
+} from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import {
@@ -58,8 +75,11 @@ import { isEditableFocused } from "~/lib/editableFocus";
 import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
 import { CanvasCustomEdge } from "./CanvasCustomEdge";
 import { CanvasGroupNode } from "./CanvasGroupNode";
+import { CanvasImageAnnotatorDialog } from "./CanvasImageAnnotatorDialog";
+import { CanvasImageNode } from "./CanvasImageNode";
 import { CanvasNodeCard } from "./CanvasNodeCard";
 import { CanvasSidePanel, type CanvasSidePanelTab } from "./CanvasSidePanel";
+import { extractImageFilesFromDataTransfer, uploadCanvasImageFile } from "./canvasImageUpload";
 import {
   DEFAULT_GROUP_HEIGHT,
   DEFAULT_GROUP_WIDTH,
@@ -73,6 +93,7 @@ import {
   clearSettledTransientOverrides,
   collectMoveNodesPayload,
   computeDivergentNodePosition,
+  computeImageInsertPositions,
   filterExplicitDeleteSelection,
   isSameViewport,
   nextElementId,
@@ -93,6 +114,7 @@ const EMPTY_CANVAS_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<CanvasSnapshot>
 const NODE_TYPES = {
   canvasCard: CanvasNodeCard,
   canvasGroup: CanvasGroupNode,
+  canvasImage: CanvasImageNode,
 };
 
 const EDGE_TYPES = {
@@ -206,12 +228,23 @@ function CanvasBoardEditor({
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [creatingTaskForNodeId, setCreatingTaskForNodeId] = useState<string | null>(null);
+  const [uploadingImagesCount, setUploadingImagesCount] = useState(0);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [annotatingTarget, setAnnotatingTarget] = useState<{
+    readonly nodeId: string;
+    readonly annotationId: string | null;
+  } | null>(null);
 
   const resizingIdsRef = useRef<Set<string>>(new Set());
   const nextTransientTokenRef = useRef(1);
   const positionTokensRef = useRef<Map<string, number>>(new Map());
   const sizeTokensRef = useRef<Map<string, number>>(new Map());
   const viewportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragDepthRef = useRef(0);
+  const lastPointerClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const insertImageInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceImageInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceImageTargetIdRef = useRef<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears debounced viewport timer on unmount
   useEffect(() => {
@@ -279,10 +312,13 @@ function CanvasBoardEditor({
     ? toFlowNodes(
         detail.nodes,
         {
+          environmentId,
           onCommitTitle: (id, title) => void handleCommitNodeTitle(id, title),
           onCancelEdit: () => setEditingNodeId(null),
           onStartEdit: (id) => setEditingNodeId(id),
           onOpenLinkedTask,
+          onOpenAnnotator: (nodeId, annotationId) =>
+            setAnnotatingTarget({ nodeId, annotationId: annotationId ?? null }),
         },
         editingNodeId,
         selectedNodeIds,
@@ -310,6 +346,224 @@ function CanvasBoardEditor({
   const primarySelectedNode = selectedNodes.length === 1 ? selectedNodes[0]! : null;
   const primarySelectedEdge =
     selectedNodes.length === 0 && selectedEdges.length === 1 ? selectedEdges[0]! : null;
+  const annotatingNode =
+    annotatingTarget && detail
+      ? (detail.nodes.find((node) => node.id === annotatingTarget.nodeId && node.image !== null) ??
+        null)
+      : null;
+
+  const resolveViewportCenterFlowPos = () => {
+    const paneEl = document.querySelector<HTMLElement>("[data-t3-canvas-flow]");
+    const rect = paneEl?.getBoundingClientRect();
+    return rect
+      ? reactFlow.screenToFlowPosition({
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        })
+      : { x: 160, y: 160 };
+  };
+
+  const insertImageFiles = async (
+    files: ReadonlyArray<File>,
+    options?: {
+      readonly clientPoint?: { readonly x: number; readonly y: number } | null;
+      readonly parentId?: string | null;
+    },
+  ) => {
+    if (!detail || files.length === 0) return;
+    setUploadingImagesCount((count) => count + files.length);
+    const fallbackTitle = m(msg("Image"));
+    const results = await Promise.all(
+      files.map((file) =>
+        uploadCanvasImageFile({
+          registry,
+          environmentId,
+          file,
+          fallbackTitle,
+        }),
+      ),
+    ).finally(() => {
+      setUploadingImagesCount((count) => Math.max(0, count - files.length));
+    });
+
+    const uploaded = results.filter((entry) => entry.ok);
+    const failed = results.filter((entry) => !entry.ok);
+    for (const err of failed) {
+      toastManager.add({ type: "error", title: err.error });
+    }
+    if (uploaded.length === 0) return;
+
+    const origin = options?.clientPoint
+      ? reactFlow.screenToFlowPosition(options.clientPoint)
+      : resolveViewportCenterFlowPos();
+    const sizes = uploaded.map((item) => computeCanvasImageNodeSize(item.width, item.height));
+    const positions = computeImageInsertPositions({ origin, sizes });
+    const existingIds = new Set(detail.nodes.map((node) => node.id));
+    const createdIds: string[] = [];
+    const nodePatches = uploaded.map((item, index) => {
+      const id = nextElementId("n", existingIds);
+      existingIds.add(id);
+      createdIds.push(id);
+      const size = sizes[index]!;
+      const pos = positions[index]!;
+      return {
+        id,
+        kind: "image" as const,
+        title: item.title,
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+        parentId: options?.parentId ?? null,
+        image: {
+          attachmentId: item.attachmentId,
+          width: item.width,
+          height: item.height,
+          annotations: [],
+        },
+      };
+    });
+
+    const ok = await runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      { id: detail.canvas.id, nodes: nodePatches, actor: "user" },
+      m(msg("Failed to insert image")),
+    );
+    if (ok) {
+      setSelectedNodeIds(new Set(createdIds));
+      setSelectedEdgeIds(new Set());
+      toastManager.add({
+        type: "success",
+        title:
+          uploaded.length === 1
+            ? m(msg("Inserted image onto canvas"))
+            : m(msg("Inserted {count} images onto canvas", { count: uploaded.length })),
+      });
+    }
+  };
+
+  const replaceNodeImageFile = async (nodeId: string, file: File) => {
+    if (!detail) return;
+    setUploadingImagesCount((count) => count + 1);
+    const result = await uploadCanvasImageFile({
+      registry,
+      environmentId,
+      file,
+      fallbackTitle: m(msg("Image")),
+    }).finally(() => {
+      setUploadingImagesCount((count) => Math.max(0, count - 1));
+    });
+
+    if (!result.ok) {
+      toastManager.add({ type: "error", title: result.error });
+      return;
+    }
+
+    const size = computeCanvasImageNodeSize(result.width, result.height);
+    const ok = await runCanvasCommand(
+      canvasEnvironment.upsertNode,
+      {
+        canvasId: detail.canvas.id,
+        node: {
+          id: nodeId,
+          width: size.width,
+          height: size.height,
+          image: {
+            attachmentId: result.attachmentId,
+            width: result.width,
+            height: result.height,
+            annotations: [],
+          },
+        },
+        actor: "user",
+      },
+      m(msg("Failed to replace image")),
+    );
+    if (ok) {
+      toastManager.add({ type: "success", title: m(msg("Replaced image")) });
+    }
+  };
+
+  const handleSaveAnnotations = async (
+    node: CanvasNode,
+    annotations: ReadonlyArray<CanvasImageAnnotation>,
+  ): Promise<boolean> => {
+    if (!detail || !node.image) return false;
+    const ok = await runCanvasCommand(
+      canvasEnvironment.upsertNode,
+      {
+        canvasId: detail.canvas.id,
+        node: {
+          id: node.id,
+          image: {
+            ...node.image,
+            annotations,
+          },
+        },
+        actor: "user",
+      },
+      m(msg("Failed to save image annotations")),
+    );
+    if (ok) {
+      toastManager.add({ type: "success", title: m(msg("Saved image annotations")) });
+    }
+    return ok;
+  };
+
+  const handleBranchAnnotationToNode = async (
+    sourceNode: CanvasNode,
+    annotation: CanvasImageAnnotation,
+    index: number,
+  ): Promise<boolean> => {
+    if (!detail) return false;
+    const nodeId = nextElementId(
+      "n",
+      detail.nodes.map((node) => node.id),
+    );
+    const edgeId = nextElementId(
+      "e",
+      detail.edges.map((edge) => edge.id),
+    );
+    const { x, y, parentId } = computeDivergentNodePosition({
+      anchor: sourceNode,
+      direction: "right",
+      existingNodes: detail.nodes,
+    });
+    const noteText = annotation.text.trim();
+    const firstLine = noteText.split("\n")[0]?.trim() ?? "";
+    const title = firstLine
+      ? firstLine.length > 64
+        ? `${firstLine.slice(0, 61)}...`
+        : firstLine
+      : m(msg("Annotation #{number}", { number: index + 1 }));
+    const body = noteText.length > firstLine.length ? noteText : "";
+
+    const ok = await runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      {
+        id: detail.canvas.id,
+        nodes: [{ id: nodeId, kind: "idea", title, body, x, y, parentId }],
+        edges: [
+          {
+            id: edgeId,
+            sourceId: sourceNode.id,
+            targetId: nodeId,
+            label: `#${index + 1}`,
+            kind: "ref",
+          },
+        ],
+        actor: "user",
+      },
+      m(msg("Failed to create node from annotation")),
+    );
+    if (ok) {
+      toastManager.add({
+        type: "success",
+        title: m(msg("Created connected node from annotation #{number}", { number: index + 1 })),
+      });
+    }
+    return ok;
+  };
 
   const spawnConnectedIdea = async (anchor: CanvasNode, direction: "left" | "right") => {
     if (!detail) return;
@@ -348,9 +602,10 @@ function CanvasBoardEditor({
     }
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Tab/Shift+Tab/Escape keyboard shortcuts scoped to the mounted canvas
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Tab/Shift+Tab/Escape and clipboard image paste shortcuts scoped to the mounted canvas
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (annotatingTarget !== null) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableFocused(event.target)) return;
       if (!detail) return;
@@ -366,8 +621,22 @@ function CanvasBoardEditor({
       }
     };
 
+    const onPaste = (event: ClipboardEvent) => {
+      if (annotatingTarget !== null) return;
+      if (!detail) return;
+      if (isEditableFocused(event.target)) return;
+      const files = extractImageFilesFromDataTransfer(event.clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      void insertImageFiles(files, { clientPoint: lastPointerClientRef.current });
+    };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("paste", onPaste);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("paste", onPaste);
+    };
   });
 
   const scheduleViewportSave = (viewport: Viewport) => {
@@ -700,7 +969,7 @@ function CanvasBoardEditor({
     const targetEl = event.target instanceof HTMLElement ? event.target : null;
     if (
       targetEl?.closest(
-        ".react-flow__node-canvasCard, .react-flow__edge, .react-flow__edgelabel-renderer, .react-flow__panel, .react-flow__controls, .react-flow__minimap, input, textarea, button",
+        ".react-flow__node-canvasCard, .react-flow__node-canvasImage, .react-flow__edge, .react-flow__edgelabel-renderer, .react-flow__panel, .react-flow__controls, .react-flow__minimap, input, textarea, button",
       )
     ) {
       return;
@@ -731,6 +1000,71 @@ function CanvasBoardEditor({
         setEditingNodeId(nodeId);
       }
     });
+  };
+
+  const handleFlowDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDraggingFiles(true);
+  };
+
+  const handleFlowDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+
+  const handleFlowDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingFiles(false);
+    }
+  };
+
+  const handleFlowDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDraggingFiles(false);
+
+    const files = extractImageFilesFromDataTransfer(event.dataTransfer);
+    if (files.length === 0) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Only image files can be dropped onto the canvas.")),
+      });
+      return;
+    }
+
+    const targetEl = event.target instanceof HTMLElement ? event.target : null;
+    const groupEl = targetEl?.closest<HTMLElement>("[data-canvas-group-id]");
+    const parentId = groupEl?.dataset.canvasGroupId ?? null;
+    void insertImageFiles(files, {
+      clientPoint: { x: event.clientX, y: event.clientY },
+      parentId,
+    });
+  };
+
+  const handleInsertImageFileInput = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = "";
+    if (files.length > 0) {
+      void insertImageFiles(files);
+    }
+  };
+
+  const handleReplaceImageFileInput = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    const targetNodeId = replaceImageTargetIdRef.current;
+    event.target.value = "";
+    replaceImageTargetIdRef.current = null;
+    if (file && targetNodeId) {
+      void replaceNodeImageFile(targetNodeId, file);
+    }
   };
 
   const handleAddCenterNode = async () => {
@@ -1099,6 +1433,34 @@ function CanvasBoardEditor({
             </span>
           </Button>
 
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!detail || busyAction || uploadingImagesCount > 0}
+            onClick={() => insertImageInputRef.current?.click()}
+          >
+            {uploadingImagesCount > 0 ? <Spinner className="size-3.5" /> : <ImagePlusIcon />}
+            <span>
+              <T>Image</T>
+            </span>
+          </Button>
+
+          <input
+            ref={insertImageInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={handleInsertImageFileInput}
+          />
+          <input
+            ref={replaceImageInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleReplaceImageFileInput}
+          />
+
           <Tooltip>
             <TooltipTrigger
               render={
@@ -1197,7 +1559,20 @@ function CanvasBoardEditor({
           </div>
         ) : (
           <>
-            <div data-t3-canvas-flow="" className="relative min-w-0 flex-1">
+            <div
+              data-t3-canvas-flow=""
+              onDragEnter={handleFlowDragEnter}
+              onDragOver={handleFlowDragOver}
+              onDragLeave={handleFlowDragLeave}
+              onDrop={handleFlowDrop}
+              onPointerMove={(event) => {
+                lastPointerClientRef.current = { x: event.clientX, y: event.clientY };
+              }}
+              onPointerLeave={() => {
+                lastPointerClientRef.current = null;
+              }}
+              className="relative min-w-0 flex-1"
+            >
               <ReactFlow
                 nodes={flowNodes}
                 edges={flowEdges}
@@ -1232,12 +1607,23 @@ function CanvasBoardEditor({
                 <MiniMap pannable zoomable className="max-sm:hidden" />
               </ReactFlow>
 
+              {isDraggingFiles ? (
+                <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 backdrop-blur-xs">
+                  <div className="flex items-center gap-2 rounded-full border border-primary/40 bg-card/95 px-4 py-2 text-sm font-medium text-foreground shadow-sm">
+                    <ImagePlusIcon aria-hidden className="size-4 text-primary" />
+                    <span>
+                      <T>Drop images to insert onto canvas</T>
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+
               {detail.nodes.length === 0 ? (
                 <div className="pointer-events-none absolute inset-x-0 bottom-16 flex justify-center px-4">
                   <div className="rounded-full border border-border bg-card/90 px-3.5 py-1.5 text-xs text-muted-foreground shadow-xs/5">
                     <T>
-                      Double-click anywhere to add an idea, or select a node and press Tab to
-                      branch.
+                      Double-click to add an idea, drag or paste images (Cmd/Ctrl+V), or press Tab
+                      to branch.
                     </T>
                   </div>
                 </div>
@@ -1245,6 +1631,7 @@ function CanvasBoardEditor({
             </div>
 
             <CanvasSidePanel
+              environmentId={environmentId}
               open={sidePanelOpen}
               tab={sidePanelTab}
               detail={detail}
@@ -1297,12 +1684,34 @@ function CanvasBoardEditor({
               }
               onPromoteNodeToTask={handlePromoteNodeToTask}
               onOpenLinkedTask={onOpenLinkedTask}
+              onOpenAnnotator={(nodeId, annotationId) =>
+                setAnnotatingTarget({ nodeId, annotationId: annotationId ?? null })
+              }
+              onReplaceNodeImage={(nodeId) => {
+                replaceImageTargetIdRef.current = nodeId;
+                replaceImageInputRef.current?.click();
+              }}
               onFocusNode={handleFocusNode}
               onCopyMarkdown={handleCopyMarkdown}
             />
           </>
         )}
       </div>
+
+      {annotatingNode ? (
+        <CanvasImageAnnotatorDialog
+          key={`${detail!.canvas.id}:${annotatingNode.id}`}
+          environmentId={environmentId}
+          node={annotatingNode}
+          initialAnnotationId={annotatingTarget?.annotationId ?? null}
+          saving={busyAction}
+          onClose={() => setAnnotatingTarget(null)}
+          onSave={(annotations) => handleSaveAnnotations(annotatingNode, annotations)}
+          onBranchAnnotationToNode={(annotation, index) =>
+            handleBranchAnnotationToNode(annotatingNode, annotation, index)
+          }
+        />
+      ) : null}
 
       {/* Status bar summary */}
       {detail ? (
@@ -1313,7 +1722,10 @@ function CanvasBoardEditor({
             </T>
           </span>
           <span className="hidden sm:inline">
-            <T>Double-click canvas: new idea · Tab: branch right · Shift+Tab: precede left</T>
+            <T>
+              Double-click: new idea · Drop/Paste (Cmd/Ctrl+V): insert image · Double-click image:
+              annotate
+            </T>
           </span>
         </footer>
       ) : null}

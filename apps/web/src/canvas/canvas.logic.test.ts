@@ -1,4 +1,9 @@
-import type { CanvasDetail, CanvasEdge, CanvasNode } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type CanvasDetail,
+  type CanvasEdge,
+  type CanvasNode,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   EMPTY_TRANSIENT_OVERRIDES,
@@ -6,19 +11,26 @@ import {
   buildCanvasAgentPrompt,
   buildCanvasOutline,
   buildCanvasThreadTitle,
+  buildFreehandSvgPath,
   clearSettledTransientOverrides,
   clearSubmittedCanvasDraftOverrides,
   collectMoveNodesPayload,
   computeDivergentNodePosition,
+  computeImageInsertPositions,
   filterExplicitDeleteSelection,
+  nextAnnotationId,
   nextElementId,
+  normalizeAnnotationRect,
   resolveCanvasNodeDraftFields,
   resolveEdgeHandles,
   shouldSubmitCanvasDraftField,
+  simplifyFreehandPoints,
   toFlowNodes,
+  translateCanvasAnnotation,
   updateCanvasDraftOverride,
   type TransientFlowOverrides,
 } from "./canvas.logic";
+import { deriveCanvasImageTitle, isCanvasImageFile } from "./canvasImageUpload";
 
 function makeNode(overrides: Partial<CanvasNode> = {}): CanvasNode {
   return {
@@ -29,6 +41,7 @@ function makeNode(overrides: Partial<CanvasNode> = {}): CanvasNode {
     body: "",
     parentId: null,
     linkedTaskId: null,
+    image: null,
     color: "neutral",
     x: 100,
     y: 120,
@@ -57,10 +70,12 @@ function makeEdge(overrides: Partial<CanvasEdge> = {}): CanvasEdge {
 }
 
 const noopHandlers = {
+  environmentId: EnvironmentId.make("env-local"),
   onCommitTitle: () => {},
   onCancelEdit: () => {},
   onStartEdit: () => {},
   onOpenLinkedTask: () => {},
+  onOpenAnnotator: () => {},
 };
 
 describe("canvas coordinate mapping & group drag moves", () => {
@@ -352,5 +367,88 @@ describe("group deletion filtering & revision-independent drag overrides", () =>
     );
     expect(afterCurrentSettle.positions.has("n1")).toBe(false);
     void serverRev1;
+  });
+});
+
+describe("image nodes, multi-image placement, and annotation geometry", () => {
+  it("maps image nodes to canvasImage flow node type", () => {
+    const imageNode = makeNode({
+      id: "n5",
+      kind: "image",
+      title: "Landing screenshot",
+      image: {
+        attachmentId: "canvas-1-11111111-1111-4111-8111-111111111111",
+        width: 1280,
+        height: 720,
+        annotations: [],
+      },
+    });
+    const flowNodes = toFlowNodes([imageNode], noopHandlers, null);
+    expect(flowNodes[0]?.type).toBe("canvasImage");
+  });
+
+  it("allocates annotation IDs, normalizes rects, simplifies freehand strokes, and clamps translations", () => {
+    expect(nextAnnotationId([{ id: "a1" }, { id: "a4" }])).toBe("a5");
+    expect(normalizeAnnotationRect({ x: 0.7, y: 0.6 }, { x: 0.2, y: 0.1 })).toEqual({
+      x: 0.2,
+      y: 0.1,
+      width: 0.5,
+      height: 0.5,
+    });
+
+    const densePoints = Array.from({ length: 300 }, (_, i) => ({ x: i / 299, y: 0.5 }));
+    const simplified = simplifyFreehandPoints(densePoints, 0.001, 50);
+    expect(simplified.length).toBeLessThanOrEqual(50);
+    expect(simplified[0]).toEqual({ x: 0, y: 0.5 });
+    expect(simplified[simplified.length - 1]).toEqual({ x: 1, y: 0.5 });
+    expect(buildFreehandSvgPath(simplified.slice(0, 3), 1000, 500)).toContain("M 0.0 250.0");
+
+    const movedRect = translateCanvasAnnotation(
+      {
+        id: "a1",
+        kind: "rect",
+        x: 0.8,
+        y: 0.8,
+        width: 0.15,
+        height: 0.15,
+        color: "rose",
+        text: "",
+      },
+      0.5,
+      0.5,
+    );
+    expect(movedRect).toMatchObject({ x: 0.85, y: 0.85 });
+
+    const movedArrow = translateCanvasAnnotation(
+      { id: "a2", kind: "arrow", x: 0.1, y: 0.1, x2: 0.4, y2: 0.3, color: "blue", text: "" },
+      -0.5,
+      0.2,
+    );
+    expect(movedArrow).toMatchObject({ x: 0, y: 0.3, x2: 0.3, y2: 0.5 });
+  });
+
+  it("places single and multiple dropped images without overlap and derives clean titles", () => {
+    const single = computeImageInsertPositions({
+      origin: { x: 500, y: 400 },
+      sizes: [{ width: 300, height: 200 }],
+    });
+    expect(single).toEqual([{ x: 350, y: 300 }]);
+
+    const multi = computeImageInsertPositions({
+      origin: { x: 500, y: 400 },
+      sizes: [
+        { width: 300, height: 200 },
+        { width: 320, height: 220 },
+      ],
+    });
+    expect(multi).toHaveLength(2);
+    expect(multi[1]!.x).toBeGreaterThanOrEqual(multi[0]!.x + 320);
+
+    expect(isCanvasImageFile({ name: "photo.png", type: "image/png" })).toBe(true);
+    expect(isCanvasImageFile({ name: "photo.HEIC", type: "" })).toBe(true);
+    expect(isCanvasImageFile({ name: "icon.svg", type: "image/svg+xml" })).toBe(false);
+    expect(isCanvasImageFile({ name: "notes.txt", type: "text/plain" })).toBe(false);
+    expect(deriveCanvasImageTitle({ name: "homepage-v2.png" }, "Image")).toBe("homepage-v2");
+    expect(deriveCanvasImageTitle({ name: "image.png" }, "Image")).toBe("Image");
   });
 });

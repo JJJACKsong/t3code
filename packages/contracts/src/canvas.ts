@@ -6,10 +6,26 @@ import {
   EnvironmentAuthorizationError,
 } from "./auth.ts";
 
-export const CanvasNodeKind = Schema.Literals(["idea", "question", "decision", "note", "group"]);
+export const CanvasNodeKind = Schema.Literals([
+  "idea",
+  "question",
+  "decision",
+  "note",
+  "group",
+  "image",
+]);
 export type CanvasNodeKind = typeof CanvasNodeKind.Type;
 export const CanvasNodeColor = Schema.Literals(["neutral", "blue", "green", "amber", "rose"]);
 export type CanvasNodeColor = typeof CanvasNodeColor.Type;
+export const CanvasAnnotationColor = Schema.Literals([
+  "rose",
+  "amber",
+  "blue",
+  "green",
+  "purple",
+  "neutral",
+]);
+export type CanvasAnnotationColor = typeof CanvasAnnotationColor.Type;
 export const CanvasEdgeKind = Schema.Literals(["flow", "branch", "conflict", "ref"]);
 export type CanvasEdgeKind = typeof CanvasEdgeKind.Type;
 export const CanvasActor = Schema.Literals(["user", "agent"]);
@@ -24,7 +40,62 @@ export const CanvasElementId = Schema.String.check(
 );
 const finite = Schema.Number.check(Schema.isFinite());
 const positive = finite.check(Schema.isGreaterThan(0));
+const unit = finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(1));
+const positiveUnit = unit.check(Schema.isGreaterThan(0));
 const title = Schema.String.check(Schema.isPattern(/\S/));
+export const CanvasAnnotationPoint = Schema.Struct({ x: unit, y: unit });
+export type CanvasAnnotationPoint = typeof CanvasAnnotationPoint.Type;
+const annotationBase = {
+  id: CanvasElementId,
+  color: CanvasAnnotationColor,
+  text: Schema.String,
+};
+export const CanvasImageAnnotation = Schema.Union([
+  Schema.Struct({
+    ...annotationBase,
+    kind: Schema.Literal("pin"),
+    x: unit,
+    y: unit,
+  }),
+  Schema.Struct({
+    ...annotationBase,
+    kind: Schema.Literal("rect"),
+    x: unit,
+    y: unit,
+    width: positiveUnit,
+    height: positiveUnit,
+  }),
+  Schema.Struct({
+    ...annotationBase,
+    kind: Schema.Literal("arrow"),
+    x: unit,
+    y: unit,
+    x2: unit,
+    y2: unit,
+  }),
+  Schema.Struct({
+    ...annotationBase,
+    kind: Schema.Literal("text"),
+    x: unit,
+    y: unit,
+  }),
+  Schema.Struct({
+    ...annotationBase,
+    kind: Schema.Literal("freehand"),
+    points: Schema.Array(CanvasAnnotationPoint).check(
+      Schema.isMinLength(2),
+      Schema.isMaxLength(256),
+    ),
+  }),
+]);
+export type CanvasImageAnnotation = typeof CanvasImageAnnotation.Type;
+export const CanvasImageData = Schema.Struct({
+  attachmentId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,160}$/)),
+  width: positive,
+  height: positive,
+  annotations: Schema.Array(CanvasImageAnnotation),
+});
+export type CanvasImageData = typeof CanvasImageData.Type;
 export const CanvasViewport = Schema.Struct({ x: finite, y: finite, zoom: positive });
 export const Canvas = Schema.Struct({
   id: CanvasId,
@@ -43,6 +114,7 @@ export const CanvasNode = Schema.Struct({
   body: Schema.String,
   parentId: Schema.NullOr(CanvasElementId),
   linkedTaskId: Schema.NullOr(CanvasId),
+  image: Schema.NullOr(CanvasImageData),
   color: CanvasNodeColor,
   x: finite,
   y: finite,
@@ -99,6 +171,7 @@ export const CanvasNodeInput = Schema.Struct({
   body: Schema.optional(Schema.String),
   parentId: Schema.optional(Schema.NullOr(CanvasElementId)),
   linkedTaskId: Schema.optional(Schema.NullOr(CanvasId)),
+  image: Schema.optional(Schema.NullOr(CanvasImageData)),
   color: Schema.optional(CanvasNodeColor),
   x: Schema.optional(finite),
   y: Schema.optional(finite),
@@ -240,6 +313,51 @@ export const canvasRpcs = [
 ] as const;
 const orderId = (a: { id: string }, b: { id: string }) =>
   a.id.localeCompare(b.id, "en", { numeric: true });
+const pct = (value: number) => `${Math.round(value * 100)}%`;
+export function computeCanvasImageNodeSize(
+  imageWidth: number,
+  imageHeight: number,
+): { readonly width: number; readonly height: number } {
+  const safeWidth = Number.isFinite(imageWidth) && imageWidth > 0 ? imageWidth : 360;
+  const safeHeight = Number.isFinite(imageHeight) && imageHeight > 0 ? imageHeight : 240;
+  const aspect = safeWidth / safeHeight;
+  let displayWidth = 360;
+  let displayHeight = displayWidth / aspect;
+  if (displayHeight > 300) {
+    displayHeight = 300;
+    displayWidth = displayHeight * aspect;
+  }
+  if (displayWidth < 240) {
+    displayWidth = 240;
+    displayHeight = Math.min(340, displayWidth / aspect);
+  }
+  if (displayHeight < 130) {
+    displayHeight = 130;
+  }
+  return {
+    width: Math.round(displayWidth) + 16,
+    height: Math.round(displayHeight) + 52,
+  };
+}
+const formatCanvasAnnotationLine = (annotation: CanvasImageAnnotation, index: number): string => {
+  const note = annotation.text.trim().replaceAll(/\s*\n\s*/g, " ");
+  const suffix = note ? ` ${note}` : "";
+  switch (annotation.kind) {
+    case "pin":
+      return `#${index + 1} [pin @ ${pct(annotation.x)},${pct(annotation.y)}]${suffix}`;
+    case "rect":
+      return `#${index + 1} [rect @ ${pct(annotation.x)},${pct(annotation.y)}→${pct(Math.min(1, annotation.x + annotation.width))},${pct(Math.min(1, annotation.y + annotation.height))}]${suffix}`;
+    case "arrow":
+      return `#${index + 1} [arrow @ ${pct(annotation.x)},${pct(annotation.y)}→${pct(annotation.x2)},${pct(annotation.y2)}]${suffix}`;
+    case "text":
+      return `#${index + 1} [text @ ${pct(annotation.x)},${pct(annotation.y)}]${suffix}`;
+    case "freehand": {
+      const xs = annotation.points.map((p) => p.x);
+      const ys = annotation.points.map((p) => p.y);
+      return `#${index + 1} [freehand @ ${pct(Math.min(...xs))},${pct(Math.min(...ys))}..${pct(Math.max(...xs))},${pct(Math.max(...ys))}]${suffix}`;
+    }
+  }
+};
 export function renderCanvasMarkdown(
   detail: Pick<CanvasDetail, "canvas" | "nodes" | "edges">,
   options?: { includeGeometry?: boolean },
@@ -263,6 +381,14 @@ export function renderCanvasMarkdown(
       `${prefix}- [${node.id} · ${node.kind}] ${line(node.title)}${node.linkedTaskId === null ? "" : ` · 看板 #${node.linkedTaskId}`}`,
     );
     if (node.body) lines.push(...node.body.split("\n").map((s) => `${prefix}  ${s}`));
+    if (node.image) {
+      lines.push(
+        `${prefix}  image: ${node.image.attachmentId} (${Math.round(node.image.width)}×${Math.round(node.image.height)}${node.image.annotations.length > 0 ? ` · ${node.image.annotations.length} 条批注` : ""})`,
+      );
+      for (const [index, annotation] of node.image.annotations.entries()) {
+        lines.push(`${prefix}  - ${formatCanvasAnnotationLine(annotation, index)}`);
+      }
+    }
     if (options?.includeGeometry)
       lines.push(`${prefix}  geometry: (${node.x}, ${node.y}) ${node.width} × ${node.height}`);
     for (const child of nodes.filter((n) => n.parentId === node.id).sort(orderId))

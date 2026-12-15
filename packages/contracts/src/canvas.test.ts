@@ -13,6 +13,7 @@ const node = (id: string, patch: Partial<C.CanvasNode> = {}): C.CanvasNode => ({
   body: "",
   parentId: null,
   linkedTaskId: null,
+  image: null,
   color: "neutral",
   x: 10,
   y: 20,
@@ -147,5 +148,84 @@ describe("canvas contracts", () => {
     expect(result.every(Boolean)).toBe(true);
     expect(result).toHaveLength(3);
     expect(C.renderCanvasMarkdown({ canvas, nodes, edges: [] })).toContain("[g1 · group]");
+  });
+  it("validates image nodes, annotation geometry, sizing, and markdown summaries", () => {
+    const validImage: C.CanvasImageData = {
+      attachmentId: "canvas-1-12345678-1234-4123-8123-1234567890ab",
+      width: 1440,
+      height: 900,
+      annotations: [
+        { id: "a1", kind: "pin", x: 0.42, y: 0.18, color: "rose", text: "Increase headline size" },
+        {
+          id: "a2",
+          kind: "rect",
+          x: 0.1,
+          y: 0.6,
+          width: 0.5,
+          height: 0.25,
+          color: "blue",
+          text: "Tight spacing",
+        },
+        {
+          id: "a3",
+          kind: "arrow",
+          x: 0.2,
+          y: 0.3,
+          x2: 0.5,
+          y2: 0.5,
+          color: "amber",
+          text: "Align button",
+        },
+        { id: "a4", kind: "text", x: 0.7, y: 0.2, color: "green", text: "Keep this" },
+        {
+          id: "a5",
+          kind: "freehand",
+          points: [
+            { x: 0.1, y: 0.1 },
+            { x: 0.3, y: 0.2 },
+          ],
+          color: "purple",
+          text: "Sketch",
+        },
+      ],
+    };
+    expect(isCanvasNodeInput({ kind: "image", title: "Mockup", image: validImage })).toBe(true);
+    expect(
+      isCanvasNodeInput({
+        kind: "image",
+        title: "Bad pin",
+        image: {
+          ...validImage,
+          annotations: [{ id: "a1", kind: "pin", x: 1.5, y: 0.2, color: "rose", text: "" }],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isCanvasNodeInput({
+        kind: "image",
+        title: "Bad freehand",
+        image: {
+          ...validImage,
+          annotations: [
+            { id: "a1", kind: "freehand", points: [{ x: 0.1, y: 0.1 }], color: "rose", text: "" },
+          ],
+        },
+      }),
+    ).toBe(false);
+    const sized = C.computeCanvasImageNodeSize(1440, 900);
+    expect(sized.width).toBeGreaterThan(240);
+    expect(sized.height).toBeGreaterThan(180);
+    const md = C.renderCanvasMarkdown({
+      canvas,
+      nodes: [node("n1", { kind: "image", title: "Login Mockup", image: validImage })],
+      edges: [],
+    });
+    expect(md).toContain("[n1 · image] Login Mockup");
+    expect(md).toContain("1440×900 · 5 条批注");
+    expect(md).toContain("#1 [pin @ 42%,18%] Increase headline size");
+    expect(md).toContain("#2 [rect @ 10%,60%→60%,85%] Tight spacing");
+    expect(md).toContain("#3 [arrow @ 20%,30%→50%,50%] Align button");
+    expect(md).toContain("#4 [text @ 70%,20%] Keep this");
+    expect(md).toContain("#5 [freehand @ 10%,10%..30%,20%] Sketch");
   });
 });

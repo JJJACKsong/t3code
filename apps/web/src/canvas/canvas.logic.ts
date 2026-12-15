@@ -1,12 +1,16 @@
 import type {
   Canvas,
+  CanvasAnnotationColor,
+  CanvasAnnotationPoint,
   CanvasDetail,
   CanvasEdge,
   CanvasEdgeKind,
+  CanvasImageAnnotation,
   CanvasMoveNodesInput,
   CanvasNode,
   CanvasNodeColor,
   CanvasNodeKind,
+  EnvironmentId,
 } from "@t3tools/contracts";
 import type { Edge, Node } from "@xyflow/react";
 
@@ -23,10 +27,12 @@ const DIVERGE_GAP_X = 88;
 const COLLISION_GAP = 28;
 
 export interface CanvasFlowNodeHandlers {
+  readonly environmentId: EnvironmentId;
   readonly onCommitTitle: (id: string, title: string) => void;
   readonly onCancelEdit: () => void;
   readonly onStartEdit: (id: string) => void;
   readonly onOpenLinkedTask: (taskId: number) => void;
+  readonly onOpenAnnotator: (nodeId: string, annotationId?: string) => void;
 }
 
 export type CanvasFlowNodeData = CanvasFlowNodeHandlers & {
@@ -47,7 +53,7 @@ export type CanvasFlowEdgeData = CanvasFlowEdgeHandlers & {
   readonly isEditing: boolean;
 };
 
-export type CanvasFlowNode = Node<CanvasFlowNodeData, "canvasCard" | "canvasGroup">;
+export type CanvasFlowNode = Node<CanvasFlowNodeData, "canvasCard" | "canvasGroup" | "canvasImage">;
 export type CanvasFlowEdge = Edge<CanvasFlowEdgeData, "canvasEdge">;
 
 function compareElementIds(a: { readonly id: string }, b: { readonly id: string }): number {
@@ -125,7 +131,12 @@ export function toFlowNodes(
 
     return {
       id: node.id,
-      type: node.kind === "group" ? "canvasGroup" : "canvasCard",
+      type:
+        node.kind === "group"
+          ? "canvasGroup"
+          : node.kind === "image"
+            ? "canvasImage"
+            : "canvasCard",
       position,
       width: node.width,
       height: node.height,
@@ -503,6 +514,193 @@ export const CANVAS_NODE_KIND_OPTIONS: ReadonlyArray<CanvasNodeKind> = [
   "note",
   "group",
 ];
+
+export const CANVAS_ANNOTATION_COLOR_OPTIONS: ReadonlyArray<CanvasAnnotationColor> = [
+  "rose",
+  "amber",
+  "blue",
+  "green",
+  "purple",
+  "neutral",
+];
+
+export function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(1, Math.round(value * 10000) / 10000));
+}
+
+export function nextAnnotationId(
+  existing: ReadonlyArray<Pick<CanvasImageAnnotation, "id">>,
+): string {
+  let maxNumber = 0;
+  for (const item of existing) {
+    if (!item.id.startsWith("a")) continue;
+    const suffix = item.id.slice(1);
+    if (/^\d+$/.test(suffix)) {
+      const value = Number(suffix);
+      if (Number.isSafeInteger(value) && value > maxNumber) {
+        maxNumber = value;
+      }
+    }
+  }
+  return `a${maxNumber + 1}`;
+}
+
+export function normalizeAnnotationRect(
+  start: CanvasAnnotationPoint,
+  end: CanvasAnnotationPoint,
+): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } {
+  const x1 = clampUnit(Math.min(start.x, end.x));
+  const y1 = clampUnit(Math.min(start.y, end.y));
+  const x2 = clampUnit(Math.max(start.x, end.x));
+  const y2 = clampUnit(Math.max(start.y, end.y));
+  return {
+    x: x1,
+    y: y1,
+    width: Math.max(0.005, Math.round((x2 - x1) * 10000) / 10000),
+    height: Math.max(0.005, Math.round((y2 - y1) * 10000) / 10000),
+  };
+}
+
+export function simplifyFreehandPoints(
+  points: ReadonlyArray<CanvasAnnotationPoint>,
+  minDistance = 0.006,
+  maxPoints = 180,
+): CanvasAnnotationPoint[] {
+  if (points.length <= 2) {
+    return points.map((p) => ({ x: clampUnit(p.x), y: clampUnit(p.y) }));
+  }
+  const filtered: CanvasAnnotationPoint[] = [
+    { x: clampUnit(points[0]!.x), y: clampUnit(points[0]!.y) },
+  ];
+  const minDistSq = minDistance * minDistance;
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const pt = { x: clampUnit(points[i]!.x), y: clampUnit(points[i]!.y) };
+    const prev = filtered[filtered.length - 1]!;
+    const dx = pt.x - prev.x;
+    const dy = pt.y - prev.y;
+    if (dx * dx + dy * dy >= minDistSq) {
+      filtered.push(pt);
+    }
+  }
+  const last = {
+    x: clampUnit(points[points.length - 1]!.x),
+    y: clampUnit(points[points.length - 1]!.y),
+  };
+  const prev = filtered[filtered.length - 1]!;
+  if (filtered.length < 2 || last.x !== prev.x || last.y !== prev.y) {
+    filtered.push(last);
+  }
+  if (filtered.length <= maxPoints) {
+    return filtered;
+  }
+  const sampled: CanvasAnnotationPoint[] = [];
+  const step = (filtered.length - 1) / (maxPoints - 1);
+  for (let i = 0; i < maxPoints; i += 1) {
+    sampled.push(filtered[Math.min(filtered.length - 1, Math.round(i * step))]!);
+  }
+  return sampled;
+}
+
+export function buildFreehandSvgPath(
+  points: ReadonlyArray<CanvasAnnotationPoint>,
+  vbWidth: number,
+  vbHeight: number,
+): string {
+  if (points.length === 0) return "";
+  const first = points[0]!;
+  if (points.length === 1) {
+    return `M ${(first.x * vbWidth).toFixed(1)} ${(first.y * vbHeight).toFixed(1)}`;
+  }
+  const parts: string[] = [
+    `M ${(first.x * vbWidth).toFixed(1)} ${(first.y * vbHeight).toFixed(1)}`,
+  ];
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const curr = points[i]!;
+    const next = points[i + 1]!;
+    const midX = ((curr.x + next.x) / 2) * vbWidth;
+    const midY = ((curr.y + next.y) / 2) * vbHeight;
+    parts.push(
+      `Q ${(curr.x * vbWidth).toFixed(1)} ${(curr.y * vbHeight).toFixed(1)} ${midX.toFixed(1)} ${midY.toFixed(1)}`,
+    );
+  }
+  const last = points[points.length - 1]!;
+  parts.push(`L ${(last.x * vbWidth).toFixed(1)} ${(last.y * vbHeight).toFixed(1)}`);
+  return parts.join(" ");
+}
+
+export function translateCanvasAnnotation(
+  annotation: CanvasImageAnnotation,
+  dx: number,
+  dy: number,
+): CanvasImageAnnotation {
+  switch (annotation.kind) {
+    case "pin":
+    case "text":
+      return { ...annotation, x: clampUnit(annotation.x + dx), y: clampUnit(annotation.y + dy) };
+    case "rect": {
+      const nextX = clampUnit(Math.min(1 - annotation.width, Math.max(0, annotation.x + dx)));
+      const nextY = clampUnit(Math.min(1 - annotation.height, Math.max(0, annotation.y + dy)));
+      return { ...annotation, x: nextX, y: nextY };
+    }
+    case "arrow": {
+      const minX = Math.min(annotation.x, annotation.x2);
+      const maxX = Math.max(annotation.x, annotation.x2);
+      const minY = Math.min(annotation.y, annotation.y2);
+      const maxY = Math.max(annotation.y, annotation.y2);
+      const clampedDx = Math.max(-minX, Math.min(1 - maxX, dx));
+      const clampedDy = Math.max(-minY, Math.min(1 - maxY, dy));
+      return {
+        ...annotation,
+        x: clampUnit(annotation.x + clampedDx),
+        y: clampUnit(annotation.y + clampedDy),
+        x2: clampUnit(annotation.x2 + clampedDx),
+        y2: clampUnit(annotation.y2 + clampedDy),
+      };
+    }
+    case "freehand": {
+      const xs = annotation.points.map((p) => p.x);
+      const ys = annotation.points.map((p) => p.y);
+      const clampedDx = Math.max(-Math.min(...xs), Math.min(1 - Math.max(...xs), dx));
+      const clampedDy = Math.max(-Math.min(...ys), Math.min(1 - Math.max(...ys), dy));
+      return {
+        ...annotation,
+        points: annotation.points.map((p) => ({
+          x: clampUnit(p.x + clampedDx),
+          y: clampUnit(p.y + clampedDy),
+        })),
+      };
+    }
+  }
+}
+
+export function computeImageInsertPositions(input: {
+  readonly origin: { readonly x: number; readonly y: number };
+  readonly sizes: ReadonlyArray<{ readonly width: number; readonly height: number }>;
+}): Array<{ readonly x: number; readonly y: number }> {
+  const gap = 28;
+  const columns =
+    input.sizes.length <= 2
+      ? input.sizes.length
+      : Math.min(3, Math.ceil(Math.sqrt(input.sizes.length)));
+  if (input.sizes.length === 1) {
+    const first = input.sizes[0]!;
+    return [
+      {
+        x: Math.round(input.origin.x - first.width / 2),
+        y: Math.round(input.origin.y - first.height / 2),
+      },
+    ];
+  }
+  const cellWidth = Math.max(240, ...input.sizes.map((s) => s.width));
+  const cellHeight = Math.max(180, ...input.sizes.map((s) => s.height));
+  const startX = input.origin.x - (columns * cellWidth + (columns - 1) * gap) / 2;
+  const startY = input.origin.y - cellHeight / 2;
+  return input.sizes.map((_size, index) => ({
+    x: Math.round(startX + (index % columns) * (cellWidth + gap)),
+    y: Math.round(startY + Math.floor(index / columns) * (cellHeight + gap)),
+  }));
+}
 
 export const CANVAS_NODE_COLOR_OPTIONS: ReadonlyArray<CanvasNodeColor> = [
   "neutral",
