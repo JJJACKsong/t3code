@@ -3511,6 +3511,58 @@
   ],
   "619cbb610ee26f64": "开始做",
   "6bc19991cf88d121": "继续推进",
+  "805bf3d762fcf096": [
+    "等 #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "b252dd55f73fb328": [
+    "等 #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " +",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "1824ad743584f657": [
+    "联动 #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "c9a4858c0aa87c54": [
+    "联动 #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " +",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "1223b8573fe21522": [
+    "Related ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "243e70bacc5f2d79": "快录待做（支持 @仓名 标题）…",
   "bd408f6fefdbc688": "快录待做",
   "3bc2c37f1e58f9e8": "添加任务",
@@ -3546,6 +3598,15 @@
   "b8c5929cfaae5692": "明确下一步动作…",
   "fce5ecfd990d1a50": "为什么暂时搁置？",
   "421ab9bc258e72ce": "补充背景、约束条件或验收标准…",
+  "0538b6bc1ade7217": "Blocked by",
+  "5b2b9f7296cddea8": "Blocks",
+  "06eab97880c4b337": "Mutual",
+  "4e29dc94b7912b8d": "Related",
+  "c7700baab736cbf8": "Remove linked task",
+  "931721e1304bac3b": "Link relationship",
+  "f3427ca57d0bfd47": "Target task",
+  "14790403c82996cb": "No other tasks available",
+  "c4974947202c8a0e": "Select task…",
   "2217d53d120bbb51": "SHA",
   "952481b998cca4e4": "提交说明或变更摘要…",
   "abab8aa5d1f6e798": "添加推进备注…",
@@ -3559,6 +3620,15 @@
   "ded43a280aed9f20": "打开会话",
   "ecb840de2fc249ba": "Pull request",
   "dc159074d8b809e7": "收尾归档",
+  "3db5f5b313fb091d": [
+    "Note: mutually linked tasks are still open (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")."
+  ],
   "8cfe2880f5a567f1": "确认归档",
   "403115f9b777cf48": "搁置任务",
   "1a641889dcc8629c": "确认搁置",
@@ -3571,6 +3641,17 @@
   "2cd865c76bcf6a99": "背景与说明",
   "f5b66c481aa3e4df": "编辑",
   "39785bcdc315a7c9": "点击补充背景与验收标准…",
+  "26bfcdfa95b87db1": [
+    "Linked tasks (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "8b9686a3d5f3aae3": "No linked tasks yet.",
+  "23a899df3d776ed6": "Link",
   "a343757dfc141311": [
     "时间线 (",
     {
@@ -3671,6 +3752,43 @@
   "71b9193b58446f0f": "全部仓库",
   "5278f385fd9f8bf7": "连接一个环境以查看其任务看板。",
   "9bbecec926c3b695": "重试",
+  "0ed1f79e6a25c2a5": "已清理 {count, plural, =1 {1 个已合入 worktree} other {{count} 个已合入 worktree}}",
+  "a1c1c671bfb01b06": "保留 {count, plural, =1 {1 个 worktree} other {{count} 个 worktree}}（{reasons}）",
+  "1b67eac13c544968": "已清理 {cleanedCount, plural, =1 {1 个已合入 worktree} other {{cleanedCount} 个已合入 worktree}}，保留 {retainedCount} 个（{reasons}）",
+  "b80b33de18764a88": "任务 #{id} 已收尾",
+  "bd6789248636de8f": "任务收尾失败",
+  "566562f07c5b583f": "选择要收尾的任务",
+  "28c72072edf8ef08": "总结本次完成的内容…",
+  "a6dcba2e6cd14cb1": "选择拉取请求",
+  "4a63b72cbcff8841": "选择关联的 PR…",
+  "4de1478697fc7196": "未选择 PR",
+  "bfa3aa71798d4da0": "清空 PR 链接",
+  "b5cc97cde1d07dc0": "清空提交 SHA",
+  "56c83ffff6787cf4": "收尾归档",
+  "fd7ec0819b7570e9": "任务",
+  "f4e34975f7988bff": "完成总结",
+  "647f10cb52cda205": "PR 链接",
+  "2b54eec70022af5b": "已从当前会话 PR 自动回填",
+  "1682981a896ef684": "提交 SHA",
+  "8ed7dc988ddb9e3a": "正在读取 HEAD…",
+  "4ae1aa078e64c356": [
+    "已自动填入最新 HEAD (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "8acb6af76dc0cc20": [
+    "采用最新 HEAD (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
   "5ddd1acf7f519bbd": "无法将任务发送给智能体",
   "8193d8ceab543c82": "画板图片不可用",
   "aaf805560869175c": "无法附带画板图片",
@@ -3703,41 +3821,47 @@
   "fe5d2ae7fa3700c3": "创建任务",
   "066217798e6896ad": "Agent",
   "f66773e8f8474143": "用户",
-  "b80b33de18764a88": "任务 #{id} 已收尾",
-  "bd6789248636de8f": "任务收尾失败",
+  "a06eb47a82969918": "子智能体",
+  "b2aec34897a210ef": "已关单",
+  "358334a6db7e673e": "已移交",
+  "6cb33c2d03c43087": "已移除",
+  "aad888510f5c815c": "任务 #{id}",
+  "ab32dd65f939b49a": "收尾任务 #{id}",
+  "892659223ae550ed": "AgentTeam 任务树",
+  "c4469e6960767f0e": "worktree",
+  "f9ebe576c0d956d0": "收尾",
+  "d11979e04bbfa8c0": "AgentTeam 任务树",
+  "0c60e4d663e91c08": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 运行中"
+  ],
+  "0cd6a948710dc4f9": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 需关注"
+  ],
+  "ebec9d2abd9b4e3b": "临时派单",
+  "0aacb150f99bdd98": [
+    "已完成 (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "3a9ed65418d9a937": "任务 #{id} 及另外 {count, plural, =1 {1 个任务} other {{count} 个任务}}",
+  "8a37496315135036": "当前会话共 {count} 个任务",
   "1a29c978d2918138": "在看板中打开任务 #{id}",
   "69fcd8948444a991": "在看板中打开",
-  "28c72072edf8ef08": "总结本次完成的内容…",
-  "a6dcba2e6cd14cb1": "选择拉取请求",
-  "4a63b72cbcff8841": "选择关联的 PR…",
-  "4de1478697fc7196": "未选择 PR",
-  "bfa3aa71798d4da0": "清空 PR 链接",
-  "b5cc97cde1d07dc0": "清空提交 SHA",
-  "f9ebe576c0d956d0": "收尾",
-  "56c83ffff6787cf4": "收尾归档",
-  "f4e34975f7988bff": "完成总结",
-  "647f10cb52cda205": "PR 链接",
-  "2b54eec70022af5b": "已从当前会话 PR 自动回填",
-  "1682981a896ef684": "提交 SHA",
-  "8ed7dc988ddb9e3a": "正在读取 HEAD…",
-  "4ae1aa078e64c356": [
-    "已自动填入最新 HEAD (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ")"
-  ],
-  "8acb6af76dc0cc20": [
-    "采用最新 HEAD (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ")"
-  ],
+  "f94b63209ce67b80": "本会话任务",
   "108f12471a39b0e6": "{count, plural, one {{count} 分钟前} other {{count} 分钟前}}",
   "8ac1ad304d7ac496": "{count, plural, one {{count} 小时前} other {{count} 小时前}}",
   "f96657d22847e731": "{count, plural, one {{count} 天前} other {{count} 天前}}",
@@ -4554,7 +4678,6 @@
   "afe27891aab8cf37": "{label}：未就绪。",
   "2f77cc3105ddd7f8": "智能体提供方",
   "3b205a1c17c06fbd": "收藏",
-  "a06eb47a82969918": "子智能体",
   "d567966a45ff32be": "子智能体工作",
   "4740c38b2edd194d": "只读。这些子智能体无法接收消息。",
   "5a0125dd9241cdec": "加载中…",

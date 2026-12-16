@@ -594,3 +594,143 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
   await userEvent.wheel(list, { delta: { y: 300 } });
   await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
 });
+
+it("deduplicates absorbed app_owned dispatches while keeping provider_native, fork, and side chats", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const absorbedChild = ThreadId.make("child-absorbed");
+  const nativeChild = ThreadId.make("child-native");
+  const forkChild = ThreadId.make("child-fork");
+  const sideChat = ThreadId.make("child-side");
+  const remoteEnv = EnvironmentId.make("remote-env");
+  const remoteThread = ThreadId.make("remote-thread");
+
+  state.projection = {
+    ...projection,
+    subagents: [
+      {
+        id: NodeId.make("app-sub-1"),
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: "codex",
+        providerInstanceId: projection.thread.providerInstanceId,
+        providerThreadId: null,
+        childThreadId: absorbedChild,
+        nativeTaskRef: null,
+        prompt: "Taskboard child",
+        title: "Absorbed app_owned child",
+        model: "gpt-5.4",
+        status: "running",
+        result: null,
+        startedAt: projection.thread.updatedAt,
+        completedAt: null,
+        updatedAt: projection.thread.updatedAt,
+      },
+      {
+        id: NodeId.make("app-remote-1"),
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: "codex",
+        providerInstanceId: projection.thread.providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        remoteChild: {
+          environmentId: remoteEnv,
+          threadId: remoteThread,
+          label: "Remote Box",
+        },
+        nativeTaskRef: null,
+        prompt: "Remote work",
+        title: "Absorbed remote child",
+        model: "gpt-5.4",
+        status: "running",
+        result: null,
+        startedAt: projection.thread.updatedAt,
+        completedAt: null,
+        updatedAt: projection.thread.updatedAt,
+      },
+      {
+        id: NodeId.make("native-sub-1"),
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        origin: "provider_native",
+        createdBy: "agent",
+        driver: "claudeAgent",
+        providerInstanceId: projection.thread.providerInstanceId,
+        providerThreadId: null,
+        childThreadId: nativeChild,
+        nativeTaskRef: null,
+        prompt: "Native helper",
+        title: "Preserved native child",
+        model: "claude-sonnet-4-6",
+        status: "running",
+        result: null,
+        startedAt: projection.thread.updatedAt,
+        completedAt: null,
+        updatedAt: projection.thread.updatedAt,
+      },
+    ],
+  };
+  state.relatedShells = [
+    {
+      id: absorbedChild,
+      title: "Absorbed app_owned child",
+      forkedFrom: null,
+      lineage: { parentThreadId: projection.thread.id, relationshipToParent: "subagent" },
+      activityRunStatus: "running",
+      status: "running",
+    },
+    {
+      id: nativeChild,
+      title: "Preserved native child",
+      forkedFrom: null,
+      lineage: { parentThreadId: projection.thread.id, relationshipToParent: "subagent" },
+      activityRunStatus: "running",
+      status: "running",
+    },
+    {
+      id: forkChild,
+      title: "Preserved fork",
+      forkedFrom: null,
+      lineage: { parentThreadId: projection.thread.id, relationshipToParent: "fork" },
+      activityRunStatus: null,
+      status: "idle",
+    },
+    {
+      id: sideChat,
+      title: "Preserved side chat",
+      forkedFrom: null,
+      lineage: {
+        parentThreadId: projection.thread.id,
+        relationshipToParent: null,
+        sideChat: true,
+      },
+      activityRunStatus: null,
+      status: "idle",
+    },
+  ];
+
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+      absorbedSubagentIds={new Set(["app-sub-1", "app-remote-1"])}
+      absorbedThreadKeys={new Set([absorbedChild, `${remoteEnv}:${remoteThread}`])}
+    />,
+  );
+
+  await expect.element(screen.getByText("Absorbed app_owned child")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Absorbed remote child")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Preserved native child")).toBeVisible();
+  await expect.element(screen.getByText("Preserved fork")).toBeVisible();
+  await expect.element(screen.getByText("Preserved side chat")).toBeVisible();
+});

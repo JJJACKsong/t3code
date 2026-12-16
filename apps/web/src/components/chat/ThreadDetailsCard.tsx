@@ -1,6 +1,8 @@
 import { useGT } from "gt-react";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
+  createContext,
+  useContext,
   useLayoutEffect,
   useState,
   type MouseEventHandler,
@@ -20,12 +22,21 @@ import {
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
+export type ThreadDetailsDensity = "full" | "compact" | "essential";
+
+const ThreadDetailsDensityContext = createContext<ThreadDetailsDensity>("full");
+
+export function useThreadDetailsDensity(): ThreadDetailsDensity {
+  return useContext(ThreadDetailsDensityContext);
+}
+
 export function ThreadDetailsCard({
   threadRef,
   anchor,
   handle,
   contentKey,
   onContextMenu,
+  secondaryCard,
   children,
 }: {
   threadRef: ScopedThreadRef;
@@ -34,7 +45,8 @@ export function ThreadDetailsCard({
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
-  children: (density: "full" | "compact" | "essential") => ReactNode;
+  secondaryCard?: ReactNode;
+  children: (density: ThreadDetailsDensity) => ReactNode;
 }) {
   const gt = useGT();
   const detailsArea = workspaceAreaProps("details", 3, gt("Thread details"));
@@ -70,6 +82,9 @@ export function ThreadDetailsCard({
       useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false);
   }, [mode, popoverOpen, threadRef]);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
+  const [secondaryContentElement, setSecondaryContentElement] = useState<HTMLDivElement | null>(
+    null,
+  );
   const { environmentId, threadId } = threadRef;
   // Re-measures when the density or measurement key changes, so each density's
   // height is measured once it renders.
@@ -79,14 +94,44 @@ export function ThreadDetailsCard({
     if (!element || density === "essential") return;
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
-      const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
-      // PR and issue lists, servers, lineage, side chats and automations scroll as they grow.
+      const primaryHeight =
+        element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
+      // PR and issue lists, servers, lineage, side chats, automations and task tree lists scroll as they grow.
       // Counting them toward density would hide the section and workspace controls when the user asks to see more.
       const lists = element.querySelectorAll<HTMLElement>(
         "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow]",
       );
-      const fittingHeight =
-        next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
+      const primaryFittingHeight =
+        primaryHeight - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
+
+      let secondaryHeight = 0;
+      let secondaryFittingHeight = 0;
+      let stackGap = 0;
+      if (secondaryContentElement) {
+        const secondaryFrame = secondaryContentElement.closest<HTMLElement>(
+          "[data-thread-task-tree-card]",
+        );
+        secondaryHeight =
+          secondaryContentElement.offsetHeight +
+          (secondaryFrame ? secondaryFrame.offsetHeight - secondaryFrame.clientHeight : 0);
+        const secondaryLists = secondaryContentElement.querySelectorAll<HTMLElement>(
+          "[data-thread-task-tree-list]",
+        );
+        secondaryFittingHeight =
+          secondaryHeight -
+          Array.from(secondaryLists).reduce((sum, list) => sum + list.offsetHeight, 0);
+        if (secondaryHeight > 0 && frame && secondaryFrame) {
+          const measuredGap = Math.round(
+            secondaryFrame.getBoundingClientRect().top - frame.getBoundingClientRect().bottom,
+          );
+          stackGap = measuredGap > 0 ? measuredGap : THREAD_DETAILS_CARD_GAP;
+        } else if (secondaryHeight > 0) {
+          stackGap = THREAD_DETAILS_CARD_GAP;
+        }
+      }
+
+      const next = primaryHeight + stackGap + secondaryHeight;
+      const fittingHeight = primaryFittingHeight + stackGap + secondaryFittingHeight;
       setMeasurements((current) => {
         const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
         return current.key === measurementKey && heights[density] === fittingHeight
@@ -104,9 +149,17 @@ export function ThreadDetailsCard({
       }
     };
     measure();
-    return observeResize(element, measure);
+    const stopPrimary = observeResize(element, measure);
+    const stopSecondary = secondaryContentElement
+      ? observeResize(secondaryContentElement, measure)
+      : null;
+    return () => {
+      stopPrimary();
+      stopSecondary?.();
+    };
   }, [
     contentElement,
+    secondaryContentElement,
     density,
     measurementKey,
     cardWidth,
@@ -115,20 +168,38 @@ export function ThreadDetailsCard({
     threadId,
   ]);
   const card = (
-    <div
-      className={cn(
-        "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
-        mode === "popover" &&
-          "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
-      )}
-      style={placement ? { maxHeight: height } : undefined}
-      onContextMenu={onContextMenu}
-      data-thread-details-card
-    >
-      <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
-      </ScrollArea>
-    </div>
+    <ThreadDetailsDensityContext value={density}>
+      <div
+        className={cn(
+          "flex max-h-full flex-col gap-3",
+          mode === "popover" &&
+            "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
+        )}
+        style={placement ? { maxHeight: height } : undefined}
+        data-thread-details-stack
+      >
+        <div
+          className="dropdown-glass isolate contain-paint grid min-h-0 flex-initial grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl"
+          onContextMenu={onContextMenu}
+          data-thread-details-card
+        >
+          <ScrollArea scrollFade className="min-h-0">
+            <div ref={setContentElement}>{children(density)}</div>
+          </ScrollArea>
+        </div>
+        {secondaryCard ? (
+          <div
+            className="dropdown-glass isolate contain-paint grid min-h-0 flex-initial grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl"
+            onContextMenu={onContextMenu}
+            data-thread-task-tree-card
+          >
+            <ScrollArea scrollFade className="min-h-0">
+              <div ref={setSecondaryContentElement}>{secondaryCard}</div>
+            </ScrollArea>
+          </div>
+        ) : null}
+      </div>
+    </ThreadDetailsDensityContext>
   );
   return (
     <Popover

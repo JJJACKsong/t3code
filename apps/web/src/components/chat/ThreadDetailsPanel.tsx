@@ -9,6 +9,7 @@ import type {
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
@@ -36,9 +37,16 @@ import {
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import { resolveThreadDetailsVisibility, THREAD_DETAILS_ITEMS } from "./threadDetailsItems";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject, useServerConfigs } from "../../state/entities";
+import {
+  useProject,
+  useProjects,
+  useQuietThreadShell,
+  useServerConfigs,
+} from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
+import { ThreadTaskTreeCard } from "../../taskboard/ThreadTaskTreeCard";
+import { useSessionTaskTree } from "../../taskboard/useSessionTaskTree";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
@@ -107,7 +115,20 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
+  const allProjects = useProjects();
+  const threadShell = useQuietThreadShell(!props.draftId ? activeThreadRef : null);
   const serverConfig = useServerConfigs().get(props.environmentId);
+  const taskTreeEnabled = !props.draftId && props.isServerThread && visible.taskTree;
+  const taskTree = useSessionTaskTree({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    enabled: taskTreeEnabled,
+  });
+  const showTaskTree = taskTreeEnabled && !taskTree.isEmpty;
+  const visiblePullRequests = visibleThreadPullRequests(threadShell?.pullRequests ?? []);
+  const envProjects = allProjects.filter(
+    (candidate) => candidate.environmentId === props.environmentId,
+  );
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
@@ -160,9 +181,28 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
-      contentKey={THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
+      contentKey={`${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
-        .join(",")}
+        .join(",")}:taskTree=${showTaskTree ? "1" : "0"}`}
+      secondaryCard={
+        showTaskTree ? (
+          <ThreadTaskTreeCard
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            threadTitle={threadShell?.title ?? ""}
+            taskTree={taskTree}
+            parentThread={
+              threadShell
+                ? { projectId: threadShell.projectId, worktreePath: threadShell.worktreePath }
+                : { projectId: props.projectId, worktreePath: props.worktreePath }
+            }
+            parentProject={project}
+            projects={envProjects}
+            visiblePullRequests={visiblePullRequests}
+            gitStatusCwd={props.gitCwd}
+          />
+        ) : undefined
+      }
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -324,6 +364,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   threadId={props.threadId}
                   showLineage={visible.lineage}
                   showSideChats={visible.sideChats}
+                  absorbedSubagentIds={showTaskTree ? taskTree.absorbedSubagentIds : undefined}
+                  absorbedThreadKeys={showTaskTree ? taskTree.absorbedThreadKeys : undefined}
                 />
               ) : null}
 

@@ -489,6 +489,8 @@ export function ThreadRelationshipsPanel(props: {
   readonly threadId: ThreadId;
   readonly showLineage: boolean;
   readonly showSideChats: boolean;
+  readonly absorbedSubagentIds?: ReadonlySet<string> | undefined;
+  readonly absorbedThreadKeys?: ReadonlySet<string> | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -624,14 +626,28 @@ export function ThreadRelationshipsPanel(props: {
         }),
   );
   const resolvedThreadTitles = threadTitles.data ?? {};
+  const isAbsorbedRow = (row: { threadId: ThreadId; edge: ThreadRelationshipEdge }) => {
+    if (row.edge.kind !== "subagent" || isParentThreadRelationship(row.edge, props.threadId)) {
+      return false;
+    }
+    const agent = subagentsByThreadId.get(row.threadId);
+    if (agent?.origin === "provider_native") {
+      return false;
+    }
+    return Boolean(
+      props.absorbedThreadKeys?.has(row.threadId) ||
+      (agent !== undefined && props.absorbedSubagentIds?.has(agent.id)),
+    );
+  };
   // Omitted and archived threads remain reachable; only a settled lookup proves one is gone.
   const visibleRelationships = relationshipRows.filter(
-    ({ threadId, edge }) =>
-      edge.kind === "subagent" ||
-      !unlistedThreadIds.includes(threadId) ||
-      !threadTitles.isSuccess ||
-      threadTitles.isPending ||
-      Object.hasOwn(resolvedThreadTitles, threadId),
+    (row) =>
+      !isAbsorbedRow(row) &&
+      (row.edge.kind === "subagent" ||
+        !unlistedThreadIds.includes(row.threadId) ||
+        !threadTitles.isSuccess ||
+        threadTitles.isPending ||
+        Object.hasOwn(resolvedThreadTitles, row.threadId)),
   );
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 
@@ -649,7 +665,14 @@ export function ThreadRelationshipsPanel(props: {
   });
   const { remoteActive = [], remotePrevious = [] } = groupBy(
     (projection?.subagents ?? [])
-      .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
+      .filter((agent): agent is RemoteSubagent => {
+        if (agent.remoteChild === undefined) return false;
+        if (agent.origin === "provider_native") return true;
+        const remoteKey = `${agent.remoteChild.environmentId}:${agent.remoteChild.threadId}`;
+        return !(
+          props.absorbedSubagentIds?.has(agent.id) || props.absorbedThreadKeys?.has(remoteKey)
+        );
+      })
       .map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
@@ -670,7 +693,10 @@ export function ThreadRelationshipsPanel(props: {
   ];
   const runningCount =
     (projection?.subagents.filter(
-      (agent) => agent.childThreadId === null && agent.status === "running",
+      (agent) =>
+        agent.childThreadId === null &&
+        agent.status === "running" &&
+        !(agent.origin === "app_owned" && props.absorbedSubagentIds?.has(agent.id)),
     ).length ?? 0) + active.filter(({ edge }) => edge.status === "running").length;
 
   // A linked environment's agent may have delegated this thread from there.

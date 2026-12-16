@@ -424,6 +424,7 @@ export const ChatHeader = memo(function ChatHeader({
           activeThreadEnvironmentId={activeThreadEnvironmentId}
           activeThreadId={activeThreadId}
           activeThreadTitle={activeThreadTitle}
+          activeProject={activeProject}
           visiblePullRequests={visiblePullRequests}
           gitStatusCwd={gitStatusCwd}
         />

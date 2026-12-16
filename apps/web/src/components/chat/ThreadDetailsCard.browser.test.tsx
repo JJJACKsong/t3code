@@ -7,7 +7,7 @@ import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
-import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { ThreadDetailsCard, useThreadDetailsDensity } from "./ThreadDetailsCard";
 
 const threadA: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -38,6 +38,30 @@ const popoverOpen = (threadRef: ScopedThreadRef) =>
     "popover",
   );
 
+function SecondaryTestCard({
+  secondaryHeaderRows,
+  secondaryListRows,
+}: {
+  secondaryHeaderRows: number;
+  secondaryListRows: number;
+}) {
+  const density = useThreadDetailsDensity();
+  return (
+    <div>
+      <div
+        style={{
+          height: density === "full" ? secondaryHeaderRows * 100 : 30,
+        }}
+      >
+        Secondary card ({density})
+      </div>
+      {secondaryListRows > 0 ? (
+        <div data-thread-task-tree-list style={{ height: secondaryListRows * 100 }} />
+      ) : null}
+    </div>
+  );
+}
+
 function Card({
   threadRef,
   inline,
@@ -46,6 +70,8 @@ function Card({
   automationRows = 0,
   serverOverflowRows = 0,
   issueListRows = 0,
+  secondaryHeaderRows = 0,
+  secondaryListRows = 0,
 }: {
   threadRef: ScopedThreadRef;
   inline: boolean;
@@ -58,6 +84,10 @@ function Card({
   serverOverflowRows?: number;
   /** Rows of 100px that expanded linked issues add, which density ignores. */
   issueListRows?: number;
+  /** Fixed rows of 100px in the secondary card chrome. */
+  secondaryHeaderRows?: number;
+  /** Scrollable rows of 100px in the secondary task tree list, which density ignores. */
+  secondaryListRows?: number;
 }) {
   return (
     // The web root renders in StrictMode, which re-runs ref callbacks on every mount.
@@ -79,7 +109,15 @@ function Card({
           threadRef={threadRef}
           anchor={fixture.anchor}
           handle={fixture.handle}
-          contentKey={String(rows)}
+          contentKey={`${rows}:${secondaryHeaderRows}:${secondaryListRows}`}
+          secondaryCard={
+            secondaryHeaderRows > 0 || secondaryListRows > 0 ? (
+              <SecondaryTestCard
+                secondaryHeaderRows={secondaryHeaderRows}
+                secondaryListRows={secondaryListRows}
+              />
+            ) : undefined
+          }
         >
           {(density) => (
             <>
@@ -208,6 +246,25 @@ it("stays full while expanded issue rows overflow", async () => {
   await using _screen = await render(
     <Card threadRef={threadB} inline fixture={fixture} rows={2} issueListRows={6} />,
   );
+  await expect
+    .element(page.getByRole("region", { name: "Thread details" }))
+    .toHaveAttribute("data-density", "full");
+});
+
+it("renders secondaryCard as an independent glass card and deducts task tree list height from density", async () => {
+  using fixture = setup();
+  await using _screen = await render(
+    <Card
+      threadRef={threadB}
+      inline
+      fixture={fixture}
+      rows={2}
+      secondaryHeaderRows={1}
+      secondaryListRows={6}
+    />,
+  );
+  await expect.element(page.getByText("Secondary card (full)")).toBeVisible();
+  expect(document.querySelector("[data-thread-task-tree-card]")).not.toBeNull();
   await expect
     .element(page.getByRole("region", { name: "Thread details" }))
     .toHaveAttribute("data-density", "full");

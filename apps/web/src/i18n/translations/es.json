@@ -3507,6 +3507,58 @@
   ],
   "619cbb610ee26f64": "Start",
   "6bc19991cf88d121": "Continue",
+  "805bf3d762fcf096": [
+    "Waiting on #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "b252dd55f73fb328": [
+    "Waiting on #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " +",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "1824ad743584f657": [
+    "Mutual #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "c9a4858c0aa87c54": [
+    "Mutual #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " +",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "1223b8573fe21522": [
+    "Related ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "243e70bacc5f2d79": "Quick add to-do (supports @repo title)…",
   "bd408f6fefdbc688": "Quick add to-do",
   "3bc2c37f1e58f9e8": "Add task",
@@ -3542,6 +3594,15 @@
   "b8c5929cfaae5692": "Concrete next action…",
   "fce5ecfd990d1a50": "Why is this paused?",
   "421ab9bc258e72ce": "Describe context, constraints, or acceptance criteria…",
+  "0538b6bc1ade7217": "Blocked by",
+  "5b2b9f7296cddea8": "Blocks",
+  "06eab97880c4b337": "Mutual",
+  "4e29dc94b7912b8d": "Related",
+  "c7700baab736cbf8": "Remove linked task",
+  "931721e1304bac3b": "Link relationship",
+  "f3427ca57d0bfd47": "Target task",
+  "14790403c82996cb": "No other tasks available",
+  "c4974947202c8a0e": "Select task…",
   "2217d53d120bbb51": "SHA",
   "952481b998cca4e4": "Commit message or summary…",
   "abab8aa5d1f6e798": "Add progress note…",
@@ -3555,6 +3616,15 @@
   "ded43a280aed9f20": "Abrir hilo",
   "ecb840de2fc249ba": "Pull request",
   "dc159074d8b809e7": "Close & archive task",
+  "3db5f5b313fb091d": [
+    "Note: mutually linked tasks are still open (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")."
+  ],
   "8cfe2880f5a567f1": "Confirm close",
   "403115f9b777cf48": "Park task",
   "1a641889dcc8629c": "Confirm park",
@@ -3567,6 +3637,17 @@
   "2cd865c76bcf6a99": "Background & notes",
   "f5b66c481aa3e4df": "Editar",
   "39785bcdc315a7c9": "Click to add context and acceptance criteria…",
+  "26bfcdfa95b87db1": [
+    "Linked tasks (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "8b9686a3d5f3aae3": "No linked tasks yet.",
+  "23a899df3d776ed6": "Link",
   "a343757dfc141311": [
     "Timeline (",
     {
@@ -3666,6 +3747,43 @@
   "71b9193b58446f0f": "All repos",
   "5278f385fd9f8bf7": "Connect to an environment to view its taskboard.",
   "9bbecec926c3b695": "Reintentar",
+  "0ed1f79e6a25c2a5": "Cleaned up {count, plural, =1 {1 merged worktree} other {{count} merged worktrees}}",
+  "a1c1c671bfb01b06": "Kept {count, plural, =1 {1 worktree} other {{count} worktrees}} ({reasons})",
+  "1b67eac13c544968": "Cleaned up {cleanedCount, plural, =1 {1 merged worktree} other {{cleanedCount} merged worktrees}}, kept {retainedCount} ({reasons})",
+  "b80b33de18764a88": "Task #{id} closed",
+  "bd6789248636de8f": "Failed to close task",
+  "566562f07c5b583f": "Select task to close",
+  "28c72072edf8ef08": "Summarize what was completed…",
+  "a6dcba2e6cd14cb1": "Select pull request",
+  "4a63b72cbcff8841": "Choose linked pull request…",
+  "4de1478697fc7196": "No pull request selected",
+  "bfa3aa71798d4da0": "Clear PR URL",
+  "b5cc97cde1d07dc0": "Clear commit SHA",
+  "56c83ffff6787cf4": "Close & archive task",
+  "fd7ec0819b7570e9": "Task",
+  "f4e34975f7988bff": "Completion summary",
+  "647f10cb52cda205": "Pull request URL",
+  "2b54eec70022af5b": "Auto-filled from thread PR",
+  "1682981a896ef684": "Commit SHA",
+  "8ed7dc988ddb9e3a": "Reading HEAD…",
+  "4ae1aa078e64c356": [
+    "Auto-filled HEAD (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "8acb6af76dc0cc20": [
+    "Use HEAD (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
   "5ddd1acf7f519bbd": "Could not send task to Agent",
   "8193d8ceab543c82": "Canvas image unavailable",
   "aaf805560869175c": "Could not attach canvas image",
@@ -3698,41 +3816,47 @@
   "fe5d2ae7fa3700c3": "Created",
   "066217798e6896ad": "Agent",
   "f66773e8f8474143": "User",
-  "b80b33de18764a88": "Task #{id} closed",
-  "bd6789248636de8f": "Failed to close task",
+  "a06eb47a82969918": "Subagente",
+  "b2aec34897a210ef": "Closed",
+  "358334a6db7e673e": "Reassigned",
+  "6cb33c2d03c43087": "Removed",
+  "aad888510f5c815c": "Task #{id}",
+  "ab32dd65f939b49a": "Close task #{id}",
+  "892659223ae550ed": "AgentTeam task tree",
+  "c4469e6960767f0e": "worktree",
+  "f9ebe576c0d956d0": "Close",
+  "d11979e04bbfa8c0": "AgentTeam task tree",
+  "0c60e4d663e91c08": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " running"
+  ],
+  "0cd6a948710dc4f9": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " attention"
+  ],
+  "ebec9d2abd9b4e3b": "Ad-hoc dispatches",
+  "0aacb150f99bdd98": [
+    "Completed (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "3a9ed65418d9a937": "Task #{id} and {count, plural, =1 {1 more task} other {{count} more tasks}}",
+  "8a37496315135036": "{count} tasks in this thread",
   "1a29c978d2918138": "Open task #{id} in Taskboard",
   "69fcd8948444a991": "Open in Taskboard",
-  "28c72072edf8ef08": "Summarize what was completed…",
-  "a6dcba2e6cd14cb1": "Select pull request",
-  "4a63b72cbcff8841": "Choose linked pull request…",
-  "4de1478697fc7196": "No pull request selected",
-  "bfa3aa71798d4da0": "Clear PR URL",
-  "b5cc97cde1d07dc0": "Clear commit SHA",
-  "f9ebe576c0d956d0": "Close",
-  "56c83ffff6787cf4": "Close & archive task",
-  "f4e34975f7988bff": "Completion summary",
-  "647f10cb52cda205": "Pull request URL",
-  "2b54eec70022af5b": "Auto-filled from thread PR",
-  "1682981a896ef684": "Commit SHA",
-  "8ed7dc988ddb9e3a": "Reading HEAD…",
-  "4ae1aa078e64c356": [
-    "Auto-filled HEAD (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ")"
-  ],
-  "8acb6af76dc0cc20": [
-    "Use HEAD (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ")"
-  ],
+  "f94b63209ce67b80": "Session tasks",
   "108f12471a39b0e6": "{count, plural, one {{count}m ago} other {{count}m ago}}",
   "8ac1ad304d7ac496": "{count, plural, one {{count}h ago} other {{count}h ago}}",
   "f96657d22847e731": "{count, plural, one {{count}d ago} other {{count}d ago}}",
@@ -4549,7 +4673,6 @@
   "afe27891aab8cf37": "{label}: no está listo.",
   "2f77cc3105ddd7f8": "Proveedores",
   "3b205a1c17c06fbd": "Favoritos",
-  "a06eb47a82969918": "Subagente",
   "d567966a45ff32be": "Trabajo del subagente",
   "4740c38b2edd194d": "Solo lectura. Estos subagentes no pueden recibir mensajes.",
   "5a0125dd9241cdec": "Cargando…",

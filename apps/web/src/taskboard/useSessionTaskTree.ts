@@ -1,0 +1,70 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { buildSessionTaskTree, type SessionTaskTree } from "@t3tools/client-runtime/taskboard";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useArchivedThreadSnapshots } from "~/lib/archivedThreadsState";
+import {
+  useProjects,
+  useQuietThreadProjection,
+  useThreadRelationshipShells,
+} from "~/state/entities";
+import { taskboardEnvironment } from "./taskboardAtoms";
+
+const EMPTY_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial()).pipe(
+  Atom.withLabel("web-taskboard:empty-session-tree-snapshot"),
+);
+const EMPTY_SHELLS = Object.freeze([]);
+
+const EMPTY_TASK_TREE: SessionTaskTree = {
+  mainTasks: [],
+  unboundBranches: [],
+  completed: { tasks: [], subagents: [], totalCount: 0 },
+  sessionTasks: [],
+  absorbedSubagentIds: new Set(),
+  absorbedThreadKeys: new Set(),
+  activeAgentCount: 0,
+  attentionCount: 0,
+  isEmpty: true,
+};
+
+/**
+ * Pure read-only projection hook computing the session's AgentTeam task tree from existing
+ * client snapshots and thread projections without adding polling or standalone subscriptions.
+ */
+export function useSessionTaskTree(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly enabled?: boolean;
+}): SessionTaskTree {
+  const enabled = input.enabled ?? true;
+  const ref = enabled ? scopeThreadRef(input.environmentId, input.threadId) : null;
+
+  const snapshotResult = useAtomValue(
+    enabled ? taskboardEnvironment.snapshot(input.environmentId) : EMPTY_SNAPSHOT_ATOM,
+  );
+  const projection = useQuietThreadProjection(ref)?.projection ?? null;
+  const relationshipShells = useThreadRelationshipShells(
+    ref ?? scopeThreadRef(input.environmentId, input.threadId),
+  );
+  const archived = useArchivedThreadSnapshots(enabled ? [input.environmentId] : []);
+  const allProjects = useProjects();
+
+  if (!enabled) {
+    return EMPTY_TASK_TREE;
+  }
+
+  const snapshot = AsyncResult.getOrElse(snapshotResult, () => null);
+  const archivedShells =
+    archived.snapshots.find((entry) => entry.environmentId === input.environmentId)?.snapshot
+      .threads ?? EMPTY_SHELLS;
+
+  return buildSessionTaskTree({
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    tasks: snapshot?.tasks ?? [],
+    subagents: projection?.subagents ?? [],
+    childThreads: [...relationshipShells, ...archivedShells],
+    projects: allProjects,
+  });
+}

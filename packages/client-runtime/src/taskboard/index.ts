@@ -8,7 +8,22 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "../state/runtime.ts";
-export { formatTaskboardLinksSummary, matchTaskForThread, matchTasksForThread } from "./logic.ts";
+export {
+  formatTaskboardLinksSummary,
+  isTaskMatchingThreadRepository,
+  matchTaskForThread,
+  matchTasksForThread,
+} from "./logic.ts";
+export {
+  buildSessionTaskTree,
+  type BuildSessionTaskTreeInput,
+  type SessionTaskTree,
+  type SessionTaskTreeAgentNode,
+  type SessionTaskTreeCompleted,
+  type SessionTaskTreeProject,
+  type SessionTaskTreeTaskAvailability,
+  type SessionTaskTreeTaskGroup,
+} from "./sessionTaskTree.ts";
 
 export function createTaskboardEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
