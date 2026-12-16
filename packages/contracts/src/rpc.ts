@@ -617,6 +617,7 @@ export const WS_METHODS = {
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
   serverUpsertKeybinding: "server.upsertKeybinding",
   serverRemoveKeybinding: "server.removeKeybinding",
+  serverCleanupTaskWorktrees: "server.cleanupTaskWorktrees",
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
@@ -955,6 +956,11 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
   error: Schema.Union([ServerSelfUpdateError, EnvironmentAuthorizationError]),
 });
 
+const WsServerCleanupTaskWorktreesRpc = Rpc.make(WS_METHODS.serverCleanupTaskWorktrees, {
+  payload: OrchestrationV2RpcSchemas.cleanupTaskWorktrees.input,
+  success: OrchestrationV2RpcSchemas.cleanupTaskWorktrees.output,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
   payload: Schema.Struct({}),
   success: StorageCleanupReport,
@@ -2555,6 +2561,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCommitDesktopUpdateRpc,
   WsServerUpsertKeybindingRpc,
   WsServerRemoveKeybindingRpc,
+  WsServerCleanupTaskWorktreesRpc,
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,

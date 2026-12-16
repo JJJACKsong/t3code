@@ -3,6 +3,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
@@ -171,6 +172,41 @@ it.effect(
     }).pipe(Effect.provide(layerTest));
   },
 );
+
+it.effect("delegation checks the destination project's provider settings", () => {
+  const projectId = ProjectId.make("other");
+  const instanceId = ProviderInstanceId.make("codex_work");
+  const dispatched: string[] = [];
+  const layer = layerDispatchChokepointTest(
+    ServerSettings.layerTest({
+      providerInstances: { [instanceId]: { driver: "codex", enabled: true } },
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+      },
+    }),
+  )(dispatched);
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const error = yield* threads
+      .dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate"),
+        parentThreadId: ThreadId.make("parent"),
+        parentRunId: RunId.make("run"),
+        parentNodeId: NodeId.make("node"),
+        targetProjectId: projectId,
+        task: "check",
+        modelSelection: { instanceId, model: "test" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      })
+      .pipe(Effect.flip);
+    expect(error).toMatchObject({ projectId, instanceId });
+    expect(dispatched).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect(
   "a replay of an already-accepted command id dispatches despite the instance now being disabled",

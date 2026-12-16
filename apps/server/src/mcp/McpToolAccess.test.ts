@@ -399,7 +399,12 @@ const linkedProbe = {
     interactionMode: Schema.optional(ProviderInteractionMode),
   }),
 };
+const delegated = { ...fullAccess, thread: { ...fullAccess.thread!, subagent: true } };
 const LinkedProbeToolkit = Toolkit.make(
+  Tool.make("taskboard_link_add", linkedProbe),
+  Tool.make("taskboard_link_remove", linkedProbe),
+  Tool.make("taskboard_claim", linkedProbe),
+  Tool.make("taskboard_show", linkedProbe),
   Tool.make("reads", linkedProbe),
   Tool.make("writes", linkedProbe),
   Tool.make("writes_with_capability", linkedProbe),
@@ -414,6 +419,10 @@ const ranHere = <P extends object>(params: P) =>
 const linkedProbeServer = McpHttpServer.toolkitRegistration(
   LinkedProbeToolkit,
   McpToolAccess.toLayer(LinkedProbeToolkit, {
+    taskboard_link_add: McpToolAccess.writes(ranHere),
+    taskboard_link_remove: McpToolAccess.writes(ranHere),
+    taskboard_claim: McpToolAccess.writes(ranHere),
+    taskboard_show: McpToolAccess.reads(ranHere),
     reads: McpToolAccess.reads(ranHere),
     writes: McpToolAccess.writes(ranHere),
     writes_with_capability: McpToolAccess.writesWithCapability(ranHere),
@@ -438,6 +447,10 @@ const linkedProbeServer = McpHttpServer.toolkitRegistration(
 );
 
 it.effect.each([
+  ["taskboard_link_add", delegated, { environmentId: box }, "capability_denied"],
+  ["taskboard_link_remove", delegated, { environmentId: box }, "capability_denied"],
+  ["taskboard_claim", delegated, { environmentId: box }, "capability_denied"],
+  ["taskboard_show", delegated, { environmentId: box }, "taskboard_show in environment-box"],
   ["reads", supervised, { environmentId: box }, "reads in environment-box"],
   ["reads", supervised, { environmentId: here }, "here"],
   ["reads", supervised, {}, "here"],

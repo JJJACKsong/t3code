@@ -548,7 +548,22 @@ export interface OlderSettledThreadsListing {
   readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
+export interface DelegatedStallWatch {
+  readonly runId: RunId;
+  readonly threadId: ThreadId;
+  readonly queuedMessage: MessageId | null;
+  readonly requestedAt: string;
+}
+
 export interface ProjectionStoreV2Shape {
+  readonly listDelegatedStallWatches: () => Effect.Effect<
+    ReadonlyArray<DelegatedStallWatch>,
+    ProjectionStoreV2Error
+  >;
+  readonly getRunActivity: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>;
@@ -9580,6 +9595,42 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .withTransaction(readShellSnapshotRows(options))
         .pipe(Effect.mapError(shellSnapshotReadError), Effect.flatMap(decodeShellSnapshot));
 
+    const listDelegatedStallWatches = Effect.fn("ProjectionStore.listDelegatedStallWatches")(
+      function* () {
+        // Match the partial recovery index. Queued diagnostics survive a server restart.
+        return yield* sql<DelegatedStallWatch>`
+          SELECT r.run_id AS runId, r.thread_id AS threadId, r.requested_at AS requestedAt,
+            CASE WHEN r.status = 'queued' THEN json_extract(r.payload_json, '$.userMessageId') END AS queuedMessage
+          FROM orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_recovery_idx
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+          WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            AND ((r.status = 'queued' AND json_extract(r.payload_json, '$.userMessageId') GLOB 'message:delegated-task-stall:*')
+              OR (r.status = 'running' AND t.archived_at IS NULL AND t.deleted_at IS NULL
+                AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                AND json_extract(t.payload_json, '$.creationSource') != 'provider'
+                AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages m
+                  WHERE m.message_id = 'message:delegated-task-stall:' || r.run_id)))
+        `;
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
+    const getRunActivity = Effect.fn("ProjectionStore.getRunActivity")(function* (
+      threadId: ThreadId,
+      runId: RunId,
+    ) {
+      const [row] = yield* sql<{ at: string | null }>`
+          SELECT MAX(at) AS at FROM (
+            SELECT MAX(updated_at) AS at FROM orchestration_v2_projection_turn_items
+              WHERE thread_id = ${threadId} AND run_id = ${runId}
+            UNION ALL
+            SELECT MAX(updated_at) AS at FROM orchestration_v2_projection_messages
+              WHERE thread_id = ${threadId} AND run_id = ${runId} AND role = 'assistant'
+          )
+        `;
+      return row?.at == null ? 0 : Date.parse(row.at);
+    }, Effect.mapError(shellSnapshotReadError));
+
     const listActiveSubagentThreadIds = Effect.fn("ProjectionStore.listActiveSubagentThreadIds")(
       function* () {
         const rows = yield* sql<{ readonly thread_id: string }>`
@@ -9963,6 +10014,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getAgentAwarenessSnapshot: readOnReader(getAgentAwarenessSnapshot),
       getShellSnapshot: readOnReader(getShellSnapshot),
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
+      listDelegatedStallWatches: readOnReader(listDelegatedStallWatches),
+      getRunActivity: readOnReader(getRunActivity),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),

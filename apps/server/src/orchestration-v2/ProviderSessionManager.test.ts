@@ -2756,11 +2756,13 @@ it.effect(
 );
 
 it.effect.each([
-  { relationshipToParent: null, subagent: false },
-  { relationshipToParent: "subagent", subagent: true },
+  { relationshipToParent: null, remote: false, subagent: false },
+  { relationshipToParent: null, remote: false, subagent: true, missing: true },
+  { relationshipToParent: null, remote: true, subagent: true },
+  { relationshipToParent: "subagent", remote: false, subagent: true },
 ] as const)(
-  "ProviderSessionManagerV2 marks MCP credentials of delegated children ($relationshipToParent)",
-  ({ relationshipToParent, subagent }) =>
+  "ProviderSessionManagerV2 marks MCP credentials of delegated children ($relationshipToParent, remote $remote, restricted $subagent)",
+  (scenario) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const mcpConfigs = yield* Ref.make<
@@ -2772,6 +2774,7 @@ it.effect.each([
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const registry = yield* McpSessionRegistry.McpSessionRegistry;
         const now = yield* DateTime.now;
+        const { relationshipToParent, remote, subagent } = scenario;
         const threadId = ThreadId.make("thread-provider-session-manager-mcp-lineage");
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
@@ -2779,20 +2782,28 @@ it.effect.each([
         });
         const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
         const parentThreadId = ThreadId.make("thread-provider-session-manager-mcp-parent");
-        yield* eventSink.write({
-          events: [
-            {
-              ...created,
-              payload: {
-                ...created.payload,
-                lineage:
-                  relationshipToParent === null
-                    ? created.payload.lineage
-                    : { parentThreadId, relationshipToParent, rootThreadId: parentThreadId },
+        if (!("missing" in scenario))
+          yield* eventSink.write({
+            events: [
+              {
+                ...created,
+                payload: {
+                  ...created.payload,
+                  delegatedFrom: remote
+                    ? {
+                        environmentId: EnvironmentId.make("other"),
+                        threadId: parentThreadId,
+                        title: "Remote",
+                      }
+                    : undefined,
+                  lineage:
+                    relationshipToParent === null
+                      ? created.payload.lineage
+                      : { parentThreadId, relationshipToParent, rootThreadId: parentThreadId },
+                },
               },
-            },
-          ],
-        });
+            ],
+          });
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
 
         const token = (yield* Ref.get(mcpConfigs))[0]?.authorizationHeader.replace(
@@ -2801,6 +2812,7 @@ it.effect.each([
         );
         assert.isDefined(token);
         assert.equal((yield* registry.resolve(token!))?.thread.subagent, subagent);
+        if ("missing" in scenario) yield* eventSink.write({ events: [created] });
         yield* manager.close(providerSessionId);
       });
 

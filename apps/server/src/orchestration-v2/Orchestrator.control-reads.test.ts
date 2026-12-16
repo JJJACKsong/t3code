@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   CommandId,
   MessageId,
   EventId,
@@ -43,6 +44,9 @@ import {
 } from "../observability/Metrics.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as DelegatedTaskStallReactor from "./DelegatedTaskStallReactor.ts";
+import { projectThreadProjectionForWire } from "./WireProjection.ts";
+import { stallThresholdMs } from "./delegatedTaskStall.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -2049,6 +2053,9 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
       .dispatch({
         type: "delegated_task.request",
         commandId: CommandId.make("delegate-long-parent"),
+        taskboardTaskId: 7,
+        taskboardEnvironmentId: EnvironmentId.make("test-board"),
+        recoveryCount: 1,
         parentThreadId,
         parentRunId: parentRun.id,
         parentNodeId: parentRun.rootNodeId!,
@@ -2126,6 +2133,10 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
       "turnItems",
     ]);
     const followUp = followedUp.subagents.find((candidate) => candidate.id !== task.id);
+    assert.deepEqual(
+      [followUp?.taskboardTaskId, followUp?.taskboardEnvironmentId, followUp?.recoveryCount],
+      [7, "test-board", 1],
+    );
     assert.deepEqual(
       [
         followUp?.runId,
@@ -3283,4 +3294,227 @@ it.each([
     assert.strictEqual(turn, findsFirstLegacy ? providerTurns[size - 2] : undefined);
     assert.isAtMost(reads.count, 2 * (size + size));
   },
+);
+
+it.effect.each(["activity", "terminal"] as const)(
+  "guards cross-project tasks and cancels queued stall diagnostics on %s",
+  (resume) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parentThreadId = ThreadId.make("thread:stall-parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-stall-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:stall"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature",
+        worktreePath: "/parent/checkout",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-stall-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:stall-parent"),
+        text: "Delegate the proof",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+
+      const request = {
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate-stall"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        targetProjectId: ProjectId.make("other"),
+        task: "Build",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+        taskboardTaskId: 1,
+        taskboardEnvironmentId: EnvironmentId.make("here"),
+        recoveryCount: 1,
+      } as const;
+      yield* orchestrator.dispatch(request);
+      assert.isTrue((yield* orchestrator.dispatch(request)).replayed);
+      const conflict = yield* orchestrator
+        .dispatch({ ...request, targetProjectId: ProjectId.make("different") })
+        .pipe(Effect.flip);
+      assert.equal(conflict._tag, "OrchestratorDispatchError");
+      const task = projectThreadProjectionForWire(
+        yield* projections.getThreadProjection(parentThreadId),
+      ).subagents[0]!;
+      assert.deepEqual(
+        [task.taskboardTaskId, task.taskboardEnvironmentId, task.recoveryCount],
+        [1, "here", 1],
+      );
+      const threadId = task.childThreadId!;
+      const child = yield* projections.getThreadProjection(threadId);
+      assert.deepEqual(
+        [
+          child.thread.projectId,
+          child.thread.branch,
+          child.thread.worktreePath,
+          child.thread.branchPullRequest,
+          child.thread.issues,
+        ],
+        ["other", null, null, null, []],
+      );
+      const run = child.runs[0]!;
+      const now = yield* DateTime.now;
+      const providerTurnId = ProviderTurnId.make("turn:stall");
+      const item = {
+        id: TurnItemId.make("command"),
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: run.providerThreadId,
+        providerTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        type: "command_execution",
+        status: "running",
+        title: null,
+        input: "render",
+        startedAt: now,
+        updatedAt: now,
+        completedAt: null,
+      } as const;
+      for (const event of [
+        { type: "run.updated", payload: { ...run, status: "running", startedAt: now } },
+        {
+          type: "run-attempt.updated",
+          payload: { ...child.attempts[0]!, status: "running", providerTurnId, startedAt: now },
+        },
+        {
+          type: "provider-thread.updated",
+          payload: { ...child.providerThreads[0]!, status: "active" },
+        },
+        {
+          type: "provider-turn.updated",
+          payload: {
+            id: providerTurnId,
+            providerThreadId: run.providerThreadId!,
+            nodeId: run.rootNodeId!,
+            runAttemptId: run.activeAttemptId,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+        { type: "turn-item.updated", payload: item },
+      ] as const) {
+        yield* projections.apply({
+          ...event,
+          id: EventId.make("stall:" + event.type),
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+        });
+      }
+      const sweep = DelegatedTaskStallReactor.sweep().pipe(
+        Effect.provideService(stallThresholdMs, 1000),
+      );
+      const wakes = () =>
+        projections
+          .getThreadRecords(parentThreadId, ["runs"])
+          .pipe(
+            Effect.map(({ runs }) =>
+              runs.filter((row) => row.userMessageId === `message:delegated-task-stall:${run.id}`),
+            ),
+          );
+      yield* TestClock.adjust("30 minutes");
+      yield* sweep;
+      assert.lengthOf(yield* wakes(), 0);
+      for (const blocker of [
+        { type: "dynamic_tool", toolName: "build", status: "waiting", input: {} },
+        { type: "web_search", status: "pending" },
+        { type: "file_search", status: "running" },
+        { type: "compaction", driver: null, status: "running" },
+        {
+          type: "subagent",
+          subagentId: NodeId.make("nested"),
+          origin: "app_owned",
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          childThreadId: null,
+          prompt: "Nested",
+          result: null,
+          status: "running",
+        },
+      ] as const) {
+        yield* projections.apply({
+          type: "turn-item.updated",
+          id: EventId.make("block:" + blocker.type),
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...item, ...blocker },
+        });
+        yield* sweep;
+        assert.lengthOf(yield* wakes(), 0, blocker.type);
+      }
+      const finishedAt = yield* DateTime.now;
+      yield* projections.apply({
+        type: "turn-item.updated",
+        id: EventId.make("finish"),
+        threadId,
+        runId: run.id,
+        occurredAt: finishedAt,
+        payload: { ...item, status: "completed", completedAt: finishedAt, updatedAt: finishedAt },
+      });
+      yield* sweep;
+      assert.lengthOf(yield* wakes(), 0);
+      yield* TestClock.adjust("2 seconds");
+      yield* sweep;
+      yield* sweep;
+      assert.deepEqual(
+        (yield* wakes()).map((row) => row.status),
+        ["queued"],
+      );
+      yield* TestClock.adjust("1 second");
+      const resumedAt = yield* DateTime.now;
+      const common = { id: EventId.make("resume"), threadId, runId: run.id, occurredAt: resumedAt };
+      yield* projections.apply(
+        resume === "terminal"
+          ? {
+              ...common,
+              type: "run.updated",
+              payload: { ...run, status: "completed", completedAt: resumedAt },
+            }
+          : {
+              ...common,
+              type: "turn-item.updated",
+              payload: {
+                ...item,
+                status: "completed",
+                completedAt: finishedAt,
+                updatedAt: resumedAt,
+              },
+            },
+      );
+      yield* sweep;
+      assert.deepEqual(
+        (yield* wakes()).map((row) => row.status),
+        ["cancelled"],
+      );
+      yield* TestClock.adjust("10 minutes");
+      yield* sweep;
+      assert.lengthOf(yield* wakes(), 1);
+    }).pipe(Effect.provide(layerTest)),
 );

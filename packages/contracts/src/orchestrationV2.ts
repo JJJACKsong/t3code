@@ -798,6 +798,7 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
     baseRef: GitRefName,
     branch: Schema.optional(GitRefName),
     startFromOrigin: Schema.optional(Schema.Boolean),
+    requireExactBase: Schema.optional(Schema.Boolean),
     repositories: Schema.optional(
       Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
         .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
@@ -1034,7 +1035,14 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+const taskboardBindingFields = {
+  taskboardTaskId: Schema.optional(PositiveInt),
+  taskboardEnvironmentId: Schema.optional(EnvironmentId),
+  recoveryCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+};
+
 export const OrchestrationV2Subagent = Schema.Struct({
+  ...taskboardBindingFields,
   id: NodeId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -3789,6 +3797,8 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    ...taskboardBindingFields,
+    targetProjectId: Schema.optional(ProjectId),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,
@@ -3941,6 +3951,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.request"),
+    ...taskboardBindingFields,
     commandId: CommandId,
     parentThreadId: ThreadId,
     parentRunId: RunId,
@@ -4771,7 +4782,25 @@ export class OrchestrationV2SearchThreadError extends Schema.TaggedError<Orchest
   }
 }
 
+export const CleanupTaskWorktreesResult = Schema.Struct({
+  cleaned: Schema.Array(ThreadId),
+  retained: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      branch: Schema.NullOr(Schema.String),
+      reason: Schema.String,
+    }),
+  ),
+});
+export type CleanupTaskWorktreesResult = typeof CleanupTaskWorktreesResult.Type;
+
 export const OrchestrationV2RpcSchemas = {
+  cleanupTaskWorktrees: {
+    input: Schema.Struct({
+      threadIds: Schema.NonEmptyArray(ThreadId).check(Schema.isMaxLength(100)),
+    }),
+    output: CleanupTaskWorktreesResult,
+  },
   searchThread: {
     input: OrchestrationV2SearchThreadInput,
     output: OrchestrationV2SearchThreadResult,

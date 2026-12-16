@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, expect } from "@effect/vitest";
 import {
   CommandId,
   ContextTransferId,
@@ -2626,6 +2626,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       const opencodeInstanceId = ProviderInstanceId.make("opencode");
       const workspaceRoot = "/work/uni";
       const model = "uni/medium-local";
+      const other = ProjectId.make("other");
       const machineModels = [
         { slug: "opencode/big-pickle", name: "Big Pickle", isCustom: false, capabilities: null },
       ];
@@ -2636,6 +2637,13 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
         models: machineModels,
         workspaceSnapshots: [
+          {
+            cwd: "/work/other",
+            checkedAt: "2026-09-13T00:00:00.000Z",
+            slashCommands: [],
+            skills: [],
+            models: [{ slug: "other-only", name: "Other", isCustom: false, capabilities: null }],
+          },
           {
             cwd: workspaceRoot,
             checkedAt: "2026-09-13T00:00:00.000Z",
@@ -2687,7 +2695,11 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
         adapterRegistryLayer([opencodeInstanceId]),
         Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
+          getById: (id) =>
+            Effect.succeedSome({
+              id,
+              workspaceRoot: id === other ? "/work/other" : workspaceRoot,
+            } as never),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -2709,6 +2721,14 @@ describe("OrchestratorMcpService provider resolution", () => {
           clientRequestId: "folder-scoped-model",
         });
         assert.equal(result.model, model);
+        yield* service.delegateTask(scope, {
+          task: "Other",
+          target: { projectId: other, providerInstanceId: opencodeInstanceId, model: "other-only" },
+        });
+        expect(commands[1]).toMatchObject({
+          targetProjectId: other,
+          modelSelection: { model: "other-only" },
+        });
         assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
           instanceId: opencodeInstanceId,
           model,
@@ -2883,8 +2903,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ]),
           adapterRegistryLayer([codexInstanceId]),
           Layer.mock(ProjectService.ProjectService)({
-            getById: () =>
-              Effect.succeedSome({ id: projectId, title: "parent", workspaceRoot } as never),
+            getById: (id) => Effect.succeedSome({ id, title: "project", workspaceRoot } as never),
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -2909,6 +2928,53 @@ describe("OrchestratorMcpService provider resolution", () => {
             "release",
             "the child's workspace names only the parent's commit, so other repositories fall back to their default branch",
           );
+          const other = ProjectId.make("project:other");
+          const cross = {
+            task: "Test",
+            target: { projectId: other },
+            isolation: "worktree" as const,
+            taskboardTaskId: 4,
+            recoveryCount: 1,
+          };
+          yield* service.delegateTask(scope, cross);
+          expect(commands[1]).toMatchObject({
+            targetProjectId: other,
+            taskboardEnvironmentId: scope.environmentId,
+            taskboardTaskId: 4,
+            recoveryCount: 1,
+            workspaceStrategy: {
+              baseRef: "refs/heads/main",
+              requireExactBase: true,
+              startFromOrigin: false,
+            },
+          });
+          yield* git.execute({
+            operation: "test",
+            cwd: workspaceRoot,
+            args: ["remote", "add", "upstream", workspaceRoot],
+          });
+          assert.equal(
+            (yield* service.delegateTask(scope, cross).pipe(Effect.flip)).code,
+            "invalid_request",
+          );
+          yield* git.execute({
+            operation: "test",
+            cwd: workspaceRoot,
+            args: ["symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main"],
+          });
+          yield* git.execute({
+            operation: "test",
+            cwd: workspaceRoot,
+            args: ["update-ref", "refs/remotes/upstream/main", "main"],
+          });
+          yield* service.delegateTask(scope, cross);
+          expect(commands[2]).toMatchObject({
+            workspaceStrategy: {
+              baseRef: "upstream/main",
+              startFromOrigin: true,
+              requireExactBase: true,
+            },
+          });
         }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(dependencies))));
       }).pipe(
         Effect.provide(

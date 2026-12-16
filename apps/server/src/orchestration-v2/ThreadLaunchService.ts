@@ -71,6 +71,26 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
 
+/** A cross-project task has no parent commit in this repository. Never guess from HEAD. */
+export const resolveTaskDefaultBranch = Effect.fn("ThreadLaunchService.resolveTaskDefaultBranch")(
+  function* (git: GitVcsDriver.GitVcsDriver["Service"], cwd: string) {
+    const remotes = yield* git.execute({
+      operation: "ThreadLaunch.listRemotes",
+      cwd,
+      args: ["remote"],
+    });
+    if (remotes.stdout.trim()) {
+      const remoteName = yield* git.resolvePrimaryRemoteName(cwd);
+      const branch = yield* git.resolveDefaultBranchName(cwd, remoteName);
+      return branch === null ? null : { remoteName, branch };
+    }
+    const defaults = (yield* git.listLocalBranchNames(cwd)).filter(
+      (name) => name === "main" || name === "master",
+    );
+    return defaults.length === 1 ? { remoteName: null, branch: defaults[0]! } : null;
+  },
+);
+
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
   | {
@@ -83,6 +103,7 @@ export type ThreadLaunchWorkspaceStrategy =
       readonly baseRef: string;
       readonly branch?: string | undefined;
       readonly startFromOrigin?: boolean | undefined;
+      readonly requireExactBase?: boolean | undefined;
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
     };
 
@@ -745,6 +766,17 @@ const make = Effect.gen(function* () {
                 })
                 .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
             : null;
+        if (
+          input.workspaceStrategy.requireExactBase &&
+          remote &&
+          `${remote.remoteName}/${remote.branchName}` !== requestedBaseRef
+        ) {
+          return yield* mapError(
+            input,
+            "provision-worktree",
+            threadId,
+          )("The target project's default branch resolved to another upstream.");
+        }
         const shouldFetch = remote !== null;
         yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
         let fetchedBase = false;
@@ -776,6 +808,18 @@ const make = Effect.gen(function* () {
               refName: startRef === "-" ? "@{-1}" : startRef,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
+        if (
+          input.workspaceStrategy.requireExactBase &&
+          (!projectIsRepository ||
+            !recordedBaseResolves ||
+            (input.workspaceStrategy.startFromOrigin && !fetchedBase))
+        ) {
+          return yield* mapError(
+            input,
+            "provision-worktree",
+            threadId,
+          )("Unable to confirm the target project's default branch.");
+        }
         if (!recordedBaseResolves) {
           const remoteName =
             remote?.remoteName ??

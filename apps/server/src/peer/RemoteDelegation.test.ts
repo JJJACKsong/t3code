@@ -747,7 +747,9 @@ const makeLaptop = (
       Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
       Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
       Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-      Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+      Layer.provide(
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+      ),
       Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
       Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
       Layer.provide(Layer.mock(ThreadLaunch.ThreadLaunchService)({})),
@@ -897,9 +899,13 @@ const seedParent = (
     });
   });
 
-const delegateToBox = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>) =>
+const delegateToBox = (
+  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  binding: { taskboardTaskId?: number; recoveryCount?: number } = {},
+) =>
   laptopEnv
     .call("delegate_task", {
+      ...binding,
       task: "Run the full suite on the box.",
       target: {
         environmentId: box.environmentId,
@@ -2348,7 +2354,7 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
       yield* a.remote.start();
       yield* linkTo(a.links, b, "full-access");
       yield* seedParent(a);
-      const delegated = yield* delegateToBox(a);
+      const delegated = yield* delegateToBox(a, { taskboardTaskId: 12, recoveryCount: 1 });
       yield* Ref.set(thread.reply, "All green.");
       yield* Ref.set(thread.status, "completed");
       yield* Deferred.succeed(thread.finished, undefined);
@@ -2365,6 +2371,14 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
       });
       expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
       const followUpId = (sent.structuredContent as { taskId: NodeId }).taskId;
+      const records = yield* a.threads.getThreadRecords(parentThreadId, ["subagents"]);
+      for (const id of [delegated.taskId, followUpId]) {
+        expect(records.subagents.find((task) => task.id === id)).toMatchObject({
+          taskboardTaskId: 12,
+          taskboardEnvironmentId: laptop.environmentId,
+          recoveryCount: 1,
+        });
+      }
       expect(yield* Ref.get(thread.sent)).toEqual(["Now run the slow suite too."]);
       expect(yield* Ref.get(thread.interrupted)).toBe(0);
 
@@ -2800,7 +2814,7 @@ it.effect("a task whose thread there has no run ends with its last reply", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a local task runs in this thread's project", () =>
+it.effect("a missing local project is rejected before provider resolution", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const offers = yield* SubscriptionRef.make<

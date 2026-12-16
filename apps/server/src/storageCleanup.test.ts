@@ -45,7 +45,7 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import { CodexProviderCapabilitiesV2 } from "./orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
   EventId,
@@ -487,42 +487,44 @@ const cleanupFixture = (
         sqlOverride ??
           (((strings: TemplateStringsArray) =>
             Effect.sync(() =>
-              strings.join("").includes("retained_checkpoint_threads")
-                ? []
-                : openSessionCwd !== null &&
-                    strings.join("").includes("projection_provider_sessions")
-                  ? [
-                      {
-                        payload_json: JSON.stringify({
-                          id: "session-1",
-                          driver: "codex",
-                          providerInstanceId: "codex",
-                          status: "ready",
-                          cwd: openSessionCwd,
-                          model: null,
-                          capabilities: CodexProviderCapabilitiesV2,
-                          createdAt: "2026-06-01T12:00:00.000Z",
-                          updatedAt: "2026-06-01T12:00:00.000Z",
-                          lastError: null,
-                        }),
-                      },
-                    ]
-                  : outboxStatus !== null &&
-                      strings.join("").includes("orchestration_v2_effect_outbox")
-                    ? [{ status: outboxStatus }]
-                    : strings.join("").includes("deleted_at IS NOT NULL")
-                      ? deletedThreads.map((thread) => ({
-                          payload_json: JSON.stringify(thread),
-                          workspaceRoot: repo,
-                        }))
-                      : strings.join("").includes('AS "worktreePath"')
-                        ? [
-                            ...threads.flatMap((thread) => thread.worktreePath ?? []),
-                            ...storedWorktreePaths,
-                          ].map((worktreePath) => ({ worktreePath }))
-                        : strings.join("").includes("scheduled_tasks")
-                          ? scheduledThreadIds.map((threadId) => ({ threadId }))
-                          : [],
+              strings.join("").includes("workspacePreparation.type")
+                ? [{ owned: 1 }]
+                : strings.join("").includes("retained_checkpoint_threads")
+                  ? []
+                  : openSessionCwd !== null &&
+                      strings.join("").includes("projection_provider_sessions")
+                    ? [
+                        {
+                          payload_json: JSON.stringify({
+                            id: "session-1",
+                            driver: "codex",
+                            providerInstanceId: "codex",
+                            status: "ready",
+                            cwd: openSessionCwd,
+                            model: null,
+                            capabilities: CodexProviderCapabilitiesV2,
+                            createdAt: "2026-06-01T12:00:00.000Z",
+                            updatedAt: "2026-06-01T12:00:00.000Z",
+                            lastError: null,
+                          }),
+                        },
+                      ]
+                    : outboxStatus !== null &&
+                        strings.join("").includes("orchestration_v2_effect_outbox")
+                      ? [{ status: outboxStatus }]
+                      : strings.join("").includes("deleted_at IS NOT NULL")
+                        ? deletedThreads.map((thread) => ({
+                            payload_json: JSON.stringify(thread),
+                            workspaceRoot: repo,
+                          }))
+                        : strings.join("").includes('AS "worktreePath"')
+                          ? [
+                              ...threads.flatMap((thread) => thread.worktreePath ?? []),
+                              ...storedWorktreePaths,
+                            ].map((worktreePath) => ({ worktreePath }))
+                          : strings.join("").includes("scheduled_tasks")
+                            ? scheduledThreadIds.map((threadId) => ({ threadId }))
+                            : [],
             )) as unknown as SqlClient.SqlClient),
       ),
       Effect.provideService(GitManager.GitManager, {
@@ -695,6 +697,38 @@ const runCleanupTest = <A, E>(
     | Scope.Scope
   >,
 ) => effect.pipe(Effect.provide(cleanupTestLayer));
+
+it.live("only cleans requested merged idle child worktrees and keeps local edits", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const fixture = yield* cleanupFixture();
+      fixture.disable();
+      const { worktree, repo, fs, command, service } = fixture;
+      const parent = ThreadId.make("parent");
+      const child = shell({
+        worktreePath: worktree,
+        branch: "feature",
+        creationSource: "mcp",
+        status: "completed",
+        lineage: { rootThreadId: parent, parentThreadId: parent, relationshipToParent: "subagent" },
+      });
+      fixture.setThreads([child]);
+      const cleanup = service.cleanupTaskWorktrees([child.id]);
+      yield* fs.writeFileString(`${worktree}/tracked.txt`, "dirty");
+      assert.match((yield* cleanup).retained[0]!.reason, /uncommitted/);
+      yield* command(worktree, ["commit", "-am", "unmerged"]);
+      assert.match((yield* cleanup).retained[0]!.reason, /not merged/);
+      yield* command(repo, ["merge", "--ff-only", "feature"]);
+      fixture.setThreads([child, shell({ id: parent, worktreePath: worktree })]);
+      assert.match((yield* cleanup).retained[0]!.reason, /shared/);
+      assert.isTrue(yield* fs.exists(worktree));
+      fixture.setThreads([child]);
+      assert.deepEqual(yield* cleanup, { cleaned: [child.id], retained: [] });
+      assert.isFalse(yield* fs.exists(worktree));
+      assert.isTrue(yield* fs.exists(repo));
+    }),
+  ),
+);
 
 const legacyCheckpointRef = (threadId: string, turn: number) =>
   `refs/t3/checkpoints/${Base64Url.encode(threadId)}/turn/${turn}`;
@@ -1446,8 +1480,8 @@ describe("subagent worktree ownership", () => {
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
-  it.effect.each(["merge", "squash"] as const)(
-    "removes an isolated subagent worktree whose branch reached the default branch through its parent's merged pull request (%s)",
+  it.effect.each(["merge", "squash", "other-project"] as const)(
+    "checks the project boundary before using the parent pull request (%s)",
     (strategy) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
@@ -1459,9 +1493,9 @@ describe("subagent worktree ownership", () => {
         });
         const { repo, worktree, command, fs } = fixture;
         const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
-        yield* command(remote, ["init", "--bare", "-b", "main"]);
+
         yield* command(repo, ["remote", "add", "origin", remote]);
-        yield* command(repo, ["push", "origin", "main"]);
+
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "subagent work\n");
         yield* command(worktree, ["commit", "-am", "subagent work"]);
         // The parent merges the subagent's branch into its own and ships one pull request.
@@ -1481,7 +1515,7 @@ describe("subagent worktree ownership", () => {
           yield* command(repo, ["merge", "--squash", "parent-branch"]);
           yield* command(repo, ["commit", "-m", "squash parent pull request"]);
         }
-        yield* command(repo, ["push", "origin", "main"]);
+        yield* command(repo, ["clone", "--bare", ".", remote]);
         const parentHead = (yield* command(repo, ["rev-parse", "parent-branch"])).stdout.trim();
         fixture.setBranchPullRequests({
           "parent-branch": {
@@ -1497,6 +1531,7 @@ describe("subagent worktree ownership", () => {
           } as GitManager.GitBranchPullRequest,
         });
         const parent = shell({
+          ...(strategy === "other-project" ? { projectId: ProjectId.make("other") } : {}),
           branch: "parent-branch",
           status: "completed",
           settledAt: at(-DAY_MS),
@@ -1506,6 +1541,7 @@ describe("subagent worktree ownership", () => {
         const child = shell({
           id: ThreadId.make("child"),
           branch: "feature",
+          settledAt: at(-DAY_MS),
           worktreePath: worktree,
           status: "completed",
           createdAt: at(-3 * DAY_MS),
@@ -1520,6 +1556,10 @@ describe("subagent worktree ownership", () => {
         fixture.setThreads([child, parent]);
 
         const report = yield* fixture.service.runNow;
+        if (strategy === "other-project") {
+          expect(yield* fs.exists(worktree)).toBe(true);
+          return;
+        }
         expect(report.entries.find((entry) => entry.threadId === child.id)).toMatchObject({
           outcome: "removed",
         });

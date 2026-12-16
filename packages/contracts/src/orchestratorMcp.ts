@@ -122,7 +122,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   projectId: Schema.optional(
     ProjectId.annotate({
       description:
-        "With `environmentId`: its project to run in. Default: the one with this project's repository.",
+        "Local project to run in (defaults to the parent project). With environmentId, selects a project there, defaulting to the matching repository.",
     }),
   ),
 });
@@ -170,6 +170,12 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   task: OrchestratorMcpPrompt,
+  taskboardTaskId: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+    description: "Record the parent environment's board task ID without claiming or updating it.",
+  }),
+  recoveryCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
+    description: "Number of recovery attempts already made for this task.",
+  }),
   // Some providers send the whole target object as JSON text.
   target: Schema.optional(
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),
@@ -179,7 +185,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "Shared uses the parent checkout or another local project's root. Worktree starts at the parent commit or the other project's default branch. Linked environments support shared only.",
     }),
   ),
   mode: Schema.optional(

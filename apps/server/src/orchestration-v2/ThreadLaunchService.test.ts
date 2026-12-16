@@ -1,4 +1,5 @@
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -1436,7 +1437,7 @@ it.effect.each(["stable", "upstream/release"])(
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "launch-remote-base-" });
       const cwd = `${directory}/repo`;
       const remote = `${directory}/remote.git`;
-      const worktreePath = `${directory}/worktree`;
+      const worktreePath = (yield* Path.Path).join(directory, "worktree");
       yield* fs.makeDirectory(cwd);
       const command = (at: string, args: string[]) =>
         git.execute({ operation: "launch-test", cwd: at, args });
@@ -1445,11 +1446,12 @@ it.effect.each(["stable", "upstream/release"])(
       yield* command(cwd, ["config", "user.email", "test@example.test"]);
       yield* command(cwd, ["commit", "--allow-empty", "-m", "initial"]);
       const localHead = (yield* command(cwd, ["rev-parse", "HEAD"])).stdout.trim();
-      yield* command(cwd, ["init", "--bare", remote]);
       yield* command(cwd, ["remote", "add", "upstream", remote]);
-      yield* command(cwd, ["push", "-u", "upstream", "stable:release"]);
+      yield* command(cwd, ["config", "branch.stable.remote", "upstream"]);
+      yield* command(cwd, ["config", "branch.stable.merge", "refs/heads/release"]);
       yield* command(cwd, ["commit", "--allow-empty", "-m", "remote advance"]);
-      yield* command(cwd, ["push", "upstream", "stable:release"]);
+      yield* command(cwd, ["branch", "release", "stable"]);
+      yield* command(cwd, ["clone", "--bare", ".", remote]);
       const remoteHead = (yield* command(cwd, ["rev-parse", "HEAD"])).stdout.trim();
       yield* command(cwd, ["reset", "--hard", localHead]);
       yield* command(cwd, ["update-ref", "-d", "refs/remotes/upstream/release"]);
@@ -1481,6 +1483,7 @@ it.effect.each(["stable", "upstream/release"])(
           type: "worktree" as const,
           baseRef,
           branch: "feature",
+          requireExactBase: baseRef === "upstream/release",
           startFromOrigin: true,
         };
         yield* launches.checkWorktreeBase({ projectId, workspaceStrategy: workspace });
@@ -1591,14 +1594,42 @@ const launchFromBase = (harness: ReturnType<typeof makeHarness>, baseRef: string
     assert.equal(projection.runs[0]?.status, "starting");
   }).pipe(Effect.provide(harness.layer));
 
+it.effect("never substitutes the current checkout when a required delegation base disappears", () =>
+  withRealGitRepo(({ cwd, command, harness }) =>
+    Effect.gen(function* () {
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "unrelated"]);
+      const test = harness();
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launch = yield* launches.launch(
+          launchInput({
+            command: "command:strict-base",
+            thread: "thread:strict-base",
+            message: "Build",
+            workspace: {
+              type: "worktree",
+              baseRef: "refs/heads/missing",
+              startFromOrigin: false,
+              requireExactBase: true,
+            },
+          }),
+        );
+        const result = yield* preparationSettled(launch.threadId);
+        assert.equal(result.runs[0]?.status, "failed");
+        assert.isNull(result.thread.worktreePath);
+      }).pipe(Effect.provide(test.layer));
+    }),
+  ),
+);
+
 it.effect("re-bases a stored base that no longer exists on the remote default branch", () =>
   withRealGitRepo(({ directory, cwd, worktreePath, command, harness }) =>
     Effect.gen(function* () {
       const remote = `${directory}/remote.git`;
       yield* command(cwd, ["commit", "--allow-empty", "-m", "initial"]);
-      yield* command(cwd, ["init", "--bare", remote]);
+      yield* command(cwd, ["clone", "--bare", ".", remote]);
       yield* command(cwd, ["remote", "add", "origin", remote]);
-      yield* command(cwd, ["push", "-u", "origin", "beta"]);
+      yield* command(cwd, ["fetch", "origin"]);
       yield* command(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/beta"]);
       const remoteHead = (yield* command(cwd, ["rev-parse", "beta"])).stdout.trim();
       yield* command(cwd, ["checkout", "--detach"]);
@@ -1737,9 +1768,9 @@ it.effect("names the missing base branch when a worktree cannot be created from 
     yield* command(cwd, ["config", "user.name", "Test"]);
     yield* command(cwd, ["config", "user.email", "test@example.test"]);
     yield* command(cwd, ["commit", "--allow-empty", "-m", "initial"]);
-    yield* command(cwd, ["init", "--bare", remote]);
+    yield* command(cwd, ["clone", "--bare", ".", remote]);
     yield* command(cwd, ["remote", "add", "origin", remote]);
-    yield* command(cwd, ["push", "-u", "origin", "dev"]);
+    yield* command(cwd, ["fetch", "origin"]);
 
     const harness = makeHarness({
       git: {
@@ -3035,11 +3066,21 @@ const withLayoutProject = <A, E>(
     ]) {
       yield* git.execute({ operation: "launch-test", cwd: shop, args });
     }
+    const platform = yield* HostProcess.Platform;
+    if (platform === "win32") {
+      yield* fileSystem.writeFileString(
+        path.join(shop, "layout.cmd"),
+        `@echo off\r\n>>"${ran}" echo create\r\ngit worktree add -q -b "%T3_WORKTREE_BRANCH%" "%T3_WORKTREE_PROJECT_PATH%"\r\n`,
+      );
+    }
     yield* fileSystem.writeFileString(
       path.join(shop, "t3.json"),
       JSON.stringify({
         worktreeLayout: {
-          create: `echo create >> "${ran}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
+          create:
+            platform === "win32"
+              ? path.join(shop, "layout.cmd")
+              : `echo create >> "${ran}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
         },
       }),
     );
@@ -3052,7 +3093,10 @@ const withLayoutProject = <A, E>(
         taskFolders: Layer.succeed(TaskFolders.TaskFolders, yield* TaskFolders.TaskFolders),
       });
       return yield* test({
-        ran: fileSystem.readFileString(ran).pipe(Effect.orElseSucceed(() => "")),
+        ran: fileSystem.readFileString(ran).pipe(
+          Effect.map((text) => text.replaceAll("\r\n", "\n")),
+          Effect.orElseSucceed(() => ""),
+        ),
         harness,
       }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.provide(layerTaskFolders));

@@ -481,8 +481,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (target === undefined) return yield* here(params);
         if (
           scope.thread?.subagent === true &&
-          Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) ===
-            McpInvocationContext.hiddenFromSubagents
+          ((name.startsWith("taskboard_") &&
+            name !== "taskboard_list" &&
+            name !== "taskboard_show") ||
+            Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) ===
+              McpInvocationContext.hiddenFromSubagents)
         )
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",

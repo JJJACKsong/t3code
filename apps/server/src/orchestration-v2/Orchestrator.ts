@@ -138,6 +138,7 @@ import {
   resolveMessageDispatch,
   resolveMessageDispatchIntent,
 } from "./CommandPolicy.ts";
+import { readStalledTask, stallMessagePrefix, stallThresholdMs } from "./delegatedTaskStall.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import {
   ContextHandoffServiceV2,
@@ -2451,10 +2452,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
   });
 
-  const isStaleQuestionWake = Effect.fn("Orchestrator.isStaleQuestionWake")(function* (
+  const isStaleDelegatedWake = Effect.fn("Orchestrator.isStaleDelegatedWake")(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "subagents">,
     messageId: MessageId,
     notification: OrchestrationV2ThreadProjection["messages"][number]["notification"],
+    queuedAt?: DateTime.Utc,
   ) {
     if (notification?.source.kind !== "delegated_task" || notification.outcome !== "updated")
       return false;
@@ -2467,6 +2469,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadRecords(threadId, ["subagents"], { subagentIds: source.taskIds })
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))))
         .subagents[0];
+    if (messageId.startsWith(stallMessagePrefix)) {
+      if (task?.childThreadId == null) return true;
+      const current = yield* readStalledTask(
+        projectionStore,
+        task.childThreadId,
+        RunId.make(messageId.slice(stallMessagePrefix.length)),
+        queuedAt === undefined
+          ? DateTime.toEpochMillis(yield* DateTime.now) - (yield* stallThresholdMs)
+          : DateTime.toEpochMillis(queuedAt),
+      ).pipe(Effect.orElseSucceed(() => undefined));
+      return current?.id !== task.id;
+    }
     // An unknown task gives no evidence the question is obsolete.
     if (task === undefined) return false;
     const childThreadId = task.childThreadId;
@@ -2490,7 +2504,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  const cancelStaleQuestionWakes = Effect.fn("Orchestrator.cancelStaleQuestionWakes")(function* (
+  const cancelStaleDelegatedWakes = Effect.fn("Orchestrator.cancelStaleDelegatedWakes")(function* (
     projection: OrchestrationV2ThreadProjection,
   ) {
     const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
@@ -2499,7 +2513,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       if (
         message === undefined ||
-        !(yield* isStaleQuestionWake(projection, message.id, message.notification).pipe(
+        !(yield* isStaleDelegatedWake(
+          projection,
+          message.id,
+          message.notification,
+          message.createdAt,
+        ).pipe(
           // A child thread read must not fail the parent's unrelated next queued run.
           Effect.catchTags({
             OrchestratorProjectionError: (cause) =>
@@ -2552,7 +2571,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
-      if (yield* cancelStaleQuestionWakes(projection)) {
+      if (yield* cancelStaleDelegatedWakes(projection)) {
         projection = yield* readCommandProjection(threadId);
       }
       let storedQueuedRun =
@@ -7333,7 +7352,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
-    if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
+    if (yield* isStaleDelegatedWake(projection, command.messageId, command.notification)) {
       yield* emit(
         events,
         command,
@@ -10107,6 +10126,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
+      if (isRuntimeModeAbove(command.runtimeMode, parentProjection.thread.runtimeMode)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Delegated runtime mode exceeds the parent's mode.",
+        });
+      }
       const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -10153,6 +10179,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
+        ...(command.targetProjectId !== undefined &&
+        command.targetProjectId !== parentProjection.thread.projectId
+          ? {
+              projectId: command.targetProjectId,
+              branch: null,
+              worktreePath: null,
+              branchPullRequest: null,
+              issues: [],
+            }
+          : {}),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
@@ -10166,6 +10202,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: null,
         childThreadId,
         nativeTaskRef: null,
+        taskboardTaskId: command.taskboardTaskId,
+        taskboardEnvironmentId: command.taskboardEnvironmentId,
+        recoveryCount: command.recoveryCount,
         prompt: command.task,
         title: command.title ?? null,
         model: command.modelSelection.model,
@@ -10635,6 +10674,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId: null,
         remoteChild: command.remoteChild,
         nativeTaskRef: null,
+        taskboardTaskId: command.taskboardTaskId,
+        taskboardEnvironmentId: command.taskboardEnvironmentId,
+        recoveryCount: command.recoveryCount,
         prompt: command.task,
         title: command.title ?? null,
         model: command.modelSelection.model,
@@ -16517,6 +16559,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    if (command.type === "delegated_task.request") {
+      const created = storedEvents.find(({ event }) => event.type === "thread.created")?.event;
+      const requested =
+        command.targetProjectId ??
+        (yield* projectionStore.getThread(command.parentThreadId).pipe(mapDispatchError(command)))
+          .projectId;
+      if (created?.type !== "thread.created" || created.payload.projectId !== requested) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This clientRequestId was already used for a different target project.",
+        });
+      }
+    }
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {

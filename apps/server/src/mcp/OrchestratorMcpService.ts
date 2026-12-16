@@ -1707,6 +1707,7 @@ const make = Effect.gen(function* () {
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
+    readonly targetProjectId?: ProjectId;
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
@@ -1742,7 +1743,7 @@ const make = Effect.gen(function* () {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
           (yield* threadManagement.isProviderInstanceEnabledForProject({
-            projectId: input.parent.thread.projectId,
+            projectId: input.targetProjectId ?? input.parent.thread.projectId,
             instanceId: candidate.instanceId,
           }));
         if (enabledForProject) {
@@ -2928,15 +2929,11 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (
-        input.target?.projectId !== undefined &&
-        input.target.projectId !== parent.thread.projectId
-      ) {
-        return yield* failure(
-          "invalid_request",
-          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
-        );
-      }
+      const targetProjectId = input.target?.projectId ?? parent.thread.projectId;
+      const otherProject =
+        targetProjectId === parent.thread.projectId
+          ? undefined
+          : yield* requireProject(targetProjectId);
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -2962,7 +2959,8 @@ const make = Effect.gen(function* () {
         parent,
         target: input.target,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        targetProjectId,
+        cwd: otherProject?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent)),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
       });
       const runtimeMode = yield* resolveRuntimeMode(
@@ -2976,6 +2974,31 @@ const make = Effect.gen(function* () {
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (
+        input.isolation === "worktree" &&
+        !isRetryOfAcceptedDelegation &&
+        otherProject !== undefined
+      ) {
+        const cwd = otherProject.workspaceRoot;
+        const cannotResolve = () =>
+          failure(
+            "invalid_request",
+            "Cannot confirm the target project's default branch for worktree isolation.",
+          );
+        if (yield* threadLaunch.isNonGitProject(targetProjectId)) return yield* cannotResolve();
+        const base = yield* ThreadLaunchService.resolveTaskDefaultBranch(gitDriver, cwd).pipe(
+          Effect.mapError(cannotResolve),
+        );
+        if (base === null) return yield* cannotResolve();
+        workspaceStrategy = {
+          type: "worktree",
+          baseRef:
+            base.remoteName === null
+              ? `refs/heads/${base.branch}`
+              : `${base.remoteName}/${base.branch}`,
+          startFromOrigin: base.remoteName !== null,
+          requireExactBase: true,
+        };
+      } else if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
         (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
@@ -3037,6 +3060,11 @@ const make = Effect.gen(function* () {
           const result = yield* threadManagement
             .dispatch({
               type: "delegated_task.request",
+              targetProjectId,
+              taskboardTaskId: input.taskboardTaskId,
+              taskboardEnvironmentId:
+                input.taskboardTaskId === undefined ? undefined : scope.environmentId,
+              recoveryCount: input.recoveryCount,
               createdBy: "agent",
               creationSource: "mcp",
               commandId,
