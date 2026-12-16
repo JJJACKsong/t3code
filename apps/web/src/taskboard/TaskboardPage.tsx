@@ -8,7 +8,6 @@ import {
 import {
   type TaskboardActiveStatus,
   type TaskboardEvent,
-  type TaskboardSnapshot,
   type TaskboardTask,
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -84,9 +83,6 @@ const LazyCanvasWorkspace = lazy(() =>
 import { canvasEnvironment } from "../canvas/canvasAtoms";
 import type { CanvasSnapshot } from "@t3tools/contracts";
 const emptyCanvas = Atom.make(AsyncResult.initial<CanvasSnapshot>());
-const EMPTY_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<TaskboardSnapshot>()).pipe(
-  Atom.withLabel("web-taskboard:page-empty-snapshot"),
-);
 
 const ACTIVE_COLUMNS: ReadonlyArray<typeof TaskboardActiveStatus.Type> = [
   "todo",
@@ -154,10 +150,10 @@ export function TaskboardPage() {
     ? `${activeTarget.kind}:${activeTarget.hostEnvironmentId ?? ""}:${activeTarget.environmentId}`
     : "";
 
-  const directSnapshotResult = useAtomValue(
+  const directQuery = useEnvironmentQuery(
     activeTarget?.kind === "direct"
       ? taskboardEnvironment.snapshot(activeTarget.environmentId)
-      : EMPTY_SNAPSHOT_ATOM,
+      : null,
   );
   const peerListQuery = useEnvironmentQuery(
     activeTarget?.kind === "peer"
@@ -167,15 +163,10 @@ export function TaskboardPage() {
         })
       : null,
   );
-  const snapshot =
-    activeTarget?.kind === "peer"
-      ? peerListQuery.data
-      : AsyncResult.getOrElse(directSnapshotResult, () => null);
+  const boardQuery = isPeerTarget ? peerListQuery : directQuery;
+  const snapshot = boardQuery.data;
   const isLoading =
-    isResolvingEnv ||
-    (activeTarget?.kind === "peer"
-      ? peerListQuery.data === null && peerListQuery.error === null
-      : activeTarget !== null && AsyncResult.isInitial(directSnapshotResult));
+    isResolvingEnv || (activeTarget !== null && snapshot === null && boardQuery.error === null);
 
   const [searchText, setSearchText] = useState("");
   const debouncedSearch = useDebouncedValue(searchText, 160);
@@ -665,14 +656,11 @@ export function TaskboardPage() {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={peerListQuery.isPending}
-                onClick={() => peerListQuery.refresh()}
+                disabled={boardQuery.isPending}
+                onClick={() => boardQuery.refresh()}
                 aria-label={gt("Refresh remote taskboard")}
               >
-                <RefreshCwIcon
-                  aria-hidden
-                  className={cn(peerListQuery.isPending && "animate-spin")}
-                />
+                <RefreshCwIcon aria-hidden className={cn(boardQuery.isPending && "animate-spin")} />
                 <span>
                   <T>Refresh</T>
                 </span>
@@ -889,18 +877,18 @@ export function TaskboardPage() {
                 <div className="rounded-lg border border-dashed border-border bg-card px-6 py-12 text-center text-sm text-muted-foreground">
                   <T>Connect to an environment to view its taskboard.</T>
                 </div>
-              ) : isPeerTarget && peerListQuery.error && snapshot === null ? (
+              ) : boardQuery.error && snapshot === null ? (
                 <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-destructive/40 bg-card px-6 py-10 text-center">
-                  <p className="text-sm text-foreground">{peerListQuery.error}</p>
+                  <p className="text-sm text-foreground">{boardQuery.error}</p>
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={peerListQuery.isPending}
-                    onClick={() => peerListQuery.refresh()}
+                    disabled={boardQuery.isPending}
+                    onClick={() => boardQuery.refresh()}
                   >
                     <RefreshCwIcon
                       aria-hidden
-                      className={cn(peerListQuery.isPending && "animate-spin")}
+                      className={cn(boardQuery.isPending && "animate-spin")}
                     />
                     <span>
                       <T>Retry</T>

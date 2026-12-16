@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import { EnvironmentId } from "./baseSchemas.ts";
@@ -30,7 +31,8 @@ export const TaskboardTask = Schema.Struct({
   status: TaskboardStatus,
   repo: Schema.String,
   projectId: Schema.String,
-  canvasId: Schema.NullOr(TaskboardId),
+  // Older hosts omit the link. Keep patch inputs optional so omission never clears a link.
+  canvasId: Schema.NullOr(TaskboardId).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   parkReason: Schema.String,
   nextStep: Schema.String,
   currentThreadId: Schema.String,

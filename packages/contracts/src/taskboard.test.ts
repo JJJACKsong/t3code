@@ -17,6 +17,47 @@ const isClaimInput = Schema.is(TaskboardClaimInput);
 const isReorderInput = Schema.is(TaskboardReorderInput);
 
 describe("taskboard contracts", () => {
+  it("reads pre-canvas snapshots and details without weakening link validation", () => {
+    const legacy = {
+      id: 1,
+      title: "Existing task",
+      description: "",
+      status: "todo",
+      repo: "",
+      projectId: "",
+      parkReason: "",
+      nextStep: "",
+      currentThreadId: "",
+      currentThreadTitle: "",
+      closeSummary: "",
+      prUrl: "",
+      closeCommit: "",
+      closedThreadId: "",
+      sortOrder: 0,
+      createdAt: "",
+      updatedAt: "",
+      closedAt: null,
+      relayCount: 0,
+      commitCount: 0,
+    };
+    const snapshot = Schema.decodeUnknownSync(C.TaskboardSnapshot)({
+      tasks: [legacy, { ...legacy, id: 2, canvasId: null }, { ...legacy, id: 3, canvasId: 7 }],
+      revision: 1,
+      counts: { todo: 3, doing: 0, parked: 0, done: 0, active: 3, all: 3 },
+      repos: [],
+    });
+    expect(snapshot.tasks.map((task) => task.canvasId)).toEqual([null, null, 7]);
+    const detail = Schema.decodeUnknownSync(C.TaskboardDetail)({ task: legacy, events: [] });
+    expect(detail.task.canvasId).toBeNull();
+    expect(() => Schema.decodeUnknownSync(C.TaskboardTask)({ ...legacy, canvasId: 0 })).toThrow();
+  });
+
+  it("distinguishes edits that omit the link from explicit unlinking", () => {
+    const decode = Schema.decodeUnknownSync(C.TaskboardUpdateInput);
+    expect(decode({ id: 1, title: "Renamed" })).not.toHaveProperty("canvasId");
+    expect(decode({ id: 1, canvasId: null }).canvasId).toBeNull();
+  });
+
   it("parses quick entries and preserves explicit repos", () => {
     expect(parseTaskboardQuickEntry(" @t3code 修复看板 ")).toEqual({
       repo: "t3code",
