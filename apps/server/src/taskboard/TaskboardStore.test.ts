@@ -372,3 +372,129 @@ it.effect(
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename, readonly: true })), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "manages depends_on/mutual/related links, blocks cycles, stays idempotent, preserves updatedAt/timeline, and cascades on delete",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* Store.TaskboardStore;
+        const a = (yield* store.mutate({ kind: "create", input: { title: "Task A" } })).task;
+        const b = (yield* store.mutate({ kind: "create", input: { title: "Task B" } })).task;
+        const c = (yield* store.mutate({ kind: "create", input: { title: "Task C" } })).task;
+
+        // A depends_on B, B depends_on C
+        const aDetail = yield* store.mutate({
+          kind: "linkAdd",
+          input: { id: a.id, targetId: b.id, kind: "depends_on" },
+        });
+        expect(aDetail.links).toMatchObject([
+          { taskId: b.id, kind: "depends_on", direction: "outgoing", status: "todo" },
+        ]);
+        expect(aDetail.task.linkSummary).toEqual({
+          blockedByCount: 1,
+          blocksCount: 0,
+          mutualCount: 0,
+          relatedCount: 0,
+          unresolvedBlockerIds: [b.id],
+          mutualIds: [],
+        });
+        expect(aDetail.task.updatedAt).toBe(a.updatedAt);
+        expect(aDetail.events).toHaveLength(1);
+
+        yield* store.mutate({
+          kind: "linkAdd",
+          input: { id: b.id, targetId: c.id, kind: "depends_on" },
+        });
+
+        // Cycle C -> A must fail with invalid_input and leave revision unchanged
+        const revBeforeCycle = (yield* store.list({ status: "all" })).revision;
+        expect(
+          (yield* Effect.flip(
+            store.mutate({
+              kind: "linkAdd",
+              input: { id: c.id, targetId: a.id, kind: "depends_on" },
+            }),
+          )).reason,
+        ).toBe("invalid_input");
+        // Self-link & missing target
+        expect(
+          (yield* Effect.flip(
+            store.mutate({
+              kind: "linkAdd",
+              input: { id: a.id, targetId: a.id, kind: "related" },
+            }),
+          )).reason,
+        ).toBe("invalid_input");
+        expect(
+          (yield* Effect.flip(
+            store.mutate({
+              kind: "linkAdd",
+              input: { id: a.id, targetId: 999, kind: "related" },
+            }),
+          )).reason,
+        ).toBe("not_found");
+        expect((yield* store.list({ status: "all" })).revision).toBe(revBeforeCycle);
+
+        // Idempotent duplicate linkAdd does not bump revision
+        yield* store.mutate({
+          kind: "linkAdd",
+          input: { id: a.id, targetId: b.id, kind: "depends_on" },
+        });
+        expect((yield* store.list({ status: "all" })).revision).toBe(revBeforeCycle);
+
+        // Mutual & related canonicalization (regardless of add/remove endpoint order)
+        yield* store.mutate({
+          kind: "linkAdd",
+          input: { id: c.id, targetId: a.id, kind: "mutual" },
+        });
+        yield* store.mutate({
+          kind: "linkAdd",
+          input: { id: c.id, targetId: b.id, kind: "related" },
+        });
+        const cAfter = yield* store.get({ id: c.id });
+        expect(cAfter.task.linkSummary).toEqual({
+          blockedByCount: 0,
+          blocksCount: 1,
+          mutualCount: 1,
+          relatedCount: 1,
+          unresolvedBlockerIds: [],
+          mutualIds: [a.id],
+        });
+        // Duplicate mutual in reverse order is idempotent and does not bump revision
+        const revAfterSymmetric = (yield* store.list({ status: "all" })).revision;
+        yield* store.mutate({
+          kind: "linkAdd",
+          input: { id: a.id, targetId: c.id, kind: "mutual" },
+        });
+        expect((yield* store.list({ status: "all" })).revision).toBe(revAfterSymmetric);
+
+        // Closing blocker B clears it from A's unresolvedBlockerIds while keeping blockedByCount
+        yield* store.mutate({ kind: "close", input: { id: b.id, summary: "done B" } });
+        const aAfterBClosed = yield* store.get({ id: a.id });
+        expect(aAfterBClosed.task.linkSummary.blockedByCount).toBe(1);
+        expect(aAfterBClosed.task.linkSummary.unresolvedBlockerIds).toEqual([]);
+
+        // Removing mutual link from either side works and duplicate remove is idempotent
+        yield* store.mutate({
+          kind: "linkRemove",
+          input: { id: a.id, targetId: c.id, kind: "mutual" },
+        });
+        const revAfterRemove = (yield* store.list({ status: "all" })).revision;
+        yield* store.mutate({
+          kind: "linkRemove",
+          input: { id: c.id, targetId: a.id, kind: "mutual" },
+        });
+        expect((yield* store.list({ status: "all" })).revision).toBe(revAfterRemove);
+
+        // Deleting task B cascades its links
+        yield* store.delete({ id: b.id });
+        const aAfterDeleteB = yield* store.get({ id: a.id });
+        expect(aAfterDeleteB.links).toEqual([]);
+        expect(aAfterDeleteB.task.linkSummary.blockedByCount).toBe(0);
+        const cAfterDeleteB = yield* store.get({ id: c.id });
+        expect(cAfterDeleteB.links).toEqual([]);
+        expect(cAfterDeleteB.task.linkSummary.relatedCount).toBe(0);
+      }),
+    ),
+);

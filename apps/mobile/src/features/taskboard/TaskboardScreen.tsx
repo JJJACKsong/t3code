@@ -9,6 +9,7 @@ import {
   EnvironmentId,
   ThreadId,
   type TaskboardEvent,
+  type TaskboardLinkedTask,
   type TaskboardSnapshot,
   type TaskboardTask,
 } from "@t3tools/contracts";
@@ -92,6 +93,7 @@ const EMPTY_DIRECT_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<TaskboardSnapsh
 async function prepareTaskDraftParams(input: {
   readonly task: TaskboardTask;
   readonly events: ReadonlyArray<TaskboardEvent>;
+  readonly links?: ReadonlyArray<TaskboardLinkedTask>;
   readonly environmentId: EnvironmentId;
   readonly projects: ReadonlyArray<ReturnType<typeof useProjects>[number]>;
   readonly openScratch: (args: {
@@ -135,7 +137,7 @@ async function prepareTaskDraftParams(input: {
       environmentId: input.environmentId,
       projectId: targetProject.id,
     });
-    setComposerDraftText(draftId, buildTaskRelayPrompt(input.task, input.events));
+    setComposerDraftText(draftId, buildTaskRelayPrompt(input.task, input.events, input.links));
     return {
       ok: true,
       draft: {
@@ -488,6 +490,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const handleLaunchTask = async (
     task: TaskboardTask,
     events: ReadonlyArray<TaskboardEvent> = [],
+    links: ReadonlyArray<TaskboardLinkedTask> = [],
   ) => {
     if (!activeTarget || activeTarget.kind !== "direct" || launchingTaskId !== null) return;
     const requestSeq = launchSeqRef.current + 1;
@@ -496,6 +499,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
     const prepared = await prepareTaskDraftParams({
       task,
       events,
+      links,
       environmentId: activeTarget.environmentId,
       projects,
       openScratch,
@@ -913,7 +917,8 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
             nowMs={nowMs}
             launchingTaskId={launchingTaskId}
             onClose={closeDetailModal}
-            onLaunch={(task, events) => void handleLaunchTask(task, events)}
+            onOpenTask={openDetailModal}
+            onLaunch={(task, events, links) => void handleLaunchTask(task, events, links)}
             onNavigateThread={handleNavigateThread}
           />
           <TaskboardDoneModal

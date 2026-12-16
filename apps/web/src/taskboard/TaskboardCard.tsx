@@ -90,6 +90,8 @@ export const TaskboardCard = memo(function TaskboardCard({
   const stale = isStaleDoingTask(task, nowMs);
   const relativeTime = formatTaskRelativeTime(task.updatedAt, nowMs, resolve);
   const hasPr = isSafeHttpUrl(task.prUrl);
+  const { unresolvedBlockerIds, mutualIds, relatedCount } = task.linkSummary;
+  const hasLinkBadges = unresolvedBlockerIds.length > 0 || mutualIds.length > 0 || relatedCount > 0;
 
   const handleCardKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -382,6 +384,45 @@ export const TaskboardCard = memo(function TaskboardCard({
               {task.currentThreadTitle.trim() || task.currentThreadId.slice(0, 8)}
             </span>
           </button>
+        </div>
+      ) : null}
+
+      {hasLinkBadges ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {unresolvedBlockerIds.length > 0 ? (
+            <span className="inline-flex items-center rounded-md bg-warning/12 px-1.5 py-0.5 text-2xs font-medium text-warning-foreground tabular-nums">
+              {unresolvedBlockerIds.length === 1 ? (
+                <T context="taskboard link">
+                  Waiting on #<Var>{unresolvedBlockerIds[0]}</Var>
+                </T>
+              ) : (
+                <T context="taskboard link">
+                  Waiting on #<Var>{unresolvedBlockerIds[0]}</Var> +
+                  <Var>{unresolvedBlockerIds.length - 1}</Var>
+                </T>
+              )}
+            </span>
+          ) : null}
+          {mutualIds.length > 0 ? (
+            <span className="inline-flex items-center rounded-md bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary tabular-nums">
+              {mutualIds.length === 1 ? (
+                <T context="taskboard link">
+                  Mutual #<Var>{mutualIds[0]}</Var>
+                </T>
+              ) : (
+                <T context="taskboard link">
+                  Mutual #<Var>{mutualIds[0]}</Var> +<Var>{mutualIds.length - 1}</Var>
+                </T>
+              )}
+            </span>
+          ) : null}
+          {relatedCount > 0 ? (
+            <span className="inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
+              <T context="taskboard link">
+                Related <Var>{relatedCount}</Var>
+              </T>
+            </span>
+          ) : null}
         </div>
       ) : null}
     </article>

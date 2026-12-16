@@ -31,6 +31,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.taskboardClose]: AuthOrchestrationOperateScope,
   [WS_METHODS.taskboardReopen]: AuthOrchestrationOperateScope,
   [WS_METHODS.taskboardDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.taskboardLinkAdd]: AuthOrchestrationOperateScope,
+  [WS_METHODS.taskboardLinkRemove]: AuthOrchestrationOperateScope,
 
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.

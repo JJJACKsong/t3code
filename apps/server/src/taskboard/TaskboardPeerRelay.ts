@@ -104,5 +104,7 @@ export const make = Effect.fn("TaskboardPeerRelay.make")(function* (
     update: route("update", undefined, true, C.TaskboardDetail, local.update),
     reorder: route("reorder", undefined, true, C.TaskboardDetail, local.reorder),
     delete: route("delete", undefined, true, Schema.Void, local.delete),
+    linkAdd: route("linkAdd", undefined, true, C.TaskboardDetail, local.linkAdd),
+    linkRemove: route("linkRemove", undefined, true, C.TaskboardDetail, local.linkRemove),
   });
 });

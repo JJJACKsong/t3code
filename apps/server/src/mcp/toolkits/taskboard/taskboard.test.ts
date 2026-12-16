@@ -136,6 +136,8 @@ it.effect(
           const results = yield* built
             .handle(name as keyof typeof tools, {
               id,
+              targetId: id + 1,
+              kind: "depends_on",
               title: "forbidden",
               message: "forbidden",
               summary: "forbidden",
@@ -347,9 +349,19 @@ it.effect(
         "taskboard_park",
         "taskboard_close",
         "taskboard_reopen",
+        "taskboard_link_add",
+        "taskboard_link_remove",
       ] as const) {
         const blocked = yield* toolkit
-          .handle(name, { environmentId, id: 1, title: "no", message: "no", summary: "no" })
+          .handle(name, {
+            environmentId,
+            id: 1,
+            targetId: 2,
+            kind: "depends_on",
+            title: "no",
+            message: "no",
+            summary: "no",
+          })
           .pipe(
             Stream.unwrap,
             Stream.runCollect,
@@ -373,4 +385,125 @@ it.effect(
       Effect.provideService(McpSchema.McpServerClient, client),
     );
   },
+);
+
+it.effect(
+  "supports taskboard_link_add/remove, exposes links in show/list, and enforces delegated + fail-closed single-writer guards",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const first = yield* decodeDetail(
+        (yield* server.callTool({ name: "taskboard_create", arguments: { title: "First" } }))
+          .structuredContent,
+      );
+      const second = yield* decodeDetail(
+        (yield* server.callTool({ name: "taskboard_create", arguments: { title: "Second" } }))
+          .structuredContent,
+      );
+
+      const linked = yield* server.callTool({
+        name: "taskboard_link_add",
+        arguments: { id: first.task.id, targetId: second.task.id, kind: "depends_on" },
+      });
+      expect(linked.isError).not.toBe(true);
+      const linkedDetail = yield* decodeDetail(linked.structuredContent);
+      expect(linkedDetail.links).toHaveLength(1);
+      expect(linkedDetail.task.linkSummary.unresolvedBlockerIds).toEqual([second.task.id]);
+
+      const shown = yield* decodeDetail(
+        (yield* server.callTool({ name: "taskboard_show", arguments: { id: first.task.id } }))
+          .structuredContent,
+      );
+      expect(shown.links[0]).toMatchObject({ taskId: second.task.id, kind: "depends_on" });
+      const listed = yield* decodeSnapshot(
+        (yield* server.callTool({ name: "taskboard_list", arguments: {} })).structuredContent,
+      );
+      expect(listed.tasks.find((t) => t.id === first.task.id)?.linkSummary.blockedByCount).toBe(1);
+
+      const unlinked = yield* server.callTool({
+        name: "taskboard_link_remove",
+        arguments: { id: first.task.id, targetId: second.task.id, kind: "depends_on" },
+      });
+      expect((yield* decodeDetail(unlinked.structuredContent)).links).toEqual([]);
+
+      // Owner external OAuth client (non-linked) can create/link, while missing thread+client fails closed
+      const externalCreate = yield* server
+        .callTool({ name: "taskboard_create", arguments: { title: "owner-cli" } })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, {
+            ...scope,
+            thread: undefined,
+            client: { sessionId: "owner-cli", label: "CLI", access: "full-access" },
+          }),
+        );
+      expect(externalCreate.isError).not.toBe(true);
+
+      const anonymousFail = yield* server
+        .callTool({ name: "taskboard_note", arguments: { id: first.task.id, message: "anon" } })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, {
+            ...scope,
+            thread: undefined,
+            client: undefined,
+          }),
+        );
+      expect(anonymousFail.isError).toBe(true);
+
+      // Local subagent without scope.thread.subagent flag and remote delegatedFrom thread are both blocked
+      const delegatedThreadsLayer = McpHttpServer.layerTaskboardToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(Service.layer.pipe(Layer.provide(Store.layerFromPath(":memory:")))),
+        Layer.provideMerge(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadShell: (id) => {
+              if (id === "missing-thread") return Effect.succeed(null);
+              if (id === "local-subagent") {
+                return Effect.succeed({
+                  ...Testkit.liveThreadShell(id),
+                  lineage: {
+                    rootThreadId: threadId,
+                    parentThreadId: threadId,
+                    relationshipToParent: "subagent",
+                  },
+                });
+              }
+              return Effect.succeed({
+                ...Testkit.liveThreadShell(id),
+                delegatedFrom: {
+                  environmentId: EnvironmentId.make("parent-env"),
+                  threadId: ThreadId.make("parent-thread"),
+                  title: "Parent",
+                },
+              });
+            },
+          }),
+        ),
+        Layer.provideMerge(Testkit.liveThreadsLayer),
+      );
+      for (const badId of ["missing-thread", "local-subagent", "remote-delegated"]) {
+        const result = yield* Effect.gen(function* () {
+          const mcp = yield* McpServer.McpServer;
+          return yield* mcp.callTool({
+            name: "taskboard_create",
+            arguments: { title: "should-fail" },
+          });
+        }).pipe(
+          Effect.provide(delegatedThreadsLayer),
+          Effect.provideService(Invocation.McpInvocationContext, {
+            ...scope,
+            thread: {
+              ...scope.thread!,
+              threadId: ThreadId.make(badId),
+              subagent: false,
+            },
+          }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+        expect(result.isError).toBe(true);
+      }
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(Invocation.McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpServerClient, client),
+    ),
 );

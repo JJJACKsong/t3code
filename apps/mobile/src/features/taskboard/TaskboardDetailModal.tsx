@@ -9,6 +9,7 @@ import type {
   EnvironmentId,
   TaskboardDetail,
   TaskboardEvent,
+  TaskboardLinkedTask,
   TaskboardStatus,
   TaskboardTask,
 } from "@t3tools/contracts";
@@ -39,6 +40,29 @@ const STATUS_OPTIONS: ReadonlyArray<{ readonly value: TaskboardStatus; readonly 
   { value: "done", label: msg("Done") },
 ];
 
+function mobileLinkRelationshipLabel(
+  link: Pick<TaskboardLinkedTask, "kind" | "direction">,
+  gt: ReturnType<typeof useGT>,
+): string {
+  if (link.kind === "depends_on") {
+    return link.direction === "outgoing" ? gt("Blocked by") : gt("Blocks");
+  }
+  return link.kind === "mutual" ? gt("Mutual") : gt("Related");
+}
+
+function mobileLinkStatusLabel(status: TaskboardStatus, gt: ReturnType<typeof useGT>): string {
+  switch (status) {
+    case "todo":
+      return gt("To do");
+    case "doing":
+      return gt("In progress");
+    case "parked":
+      return gt("Parked");
+    case "done":
+      return gt("Done");
+  }
+}
+
 export function TaskboardDetailModal(props: {
   readonly taskId: number | null;
   readonly environmentId: EnvironmentId;
@@ -47,7 +71,12 @@ export function TaskboardDetailModal(props: {
   readonly nowMs: number;
   readonly launchingTaskId: number | null;
   readonly onClose: () => void;
-  readonly onLaunch: (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent>) => void;
+  readonly onOpenTask?: ((taskId: number) => void) | undefined;
+  readonly onLaunch: (
+    task: TaskboardTask,
+    events: ReadonlyArray<TaskboardEvent>,
+    links?: ReadonlyArray<TaskboardLinkedTask>,
+  ) => void;
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
 }) {
   const gt = useGT();
@@ -98,6 +127,7 @@ export function TaskboardDetailModal(props: {
                 nowMs={props.nowMs}
                 isLaunching={props.launchingTaskId === detail.task.id}
                 onClose={props.onClose}
+                onOpenTask={props.onOpenTask}
                 onLaunch={props.onLaunch}
                 onNavigateThread={props.onNavigateThread}
               />
@@ -132,13 +162,18 @@ function TaskboardDetailContent(props: {
   readonly nowMs: number;
   readonly isLaunching: boolean;
   readonly onClose: () => void;
-  readonly onLaunch: (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent>) => void;
+  readonly onOpenTask?: ((taskId: number) => void) | undefined;
+  readonly onLaunch: (
+    task: TaskboardTask,
+    events: ReadonlyArray<TaskboardEvent>,
+    links?: ReadonlyArray<TaskboardLinkedTask>,
+  ) => void;
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const registry = useContext(RegistryContext);
-  const { task, events } = props.detail;
+  const { task, events, links } = props.detail;
   const { permissions } = props;
   const taskEnvId = props.targetEnvironmentId ?? props.environmentId;
 
@@ -428,7 +463,7 @@ function TaskboardDetailContent(props: {
                 fullWidth
                 loading={props.isLaunching}
                 disabled={!permissions.canLaunch || props.isLaunching || busy}
-                onPress={() => props.onLaunch(task, events)}
+                onPress={() => props.onLaunch(task, events, links)}
               />
             </View>
             {!permissions.canLaunch ? (
@@ -592,6 +627,46 @@ function TaskboardDetailContent(props: {
           <Text className="text-sm text-foreground">{task.repo.trim() || gt("None")}</Text>
         )}
       </View>
+
+      {links.length > 0 ? (
+        <View testID="taskboard-detail-links" className="gap-2">
+          <Text className="text-xs font-t3-medium text-foreground-muted">
+            {gt("Linked tasks ({count})", { count: links.length })}
+          </Text>
+          <View className="gap-1.5">
+            {links.map((link) => (
+              <Pressable
+                key={`${link.kind}:${link.direction}:${link.taskId}`}
+                testID={`taskboard-detail-link-${link.taskId}`}
+                accessibilityRole="button"
+                disabled={!props.onOpenTask}
+                onPress={() => props.onOpenTask?.(link.taskId)}
+                className="flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-screen px-3 py-2 active:opacity-75"
+              >
+                <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                  <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                    <Text className="text-[11px] font-t3-medium text-foreground-secondary">
+                      {mobileLinkRelationshipLabel(link, gt)}
+                    </Text>
+                  </View>
+                  <Text className="font-mono text-xs tabular-nums text-foreground-muted">
+                    #{link.taskId}
+                  </Text>
+                  <Text
+                    className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
+                    numberOfLines={1}
+                  >
+                    {link.title}
+                  </Text>
+                </View>
+                <Text className="shrink-0 text-[11px] text-foreground-muted">
+                  {mobileLinkStatusLabel(link.status, gt)}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
 
       <View className="gap-1.5">
         {longBackground ? (

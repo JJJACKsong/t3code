@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ProjectId,
+  emptyTaskboardLinkSummary,
   type PeerLinkSummary,
   type TaskboardEvent,
   type TaskboardTask,
@@ -22,6 +23,7 @@ import {
   isSafeHttpUrl,
   isStaleDoingTask,
   matchTaskForThread,
+  matchTasksForThread,
   mergeTaskboardEnvironmentOptions,
   orderTaskboardTargetThreads,
   parseQuickEntryInput,
@@ -58,6 +60,7 @@ function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
     closedAt: null,
     relayCount: 0,
     commitCount: 0,
+    linkSummary: emptyTaskboardLinkSummary(),
     ...overrides,
   };
 }
@@ -482,6 +485,7 @@ describe("matchTaskForThread", () => {
       }),
     ];
 
+    expect(matchTasksForThread(tasks, "th-1").map((task) => task.id)).toEqual([4, 3, 2, 1]);
     expect(matchTaskForThread(tasks, "th-1")?.id).toBe(4);
     expect(
       matchTaskForThread(
@@ -684,6 +688,40 @@ it("prepends trimmed instructions without changing the default relay prompt", ()
     "Run tests\n\n" + original,
   );
   expect(buildTaskRelayPrompt(task, events, { extraInstruction: "  " })).toBe(original);
+  const withLinks = buildTaskRelayPrompt(task, events, {
+    links: [
+      {
+        taskId: 10,
+        kind: "depends_on",
+        direction: "outgoing",
+        title: "Schema",
+        status: "doing",
+        repo: "t3code",
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
+      {
+        taskId: 11,
+        kind: "mutual",
+        direction: "symmetric",
+        title: "Companion",
+        status: "todo",
+        repo: "t3code",
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
+      {
+        taskId: 12,
+        kind: "related",
+        direction: "symmetric",
+        title: "Cleanup",
+        status: "done",
+        repo: "t3code",
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
+    ],
+  });
+  expect(withLinks).toContain("Blocked by #10 (doing)");
+  expect(withLinks).toContain("Mutual with #11 (todo)");
+  expect(withLinks).toContain("Related #12 (done)");
 });
 it("pins the claimed thread and orders other threads by recency without mutating the list", () => {
   const threads = [

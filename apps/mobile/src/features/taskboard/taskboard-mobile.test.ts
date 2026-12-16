@@ -2,6 +2,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   ProjectId,
+  emptyTaskboardLinkSummary,
   type TaskboardEvent,
   type TaskboardSnapshot,
   type TaskboardTask,
@@ -25,6 +26,7 @@ import {
   isSafeHttpUrl,
   isStaleDoingTask,
   matchTaskForThread,
+  matchTasksForThread,
   mergeTaskboardEnvironmentOptions,
   parseQuickEntryInput,
   projectTaskTimeline,
@@ -75,6 +77,7 @@ function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
     closedAt: null,
     relayCount: 1,
     commitCount: 2,
+    linkSummary: emptyTaskboardLinkSummary(),
     ...overrides,
   };
 }
@@ -420,10 +423,41 @@ describe("taskboard-mobile pure logic", () => {
       closedAt: "2026-12-10T11:00:00.000Z",
     });
 
+    expect(matchTasksForThread([parked, doing, done], "thread-1").map((t) => t.id)).toEqual([
+      11, 10,
+    ]);
     expect(matchTaskForThread([parked, doing, done], "thread-1")?.id).toBe(11);
     expect(matchTaskForThread([parked, done], "thread-1")?.id).toBe(10);
     expect(matchTaskForThread([parked, done], "thread-2")?.id).toBe(12);
     expect(matchTaskForThread([parked, done], "thread-other")).toBeNull();
+
+    const promptWithLinks = buildTaskRelayPrompt(
+      doing,
+      [],
+      [
+        {
+          taskId: 10,
+          kind: "depends_on",
+          direction: "outgoing",
+          title: "Schema",
+          status: "doing",
+          repo: "t3code",
+          createdAt: "2026-12-10T00:00:00.000Z",
+        },
+        {
+          taskId: 12,
+          kind: "mutual",
+          direction: "symmetric",
+          title: "Companion",
+          status: "todo",
+          repo: "t3code",
+          createdAt: "2026-12-10T00:00:00.000Z",
+        },
+      ],
+    );
+    expect(promptWithLinks).toContain("Linked tasks:");
+    expect(promptWithLinks).toContain("Blocked by #10 (doing)");
+    expect(promptWithLinks).toContain("Mutual with #12 (todo)");
   });
 
   it("resolves close PR URL and HEAD commit defaults", () => {

@@ -29,6 +29,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.taskboardClose]: "taskboard",
   [WS_METHODS.taskboardReopen]: "taskboard",
   [WS_METHODS.taskboardDelete]: "taskboard",
+  [WS_METHODS.taskboardLinkAdd]: "taskboard",
+  [WS_METHODS.taskboardLinkRemove]: "taskboard",
 
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "orchestration",

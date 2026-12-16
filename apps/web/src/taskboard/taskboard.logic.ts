@@ -4,12 +4,20 @@ import {
   type PeerLinkSummary,
   type TaskboardActiveStatus,
   type TaskboardEvent,
+  type TaskboardLinkedTask,
   type TaskboardTask,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import {
+  formatTaskboardLinksSummary,
+  matchTaskForThread,
+  matchTasksForThread,
+} from "@t3tools/client-runtime/taskboard";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
+
+export { matchTaskForThread, matchTasksForThread };
 
 export type QuickEntryParseResult =
   | { readonly ok: true; readonly title: string; readonly repo: string }
@@ -262,7 +270,10 @@ export function orderTaskboardTargetThreads<
 export function buildTaskRelayPrompt(
   task: TaskboardTask,
   events: ReadonlyArray<TaskboardEvent> = [],
-  options?: { readonly extraInstruction?: string },
+  options?: {
+    readonly extraInstruction?: string;
+    readonly links?: ReadonlyArray<TaskboardLinkedTask>;
+  },
 ): string {
   const instruction = options?.extraInstruction?.trim();
   const lines: string[] = [
@@ -280,6 +291,10 @@ export function buildTaskRelayPrompt(
   }
   if (task.parkReason.trim()) {
     lines.push(`Parked reason: ${task.parkReason.trim()}`);
+  }
+  const linkLines = formatTaskboardLinksSummary(task, options?.links);
+  if (linkLines.length > 0) {
+    lines.push("", "Linked tasks:", ...linkLines);
   }
   const recent = [...events].toSorted((a, b) => a.id - b.id).slice(-5);
   if (recent.length > 0) {
@@ -450,36 +465,6 @@ export function computeTaskboardSummary(
     todoPct: toPct(todo),
     parkedPct: toPct(parked),
   };
-}
-
-/**
- * Finds the taskboard item bound to a given thread:
- * 1) Active (non-done) tasks where `currentThreadId === threadId` (doing first, then most recently updated).
- * 2) Otherwise the most recently closed `done` task where `closedThreadId === threadId`.
- */
-export function matchTaskForThread(
-  tasks: ReadonlyArray<TaskboardTask>,
-  threadId: string,
-): TaskboardTask | null {
-  const needle = threadId.trim();
-  if (!needle) return null;
-
-  const activeMatches = tasks
-    .filter((task) => task.status !== "done" && task.currentThreadId.trim() === needle)
-    .toSorted((a, b) => {
-      const aDoing = a.status === "doing" ? 0 : 1;
-      const bDoing = b.status === "doing" ? 0 : 1;
-      if (aDoing !== bDoing) return aDoing - bDoing;
-      return b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id;
-    });
-  if (activeMatches.length > 0) return activeMatches[0]!;
-
-  const closedMatches = tasks
-    .filter((task) => task.status === "done" && task.closedThreadId.trim() === needle)
-    .toSorted(
-      (a, b) => (b.closedAt ?? b.updatedAt).localeCompare(a.closedAt ?? a.updatedAt) || b.id - a.id,
-    );
-  return closedMatches[0] ?? null;
 }
 
 export interface ClosePrOption {

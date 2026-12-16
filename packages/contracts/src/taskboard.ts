@@ -24,6 +24,37 @@ export const TaskboardEventKind = Schema.Literals([
   "close",
 ]);
 export const TaskboardActor = Schema.Literals(["user", "agent"]);
+export const TaskboardLinkKind = Schema.Literals(["depends_on", "mutual", "related"]);
+export type TaskboardLinkKind = typeof TaskboardLinkKind.Type;
+export const TaskboardLinkDirection = Schema.Literals(["outgoing", "incoming", "symmetric"]);
+export type TaskboardLinkDirection = typeof TaskboardLinkDirection.Type;
+export const TaskboardLinkSummary = Schema.Struct({
+  blockedByCount: Schema.Number,
+  blocksCount: Schema.Number,
+  mutualCount: Schema.Number,
+  relatedCount: Schema.Number,
+  unresolvedBlockerIds: Schema.Array(TaskboardId),
+  mutualIds: Schema.Array(TaskboardId),
+});
+export type TaskboardLinkSummary = typeof TaskboardLinkSummary.Type;
+export const emptyTaskboardLinkSummary = (): TaskboardLinkSummary => ({
+  blockedByCount: 0,
+  blocksCount: 0,
+  mutualCount: 0,
+  relatedCount: 0,
+  unresolvedBlockerIds: [],
+  mutualIds: [],
+});
+export const TaskboardLinkedTask = Schema.Struct({
+  taskId: TaskboardId,
+  kind: TaskboardLinkKind,
+  direction: TaskboardLinkDirection,
+  title: Schema.String,
+  status: TaskboardStatus,
+  repo: Schema.String,
+  createdAt: Schema.String,
+});
+export type TaskboardLinkedTask = typeof TaskboardLinkedTask.Type;
 export const TaskboardTask = Schema.Struct({
   id: TaskboardId,
   title: Schema.String,
@@ -47,6 +78,9 @@ export const TaskboardTask = Schema.Struct({
   closedAt: Schema.NullOr(Schema.String),
   relayCount: Schema.Number,
   commitCount: Schema.Number,
+  linkSummary: TaskboardLinkSummary.pipe(
+    Schema.withDecodingDefaultKey(Effect.sync(emptyTaskboardLinkSummary)),
+  ),
 });
 export type TaskboardTask = typeof TaskboardTask.Type;
 export const TaskboardEvent = Schema.Struct({
@@ -81,6 +115,9 @@ export type TaskboardSnapshot = typeof TaskboardSnapshot.Type;
 export const TaskboardDetail = Schema.Struct({
   task: TaskboardTask,
   events: Schema.Array(TaskboardEvent),
+  links: Schema.Array(TaskboardLinkedTask).pipe(
+    Schema.withDecodingDefaultKey(Effect.sync(() => [])),
+  ),
 });
 export type TaskboardDetail = typeof TaskboardDetail.Type;
 export const TaskboardListInput = Schema.Struct({
@@ -183,6 +220,12 @@ export const TaskboardReopenInput = Schema.Struct({
   status: Schema.optional(Schema.Literals(["todo", "doing"])),
 });
 export type TaskboardReopenInput = typeof TaskboardReopenInput.Type;
+export const TaskboardLinkMutationInput = Schema.Struct({
+  ...TaskboardRef.fields,
+  targetId: TaskboardId,
+  kind: TaskboardLinkKind,
+});
+export type TaskboardLinkMutationInput = typeof TaskboardLinkMutationInput.Type;
 export class TaskboardError extends Schema.TaggedError<TaskboardError>()("TaskboardError", {
   reason: Schema.Literals([
     "not_found",
@@ -242,4 +285,14 @@ export const taskboardRpcs = [
   Rpc.make("taskboard.close", { payload: TaskboardCloseInput, success: TaskboardDetail, error }),
   Rpc.make("taskboard.reopen", { payload: TaskboardReopenInput, success: TaskboardDetail, error }),
   Rpc.make("taskboard.delete", { payload: TaskboardRef, success: Schema.Void, error }),
+  Rpc.make("taskboard.linkAdd", {
+    payload: TaskboardLinkMutationInput,
+    success: TaskboardDetail,
+    error,
+  }),
+  Rpc.make("taskboard.linkRemove", {
+    payload: TaskboardLinkMutationInput,
+    success: TaskboardDetail,
+    error,
+  }),
 ] as const;

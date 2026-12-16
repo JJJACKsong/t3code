@@ -26,6 +26,8 @@ export function TaskboardCard(props: {
   const stale = isStaleDoingTask(task, props.nowMs);
   const relativeTime = formatTaskRelativeTime(task.updatedAt, props.nowMs, resolve);
   const hasPr = isSafeHttpUrl(task.prUrl);
+  const { unresolvedBlockerIds, mutualIds, relatedCount } = task.linkSummary;
+  const hasLinkBadges = unresolvedBlockerIds.length > 0 || mutualIds.length > 0 || relatedCount > 0;
   const launchLabel =
     task.status === "todo"
       ? gt("Start", { $context: "taskboard action" })
@@ -158,6 +160,42 @@ export function TaskboardCard(props: {
               {task.currentThreadTitle.trim() || task.currentThreadId.slice(0, 8)}
             </Text>
           </Pressable>
+        </View>
+      ) : null}
+
+      {hasLinkBadges ? (
+        <View testID={`taskboard-card-links-${task.id}`} className="flex-row flex-wrap gap-1.5">
+          {unresolvedBlockerIds.length > 0 ? (
+            <View className="rounded-md bg-warning-surface px-2 py-0.5">
+              <Text className="text-[11px] font-t3-medium tabular-nums text-warning-foreground">
+                {unresolvedBlockerIds.length === 1
+                  ? gt("Waiting on #{id}", { id: unresolvedBlockerIds[0]! })
+                  : gt("Waiting on #{id} +{extra}", {
+                      id: unresolvedBlockerIds[0]!,
+                      extra: unresolvedBlockerIds.length - 1,
+                    })}
+              </Text>
+            </View>
+          ) : null}
+          {mutualIds.length > 0 ? (
+            <View className="rounded-md bg-primary/10 px-2 py-0.5">
+              <Text className="text-[11px] font-t3-medium tabular-nums text-primary-text">
+                {mutualIds.length === 1
+                  ? gt("Mutual #{id}", { id: mutualIds[0]! })
+                  : gt("Mutual #{id} +{extra}", {
+                      id: mutualIds[0]!,
+                      extra: mutualIds.length - 1,
+                    })}
+              </Text>
+            </View>
+          ) : null}
+          {relatedCount > 0 ? (
+            <View className="rounded-md bg-subtle px-2 py-0.5">
+              <Text className="text-[11px] font-t3-medium tabular-nums text-foreground-secondary">
+                {gt("Related {count}", { count: relatedCount })}
+              </Text>
+            </View>
+          ) : null}
         </View>
       ) : null}
     </View>

@@ -43,6 +43,12 @@ export class TaskboardService extends Context.Service<
     readonly reopen: (
       input: C.TaskboardReopenInput,
     ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+    readonly linkAdd: (
+      input: C.TaskboardLinkMutationInput,
+    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+    readonly linkRemove: (
+      input: C.TaskboardLinkMutationInput,
+    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
   }
 >()("t3/taskboard/TaskboardService") {}
 
@@ -93,6 +99,12 @@ const make = Effect.gen(function* () {
     reopen: Effect.fn("TaskboardService.reopen")((input) =>
       publish(store.mutate({ kind: "reopen", input })),
     ),
+    linkAdd: Effect.fn("TaskboardService.linkAdd")((input) =>
+      publish(store.mutate({ kind: "linkAdd", input })),
+    ),
+    linkRemove: Effect.fn("TaskboardService.linkRemove")((input) =>
+      publish(store.mutate({ kind: "linkRemove", input })),
+    ),
   });
 });
 export const createTaskboardWsHandlers = (taskboard: TaskboardService["Service"]) => ({
@@ -108,6 +120,10 @@ export const createTaskboardWsHandlers = (taskboard: TaskboardService["Service"]
   [C.WS_METHODS.taskboardClose]: (input: C.TaskboardCloseInput) => taskboard.close(input),
   [C.WS_METHODS.taskboardReopen]: (input: C.TaskboardReopenInput) => taskboard.reopen(input),
   [C.WS_METHODS.taskboardDelete]: (input: C.TaskboardRef) => taskboard.delete(input),
+  [C.WS_METHODS.taskboardLinkAdd]: (input: C.TaskboardLinkMutationInput) =>
+    taskboard.linkAdd(input),
+  [C.WS_METHODS.taskboardLinkRemove]: (input: C.TaskboardLinkMutationInput) =>
+    taskboard.linkRemove(input),
   [C.WS_METHODS.taskboardSubscribe]: () => taskboard.subscribe(),
 });
 

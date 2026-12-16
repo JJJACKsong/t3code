@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
+  emptyTaskboardLinkSummary,
   type TaskboardDetail,
   type TaskboardSnapshot,
   type TaskboardTask,
@@ -508,6 +509,7 @@ function sampleTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
     closedAt: null,
     relayCount: 1,
     commitCount: 2,
+    linkSummary: emptyTaskboardLinkSummary(),
     ...overrides,
   };
 }
@@ -645,6 +647,7 @@ describe("TaskboardScreen", () => {
           createdAt: "2026-12-11T09:10:00.000Z",
         },
       ],
+      links: [],
     };
 
     const mounted = renderWithRegistry(() => (
@@ -871,6 +874,7 @@ describe("TaskboardScreen", () => {
           threadTitle: "",
         },
       ],
+      links: [],
     };
     const mounted = renderWithRegistry(() => (
       <TaskboardScreen
@@ -938,7 +942,7 @@ describe("TaskboardScreen", () => {
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
     const description = "Long task background. ".repeat(80);
     mocks.snapshotResult = AsyncResult.success(sampleSnapshot());
-    mocks.detailQuery.data = { task: sampleTask({ description }), events: [] };
+    mocks.detailQuery.data = { task: sampleTask({ description }), events: [], links: [] };
     const mounted = renderWithRegistry(() => (
       <TaskboardScreen
         route={{ key: "board", name: "Taskboard", params: { taskId: 101 } } as never}
@@ -1031,7 +1035,7 @@ describe("TaskboardScreen", () => {
     expect(quickInput.disabled).toBe(true);
     const card = mounted.host.querySelector('[data-testid="taskboard-card-101"]')!;
     expect(card.textContent).not.toContain("Start");
-    mocks.detailQuery.data = { task: sampleTask(), events: [] };
+    mocks.detailQuery.data = { task: sampleTask(), events: [], links: [] };
     await act(async () => card.querySelector("button")!.click());
     expect(mounted.host.querySelector('[data-testid="taskboard-jump-fields"]')).not.toBeNull();
     expect(mounted.host.querySelector('[data-testid="taskboard-jump-append"]')).toBeNull();
@@ -1345,7 +1349,7 @@ describe("TaskboardScreen", () => {
 
     const snapshot = sampleSnapshot();
     mocks.snapshotResult = AsyncResult.success(snapshot, { waiting: true });
-    mocks.detailQuery.data = { task: snapshot.tasks[0]!, events: [] };
+    mocks.detailQuery.data = { task: snapshot.tasks[0]!, events: [], links: [] };
     mocks.peerHostsState = {
       directEnvironments: [
         { environmentId: "env-1" as EnvironmentId, label: "Mac Studio" },
@@ -1455,6 +1459,73 @@ describe("TaskboardScreen", () => {
     mocks.peerListQuery.isPending = false;
     await mounted.render();
     expect(refreshControl()?.getAttribute("data-refreshing")).toBe("false");
+
+    await mounted.unmount();
+  });
+
+  it("renders read-only link badges on cards and navigates between linked tasks in detail modal", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+    const taskWithLinks = sampleTask({
+      id: 101,
+      title: "Primary task",
+      linkSummary: {
+        blockedByCount: 1,
+        blocksCount: 0,
+        mutualCount: 1,
+        relatedCount: 2,
+        unresolvedBlockerIds: [102],
+        mutualIds: [103],
+      },
+    });
+    const targetTask = sampleTask({ id: 102, title: "Blocker task", status: "doing" });
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({ tasks: [taskWithLinks, targetTask] }),
+    );
+    mocks.detailQuery.data = {
+      task: taskWithLinks,
+      events: [],
+      links: [
+        {
+          taskId: 102,
+          kind: "depends_on",
+          direction: "outgoing",
+          title: "Blocker task",
+          status: "doing",
+          repo: "t3code",
+          createdAt: "2026-12-11T09:00:00.000Z",
+        },
+      ],
+    };
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen route={{ key: "board", name: "Taskboard", params: undefined } as never} />
+    ));
+    await mounted.render();
+
+    const badges = mounted.host.querySelector('[data-testid="taskboard-card-links-101"]');
+    expect(badges).not.toBeNull();
+    expect(badges?.textContent).toContain("Waiting on #102");
+    expect(badges?.textContent).toContain("Mutual #103");
+    expect(badges?.textContent).toContain("Related 2");
+
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-card-101"] button')
+        ?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-detail-links"]')).not.toBeNull();
+
+    mocks.detailQuery.data = { task: targetTask, events: [], links: [] };
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-detail-link-102"]')
+        ?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="sheet-header"]')?.textContent).toContain(
+      "#102",
+    );
 
     await mounted.unmount();
   });

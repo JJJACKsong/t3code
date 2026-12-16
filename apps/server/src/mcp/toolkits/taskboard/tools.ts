@@ -103,4 +103,25 @@ export const TaskboardToolkit = Toolkit.make(
     parameters: Schema.Struct({ ...id, status: C.TaskboardReopenInput.fields.status }),
     success: C.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
+  Tool.make("taskboard_link_add", {
+    ...shared,
+    description:
+      "Link two tasks with a relationship (depends_on, mutual, or related). Main sessions only.",
+    parameters: Schema.Struct({
+      ...id,
+      targetId: C.TaskboardLinkMutationInput.fields.targetId,
+      kind: C.TaskboardLinkKind,
+    }),
+    success: C.TaskboardDetail,
+  }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
+  Tool.make("taskboard_link_remove", {
+    ...shared,
+    description: "Remove a link between two tasks. Main sessions only.",
+    parameters: Schema.Struct({
+      ...id,
+      targetId: C.TaskboardLinkMutationInput.fields.targetId,
+      kind: C.TaskboardLinkKind,
+    }),
+    success: C.TaskboardDetail,
+  }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
 );

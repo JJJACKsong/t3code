@@ -13,6 +13,8 @@ import type {
   EnvironmentId,
   TaskboardDetail,
   TaskboardEvent,
+  TaskboardLinkKind,
+  TaskboardLinkedTask,
   TaskboardStatus,
   TaskboardTask,
 } from "@t3tools/contracts";
@@ -65,6 +67,7 @@ import styles from "./taskboardTypography.module.css";
 
 interface TaskboardDetailDrawerProps extends CanvasOptions {
   readonly availableRepos: ReadonlyArray<string>;
+  readonly allTasks?: ReadonlyArray<TaskboardTask> | undefined;
   readonly environmentId: EnvironmentId;
   readonly targetEnvironmentId?: EnvironmentId | undefined;
   readonly readOnly?: boolean | undefined;
@@ -74,7 +77,12 @@ interface TaskboardDetailDrawerProps extends CanvasOptions {
   readonly nowMs: number;
   readonly launchingTaskId: number | null;
   readonly onClose: () => void;
-  readonly onLaunch: (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent>) => void;
+  readonly onSelectTask?: ((taskId: number) => void) | undefined;
+  readonly onLaunch: (
+    task: TaskboardTask,
+    events: ReadonlyArray<TaskboardEvent>,
+    links?: ReadonlyArray<TaskboardLinkedTask>,
+  ) => void;
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
 }
 
@@ -103,12 +111,38 @@ function StatusSegmentIcon({ status }: { readonly status: TaskboardStatus }) {
   }
 }
 
+const NO_LINK_TARGET_VALUE = "__none__";
+
+function linkRelationshipLabel(
+  link: Pick<TaskboardLinkedTask, "kind" | "direction">,
+  gt: ReturnType<typeof useGT>,
+): string {
+  if (link.kind === "depends_on") {
+    return link.direction === "outgoing" ? gt("Blocked by") : gt("Blocks");
+  }
+  return link.kind === "mutual" ? gt("Mutual") : gt("Related");
+}
+
+function linkStatusLabel(status: TaskboardStatus, gt: ReturnType<typeof useGT>): string {
+  switch (status) {
+    case "todo":
+      return gt("To do");
+    case "doing":
+      return gt("In progress");
+    case "parked":
+      return gt("Parked");
+    case "done":
+      return gt("Done");
+  }
+}
+
 export function TaskboardDetailDrawer({
   environmentId,
   targetEnvironmentId,
   readOnly = false,
   isPeerTarget = false,
   taskId,
+  allTasks = [],
   projects,
   canvases,
   onOpenCanvas,
@@ -116,6 +150,7 @@ export function TaskboardDetailDrawer({
   nowMs,
   launchingTaskId,
   onClose,
+  onSelectTask,
   onLaunch,
   onNavigateThread,
 }: TaskboardDetailDrawerProps) {
@@ -147,6 +182,7 @@ export function TaskboardDetailDrawer({
             readOnly={readOnly}
             isPeerTarget={isPeerTarget}
             detail={detail}
+            allTasks={allTasks}
             projects={projects}
             canvases={canvases}
             onOpenCanvas={onOpenCanvas}
@@ -154,6 +190,7 @@ export function TaskboardDetailDrawer({
             nowMs={nowMs}
             isLaunching={launchingTaskId === detail.task.id}
             onClose={onClose}
+            onSelectTask={onSelectTask}
             onLaunch={onLaunch}
             onNavigateThread={onNavigateThread}
           />
@@ -182,6 +219,7 @@ function TaskboardDetailDrawerContent({
   readOnly,
   isPeerTarget,
   detail,
+  allTasks,
   projects,
   canvases,
   onOpenCanvas,
@@ -189,10 +227,12 @@ function TaskboardDetailDrawerContent({
   nowMs,
   isLaunching,
   onClose,
+  onSelectTask,
   onLaunch,
   onNavigateThread,
 }: CanvasOptions & {
   readonly availableRepos: ReadonlyArray<string>;
+  readonly allTasks: ReadonlyArray<TaskboardTask>;
   readonly environmentId: EnvironmentId;
   readonly targetEnvironmentId: EnvironmentId | undefined;
   readonly readOnly: boolean;
@@ -202,12 +242,17 @@ function TaskboardDetailDrawerContent({
   readonly nowMs: number;
   readonly isLaunching: boolean;
   readonly onClose: () => void;
-  readonly onLaunch: (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent>) => void;
+  readonly onSelectTask?: ((taskId: number) => void) | undefined;
+  readonly onLaunch: (
+    task: TaskboardTask,
+    events: ReadonlyArray<TaskboardEvent>,
+    links?: ReadonlyArray<TaskboardLinkedTask>,
+  ) => void;
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const { task, events } = detail;
+  const { task, events, links } = detail;
   const taskEnvId = targetEnvironmentId ?? environmentId;
   const canEditFields = !readOnly && !isPeerTarget;
   const canDelete = !readOnly && !isPeerTarget;
@@ -226,8 +271,30 @@ function TaskboardDetailDrawerContent({
   const [appendMode, setAppendMode] = useState<"note" | "commit">("note");
   const [appendMessage, setAppendMessage] = useState("");
   const [appendSha, setAppendSha] = useState("");
+  const [newLinkKind, setNewLinkKind] = useState<TaskboardLinkKind>("depends_on");
+  const [newLinkTargetId, setNewLinkTargetId] = useState<string>(NO_LINK_TARGET_VALUE);
   const [inFlightMutations, setInFlightMutations] = useState(0);
   const busyAction = inFlightMutations > 0;
+  const unresolvedMutualLinks = links.filter(
+    (link) => link.kind === "mutual" && link.status !== "done",
+  );
+  const existingLinkKeys = new Set(
+    links.map((link) =>
+      link.kind === "depends_on"
+        ? `${link.kind}:${link.direction}:${link.taskId}`
+        : `${link.kind}:${link.taskId}`,
+    ),
+  );
+  const linkCandidates = allTasks
+    .filter((candidate) => {
+      if (candidate.id === task.id) return false;
+      return newLinkKind === "depends_on"
+        ? !existingLinkKeys.has(`depends_on:outgoing:${candidate.id}`)
+        : !existingLinkKeys.has(`${newLinkKind}:${candidate.id}`);
+    })
+    .toSorted((a, b) => Number(a.status === "done") - Number(b.status === "done") || a.id - b.id);
+  const selectedLinkCandidate =
+    linkCandidates.find((candidate) => String(candidate.id) === newLinkTargetId) ?? null;
 
   const envProjects = projects.filter((project) => project.environmentId === taskEnvId);
   const selectedProjectTitle =
@@ -471,7 +538,7 @@ function TaskboardDetailDrawerContent({
   const handleCopyPrompt = async () => {
     try {
       const ok = await writeTextToClipboard(
-        buildTaskRelayPrompt(task, events),
+        buildTaskRelayPrompt(task, events, { links }),
         namedClipboardTarget("task prompt"),
       );
       if (ok) {
@@ -528,7 +595,7 @@ function TaskboardDetailDrawerContent({
                   size="compact"
                   variant="default"
                   disabled={isLaunching}
-                  onClick={() => onLaunch(task, events)}
+                  onClick={() => onLaunch(task, events, links)}
                 >
                   {isLaunching ? (
                     <Spinner className="size-3.5" />
@@ -805,6 +872,14 @@ function TaskboardDetailDrawerContent({
                 aria-label={gt("Commit SHA")}
               />
             </div>
+            {unresolvedMutualLinks.length > 0 ? (
+              <p className="text-xs text-warning-foreground">
+                <T>
+                  Note: mutually linked tasks are still open (
+                  <Var>{unresolvedMutualLinks.map((link) => `#${link.taskId}`).join(", ")}</Var>).
+                </T>
+              </p>
+            ) : null}
             <div className="flex items-center justify-end gap-2">
               <Button
                 type="button"
@@ -1125,6 +1200,158 @@ function TaskboardDetailDrawerContent({
               )}
             </div>
           )}
+        </section>
+
+        {/* Linked Tasks Section */}
+        <section className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-muted-foreground">
+              <T>
+                Linked tasks (<Var>{links.length}</Var>)
+              </T>
+            </h3>
+          </div>
+
+          {links.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              <T>No linked tasks yet.</T>
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {links.map((link) => (
+                <div
+                  key={`${link.kind}:${link.direction}:${link.taskId}`}
+                  className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2.5 py-1.5"
+                >
+                  <button
+                    type="button"
+                    disabled={!onSelectTask}
+                    onClick={() => onSelectTask?.(link.taskId)}
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center gap-2 text-left text-xs",
+                      onSelectTask && "cursor-pointer hover:underline",
+                    )}
+                  >
+                    <Badge variant="outline" size="sm" className="shrink-0">
+                      {linkRelationshipLabel(link, gt)}
+                    </Badge>
+                    <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                      #{link.taskId}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                      {link.title}
+                    </span>
+                    <Badge
+                      variant={link.status === "done" ? "secondary" : "outline"}
+                      size="sm"
+                      className="shrink-0"
+                    >
+                      {linkStatusLabel(link.status, gt)}
+                    </Badge>
+                  </button>
+                  {canEditFields ? (
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      disabled={busyAction}
+                      aria-label={gt("Remove linked task")}
+                      onClick={() => {
+                        const isIncomingDependsOn =
+                          link.kind === "depends_on" && link.direction === "incoming";
+                        void runMutation(taskboardEnvironment.linkRemove, {
+                          id: isIncomingDependsOn ? link.taskId : task.id,
+                          targetId: isIncomingDependsOn ? task.id : link.taskId,
+                          kind: link.kind,
+                        });
+                      }}
+                    >
+                      <XIcon />
+                    </Button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {canEditFields ? (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <Select
+                disabled={busyAction}
+                value={newLinkKind}
+                onValueChange={(value) => {
+                  if (value === "depends_on" || value === "mutual" || value === "related") {
+                    setNewLinkKind(value);
+                    setNewLinkTargetId(NO_LINK_TARGET_VALUE);
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label={gt("Link relationship")}
+                  className="w-32 shrink-0"
+                >
+                  <SelectValue>
+                    {newLinkKind === "depends_on"
+                      ? gt("Blocked by")
+                      : newLinkKind === "mutual"
+                        ? gt("Mutual")
+                        : gt("Related")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="depends_on">{gt("Blocked by")}</SelectItem>
+                  <SelectItem value="mutual">{gt("Mutual")}</SelectItem>
+                  <SelectItem value="related">{gt("Related")}</SelectItem>
+                </SelectPopup>
+              </Select>
+
+              <Select
+                disabled={busyAction || linkCandidates.length === 0}
+                value={
+                  selectedLinkCandidate ? String(selectedLinkCandidate.id) : NO_LINK_TARGET_VALUE
+                }
+                onValueChange={(value) => setNewLinkTargetId(value ?? NO_LINK_TARGET_VALUE)}
+              >
+                <SelectTrigger size="sm" aria-label={gt("Target task")} className="min-w-0 flex-1">
+                  <SelectValue>
+                    {selectedLinkCandidate
+                      ? `#${selectedLinkCandidate.id} ${selectedLinkCandidate.title}`
+                      : linkCandidates.length === 0
+                        ? gt("No other tasks available")
+                        : gt("Select task…")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup className="max-h-64">
+                  <SelectItem value={NO_LINK_TARGET_VALUE}>{gt("Select task…")}</SelectItem>
+                  {linkCandidates.map((candidate) => (
+                    <SelectItem key={candidate.id} value={String(candidate.id)}>
+                      #{candidate.id} · {candidate.title} ({linkStatusLabel(candidate.status, gt)})
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busyAction || !selectedLinkCandidate}
+                onClick={() => {
+                  if (!selectedLinkCandidate) return;
+                  void runMutation(taskboardEnvironment.linkAdd, {
+                    id: task.id,
+                    targetId: selectedLinkCandidate.id,
+                    kind: newLinkKind,
+                  }).then((ok) => {
+                    if (ok) setNewLinkTargetId(NO_LINK_TARGET_VALUE);
+                  });
+                }}
+              >
+                <T>Link</T>
+              </Button>
+            </div>
+          ) : null}
         </section>
 
         {/* Timeline Section */}

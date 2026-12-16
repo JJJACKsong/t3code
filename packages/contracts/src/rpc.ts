@@ -505,6 +505,8 @@ export const WS_METHODS = {
   taskboardClose: "taskboard.close",
   taskboardReopen: "taskboard.reopen",
   taskboardDelete: "taskboard.delete",
+  taskboardLinkAdd: "taskboard.linkAdd",
+  taskboardLinkRemove: "taskboard.linkRemove",
 
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",

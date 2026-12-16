@@ -77,3 +77,19 @@ it.effect("pushes the same ordered snapshots to two already connected clients", 
     expect(snapshots.map((s) => s.revision)).toEqual([0, 1, 2]);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("serializes linkAdd/linkRemove and publishes updated linkSummary snapshots", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.TaskboardService;
+    const t1 = (yield* service.create({ title: "one" })).task.id;
+    const t2 = (yield* service.create({ title: "two" })).task.id;
+    const detail = yield* service.linkAdd({ id: t1, targetId: t2, kind: "depends_on" });
+    expect(detail.task.linkSummary.unresolvedBlockerIds).toEqual([t2]);
+    const afterAdd = yield* service.subscribe().pipe(Stream.take(1), Stream.runCollect);
+    expect(afterAdd[0]?.tasks.find((t) => t.id === t1)?.linkSummary.blockedByCount).toBe(1);
+    expect(afterAdd[0]?.tasks.find((t) => t2 === t.id)?.linkSummary.blocksCount).toBe(1);
+    yield* service.linkRemove({ id: t1, targetId: t2, kind: "depends_on" });
+    const afterRemove = yield* service.subscribe().pipe(Stream.take(1), Stream.runCollect);
+    expect(afterRemove[0]?.tasks.find((t) => t.id === t1)?.linkSummary.blockedByCount).toBe(0);
+  }).pipe(Effect.provide(layer)),
+);

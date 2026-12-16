@@ -3,9 +3,11 @@ import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
   AuthOrchestrationOperateScope,
+  emptyTaskboardLinkSummary,
   type AuthSessionState,
   type TaskboardSnapshot,
   type TaskboardDetail,
+  type TaskboardTask,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -19,7 +21,12 @@ import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connecti
 import * as Supervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { runAtomCommand } from "../state/runtime.ts";
-import { createTaskboardEnvironmentAtoms } from "./index.ts";
+import {
+  createTaskboardEnvironmentAtoms,
+  formatTaskboardLinksSummary,
+  matchTaskForThread,
+  matchTasksForThread,
+} from "./index.ts";
 
 vi.mock("../state/session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
@@ -113,6 +120,8 @@ it.effect(
         board.close,
         board.reopen,
         board.delete,
+        board.linkAdd,
+        board.linkRemove,
       ]) {
         expect(command.requiredScopes()).toEqual([AuthOrchestrationOperateScope]);
         expect(registry.get(command.permissionAtom(envA))).toBe(true);
@@ -240,3 +249,96 @@ it.effect(
       ).toBe(true);
     }).pipe(Effect.scoped),
 );
+
+it("matches multiple tasks for a thread in priority order and formats link summaries", () => {
+  const baseTask = (overrides: Partial<TaskboardTask>): TaskboardTask => ({
+    id: 1,
+    title: "Task",
+    description: "",
+    status: "todo",
+    repo: "",
+    projectId: "",
+    canvasId: null,
+    parkReason: "",
+    nextStep: "",
+    currentThreadId: "",
+    currentThreadTitle: "",
+    closeSummary: "",
+    prUrl: "",
+    closeCommit: "",
+    closedThreadId: "",
+    sortOrder: 0,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    closedAt: null,
+    relayCount: 0,
+    commitCount: 0,
+    linkSummary: emptyTaskboardLinkSummary(),
+    ...overrides,
+  });
+  const tasks = [
+    baseTask({
+      id: 1,
+      status: "done",
+      closedThreadId: "th-1",
+      closedAt: "2026-12-01T08:00:00.000Z",
+    }),
+    baseTask({
+      id: 2,
+      status: "parked",
+      currentThreadId: "th-1",
+      updatedAt: "2026-12-01T09:00:00.000Z",
+    }),
+    baseTask({
+      id: 3,
+      status: "doing",
+      currentThreadId: "th-1",
+      updatedAt: "2026-12-01T07:00:00.000Z",
+    }),
+    baseTask({
+      id: 4,
+      status: "doing",
+      currentThreadId: "th-1",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    }),
+  ];
+  expect(matchTasksForThread(tasks, "th-1").map((t) => t.id)).toEqual([4, 3, 2, 1]);
+  expect(matchTaskForThread(tasks, "th-1")?.id).toBe(4);
+  expect(matchTasksForThread(tasks, "   ")).toEqual([]);
+
+  expect(
+    formatTaskboardLinksSummary(baseTask({}), [
+      {
+        taskId: 10,
+        kind: "depends_on",
+        direction: "outgoing",
+        title: "Auth migration",
+        status: "doing",
+        repo: "t3code",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        taskId: 11,
+        kind: "mutual",
+        direction: "symmetric",
+        title: "Web UI",
+        status: "todo",
+        repo: "t3code",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        taskId: 12,
+        kind: "related",
+        direction: "symmetric",
+        title: "Docs",
+        status: "done",
+        repo: "t3code",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+    ]),
+  ).toEqual([
+    "- Blocked by #10 (doing): Auth migration",
+    "- Mutual with #11 (todo): Web UI",
+    "- Related #12 (done): Docs",
+  ]);
+});

@@ -21,7 +21,12 @@ import {
   resolveTargetProjectForTask,
 } from "./taskboard.logic";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { TaskboardEvent, TaskboardTask, EnvironmentId } from "@t3tools/contracts";
+import type {
+  TaskboardEvent,
+  TaskboardLinkedTask,
+  TaskboardTask,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg, T, useGT } from "gt-react";
 import {
@@ -136,11 +141,13 @@ export function TaskboardSendToAgentDialog({
   environmentId,
   task,
   initialEvents,
+  initialLinks,
   onClose,
 }: CanvasOptions & {
   readonly environmentId: EnvironmentId;
   readonly task: TaskboardTask;
   readonly initialEvents?: ReadonlyArray<TaskboardEvent>;
+  readonly initialLinks?: ReadonlyArray<TaskboardLinkedTask>;
   readonly onClose: () => void;
 }) {
   const registry = useContext(RegistryContext);
@@ -149,6 +156,7 @@ export function TaskboardSendToAgentDialog({
   const detail = AsyncResult.getOrElse(result, () => null);
   const liveTask = detail?.task ?? task;
   const liveEvents = detail?.events ?? initialEvents ?? [];
+  const liveLinks = detail?.links ?? initialLinks ?? [];
   const claimedId = liveTask.currentThreadId;
   const gt = useGT();
   const router = useRouter();
@@ -236,7 +244,7 @@ export function TaskboardSendToAgentDialog({
   );
   const buildFullPrompt = (attachedImages?: ReadonlyArray<CanvasAgentImageAttachmentMeta>) =>
     [
-      buildTaskRelayPrompt(liveTask, liveEvents, { extraInstruction }),
+      buildTaskRelayPrompt(liveTask, liveEvents, { extraInstruction, links: liveLinks }),
       canvas ? buildCanvasAgentPrompt(canvas, attachedImages ? { attachedImages } : undefined) : "",
     ]
       .filter(Boolean)

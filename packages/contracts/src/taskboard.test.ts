@@ -15,6 +15,10 @@ const isId = Schema.is(TaskboardId);
 const isCreateInput = Schema.is(TaskboardCreateInput);
 const isClaimInput = Schema.is(TaskboardClaimInput);
 const isReorderInput = Schema.is(TaskboardReorderInput);
+const isLinkMutation = Schema.is(C.TaskboardLinkMutationInput);
+const decodeSnapshot = Schema.decodeUnknownSync(C.TaskboardSnapshot);
+const decodeDetail = Schema.decodeUnknownSync(C.TaskboardDetail);
+const decodeTask = Schema.decodeUnknownSync(C.TaskboardTask);
 
 describe("taskboard contracts", () => {
   it("reads pre-canvas snapshots and details without weakening link validation", () => {
@@ -40,16 +44,27 @@ describe("taskboard contracts", () => {
       relayCount: 0,
       commitCount: 0,
     };
-    const snapshot = Schema.decodeUnknownSync(C.TaskboardSnapshot)({
+    const snapshot = decodeSnapshot({
       tasks: [legacy, { ...legacy, id: 2, canvasId: null }, { ...legacy, id: 3, canvasId: 7 }],
       revision: 1,
       counts: { todo: 3, doing: 0, parked: 0, done: 0, active: 3, all: 3 },
       repos: [],
     });
     expect(snapshot.tasks.map((task) => task.canvasId)).toEqual([null, null, 7]);
-    const detail = Schema.decodeUnknownSync(C.TaskboardDetail)({ task: legacy, events: [] });
+    expect(snapshot.tasks[0]?.linkSummary).toEqual(C.emptyTaskboardLinkSummary());
+    const detail = decodeDetail({ task: legacy, events: [] });
     expect(detail.task.canvasId).toBeNull();
-    expect(() => Schema.decodeUnknownSync(C.TaskboardTask)({ ...legacy, canvasId: 0 })).toThrow();
+    expect(detail.task.linkSummary).toEqual(C.emptyTaskboardLinkSummary());
+    expect(detail.links).toEqual([]);
+    expect(() => decodeTask({ ...legacy, canvasId: 0 })).toThrow();
+  });
+
+  it("validates link mutation payloads and rejects invalid link kinds or IDs", () => {
+    expect(isLinkMutation({ id: 1, targetId: 2, kind: "depends_on" })).toBe(true);
+    expect(isLinkMutation({ id: 1, targetId: 2, kind: "mutual" })).toBe(true);
+    expect(isLinkMutation({ id: 1, targetId: 2, kind: "related" })).toBe(true);
+    expect(isLinkMutation({ id: 1, targetId: 0, kind: "related" })).toBe(false);
+    expect(isLinkMutation({ id: 1, targetId: 2, kind: "blocks" })).toBe(false);
   });
 
   it("distinguishes edits that omit the link from explicit unlinking", () => {
@@ -95,6 +110,8 @@ describe("taskboard contracts", () => {
         "close",
         "reopen",
         "delete",
+        "linkAdd",
+        "linkRemove",
       ].map((op) => `taskboard.${op}`),
     );
   });
@@ -113,6 +130,7 @@ const targetCases = (
     [C.TaskboardParkInput, { id: 1 }],
     [C.TaskboardCloseInput, { id: 1, summary: "done" }],
     [C.TaskboardReopenInput, { id: 1 }],
+    [C.TaskboardLinkMutationInput, { id: 1, targetId: 2, kind: "depends_on" }],
   ] as const
 ).map(([schema, input]) => ({ input, decode: Schema.decodeUnknownSync(schema) }));
 

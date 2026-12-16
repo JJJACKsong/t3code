@@ -8,6 +8,7 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "../state/runtime.ts";
+export { formatTaskboardLinksSummary, matchTaskForThread, matchTasksForThread } from "./logic.ts";
 
 export function createTaskboardEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -129,6 +130,20 @@ export function createTaskboardEnvironmentAtoms<R, E>(
     delete: createEnvironmentRpcCommand(runtime, {
       label: "taskboard:delete",
       tag: WS_METHODS.taskboardDelete,
+      scheduler,
+      concurrency,
+      onSuccess,
+    }),
+    linkAdd: createEnvironmentRpcCommand(runtime, {
+      label: "taskboard:linkAdd",
+      tag: WS_METHODS.taskboardLinkAdd,
+      scheduler,
+      concurrency,
+      onSuccess,
+    }),
+    linkRemove: createEnvironmentRpcCommand(runtime, {
+      label: "taskboard:linkRemove",
+      tag: WS_METHODS.taskboardLinkRemove,
       scheduler,
       concurrency,
       onSuccess,

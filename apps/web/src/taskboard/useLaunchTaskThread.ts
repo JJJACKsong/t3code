@@ -10,6 +10,7 @@ import {
   EnvironmentId,
   ThreadId,
   type TaskboardEvent,
+  type TaskboardLinkedTask,
   type TaskboardTask,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
@@ -61,6 +62,7 @@ interface LaunchTaskOptions {
   readonly preferredProject?: EnvironmentProject | null;
   readonly extraInstruction?: string;
   readonly prompt?: string;
+  readonly links?: ReadonlyArray<TaskboardLinkedTask>;
 }
 
 export function useLaunchTaskThread() {

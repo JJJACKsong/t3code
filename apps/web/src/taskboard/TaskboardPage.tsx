@@ -8,6 +8,7 @@ import {
 import {
   type TaskboardActiveStatus,
   type TaskboardEvent,
+  type TaskboardLinkedTask,
   type TaskboardTask,
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -236,6 +237,7 @@ export function TaskboardPage() {
     envKey: string;
     task: TaskboardTask;
     events: readonly TaskboardEvent[];
+    links: readonly TaskboardLinkedTask[];
   } | null>(null);
   const sending = sendTarget?.envKey === activeEnvKey ? sendTarget : null;
   const navigateToThread = useNavigateToTaskThread(
@@ -419,9 +421,13 @@ export function TaskboardPage() {
     return true;
   };
 
-  const handleLaunch = (task: TaskboardTask, events: ReadonlyArray<TaskboardEvent> = []) => {
+  const handleLaunch = (
+    task: TaskboardTask,
+    events: ReadonlyArray<TaskboardEvent> = [],
+    links: ReadonlyArray<TaskboardLinkedTask> = [],
+  ) => {
     if (!activeTarget || activeTarget.kind !== "direct") return;
-    setSendTarget({ envKey: activeEnvKey, task, events });
+    setSendTarget({ envKey: activeEnvKey, task, events, links });
   };
 
   const clearDragState = () => {
@@ -946,6 +952,7 @@ export function TaskboardPage() {
         {rpcEnvironmentId !== null && effectiveDetailTaskId !== null ? (
           <TaskboardDetailDrawer
             availableRepos={snapshot?.repos ?? []}
+            allTasks={allTasks}
             canvases={canvases}
             onOpenCanvas={handleOpenCanvas}
             environmentId={rpcEnvironmentId}
@@ -957,7 +964,8 @@ export function TaskboardPage() {
             nowMs={nowMs}
             launchingTaskId={null}
             onClose={handleCloseDetailDrawer}
-            onLaunch={(task, events) => void handleLaunch(task, events)}
+            onSelectTask={(nextTaskId) => setDetailTaskId(nextTaskId)}
+            onLaunch={(task, events, links) => void handleLaunch(task, events, links)}
             onNavigateThread={navigateToThread}
           />
         ) : null}
@@ -969,6 +977,7 @@ export function TaskboardPage() {
             environmentId={activeTarget.environmentId}
             task={sending.task}
             initialEvents={sending.events}
+            initialLinks={sending.links}
             onClose={() => setSendTarget(null)}
           />
         ) : null}

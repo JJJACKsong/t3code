@@ -17,6 +17,8 @@ import * as Store from "./TaskboardStore.ts";
 const host = C.EnvironmentId.make("host");
 const target = C.EnvironmentId.make("peer");
 const grants = [C.AuthOrchestrationReadScope, C.AuthOrchestrationOperateScope];
+const decodeLegacySnapshot = Schema.decodeUnknownEffect(C.TaskboardSnapshot);
+const decodeLegacyDetail = Schema.decodeUnknownEffect(C.TaskboardDetail);
 const localLayer = Service.layer.pipe(Layer.provide(Store.layerFromPath(":memory:")));
 const run = (
   options: {
@@ -179,10 +181,78 @@ it.effect("intersects WS scopes with link access and rejects unsupported remote 
       relay.update(ref),
       relay.reorder({ ...ref, status: "todo", orderedIds: [1] }),
       relay.delete(ref),
+      relay.linkAdd({ ...ref, targetId: 2, kind: "depends_on" }),
+      relay.linkRemove({ ...ref, targetId: 2, kind: "depends_on" }),
     ])
       expect((yield* Effect.flip(mutation)).reason).toBe("unsupported_remote_operation");
     expect(calls).toEqual([]);
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("decodes legacy peer taskboard payloads missing linkSummary and links", () => {
+  const hostEnv = C.EnvironmentId.make("host");
+  const peerEnv = C.EnvironmentId.make("peer");
+  const legacyTask = {
+    id: 1,
+    title: "Legacy remote task",
+    description: "",
+    status: "todo",
+    repo: "",
+    projectId: "",
+    canvasId: null,
+    parkReason: "",
+    nextStep: "",
+    currentThreadId: "",
+    currentThreadTitle: "",
+    closeSummary: "",
+    prUrl: "",
+    closeCommit: "",
+    closedThreadId: "",
+    sortOrder: 0,
+    createdAt: "",
+    updatedAt: "",
+    closedAt: null,
+    relayCount: 0,
+    commitCount: 0,
+  };
+  const legacyLayer = Layer.mergeAll(
+    localLayer,
+    Layer.mock(Environment.ServerEnvironment)({ getEnvironmentId: Effect.succeed(hostEnv) }),
+    Layer.mock(Orchestrator.OrchestratorV2)({
+      getThreadShell: (id) => Effect.succeed(Testkit.liveThreadShell(id)),
+    }),
+    Layer.mock(Links.PeerLinks)({
+      enabled: Effect.succeed(true),
+      get: () =>
+        Effect.succeedSome({
+          environmentId: peerEnv,
+          access: "read-only",
+        } as C.PeerLink),
+    }),
+    Layer.mock(Peers.PeerMcpClient)({
+      call: (input) => {
+        if (input.tool === "taskboard_list") {
+          return decodeLegacySnapshot({
+            tasks: [legacyTask],
+            revision: 1,
+            counts: { todo: 1, doing: 0, parked: 0, done: 0, active: 1, all: 1 },
+            repos: [],
+          }).pipe(Effect.orDie) as Effect.Effect<never>;
+        }
+        return decodeLegacyDetail({ task: legacyTask, events: [] }).pipe(
+          Effect.orDie,
+        ) as Effect.Effect<never>;
+      },
+    }),
+  );
+  return Effect.gen(function* () {
+    const relay = yield* Relay.make(grants);
+    const snap = yield* relay.list({ targetEnvironmentId: peerEnv });
+    expect(snap.tasks[0]?.linkSummary).toEqual(C.emptyTaskboardLinkSummary());
+    const detail = yield* relay.get({ id: 1, targetEnvironmentId: peerEnv });
+    expect(detail.task.linkSummary).toEqual(C.emptyTaskboardLinkSummary());
+    expect(detail.links).toEqual([]);
+  }).pipe(Effect.provide(legacyLayer));
 });
 
 it.effect.each([{ unreachable: true }, { missing: true }, { disabled: true }])(

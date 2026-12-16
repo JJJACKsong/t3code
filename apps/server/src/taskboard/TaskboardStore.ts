@@ -19,7 +19,10 @@ type Mutation =
   | { kind: "note"; input: C.TaskboardNoteInput }
   | { kind: "park"; input: C.TaskboardParkInput }
   | { kind: "close"; input: C.TaskboardCloseInput }
-  | { kind: "reopen"; input: C.TaskboardReopenInput };
+  | { kind: "reopen"; input: C.TaskboardReopenInput }
+  | { kind: "linkAdd"; input: C.TaskboardLinkMutationInput }
+  | { kind: "linkRemove"; input: C.TaskboardLinkMutationInput };
+type RawTaskRow = Omit<C.TaskboardTask, "linkSummary">;
 export class TaskboardStore extends Context.Service<
   TaskboardStore,
   {
@@ -63,6 +66,41 @@ const storageError = (cause: unknown) =>
   isTaskboardError(cause) ? cause : new C.TaskboardError({ reason: "storage", cause });
 const decodeRef = Schema.decodeEffect(C.TaskboardRef);
 const decodeList = Schema.decodeEffect(C.TaskboardListInput);
+const summarizeTaskLinks = (
+  links: ReadonlyArray<C.TaskboardLinkedTask>,
+): C.TaskboardLinkSummary => {
+  const unresolvedBlockerIds: number[] = [];
+  const mutualIds: number[] = [];
+  let blockedByCount = 0;
+  let blocksCount = 0;
+  let mutualCount = 0;
+  let relatedCount = 0;
+  for (const link of links) {
+    if (link.kind === "depends_on") {
+      if (link.direction === "outgoing") {
+        blockedByCount += 1;
+        if (link.status !== "done") unresolvedBlockerIds.push(link.taskId);
+      } else {
+        blocksCount += 1;
+      }
+    } else if (link.kind === "mutual") {
+      mutualCount += 1;
+      mutualIds.push(link.taskId);
+    } else {
+      relatedCount += 1;
+    }
+  }
+  unresolvedBlockerIds.sort((a, b) => a - b);
+  mutualIds.sort((a, b) => a - b);
+  return {
+    blockedByCount,
+    blocksCount,
+    mutualCount,
+    relatedCount,
+    unresolvedBlockerIds,
+    mutualIds,
+  };
+};
 const decodeMutation = Schema.decodeEffect(
   Schema.Union([
     Schema.Struct({ kind: Schema.Literal("create"), input: C.TaskboardCreateInput }),
@@ -74,6 +112,8 @@ const decodeMutation = Schema.decodeEffect(
     Schema.Struct({ kind: Schema.Literal("park"), input: C.TaskboardParkInput }),
     Schema.Struct({ kind: Schema.Literal("close"), input: C.TaskboardCloseInput }),
     Schema.Struct({ kind: Schema.Literal("reopen"), input: C.TaskboardReopenInput }),
+    Schema.Struct({ kind: Schema.Literal("linkAdd"), input: C.TaskboardLinkMutationInput }),
+    Schema.Struct({ kind: Schema.Literal("linkRemove"), input: C.TaskboardLinkMutationInput }),
   ]),
 );
 const make = Effect.gen(function* () {
@@ -100,10 +140,44 @@ const make = Effect.gen(function* () {
     message TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
   yield* sql`CREATE INDEX IF NOT EXISTS events_task ON task_events(task_id, id)`;
   yield* sql`CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, sort_order, id)`;
+  yield* sql.unsafe(`CREATE TABLE IF NOT EXISTS task_links (
+    from_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    to_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('depends_on','mutual','related')),
+    created_at TEXT NOT NULL,
+    CHECK(from_id != to_id),
+    UNIQUE(from_id, to_id, kind)
+  )`);
+  yield* sql`CREATE INDEX IF NOT EXISTS task_links_from ON task_links(from_id, kind)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS task_links_to ON task_links(to_id, kind)`;
   yield* sql`CREATE TABLE IF NOT EXISTS taskboard_revision (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)`;
   yield* sql`INSERT OR IGNORE INTO taskboard_revision VALUES (1, 0)`;
+  const getTaskLinks = Effect.fn("TaskboardStore.getTaskLinks")(function* (id: number) {
+    return yield* sql<C.TaskboardLinkedTask>`
+      SELECT
+        CASE WHEN l.from_id = ${id} THEN l.to_id ELSE l.from_id END AS "taskId",
+        l.kind,
+        CASE
+          WHEN l.kind = 'depends_on' AND l.from_id = ${id} THEN 'outgoing'
+          WHEN l.kind = 'depends_on' AND l.to_id = ${id} THEN 'incoming'
+          ELSE 'symmetric'
+        END AS "direction",
+        other.title,
+        other.status,
+        other.repo,
+        l.created_at AS "createdAt"
+      FROM task_links l
+      JOIN tasks other
+        ON other.id = CASE WHEN l.from_id = ${id} THEN l.to_id ELSE l.from_id END
+      WHERE l.from_id = ${id} OR l.to_id = ${id}
+      ORDER BY
+        CASE l.kind WHEN 'depends_on' THEN 0 WHEN 'mutual' THEN 1 ELSE 2 END,
+        CASE WHEN l.kind = 'depends_on' AND l.from_id = ${id} THEN 0 ELSE 1 END,
+        "taskId" ASC
+    `;
+  });
   const getTask = Effect.fn("TaskboardStore.getTask")(function* (id: number) {
-    const rows = yield* sql.unsafe<C.TaskboardTask>(`${selectTask} WHERE t.id = ?`, [id]);
+    const rows = yield* sql.unsafe<RawTaskRow>(`${selectTask} WHERE t.id = ?`, [id]);
     if (!rows[0]) return yield* new C.TaskboardError({ reason: "not_found" });
     return rows[0];
   });
@@ -112,12 +186,14 @@ const make = Effect.gen(function* () {
       yield* decodeRef(input).pipe(
         Effect.mapError(() => new C.TaskboardError({ reason: "invalid_input" })),
       );
-      const task = yield* getTask(input.id);
+      const rawTask = yield* getTask(input.id);
+      const links = yield* getTaskLinks(input.id);
+      const task: C.TaskboardTask = { ...rawTask, linkSummary: summarizeTaskLinks(links) };
       const events =
         yield* sql<C.TaskboardEvent>`SELECT id, task_id AS "taskId", kind, actor, thread_id AS "threadId",
       thread_title AS "threadTitle", env_id AS "envId", repo, commit_sha AS "commitSha", pr_url AS "prUrl", message,
       created_at AS "createdAt" FROM task_events WHERE task_id=${input.id} ORDER BY id`;
-      return { task, events };
+      return { task, events, links };
     },
     sql.withTransaction,
     Effect.mapError(storageError),
@@ -127,7 +203,66 @@ const make = Effect.gen(function* () {
       yield* decodeList(input).pipe(
         Effect.mapError(() => new C.TaskboardError({ reason: "invalid_input" })),
       );
-      const tasks = yield* sql.unsafe<C.TaskboardTask>(`${selectTask} ORDER BY t.sort_order, t.id`);
+      const rawTasks = yield* sql.unsafe<RawTaskRow>(`${selectTask} ORDER BY t.sort_order, t.id`);
+      const linkRows = yield* sql<{
+        fromId: number;
+        toId: number;
+        kind: C.TaskboardLinkKind;
+        toStatus: C.TaskboardStatus;
+      }>`SELECT l.from_id AS "fromId", l.to_id AS "toId", l.kind, t_to.status AS "toStatus"
+        FROM task_links l
+        JOIN tasks t_to ON t_to.id = l.to_id`;
+      const summaryBuilders = new Map<
+        number,
+        {
+          blockedByCount: number;
+          blocksCount: number;
+          mutualCount: number;
+          relatedCount: number;
+          unresolvedBlockerIds: number[];
+          mutualIds: number[];
+        }
+      >();
+      const ensureBuilder = (taskId: number) => {
+        let builder = summaryBuilders.get(taskId);
+        if (!builder) {
+          builder = {
+            blockedByCount: 0,
+            blocksCount: 0,
+            mutualCount: 0,
+            relatedCount: 0,
+            unresolvedBlockerIds: [],
+            mutualIds: [],
+          };
+          summaryBuilders.set(taskId, builder);
+        }
+        return builder;
+      };
+      for (const row of linkRows) {
+        if (row.kind === "depends_on") {
+          const from = ensureBuilder(row.fromId);
+          from.blockedByCount += 1;
+          if (row.toStatus !== "done") from.unresolvedBlockerIds.push(row.toId);
+          ensureBuilder(row.toId).blocksCount += 1;
+        } else if (row.kind === "mutual") {
+          const a = ensureBuilder(row.fromId);
+          a.mutualCount += 1;
+          a.mutualIds.push(row.toId);
+          const b = ensureBuilder(row.toId);
+          b.mutualCount += 1;
+          b.mutualIds.push(row.fromId);
+        } else {
+          ensureBuilder(row.fromId).relatedCount += 1;
+          ensureBuilder(row.toId).relatedCount += 1;
+        }
+      }
+      const tasks: C.TaskboardTask[] = rawTasks.map((raw) => {
+        const builder = summaryBuilders.get(raw.id);
+        if (!builder) return { ...raw, linkSummary: C.emptyTaskboardLinkSummary() };
+        builder.unresolvedBlockerIds.sort((a, b) => a - b);
+        builder.mutualIds.sort((a, b) => a - b);
+        return { ...raw, linkSummary: builder };
+      });
       const counts = { todo: 0, doing: 0, parked: 0, done: 0, active: 0, all: tasks.length };
       for (const task of tasks) counts[task.status]++;
       counts.active = counts.all - counts.done;
@@ -154,7 +289,7 @@ const make = Effect.gen(function* () {
     sql.withTransaction,
     Effect.mapError(storageError),
   );
-  const save = Effect.fn("TaskboardStore.save")(function* (task: C.TaskboardTask) {
+  const save = Effect.fn("TaskboardStore.save")(function* (task: RawTaskRow) {
     const entries = Object.entries(taskColumns).filter(([key]) => key !== "id");
     yield* sql.unsafe(
       `UPDATE tasks SET ${entries.map(([, column]) => `${column}=?`).join(",")} WHERE id=?`,
@@ -177,7 +312,7 @@ const make = Effect.gen(function* () {
       ${input.repo ?? ""}, ${input.commitSha ?? ""}, ${input.prUrl ?? ""}, ${message}, ${at})`;
   });
   const applyUpdate = Effect.fn("TaskboardStore.applyUpdate")(function* (
-    task: C.TaskboardTask,
+    task: RawTaskRow,
     input: C.TaskboardUpdateInput,
     at: string,
   ) {
@@ -219,6 +354,48 @@ const make = Effect.gen(function* () {
       );
       const at = DateTime.formatIso(yield* DateTime.now);
       let id: number;
+      if (mutation.kind === "linkAdd" || mutation.kind === "linkRemove") {
+        const input = mutation.input;
+        if (input.id === input.targetId) {
+          return yield* new C.TaskboardError({ reason: "invalid_input" });
+        }
+        yield* getTask(input.id);
+        yield* getTask(input.targetId);
+        const fromId = input.kind === "depends_on" ? input.id : Math.min(input.id, input.targetId);
+        const toId =
+          input.kind === "depends_on" ? input.targetId : Math.max(input.id, input.targetId);
+        if (mutation.kind === "linkAdd" && input.kind === "depends_on") {
+          const cycle = yield* sql<{ hit: number }>`
+            WITH RECURSIVE reach(id) AS (
+              SELECT ${toId}
+              UNION
+              SELECT l.to_id
+              FROM task_links l
+              JOIN reach r ON l.from_id = r.id
+              WHERE l.kind = 'depends_on'
+            )
+            SELECT 1 AS hit FROM reach WHERE id = ${fromId} LIMIT 1
+          `;
+          if (cycle.length > 0) {
+            return yield* new C.TaskboardError({ reason: "invalid_input" });
+          }
+        }
+        const existing = yield* sql<{ hit: number }>`
+          SELECT 1 AS hit FROM task_links
+          WHERE from_id=${fromId} AND to_id=${toId} AND kind=${input.kind}
+          LIMIT 1
+        `;
+        if (mutation.kind === "linkAdd" && existing.length === 0) {
+          yield* sql`INSERT INTO task_links (from_id, to_id, kind, created_at)
+            VALUES (${fromId}, ${toId}, ${input.kind}, ${at})`;
+          yield* sql`UPDATE taskboard_revision SET revision=revision+1 WHERE id=1`;
+        } else if (mutation.kind === "linkRemove" && existing.length > 0) {
+          yield* sql`DELETE FROM task_links
+            WHERE from_id=${fromId} AND to_id=${toId} AND kind=${input.kind}`;
+          yield* sql`UPDATE taskboard_revision SET revision=revision+1 WHERE id=1`;
+        }
+        return yield* get({ id: input.id });
+      }
       if (mutation.kind === "create") {
         const input = mutation.input;
         const parsed = yield* Effect.try({
