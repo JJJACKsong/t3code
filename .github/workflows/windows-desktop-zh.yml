@@ -25,13 +25,6 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      - name: Load public T3 Connect config
-        shell: bash
-        run: |
-          set -euo pipefail
-          cp .env.example .env
-          grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env >> "$GITHUB_ENV"
-
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
@@ -46,7 +39,16 @@ jobs:
         shell: bash
         env:
           T3CODE_TELEMETRY_CHANNEL: dev
-        run: vp run build:desktop:bundle
+        run: |
+          set -euo pipefail
+          # Supply public defaults after setup and to nested Node build processes.
+          cp .env.example .env
+          grep -E '^T3CODE_(CLERK_PUBLISHABLE_KEY|CLERK_JWT_TEMPLATE|CLERK_CLI_OAUTH_CLIENT_ID|RELAY_URL)=.+' .env > "$RUNNER_TEMP/connect.env"
+          test "$(wc -l < "$RUNNER_TEMP/connect.env")" -eq 4
+          echo "process.loadEnvFile('$RUNNER_TEMP/connect.env');" > "$RUNNER_TEMP/connect.mjs"
+          NODE_OPTIONS="${NODE_OPTIONS:-} --import=$RUNNER_TEMP/connect.mjs" vp run build:desktop:bundle
+          find apps/server/dist/client -name 'ElectronManagedAuthShell-*.js' -print -quit | grep -q .
+          cat "$RUNNER_TEMP/connect.env" >> "$GITHUB_ENV"
 
       - name: Apply web client branding
         shell: bash
@@ -138,6 +140,7 @@ jobs:
           set -euo pipefail
           mkdir -p verify
           unpacked=$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-win-stage-*/app/dist/win-unpacked)
+          node scripts/check-windows-connect.mjs "$unpacked/resources/server.asar"
           tar -C "$(dirname "$unpacked")" -cf verify/unpacked.tar "$(basename "$unpacked")"
           esbuild=scripts/node_modules/.bin/esbuild
           banner="import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);"
