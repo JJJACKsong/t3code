@@ -3745,11 +3745,13 @@
   "71b9193b58446f0f": "All repos",
   "5278f385fd9f8bf7": "Connect to an environment to view its taskboard.",
   "9bbecec926c3b695": "再試行",
+  "77abac51b781e2fd": "Task closed, but worktree cleanup check failed",
   "0ed1f79e6a25c2a5": "Cleaned up {count, plural, =1 {1 merged worktree} other {{count} merged worktrees}}",
   "a1c1c671bfb01b06": "Kept {count, plural, =1 {1 worktree} other {{count} worktrees}} ({reasons})",
   "1b67eac13c544968": "Cleaned up {cleanedCount, plural, =1 {1 merged worktree} other {{cleanedCount} merged worktrees}}, kept {retainedCount} ({reasons})",
   "b80b33de18764a88": "Task #{id} closed",
   "bd6789248636de8f": "Failed to close task",
+  "25aa8c27028d13e3": "Removed task",
   "566562f07c5b583f": "Select task to close",
   "28c72072edf8ef08": "Summarize what was completed…",
   "a6dcba2e6cd14cb1": "Select pull request",
@@ -3758,6 +3760,33 @@
   "bfa3aa71798d4da0": "Clear PR URL",
   "b5cc97cde1d07dc0": "Clear commit SHA",
   "56c83ffff6787cf4": "Close & archive task",
+  "c0fb71b63918e925": [
+    "Task #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " was deleted or is no longer available."
+  ],
+  "0e26e868d2e0e284": [
+    "Task #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " is already closed."
+  ],
+  "545169d6402c0d5b": [
+    "Task #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " is no longer claimed by this thread."
+  ],
   "fd7ec0819b7570e9": "Task",
   "f4e34975f7988bff": "Completion summary",
   "647f10cb52cda205": "Pull request URL",
@@ -3815,13 +3844,26 @@
   "066217798e6896ad": "Agent",
   "f66773e8f8474143": "User",
   "a06eb47a82969918": "サブエージェント",
+  "b308e2ca33280534": "{count, plural, =1 {Auto-recovered 1 time} other {Auto-recovered {count} times}}",
+  "de93e39b51ae5ebf": "サブエージェント {threadTitle} を停止",
   "b2aec34897a210ef": "Closed",
   "358334a6db7e673e": "Reassigned",
   "6cb33c2d03c43087": "Removed",
   "aad888510f5c815c": "Task #{id}",
   "ab32dd65f939b49a": "Close task #{id}",
+  "ba2cf3dd6de0d1a6": "サブエージェントを停止できませんでした",
   "892659223ae550ed": "AgentTeam task tree",
   "c4469e6960767f0e": "worktree",
+  "6779e1a53e7a2a68": [
+    "Recovered ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "x"
+  ],
+  "3237699bd13dd4bb": "サブエージェントを停止",
   "f9ebe576c0d956d0": "Close",
   "d11979e04bbfa8c0": "AgentTeam task tree",
   "0c60e4d663e91c08": [
@@ -5070,14 +5112,12 @@
   "bc5f7c6821578b8f": "以前のエージェント",
   "8bcded34eb7e7f09": "元に統合できませんでした",
   "ed2fc31d28c441da": "エージェントのセッションを切断できませんでした",
-  "ba2cf3dd6de0d1a6": "サブエージェントを停止できませんでした",
   "1c4391ec5c411ba7": "ワークフローを停止できませんでした",
   "7af596fd1e3ac2a2": "{parentTitle} に統合",
   "566239c645ce0fff": "元の会話に統合",
   "1cfeabb8818f121f": "統合する前に、このフォークで実行を 1 回完了してください",
   "36cf99230450eeaf": "この会話を {parentTitle} に統合",
   "bda1cc7b91e07680": "この会話を元の会話に統合",
-  "de93e39b51ae5ebf": "サブエージェント {threadTitle} を停止",
   "e7b97dccb035f744": "系譜 · {runningCount} 件実行中",
   "3f5e86e6d076a97b": "系譜",
   "d52abd756b3da5ee": "その他のスレッド操作",
@@ -5099,7 +5139,6 @@
     },
     " 上"
   ],
-  "3237699bd13dd4bb": "サブエージェントを停止",
   "075398ac562d74b0": "エージェントのセッションを切断",
   "f169e59fe234e9f1": "{name} を追加できませんでした",
   "1de933b25248e5aa": "リポジトリ {name}",

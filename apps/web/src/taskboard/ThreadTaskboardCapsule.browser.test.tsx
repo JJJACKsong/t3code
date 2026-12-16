@@ -13,6 +13,7 @@ import {
   type TaskboardTask,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -35,6 +36,7 @@ const state = vi.hoisted(() => ({
   headCalls: 0,
   closeCalls: [] as unknown[],
   cleanupCalls: [] as unknown[],
+  cleanupFails: false,
   cleanupResult: {
     cleaned: [] as ThreadId[],
     retained: [] as Array<{ threadId: ThreadId; branch: string | null; reason: string }>,
@@ -108,6 +110,9 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
       }
       if (opts?.label === "taskboard:cleanup-task-worktrees") {
         state.cleanupCalls.push(payload);
+        if (state.cleanupFails) {
+          return AsyncResult.failure(Cause.fail(new Error("Cleanup RPC failed")));
+        }
         return AsyncResult.success(state.cleanupResult);
       }
       return AsyncResult.success({});
@@ -271,6 +276,7 @@ function resetState() {
   state.headCalls = 0;
   state.closeCalls = [];
   state.cleanupCalls = [];
+  state.cleanupFails = false;
   state.cleanupResult = { cleaned: [], retained: [] };
 }
 
@@ -278,8 +284,20 @@ it("shows multi-task capsule with +N and agent count, and avoids cross-repo HEAD
   resetState();
   const childWt = ThreadId.make("child-wt-1");
   state.tasks = [
-    makeTask({ id: 67, title: "T3 Code Track C", repo: "t3code", projectId: t3ProjectId }),
-    makeTask({ id: 68, title: "Team Docs", repo: "team", projectId: teamProjectId }),
+    makeTask({
+      id: 67,
+      title: "T3 Code Track C",
+      repo: "t3code",
+      projectId: t3ProjectId,
+      updatedAt: "2026-12-01T10:05:00.000Z",
+    }),
+    makeTask({
+      id: 68,
+      title: "Team Docs",
+      repo: "team",
+      projectId: teamProjectId,
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    }),
   ];
   state.subagents = [
     makeSubagent({
@@ -335,6 +353,14 @@ it("shows multi-task capsule with +N and agent count, and avoids cross-repo HEAD
     expect(state.closeCalls).toHaveLength(1);
     expect(state.cleanupCalls).toHaveLength(1);
   });
+  expect(state.closeCalls[0]).toMatchObject({
+    environmentId: envId,
+    input: {
+      id: 67,
+      summary: "Merged Track C",
+      expectedCurrentThreadId: threadId,
+    },
+  });
   expect(state.cleanupCalls[0]).toEqual({
     environmentId: envId,
     input: { threadIds: [childWt] },
@@ -343,11 +369,18 @@ it("shows multi-task capsule with +N and agent count, and avoids cross-repo HEAD
   await expect.element(page.getByText("Cleaned up 1 merged worktree")).toBeVisible();
 });
 
-it("auto-fills HEAD and PR when task repository matches current thread repository", async () => {
+it("auto-fills HEAD and PR when task repository matches PR repository, and clears unedited defaults if repo match changes", async () => {
   resetState();
   state.tasks = [
     makeTask({ id: 67, title: "T3 Code Track C", repo: "t3code", projectId: t3ProjectId }),
   ];
+
+  const matchingPr: ThreadPullRequestLink = {
+    ...teamPr,
+    repository: "acme/t3code",
+    url: "https://github.com/acme/t3code/pull/99",
+    number: 99,
+  };
 
   await using screen = await render(
     <ToastProvider timeout={0}>
@@ -356,14 +389,7 @@ it("auto-fills HEAD and PR when task repository matches current thread repositor
         activeThreadId={threadId}
         activeThreadTitle="T3 Code thread"
         activeProject={t3Project}
-        visiblePullRequests={[
-          {
-            ...teamPr,
-            repository: "acme/t3code",
-            url: "https://github.com/acme/t3code/pull/99",
-            number: 99,
-          },
-        ]}
+        visiblePullRequests={[matchingPr]}
         gitStatusCwd="/Users/dev/t3code"
       />
     </ToastProvider>,
@@ -377,4 +403,81 @@ it("auto-fills HEAD and PR when task repository matches current thread repositor
     .element(page.getByLabelText("Pull request URL"))
     .toHaveValue("https://github.com/acme/t3code/pull/99");
   await expect.element(page.getByLabelText("Commit SHA")).toHaveValue("abc1234deadbeef");
+
+  // While dialog is open, PR changes to another repository -> unedited PR URL clears
+  await screen.rerender(
+    <ToastProvider timeout={0}>
+      <ThreadTaskboardCapsule
+        activeThreadEnvironmentId={envId}
+        activeThreadId={threadId}
+        activeThreadTitle="T3 Code thread"
+        activeProject={t3Project}
+        visiblePullRequests={[
+          { ...matchingPr, repository: "acme/api", url: "https://github.com/acme/api/pull/55" },
+        ]}
+        gitStatusCwd="/Users/dev/t3code"
+      />
+    </ToastProvider>,
+  );
+
+  await expect.element(page.getByLabelText("Pull request URL")).toHaveValue("");
+
+  // Switching thread project to team while dialog is open -> unedited HEAD SHA clears too
+  await screen.rerender(
+    <ToastProvider timeout={0}>
+      <ThreadTaskboardCapsule
+        activeThreadEnvironmentId={envId}
+        activeThreadId={threadId}
+        activeThreadTitle="T3 Code thread"
+        activeProject={teamProject}
+        visiblePullRequests={[teamPr]}
+        gitStatusCwd="/Users/dev/team"
+      />
+    </ToastProvider>,
+  );
+
+  await expect.element(page.getByLabelText("Commit SHA")).toHaveValue("");
+  await expect.element(page.getByLabelText("Pull request URL")).toHaveValue("");
+});
+
+it("shows warning toast when cleanupTaskWorktrees fails after closing", async () => {
+  resetState();
+  const childWt = ThreadId.make("child-wt-1");
+  state.tasks = [makeTask({ id: 67, title: "Team task", repo: "team", projectId: teamProjectId })];
+  state.subagents = [
+    makeSubagent({
+      id: NodeId.make("s1"),
+      childThreadId: childWt,
+      taskboardTaskId: 67,
+      status: "completed",
+    }),
+  ];
+  state.childThreads = [
+    makeShell({ id: childWt, projectId: teamProjectId, worktreePath: "/tmp/wt-worker" }),
+  ];
+  state.cleanupFails = true;
+
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ThreadTaskboardCapsule
+        activeThreadEnvironmentId={envId}
+        activeThreadId={threadId}
+        activeThreadTitle="Team thread"
+        activeProject={teamProject}
+        visiblePullRequests={[]}
+        gitStatusCwd="/Users/dev/team"
+      />
+    </ToastProvider>,
+    { router: "/env-local/thread-main" },
+  );
+
+  await screen.getByRole("button", { name: "Close" }).click();
+  await userEvent.type(page.getByLabelText("Completion summary"), "Done");
+  await page.getByRole("button", { name: "Confirm close" }).click();
+
+  await vi.waitFor(() => expect(state.cleanupCalls).toHaveLength(1));
+  await expect.element(page.getByText("Task #67 closed")).toBeVisible();
+  await expect
+    .element(page.getByText("Task closed, but worktree cleanup check failed"))
+    .toBeVisible();
 });

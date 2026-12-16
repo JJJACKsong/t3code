@@ -8,15 +8,17 @@ import type {
   SessionTaskTreeTaskAvailability,
   SessionTaskTreeTaskGroup,
 } from "@t3tools/client-runtime/taskboard";
-import type {
-  EnvironmentId,
-  OrchestrationV2ThreadShell,
-  ScopedThreadRef,
-  ServerProvider,
-  TaskboardStatus,
-  TaskboardTask,
-  ThreadId,
-  ThreadPullRequestLink,
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+  type ScopedThreadRef,
+  type ServerProvider,
+  type TaskboardStatus,
+  type TaskboardTask,
+  type ThreadId,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
@@ -29,6 +31,7 @@ import {
   FolderTreeIcon,
   GitBranchIcon,
   NetworkIcon,
+  SquareIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { AgentElapsed } from "~/components/chat/AgentElapsed";
@@ -40,6 +43,8 @@ import {
   threadRelationshipStatusLabel,
 } from "~/components/chat/ThreadRelationshipIcon";
 import { ThreadHoverCardPopup } from "~/components/ThreadHoverCard";
+import { Spinner } from "~/components/ui/spinner";
+import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
@@ -53,6 +58,9 @@ import {
 import { useEnvironmentProviders } from "~/state/environments";
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { serverEnvironment } from "~/state/server";
+import { useEnvironmentScopeDenied } from "~/state/session";
+import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { TaskboardQuickCloseDialog } from "./TaskboardQuickCloseDialog";
 
@@ -105,6 +113,9 @@ function TaskTreeSubagentRow({
   localProviders,
   anyInstanceBadge,
   providerEntries,
+  operateDenied,
+  stoppingId,
+  onStopSubagent,
   showTaskBadge = false,
 }: {
   readonly agent: SessionTaskTreeAgentNode;
@@ -115,6 +126,12 @@ function TaskTreeSubagentRow({
   readonly localProviders: ReadonlyArray<ServerProvider> | undefined;
   readonly anyInstanceBadge: boolean;
   readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly operateDenied: boolean;
+  readonly stoppingId: string | null;
+  readonly onStopSubagent: (
+    childThreadId: ThreadId,
+    subagent: Pick<OrchestrationV2Subagent, "id" | "threadId">,
+  ) => void;
   readonly showTaskBadge?: boolean;
 }) {
   const gt = useGT();
@@ -150,6 +167,16 @@ function TaskTreeSubagentRow({
     ? provider?.driver
     : (agent.subagent.driver ?? provider?.driver);
 
+  const canStop =
+    !operateDenied &&
+    agent.childThreadId !== null &&
+    agent.subagent.origin === "app_owned" &&
+    Boolean(agent.startedAt) &&
+    ["pending", "running", "waiting"].includes(agent.effectiveStatus);
+  const trailingVisibilityClass = canStop
+    ? "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0 [@media(hover:none)]:opacity-0"
+    : "";
+
   const openProps =
     agent.childThreadId !== null
       ? trigger((intent) => {
@@ -172,6 +199,7 @@ function TaskTreeSubagentRow({
     Boolean(agent.projectName) ||
     Boolean(agent.branch) ||
     Boolean(agent.worktreePath) ||
+    agent.recoveryCount > 0 ||
     (showTaskBadge && agent.boundTaskId !== null);
 
   return (
@@ -196,7 +224,7 @@ function TaskTreeSubagentRow({
               {title}
             </span>
             {hasSubMetadata ? (
-              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs leading-3.5 text-muted-foreground">
+              <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-2xs leading-3.5 text-muted-foreground">
                 {showTaskBadge && agent.boundTaskId !== null ? (
                   <span className="shrink-0 font-mono tabular-nums">#{agent.boundTaskId}</span>
                 ) : null}
@@ -214,6 +242,13 @@ function TaskTreeSubagentRow({
                     </span>
                   </span>
                 ) : null}
+                {agent.recoveryCount > 0 ? (
+                  <span className="inline-flex shrink-0 items-center rounded bg-warning/15 px-1 py-px text-3xs font-medium text-warning-foreground tabular-nums">
+                    <T context="subagent self-recovery count">
+                      Recovered <Var>{agent.recoveryCount}</Var>x
+                    </T>
+                  </span>
+                ) : null}
               </span>
             ) : null}
           </span>
@@ -221,6 +256,7 @@ function TaskTreeSubagentRow({
             className={cn(
               "shrink-0 text-2xs tabular-nums",
               agent.isError ? "text-destructive" : "text-muted-foreground",
+              trailingVisibilityClass,
             )}
           >
             {showElapsed ? (
@@ -249,8 +285,44 @@ function TaskTreeSubagentRow({
             parentProject={parentProject ?? undefined}
             childProject={agent.project ?? undefined}
           />
+          {agent.recoveryCount > 0 ? (
+            <div className="mt-1 border-t border-border/60 pt-1 text-2xs font-medium text-warning-foreground tabular-nums">
+              {gt(
+                "{count, plural, =1 {Auto-recovered 1 time} other {Auto-recovered {count} times}}",
+                { count: agent.recoveryCount },
+              )}
+            </div>
+          ) : null}
         </ThreadHoverCardPopup>
       </Tooltip>
+      {canStop && agent.childThreadId !== null ? (
+        <div className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <ThreadDetailsControl
+                  size="icon-xs"
+                  variant="ghost"
+                  part="icon"
+                  tone="destructive"
+                  aria-label={gt("Stop subagent {threadTitle}", { threadTitle: title })}
+                  disabled={stoppingId !== null}
+                  onClick={() => onStopSubagent(agent.childThreadId!, agent.subagent)}
+                />
+              }
+            >
+              {stoppingId === agent.childThreadId ? (
+                <Spinner aria-hidden size="xs" />
+              ) : (
+                <SquareIcon aria-hidden className="size-3 fill-current" />
+              )}
+            </TooltipTrigger>
+            <TooltipPopup side="left">
+              <T>Stop subagent</T>
+            </TooltipPopup>
+          </Tooltip>
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -265,6 +337,9 @@ function TaskGroupBlock({
   localProviders,
   anyInstanceBadge,
   providerEntries,
+  operateDenied,
+  stoppingId,
+  onStopSubagent,
   onOpenBoard,
   onQuickClose,
 }: {
@@ -277,8 +352,14 @@ function TaskGroupBlock({
   readonly localProviders: ReadonlyArray<ServerProvider> | undefined;
   readonly anyInstanceBadge: boolean;
   readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly operateDenied: boolean;
+  readonly stoppingId: string | null;
+  readonly onStopSubagent: (
+    childThreadId: ThreadId,
+    subagent: Pick<OrchestrationV2Subagent, "id" | "threadId">,
+  ) => void;
   readonly onOpenBoard: (envId: EnvironmentId, taskId: number) => void;
-  readonly onQuickClose: (task: TaskboardTask) => void;
+  readonly onQuickClose: (taskId: number) => void;
 }) {
   const gt = useGT();
   const { task } = group;
@@ -335,7 +416,7 @@ function TaskGroupBlock({
                     variant="ghost"
                     part="icon"
                     aria-label={gt("Close task #{id}", { id: group.taskId })}
-                    onClick={() => onQuickClose(task)}
+                    onClick={() => onQuickClose(group.taskId)}
                   />
                 }
               >
@@ -394,6 +475,9 @@ function TaskGroupBlock({
               localProviders={localProviders}
               anyInstanceBadge={anyInstanceBadge}
               providerEntries={providerEntries}
+              operateDenied={operateDenied}
+              stoppingId={stoppingId}
+              onStopSubagent={onStopSubagent}
             />
           ))}
         </ul>
@@ -408,6 +492,7 @@ export interface ThreadTaskTreeCardProps {
   readonly threadTitle: string;
   readonly density?: "full" | "compact" | "essential" | undefined;
   readonly taskTree: SessionTaskTree;
+  readonly allTasks?: ReadonlyArray<TaskboardTask> | undefined;
   readonly parentThread: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath"> | null;
   readonly parentProject: SessionTaskTreeProject | null;
   readonly projects: ReadonlyArray<SessionTaskTreeProject>;
@@ -421,6 +506,7 @@ export function ThreadTaskTreeCard({
   threadTitle,
   density: densityProp,
   taskTree,
+  allTasks,
   parentThread,
   parentProject,
   projects,
@@ -431,15 +517,19 @@ export function ThreadTaskTreeCard({
   const navigate = useNavigate();
   const providersByEnvironment = useEnvironmentProviders();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const contextDensity = useThreadDetailsDensity();
   const density = densityProp ?? contextDensity;
   const [completedExpanded, setCompletedExpanded] = useState(false);
-  const [closingTask, setClosingTask] = useState<TaskboardTask | null>(null);
+  const [closingTaskId, setClosingTaskId] = useState<number | null>(null);
+  const [stoppingId, setStoppingId] = useState<string | null>(null);
 
-  if (taskTree.isEmpty) {
+  if (taskTree.isEmpty && closingTaskId === null) {
     return null;
   }
 
+  const liveTasks = allTasks ?? taskTree.sessionTasks;
   const parentRef = scopeThreadRef(environmentId, threadId);
   const localProviders = providersByEnvironment.get(environmentId);
   const derivedEntries = deriveProviderInstanceEntries(localProviders ?? []);
@@ -458,6 +548,28 @@ export function ThreadTaskTreeCard({
     });
   };
 
+  const handleStopSubagent = (
+    childThreadId: ThreadId,
+    agent: Pick<OrchestrationV2Subagent, "id" | "threadId">,
+  ) => {
+    if (stoppingId !== null) return;
+    setStoppingId(childThreadId);
+    void interruptTurn({
+      environmentId,
+      input: { threadId: agent.threadId, subagentId: agent.id },
+    })
+      .then((result) => {
+        setStoppingId(null);
+        if (result._tag === "Failure") {
+          toastManager.add({ type: "error", title: gt("Could not stop subagent") });
+        }
+      })
+      .catch(() => {
+        setStoppingId(null);
+        toastManager.add({ type: "error", title: gt("Could not stop subagent") });
+      });
+  };
+
   const compactMainTasks = taskTree.mainTasks.filter(
     (group) => group.availability === "active" || group.agents.length > 0,
   );
@@ -465,149 +577,163 @@ export function ThreadTaskTreeCard({
 
   return (
     <>
-      <section aria-label={gt("AgentTeam task tree")} className="px-2 pt-2 pb-2">
-        <div className="flex min-h-7 items-center justify-between gap-2 px-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <NetworkIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <h3 className="truncate text-2xs font-medium text-muted-foreground select-none">
-              <T>AgentTeam task tree</T>
-            </h3>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {taskTree.activeAgentCount > 0 ? (
-              <span className="inline-flex items-center rounded-full bg-info/15 px-1.5 py-0.5 text-3xs font-medium text-info tabular-nums">
-                <T>
-                  <Var>{taskTree.activeAgentCount}</Var> running
-                </T>
-              </span>
-            ) : null}
-            {taskTree.attentionCount > 0 ? (
-              <span className="inline-flex items-center rounded-full bg-warning/15 px-1.5 py-0.5 text-3xs font-medium text-warning-foreground tabular-nums">
-                <T>
-                  <Var>{taskTree.attentionCount}</Var> attention
-                </T>
-              </span>
-            ) : null}
-          </div>
-        </div>
-
-        {density === "essential" ? null : (
-          <div
-            data-thread-task-tree-list
-            className={cn(
-              "mt-1 flex flex-col gap-1.5 overflow-y-auto",
-              density === "compact" ? "max-h-36" : "max-h-64",
-            )}
-          >
-            {shownMainTasks.map((group) => (
-              <TaskGroupBlock
-                key={`${group.taskEnvironmentId}:${group.taskId}`}
-                group={group}
-                compact={density === "compact"}
-                parentRef={parentRef}
-                parentThread={parentThread}
-                parentProject={parentProject}
-                providersByEnvironment={providersByEnvironment}
-                localProviders={localProviders}
-                anyInstanceBadge={anyInstanceBadge}
-                providerEntries={providerEntries}
-                onOpenBoard={openBoardTask}
-                onQuickClose={(task) => setClosingTask(task)}
-              />
-            ))}
-
-            {taskTree.unboundBranches.length > 0 ? (
-              <div className="flex flex-col gap-0.5">
-                <span className="px-2 pt-1 text-3xs font-medium text-muted-foreground select-none">
-                  <T>Ad-hoc dispatches</T>
+      {!taskTree.isEmpty ? (
+        <section aria-label={gt("AgentTeam task tree")} className="px-2 pt-2 pb-2">
+          <div className="flex min-h-7 items-center justify-between gap-2 px-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <NetworkIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <h3 className="truncate text-2xs font-medium text-muted-foreground select-none">
+                <T>AgentTeam task tree</T>
+              </h3>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {taskTree.activeAgentCount > 0 ? (
+                <span className="inline-flex items-center rounded-full bg-info/15 px-1.5 py-0.5 text-3xs font-medium text-info tabular-nums">
+                  <T>
+                    <Var>{taskTree.activeAgentCount}</Var> running
+                  </T>
                 </span>
-                <ul className="m-0 list-none p-0">
-                  {taskTree.unboundBranches.map((agent) => (
-                    <TaskTreeSubagentRow
-                      key={agent.key}
-                      agent={agent}
-                      parentRef={parentRef}
-                      parentThread={parentThread}
-                      parentProject={parentProject}
-                      providersByEnvironment={providersByEnvironment}
-                      localProviders={localProviders}
-                      anyInstanceBadge={anyInstanceBadge}
-                      providerEntries={providerEntries}
-                    />
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            {density === "full" && taskTree.completed.totalCount > 0 ? (
-              <div className="border-t border-border/55 pt-1">
-                <ThreadDetailsControl
-                  aria-expanded={completedExpanded}
-                  onClick={() => setCompletedExpanded((current) => !current)}
-                  className="h-7"
-                >
-                  <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-muted-foreground">
-                    <T>
-                      Completed (<Var>{taskTree.completed.totalCount}</Var>)
-                    </T>
-                  </span>
-                  <ChevronDownIcon
-                    aria-hidden
-                    className={cn(
-                      "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                      !completedExpanded && "-rotate-90",
-                    )}
-                  />
-                </ThreadDetailsControl>
-                {completedExpanded ? (
-                  <div className="mt-0.5 flex flex-col gap-0.5">
-                    {taskTree.completed.tasks.map((task) => (
-                      <button
-                        key={`done-task-${task.id}`}
-                        type="button"
-                        onClick={() => openBoardTask(environmentId, task.id)}
-                        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-left text-xs text-muted-foreground hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.06]"
-                      >
-                        <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" />
-                        <span className="shrink-0 font-mono text-2xs tabular-nums">#{task.id}</span>
-                        <span className="min-w-0 flex-1 truncate">{task.title}</span>
-                      </button>
-                    ))}
-                    {taskTree.completed.subagents.length > 0 ? (
-                      <ul className="m-0 list-none p-0">
-                        {taskTree.completed.subagents.map((agent) => (
-                          <TaskTreeSubagentRow
-                            key={agent.key}
-                            agent={agent}
-                            parentRef={parentRef}
-                            parentThread={parentThread}
-                            parentProject={parentProject}
-                            providersByEnvironment={providersByEnvironment}
-                            localProviders={localProviders}
-                            anyInstanceBadge={anyInstanceBadge}
-                            providerEntries={providerEntries}
-                            showTaskBadge
-                          />
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+              ) : null}
+              {taskTree.attentionCount > 0 ? (
+                <span className="inline-flex items-center rounded-full bg-warning/15 px-1.5 py-0.5 text-3xs font-medium text-warning-foreground tabular-nums">
+                  <T>
+                    <Var>{taskTree.attentionCount}</Var> attention
+                  </T>
+                </span>
+              ) : null}
+            </div>
           </div>
-        )}
-      </section>
+
+          {density === "essential" ? null : (
+            <div
+              data-thread-task-tree-list
+              className={cn(
+                "mt-1 flex flex-col gap-1.5 overflow-y-auto",
+                density === "compact" ? "max-h-36" : "max-h-64",
+              )}
+            >
+              {shownMainTasks.map((group) => (
+                <TaskGroupBlock
+                  key={`${group.taskEnvironmentId}:${group.taskId}`}
+                  group={group}
+                  compact={density === "compact"}
+                  parentRef={parentRef}
+                  parentThread={parentThread}
+                  parentProject={parentProject}
+                  providersByEnvironment={providersByEnvironment}
+                  localProviders={localProviders}
+                  anyInstanceBadge={anyInstanceBadge}
+                  providerEntries={providerEntries}
+                  operateDenied={operateDenied}
+                  stoppingId={stoppingId}
+                  onStopSubagent={handleStopSubagent}
+                  onOpenBoard={openBoardTask}
+                  onQuickClose={(id) => setClosingTaskId(id)}
+                />
+              ))}
+
+              {taskTree.unboundBranches.length > 0 ? (
+                <div className="flex flex-col gap-0.5">
+                  <span className="px-2 pt-1 text-3xs font-medium text-muted-foreground select-none">
+                    <T>Ad-hoc dispatches</T>
+                  </span>
+                  <ul className="m-0 list-none p-0">
+                    {taskTree.unboundBranches.map((agent) => (
+                      <TaskTreeSubagentRow
+                        key={agent.key}
+                        agent={agent}
+                        parentRef={parentRef}
+                        parentThread={parentThread}
+                        parentProject={parentProject}
+                        providersByEnvironment={providersByEnvironment}
+                        localProviders={localProviders}
+                        anyInstanceBadge={anyInstanceBadge}
+                        providerEntries={providerEntries}
+                        operateDenied={operateDenied}
+                        stoppingId={stoppingId}
+                        onStopSubagent={handleStopSubagent}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {density === "full" && taskTree.completed.totalCount > 0 ? (
+                <div className="border-t border-border/55 pt-1">
+                  <ThreadDetailsControl
+                    aria-expanded={completedExpanded}
+                    onClick={() => setCompletedExpanded((current) => !current)}
+                    className="h-7"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-muted-foreground">
+                      <T>
+                        Completed (<Var>{taskTree.completed.totalCount}</Var>)
+                      </T>
+                    </span>
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                        !completedExpanded && "-rotate-90",
+                      )}
+                    />
+                  </ThreadDetailsControl>
+                  {completedExpanded ? (
+                    <div className="mt-0.5 flex flex-col gap-0.5">
+                      {taskTree.completed.tasks.map((task) => (
+                        <button
+                          key={`done-task-${task.id}`}
+                          type="button"
+                          onClick={() => openBoardTask(environmentId, task.id)}
+                          className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-left text-xs text-muted-foreground hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.06]"
+                        >
+                          <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" />
+                          <span className="shrink-0 font-mono text-2xs tabular-nums">
+                            #{task.id}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{task.title}</span>
+                        </button>
+                      ))}
+                      {taskTree.completed.subagents.length > 0 ? (
+                        <ul className="m-0 list-none p-0">
+                          {taskTree.completed.subagents.map((agent) => (
+                            <TaskTreeSubagentRow
+                              key={agent.key}
+                              agent={agent}
+                              parentRef={parentRef}
+                              parentThread={parentThread}
+                              parentProject={parentProject}
+                              providersByEnvironment={providersByEnvironment}
+                              localProviders={localProviders}
+                              anyInstanceBadge={anyInstanceBadge}
+                              providerEntries={providerEntries}
+                              operateDenied={operateDenied}
+                              stoppingId={stoppingId}
+                              onStopSubagent={handleStopSubagent}
+                              showTaskBadge
+                            />
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          )}
+        </section>
+      ) : null}
 
       <TaskboardQuickCloseDialog
-        open={closingTask !== null}
+        open={closingTaskId !== null}
         onOpenChange={(open) => {
-          if (!open) setClosingTask(null);
+          if (!open) setClosingTaskId(null);
         }}
         environmentId={environmentId}
         threadId={threadId}
         threadTitle={threadTitle}
-        task={closingTask}
+        taskId={closingTaskId}
+        tasks={liveTasks}
         visiblePullRequests={visiblePullRequests}
         gitStatusCwd={gitStatusCwd}
         activeProject={parentProject}

@@ -78,6 +78,23 @@ describe("TaskboardStore", () => {
       }),
     ),
   );
+  it.effect("rejects stale close dialogs after handoff and completion", () =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* Store.TaskboardStore;
+        const {
+          task: { id },
+        } = yield* store.mutate({ kind: "create", input: { title: "close" } });
+        for (const threadId of ["a", "b"])
+          yield* store.mutate({ kind: "claim", input: { id, threadId } });
+        const close = (expectedCurrentThreadId: string) =>
+          store.mutate({ kind: "close", input: { id, summary: "done", expectedCurrentThreadId } });
+        expect((yield* Effect.flip(close("a"))).reason).toBe("invalid_input");
+        expect((yield* close("b")).task.status).toBe("done");
+        expect((yield* Effect.flip(close("b"))).reason).toBe("invalid_input");
+      }),
+    ),
+  );
   it.effect("deduplicates same-thread claims, adds notes, and records automatic handoffs", () =>
     run(
       Effect.gen(function* () {

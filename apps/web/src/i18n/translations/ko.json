@@ -3746,11 +3746,13 @@
   "71b9193b58446f0f": "All repos",
   "5278f385fd9f8bf7": "Connect to an environment to view its taskboard.",
   "9bbecec926c3b695": "다시 시도",
+  "77abac51b781e2fd": "Task closed, but worktree cleanup check failed",
   "0ed1f79e6a25c2a5": "Cleaned up {count, plural, =1 {1 merged worktree} other {{count} merged worktrees}}",
   "a1c1c671bfb01b06": "Kept {count, plural, =1 {1 worktree} other {{count} worktrees}} ({reasons})",
   "1b67eac13c544968": "Cleaned up {cleanedCount, plural, =1 {1 merged worktree} other {{cleanedCount} merged worktrees}}, kept {retainedCount} ({reasons})",
   "b80b33de18764a88": "Task #{id} closed",
   "bd6789248636de8f": "Failed to close task",
+  "25aa8c27028d13e3": "Removed task",
   "566562f07c5b583f": "Select task to close",
   "28c72072edf8ef08": "Summarize what was completed…",
   "a6dcba2e6cd14cb1": "Select pull request",
@@ -3759,6 +3761,33 @@
   "bfa3aa71798d4da0": "Clear PR URL",
   "b5cc97cde1d07dc0": "Clear commit SHA",
   "56c83ffff6787cf4": "Close & archive task",
+  "c0fb71b63918e925": [
+    "Task #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " was deleted or is no longer available."
+  ],
+  "0e26e868d2e0e284": [
+    "Task #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " is already closed."
+  ],
+  "545169d6402c0d5b": [
+    "Task #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " is no longer claimed by this thread."
+  ],
   "fd7ec0819b7570e9": "Task",
   "f4e34975f7988bff": "Completion summary",
   "647f10cb52cda205": "Pull request URL",
@@ -3816,13 +3845,26 @@
   "066217798e6896ad": "Agent",
   "f66773e8f8474143": "User",
   "a06eb47a82969918": "서브에이전트",
+  "b308e2ca33280534": "{count, plural, =1 {Auto-recovered 1 time} other {Auto-recovered {count} times}}",
+  "de93e39b51ae5ebf": "서브에이전트 {threadTitle} 중지",
   "b2aec34897a210ef": "Closed",
   "358334a6db7e673e": "Reassigned",
   "6cb33c2d03c43087": "Removed",
   "aad888510f5c815c": "Task #{id}",
   "ab32dd65f939b49a": "Close task #{id}",
+  "ba2cf3dd6de0d1a6": "서브에이전트를 중지할 수 없습니다",
   "892659223ae550ed": "AgentTeam task tree",
   "c4469e6960767f0e": "worktree",
+  "6779e1a53e7a2a68": [
+    "Recovered ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "x"
+  ],
+  "3237699bd13dd4bb": "서브에이전트 중지",
   "f9ebe576c0d956d0": "Close",
   "d11979e04bbfa8c0": "AgentTeam task tree",
   "0c60e4d663e91c08": [
@@ -5067,14 +5109,12 @@
   "bc5f7c6821578b8f": "이전 에이전트",
   "8bcded34eb7e7f09": "다시 병합할 수 없습니다",
   "ed2fc31d28c441da": "에이전트 세션 연결을 끊을 수 없습니다",
-  "ba2cf3dd6de0d1a6": "서브에이전트를 중지할 수 없습니다",
   "1c4391ec5c411ba7": "워크플로를 중지할 수 없습니다",
   "7af596fd1e3ac2a2": "{parentTitle}(으)로 다시 병합",
   "566239c645ce0fff": "원본 대화로 다시 병합",
   "1cfeabb8818f121f": "다시 병합하기 전에 이 포크에서 실행을 완료하세요",
   "36cf99230450eeaf": "이 대화를 {parentTitle}(으)로 다시 병합",
   "bda1cc7b91e07680": "이 대화를 원본으로 다시 병합",
-  "de93e39b51ae5ebf": "서브에이전트 {threadTitle} 중지",
   "e7b97dccb035f744": "계보 · {runningCount}개 실행 중",
   "3f5e86e6d076a97b": "계보",
   "d52abd756b3da5ee": "스레드 작업 더 보기",
@@ -5096,7 +5136,6 @@
     },
     "에서"
   ],
-  "3237699bd13dd4bb": "서브에이전트 중지",
   "075398ac562d74b0": "에이전트 세션 연결 끊기",
   "f169e59fe234e9f1": "{name}을(를) 추가하지 못했습니다",
   "1de933b25248e5aa": "저장소 {name}",

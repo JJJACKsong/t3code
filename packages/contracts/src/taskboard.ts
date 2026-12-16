@@ -212,6 +212,7 @@ export const TaskboardCloseInput = Schema.Struct({
   summary: RequiredText,
   prUrl: Schema.optional(Schema.String),
   commitSha: Schema.optional(Schema.String),
+  expectedCurrentThreadId: Schema.optional(Schema.String),
 });
 export type TaskboardCloseInput = typeof TaskboardCloseInput.Type;
 export const TaskboardReopenInput = Schema.Struct({

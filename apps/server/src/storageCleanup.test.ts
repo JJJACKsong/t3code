@@ -1,3 +1,4 @@
+import { worktreeIdentity } from "./orchestration-v2/worktreeIdentity.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
@@ -356,6 +357,7 @@ const cleanupFixture = (
     yield* fs.makeDirectory(config.worktreesDir, { recursive: true });
     const worktree = `${config.worktreesDir}/feature`;
     yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
+    const original = yield* worktreeIdentity(worktree);
     let settings: import("@t3tools/contracts").ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       storageCleanup,
@@ -488,7 +490,7 @@ const cleanupFixture = (
           (((strings: TemplateStringsArray) =>
             Effect.sync(() =>
               strings.join("").includes("workspacePreparation.type")
-                ? [{ owned: 1 }]
+                ? [original]
                 : strings.join("").includes("retained_checkpoint_threads")
                   ? []
                   : openSessionCwd !== null &&
@@ -714,6 +716,12 @@ it.live("only cleans requested merged idle child worktrees and keeps local edits
       });
       fixture.setThreads([child]);
       const cleanup = service.cleanupTaskWorktrees([child.id]);
+      const other = `${worktree}-other`;
+      yield* command(repo, ["worktree", "add", "-b", "other", other]);
+      fixture.setThreads([{ ...child, worktreePath: other, branch: "other" }]);
+      assert.equal((yield* cleanup).retained[0]!.reason, "worktree-changed");
+      assert.isTrue(yield* fs.exists(other));
+      fixture.setThreads([child]);
       yield* fs.writeFileString(`${worktree}/tracked.txt`, "dirty");
       assert.match((yield* cleanup).retained[0]!.reason, /uncommitted/);
       yield* command(worktree, ["commit", "-am", "unmerged"]);
@@ -726,6 +734,9 @@ it.live("only cleans requested merged idle child worktrees and keeps local edits
       assert.deepEqual(yield* cleanup, { cleaned: [child.id], retained: [] });
       assert.isFalse(yield* fs.exists(worktree));
       assert.isTrue(yield* fs.exists(repo));
+      yield* command(repo, ["worktree", "add", worktree, "feature"]);
+      assert.equal((yield* cleanup).retained[0]!.reason, "worktree-changed");
+      assert.isTrue(yield* fs.exists(worktree));
     }),
   ),
 );

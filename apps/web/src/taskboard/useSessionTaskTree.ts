@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { buildSessionTaskTree, type SessionTaskTree } from "@t3tools/client-runtime/taskboard";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, TaskboardTask, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useArchivedThreadSnapshots } from "~/lib/archivedThreadsState";
 import {
@@ -15,12 +15,18 @@ const EMPTY_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial()).pipe(
   Atom.withLabel("web-taskboard:empty-session-tree-snapshot"),
 );
 const EMPTY_SHELLS = Object.freeze([]);
+const EMPTY_TASKS: ReadonlyArray<TaskboardTask> = Object.freeze([]);
 
-const EMPTY_TASK_TREE: SessionTaskTree = {
+export interface SessionTaskTreeWithSnapshot extends SessionTaskTree {
+  readonly allTasks: ReadonlyArray<TaskboardTask>;
+}
+
+const EMPTY_TASK_TREE: SessionTaskTreeWithSnapshot = {
   mainTasks: [],
   unboundBranches: [],
   completed: { tasks: [], subagents: [], totalCount: 0 },
   sessionTasks: [],
+  allTasks: EMPTY_TASKS,
   absorbedSubagentIds: new Set(),
   absorbedThreadKeys: new Set(),
   activeAgentCount: 0,
@@ -36,7 +42,7 @@ export function useSessionTaskTree(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly enabled?: boolean;
-}): SessionTaskTree {
+}): SessionTaskTreeWithSnapshot {
   const enabled = input.enabled ?? true;
   const ref = enabled ? scopeThreadRef(input.environmentId, input.threadId) : null;
 
@@ -55,16 +61,20 @@ export function useSessionTaskTree(input: {
   }
 
   const snapshot = AsyncResult.getOrElse(snapshotResult, () => null);
+  const allTasks = snapshot?.tasks ?? EMPTY_TASKS;
   const archivedShells =
     archived.snapshots.find((entry) => entry.environmentId === input.environmentId)?.snapshot
       .threads ?? EMPTY_SHELLS;
 
-  return buildSessionTaskTree({
-    environmentId: input.environmentId,
-    threadId: input.threadId,
-    tasks: snapshot?.tasks ?? [],
-    subagents: projection?.subagents ?? [],
-    childThreads: [...relationshipShells, ...archivedShells],
-    projects: allProjects,
-  });
+  return {
+    ...buildSessionTaskTree({
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      tasks: allTasks,
+      subagents: projection?.subagents ?? [],
+      childThreads: [...relationshipShells, ...archivedShells],
+      projects: allProjects,
+    }),
+    allTasks,
+  };
 }

@@ -52,6 +52,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
+import { worktreeIdentity } from "./orchestration-v2/worktreeIdentity.ts";
 import { resolveTaskDefaultBranch } from "./orchestration-v2/ThreadLaunchService.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/UsageLimitRecoveryWorker.ts";
@@ -1331,12 +1332,14 @@ const make = Effect.gen(function* () {
             return "not an isolated delegated checkout";
           if (!storageCleanupThreadIdle(initial, yield* Clock.currentTimeMillis, settings))
             return "thread has pending work";
-          const ownership = yield* sql<{ owned: number }>`
-          SELECT 1 AS owned FROM orchestration_v2_projection_runs
+          const [ownership] = yield* sql<{ path: string | null; adminId: string | null }>`
+          SELECT json_extract(payload_json, '$.originalWorktree.path') AS path,
+                 json_extract(payload_json, '$.originalWorktree.adminId') AS adminId FROM orchestration_v2_projection_runs
           WHERE thread_id = ${threadId} AND ordinal = 1
             AND json_extract(payload_json, '$.workspacePreparation.type') = 'worktree'
         `.pipe(NodeSqliteClient.readOnly);
-          if (!ownership.length) return "thread did not create this worktree";
+          if (!ownership?.path || !ownership.adminId) return "unproven-ownership";
+          if (ownership.path !== initial.worktreePath) return "worktree-changed";
           const cwd = path.resolve(initial.worktreePath);
           const invalid = yield* checkPath(cwd);
           if (invalid !== null) return invalid;
@@ -1410,6 +1413,11 @@ const make = Effect.gen(function* () {
                 (yield* git.resolveCommit({ cwd, revision: "HEAD" })).commitSha !== head.commitSha
               )
                 return "branch changed";
+              const admin = yield* worktreeAdminDir(cwd).pipe(Effect.orElseSucceed(() => null));
+              if (!admin) return "unproven-ownership";
+              const current = yield* worktreeIdentity(cwd, admin);
+              if (!current) return "unproven-ownership";
+              if (current.adminId !== ownership.adminId) return "worktree-changed";
               yield* removeLinkedWorktree({
                 operation: "StorageCleanup.cleanupGit",
                 cwd: repository,

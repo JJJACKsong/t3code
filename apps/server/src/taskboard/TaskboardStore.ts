@@ -497,6 +497,14 @@ const make = Effect.gen(function* () {
           }
           case "close": {
             const input = mutation.input;
+            const expected = input.expectedCurrentThreadId?.trim();
+            if (
+              expected &&
+              (task.status === "done" ||
+                (task.currentThreadId && task.currentThreadId !== expected))
+            ) {
+              return yield* new C.TaskboardError({ reason: "invalid_input" });
+            }
             next.status = "done";
             next.closeSummary = input.summary;
             next.prUrl = input.prUrl ?? "";

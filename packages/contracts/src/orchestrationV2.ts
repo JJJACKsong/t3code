@@ -821,6 +821,8 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
+const OriginalWorktree = Schema.Struct({ path: Schema.String, adminId: Schema.String });
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -856,6 +858,7 @@ export const OrchestrationV2Run = Schema.Struct({
   ),
   delegatedCompletion: Schema.optional(OrchestrationV2DelegatedCompletionCohort),
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+  originalWorktree: Schema.optional(OriginalWorktree),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
   /** The JSON Schema of the result this run was asked to return as data. */
@@ -3680,6 +3683,7 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     phase: Schema.Literals(["worktree", "setup"]),
+    originalWorktree: Schema.optional(OriginalWorktree),
   }),
   Schema.Struct({
     type: Schema.Literal("prepared-run.fail"),

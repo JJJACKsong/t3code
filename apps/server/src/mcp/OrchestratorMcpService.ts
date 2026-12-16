@@ -2022,6 +2022,7 @@ const make = Effect.gen(function* () {
       };
     const result = {
       taskId: task.id,
+      ...(task.recoveryCount === undefined ? {} : { recoveryCount: task.recoveryCount }),
       childThreadId: task.childThreadId,
       link: formatThreadLink(
         { environmentId: scope.environmentId, threadId: task.childThreadId },
@@ -2219,6 +2220,7 @@ const make = Effect.gen(function* () {
     }
     return {
       taskId: task.id,
+      ...(task.recoveryCount === undefined ? {} : { recoveryCount: task.recoveryCount }),
       childThreadId: null,
       ...(task.remoteChild === undefined
         ? {}

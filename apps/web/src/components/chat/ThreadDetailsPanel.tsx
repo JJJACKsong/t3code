@@ -191,6 +191,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             threadId={props.threadId}
             threadTitle={threadShell?.title ?? ""}
             taskTree={taskTree}
+            allTasks={taskTree.allTasks}
             parentThread={
               threadShell
                 ? { projectId: threadShell.projectId, worktreePath: threadShell.worktreePath }

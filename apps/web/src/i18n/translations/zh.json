@@ -3752,11 +3752,13 @@
   "71b9193b58446f0f": "全部仓库",
   "5278f385fd9f8bf7": "连接一个环境以查看其任务看板。",
   "9bbecec926c3b695": "重试",
+  "77abac51b781e2fd": "任务已关单，但 worktree 安全清理检查失败",
   "0ed1f79e6a25c2a5": "已清理 {count, plural, =1 {1 个已合入 worktree} other {{count} 个已合入 worktree}}",
   "a1c1c671bfb01b06": "保留 {count, plural, =1 {1 个 worktree} other {{count} 个 worktree}}（{reasons}）",
   "1b67eac13c544968": "已清理 {cleanedCount, plural, =1 {1 个已合入 worktree} other {{cleanedCount} 个已合入 worktree}}，保留 {retainedCount} 个（{reasons}）",
   "b80b33de18764a88": "任务 #{id} 已收尾",
   "bd6789248636de8f": "任务收尾失败",
+  "25aa8c27028d13e3": "已移除的任务",
   "566562f07c5b583f": "选择要收尾的任务",
   "28c72072edf8ef08": "总结本次完成的内容…",
   "a6dcba2e6cd14cb1": "选择拉取请求",
@@ -3765,6 +3767,33 @@
   "bfa3aa71798d4da0": "清空 PR 链接",
   "b5cc97cde1d07dc0": "清空提交 SHA",
   "56c83ffff6787cf4": "收尾归档",
+  "c0fb71b63918e925": [
+    "任务 #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 已被删除或已不可用。"
+  ],
+  "0e26e868d2e0e284": [
+    "任务 #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 已关单。"
+  ],
+  "545169d6402c0d5b": [
+    "任务 #",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 已不再由当前会话认领。"
+  ],
   "fd7ec0819b7570e9": "任务",
   "f4e34975f7988bff": "完成总结",
   "647f10cb52cda205": "PR 链接",
@@ -3822,13 +3851,26 @@
   "066217798e6896ad": "Agent",
   "f66773e8f8474143": "用户",
   "a06eb47a82969918": "子智能体",
+  "b308e2ca33280534": "{count, plural, =1 {已自动自愈 1 次} other {已自动自愈 {count} 次}}",
+  "de93e39b51ae5ebf": "停止子智能体 {threadTitle}",
   "b2aec34897a210ef": "已关单",
   "358334a6db7e673e": "已移交",
   "6cb33c2d03c43087": "已移除",
   "aad888510f5c815c": "任务 #{id}",
   "ab32dd65f939b49a": "收尾任务 #{id}",
+  "ba2cf3dd6de0d1a6": "无法停止子智能体",
   "892659223ae550ed": "AgentTeam 任务树",
   "c4469e6960767f0e": "worktree",
+  "6779e1a53e7a2a68": [
+    "自愈 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 次"
+  ],
+  "3237699bd13dd4bb": "停止子智能体",
   "f9ebe576c0d956d0": "收尾",
   "d11979e04bbfa8c0": "AgentTeam 任务树",
   "0c60e4d663e91c08": [
@@ -5087,14 +5129,12 @@
   "bc5f7c6821578b8f": "之前的智能体",
   "8bcded34eb7e7f09": "无法合并回去",
   "ed2fc31d28c441da": "无法断开智能体会话",
-  "ba2cf3dd6de0d1a6": "无法停止子智能体",
   "1c4391ec5c411ba7": "无法停止工作流",
   "7af596fd1e3ac2a2": "合并回 {parentTitle}",
   "566239c645ce0fff": "合并回原对话",
   "1cfeabb8818f121f": "请先在这个分叉中完成一次运行，再合并回去",
   "36cf99230450eeaf": "将此对话合并回 {parentTitle}",
   "bda1cc7b91e07680": "把这段对话合并回原对话",
-  "de93e39b51ae5ebf": "停止子智能体 {threadTitle}",
   "e7b97dccb035f744": "会话关系 · {runningCount} 个运行中",
   "3f5e86e6d076a97b": "会话关系",
   "d52abd756b3da5ee": "更多会话操作",
@@ -5116,7 +5156,6 @@
       "v": "v"
     }
   ],
-  "3237699bd13dd4bb": "停止子智能体",
   "075398ac562d74b0": "断开智能体会话",
   "f169e59fe234e9f1": "无法添加 {name}",
   "1de933b25248e5aa": "仓库 {name}",

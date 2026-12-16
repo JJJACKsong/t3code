@@ -533,6 +533,50 @@ describe("close overlay auto-fill defaults", () => {
     expect(multi.autoFilled).toBe(false);
     expect(multi.needsExplicitChoice).toBe(true);
     expect(multi.prOptions).toHaveLength(2);
+
+    const foreignPr: ThreadPullRequestLink = {
+      ...pr1,
+      repository: "acme/api",
+      number: 88,
+      url: "https://github.com/acme/api/pull/88",
+    };
+    const teamProject = makeProject({
+      title: "team",
+      workspaceRoot: "/Users/dev/team",
+      repositoryIdentity: {
+        canonicalKey: "github:studio/team",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/studio/team",
+        },
+        owner: "studio",
+        name: "team",
+      },
+    });
+    const mismatched = resolveClosePrUrlDefaults({
+      taskPrUrl: "",
+      visiblePullRequests: [foreignPr],
+      targetRepository: { taskRepo: "studio/team", project: teamProject },
+    });
+    expect(mismatched.initialPrUrl).toBe("");
+    expect(mismatched.autoFilled).toBe(false);
+    expect(mismatched.prOptions).toEqual([]);
+
+    const matchedPr: ThreadPullRequestLink = {
+      ...pr1,
+      repository: "studio/team",
+      number: 42,
+      url: "https://github.com/studio/team/pull/42",
+    };
+    const matched = resolveClosePrUrlDefaults({
+      taskPrUrl: "",
+      visiblePullRequests: [foreignPr, matchedPr],
+      targetRepository: { taskRepo: "team", project: teamProject },
+    });
+    expect(matched.initialPrUrl).toBe(matchedPr.url);
+    expect(matched.autoFilled).toBe(true);
+    expect(matched.prOptions.map((option) => option.url)).toEqual([matchedPr.url]);
   });
 
   it("auto-fills HEAD SHA when empty and flags newer HEAD when task already has closeCommit", () => {

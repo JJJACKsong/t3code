@@ -49,6 +49,7 @@ import {
 } from "@t3tools/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import { worktreeIdentity } from "./worktreeIdentity.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
@@ -720,6 +721,7 @@ const make = Effect.gen(function* () {
       } else {
         branch = yield* launchBranch(input.workspaceStrategy, project.workspaceRoot);
       }
+      let originalWorktree: { path: string; adminId: string } | undefined;
       let worktreePath =
         input.workspaceStrategy.type === "existing_worktree"
           ? input.workspaceStrategy.worktreePath
@@ -961,6 +963,9 @@ const make = Effect.gen(function* () {
         branch = worktree.refName;
         createdWorktreePath = worktreePath;
         createdBranch = branch;
+        if (runId !== null && taskPlan === null) {
+          originalWorktree = yield* worktreeIdentity(worktreePath);
+        }
         yield* setupTracker.update(threadId, (snapshot) => ({
           ...snapshot,
           worktreePath,
@@ -1110,6 +1115,7 @@ const make = Effect.gen(function* () {
             threadId,
             runId,
             phase: "setup",
+            ...(originalWorktree && { originalWorktree }),
           })
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }

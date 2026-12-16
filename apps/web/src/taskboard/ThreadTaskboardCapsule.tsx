@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { SessionTaskTree } from "@t3tools/client-runtime/taskboard";
+import type { SessionTaskTreeWithSnapshot } from "./useSessionTaskTree";
 import type {
   EnvironmentId,
   TaskboardStatus,
@@ -111,7 +111,7 @@ function ThreadTaskboardCapsuleContent({
   readonly activeThreadTitle: string;
   readonly activeProject: EnvironmentProject | null;
   readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly taskTree: SessionTaskTree;
+  readonly taskTree: SessionTaskTreeWithSnapshot;
   readonly visiblePullRequests: ReadonlyArray<ThreadPullRequestLink>;
   readonly gitStatusCwd: string | null;
 }) {
@@ -130,10 +130,6 @@ function ThreadTaskboardCapsuleContent({
   const extraCount = sessionTasks.length - 1;
   const isMultiTask = sessionTasks.length > 1;
   const openTasks = sessionTasks.filter((candidate) => candidate.status !== "done");
-  const closingTask =
-    closingTaskId !== null
-      ? (sessionTasks.find((candidate) => candidate.id === closingTaskId) ?? null)
-      : null;
 
   const handleNavigateBoard = (taskId: number) => {
     void navigate({
@@ -387,14 +383,15 @@ function ThreadTaskboardCapsuleContent({
       </div>
 
       <TaskboardQuickCloseDialog
-        open={closingTask !== null}
+        open={closingTaskId !== null}
         onOpenChange={(open) => {
           if (!open) setClosingTaskId(null);
         }}
         environmentId={activeThreadEnvironmentId}
         threadId={activeThreadId}
         threadTitle={activeThreadTitle}
-        task={closingTask}
+        taskId={closingTaskId}
+        tasks={taskTree.allTasks}
         closeableTasks={openTasks}
         onSelectTask={(nextId) => setClosingTaskId(nextId)}
         visiblePullRequests={visiblePullRequests}

@@ -17,8 +17,8 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { msg, T, useGT, Var } from "gt-react";
-import { GitCommitHorizontalIcon, XIcon } from "lucide-react";
-import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
+import { GitCommitHorizontalIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { useContext, useEffect, useState, type FormEvent } from "react";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -98,7 +98,8 @@ export interface TaskboardQuickCloseDialogProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly threadTitle: string;
-  readonly task: TaskboardTask | null;
+  readonly taskId: number | null;
+  readonly tasks: ReadonlyArray<TaskboardTask>;
   readonly closeableTasks?: ReadonlyArray<TaskboardTask> | undefined;
   readonly onSelectTask?: ((taskId: number) => void) | undefined;
   readonly visiblePullRequests: ReadonlyArray<ThreadPullRequestLink>;
@@ -114,7 +115,8 @@ export function TaskboardQuickCloseDialog({
   environmentId,
   threadId,
   threadTitle,
-  task,
+  taskId,
+  tasks,
   closeableTasks,
   onSelectTask,
   visiblePullRequests,
@@ -124,10 +126,12 @@ export function TaskboardQuickCloseDialog({
   taskTree,
 }: TaskboardQuickCloseDialogProps) {
   const [submitting, setSubmitting] = useState(false);
+  const liveTask =
+    taskId !== null ? (tasks.find((candidate) => candidate.id === taskId) ?? null) : null;
 
   return (
     <Dialog
-      open={open && task !== null}
+      open={open && taskId !== null}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !submitting) {
           onOpenChange(false);
@@ -135,13 +139,14 @@ export function TaskboardQuickCloseDialog({
       }}
     >
       <DialogPopup className="max-w-md">
-        {open && task !== null ? (
+        {open && taskId !== null ? (
           <TaskboardQuickCloseForm
-            key={task.id}
+            key={taskId}
             environmentId={environmentId}
             threadId={threadId}
             threadTitle={threadTitle}
-            task={task}
+            taskId={taskId}
+            task={liveTask}
             closeableTasks={closeableTasks}
             onSelectTask={onSelectTask}
             visiblePullRequests={visiblePullRequests}
@@ -163,6 +168,7 @@ function TaskboardQuickCloseForm({
   environmentId,
   threadId,
   threadTitle,
+  taskId,
   task,
   closeableTasks,
   onSelectTask,
@@ -178,7 +184,8 @@ function TaskboardQuickCloseForm({
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly threadTitle: string;
-  readonly task: TaskboardTask;
+  readonly taskId: number;
+  readonly task: TaskboardTask | null;
   readonly closeableTasks?: ReadonlyArray<TaskboardTask> | undefined;
   readonly onSelectTask?: ((taskId: number) => void) | undefined;
   readonly visiblePullRequests: ReadonlyArray<ThreadPullRequestLink>;
@@ -193,28 +200,42 @@ function TaskboardQuickCloseForm({
   const gt = useGT();
   const registry = useContext(RegistryContext);
 
-  const boundProjectIds = collectBoundProjectIds(taskTree, task.id);
-  const canAutoFillFromThread = isTaskMatchingThreadRepository({
-    task,
-    activeProject,
-    projects,
-    boundSubagentProjectIds: boundProjectIds,
-  });
+  const staleState =
+    task === null
+      ? ("deleted" as const)
+      : task.status === "done"
+        ? ("already_closed" as const)
+        : task.currentThreadId.trim() !== threadId
+          ? ("reassigned" as const)
+          : null;
+
+  const boundProjectIds = collectBoundProjectIds(taskTree, taskId);
+  const canAutoFillFromThread =
+    task !== null &&
+    staleState === null &&
+    isTaskMatchingThreadRepository({
+      task,
+      activeProject,
+      projects,
+      boundSubagentProjectIds: boundProjectIds,
+    });
 
   const prDefaults = resolveClosePrUrlDefaults({
-    taskPrUrl: task.prUrl,
+    taskPrUrl: task?.prUrl ?? "",
     visiblePullRequests: canAutoFillFromThread ? visiblePullRequests : [],
+    targetRepository: canAutoFillFromThread
+      ? { taskRepo: task?.repo, project: activeProject }
+      : undefined,
   });
 
-  const [summary, setSummary] = useState(task.closeSummary);
-  const [prUrl, setPrUrl] = useState(prDefaults.initialPrUrl);
-  const [commitSha, setCommitSha] = useState(task.closeCommit.trim());
+  const [summary, setSummary] = useState(task?.closeSummary ?? "");
+  // Keep null until manually edited so unedited defaults clear immediately if repo matching changes while open.
+  const [prDraft, setPrDraft] = useState<string | null>(null);
+  const [commitDraft, setCommitDraft] = useState<string | null>(null);
   const [headSha, setHeadSha] = useState<string | null>(null);
   const [headLoading, setHeadLoading] = useState(() =>
     Boolean(canAutoFillFromThread && gitStatusCwd?.trim()),
   );
-
-  const commitDirtyRef = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads repository HEAD asynchronously when task repo matches the active thread repository
   useEffect(() => {
@@ -233,26 +254,34 @@ function TaskboardQuickCloseForm({
       if (cancelled) return;
       setHeadLoading(false);
       if (result._tag === "Success") {
-        const resolvedHead = result.value.commitSha?.trim() || null;
-        setHeadSha(resolvedHead);
-        if (!commitDirtyRef.current && !task.closeCommit.trim() && resolvedHead) {
-          setCommitSha(resolvedHead);
-        }
+        setHeadSha(result.value.commitSha?.trim() || null);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [canAutoFillFromThread, environmentId, gitStatusCwd, registry, task.closeCommit]);
+  }, [canAutoFillFromThread, environmentId, gitStatusCwd, registry]);
 
+  const effectiveHeadLoading = canAutoFillFromThread && headLoading;
+  const effectiveHeadSha = canAutoFillFromThread ? headSha : null;
   const commitDefaults = resolveCloseCommitDefault({
-    taskCloseCommit: task.closeCommit,
-    headCommitSha: canAutoFillFromThread ? headSha : null,
+    taskCloseCommit: task?.closeCommit ?? "",
+    headCommitSha: effectiveHeadSha,
   });
+
+  const prUrl = prDraft !== null ? prDraft : prDefaults.initialPrUrl;
+  const commitSha = commitDraft !== null ? commitDraft : commitDefaults.commitSha;
 
   const triggerDirectedWorktreeCleanup = (closedTaskId: number) => {
     const cleanupThreadIds = collectBoundCleanupThreadIds(taskTree, closedTaskId);
     if (cleanupThreadIds.length === 0) return;
+
+    const notifyCleanupFailed = () => {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Task closed, but worktree cleanup check failed")),
+      });
+    };
 
     void runAtomCommand(
       registry,
@@ -264,55 +293,60 @@ function TaskboardQuickCloseForm({
         },
       },
       { label: "taskboard:cleanup-task-worktrees", reportFailure: false, reportDefect: false },
-    ).then((cleanupResult) => {
-      if (cleanupResult._tag !== "Success") return;
-      const { cleaned, retained } = cleanupResult.value;
-      if (cleaned.length === 0 && retained.length === 0) return;
-      const reasons = Array.from(new Set(retained.map((entry) => entry.reason)))
-        .slice(0, 2)
-        .join(", ");
-      if (cleaned.length > 0 && retained.length === 0) {
-        toastManager.add({
-          type: "info",
-          title: m(
-            msg(
-              "Cleaned up {count, plural, =1 {1 merged worktree} other {{count} merged worktrees}}",
-              { count: cleaned.length },
+    )
+      .then((cleanupResult) => {
+        if (cleanupResult._tag !== "Success") {
+          notifyCleanupFailed();
+          return;
+        }
+        const { cleaned, retained } = cleanupResult.value;
+        if (cleaned.length === 0 && retained.length === 0) return;
+        const reasons = Array.from(new Set(retained.map((entry) => entry.reason)))
+          .slice(0, 2)
+          .join(", ");
+        if (cleaned.length > 0 && retained.length === 0) {
+          toastManager.add({
+            type: "info",
+            title: m(
+              msg(
+                "Cleaned up {count, plural, =1 {1 merged worktree} other {{count} merged worktrees}}",
+                { count: cleaned.length },
+              ),
             ),
-          ),
-        });
-      } else if (cleaned.length === 0 && retained.length > 0) {
-        toastManager.add({
-          type: "info",
-          title: m(
-            msg("Kept {count, plural, =1 {1 worktree} other {{count} worktrees}} ({reasons})", {
-              count: retained.length,
-              reasons,
-            }),
-          ),
-        });
-      } else {
-        toastManager.add({
-          type: "info",
-          title: m(
-            msg(
-              "Cleaned up {cleanedCount, plural, =1 {1 merged worktree} other {{cleanedCount} merged worktrees}}, kept {retainedCount} ({reasons})",
-              {
-                cleanedCount: cleaned.length,
-                retainedCount: retained.length,
+          });
+        } else if (cleaned.length === 0 && retained.length > 0) {
+          toastManager.add({
+            type: "info",
+            title: m(
+              msg("Kept {count, plural, =1 {1 worktree} other {{count} worktrees}} ({reasons})", {
+                count: retained.length,
                 reasons,
-              },
+              }),
             ),
-          ),
-        });
-      }
-    });
+          });
+        } else {
+          toastManager.add({
+            type: "info",
+            title: m(
+              msg(
+                "Cleaned up {cleanedCount, plural, =1 {1 merged worktree} other {{cleanedCount} merged worktrees}}, kept {retainedCount} ({reasons})",
+                {
+                  cleanedCount: cleaned.length,
+                  retainedCount: retained.length,
+                  reasons,
+                },
+              ),
+            ),
+          });
+        }
+      })
+      .catch(notifyCleanupFailed);
   };
 
   const handleCloseSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmedSummary = summary.trim();
-    if (!trimmedSummary || submitting) return;
+    if (!trimmedSummary || submitting || staleState !== null || task === null) return;
     setSubmitting(true);
     const result = await runAtomCommand(
       registry,
@@ -322,6 +356,7 @@ function TaskboardQuickCloseForm({
         input: {
           id: task.id,
           summary: trimmedSummary,
+          expectedCurrentThreadId: threadId,
           ...(prUrl.trim() ? { prUrl: prUrl.trim() } : {}),
           ...(commitSha.trim() ? { commitSha: commitSha.trim() } : {}),
           actor: "user",
@@ -354,6 +389,7 @@ function TaskboardQuickCloseForm({
   const selectedPrLabel =
     prDefaults.prOptions.find((option) => option.url === prUrl.trim()) ?? null;
   const showTaskSwitcher = (closeableTasks?.length ?? 0) > 1 && onSelectTask !== undefined;
+  const formDisabled = submitting || staleState !== null;
 
   return (
     <form className="flex min-h-0 flex-col" onSubmit={(event) => void handleCloseSubmit(event)}>
@@ -362,22 +398,46 @@ function TaskboardQuickCloseForm({
           <T context="thread taskboard capsule">Close & archive task</T>
         </DialogTitle>
         <DialogDescription>
-          <span className="font-mono font-medium text-foreground">#{task.id}</span>{" "}
-          <span>{task.title}</span>
+          <span className="font-mono font-medium text-foreground">#{taskId}</span>{" "}
+          <span>{task?.title ?? gt("Removed task")}</span>
         </DialogDescription>
       </DialogHeader>
 
       <DialogPanel>
+        {staleState !== null ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+          >
+            <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+            <span>
+              {staleState === "deleted" ? (
+                <T>
+                  Task #<Var>{taskId}</Var> was deleted or is no longer available.
+                </T>
+              ) : staleState === "already_closed" ? (
+                <T>
+                  Task #<Var>{taskId}</Var> is already closed.
+                </T>
+              ) : (
+                <T>
+                  Task #<Var>{taskId}</Var> is no longer claimed by this thread.
+                </T>
+              )}
+            </span>
+          </div>
+        ) : null}
+
         {showTaskSwitcher && closeableTasks ? (
           <div className="flex flex-col gap-1.5">
             <label
-              htmlFor={`capsule-close-task-${task.id}`}
+              htmlFor={`capsule-close-task-${taskId}`}
               className="text-xs font-medium text-foreground"
             >
               <T>Task</T>
             </label>
             <Select
-              value={String(task.id)}
+              value={String(taskId)}
               onValueChange={(value) => {
                 const nextId = Number(value);
                 if (Number.isInteger(nextId) && nextId > 0) {
@@ -386,12 +446,12 @@ function TaskboardQuickCloseForm({
               }}
             >
               <SelectTrigger
-                id={`capsule-close-task-${task.id}`}
+                id={`capsule-close-task-${taskId}`}
                 size="sm"
                 aria-label={gt("Select task to close")}
               >
                 <SelectValue>
-                  #{task.id} · {task.title}
+                  #{taskId} · {task?.title ?? gt("Removed task")}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
@@ -407,16 +467,17 @@ function TaskboardQuickCloseForm({
 
         <div className="flex flex-col gap-1.5">
           <label
-            htmlFor={`capsule-close-summary-${task.id}`}
+            htmlFor={`capsule-close-summary-${taskId}`}
             className="text-xs font-medium text-foreground"
           >
             <T>Completion summary</T>
           </label>
           <Textarea
-            id={`capsule-close-summary-${task.id}`}
+            id={`capsule-close-summary-${taskId}`}
             rows={3}
             required
             autoFocus
+            disabled={formDisabled}
             value={summary}
             onChange={(event) => setSummary(event.target.value)}
             placeholder={gt("Summarize what was completed…")}
@@ -426,7 +487,7 @@ function TaskboardQuickCloseForm({
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <label
-              htmlFor={`capsule-close-pr-${task.id}`}
+              htmlFor={`capsule-close-pr-${taskId}`}
               className="text-xs font-medium text-foreground"
             >
               <T>Pull request URL</T>
@@ -440,9 +501,10 @@ function TaskboardQuickCloseForm({
 
           {prDefaults.prOptions.length > 1 ? (
             <Select
+              disabled={formDisabled}
               value={selectedPrLabel ? selectedPrLabel.url : NO_PR_SELECTED_VALUE}
               onValueChange={(value) => {
-                setPrUrl(!value || value === NO_PR_SELECTED_VALUE ? "" : value);
+                setPrDraft(!value || value === NO_PR_SELECTED_VALUE ? "" : value);
               }}
             >
               <SelectTrigger size="sm" aria-label={gt("Select pull request")}>
@@ -467,11 +529,12 @@ function TaskboardQuickCloseForm({
 
           <div className="flex items-center gap-1.5">
             <Input
-              id={`capsule-close-pr-${task.id}`}
+              id={`capsule-close-pr-${taskId}`}
               type="text"
               size="sm"
+              disabled={formDisabled}
               value={prUrl}
-              onChange={(event) => setPrUrl(event.target.value)}
+              onChange={(event) => setPrDraft(event.target.value)}
               placeholder={gt("PR URL (optional)")}
               className="min-w-0 flex-1"
             />
@@ -480,8 +543,9 @@ function TaskboardQuickCloseForm({
                 type="button"
                 size="icon-xs"
                 variant="ghost-muted"
+                disabled={formDisabled}
                 aria-label={gt("Clear PR URL")}
-                onClick={() => setPrUrl("")}
+                onClick={() => setPrDraft("")}
               >
                 <XIcon />
               </Button>
@@ -492,38 +556,36 @@ function TaskboardQuickCloseForm({
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <label
-              htmlFor={`capsule-close-commit-${task.id}`}
+              htmlFor={`capsule-close-commit-${taskId}`}
               className="text-xs font-medium text-foreground"
             >
               <T>Commit SHA</T>
             </label>
-            {headLoading ? (
+            {effectiveHeadLoading ? (
               <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
                 <Spinner className="size-3" />
                 <T>Reading HEAD…</T>
               </span>
             ) : commitDefaults.autoFilledFromHead &&
               commitSha.trim() === commitDefaults.commitSha &&
-              headSha ? (
+              effectiveHeadSha ? (
               <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
                 <GitCommitHorizontalIcon aria-hidden className="size-3" />
                 <T>
-                  Auto-filled HEAD (<Var>{headSha.slice(0, 7)}</Var>)
+                  Auto-filled HEAD (<Var>{effectiveHeadSha.slice(0, 7)}</Var>)
                 </T>
               </span>
-            ) : headSha && commitSha.trim() !== headSha ? (
+            ) : effectiveHeadSha && commitSha.trim() !== effectiveHeadSha ? (
               <Button
                 type="button"
                 size="micro"
                 variant="outline"
-                onClick={() => {
-                  commitDirtyRef.current = true;
-                  setCommitSha(headSha);
-                }}
+                disabled={formDisabled}
+                onClick={() => setCommitDraft(effectiveHeadSha)}
               >
                 <GitCommitHorizontalIcon aria-hidden />
                 <T>
-                  Use HEAD (<Var>{headSha.slice(0, 7)}</Var>)
+                  Use HEAD (<Var>{effectiveHeadSha.slice(0, 7)}</Var>)
                 </T>
               </Button>
             ) : null}
@@ -531,15 +593,13 @@ function TaskboardQuickCloseForm({
 
           <div className="flex items-center gap-1.5">
             <Input
-              id={`capsule-close-commit-${task.id}`}
+              id={`capsule-close-commit-${taskId}`}
               type="text"
               size="sm"
               font="mono"
+              disabled={formDisabled}
               value={commitSha}
-              onChange={(event) => {
-                commitDirtyRef.current = true;
-                setCommitSha(event.target.value);
-              }}
+              onChange={(event) => setCommitDraft(event.target.value)}
               placeholder={gt("Commit SHA (optional)")}
               className="min-w-0 flex-1"
             />
@@ -548,11 +608,9 @@ function TaskboardQuickCloseForm({
                 type="button"
                 size="icon-xs"
                 variant="ghost-muted"
+                disabled={formDisabled}
                 aria-label={gt("Clear commit SHA")}
-                onClick={() => {
-                  commitDirtyRef.current = true;
-                  setCommitSha("");
-                }}
+                onClick={() => setCommitDraft("")}
               >
                 <XIcon />
               </Button>
@@ -565,7 +623,7 @@ function TaskboardQuickCloseForm({
         <Button type="button" size="sm" variant="outline" disabled={submitting} onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" size="sm" disabled={submitting || !summary.trim()}>
+        <Button type="submit" size="sm" disabled={formDisabled || !summary.trim()}>
           {submitting ? <Spinner className="size-3.5" /> : null}
           <T>Confirm close</T>
         </Button>

@@ -1491,12 +1491,14 @@ it.effect.each(["stable", "upstream/release"])(
           launchInput({
             command: "command:launch:remote-base",
             thread: "thread:launch:remote-base",
+            message: "Start the delegated run",
             workspace,
           }),
         );
         yield* Deferred.await(setupStarted);
         const projection = yield* threads.getThreadProjection(launched.threadId);
         assert.equal(projection.thread.worktreePath, worktreePath);
+        assert.equal(projection.runs[0]?.originalWorktree?.path, worktreePath);
         assert.equal(
           (yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(),
           remoteHead,

@@ -12839,6 +12839,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const now = yield* DateTime.now;
+      if (
+        command.originalWorktree &&
+        !state.run.originalWorktree &&
+        state.run.ordinal === 1 &&
+        state.run.workspacePreparation?.type === "worktree" &&
+        projection.thread.worktreePath === command.originalWorktree.path
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: state.run.id,
+          nodeId: state.rootNode.id,
+          providerInstanceId: state.run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...state.run, originalWorktree: command.originalWorktree },
+        });
+      }
       yield* emit(
         events,
         command,

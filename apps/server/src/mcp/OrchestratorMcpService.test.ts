@@ -109,6 +109,7 @@ describe("OrchestratorMcpService", () => {
             origin: "app_owned",
             childThreadId,
             title: "Merge",
+            recoveryCount: 1,
             driver: "codex",
             model: "gpt-5.6-terra",
             result: "terminal result",
@@ -234,6 +235,7 @@ describe("OrchestratorMcpService", () => {
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const pending = yield* service.taskStatus(scope, taskId);
+        assert.equal(pending.recoveryCount, 1);
         assert.equal(pending.status, "running");
         assert.equal(pending.workState, "waiting_for_children");
         assert.isNull(pending.summary);

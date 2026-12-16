@@ -474,6 +474,52 @@ export interface ClosePrOption {
   readonly title: string | null;
 }
 
+export interface ClosePrTargetRepository {
+  readonly taskRepo?: string | undefined;
+  readonly project?:
+    | Pick<EnvironmentProject, "title" | "workspaceRoot" | "repositoryIdentity">
+    | null
+    | undefined;
+}
+
+function doesPullRequestMatchRepository(
+  pr: Pick<ThreadPullRequestLink, "repository">,
+  target: ClosePrTargetRepository,
+): boolean {
+  const prRepo = pr.repository.trim().toLowerCase();
+  if (!prRepo) return false;
+
+  const taskRepo = target.taskRepo?.trim().toLowerCase() ?? "";
+  const identity = target.project?.repositoryIdentity;
+
+  if (identity) {
+    const candidates = new Set<string>();
+    if (identity.owner && identity.name) {
+      candidates.add(`${identity.owner}/${identity.name}`.toLowerCase());
+    }
+    if (identity.displayName?.trim()) {
+      candidates.add(identity.displayName.trim().toLowerCase());
+    }
+    const canonical = identity.canonicalKey.trim().toLowerCase();
+    if (canonical) {
+      candidates.add(canonical);
+      const colonIndex = canonical.indexOf(":");
+      if (colonIndex >= 0 && colonIndex + 1 < canonical.length) {
+        candidates.add(canonical.slice(colonIndex + 1));
+      }
+    }
+    if (!candidates.has(prRepo)) {
+      return false;
+    }
+    if (taskRepo.includes("/") && taskRepo !== prRepo) {
+      return false;
+    }
+    return true;
+  }
+
+  return taskRepo.includes("/") && taskRepo === prRepo;
+}
+
 export interface ClosePrUrlDefaults {
   readonly initialPrUrl: string;
   readonly autoFilled: boolean;
@@ -482,20 +528,25 @@ export interface ClosePrUrlDefaults {
 }
 
 /**
- * Resolves initial PR URL and picker options when opening the close overlay:
- * - Preserves non-empty `taskPrUrl`
- * - Auto-fills when empty and exactly 1 unique visible PR exists
- * - Leaves empty and sets `needsExplicitChoice` when 2+ unique PRs exist
+ * Resolves initial PR URL and picker options when opening the close overlay,
+ * filtering `visiblePullRequests` against `targetRepository` when supplied.
  */
 export function resolveClosePrUrlDefaults(input: {
   readonly taskPrUrl: string;
   readonly visiblePullRequests: ReadonlyArray<
     Pick<ThreadPullRequestLink, "url" | "repository" | "number" | "snapshot">
   >;
+  readonly targetRepository?: ClosePrTargetRepository | undefined;
 }): ClosePrUrlDefaults {
   const seenUrls = new Set<string>();
   const prOptions: ClosePrOption[] = [];
   for (const pr of input.visiblePullRequests) {
+    if (
+      input.targetRepository !== undefined &&
+      !doesPullRequestMatchRepository(pr, input.targetRepository)
+    ) {
+      continue;
+    }
     const url = pr.url.trim();
     if (!url || seenUrls.has(url)) continue;
     seenUrls.add(url);
