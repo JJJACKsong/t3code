@@ -2224,9 +2224,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
                 ).result;
                 expect(
                   tools.find((listed) => listed.name === "delegate_task")?.description,
-                ).toContain(
-                  "In `task`, state what to deliver, which checks to run within scope, and when to stop and report back.",
-                );
+                ).toContain("only `task` (outcome, checks, when to stop)");
                 return tools.map((listed) => listed.name).sort();
               }),
             ),
