@@ -2146,7 +2146,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           failureMode: "return",
         });
       const OptionalToolkit = Toolkit.make(
-        tool("delegate_task", "Delegates a task."),
+        tool("delegate_task", OrchestratorToolkit.tools.delegate_task.description ?? ""),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
       );
@@ -2216,11 +2216,19 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               );
           return {
             listed: rpc("tools/list", {}).pipe(
-              Effect.map((body) =>
-                (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
-                  .map((listed) => listed.name)
-                  .sort(),
-              ),
+              Effect.map((body) => {
+                const { tools } = (
+                  body as {
+                    result: { tools: ReadonlyArray<{ name: string; description?: string }> };
+                  }
+                ).result;
+                expect(
+                  tools.find((listed) => listed.name === "delegate_task")?.description,
+                ).toContain(
+                  "In `task`, state what to deliver, which checks to run within scope, and when to stop and report back.",
+                );
+                return tools.map((listed) => listed.name).sort();
+              }),
             ),
             call: (name: string, args: object) =>
               rpc("tools/call", { name, arguments: args }).pipe(
