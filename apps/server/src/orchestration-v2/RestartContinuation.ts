@@ -27,6 +27,7 @@ import {
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
   continuationFailedBeforePrompt,
+  independentlyReportedTasks,
   isAwaitedWork,
   isRestartContinuationSource,
   cancelledBeforeStart,
@@ -136,19 +137,16 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
   },
 );
 
-/** App-owned delegations continue in their own threads and report back. */
 function hasOpenAwaitedWork(
-  projection: Pick<ProjectionRuntimeRecoveryState, "runs" | "turnItems">,
+  projection: Pick<ProjectionRuntimeRecoveryState, "runs" | "turnItems"> &
+    Partial<Pick<ProjectionRuntimeRecoveryState, "subagents">>,
   providerThread: ProjectionRuntimeRecoveryState["providerThreads"][number],
 ): boolean {
+  const independent = independentlyReportedTasks(projection);
   const openItem = projection.turnItems.some((item) => {
     if (item.status !== "pending" && item.status !== "running" && item.status !== "waiting")
       return false;
-    if (
-      item.type === "subagent" &&
-      item.origin === "app_owned" &&
-      (item.childThreadId !== null || item.remoteChild !== undefined)
-    )
+    if (item.type === "subagent" && item.origin === "app_owned" && independent.has(item.subagentId))
       return false;
     const work = cancelledTurnItemWork(item);
     return (
@@ -177,7 +175,8 @@ export function restartContinuationRun(
     | "providerTurns"
     | "runtimeRequests"
     | "turnItems"
-  >,
+  > &
+    Partial<Pick<ProjectionRuntimeRecoveryState, "subagents">>,
   now: DateTime.Utc,
 ): OrchestrationV2Run | undefined {
   const run = projection.runs.reduce<OrchestrationV2Run | undefined>(

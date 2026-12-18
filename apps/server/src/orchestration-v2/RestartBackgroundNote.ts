@@ -19,6 +19,30 @@ import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestr
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
 
+// Older external turn items have no marker. Their persisted task still identifies the node.
+export function independentlyReportedTasks(projection: {
+  readonly subagents?: ReadonlyArray<OrchestrationV2Subagent>;
+  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+}) {
+  const ids = new Set<NodeId>();
+  for (const task of projection.subagents ?? []) {
+    if (
+      task.origin === "app_owned" &&
+      (task.external !== undefined || task.childThreadId !== null || task.remoteChild !== undefined)
+    )
+      ids.add(task.id);
+  }
+  for (const item of projection.turnItems ?? []) {
+    if (
+      item.type === "subagent" &&
+      item.origin === "app_owned" &&
+      (item.externalTask || item.childThreadId !== null || item.remoteChild !== undefined)
+    )
+      ids.add(item.subagentId);
+  }
+  return ids;
+}
+
 const MAX_LABEL_LENGTH = 160;
 
 function compactLabel(value: unknown, maxLength = MAX_LABEL_LENGTH): string | undefined {

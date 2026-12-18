@@ -913,6 +913,7 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
 export type OrchestrationV2RunAttempt = typeof OrchestrationV2RunAttempt.Type;
 
 export const OrchestrationV2ExecutionNode = Schema.Struct({
+  externalTask: Schema.optionalKey(Schema.Literal(true)),
   id: NodeId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -2161,6 +2162,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("subagent"),
+    externalTask: Schema.optionalKey(Schema.Literal(true)),
     subagentId: NodeId,
     origin: Schema.Literals(["provider_native", "app_owned"]),
     driver: ProviderDriverKind,
@@ -3058,6 +3060,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("subagent"),
+    externalTask: Schema.optionalKey(Schema.Literal(true)),
     subagentId: NodeId,
     origin: Schema.Literals(["provider_native", "app_owned"]),
     driver: ProviderDriverKind,
