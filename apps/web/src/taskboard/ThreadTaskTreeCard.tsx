@@ -1,3 +1,4 @@
+import { ExternalIdentity, externalModelLogo } from "./ExternalIdentity";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -140,6 +141,14 @@ function TaskTreeSubagentRow({
   const trigger = useSideThreadTrigger();
 
   const title = agentDisplayTitle(agent, gt);
+  const external = agent.subagent.external;
+  const logo = external ? externalModelLogo(agent.subagent) : undefined;
+  const externalStatus =
+    external && agent.effectiveStatus === "completed"
+      ? gt("Awaiting review")
+      : external && agent.effectiveStatus === "waiting"
+        ? gt("Blocked")
+        : null;
   const remoteOpener = useLinkedThreadOpener(
     parentRef,
     agent.isRemote && agent.remoteChild !== null ? agent.remoteChild : undefined,
@@ -211,18 +220,23 @@ function TaskTreeSubagentRow({
             <ThreadDetailsControl size="sm" variant="ghost" part="row" multiline {...openProps} />
           }
         >
-          <ThreadRelationshipIcon
-            driver={providerDriver}
-            provider={provider}
-            providerEntries={providerEntries}
-            anyInstanceBadge={anyInstanceBadge}
-            fallbackIcon={BotIcon}
-            status={agent.effectiveStatus}
-          />
+          {logo ? (
+            <img src={logo} alt="" className="size-4 shrink-0" />
+          ) : (
+            <ThreadRelationshipIcon
+              driver={external ? undefined : providerDriver}
+              provider={provider}
+              providerEntries={providerEntries}
+              anyInstanceBadge={anyInstanceBadge}
+              fallbackIcon={BotIcon}
+              status={agent.effectiveStatus}
+            />
+          )}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-left text-xs font-medium leading-4 text-foreground/85">
               {title}
             </span>
+            {external ? <ExternalIdentity task={agent.subagent} /> : null}
             {hasSubMetadata ? (
               <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-2xs leading-3.5 text-muted-foreground">
                 {showTaskBadge && agent.boundTaskId !== null ? (
@@ -259,32 +273,56 @@ function TaskTreeSubagentRow({
               trailingVisibilityClass,
             )}
           >
-            {showElapsed ? (
-              <AgentElapsed agent={timing} compact />
-            ) : (
-              threadRelationshipStatusLabel(agent.effectiveStatus, m)
-            )}
+            {externalStatus ??
+              (showElapsed ? (
+                <AgentElapsed agent={timing} compact />
+              ) : (
+                threadRelationshipStatusLabel(agent.effectiveStatus, m)
+              ))}
           </span>
         </TooltipTrigger>
         <ThreadHoverCardPopup side="left">
-          <SubagentTooltipContent
-            title={title}
-            model={agent.subagent.model}
-            providerInstanceId={agent.subagent.providerInstanceId}
-            origin={agent.subagent.origin}
-            modelSelection={agent.subagent.modelSelection}
-            provider={provider}
-            providers={localProviders}
-            driver={providerDriver}
-            elapsed={<AgentElapsed agent={timing} />}
-            status={agent.effectiveStatus}
-            result={agent.subagent.result}
-            progress={agent.subagent.progress}
-            parentThread={parentThread ?? undefined}
-            childThread={agent.childThread ?? undefined}
-            parentProject={parentProject ?? undefined}
-            childProject={agent.project ?? undefined}
-          />
+          {external ? (
+            <div className="grid max-w-xs gap-1 break-words text-xs">
+              <div className="flex items-center gap-2">
+                {logo ? (
+                  <img src={logo} alt="" className="size-4" />
+                ) : (
+                  <BotIcon className="size-4" />
+                )}
+                {title}
+              </div>
+              <ExternalIdentity task={agent.subagent} />
+              <span>
+                {external.source} · {external.sourceTaskId}
+              </span>
+              <span>
+                {externalStatus ?? threadRelationshipStatusLabel(agent.effectiveStatus, m)}
+              </span>
+              <span className="whitespace-pre-wrap">
+                {agent.subagent.result ?? agent.subagent.progress}
+              </span>
+            </div>
+          ) : (
+            <SubagentTooltipContent
+              title={title}
+              model={agent.subagent.model}
+              providerInstanceId={agent.subagent.providerInstanceId}
+              origin={agent.subagent.origin}
+              modelSelection={agent.subagent.modelSelection}
+              provider={provider}
+              providers={localProviders}
+              driver={providerDriver}
+              elapsed={<AgentElapsed agent={timing} />}
+              status={agent.effectiveStatus}
+              result={agent.subagent.result}
+              progress={agent.subagent.progress}
+              parentThread={parentThread ?? undefined}
+              childThread={agent.childThread ?? undefined}
+              parentProject={parentProject ?? undefined}
+              childProject={agent.project ?? undefined}
+            />
+          )}
           {agent.recoveryCount > 0 ? (
             <div className="mt-1 border-t border-border/60 pt-1 text-2xs font-medium text-warning-foreground tabular-nums">
               {gt(

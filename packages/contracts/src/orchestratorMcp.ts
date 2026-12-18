@@ -36,6 +36,7 @@ import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
+  OrchestrationV2Subagent,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
@@ -223,7 +224,9 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   recoveryCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   taskId: NodeId,
-  /** Null for a task that runs in a linked environment; see `remoteChild`. */
+  external: OrchestrationV2Subagent.fields.external,
+  externalStatus: Schema.optional(OrchestrationV2Subagent.fields.status),
+  /** External and linked tasks have no local child. */
   childThreadId: Schema.NullOr(ThreadId),
   /** The linked environment and thread a remote task runs as. */
   remoteChild: Schema.optional(

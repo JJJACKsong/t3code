@@ -1,4 +1,8 @@
 {
+  "c6d1b982b1a11183": "Modelo solicitado {model}",
+  "c076497e6f30355b": "Modelo confirmado {model}",
+  "8e2593faee452ebe": "Modelo não confirmado",
+  "4dccb48528cb04d2": "Bloqueada",
   "4bcfa3b976a421cf": "Chat paralelo",
   "23be753133ae6950": "Thread",
   "0001ae5846061bb6": "Thread em {machine}",

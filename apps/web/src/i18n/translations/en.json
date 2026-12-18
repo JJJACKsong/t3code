@@ -1,4 +1,8 @@
 {
+  "c6d1b982b1a11183": "Requested model {model}",
+  "c076497e6f30355b": "Confirmed model {model}",
+  "8e2593faee452ebe": "Model unconfirmed",
+  "4dccb48528cb04d2": "Blocked",
   "4bcfa3b976a421cf": "Side chat",
   "23be753133ae6950": "Thread",
   "0001ae5846061bb6": "Thread on {machine}",

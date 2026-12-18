@@ -1,3 +1,4 @@
+import { ServerConfig } from "../config.ts";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -80,6 +81,7 @@ const delegatedResult = "Delegated API boundary inspected.";
 const cancellationPrompt = "Remain active until the parent cancels this delegated task.";
 const queuedFollowupPrompt = "Complete the queued follow-up and return the final result.";
 const queuedFollowupResult = "Queued delegated follow-up completed.";
+const decodeExternalId = Schema.decodeUnknownEffect(Schema.Struct({ taskId: Schema.String }));
 const decodeThreadRead = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 const longFollowupResult = "Long delegated follow-up line. ".repeat(1_500);
 
@@ -265,6 +267,7 @@ describe("orchestrator MCP toolkit", () => {
         }),
       ]);
       const layerTest = layerOrchestratorToolkit.pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "external-task-test-" })),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(layerOrchestration),
         Layer.provide(
@@ -361,6 +364,44 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpSchema.McpServerClient, client),
             );
 
+        const externalKey = { source: "voyager", sourceTaskId: "local-42" };
+        const register = {
+          ...externalKey,
+          action: "register",
+          title: "Local report",
+          tool: "Voyager",
+          provider: "Gemini",
+          requestedModel: "Neon",
+        };
+        const outside = yield* invoke("external_task", register, {
+          ...invocation,
+          thread: undefined,
+        }).pipe(Effect.exit);
+        expect(outside._tag === "Failure" || outside.value.isError === true).toBe(true);
+        const first = yield* invoke("external_task", register);
+        expect(first.structuredContent).toMatchObject({
+          status: "running",
+          receiptPath: expect.stringMatching(/external-receipts/),
+        });
+        expect((yield* invoke("external_task", register)).structuredContent).toEqual(
+          first.structuredContent,
+        );
+        const blocked = {
+          ...externalKey,
+          action: "update",
+          status: "blocked",
+          message: "Needs input",
+        };
+        expect((yield* invoke("external_task", blocked)).structuredContent).toMatchObject({
+          status: "waiting",
+        });
+        const waiting = yield* invoke("task_status", {
+          taskId: (yield* decodeExternalId(first.structuredContent)).taskId,
+        });
+        expect(waiting.structuredContent).toMatchObject({
+          externalStatus: "waiting",
+          external: { provider: "Gemini", requestedModel: "Neon" },
+        });
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,
@@ -809,6 +850,41 @@ describe("orchestrator MCP toolkit", () => {
             .filter(({ fields }) => fields.includes("runs") || fields.includes("contextTransfers"))
             .map(({ threadId }) => threadId),
         ).toEqual([delegated.childThreadId]);
+        const other = {
+          ...invocation,
+          thread: { ...invocation.thread!, threadId: localChild(delegated.childThreadId) },
+        };
+        const finish = {
+          ...externalKey,
+          action: "finish",
+          status: "completed",
+          message: "Local result",
+          executedModel: "Carbon",
+        };
+        expect((yield* invoke("external_task", finish, other)).isError).toBe(true);
+        expect((yield* invoke("external_task", finish)).structuredContent).toMatchObject({
+          status: "completed",
+        });
+        expect((yield* invoke("external_task", blocked)).structuredContent).toMatchObject({
+          status: "completed",
+        });
+        const reported = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.filter(
+          (task) => task.external,
+        );
+        expect(reported).toHaveLength(1);
+        const observed = yield* invoke("task_status", { taskId: reported[0]!.id });
+        expect(observed.structuredContent).toMatchObject({
+          status: "completed",
+          external: { tool: "Voyager", provider: "Gemini", requestedModel: "Neon" },
+          summary: "[External result pending acceptance] Local result",
+          executedModel: "Carbon",
+        });
+        expect(reported[0]).toMatchObject({
+          childThreadId: null,
+          model: "Neon",
+          executedModel: "Carbon",
+          status: "completed",
+        });
       }).pipe(Effect.provide(layerTest));
     }),
   );

@@ -1044,7 +1044,36 @@ const taskboardBindingFields = {
   recoveryCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 };
 
+const externalName = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[^\x00-\x1f\x7f]+$/),
+);
+const ExternalIdentity = Schema.Struct({
+  source: externalName,
+  sourceTaskId: externalName,
+  tool: externalName,
+  provider: Schema.optional(externalName),
+  requestedModel: Schema.optional(externalName),
+});
+export const ExternalTaskReport = Schema.Struct({
+  action: Schema.Literals(["register", "update", "finish"]),
+  source: externalName,
+  sourceTaskId: externalName,
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(240))),
+  tool: Schema.optional(externalName),
+  provider: Schema.optional(externalName),
+  requestedModel: Schema.optional(externalName),
+  executedModel: Schema.optional(externalName),
+  status: Schema.optional(
+    Schema.Literals(["running", "blocked", "completed", "failed", "cancelled"]),
+  ),
+  message: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
+});
+export type ExternalTaskReport = typeof ExternalTaskReport.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
+  receiptId: Schema.optional(Schema.String),
+  external: Schema.optional(ExternalIdentity),
   ...taskboardBindingFields,
   id: NodeId,
   threadId: ThreadId,
@@ -3946,6 +3975,28 @@ const OrchestrationV2InternalCommand = Schema.Union([
         sections: Schema.optional(Schema.Array(PullRequestWakeSection)),
       }),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("external_task.register"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    parentRunId: RunId,
+    parentNodeId: NodeId,
+    task: TrimmedNonEmptyString,
+    title: TrimmedNonEmptyString,
+    driver: ProviderDriverKind,
+    providerInstanceId: ProviderInstanceId,
+    external: ExternalIdentity,
+    receiptId: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("external_task.report"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    status: Schema.Literals(["running", "waiting", "completed", "failed", "cancelled"]),
+    result: TrimmedNonEmptyString,
+    executedModel: Schema.optional(externalName),
   }),
   /**
    * Records a delegated task that runs in a linked environment: the task, its

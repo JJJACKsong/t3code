@@ -1,5 +1,16 @@
+import { ServerConfig } from "../config.ts";
+import {
+  registrationId,
+  receiptTaskId,
+  receiptKey,
+  prepareReceipt,
+  reportCommand,
+} from "../orchestration-v2/ExternalReceipts.ts";
 import {
   CommandId,
+  type ExternalTaskReport,
+  ProviderDriverKind,
+  ProviderInstanceId,
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
@@ -185,6 +196,13 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
+  readonly externalTask: (
+    scope: McpInvocationScope,
+    input: ExternalTaskReport,
+  ) => Effect.Effect<
+    { taskId: NodeId; status: string; receiptPath?: string | undefined },
+    OrchestratorMcpFailure
+  >;
   readonly taskStatus: (
     scope: McpInvocationScope,
     taskId: NodeId,
@@ -1357,6 +1375,7 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -1882,7 +1901,10 @@ const make = Effect.gen(function* () {
         candidate.origin === "app_owned" &&
         candidate.threadId === scope.thread.threadId,
     );
-    if (task === undefined || (task.childThreadId === null && task.remoteChild === undefined)) {
+    if (
+      task === undefined ||
+      (task.childThreadId === null && task.remoteChild === undefined && task.external === undefined)
+    ) {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
@@ -2175,7 +2197,8 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? (yield* remoteDelegation.runStatus(scope, task)) === "starting"
+        ? task.external === undefined &&
+          (yield* remoteDelegation.runStatus(scope, task)) === "starting"
           ? "starting"
           : "running"
         : task.status === "completed" ||
@@ -2222,6 +2245,7 @@ const make = Effect.gen(function* () {
       taskId: task.id,
       ...(task.recoveryCount === undefined ? {} : { recoveryCount: task.recoveryCount }),
       childThreadId: null,
+      ...(task.external ? { external: task.external, externalStatus: task.status } : {}),
       ...(task.remoteChild === undefined
         ? {}
         : {
@@ -2236,7 +2260,7 @@ const make = Effect.gen(function* () {
       providerInstanceId: task.providerInstanceId,
       model: task.model,
       executedModel: task.executedModel ?? null,
-      summary: task.result,
+      summary: task.result ?? (task.external ? (task.progress ?? null) : null),
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal
@@ -3127,6 +3151,107 @@ const make = Effect.gen(function* () {
             : restore(readTask(scope, taskId, false, true));
         }),
       );
+    }),
+    externalTask: Effect.fn("OrchestratorMcpService.externalTask")(function* (callerScope, input) {
+      const { scope, parent } = yield* loadThreadCaller(callerScope, "external_task");
+      const parentThreadId = scope.thread.threadId;
+      if (!input.source.isWellFormed() || !input.sourceTaskId.isWellFormed())
+        return yield* failure("invalid_request", "Invalid external task identifier.");
+      const key = yield* receiptKey(parentThreadId, input.source, input.sourceTaskId);
+      const commandId = registrationId(key);
+      const taskId = receiptTaskId(key);
+      const response = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
+        if (input.action !== "register") return { taskId, status: task.status };
+        if (!task.receiptId || !config)
+          return yield* failure("orchestration_error", "Local receipt path unavailable.");
+        const receiptPath = yield* prepareReceipt(config.stateDir, key, task.receiptId).pipe(
+          Effect.mapError(() =>
+            failure("orchestration_error", "Cannot prepare private receipt directory."),
+          ),
+        );
+        return { taskId, status: task.status, receiptPath };
+      });
+      const read = () =>
+        loadTasks(parentThreadId, [taskId]).pipe(
+          Effect.map((tasks) =>
+            tasks.find((task) => task.id === taskId && task.external !== undefined),
+          ),
+        );
+      const current = yield* read();
+      const {
+        action,
+        title,
+        tool,
+        provider,
+        requestedModel,
+        executedModel,
+        message,
+        status,
+        source,
+        sourceTaskId,
+      } = input;
+      if (action === "register") {
+        if (!title || !tool || status || message || executedModel)
+          return yield* failure(
+            "invalid_request",
+            "Register with title and tool. Report progress and confirmed models separately.",
+          );
+        if (!config)
+          return yield* failure("orchestration_error", "Local receipts need a configured T3 host.");
+        if (current) return yield* response(current);
+        const run = ThreadManagementService.latestActiveRun(parent);
+        if (!run?.rootNodeId || run.providerInstanceId !== scope.thread.providerInstanceId)
+          return yield* failure("parent_not_active", "Register from the active owner thread.");
+        yield* threadManagement
+          .dispatch({
+            type: "external_task.register",
+            receiptId: yield* random.uuidV4(),
+            commandId,
+            parentThreadId,
+            parentRunId: run.id,
+            parentNodeId: run.rootNodeId,
+            task: title,
+            title,
+            driver: ProviderDriverKind.make("external"),
+            providerInstanceId: ProviderInstanceId.make("external"),
+            external: { source, sourceTaskId, tool, provider, requestedModel },
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+      } else {
+        if (!current)
+          return yield* failure("invalid_request", "Unknown external task in this thread.");
+        if (
+          !message ||
+          !status ||
+          title ||
+          tool ||
+          provider ||
+          requestedModel ||
+          (action === "update") !== (status === "running" || status === "blocked")
+        )
+          return yield* failure(
+            "invalid_request",
+            "Supply message and a status for this action. Registration fields are immutable.",
+          );
+        if (current.result !== null) return { taskId, status: current.status };
+        const command = reportCommand(parentThreadId, taskId, key, yield* random.uuidV4(), {
+          status,
+          message,
+          executedModel,
+        });
+        if (
+          action === "update" &&
+          current.progress === command.result &&
+          current.status === command.status &&
+          (!executedModel || executedModel === current.executedModel)
+        )
+          return { taskId, status: current.status };
+        yield* threadManagement.dispatch(command).pipe(Effect.mapError(threadManagementFailure));
+      }
+      const stored = yield* read();
+      if (!stored)
+        return yield* failure("orchestration_error", "Missing external task after dispatch.");
+      return yield* response(stored);
     }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");

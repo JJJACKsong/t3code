@@ -1,4 +1,8 @@
 {
+  "c6d1b982b1a11183": "Modèle demandé {model}",
+  "c076497e6f30355b": "Modèle confirmé {model}",
+  "8e2593faee452ebe": "Modèle non confirmé",
+  "4dccb48528cb04d2": "Bloquée",
   "4bcfa3b976a421cf": "Discussion annexe",
   "23be753133ae6950": "Fil",
   "0001ae5846061bb6": "Fil sur {machine}",

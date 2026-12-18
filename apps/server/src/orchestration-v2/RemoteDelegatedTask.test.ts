@@ -1,3 +1,13 @@
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as Deferred from "effect/Deferred";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { prepareReceipt, receiptKey, registrationId } from "./ExternalReceipts.ts";
+import { sweep } from "./ExternalReceiptReactor.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -52,30 +62,34 @@ const layerOffers = Layer.effect(
   Offers,
   Ref.make<ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>>([]),
 );
-const layerDatabase = SqlitePersistence.layerMemory;
-const layerTest = Layer.mergeAll(
-  layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
-  ProviderReplayHarness.layerWithRegistry(
-    { name: "remote-delegated-task" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
-  ),
-).pipe(
-  Layer.provide(
-    Layer.effect(
-      ProviderContinuationRequests.ProviderContinuationRequests,
-      Offers.pipe(
-        Effect.map((offers) => ({
-          offer: (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
-            Ref.update(offers, (seen) => [...seen, request]),
-          take: Effect.never,
-        })),
+const makeLayer = (
+  layerDatabase: NonNullable<
+    Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
+  >["databaseLayer"] = SqlitePersistence.layerMemory,
+) =>
+  Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "remote-delegated-task" },
+      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      { databaseLayer: layerDatabase, runEffectWorker: false },
+    ),
+  ).pipe(
+    Layer.provide(
+      Layer.effect(
+        ProviderContinuationRequests.ProviderContinuationRequests,
+        Offers.pipe(
+          Effect.map((offers) => ({
+            offer: (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
+              Ref.update(offers, (seen) => [...seen, request]),
+            take: Effect.never,
+          })),
+        ),
       ),
     ),
-  ),
-  Layer.provideMerge(layerOffers),
-);
+    Layer.provideMerge(layerOffers),
+  );
 
 /** A parent thread whose run is live, as when its agent calls delegate_task. */
 const seedLiveParent = (name: string) =>
@@ -187,13 +201,197 @@ const seedLiveParent = (name: string) =>
     return { threadId, runId, rootNodeId };
   });
 
+it.live(
+  "accepts independent reports after the owner ends, across SQLite reopen, and wakes once",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-receipt-" });
+      const layer = () =>
+        makeLayer(
+          SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite")).pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        );
+      const id = "e6134693-98db-4126-bcca-f2b10fabef44";
+      const { receiptPath, threadId } = yield* Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const parent = yield* seedLiveParent("receipt");
+        const key = yield* receiptKey(parent.threadId, "manual", "42");
+        yield* engine.dispatch({
+          type: "external_task.register",
+          commandId: registrationId(key),
+          parentThreadId: parent.threadId,
+          parentRunId: parent.runId,
+          parentNodeId: parent.rootNodeId,
+          task: "Receipt",
+          title: "Receipt",
+          driver: ProviderDriverKind.make("external"),
+          providerInstanceId: ProviderInstanceId.make("external"),
+          receiptId: id,
+          external: {
+            source: "manual",
+            sourceTaskId: "42",
+            tool: "Ego",
+            provider: "Gemini",
+            requestedModel: "Neon",
+          },
+        });
+        const now = yield* DateTime.now;
+        const run = (yield* engine.getThreadProjection(parent.threadId)).runs[0]!;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("event:owner-ended"),
+              type: "run.updated",
+              threadId: parent.threadId,
+              runId: parent.runId,
+              nodeId: parent.rootNodeId,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        return {
+          receiptPath: yield* prepareReceipt(directory, key, id),
+          threadId: parent.threadId,
+        };
+      }).pipe(Effect.provide(layer()));
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const send = (status: string, receipt = receiptPath) =>
+        spawner.exitCode(
+          ChildProcess.make(process.execPath, [
+            path.resolve(import.meta.dirname, "../../../../scripts/external-task-report.ts"),
+            receipt,
+            status,
+            "Local report",
+            "Carbon",
+          ]),
+        );
+      assert.equal(
+        yield* send("completed", receiptPath.replace(id, "11111111-1111-1111-1111-111111111111")),
+        0,
+      );
+      const forged = receiptPath + ".1700000000000-" + id + ".json";
+      yield* fs.writeFileString(
+        forged,
+        '{"status":"completed","message":"forged","threadId":"elsewhere"}',
+      );
+      assert.equal(yield* send("blocked"), 0);
+      yield* Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        yield* sweep(directory);
+        const projection = yield* engine.getThreadProjection(threadId);
+        assert.isTrue(yield* fs.exists(forged + ".rejected"));
+        assert.equal(projection.runs[0]?.status, "completed");
+        assert.equal(projection.subagents[0]?.status, "waiting");
+        assert.equal(projection.subagents[0]?.executedModel, "Carbon");
+        assert.equal((yield* Ref.get(yield* Offers)).length, 0);
+      }).pipe(Effect.provide(layer()));
+      assert.equal(yield* send("completed"), 0);
+      assert.equal(yield* send("completed"), 0);
+      const verify = (count: number) =>
+        Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const collected = yield* Deferred.make<void>();
+          yield* (yield* Scheduler.Scheduler).register(
+            "external-receipts",
+            sweep(directory).pipe(Effect.tap(() => Deferred.succeed(collected, undefined))),
+          );
+          yield* Deferred.await(collected);
+          yield* sweep(directory);
+          const projection = yield* engine.getThreadProjection(threadId);
+          assert.equal(projection.subagents[0]?.status, "completed");
+          assert.equal(
+            projection.subagents[0]?.result,
+            "[External result pending acceptance] Local report",
+          );
+          assert.equal(projection.subagents[0]?.executedModel, "Carbon");
+          assert.equal(projection.runs[0]?.delegatedCompletion?.delivery?.taskIds.length, 1);
+          assert.equal((yield* Ref.get(yield* Offers)).length, count);
+        }).pipe(Effect.scoped, Effect.provide(Layer.merge(layer(), Scheduler.layer)));
+      yield* verify(1);
+      assert.equal(yield* send("failed"), 0);
+      yield* verify(0);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const remoteChild = {
   environmentId: EnvironmentId.make("environment:box"),
   threadId: ThreadId.make("thread:on-the-box"),
   label: "Box",
 };
 
-it.layer(layerTest)("a delegated task in a linked environment", (it) => {
+it.layer(makeLayer())("a delegated task in a linked environment", (it) => {
+  it.effect(
+    "persists external reports, prevents rollback and offers one wake without a child",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const parent = yield* seedLiveParent("external");
+        const parentThreadId = parent.threadId;
+        const external = {
+          source: "manual",
+          sourceTaskId: "42",
+          tool: "Ego",
+          provider: "Gemini",
+          requestedModel: "Neon",
+        };
+        const register = {
+          type: "external_task.register" as const,
+          commandId: CommandId.make("external-register"),
+          parentThreadId,
+          parentRunId: parent.runId,
+          parentNodeId: parent.rootNodeId,
+          task: "Report",
+          title: "Report",
+          driver: ProviderDriverKind.make("external"),
+          providerInstanceId: ProviderInstanceId.make("external"),
+          external,
+        };
+        yield* orchestrator.dispatch(register);
+        yield* orchestrator.dispatch(register);
+        const read = () => orchestrator.getThreadProjection(parentThreadId);
+        const tasks = (yield* read()).subagents;
+        assert.equal(tasks.length, 1);
+        assert.deepEqual(tasks[0]?.external, external);
+        assert.isUndefined(tasks[0]?.executedModel);
+        const taskId = tasks[0]!.id;
+        const offers = yield* Offers;
+        yield* Ref.set(offers, []);
+        const report = { type: "external_task.report" as const, parentThreadId, taskId };
+        const update = {
+          ...report,
+          commandId: CommandId.make("external-update"),
+          status: "waiting" as const,
+          result: "Blocked",
+        };
+        yield* orchestrator.dispatch(update);
+        assert.equal((yield* read()).subagents[0]?.progress, "Blocked");
+        assert.equal((yield* Ref.get(offers)).length, 0);
+        const finish = {
+          ...report,
+          commandId: CommandId.make("external-finish"),
+          status: "failed" as const,
+          result: "Failure",
+          executedModel: "Carbon",
+        };
+        yield* orchestrator.dispatch(finish);
+        yield* orchestrator.dispatch(finish);
+        yield* orchestrator
+          .dispatch({ ...update, commandId: CommandId.make("external-late") })
+          .pipe(Effect.flip);
+        const task = (yield* read()).subagents[0]!;
+        assert.equal(task.childThreadId, null);
+        assert.equal(task.status, "failed");
+        assert.equal(task.executedModel, "Carbon");
+        assert.equal(task.completionDelivery?.state, "claimed");
+        assert.equal((yield* Ref.get(offers)).length, 1);
+      }),
+  );
   it.effect("is recorded on its parent without a child thread here, once", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
