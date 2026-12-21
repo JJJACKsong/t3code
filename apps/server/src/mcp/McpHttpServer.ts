@@ -2,6 +2,9 @@ import { CanvasToolkit } from "./toolkits/canvas/tools.ts";
 import * as CanvasHandlers from "./toolkits/canvas/handlers.ts";
 import { TaskboardToolkit } from "./toolkits/taskboard/tools.ts";
 import * as TaskboardHandlers from "./toolkits/taskboard/handlers.ts";
+import { RoomToolkit } from "./toolkits/room/tools.ts";
+import * as RoomHandlers from "./toolkits/room/handlers.ts";
+import * as RoomStore from "../room/RoomStore.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -354,6 +357,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const roomStore = yield* Effect.serviceOption(RoomStore.RoomStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -481,6 +485,32 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const forge =
       limited.thread === undefined ? undefined : yield* lookupForge(limited.thread.threadId);
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const roomMembership =
+      limited.thread !== undefined && Option.isSome(roomStore)
+        ? yield* roomStore.value.findActiveSeatByThread(limited.thread.threadId).pipe(
+            Effect.flatMap((found) => {
+              if (found === null) return Effect.succeed(null);
+              const isLead = found.seat.seatId === found.room.leadSeatId;
+              if (isLead) {
+                return Effect.succeed({
+                  roomId: found.room.id,
+                  isLead: true,
+                  handle: found.seat.handle,
+                  leadHandle: found.seat.handle,
+                });
+              }
+              return roomStore.value.findActiveNonLeadSeat(limited.thread!.threadId).pipe(
+                Effect.map((nonLead) => ({
+                  roomId: found.room.id,
+                  isLead: false,
+                  handle: found.seat.handle,
+                  leadHandle: nonLead?.leadHandle ?? "lead",
+                })),
+              );
+            }),
+            Effect.orElseSucceed(() => null),
+          )
+        : null;
     return {
       ...limited,
       questionCursor:
@@ -491,6 +521,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       agentFeedback,
       workflows,
       threadGroups,
+      ...(roomMembership === null ? {} : { roomId: roomMembership.roomId, roomMembership }),
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1745,9 +1776,12 @@ export const layerCanvasToolkit = toolkitRegistration(CanvasToolkit, CanvasHandl
 
 export const layerTaskboardToolkit = toolkitRegistration(TaskboardToolkit, TaskboardHandlers.layer);
 
+const layerRoomToolkit = toolkitRegistration(RoomToolkit, RoomHandlers.layer);
+
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerTaskboardToolkit,
+  layerRoomToolkit,
   layerCanvasToolkit,
   layerPreviewToolkit,
   layerOrchestratorToolkit,

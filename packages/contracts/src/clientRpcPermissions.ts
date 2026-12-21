@@ -33,6 +33,16 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.taskboardDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.taskboardLinkAdd]: AuthOrchestrationOperateScope,
   [WS_METHODS.taskboardLinkRemove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomAddSeat]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomUpdateSeat]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomRemoveSeat]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomMarkOwnerRead]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomPostMessage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomFeedLead]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomStop]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomArchive]: AuthOrchestrationOperateScope,
 
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.

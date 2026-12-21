@@ -57,6 +57,8 @@ import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as RoomStore from "../room/RoomStore.ts";
+import { appendRoomDeltaForProviderTurn } from "../room/RoomTurnContext.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeFindRemovedWorktree,
@@ -495,6 +497,7 @@ export const layer: Layer.Layer<
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const roomStore = Option.getOrUndefined(yield* Effect.serviceOption(RoomStore.RoomStore));
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -3352,7 +3355,18 @@ export const layer: Layer.Layer<
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const text = slashCommand ? userText : withInlineContext(context, requestText);
+          const baseText = slashCommand ? userText : withInlineContext(context, requestText);
+          const text =
+            roomStore === undefined ||
+            slashCommand ||
+            goalCommand ||
+            isProviderCommand(providerMessage)
+              ? baseText
+              : yield* appendRoomDeltaForProviderTurn({
+                  roomStore,
+                  threadId: projection.thread.id,
+                  text: baseText,
+                }).pipe(Effect.orElseSucceed(() => baseText));
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??

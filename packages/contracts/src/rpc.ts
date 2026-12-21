@@ -1,4 +1,5 @@
 import { canvasRpcs, CANVAS_WS_METHODS } from "./canvas.ts";
+import { PROJECT_ROOM_WS_METHODS, projectRoomRpcs } from "./room.ts";
 import { taskboardRpcs } from "./taskboard.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -544,6 +545,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
   ...CANVAS_WS_METHODS,
+  ...PROJECT_ROOM_WS_METHODS,
   taskboardSubscribe: "taskboard.subscribe",
   taskboardList: "taskboard.list",
   taskboardGet: "taskboard.get",
@@ -2821,6 +2823,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 export const WsRpcGroup = RpcGroup.make(
   ...taskboardRpcs,
   ...canvasRpcs,
+  ...projectRoomRpcs,
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,

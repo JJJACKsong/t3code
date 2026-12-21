@@ -1,10 +1,13 @@
 import * as Canvas from "./canvas/CanvasService.ts";
+import * as RoomService from "./room/RoomService.ts";
 import * as TaskboardPeerRelay from "./taskboard/TaskboardPeerRelay.ts";
 import * as Taskboard from "./taskboard/TaskboardService.ts";
 import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  PROJECT_ROOM_WS_METHODS,
+  ProjectRoomError,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -3394,6 +3397,23 @@ const layerWsRpc = (
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const taskboard = yield* TaskboardPeerRelay.make(currentSession.scopes);
         const canvas = yield* Canvas.CanvasService;
+        const roomServiceOpt = yield* Effect.serviceOption(RoomService.RoomService);
+        const requireRoomService = (): Effect.Effect<
+          RoomService.RoomServiceShape,
+          ProjectRoomError
+        > =>
+          Effect.fromOption(roomServiceOpt).pipe(
+            Effect.tapError((cause) =>
+              Effect.logDebug("project room service unavailable", { cause }),
+            ),
+            Effect.mapError(
+              () =>
+                new ProjectRoomError({
+                  code: "storage_error",
+                  message: "Project rooms service is not mounted in this server runtime.",
+                }),
+            ),
+          );
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -3986,6 +4006,34 @@ const layerWsRpc = (
           [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
           ...Taskboard.createTaskboardWsHandlers(taskboard),
           ...Canvas.createCanvasWsHandlers(canvas),
+          [PROJECT_ROOM_WS_METHODS.projectRoomList]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.listRooms(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomGet]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.getRoom(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomForThread]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.findForThread(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomSubscribe]: (input) =>
+            Stream.unwrap(requireRoomService().pipe(Effect.map((rooms) => rooms.subscribe(input)))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomCreate]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.createRoom(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomAddSeat]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.addSeat(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomUpdateSeat]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.updateSeat(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomRemoveSeat]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.removeSeat(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomUpdate]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.updateRoom(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomMarkOwnerRead]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.markOwnerRead(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomPostMessage]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.postUserMessage(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomFeedLead]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.feedLead(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomStop]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.stopRoom(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomArchive]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.archiveRoom(input))),
           [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
             scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
           [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

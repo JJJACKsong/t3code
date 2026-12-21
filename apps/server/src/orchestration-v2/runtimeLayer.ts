@@ -1,4 +1,6 @@
 import * as Canvas from "../canvas/CanvasService.ts";
+import * as RoomService from "../room/RoomService.ts";
+import * as RoomStore from "../room/RoomStore.ts";
 import * as Taskboard from "../taskboard/TaskboardService.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
@@ -447,6 +449,14 @@ export const layerProduction = Layer.mergeAll(
   Taskboard.layerLive,
   Canvas.layerLive,
   layerCommandReceiptStoreProvided,
+  RoomService.layer.pipe(
+    Layer.provideMerge(RoomStore.layer),
+    Layer.provide(
+      Layer.mergeAll(layerEventSink, layerThreadManagementProvided, layerThreadLaunchProvided).pipe(
+        Layer.provideMerge(Layer.merge(layerProjectService, GitVcsDriver.layer)),
+      ),
+    ),
+  ),
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
   layerManagedProjectFoldersProvided,

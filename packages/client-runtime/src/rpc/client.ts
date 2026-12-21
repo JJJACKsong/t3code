@@ -62,6 +62,7 @@ type RpcMethod<TTag extends EnvironmentRpcTag> = WsRpcProtocolClient[TTag];
 
 export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.canvasSubscribe
+  | typeof WS_METHODS.projectRoomSubscribe
   | typeof WS_METHODS.taskboardSubscribe
   | typeof WS_METHODS.providerAuthSubscribe
   | typeof WS_METHODS.providerInstallSubscribe

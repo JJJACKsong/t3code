@@ -86,3 +86,4 @@ export * from "./taskboard.ts";
 
 export * from "./canvas.ts";
 export * from "./readAloud.ts";
+export * from "./room.ts";

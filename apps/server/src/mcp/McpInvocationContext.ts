@@ -8,6 +8,7 @@ import {
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
+  type RoomId,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -175,6 +176,17 @@ export interface McpInvocationScope {
   readonly workflows?: boolean;
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
+  /** Present when the calling thread belongs to an active project room; gates `t3_room_*` tools. */
+  readonly roomId?: RoomId | undefined;
+  /** Active room seat metadata resolved per `/mcp` request for single-writer guardrails. */
+  readonly roomMembership?:
+    | {
+        readonly roomId: RoomId;
+        readonly isLead: boolean;
+        readonly handle: string;
+        readonly leadHandle: string;
+      }
+    | undefined;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -291,6 +303,13 @@ export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.forge !== false;
+};
+
+/** `McpSchema.EnabledWhen` for room-only tools: hidden outside active project rooms. */
+export const hiddenOutsideRoom = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.roomId !== undefined;
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"

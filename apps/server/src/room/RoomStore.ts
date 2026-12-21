@@ -1,0 +1,1011 @@
+import * as NodeSqlite from "node:sqlite";
+
+import {
+  EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  ProjectRoom,
+  ProjectRoomEntry,
+  ProjectRoomError,
+  ProjectRoomSeat,
+  RoomEntryId,
+  RoomEntryKind,
+  RoomHandle,
+  RoomId,
+  RoomRunStatus,
+  RoomSeatId,
+  RoomSeatRole,
+  RoomVisibility,
+  RoomWakePolicy,
+  RoomWorkspaceMode,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import * as ServerConfig from "../config.ts";
+
+const ROOMS_DB_FILENAME = "rooms.sqlite";
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS project_rooms (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  lead_seat_id TEXT NOT NULL,
+  lead_thread_id TEXT NOT NULL,
+  directory_version INTEGER NOT NULL DEFAULT 1,
+  owner_last_read_seq INTEGER NOT NULL DEFAULT 0,
+  whiteboard TEXT NOT NULL DEFAULT '',
+  rules TEXT NOT NULL DEFAULT '',
+  wake_policy TEXT NOT NULL DEFAULT 'bench_only',
+  hop_budget INTEGER NOT NULL DEFAULT 0,
+  hops_used INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  archived_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_rooms_project
+  ON project_rooms(project_id, archived_at, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS project_room_seats (
+  seat_id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES project_rooms(id) ON DELETE CASCADE,
+  handle TEXT NOT NULL COLLATE NOCASE,
+  name TEXT NOT NULL,
+  responsibility TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'seat',
+  target_project_id TEXT NOT NULL,
+  environment_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  workspace_mode TEXT NOT NULL DEFAULT 'read_only',
+  let_cook INTEGER NOT NULL DEFAULT 0,
+  last_seen_seq INTEGER NOT NULL DEFAULT 0,
+  directory_version_seen INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  UNIQUE(room_id, handle),
+  UNIQUE(room_id, thread_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_room_seats_thread
+  ON project_room_seats(thread_id);
+CREATE INDEX IF NOT EXISTS idx_project_room_seats_room
+  ON project_room_seats(room_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS project_room_entries (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  room_id TEXT NOT NULL REFERENCES project_rooms(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  from_seat_id TEXT,
+  from_handle TEXT NOT NULL,
+  to_handles_json TEXT NOT NULL DEFAULT '[]',
+  woken_handles_json TEXT NOT NULL DEFAULT '[]',
+  proposed_wake_handles_json TEXT NOT NULL DEFAULT '[]',
+  proposal_approved_at TEXT,
+  visibility TEXT NOT NULL DEFAULT 'room',
+  source_thread_id TEXT,
+  source_run_id TEXT,
+  run_status TEXT,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_room_entries_room_seq
+  ON project_room_entries(room_id, seq ASC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_entries_turn_summary_dedupe
+  ON project_room_entries(room_id, source_thread_id, source_run_id)
+  WHERE kind = 'turn_summary' AND source_thread_id IS NOT NULL AND source_run_id IS NOT NULL;
+`;
+
+interface RoomRow {
+  readonly id: string;
+  readonly project_id: string;
+  readonly title: string;
+  readonly lead_seat_id: string;
+  readonly lead_thread_id: string;
+  readonly directory_version: number;
+  readonly owner_last_read_seq: number;
+  readonly whiteboard: string;
+  readonly rules: string;
+  readonly wake_policy: string;
+  readonly hop_budget: number;
+  readonly hops_used: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly archived_at: string | null;
+}
+
+interface SeatRow {
+  readonly seat_id: string;
+  readonly room_id: string;
+  readonly handle: string;
+  readonly name: string;
+  readonly responsibility: string;
+  readonly role: string;
+  readonly target_project_id: string;
+  readonly environment_id: string;
+  readonly thread_id: string;
+  readonly workspace_mode: string;
+  readonly let_cook: number;
+  readonly last_seen_seq: number;
+  readonly directory_version_seen: number;
+  readonly created_at: string;
+}
+
+interface EntryRow {
+  readonly seq: number;
+  readonly id: string;
+  readonly room_id: string;
+  readonly kind: string;
+  readonly from_seat_id: string | null;
+  readonly from_handle: string;
+  readonly to_handles_json: string;
+  readonly woken_handles_json: string;
+  readonly proposed_wake_handles_json: string;
+  readonly proposal_approved_at: string | null;
+  readonly visibility: string;
+  readonly source_thread_id: string | null;
+  readonly source_run_id: string | null;
+  readonly run_status: string | null;
+  readonly text: string;
+  readonly created_at: string;
+}
+
+function parseStringArray(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function mapRoom(row: RoomRow): ProjectRoom {
+  return {
+    id: row.id as RoomId,
+    projectId: row.project_id as ProjectId,
+    title: row.title,
+    leadSeatId: row.lead_seat_id as RoomSeatId,
+    leadThreadId: row.lead_thread_id as ThreadId,
+    directoryVersion: row.directory_version,
+    ownerLastReadSeq: row.owner_last_read_seq,
+    whiteboard: row.whiteboard,
+    rules: row.rules,
+    wakePolicy: row.wake_policy as RoomWakePolicy,
+    hopBudgetPerHumanTurn: row.hop_budget,
+    hopsUsedSinceHuman: row.hops_used,
+    createdAt: row.created_at as IsoDateTime,
+    updatedAt: row.updated_at as IsoDateTime,
+    archivedAt: row.archived_at === null ? null : (row.archived_at as IsoDateTime),
+  };
+}
+
+function mapSeat(row: SeatRow): ProjectRoomSeat {
+  return {
+    seatId: row.seat_id as RoomSeatId,
+    roomId: row.room_id as RoomId,
+    handle: row.handle as RoomHandle,
+    name: row.name,
+    responsibility: row.responsibility,
+    role: row.role as RoomSeatRole,
+    targetProjectId: row.target_project_id as ProjectId,
+    environmentId: row.environment_id as EnvironmentId,
+    threadId: row.thread_id as ThreadId,
+    workspaceMode: row.workspace_mode as RoomWorkspaceMode,
+    letCook: row.let_cook !== 0,
+    lastSeenSeq: row.last_seen_seq,
+    directoryVersionSeen: row.directory_version_seen,
+    createdAt: row.created_at as IsoDateTime,
+  };
+}
+
+function mapEntry(row: EntryRow): ProjectRoomEntry {
+  return {
+    seq: row.seq,
+    id: row.id as RoomEntryId,
+    roomId: row.room_id as RoomId,
+    kind: row.kind as RoomEntryKind,
+    fromSeatId: row.from_seat_id === null ? null : (row.from_seat_id as RoomSeatId),
+    fromHandle: row.from_handle,
+    toHandles: parseStringArray(row.to_handles_json),
+    wokenHandles: parseStringArray(row.woken_handles_json),
+    proposedWakeHandles: parseStringArray(row.proposed_wake_handles_json),
+    proposalApprovedAt:
+      row.proposal_approved_at === null ? null : (row.proposal_approved_at as IsoDateTime),
+    visibility: row.visibility as RoomVisibility,
+    sourceThreadId: row.source_thread_id === null ? null : (row.source_thread_id as ThreadId),
+    sourceRunId: row.source_run_id === null ? null : (row.source_run_id as RunId),
+    runStatus: row.run_status === null ? null : (row.run_status as RoomRunStatus),
+    text: row.text,
+    createdAt: row.created_at as IsoDateTime,
+  };
+}
+
+function toStorageError(operation: string, cause: unknown): ProjectRoomError {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  if (detail.includes("UNIQUE constraint failed")) {
+    return new ProjectRoomError({ code: "conflict", message: `${operation}: ${detail}` });
+  }
+  return new ProjectRoomError({ code: "storage_error", message: `${operation}: ${detail}` });
+}
+
+export interface CreateRoomRecordInput {
+  readonly id?: RoomId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly whiteboard: string;
+  readonly rules: string;
+  readonly wakePolicy: RoomWakePolicy;
+  readonly hopBudgetPerHumanTurn: number;
+  readonly leadSeat: {
+    readonly seatId?: RoomSeatId;
+    readonly handle: RoomHandle;
+    readonly name: string;
+    readonly responsibility: string;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly letCook: boolean;
+  };
+  readonly now: IsoDateTime;
+}
+
+export interface AddSeatRecordInput {
+  readonly seatId?: RoomSeatId;
+  readonly roomId: RoomId;
+  readonly handle: RoomHandle;
+  readonly name: string;
+  readonly responsibility: string;
+  readonly role: RoomSeatRole;
+  readonly targetProjectId: ProjectId;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly workspaceMode: RoomWorkspaceMode;
+  readonly letCook: boolean;
+  readonly lastSeenSeq: number;
+  readonly now: IsoDateTime;
+}
+
+export interface AppendRoomEntryInput {
+  readonly id?: RoomEntryId;
+  readonly roomId: RoomId;
+  readonly kind: RoomEntryKind;
+  readonly fromSeatId?: RoomSeatId | null;
+  readonly fromHandle: string;
+  readonly toHandles: ReadonlyArray<string>;
+  readonly wokenHandles: ReadonlyArray<string>;
+  readonly proposedWakeHandles?: ReadonlyArray<string>;
+  readonly visibility: RoomVisibility;
+  readonly sourceThreadId?: ThreadId | null;
+  readonly sourceRunId?: RunId | null;
+  readonly runStatus?: RoomRunStatus | null;
+  readonly text: string;
+  readonly now: IsoDateTime;
+}
+
+export interface RoomStoreShape {
+  readonly createRoomWithLead: (
+    input: CreateRoomRecordInput,
+  ) => Effect.Effect<
+    { readonly room: ProjectRoom; readonly lead: ProjectRoomSeat },
+    ProjectRoomError
+  >;
+  readonly listRooms: (input?: {
+    readonly projectId?: ProjectId | undefined;
+    readonly includeArchived?: boolean | undefined;
+  }) => Effect.Effect<ReadonlyArray<ProjectRoom>, ProjectRoomError>;
+  readonly getRoom: (roomId: RoomId) => Effect.Effect<ProjectRoom | null, ProjectRoomError>;
+  readonly findSeatByThread: (
+    threadId: ThreadId,
+    options?: { readonly includeArchived?: boolean | undefined },
+  ) => Effect.Effect<
+    { readonly room: ProjectRoom; readonly seat: ProjectRoomSeat } | null,
+    ProjectRoomError
+  >;
+  readonly findActiveSeatByThread: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    { readonly room: ProjectRoom; readonly seat: ProjectRoomSeat } | null,
+    ProjectRoomError
+  >;
+  /** Returns non-null only when `threadId` is a non-lead seat inside an active (non-archived) room. */
+  readonly findActiveNonLeadSeat: (threadId: ThreadId) => Effect.Effect<
+    {
+      readonly room: ProjectRoom;
+      readonly seat: ProjectRoomSeat;
+      readonly leadHandle: string;
+    } | null,
+    ProjectRoomError
+  >;
+  readonly listSeats: (
+    roomId: RoomId,
+  ) => Effect.Effect<ReadonlyArray<ProjectRoomSeat>, ProjectRoomError>;
+  readonly addSeat: (
+    input: AddSeatRecordInput,
+  ) => Effect.Effect<
+    { readonly seat: ProjectRoomSeat; readonly directoryVersion: number },
+    ProjectRoomError
+  >;
+  readonly updateSeat: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly handle?: RoomHandle | undefined;
+    readonly name?: string | undefined;
+    readonly responsibility?: string | undefined;
+    readonly letCook?: boolean | undefined;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<ProjectRoomSeat, ProjectRoomError>;
+  readonly removeSeat: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly updateRoom: (input: {
+    readonly roomId: RoomId;
+    readonly title?: string | undefined;
+    readonly whiteboard?: string | undefined;
+    readonly rules?: string | undefined;
+    readonly wakePolicy?: RoomWakePolicy | undefined;
+    readonly hopBudgetPerHumanTurn?: number | undefined;
+    readonly hopsUsedSinceHuman?: number | undefined;
+    readonly archivedAt?: IsoDateTime | null | undefined;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<ProjectRoom, ProjectRoomError>;
+  readonly appendEntry: (
+    input: AppendRoomEntryInput,
+  ) => Effect.Effect<ProjectRoomEntry, ProjectRoomError>;
+  /** Idempotent write for `turn_summary` keyed by `(roomId, sourceThreadId, sourceRunId)`. Returns `null` if duplicate. */
+  readonly appendTurnSummaryOnce: (
+    input: Omit<AppendRoomEntryInput, "kind"> & {
+      readonly sourceThreadId: ThreadId;
+      readonly sourceRunId: RunId;
+      readonly runStatus: RoomRunStatus;
+    },
+  ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
+  readonly listEntries: (input: {
+    readonly roomId: RoomId;
+    readonly afterSeq?: number | undefined;
+    readonly limit?: number | undefined;
+  }) => Effect.Effect<ReadonlyArray<ProjectRoomEntry>, ProjectRoomError>;
+  readonly getLatestSeq: (roomId: RoomId) => Effect.Effect<number, ProjectRoomError>;
+  readonly countUnreadForSeat: (input: {
+    readonly roomId: RoomId;
+    readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle" | "lastSeenSeq">;
+  }) => Effect.Effect<number, ProjectRoomError>;
+  readonly countUnreadForOwner: (input: {
+    readonly roomId: RoomId;
+    readonly ownerLastReadSeq: number;
+  }) => Effect.Effect<number, ProjectRoomError>;
+  /** Advances ONLY `owner_last_read_seq`; never mutates any seat or lead cursor. */
+  readonly markOwnerRead: (input: {
+    readonly roomId: RoomId;
+    readonly seq: number;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<ProjectRoom, ProjectRoomError>;
+  /** Advances ONLY this seat's cursor and directory version; never mutates `owner_last_read_seq`. */
+  readonly advanceSeatCursor: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly seq: number;
+    readonly directoryVersionSeen?: number | undefined;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly getLatestTurnSummaryBySeat: (
+    roomId: RoomId,
+  ) => Effect.Effect<ReadonlyMap<ThreadId, ProjectRoomEntry>, ProjectRoomError>;
+  readonly incrementHopsUsed: (input: {
+    readonly roomId: RoomId;
+    readonly delta: number;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<ProjectRoom, ProjectRoomError>;
+}
+
+export class RoomStore extends Context.Service<RoomStore, RoomStoreShape>()("t3/room/RoomStore") {}
+
+export function makeRoomStoreFromDatabase(
+  db: NodeSqlite.DatabaseSync,
+  options?: { readonly uuidV4?: Effect.Effect<string> },
+): RoomStoreShape {
+  let fallbackCounter = 0;
+  const resolveUuid = (provided?: string): Effect.Effect<string> =>
+    provided !== undefined
+      ? Effect.succeed(provided)
+      : options?.uuidV4 !== undefined
+        ? options.uuidV4
+        : Effect.sync(() => {
+            fallbackCounter += 1;
+            return `fallback-${fallbackCounter.toString(36)}`;
+          });
+  db.exec("PRAGMA foreign_keys = ON;");
+  db.exec("PRAGMA busy_timeout = 5000;");
+  try {
+    db.exec("PRAGMA journal_mode = WAL;");
+    db.exec("PRAGMA synchronous = NORMAL;");
+  } catch {
+    // `:memory:` does not support WAL.
+  }
+  db.exec(SCHEMA_SQL);
+
+  const isRoomError = Schema.is(ProjectRoomError);
+  const runSync = <A>(operation: string, fn: () => A): Effect.Effect<A, ProjectRoomError> =>
+    Effect.try({
+      try: fn,
+      catch: (cause) => (isRoomError(cause) ? cause : toStorageError(operation, cause)),
+    });
+
+  const readRoom = (roomId: RoomId): ProjectRoom | null => {
+    const row = db.prepare("SELECT * FROM project_rooms WHERE id = ?").get(roomId) as
+      | RoomRow
+      | undefined;
+    return row ? mapRoom(row) : null;
+  };
+
+  const readSeat = (roomId: RoomId, seatId: RoomSeatId): ProjectRoomSeat | null => {
+    const row = db
+      .prepare("SELECT * FROM project_room_seats WHERE room_id = ? AND seat_id = ?")
+      .get(roomId, seatId) as SeatRow | undefined;
+    return row ? mapSeat(row) : null;
+  };
+
+  const bumpDirectoryVersion = (roomId: RoomId, now: IsoDateTime): number => {
+    const row = db
+      .prepare(
+        "UPDATE project_rooms SET directory_version = directory_version + 1, updated_at = ? WHERE id = ? RETURNING directory_version",
+      )
+      .get(now, roomId) as { readonly directory_version: number } | undefined;
+    if (!row) {
+      throw new ProjectRoomError({ code: "not_found", message: `Room ${roomId} not found.` });
+    }
+    return row.directory_version;
+  };
+
+  return {
+    createRoomWithLead: Effect.fn("RoomStore.createRoomWithLead")(function* (input) {
+      const roomId = (input.id ?? `room_${yield* resolveUuid()}`) as RoomId;
+      const leadSeatId = (input.leadSeat.seatId ?? `seat_${yield* resolveUuid()}`) as RoomSeatId;
+      return yield* runSync("createRoomWithLead", () => {
+        db.exec("BEGIN");
+        try {
+          db.prepare(
+            `INSERT INTO project_rooms (
+                id, project_id, title, lead_seat_id, lead_thread_id, directory_version,
+                owner_last_read_seq, whiteboard, rules, wake_policy, hop_budget, hops_used,
+                created_at, updated_at, archived_at
+              ) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, 0, ?, ?, NULL)`,
+          ).run(
+            roomId,
+            input.projectId,
+            input.title,
+            leadSeatId,
+            input.leadSeat.threadId,
+            input.whiteboard,
+            input.rules,
+            input.wakePolicy,
+            input.hopBudgetPerHumanTurn,
+            input.now,
+            input.now,
+          );
+          db.prepare(
+            `INSERT INTO project_room_seats (
+                seat_id, room_id, handle, name, responsibility, role, target_project_id,
+                environment_id, thread_id, workspace_mode, let_cook, last_seen_seq,
+                directory_version_seen, created_at
+              ) VALUES (?, ?, ?, ?, ?, 'lead', ?, ?, ?, 'worktree', ?, 0, 1, ?)`,
+          ).run(
+            leadSeatId,
+            roomId,
+            input.leadSeat.handle,
+            input.leadSeat.name,
+            input.leadSeat.responsibility,
+            input.projectId,
+            input.leadSeat.environmentId,
+            input.leadSeat.threadId,
+            input.leadSeat.letCook ? 1 : 0,
+            input.now,
+          );
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+        return { room: readRoom(roomId)!, lead: readSeat(roomId, leadSeatId)! };
+      });
+    }),
+
+    listRooms: (input) =>
+      runSync("listRooms", () => {
+        const clauses: string[] = [];
+        const params: string[] = [];
+        if (input?.projectId !== undefined) {
+          clauses.push(
+            "(project_id = ? OR EXISTS (SELECT 1 FROM project_room_seats s WHERE s.room_id = project_rooms.id AND s.target_project_id = ?))",
+          );
+          params.push(input.projectId, input.projectId);
+        }
+        if (input?.includeArchived !== true) {
+          clauses.push("archived_at IS NULL");
+        }
+        const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+        const rows = db
+          .prepare(`SELECT * FROM project_rooms ${where} ORDER BY updated_at DESC`)
+          .all(...params) as unknown as RoomRow[];
+        return rows.map(mapRoom);
+      }),
+
+    getRoom: (roomId) => runSync("getRoom", () => readRoom(roomId)),
+
+    findSeatByThread: (threadId, options) =>
+      runSync("findSeatByThread", () => {
+        const archivedFilter = options?.includeArchived === true ? "" : "AND r.archived_at IS NULL";
+        const row = db
+          .prepare(
+            `SELECT s.* FROM project_room_seats s
+             JOIN project_rooms r ON r.id = s.room_id
+             WHERE s.thread_id = ? ${archivedFilter}
+             ORDER BY CASE WHEN r.archived_at IS NULL THEN 0 ELSE 1 END, r.updated_at DESC
+             LIMIT 1`,
+          )
+          .get(threadId) as SeatRow | undefined;
+        if (!row) return null;
+        const room = readRoom(row.room_id as RoomId);
+        if (!room) return null;
+        return { room, seat: mapSeat(row) };
+      }),
+
+    findActiveSeatByThread: (threadId) =>
+      runSync("findActiveSeatByThread", () => {
+        const row = db
+          .prepare(
+            `SELECT s.* FROM project_room_seats s
+             JOIN project_rooms r ON r.id = s.room_id
+             WHERE s.thread_id = ? AND r.archived_at IS NULL
+             ORDER BY r.updated_at DESC
+             LIMIT 1`,
+          )
+          .get(threadId) as SeatRow | undefined;
+        if (!row) return null;
+        const room = readRoom(row.room_id as RoomId);
+        if (!room) return null;
+        return { room, seat: mapSeat(row) };
+      }),
+
+    findActiveNonLeadSeat: (threadId) =>
+      runSync("findActiveNonLeadSeat", () => {
+        const row = db
+          .prepare(
+            `SELECT s.* FROM project_room_seats s
+             JOIN project_rooms r ON r.id = s.room_id
+             WHERE s.thread_id = ? AND r.archived_at IS NULL AND s.seat_id != r.lead_seat_id
+             ORDER BY r.updated_at DESC
+             LIMIT 1`,
+          )
+          .get(threadId) as SeatRow | undefined;
+        if (!row) return null;
+        const room = readRoom(row.room_id as RoomId);
+        if (!room) return null;
+        const leadRow = db
+          .prepare("SELECT handle FROM project_room_seats WHERE seat_id = ?")
+          .get(room.leadSeatId) as { readonly handle: string } | undefined;
+        return {
+          room,
+          seat: mapSeat(row),
+          leadHandle: leadRow?.handle ?? "lead",
+        };
+      }),
+
+    listSeats: (roomId) =>
+      runSync("listSeats", () => {
+        const rows = db
+          .prepare(
+            "SELECT * FROM project_room_seats WHERE room_id = ? ORDER BY CASE WHEN role = 'lead' THEN 0 ELSE 1 END, created_at ASC, rowid ASC",
+          )
+          .all(roomId) as unknown as SeatRow[];
+        return rows.map(mapSeat);
+      }),
+
+    addSeat: Effect.fn("RoomStore.addSeat")(function* (input) {
+      const seatId = (input.seatId ?? `seat_${yield* resolveUuid()}`) as RoomSeatId;
+      return yield* runSync("addSeat", () => {
+        db.exec("BEGIN");
+        let directoryVersion: number;
+        try {
+          directoryVersion = bumpDirectoryVersion(input.roomId, input.now);
+          db.prepare(
+            `INSERT INTO project_room_seats (
+                seat_id, room_id, handle, name, responsibility, role, target_project_id,
+                environment_id, thread_id, workspace_mode, let_cook, last_seen_seq,
+                directory_version_seen, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            seatId,
+            input.roomId,
+            input.handle,
+            input.name,
+            input.responsibility,
+            input.role,
+            input.targetProjectId,
+            input.environmentId,
+            input.threadId,
+            input.workspaceMode,
+            input.letCook ? 1 : 0,
+            input.lastSeenSeq,
+            directoryVersion,
+            input.now,
+          );
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+        return { seat: readSeat(input.roomId, seatId)!, directoryVersion };
+      });
+    }),
+
+    updateSeat: (input) =>
+      runSync("updateSeat", () => {
+        const existing = readSeat(input.roomId, input.seatId);
+        if (!existing) {
+          throw new ProjectRoomError({
+            code: "not_found",
+            message: `Seat ${input.seatId} not found in room ${input.roomId}.`,
+          });
+        }
+        const sets: string[] = [];
+        const params: (string | number)[] = [];
+        let rosterChanged = false;
+        if (input.handle !== undefined) {
+          sets.push("handle = ?");
+          params.push(input.handle);
+          rosterChanged = true;
+        }
+        if (input.name !== undefined) {
+          sets.push("name = ?");
+          params.push(input.name);
+          rosterChanged = true;
+        }
+        if (input.responsibility !== undefined) {
+          sets.push("responsibility = ?");
+          params.push(input.responsibility);
+          rosterChanged = true;
+        }
+        if (input.letCook !== undefined) {
+          sets.push("let_cook = ?");
+          params.push(input.letCook ? 1 : 0);
+        }
+        if (sets.length === 0) return existing;
+        db.exec("BEGIN");
+        try {
+          db.prepare(
+            `UPDATE project_room_seats SET ${sets.join(", ")} WHERE room_id = ? AND seat_id = ?`,
+          ).run(...params, input.roomId, input.seatId);
+          if (rosterChanged) {
+            bumpDirectoryVersion(input.roomId, input.now);
+          } else {
+            db.prepare("UPDATE project_rooms SET updated_at = ? WHERE id = ?").run(
+              input.now,
+              input.roomId,
+            );
+          }
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+        return readSeat(input.roomId, input.seatId)!;
+      }),
+
+    removeSeat: (input) =>
+      runSync("removeSeat", () => {
+        const room = readRoom(input.roomId);
+        if (!room) {
+          throw new ProjectRoomError({
+            code: "not_found",
+            message: `Room ${input.roomId} not found.`,
+          });
+        }
+        if (room.leadSeatId === input.seatId) {
+          throw new ProjectRoomError({
+            code: "policy_blocked",
+            message: "Cannot remove the room lead seat. Archive the room instead.",
+          });
+        }
+        db.exec("BEGIN");
+        try {
+          db.prepare("DELETE FROM project_room_seats WHERE room_id = ? AND seat_id = ?").run(
+            input.roomId,
+            input.seatId,
+          );
+          bumpDirectoryVersion(input.roomId, input.now);
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      }),
+
+    updateRoom: (input) =>
+      runSync("updateRoom", () => {
+        const existing = readRoom(input.roomId);
+        if (!existing) {
+          throw new ProjectRoomError({
+            code: "not_found",
+            message: `Room ${input.roomId} not found.`,
+          });
+        }
+        const sets: string[] = ["updated_at = ?"];
+        const params: (string | number | null)[] = [input.now];
+        if (input.title !== undefined) {
+          sets.push("title = ?");
+          params.push(input.title);
+        }
+        if (input.whiteboard !== undefined) {
+          sets.push("whiteboard = ?");
+          params.push(input.whiteboard);
+        }
+        if (input.rules !== undefined) {
+          sets.push("rules = ?");
+          params.push(input.rules);
+        }
+        if (input.wakePolicy !== undefined) {
+          sets.push("wake_policy = ?");
+          params.push(input.wakePolicy);
+        }
+        if (input.hopBudgetPerHumanTurn !== undefined) {
+          sets.push("hop_budget = ?");
+          params.push(input.hopBudgetPerHumanTurn);
+        }
+        if (input.hopsUsedSinceHuman !== undefined) {
+          sets.push("hops_used = ?");
+          params.push(input.hopsUsedSinceHuman);
+        }
+        if (input.archivedAt !== undefined) {
+          sets.push("archived_at = ?");
+          params.push(input.archivedAt);
+        }
+        db.prepare(`UPDATE project_rooms SET ${sets.join(", ")} WHERE id = ?`).run(
+          ...params,
+          input.roomId,
+        );
+        return readRoom(input.roomId)!;
+      }),
+
+    appendEntry: Effect.fn("RoomStore.appendEntry")(function* (input) {
+      const id = (input.id ?? `rent_${yield* resolveUuid()}`) as RoomEntryId;
+      return yield* runSync("appendEntry", () => {
+        const row = db
+          .prepare(
+            `INSERT INTO project_room_entries (
+                id, room_id, kind, from_seat_id, from_handle, to_handles_json,
+                woken_handles_json, proposed_wake_handles_json, visibility,
+                source_thread_id, source_run_id, run_status, text, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              RETURNING *`,
+          )
+          .get(
+            id,
+            input.roomId,
+            input.kind,
+            input.fromSeatId ?? null,
+            input.fromHandle,
+            JSON.stringify(input.toHandles),
+            JSON.stringify(input.wokenHandles),
+            JSON.stringify(input.proposedWakeHandles ?? []),
+            input.visibility,
+            input.sourceThreadId ?? null,
+            input.sourceRunId ?? null,
+            input.runStatus ?? null,
+            input.text,
+            input.now,
+          ) as unknown as EntryRow;
+        db.prepare("UPDATE project_rooms SET updated_at = ? WHERE id = ?").run(
+          input.now,
+          input.roomId,
+        );
+        return mapEntry(row);
+      });
+    }),
+
+    appendTurnSummaryOnce: Effect.fn("RoomStore.appendTurnSummaryOnce")(function* (input) {
+      const id = (input.id ?? `rent_${yield* resolveUuid()}`) as RoomEntryId;
+      return yield* runSync("appendTurnSummaryOnce", () => {
+        const row = db
+          .prepare(
+            `INSERT OR IGNORE INTO project_room_entries (
+                id, room_id, kind, from_seat_id, from_handle, to_handles_json,
+                woken_handles_json, proposed_wake_handles_json, visibility,
+                source_thread_id, source_run_id, run_status, text, created_at
+              ) VALUES (?, ?, 'turn_summary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              RETURNING *`,
+          )
+          .get(
+            id,
+            input.roomId,
+            input.fromSeatId ?? null,
+            input.fromHandle,
+            JSON.stringify(input.toHandles),
+            JSON.stringify(input.wokenHandles),
+            JSON.stringify(input.proposedWakeHandles ?? []),
+            input.visibility,
+            input.sourceThreadId,
+            input.sourceRunId,
+            input.runStatus,
+            input.text,
+            input.now,
+          ) as unknown as EntryRow | undefined;
+        if (!row) return null;
+        db.prepare("UPDATE project_rooms SET updated_at = ? WHERE id = ?").run(
+          input.now,
+          input.roomId,
+        );
+        return mapEntry(row);
+      });
+    }),
+
+    listEntries: (input) =>
+      runSync("listEntries", () => {
+        const rows = db
+          .prepare(
+            "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+          )
+          .all(input.roomId, input.afterSeq ?? 0, input.limit ?? 100) as unknown as EntryRow[];
+        return rows.map(mapEntry);
+      }),
+
+    getLatestSeq: (roomId) =>
+      runSync("getLatestSeq", () => {
+        const row = db
+          .prepare(
+            "SELECT COALESCE(MAX(seq), 0) AS latest FROM project_room_entries WHERE room_id = ?",
+          )
+          .get(roomId) as { readonly latest: number };
+        return row.latest;
+      }),
+
+    countUnreadForSeat: (input) =>
+      runSync("countUnreadForSeat", () => {
+        const rows = db
+          .prepare(
+            "SELECT from_seat_id, from_handle, to_handles_json, visibility FROM project_room_entries WHERE room_id = ? AND seq > ?",
+          )
+          .all(input.roomId, input.seat.lastSeenSeq) as unknown as Array<{
+          readonly from_seat_id: string | null;
+          readonly from_handle: string;
+          readonly to_handles_json: string;
+          readonly visibility: string;
+        }>;
+        const handleLower = input.seat.handle.toLowerCase();
+        let count = 0;
+        for (const row of rows) {
+          if (row.from_seat_id === input.seat.seatId) continue;
+          if (row.visibility === "room") {
+            count += 1;
+            continue;
+          }
+          const toHandles = parseStringArray(row.to_handles_json);
+          if (
+            row.from_handle.toLowerCase() === handleLower ||
+            toHandles.some((h) => h.toLowerCase() === handleLower)
+          ) {
+            count += 1;
+          }
+        }
+        return count;
+      }),
+
+    countUnreadForOwner: (input) =>
+      runSync("countUnreadForOwner", () => {
+        const row = db
+          .prepare("SELECT COUNT(*) AS cnt FROM project_room_entries WHERE room_id = ? AND seq > ?")
+          .get(input.roomId, input.ownerLastReadSeq) as { readonly cnt: number };
+        return row.cnt;
+      }),
+
+    markOwnerRead: (input) =>
+      runSync("markOwnerRead", () => {
+        const existing = readRoom(input.roomId);
+        if (!existing) {
+          throw new ProjectRoomError({
+            code: "not_found",
+            message: `Room ${input.roomId} not found.`,
+          });
+        }
+        db.prepare(
+          "UPDATE project_rooms SET owner_last_read_seq = MAX(owner_last_read_seq, ?), updated_at = ? WHERE id = ?",
+        ).run(input.seq, input.now, input.roomId);
+        return readRoom(input.roomId)!;
+      }),
+
+    advanceSeatCursor: (input) =>
+      runSync("advanceSeatCursor", () => {
+        if (input.directoryVersionSeen !== undefined) {
+          db.prepare(
+            `UPDATE project_room_seats
+             SET last_seen_seq = MAX(last_seen_seq, ?),
+                 directory_version_seen = MAX(directory_version_seen, ?)
+             WHERE room_id = ? AND seat_id = ?`,
+          ).run(input.seq, input.directoryVersionSeen, input.roomId, input.seatId);
+        } else {
+          db.prepare(
+            "UPDATE project_room_seats SET last_seen_seq = MAX(last_seen_seq, ?) WHERE room_id = ? AND seat_id = ?",
+          ).run(input.seq, input.roomId, input.seatId);
+        }
+      }),
+
+    getLatestTurnSummaryBySeat: (roomId) =>
+      runSync("getLatestTurnSummaryBySeat", () => {
+        const rows = db
+          .prepare(
+            `SELECT e.* FROM project_room_entries e
+             JOIN (
+               SELECT source_thread_id, MAX(seq) AS max_seq
+               FROM project_room_entries
+               WHERE room_id = ? AND kind = 'turn_summary' AND source_thread_id IS NOT NULL
+               GROUP BY source_thread_id
+             ) latest ON e.seq = latest.max_seq`,
+          )
+          .all(roomId) as unknown as EntryRow[];
+        const map = new Map<ThreadId, ProjectRoomEntry>();
+        for (const row of rows) {
+          if (row.source_thread_id !== null) {
+            map.set(row.source_thread_id as ThreadId, mapEntry(row));
+          }
+        }
+        return map;
+      }),
+
+    incrementHopsUsed: (input) =>
+      runSync("incrementHopsUsed", () => {
+        const existing = readRoom(input.roomId);
+        if (!existing) {
+          throw new ProjectRoomError({
+            code: "not_found",
+            message: `Room ${input.roomId} not found.`,
+          });
+        }
+        db.prepare(
+          "UPDATE project_rooms SET hops_used = hops_used + ?, updated_at = ? WHERE id = ?",
+        ).run(input.delta, input.now, input.roomId);
+        return readRoom(input.roomId)!;
+      }),
+  };
+}
+
+export const layer: Layer.Layer<
+  RoomStore,
+  ProjectRoomError,
+  ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
+> = Layer.effect(
+  RoomStore,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const random = yield* SecureRandom.SecureRandom;
+    const dbPath = path.join(config.stateDir, ROOMS_DB_FILENAME);
+    yield* fs
+      .makeDirectory(config.stateDir, { recursive: true })
+      .pipe(Effect.mapError((cause) => toStorageError("mkdir rooms.sqlite stateDir", cause)));
+    const db = yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => new NodeSqlite.DatabaseSync(dbPath),
+        catch: (cause) => toStorageError("open rooms.sqlite", cause),
+      }),
+      (opened) =>
+        Effect.sync(() => {
+          try {
+            opened.close();
+          } catch {
+            // Ignore close errors during shutdown.
+          }
+        }),
+    );
+    return makeRoomStoreFromDatabase(db, { uuidV4: random.uuidV4().pipe(Effect.orDie) });
+  }),
+);

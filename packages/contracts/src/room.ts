@@ -1,0 +1,469 @@
+import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
+
+import { EnvironmentAuthorizationError } from "./auth.ts";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
+
+export const RoomId = TrimmedNonEmptyString.pipe(Schema.brand("RoomId"));
+export type RoomId = typeof RoomId.Type;
+
+export const RoomSeatId = TrimmedNonEmptyString.pipe(Schema.brand("RoomSeatId"));
+export type RoomSeatId = typeof RoomSeatId.Type;
+
+export const RoomEntryId = TrimmedNonEmptyString.pipe(Schema.brand("RoomEntryId"));
+export type RoomEntryId = typeof RoomEntryId.Type;
+
+/** Supports ASCII slugs and CJK role handles (e.g. `导演`, `美术指导`, `reviewer-1`). */
+export const RoomHandle = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(32),
+  Schema.isPattern(/^[^\s@,:;!?()[\]{}"'`]+$/),
+);
+export type RoomHandle = typeof RoomHandle.Type;
+
+export const RoomSeatRole = Schema.Literals(["lead", "seat"]);
+export type RoomSeatRole = typeof RoomSeatRole.Type;
+
+export const RoomWorkspaceMode = Schema.Literals(["read_only", "worktree"]);
+export type RoomWorkspaceMode = typeof RoomWorkspaceMode.Type;
+
+export const RoomWakePolicy = Schema.Literals(["human_only", "bench_only", "assisted"]);
+export type RoomWakePolicy = typeof RoomWakePolicy.Type;
+
+export const RoomVisibility = Schema.Literals(["room", "private"]);
+export type RoomVisibility = typeof RoomVisibility.Type;
+
+export const RoomAgentWakeMode = Schema.Literals(["none", "propose", "respect_policy"]);
+export type RoomAgentWakeMode = typeof RoomAgentWakeMode.Type;
+
+export const RoomFeedLeadMode = Schema.Literals(["passive_pin", "queue_on_finish", "steer"]);
+export type RoomFeedLeadMode = typeof RoomFeedLeadMode.Type;
+
+export const RoomEntryKind = Schema.Literals([
+  "turn_summary",
+  "agent_post",
+  "lead_feed",
+  "handoff_proposal",
+  "whiteboard_update",
+  "system",
+]);
+export type RoomEntryKind = typeof RoomEntryKind.Type;
+
+export const RoomRunStatus = Schema.Literals(["completed", "failed", "interrupted"]);
+export type RoomRunStatus = typeof RoomRunStatus.Type;
+
+export const RoomSeatState = Schema.Literals([
+  "idle",
+  "working",
+  "cooking",
+  "waiting_owner",
+  "error",
+  "paused",
+]);
+export type RoomSeatState = typeof RoomSeatState.Type;
+
+const ROOM_WHITEBOARD_MAX_CHARS = 8_000;
+const ROOM_RULES_MAX_CHARS = 4_000;
+const ROOM_RESPONSIBILITY_MAX_CHARS = 2_000;
+const ROOM_MESSAGE_MAX_CHARS = 40_000;
+export const ROOM_DELTA_MAX_ITEMS = 5;
+export const ROOM_DELTA_MAX_CHARS = 800;
+
+export const ProjectRoom = Schema.Struct({
+  id: RoomId,
+  projectId: ProjectId,
+  title: TrimmedNonEmptyString,
+  leadSeatId: RoomSeatId,
+  leadThreadId: ThreadId,
+  directoryVersion: PositiveInt,
+  /** Separate from the lead seat's `lastSeenSeq` so Owner reading never drops lead context. */
+  ownerLastReadSeq: NonNegativeInt,
+  whiteboard: Schema.String,
+  rules: Schema.String,
+  wakePolicy: RoomWakePolicy,
+  hopBudgetPerHumanTurn: NonNegativeInt,
+  hopsUsedSinceHuman: NonNegativeInt,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  archivedAt: Schema.NullOr(IsoDateTime),
+});
+export type ProjectRoom = typeof ProjectRoom.Type;
+
+export const ProjectRoomSeat = Schema.Struct({
+  seatId: RoomSeatId,
+  roomId: RoomId,
+  handle: RoomHandle,
+  name: Schema.String,
+  responsibility: Schema.String,
+  role: RoomSeatRole,
+  targetProjectId: ProjectId,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  workspaceMode: RoomWorkspaceMode,
+  /** When true, other agents cannot wake or steer this seat (defaults to true for lead). */
+  letCook: Schema.Boolean,
+  lastSeenSeq: NonNegativeInt,
+  directoryVersionSeen: NonNegativeInt,
+  createdAt: IsoDateTime,
+});
+export type ProjectRoomSeat = typeof ProjectRoomSeat.Type;
+
+export const ProjectRoomSeatView = Schema.Struct({
+  ...ProjectRoomSeat.fields,
+  threadTitle: Schema.String,
+  projectTitle: Schema.String,
+  modelSelection: Schema.NullOr(ModelSelection),
+  state: RoomSeatState,
+  activeRunSummary: Schema.NullOr(Schema.String),
+  unreadCount: NonNegativeInt,
+  worktreePath: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  latestTurnSummary: Schema.NullOr(Schema.String),
+  pendingRequestCount: NonNegativeInt,
+});
+export type ProjectRoomSeatView = typeof ProjectRoomSeatView.Type;
+
+/** Native reference only — approvals and questions remain owned by runtime-request.respond. */
+export const ProjectRoomPendingRequestRef = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: Schema.String,
+  seatId: RoomSeatId,
+  handle: RoomHandle,
+  name: Schema.String,
+  kind: Schema.Literals(["approval", "user_input"]),
+  title: Schema.String,
+});
+export type ProjectRoomPendingRequestRef = typeof ProjectRoomPendingRequestRef.Type;
+
+export const ProjectRoomEntry = Schema.Struct({
+  seq: PositiveInt,
+  id: RoomEntryId,
+  roomId: RoomId,
+  kind: RoomEntryKind,
+  fromSeatId: Schema.NullOr(RoomSeatId),
+  fromHandle: Schema.String,
+  toHandles: Schema.Array(Schema.String),
+  wokenHandles: Schema.Array(Schema.String),
+  proposedWakeHandles: Schema.Array(Schema.String),
+  proposalApprovedAt: Schema.NullOr(IsoDateTime),
+  visibility: RoomVisibility,
+  sourceThreadId: Schema.NullOr(ThreadId),
+  sourceRunId: Schema.NullOr(RunId),
+  runStatus: Schema.NullOr(RoomRunStatus),
+  text: Schema.String,
+  createdAt: IsoDateTime,
+});
+export type ProjectRoomEntry = typeof ProjectRoomEntry.Type;
+
+export const ProjectRoomSnapshot = Schema.Struct({
+  room: ProjectRoom,
+  seats: Schema.Array(ProjectRoomSeatView),
+  entries: Schema.Array(ProjectRoomEntry),
+  pendingRequests: Schema.Array(ProjectRoomPendingRequestRef),
+  latestSeq: NonNegativeInt,
+  ownerUnreadCount: NonNegativeInt,
+  leadUnreadCount: NonNegativeInt,
+});
+export type ProjectRoomSnapshot = typeof ProjectRoomSnapshot.Type;
+
+export const ProjectRoomSummary = Schema.Struct({
+  room: ProjectRoom,
+  seatCount: NonNegativeInt,
+  workingCount: NonNegativeInt,
+  attentionCount: NonNegativeInt,
+  ownerUnreadCount: NonNegativeInt,
+  latestSeq: NonNegativeInt,
+  leadThreadId: ThreadId,
+  seatThreadIds: Schema.Array(ThreadId),
+});
+export type ProjectRoomSummary = typeof ProjectRoomSummary.Type;
+
+export const ProjectRoomListInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  includeArchived: Schema.optional(Schema.Boolean),
+});
+export type ProjectRoomListInput = typeof ProjectRoomListInput.Type;
+
+export const ProjectRoomListResult = Schema.Struct({
+  rooms: Schema.Array(ProjectRoomSummary),
+});
+export type ProjectRoomListResult = typeof ProjectRoomListResult.Type;
+
+export const ProjectRoomGetInput = Schema.Struct({
+  roomId: RoomId,
+  afterSeq: Schema.optional(NonNegativeInt),
+  limit: Schema.optional(PositiveInt),
+});
+export type ProjectRoomGetInput = typeof ProjectRoomGetInput.Type;
+
+export const ProjectRoomForThreadInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type ProjectRoomForThreadInput = typeof ProjectRoomForThreadInput.Type;
+
+export const ProjectRoomForThreadResult = Schema.Struct({
+  room: Schema.NullOr(ProjectRoomSummary),
+});
+export type ProjectRoomForThreadResult = typeof ProjectRoomForThreadResult.Type;
+
+export const ProjectRoomSubscribeInput = Schema.Struct({
+  roomId: Schema.optional(RoomId),
+  threadId: Schema.optional(ThreadId),
+});
+export type ProjectRoomSubscribeInput = typeof ProjectRoomSubscribeInput.Type;
+
+export const ProjectRoomStreamEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("snapshot"),
+    rooms: Schema.Array(ProjectRoomSummary),
+    detail: Schema.NullOr(ProjectRoomSnapshot),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("room_updated"),
+    roomId: RoomId,
+    rooms: Schema.Array(ProjectRoomSummary),
+    detail: Schema.NullOr(ProjectRoomSnapshot),
+  }),
+]);
+export type ProjectRoomStreamEvent = typeof ProjectRoomStreamEvent.Type;
+
+export const ProjectRoomCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.optional(TrimmedNonEmptyString),
+  leadHandle: Schema.optional(RoomHandle),
+  leadName: Schema.optional(Schema.String),
+  responsibility: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(ROOM_RESPONSIBILITY_MAX_CHARS)),
+  ),
+  whiteboard: Schema.optional(Schema.String.check(Schema.isMaxLength(ROOM_WHITEBOARD_MAX_CHARS))),
+  rules: Schema.optional(Schema.String.check(Schema.isMaxLength(ROOM_RULES_MAX_CHARS))),
+  wakePolicy: Schema.optional(RoomWakePolicy),
+  hopBudgetPerHumanTurn: Schema.optional(NonNegativeInt),
+});
+export type ProjectRoomCreateInput = typeof ProjectRoomCreateInput.Type;
+
+export const ProjectRoomAddSeatInput = Schema.Struct({
+  roomId: RoomId,
+  handle: RoomHandle,
+  name: Schema.optional(Schema.String),
+  responsibility: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(ROOM_RESPONSIBILITY_MAX_CHARS)),
+  ),
+  /** Supports any registered local repo, including multiple seats on the same repo. */
+  targetProjectId: Schema.optional(ProjectId),
+  workspaceMode: Schema.optional(RoomWorkspaceMode),
+  modelSelection: Schema.optional(ModelSelection),
+  /** Attach an existing ordinary top-level thread instead of creating a new one. */
+  threadId: Schema.optional(ThreadId),
+  letCook: Schema.optional(Schema.Boolean),
+  initialPrompt: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
+  ),
+});
+export type ProjectRoomAddSeatInput = typeof ProjectRoomAddSeatInput.Type;
+
+export const ProjectRoomUpdateSeatInput = Schema.Struct({
+  roomId: RoomId,
+  seatId: RoomSeatId,
+  handle: Schema.optional(RoomHandle),
+  name: Schema.optional(Schema.String),
+  responsibility: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(ROOM_RESPONSIBILITY_MAX_CHARS)),
+  ),
+  letCook: Schema.optional(Schema.Boolean),
+});
+export type ProjectRoomUpdateSeatInput = typeof ProjectRoomUpdateSeatInput.Type;
+
+export const ProjectRoomRemoveSeatInput = Schema.Struct({
+  roomId: RoomId,
+  seatId: RoomSeatId,
+});
+export type ProjectRoomRemoveSeatInput = typeof ProjectRoomRemoveSeatInput.Type;
+
+export const ProjectRoomUpdateInput = Schema.Struct({
+  roomId: RoomId,
+  title: Schema.optional(TrimmedNonEmptyString),
+  whiteboard: Schema.optional(Schema.String.check(Schema.isMaxLength(ROOM_WHITEBOARD_MAX_CHARS))),
+  rules: Schema.optional(Schema.String.check(Schema.isMaxLength(ROOM_RULES_MAX_CHARS))),
+  wakePolicy: Schema.optional(RoomWakePolicy),
+  hopBudgetPerHumanTurn: Schema.optional(NonNegativeInt),
+});
+export type ProjectRoomUpdateInput = typeof ProjectRoomUpdateInput.Type;
+
+export const ProjectRoomMarkOwnerReadInput = Schema.Struct({
+  roomId: RoomId,
+  seq: NonNegativeInt,
+});
+export type ProjectRoomMarkOwnerReadInput = typeof ProjectRoomMarkOwnerReadInput.Type;
+
+export const ProjectRoomPostMessageInput = Schema.Struct({
+  roomId: RoomId,
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
+  toHandles: Schema.optional(Schema.Array(RoomHandle)),
+  visibility: Schema.optional(RoomVisibility),
+});
+export type ProjectRoomPostMessageInput = typeof ProjectRoomPostMessageInput.Type;
+
+export const ProjectRoomPostMessageResult = Schema.Struct({
+  entry: ProjectRoomEntry,
+  wokenHandles: Schema.Array(Schema.String),
+  skippedHandles: Schema.Array(Schema.String),
+  snapshot: ProjectRoomSnapshot,
+});
+export type ProjectRoomPostMessageResult = typeof ProjectRoomPostMessageResult.Type;
+
+export const ProjectRoomFeedLeadInput = Schema.Struct({
+  roomId: RoomId,
+  summary: TrimmedNonEmptyString.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
+  mode: RoomFeedLeadMode,
+  pinToWhiteboard: Schema.optional(Schema.Boolean),
+});
+export type ProjectRoomFeedLeadInput = typeof ProjectRoomFeedLeadInput.Type;
+
+export const ProjectRoomFeedLeadResult = Schema.Struct({
+  entry: ProjectRoomEntry,
+  appliedMode: RoomFeedLeadMode,
+  snapshot: ProjectRoomSnapshot,
+});
+export type ProjectRoomFeedLeadResult = typeof ProjectRoomFeedLeadResult.Type;
+
+export const ProjectRoomStopInput = Schema.Struct({
+  roomId: RoomId,
+});
+export type ProjectRoomStopInput = typeof ProjectRoomStopInput.Type;
+
+export const ProjectRoomStopResult = Schema.Struct({
+  interruptedHandles: Schema.Array(Schema.String),
+  snapshot: ProjectRoomSnapshot,
+});
+export type ProjectRoomStopResult = typeof ProjectRoomStopResult.Type;
+
+export const ProjectRoomArchiveInput = Schema.Struct({
+  roomId: RoomId,
+  archived: Schema.Boolean,
+});
+export type ProjectRoomArchiveInput = typeof ProjectRoomArchiveInput.Type;
+
+export class ProjectRoomError extends Schema.TaggedError<ProjectRoomError>()("ProjectRoomError", {
+  code: Schema.Literals([
+    "not_found",
+    "conflict",
+    "invalid_input",
+    "policy_blocked",
+    "orchestration_error",
+    "storage_error",
+  ]),
+  message: Schema.String,
+}) {}
+
+export function normalizeRoomHandle(raw: string, fallback = "seat"): RoomHandle {
+  const cleaned = raw
+    .trim()
+    .replace(/[\s@,:;!?()[\]{}"'`]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return (cleaned.length > 0 ? cleaned : fallback) as RoomHandle;
+}
+
+export const PROJECT_ROOM_WS_METHODS = {
+  projectRoomList: "projectRoom.list",
+  projectRoomGet: "projectRoom.get",
+  projectRoomForThread: "projectRoom.forThread",
+  projectRoomSubscribe: "projectRoom.subscribe",
+  projectRoomCreate: "projectRoom.create",
+  projectRoomAddSeat: "projectRoom.addSeat",
+  projectRoomUpdateSeat: "projectRoom.updateSeat",
+  projectRoomRemoveSeat: "projectRoom.removeSeat",
+  projectRoomUpdate: "projectRoom.update",
+  projectRoomMarkOwnerRead: "projectRoom.markOwnerRead",
+  projectRoomPostMessage: "projectRoom.postMessage",
+  projectRoomFeedLead: "projectRoom.feedLead",
+  projectRoomStop: "projectRoom.stop",
+  projectRoomArchive: "projectRoom.archive",
+} as const;
+
+const roomRpcError = Schema.Union([ProjectRoomError, EnvironmentAuthorizationError]);
+
+export const projectRoomRpcs = [
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomList, {
+    payload: ProjectRoomListInput,
+    success: ProjectRoomListResult,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomGet, {
+    payload: ProjectRoomGetInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomForThread, {
+    payload: ProjectRoomForThreadInput,
+    success: ProjectRoomForThreadResult,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomSubscribe, {
+    payload: ProjectRoomSubscribeInput,
+    success: ProjectRoomStreamEvent,
+    error: roomRpcError,
+    stream: true,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomCreate, {
+    payload: ProjectRoomCreateInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomAddSeat, {
+    payload: ProjectRoomAddSeatInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomUpdateSeat, {
+    payload: ProjectRoomUpdateSeatInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomRemoveSeat, {
+    payload: ProjectRoomRemoveSeatInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomUpdate, {
+    payload: ProjectRoomUpdateInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomMarkOwnerRead, {
+    payload: ProjectRoomMarkOwnerReadInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomPostMessage, {
+    payload: ProjectRoomPostMessageInput,
+    success: ProjectRoomPostMessageResult,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomFeedLead, {
+    payload: ProjectRoomFeedLeadInput,
+    success: ProjectRoomFeedLeadResult,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomStop, {
+    payload: ProjectRoomStopInput,
+    success: ProjectRoomStopResult,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomArchive, {
+    payload: ProjectRoomArchiveInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+] as const;

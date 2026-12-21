@@ -298,7 +298,12 @@ import {
   buildExpandedImagePreview,
   type ExpandedImagePreview,
 } from "./ExpandedImagePreview";
-import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
+import { cn, isMacPlatform, newMessageId, randomUUID } from "~/lib/utils";
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { RoomRecipientSwitcher, useActiveRoomSeats } from "../room/RoomRecipientSwitcher";
+import { resolveRoomDirectSendTarget } from "../room/roomInbox.logic";
+import type { RoomSeatId } from "@t3tools/contracts";
 import {
   getComposerPromptLengthValidationMessage,
   getComposerSubmissionValidationMessage,
@@ -1387,6 +1392,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     selectedModelOptionsForDispatch,
   );
+  const roomSeats = useActiveRoomSeats(environmentId, activeThreadId);
+  const [selectedRoomSeatId, setSelectedRoomSeatId] = useState<RoomSeatId | null>(null);
+  const startRoomSeatTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: true,
+  });
+  const activeRoomTarget =
+    activeThreadId !== null && roomSeats.length > 1
+      ? resolveRoomDirectSendTarget({
+          activeThreadId,
+          seats: roomSeats,
+          selectedSeatId: selectedRoomSeatId,
+        })
+      : null;
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
@@ -3082,6 +3100,47 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
       return true;
+    }
+    // Redirect directly to the selected room seat's native thread without waking the lead.
+    if (
+      activeRoomTarget !== null &&
+      activeRoomTarget.isRedirected &&
+      activeThreadId !== null &&
+      !activePendingProgress &&
+      promptRef.current.trim().length > 0
+    ) {
+      const targetSeat = roomSeats.find((seat) => seat.seatId === activeRoomTarget.seatId);
+      if (targetSeat) {
+        event?.preventDefault();
+        const directText = promptRef.current;
+        setComposerDraftPrompt(composerDraftTarget, "");
+        promptRef.current = "";
+        setComposerCursor(0);
+        void startRoomSeatTurn({
+          environmentId,
+          input: {
+            threadId: targetSeat.threadId,
+            message: {
+              messageId: newMessageId(),
+              role: "user",
+              text: directText,
+              attachments: [],
+            },
+            modelSelection: targetSeat.modelSelection ?? selectedModelSelection,
+            runtimeMode: compatibleRuntimeMode,
+            interactionMode: targetSeat.workspaceMode === "read_only" ? "plan" : "default",
+            dispatchMode: targetSeat.letCook ? "queue" : "auto",
+          },
+        }).then((result) => {
+          if (result._tag === "Success") {
+            toastManager.add({
+              type: "info",
+              title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
+            });
+          }
+        });
+        return true;
+      }
     }
     const submission = submitComposerDraft({
       resolve: m,
@@ -5466,6 +5525,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
                   >
                     {composerControls}
+                    <RoomRecipientSwitcher
+                      environmentId={environmentId}
+                      activeThreadId={activeThreadId}
+                      seats={roomSeats}
+                      selectedSeatId={selectedRoomSeatId}
+                      onSelectSeatId={setSelectedRoomSeatId}
+                    />
                   </div>
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
@@ -5537,6 +5603,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     )}
                   >
                     {composerControls}
+                    <RoomRecipientSwitcher
+                      environmentId={environmentId}
+                      activeThreadId={activeThreadId}
+                      seats={roomSeats}
+                      selectedSeatId={selectedRoomSeatId}
+                      onSelectSeatId={setSelectedRoomSeatId}
+                    />
                   </div>
                 </div>
               </div>

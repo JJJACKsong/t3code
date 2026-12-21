@@ -44,17 +44,14 @@ import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { useClientSettings } from "../../hooks/useSettings";
-import {
-  useProject,
-  useProjects,
-  useQuietThreadShell,
-} from "../../state/entities";
+import { useProject, useProjects, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
 import { ThreadTaskTreeCard } from "../../taskboard/ThreadTaskTreeCard";
 import { useSessionTaskTree } from "../../taskboard/useSessionTaskTree";
+import { RoomInboxCard } from "../room/RoomInboxCard";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
@@ -202,23 +199,30 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         .map((item) => item.id)
         .join()}:taskTree=${showTaskTree ? "1" : "0"}`}
       secondaryCard={
-        showTaskTree ? (
-          <ThreadTaskTreeCard
-            environmentId={props.environmentId}
-            threadId={props.threadId}
-            threadTitle={threadShell?.title ?? ""}
-            taskTree={taskTree}
-            allTasks={taskTree.allTasks}
-            parentThread={
-              threadShell
-                ? { projectId: threadShell.projectId, worktreePath: threadShell.worktreePath }
-                : { projectId: props.projectId, worktreePath: props.worktreePath }
-            }
-            parentProject={project}
-            projects={envProjects}
-            visiblePullRequests={visiblePullRequests}
-            gitStatusCwd={props.gitCwd}
-          />
+        (!props.draftId && props.isServerThread && visible.projectRoom) || showTaskTree ? (
+          <>
+            {!props.draftId && props.isServerThread && visible.projectRoom ? (
+              <RoomInboxCard environmentId={props.environmentId} threadId={props.threadId} />
+            ) : null}
+            {showTaskTree ? (
+              <ThreadTaskTreeCard
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                threadTitle={threadShell?.title ?? ""}
+                taskTree={taskTree}
+                allTasks={taskTree.allTasks}
+                parentThread={
+                  threadShell
+                    ? { projectId: threadShell.projectId, worktreePath: threadShell.worktreePath }
+                    : { projectId: props.projectId, worktreePath: props.worktreePath }
+                }
+                parentProject={project}
+                projects={envProjects}
+                visiblePullRequests={visiblePullRequests}
+                gitStatusCwd={props.gitCwd}
+              />
+            ) : null}
+          </>
         ) : undefined
       }
       onContextMenu={(event) => {
