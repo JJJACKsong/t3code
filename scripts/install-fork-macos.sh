@@ -1,77 +1,18 @@
 #!/usr/bin/env bash
+# Run from outside T3. Builds the checked-out source, never pulls or resets local edits.
 set -euo pipefail
-
-# Minimal safe macOS installer for a locally built T3 Code Fork (.app + CLI runtime).
-# Safety invariants:
-#   1. Rejects execution from inside any T3 Code ancestor process (PPID chain + env check).
-#   2. Stages, extracts, signs, and verifies candidate artifacts BEFORE stopping the live service.
-#   3. Confirms launchd bootout truly unloaded the service before touching live binaries.
-#   4. Keeps previous App, CLI, and plist aside and automatically rolls back on any failure.
-#
-# Usage (run from an external terminal such as Ghostty, NOT inside T3 Code):
-#   scripts/install-fork-macos.sh [--app <path-to-.app>] [--cli <path-to-tar.gz-or-dir>] \
-#     [--version 0.1.12] [--sign "T3 Fork Local Signing"] [--dry-run]
-
-LABEL="com.t3tools.t3code.service"
-UID_NUM="$(id -u)"
-DOMAIN="gui/${UID_NUM}"
-SERVICE_TARGET="${DOMAIN}/${LABEL}"
-T3_HOME="${T3CODE_HOME:-${HOME}/.t3}"
-PLIST_PATH="${HOME}/Library/LaunchAgents/${LABEL}.plist"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/fork-macos.sh"
+LABEL=com.t3tools.t3code.service
+DOMAIN="gui/$(id -u)"
+SERVICE_TARGET="$DOMAIN/$LABEL"
+T3_HOME="$HOME/.t3"
+PLIST_PATH="$HOME/Library/LaunchAgents/$LABEL.plist"
 APP_DEST="/Applications/T3 Code Fork.app"
 UV_POOL_SIZE="${T3_UV_THREADPOOL_SIZE:-32}"
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-DEFAULT_VERSION="$(node -e 'const fs=require("fs"); try { console.log(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).version||"0.1.12"); } catch { console.log("0.1.12"); }' "${REPO_ROOT}/apps/server/package.json" 2>/dev/null || echo "0.1.12")"
-
-APP_SRC=""
-CLI_SRC=""
-VERSION="${DEFAULT_VERSION}"
-SIGN_ID="${T3_FORK_SIGN_IDENTITY:-}"
-EXPLICIT_SIGN=0
-DRY_RUN=0
-FORCE_INSIDE=0
-
-usage() {
-  cat <<EOF
-Usage: $(basename "$0") [options]
-
-Options:
-  --app <path>       Path to built "T3 Code Fork.app" to install into /Applications
-  --cli <path>       Path to built CLI runtime (.tar.gz archive or extracted directory containing t3)
-  --version <ver>    Runtime version directory name (default: ${DEFAULT_VERSION})
-  --sign <identity>  macOS codesign identity (or set T3_FORK_SIGN_IDENTITY; auto-detects "T3 Fork Local Signing")
-  --dry-run          Print planned actions without stopping services or modifying files
-  --force-inside     Bypass the guard against running inside a T3 Code session (not recommended)
-  -h, --help         Show this help
-EOF
-}
-
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --app) APP_SRC="${2:?missing value for --app}"; shift 2 ;;
-    --cli) CLI_SRC="${2:?missing value for --cli}"; shift 2 ;;
-    --version) VERSION="${2:?missing value for --version}"; shift 2 ;;
-    --sign) SIGN_ID="${2:?missing value for --sign}"; EXPLICIT_SIGN=1; shift 2 ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    --force-inside) FORCE_INSIDE=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
-  esac
-done
-
-if [ -z "${APP_SRC}" ] && [ -z "${CLI_SRC}" ]; then
-  echo "Error: specify at least one of --app or --cli." >&2
-  usage >&2
-  exit 2
-fi
-
-# Strictly validate --version so TARGET_DIR can never escape runtime/versions.
-if [[ ! "${VERSION}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || [ "${VERSION}" = "." ] || [ "${VERSION}" = ".." ]; then
-  echo "Error: invalid --version '${VERSION}' (allowed: [A-Za-z0-9][A-Za-z0-9._-]{0,63})." >&2
-  exit 2
-fi
+VERSION=$(cd "$REPO_ROOT" && node -p "require('./apps/server/package.json').version")
+APP_SRC="" CLI_SRC="" MODE="" DRY_RUN=0
 
 is_inside_t3_process_tree() {
   if [ -n "${T3_BOOT_SERVICE_UNIT:-}" ] || [ -n "${T3_ACP_MCP_NODE:-}" ]; then
@@ -81,12 +22,12 @@ is_inside_t3_process_tree() {
   local hops=0
   while [ -n "${pid}" ] && [ "${pid}" -gt 1 ] && [ "${hops}" -lt 32 ]; do
     local info ppid cmd
-    info="$(ps -o ppid=,command= -p "${pid}" 2>/dev/null || true)"
-    [ -n "${info}" ] || break
+    info="$(ps -o ppid=,comm= -p "${pid}" 2>/dev/null || true)"
+    [ -n "${info}" ] || return 0
     ppid="$(printf '%s' "${info}" | awk '{print $1}')"
     cmd="$(printf '%s' "${info}" | sed -E 's/^[[:space:]]*[0-9]+[[:space:]]+//')"
     case "${cmd}" in
-      *"T3 Code Fork.app"*|*"t3 __service-launcher"*|*"/t3 serve"*|*"t3 acp-mcp-bridge"*)
+      *"T3 Code Fork.app"*|*/t3|*/t3-acp-mcp-bridge)
         return 0
         ;;
     esac
@@ -94,56 +35,75 @@ is_inside_t3_process_tree() {
     pid="${ppid}"
     hops=$((hops + 1))
   done
-  return 1
+  [ "$pid" != 1 ]
 }
 
-if [ "${FORCE_INSIDE}" -eq 0 ] && [ "${DRY_RUN}" -eq 0 ]; then
-  if is_inside_t3_process_tree; then
-    echo "Refusing to run from inside T3 Code: stopping ${LABEL} would terminate this session." >&2
-    echo "Open an external terminal (e.g. Ghostty) and re-run this script." >&2
-    exit 1
-  fi
+usage() {
+  echo "Usage: $0 --build | --build-only | --verify-only | --app APP --cli DIR_OR_ARCHIVE [--version VERSION] [--dry-run]"
+  echo "  --build       Build current checkout, sign, wait for idle, install and verify."
+  echo "  --build-only  Build, sign and validate temporary copies without installing."
+  echo "  --verify-only Check the installed app, runtime, desktop and T3 Connect."
+}
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --build|--build-only|--verify-only) test -z "$MODE"; MODE="$1"; shift ;;
+    --app) APP_SRC="${2:?missing app}"; shift 2 ;;
+    --cli) CLI_SRC="${2:?missing runtime}"; shift 2 ;;
+    --version) VERSION="${2:?missing version}"; shift 2 ;;
+    --sign) test "${2:-}" = "T3 Fork Local Signing" || exit 2; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+if [ -z "$MODE" ]; then
+  [ -d "$APP_SRC" ] && [ -e "$CLI_SRC" ] || { usage >&2; exit 2; }
+elif [ -n "$APP_SRC$CLI_SRC" ]; then
+  usage >&2; exit 2
 fi
-
-if [ -n "${APP_SRC}" ] && [ ! -d "${APP_SRC}" ]; then
-  echo "Error: --app path not found or not a directory: ${APP_SRC}" >&2
-  exit 1
-fi
-if [ -n "${CLI_SRC}" ] && [ ! -e "${CLI_SRC}" ]; then
-  echo "Error: --cli path not found: ${CLI_SRC}" >&2
-  exit 1
-fi
-
-# Auto-detect persistent local signing certificate if not explicitly passed.
-if [ -z "${SIGN_ID}" ]; then
-  if security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"T3 Fork Local Signing"'; then
-    SIGN_ID="T3 Fork Local Signing"
-  fi
-elif [ "${EXPLICIT_SIGN}" -eq 1 ] && [ "${DRY_RUN}" -eq 0 ]; then
-  if ! security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"${SIGN_ID}\""; then
-    echo "Error: signing identity '${SIGN_ID}' not found in keychain." >&2
-    exit 1
-  fi
-fi
-
-VERSIONS_DIR="${T3_HOME}/runtime/versions"
-TARGET_DIR="${VERSIONS_DIR}/${VERSION}"
-
-echo "Plan:"
-echo "  version     : ${VERSION}"
-echo "  app         : ${APP_SRC:-<skip>} -> ${APP_DEST}"
-echo "  cli         : ${CLI_SRC:-<skip>} -> ${TARGET_DIR}"
-echo "  codesign    : ${SIGN_ID:-<none (ad-hoc kept; create 'T3 Fork Local Signing' cert to persist TCC)>}"
-echo "  plist       : ${PLIST_PATH} (UV_THREADPOOL_SIZE=${UV_POOL_SIZE}; update ProgramArguments=$([ -n "${CLI_SRC}" ] && echo yes || echo no))"
-
-if [ "${DRY_RUN}" -eq 1 ]; then
-  echo "[dry-run] 1. Stage, sign, and verify candidate artifacts before stopping live service"
-  echo "[dry-run] 2. Quit app (if --app) and launchctl bootout --wait ${SERVICE_TARGET} + confirm unloaded"
-  echo "[dry-run] 3. Swap staged artifacts into place while keeping .prev backups for rollback"
-  echo "[dry-run] 4. Atomically update plist (plutil -lint validated) and bootstrap ${SERVICE_TARGET}"
-  echo "[dry-run] 5. Verify running PID, expected binary path, and HTTP 200 on 127.0.0.1:3773"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]] || exit 2
+[[ "${T3CODE_HOME:-$T3_HOME}" == "$T3_HOME" && "$(uname -m)" == arm64 ]] || exit 2
+VERSIONS_DIR="$T3_HOME/runtime/versions"
+TARGET_DIR="$VERSIONS_DIR/$VERSION"
+test -f "$PLIST_PATH"
+resolve_signer
+if [ "$DRY_RUN" = 1 ]; then
+  echo "Plan: ${MODE:-paired artifacts} $VERSION / T3 Fork Local Signing / Connect checks"
+  echo "Installation requires idle tasks and healthy resource checks."
   exit 0
 fi
+if [[ "$MODE" != --verify-only && "$MODE" != --build-only ]]; then
+  if is_inside_t3_process_tree; then
+    echo "Run from a terminal outside T3 to avoid stopping this session." >&2
+    exit 1
+  fi
+fi
+guard_step "Verify local T3 macOS fork release"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/t3-fork.XXXXXXXX")
+LOCK="$T3_HOME/runtime/.fork-update-lock"
+LOCKED=0
+cleanup() {
+  rm -rf "$WORK"
+  if [ "$LOCKED" = 1 ]; then rmdir "$LOCK"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+prepare_connect
+if [ "$MODE" = --verify-only ]; then
+  verify_pair "$APP_DEST" "$TARGET_DIR"
+  verify_live || { echo "T3 Connect or desktop not ready" >&2; exit 1; }
+  echo "Verified installed signature, desktop, Connect authentication and reachability."
+  exit 0
+fi
+mkdir "$LOCK" || { echo "Another update may be running: $LOCK" >&2; exit 1; }
+LOCKED=1
+if [ -n "$MODE" ]; then
+  APP_SRC="$WORK/out/mac-arm64/T3 Code Fork.app"
+  CLI_SRC="$WORK/runtime"
+  build_fork
+fi
+guard_step "Stage and codesign T3 macOS app and runtime"
 
 # Track staging & backup paths for deterministic cleanup / rollback.
 APP_STAGE=""
@@ -173,6 +133,7 @@ rollback() {
   local rc=$?
   trap - EXIT
   if [ "${rc}" -ne 0 ]; then
+    set +e
     echo "ERROR: install failed (exit ${rc}); rolling back..." >&2
     if [ "${SWAPPED}" -eq 1 ]; then
       launchctl bootout --wait "${SERVICE_TARGET}" 2>/dev/null || launchctl bootout "${SERVICE_TARGET}" 2>/dev/null || true
@@ -191,12 +152,14 @@ rollback() {
     if [ "${STOPPED_SERVICE}" -eq 1 ] && [ -f "${PLIST_PATH}" ]; then
       echo "Restoring previous LaunchAgent..." >&2
       launchctl enable "${SERVICE_TARGET}" 2>/dev/null || true
-      launchctl bootstrap "${DOMAIN}" "${PLIST_PATH}" 2>/dev/null || true
+      launchctl bootstrap "${DOMAIN}" "${PLIST_PATH}" || echo "Check LaunchAgent restoration" >&2
+      open "$APP_DEST"
     fi
   fi
   [ -n "${APP_STAGE}" ] && rm -rf "${APP_STAGE}" 2>/dev/null || true
   [ -n "${CLI_STAGE}" ] && rm -rf "${CLI_STAGE}" 2>/dev/null || true
   [ -n "${PLIST_STAGE}" ] && rm -f "${PLIST_STAGE}" 2>/dev/null || true
+  cleanup
   exit "${rc}"
 }
 trap rollback EXIT
@@ -204,8 +167,11 @@ trap rollback EXIT
 # 1. Stage, sign, and verify ALL candidate artifacts BEFORE stopping the running service.
 echo "[1/5] Staging and verifying candidate artifacts (service still running)..."
 if [ -n "${APP_SRC}" ]; then
-  APP_STAGE="/Applications/.T3-Code-Fork.staging.$$"
-  rm -rf "${APP_STAGE}"
+  if [ "$MODE" = --build-only ]; then
+    APP_STAGE="$WORK/test.app"
+  else
+    APP_STAGE=$(mktemp -d "/Applications/.T3-Code-Fork.staging.XXXXXXXX")
+  fi
   ditto "${APP_SRC}" "${APP_STAGE}"
   if [ -n "${SIGN_ID}" ]; then
     sign_app_bundle "${APP_STAGE}" "${SIGN_ID}"
@@ -213,8 +179,12 @@ if [ -n "${APP_SRC}" ]; then
 fi
 
 if [ -n "${CLI_SRC}" ]; then
-  mkdir -p "${VERSIONS_DIR}"
-  CLI_STAGE="$(mktemp -d "${VERSIONS_DIR}/.staging-fork-XXXXXX")"
+  if [ "$MODE" = --build-only ]; then
+    CLI_STAGE="$WORK/test-runtime"
+    mkdir "$CLI_STAGE"
+  else
+    CLI_STAGE="$(mktemp -d "${VERSIONS_DIR}/.staging-fork-XXXXXX")"
+  fi
   if [ -f "${CLI_SRC}" ]; then
     tar -xzf "${CLI_SRC}" -C "${CLI_STAGE}" --strip-components=1
   else
@@ -232,19 +202,31 @@ if [ -n "${CLI_SRC}" ]; then
       codesign --verify --strict "${CLI_STAGE}/resource-monitor/t3-resource-monitor"
     fi
   fi
-  "${CLI_STAGE}/t3" --version >/dev/null
   printf '%s\n' "${VERSION}" > "${CLI_STAGE}/.install-complete"
 fi
 
 if [ -f "${PLIST_PATH}" ]; then
+  verify_pair "$APP_STAGE" "$CLI_STAGE"
+  if [ "$MODE" = --build-only ]; then
+    if [ -n "${T3_FORK_EXPORT_DIR:-}" ]; then
+      mkdir -m 700 "$T3_FORK_EXPORT_DIR"
+      mv "$APP_STAGE" "$T3_FORK_EXPORT_DIR/T3 Code Fork.app"
+      mv "$CLI_STAGE" "$T3_FORK_EXPORT_DIR/runtime"
+    fi
+    echo "Build-only checks passed. Live install unchanged."
+    exit 0
+  fi
   plutil -lint "${PLIST_PATH}" >/dev/null
   PLIST_STAGE="$(mktemp "${PLIST_PATH}.staging.XXXXXX")"
-  python3 - "${PLIST_PATH}" "${PLIST_STAGE}" "${TARGET_DIR}/t3" "${UV_POOL_SIZE}" "$([ -n "${CLI_SRC}" ] && echo 1 || echo 0)" <<'PY'
+  cp -p "$PLIST_PATH" "$WORK/original.plist"
+  /usr/bin/python3 -B - "$WORK/original.plist" "${PLIST_STAGE}" "${TARGET_DIR}/t3" "${UV_POOL_SIZE}" "$([ -n "${CLI_SRC}" ] && echo 1 || echo 0)" <<'PY'
 import plistlib, sys
 src, dst, bin_path, pool_size, update_prog = sys.argv[1:6]
 with open(src, "rb") as f:
     data = plistlib.load(f)
 if update_prog == "1":
+    if "Program" in data:
+        data["Program"] = bin_path
     args = list(data.get("ProgramArguments") or [])
     if args:
         args[0] = bin_path
@@ -260,12 +242,33 @@ PY
   plutil -lint "${PLIST_STAGE}" >/dev/null
 fi
 
-# 2. Stop app (if replacing) and bootout LaunchAgent; verify truly unloaded before touching live files.
-echo "[2/5] Stopping service cleanly (${SERVICE_TARGET})..."
-if [ -n "${APP_SRC}" ]; then
-  osascript -e 'tell application "T3 Code Fork" to quit' 2>/dev/null || true
-  sleep 1
-fi
+test -f "$PLIST_STAGE"
+while true; do
+  wait_idle
+  guard_step "Install signed T3 app and runtime after idle"
+  # A long wait may have spanned another install or a new task.
+  cmp -s "$PLIST_PATH" "$WORK/original.plist" || { echo "LaunchAgent changed, retry." >&2; exit 1; }
+  n=$(task_count)
+  [ "$n" = 0 ] || continue
+  echo "[2/5] Closing the desktop after idle checks..."
+  pid=$(desktop_pid)
+  if [ -n "$pid" ]; then
+    osascript -e 'tell application "/Applications/T3 Code Fork.app" to quit'
+    for _ in {1..20}; do
+      pid=$(desktop_pid)
+      [ -n "$pid" ] || break
+      sleep 1
+    done
+    [ -z "$pid" ] || { echo "T3 is still running" >&2; exit 1; }
+  fi
+  # Recheck while the daemon is still serving remote devices.
+  if ! n=$(task_count); then
+    open "$APP_DEST"
+    exit 1
+  fi
+  [ "$n" = 0 ] && break
+  open "$APP_DEST"
+done
 
 if launchctl print "${SERVICE_TARGET}" >/dev/null 2>&1; then
   STOPPED_SERVICE=1
@@ -289,8 +292,8 @@ echo "[3/5] Swapping artifacts into place (with rollback backups)..."
 SWAPPED=1
 if [ -n "${APP_STAGE}" ]; then
   if [ -e "${APP_DEST}" ]; then
+    test ! -e "/Applications/.T3-Code-Fork.prev.$$"
     APP_BACKUP="/Applications/.T3-Code-Fork.prev.$$"
-    rm -rf "${APP_BACKUP}"
     mv "${APP_DEST}" "${APP_BACKUP}"
   fi
   mv "${APP_STAGE}" "${APP_DEST}"
@@ -299,8 +302,8 @@ fi
 
 if [ -n "${CLI_STAGE}" ]; then
   if [ -e "${TARGET_DIR}" ]; then
+    test ! -e "${VERSIONS_DIR}/.prev-${VERSION}-$$"
     CLI_BACKUP="${VERSIONS_DIR}/.prev-${VERSION}-$$"
-    rm -rf "${CLI_BACKUP}"
     mv "${TARGET_DIR}" "${CLI_BACKUP}"
   fi
   mv "${CLI_STAGE}" "${TARGET_DIR}"
@@ -308,8 +311,9 @@ if [ -n "${CLI_STAGE}" ]; then
 fi
 
 if [ -n "${PLIST_STAGE}" ]; then
-  PLIST_BACKUP="${PLIST_PATH}.prev.$$"
-  cp -p "${PLIST_PATH}" "${PLIST_BACKUP}"
+  test ! -e "${PLIST_PATH}.prev.$$"
+  cp -p "$PLIST_PATH" "$PLIST_PATH.prev.$$"
+  PLIST_BACKUP="$PLIST_PATH.prev.$$"
   mv "${PLIST_STAGE}" "${PLIST_PATH}"
   PLIST_STAGE=""
 fi
@@ -320,7 +324,8 @@ if [ -f "${PLIST_PATH}" ]; then
   launchctl enable "${SERVICE_TARGET}" || true
   launchctl bootstrap "${DOMAIN}" "${PLIST_PATH}"
 else
-  echo "WARN: ${PLIST_PATH} not found; run 't3 service install' once first." >&2
+  echo "LaunchAgent missing" >&2
+  exit 1
 fi
 
 # 5. Verify process identity, binary path, and HTTP health before discarding backups.
@@ -329,9 +334,9 @@ if [ -f "${PLIST_PATH}" ]; then
   healthy=0
   for _ in $(seq 1 15); do
     info="$(launchctl print "${SERVICE_TARGET}" 2>/dev/null || true)"
-    if printf '%s' "${info}" | grep -q 'state = running' \
-      && curl -fsS --max-time 2 http://127.0.0.1:3773/ >/dev/null 2>&1; then
-      if [ -z "${CLI_SRC}" ] || printf '%s' "${info}" | grep -Fq "program = ${TARGET_DIR}/t3"; then
+    if [[ "$info" == *"state = running"* ]] \
+      && curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:3773/ >/dev/null 2>&1; then
+      if [ -z "${CLI_SRC}" ] || [[ "$info" == *"program = $TARGET_DIR/t3"$'\n'* ]]; then
         healthy=1
         break
       fi
@@ -344,8 +349,21 @@ if [ -f "${PLIST_PATH}" ]; then
   fi
 fi
 
-# Verification succeeded: remove rollback backups.
-[ -n "${APP_BACKUP}" ] && rm -rf "${APP_BACKUP}" 2>/dev/null || true
-[ -n "${CLI_BACKUP}" ] && rm -rf "${CLI_BACKUP}" 2>/dev/null || true
-[ -n "${PLIST_BACKUP}" ] && rm -f "${PLIST_BACKUP}" 2>/dev/null || true
-echo "OK: installed cleanly and verified running on http://127.0.0.1:3773/."
+# Never restart a newly healthy service just because the keychain or relay is slow.
+# Structural failures above roll back. Keep recovery copies on postflight failure.
+trap cleanup EXIT
+verify_pair "$APP_DEST" "$TARGET_DIR"
+open "$APP_DEST"
+for _ in {1..30}; do
+  if verify_live; then
+    [ -z "$APP_BACKUP" ] || rm -rf "$APP_BACKUP"
+    [ -z "$CLI_BACKUP" ] || rm -rf "$CLI_BACKUP"
+    [ -z "$PLIST_BACKUP" ] || rm -f "$PLIST_BACKUP"
+    echo "Installed and verified fixed signature, desktop, Connect authentication and reachability."
+    exit 0
+  fi
+  sleep 3
+done
+echo "Installed, but desktop or Connect not verified. Check Keychain, then run --verify-only." >&2
+echo "Recovery copies retained: $APP_BACKUP $CLI_BACKUP $PLIST_BACKUP" >&2
+exit 1

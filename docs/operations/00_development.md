@@ -109,6 +109,30 @@ sudo dnf install gcc gcc-c++ make libsecret-devel pkgconf-pkg-config ImageMagick
 sudo pacman -S base-devel libsecret pkgconf imagemagick gtk3 nss alsa-lib mesa
 ```
 
+### Updating the local Apple Silicon T3 Code Fork
+
+Use an external terminal with the desired revision checked out and dependencies installed.
+Run `scripts/install-fork-macos.sh --build` from the repository root. It builds the current
+checkout, including the local Mac fork branding in the desktop builder. It does not pull,
+stash or reset changes. This is an update path for the existing signed fork and its
+LaunchAgent, with the local host guard and the matching T3 Fork Local Signing identity.
+Keep the signing key in the login keychain. A missing or changed identity blocks installation.
+
+Use `--build-only` to package and sign disposable copies, or `--verify-only` to check the
+running version without replacing it. Run `scripts/test-fork-macos.sh` for offline checks.
+To retain a signed pair, set `T3_FORK_EXPORT_DIR` to a new directory under a private
+temporary directory for `--build-only`. Install it from an external terminal with
+`scripts/install-fork-macos.sh --app "$dir/T3 Code Fork.app" --cli "$dir/runtime" --version 0.1.17`.
+Use the actual pair version. For a baseline from an older checkout, pass its installed
+version to `--verify-only --version VERSION`. Building requires Cargo or a matching
+Apple Silicon resource monitor built from this revision.
+The installer requires a matching desktop and runtime pair, loads the public Connect
+defaults from `.env.example`, verifies both clients, and waits for idle before replacement.
+A failed service startup triggers rollback. If the service starts but the desktop or
+Connect check fails, recovery copies remain in place. Check Keychain and network access,
+then run `--verify-only`. Verification checks the renderer, current authorization, link and
+remote reachability. It does not sign out or initiate a new interactive login.
+
 ### macOS DMG prerequisites
 
 Install Xcode Command Line Tools (`xcode-select --install`) and Rust. For cross-arch/universal builds:
