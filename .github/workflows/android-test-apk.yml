@@ -23,11 +23,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-ci-deps
         with:
-          node-version: "24"
-      - run: corepack enable
-      - run: pnpm install --frozen-lockfile
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
       - name: Install native build dependencies
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"'
       - name: Configure T3 Connect from upstream public client settings
@@ -35,7 +33,7 @@ jobs:
           for key in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_RELAY_URL; do
             grep -E "^${key}=.+" .env.example >> "$GITHUB_ENV"
           done
-      - run: pnpm exec expo prebuild --platform android --no-install
+      - run: vp pm exec expo prebuild --platform android --no-install
         working-directory: apps/mobile
       - name: Build standalone ARM64 APK
         working-directory: apps/mobile/android
