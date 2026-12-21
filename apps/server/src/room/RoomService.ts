@@ -3,6 +3,7 @@ import {
   IsoDateTime,
   MessageId,
   isDelegatedAppThread,
+  isOrchestrationV2WorkActive,
   normalizeRoomHandle,
   type ModelSelection,
   type OrchestrationV2Run,
@@ -43,16 +44,19 @@ import {
   type RoomSeatState,
   type RoomVisibility,
   type RoomWorkspaceMode,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   monitorHoldsWakeCompletion,
+  turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -220,10 +224,37 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSink.EventSinkV2;
     const envIdentity = yield* ServerEnvironment.ServerEnvironmentIdentity;
     const random = yield* SecureRandom.SecureRandom;
+    const serviceScope = yield* Effect.scope;
 
     const updatesPubSub = yield* PubSub.unbounded<RoomId>();
     const lastNotifyByRoom = new Map<RoomId, number>();
-    let observerFiber: Fiber.Fiber<void, unknown> | null = null;
+    const flushTimersByRoom = new Map<RoomId, Fiber.Fiber<void, never>>();
+    let observerFiber: Fiber.Fiber<void, never> | null = null;
+    let observerStarting = false;
+
+    const cancelFlushTimer = (roomId: RoomId) => {
+      const existing = flushTimersByRoom.get(roomId);
+      if (existing !== undefined) {
+        flushTimersByRoom.delete(roomId);
+        return Fiber.interrupt(existing).pipe(Effect.ignore);
+      }
+      return Effect.void;
+    };
+
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        const fibers = [...flushTimersByRoom.values()];
+        flushTimersByRoom.clear();
+        for (const fiber of fibers) {
+          yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+        }
+        if (observerFiber !== null) {
+          const active = observerFiber;
+          observerFiber = null;
+          yield* Fiber.interrupt(active).pipe(Effect.ignore);
+        }
+      }),
+    );
 
     const nextId = (prefix: string) =>
       random.uuidV4().pipe(
@@ -231,8 +262,39 @@ export const layer: Layer.Layer<
         Effect.map((uuid) => `${prefix}_${uuid}`),
       );
 
-    const publishUpdate = (roomId: RoomId) =>
-      PubSub.publish(updatesPubSub, roomId).pipe(Effect.asVoid);
+    const publishUpdate = Effect.fn("RoomService.publishUpdate")(function* (roomId: RoomId) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      lastNotifyByRoom.set(roomId, nowMs);
+      yield* cancelFlushTimer(roomId);
+      yield* PubSub.publish(updatesPubSub, roomId).pipe(Effect.asVoid);
+    });
+
+    // Throttles noisy progress events while guaranteeing a trailing flush for the final state.
+    const scheduleThrottledUpdate = Effect.fn("RoomService.scheduleThrottledUpdate")(function* (
+      roomId: RoomId,
+    ) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const lastMs = lastNotifyByRoom.get(roomId) ?? 0;
+      const elapsed = nowMs - lastMs;
+      if (elapsed >= 400) {
+        yield* publishUpdate(roomId);
+        return;
+      }
+      if (flushTimersByRoom.has(roomId)) {
+        return;
+      }
+      const delayMs = Math.max(10, 400 - elapsed);
+      const timerFiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            flushTimersByRoom.delete(roomId);
+            return publishUpdate(roomId);
+          }),
+        ),
+        Effect.forkIn(serviceScope),
+      );
+      flushTimersByRoom.set(roomId, timerFiber);
+    });
 
     const resolveProjectTitle = (projectId: ProjectRoom["projectId"]) =>
       projects.getById(projectId, { includeDeleted: true }).pipe(
@@ -257,6 +319,8 @@ export const layer: Layer.Layer<
       let state: RoomSeatState = "idle";
       let threadTitle = seat.name || `@${seat.handle}`;
       let modelSelection: ModelSelection | null = null;
+      let runtimeMode: ProjectRoomSeatView["runtimeMode"];
+      let interactionMode: ProjectRoomSeatView["interactionMode"];
       let worktreePath: string | null = null;
       let branch: string | null = null;
       let activeRunSummary: string | null = null;
@@ -264,6 +328,8 @@ export const layer: Layer.Layer<
       if (records !== null) {
         threadTitle = records.thread.title;
         modelSelection = records.thread.modelSelection;
+        runtimeMode = records.thread.runtimeMode;
+        interactionMode = records.thread.interactionMode;
         worktreePath = records.thread.worktreePath;
         branch = records.thread.branch;
 
@@ -306,6 +372,8 @@ export const layer: Layer.Layer<
           threadTitle,
           projectTitle,
           modelSelection,
+          ...(runtimeMode === undefined ? {} : { runtimeMode }),
+          ...(interactionMode === undefined ? {} : { interactionMode }),
           state,
           activeRunSummary,
           unreadCount,
@@ -336,6 +404,7 @@ export const layer: Layer.Layer<
           roomId,
           afterSeq: options?.afterSeq ?? 0,
           limit: options?.limit ?? 100,
+          latest: options?.afterSeq === undefined,
         }),
         store.getLatestSeq(roomId),
         store.countUnreadForOwner({ roomId, ownerLastReadSeq: room.ownerLastReadSeq }),
@@ -412,9 +481,15 @@ export const layer: Layer.Layer<
 
     const findForThread: RoomServiceShape["findForThread"] = Effect.fn("RoomService.findForThread")(
       function* (input) {
-        const found = yield* store.findActiveSeatByThread(input.threadId);
-        if (found === null) return { room: null };
-        return { room: yield* buildSummary(found.room) };
+        const active = yield* store.findActiveSeatByThread(input.threadId);
+        if (active !== null) {
+          return { room: yield* buildSummary(active.room), archivedRoom: null };
+        }
+        const archived = yield* store.findSeatByThread(input.threadId, { includeArchived: true });
+        if (archived !== null && archived.room.archivedAt !== null) {
+          return { room: null, archivedRoom: yield* buildSummary(archived.room) };
+        }
+        return { room: null, archivedRoom: null };
       },
     );
 
@@ -522,7 +597,9 @@ export const layer: Layer.Layer<
             title: `@${input.displayName} · ${targetProject.title}`,
             titleRenamed: true,
             modelSelection: input.modelSelection,
-            runtimeMode: leadThread.runtimeMode,
+            // Read-only seats must enforce read-only sandbox defaults instead of inheriting lead full-access.
+            runtimeMode:
+              input.workspaceMode === "read_only" ? "approval-required" : leadThread.runtimeMode,
             interactionMode:
               input.workspaceMode === "read_only" ? "plan" : leadThread.interactionMode,
             workspaceStrategy,
@@ -557,6 +634,9 @@ export const layer: Layer.Layer<
         const leadThread = yield* ensureTopLevelThread(input.threadId);
         const environmentId = yield* envIdentity.getEnvironmentId;
         const now = yield* nowIso;
+        const joinedEventSequence = yield* eventSink
+          .latestSequence()
+          .pipe(Effect.orElseSucceed(() => 0));
         const leadHandle = input.leadHandle ?? ("lead" as RoomHandle);
         const leadName = input.leadName?.trim() || leadHandle;
         const wakePolicy = input.wakePolicy ?? "bench_only";
@@ -577,6 +657,7 @@ export const layer: Layer.Layer<
             environmentId,
             threadId: leadThread.id,
             letCook: true,
+            joinedEventSequence,
           },
           now,
         });
@@ -632,6 +713,12 @@ export const layer: Layer.Layer<
         let actualProjectId = targetProjectId;
         if (input.threadId !== undefined) {
           const existingThread = yield* ensureTopLevelThread(input.threadId);
+          if (workspaceMode === "read_only" && existingThread.runtimeMode !== "approval-required") {
+            return yield* new ProjectRoomError({
+              code: "policy_blocked",
+              message: `Existing thread ${existingThread.id} has runtimeMode "${existingThread.runtimeMode}" which grants write access. Switch it to approval-required or attach with workspaceMode "worktree".`,
+            });
+          }
           const alreadyInRoom = yield* store.findActiveSeatByThread(existingThread.id);
           if (alreadyInRoom !== null) {
             return yield* new ProjectRoomError({
@@ -660,6 +747,9 @@ export const layer: Layer.Layer<
         }
 
         const latestSeq = yield* store.getLatestSeq(room.id);
+        const joinedEventSequence = yield* eventSink
+          .latestSequence()
+          .pipe(Effect.orElseSucceed(() => 0));
         const { seat } = yield* store.addSeat({
           roomId: room.id,
           handle,
@@ -672,22 +762,23 @@ export const layer: Layer.Layer<
           workspaceMode,
           letCook: input.letCook ?? false,
           lastSeenSeq: latestSeq,
+          joinedEventSequence,
           now,
         });
 
-        yield* store.appendEntry({
+        const entry = yield* store.appendEntry({
           roomId: room.id,
           kind: "system",
           fromSeatId: seat.seatId,
           fromHandle: "system",
           toHandles: [handle],
-          wokenHandles: input.initialPrompt ? [handle] : [],
+          wokenHandles: [],
           visibility: "room",
           text: `@${handle} 入席（${workspaceMode === "read_only" ? "只读共享" : "独立 worktree"}）${seat.responsibility ? `：${seat.responsibility}` : ""}。`,
           now,
         });
 
-        // If attaching an existing thread with an initialPrompt, deliver directly to that seat only.
+        // Confirm initial prompt delivery before recording `handle` as woken.
         if (input.threadId !== undefined && input.initialPrompt !== undefined) {
           yield* threads
             .sendToThread({
@@ -701,7 +792,16 @@ export const layer: Layer.Layer<
               createdBy: "user",
               creationSource: "web",
             })
-            .pipe(Effect.ignore);
+            .pipe(
+              Effect.tap(() =>
+                store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles: [handle] }),
+              ),
+              Effect.mapError((cause) =>
+                toOrchestrationError(`Failed to deliver initial prompt to @${handle}`, cause),
+              ),
+            );
+        } else if (input.initialPrompt !== undefined) {
+          yield* store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles: [handle] });
         }
 
         yield* publishUpdate(room.id);
@@ -793,7 +893,7 @@ export const layer: Layer.Layer<
         kind: "agent_post",
         fromHandle: "owner",
         toHandles: targetSeats.map((s) => s.handle),
-        wokenHandles: targetSeats.map((s) => s.handle),
+        wokenHandles: [],
         visibility,
         text: input.text,
         now,
@@ -816,13 +916,27 @@ export const layer: Layer.Layer<
           })
           .pipe(
             Effect.tap(() => Effect.sync(() => wokenHandles.push(seat.handle))),
-            Effect.catch(() => Effect.sync(() => skippedHandles.push(seat.handle))),
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to wake room seat from owner message", {
+                roomId: room.id,
+                handle: seat.handle,
+                cause,
+              }).pipe(Effect.andThen(Effect.sync(() => skippedHandles.push(seat.handle)))),
+            ),
           );
       }
 
+      const persistedEntry =
+        wokenHandles.length > 0
+          ? ((yield* store.updateEntryWokenHandles({
+              entryId: entry.id,
+              wokenHandles,
+            })) ?? entry)
+          : entry;
+
       yield* publishUpdate(room.id);
       const snapshot = yield* buildSnapshot(room.id);
-      return { entry, wokenHandles, skippedHandles, snapshot };
+      return { entry: persistedEntry, wokenHandles, skippedHandles, snapshot };
     });
 
     const feedLead: RoomServiceShape["feedLead"] = Effect.fn("RoomService.feedLead")(
@@ -861,12 +975,13 @@ export const layer: Layer.Layer<
           kind: "lead_feed",
           fromHandle: "owner",
           toHandles: [lead.handle],
-          wokenHandles: wakesLead ? [lead.handle] : [],
+          wokenHandles: [],
           visibility: "room",
           text: input.summary,
           now,
         });
 
+        let persistedEntry = entry;
         if (wakesLead) {
           yield* threads
             .sendToThread({
@@ -880,12 +995,53 @@ export const layer: Layer.Layer<
               createdBy: "user",
               creationSource: "web",
             })
-            .pipe(Effect.ignore);
+            .pipe(
+              Effect.mapError((cause) =>
+                toOrchestrationError(`Failed to deliver feed to room lead @${lead.handle}`, cause),
+              ),
+            );
+          persistedEntry =
+            (yield* store.updateEntryWokenHandles({
+              entryId: entry.id,
+              wokenHandles: [lead.handle],
+            })) ?? entry;
         }
 
         yield* publishUpdate(room.id);
         const snapshot = yield* buildSnapshot(room.id);
-        return { entry, appliedMode: input.mode, snapshot };
+        return { entry: persistedEntry, appliedMode: input.mode, snapshot };
+      },
+    );
+
+    // Shared wake guardrail enforcing self-wake ban, wakePolicy, letCook, and atomic hop budget.
+    const checkAndReserveAgentWake = Effect.fn("RoomService.checkAndReserveAgentWake")(
+      function* (input: {
+        readonly room: ProjectRoom;
+        readonly caller: ProjectRoomSeat;
+        readonly target: ProjectRoomSeat;
+        readonly now: IsoDateTime;
+      }) {
+        if (input.target.seatId === input.caller.seatId) {
+          return { allowed: false as const, reason: "self_wake" as const };
+        }
+        if (input.room.wakePolicy === "human_only") {
+          return { allowed: false as const, reason: "human_only" as const };
+        }
+        if (input.target.letCook) {
+          return { allowed: false as const, reason: "let_cook" as const };
+        }
+        if (input.room.wakePolicy === "bench_only" && input.target.role === "lead") {
+          return { allowed: false as const, reason: "bench_only" as const };
+        }
+        const reserved = yield* store.reserveHopBudget({
+          roomId: input.room.id,
+          count: 1,
+          now: input.now,
+        });
+        if (!reserved) {
+          return { allowed: false as const, reason: "hop_budget" as const };
+        }
+        return { allowed: true as const, reason: null };
       },
     );
 
@@ -907,6 +1063,7 @@ export const layer: Layer.Layer<
           });
         }
 
+        const now = yield* nowIso;
         const wakeMode: RoomAgentWakeMode = input.wakeMode ?? "none";
         const visibility: RoomVisibility = input.visibility ?? "room";
         const requested = new Set((input.toHandles ?? []).map((h) => h.toLowerCase()));
@@ -914,7 +1071,7 @@ export const layer: Layer.Layer<
           (s) => s.seatId !== caller.seatId && requested.has(s.handle.toLowerCase()),
         );
 
-        const allowed: ProjectRoomSeat[] = [];
+        const reservedTargets: ProjectRoomSeat[] = [];
         const proposed: ProjectRoomSeat[] = [];
         let policyNote = "Posted passively (woke nobody).";
 
@@ -922,37 +1079,25 @@ export const layer: Layer.Layer<
           proposed.push(...candidateSeats);
           policyNote = `Proposed waking ${proposed.map((s) => `@${s.handle}`).join(", ")}.`;
         } else if (wakeMode === "respect_policy" && candidateSeats.length > 0) {
-          let remaining = Math.max(0, room.hopBudgetPerHumanTurn - room.hopsUsedSinceHuman);
           for (const target of candidateSeats) {
-            const blocked =
-              room.wakePolicy === "human_only" ||
-              target.letCook ||
-              (room.wakePolicy === "bench_only" && target.role === "lead") ||
-              remaining <= 0;
-            if (blocked) {
-              proposed.push(target);
+            const guard = yield* checkAndReserveAgentWake({ room, caller, target, now });
+            if (guard.allowed) {
+              reservedTargets.push(target);
             } else {
-              allowed.push(target);
-              remaining -= 1;
+              proposed.push(target);
             }
-          }
-          if (allowed.length > 0 && proposed.length > 0) {
-            policyNote = `Woke ${allowed.map((s) => `@${s.handle}`).join(", ")}; held ${proposed.map((s) => `@${s.handle}`).join(", ")} (letCook/policy/budget).`;
-          } else if (allowed.length > 0) {
-            policyNote = `Woke ${allowed.map((s) => `@${s.handle}`).join(", ")}.`;
-          } else if (proposed.length > 0) {
-            policyNote = `Held for owner approval (letCook/policy/budget): ${proposed.map((s) => `@${s.handle}`).join(", ")}.`;
           }
         }
 
-        const now = yield* nowIso;
+        // Write entry with empty wokenHandles first; only confirmed deliveries are recorded as woken.
         const entry = yield* store.appendEntry({
           roomId: room.id,
-          kind: proposed.length > 0 && allowed.length === 0 ? "handoff_proposal" : "agent_post",
+          kind:
+            proposed.length > 0 && reservedTargets.length === 0 ? "handoff_proposal" : "agent_post",
           fromSeatId: caller.seatId,
           fromHandle: caller.handle,
           toHandles: candidateSeats.map((s) => s.handle),
-          wokenHandles: allowed.map((s) => s.handle),
+          wokenHandles: [],
           proposedWakeHandles: proposed.map((s) => s.handle),
           visibility,
           sourceThreadId: caller.threadId,
@@ -960,39 +1105,64 @@ export const layer: Layer.Layer<
           now,
         });
 
-        yield* store.advanceSeatCursor({
-          roomId: room.id,
-          seatId: caller.seatId,
-          seq: entry.seq,
-          directoryVersionSeen: room.directoryVersion,
-        });
-
         const wokenHandles: string[] = [];
-        if (allowed.length > 0) {
-          yield* store.incrementHopsUsed({ roomId: room.id, delta: allowed.length, now });
-          for (const target of allowed) {
-            yield* threads
-              .sendToThread({
-                projectId: target.targetProjectId,
-                commandId: (yield* nextId("cmd")) as CommandId,
-                threadId: target.threadId,
-                messageId: (yield* nextId("msg")) as MessageId,
-                text: input.text,
-                attachments: [],
-                mode: "auto",
-                createdBy: "agent",
-                creationSource: "mcp",
-              })
-              .pipe(
-                Effect.tap(() => Effect.sync(() => wokenHandles.push(target.handle))),
-                Effect.ignore,
-              );
+        const failedHandles: string[] = [];
+        for (const target of reservedTargets) {
+          yield* threads
+            .sendToThread({
+              projectId: target.targetProjectId,
+              commandId: (yield* nextId("cmd")) as CommandId,
+              threadId: target.threadId,
+              messageId: (yield* nextId("msg")) as MessageId,
+              text: input.text,
+              attachments: [],
+              mode: "auto",
+              createdBy: "agent",
+              creationSource: "mcp",
+            })
+            .pipe(
+              Effect.tap(() => Effect.sync(() => wokenHandles.push(target.handle))),
+              Effect.catch((cause) =>
+                Effect.gen(function* () {
+                  failedHandles.push(target.handle);
+                  yield* store.releaseHopBudget({ roomId: room.id, count: 1, now });
+                  yield* Effect.logWarning("Failed to wake room seat from agentPost", {
+                    roomId: room.id,
+                    handle: target.handle,
+                    cause,
+                  });
+                }),
+              ),
+            );
+        }
+
+        const persistedEntry =
+          wokenHandles.length > 0
+            ? ((yield* store.updateEntryWokenHandles({
+                entryId: entry.id,
+                wokenHandles,
+              })) ?? entry)
+            : entry;
+
+        if (wakeMode === "respect_policy" && candidateSeats.length > 0) {
+          const notes: string[] = [];
+          if (wokenHandles.length > 0) {
+            notes.push(`Woke ${wokenHandles.map((h) => `@${h}`).join(", ")}`);
           }
+          if (proposed.length > 0) {
+            notes.push(
+              `held ${proposed.map((s) => `@${s.handle}`).join(", ")} (letCook/policy/budget)`,
+            );
+          }
+          if (failedHandles.length > 0) {
+            notes.push(`failed to deliver to ${failedHandles.map((h) => `@${h}`).join(", ")}`);
+          }
+          policyNote = notes.length > 0 ? `${notes.join("; ")}.` : policyNote;
         }
 
         yield* publishUpdate(room.id);
         return {
-          entry,
+          entry: persistedEntry,
           wokenHandles,
           proposedHandles: proposed.map((s) => s.handle),
           policyNote,
@@ -1035,8 +1205,11 @@ export const layer: Layer.Layer<
           });
         }
 
-        const requiresOwnerApproval =
-          effectiveMode !== "passive_pin" && (room.wakePolicy === "human_only" || lead.letCook);
+        const guard =
+          effectiveMode === "passive_pin"
+            ? { allowed: false as const, reason: null }
+            : yield* checkAndReserveAgentWake({ room, caller, target: lead, now });
+        const requiresOwnerApproval = effectiveMode !== "passive_pin" && !guard.allowed;
 
         const entry = yield* store.appendEntry({
           roomId: room.id,
@@ -1044,8 +1217,7 @@ export const layer: Layer.Layer<
           fromSeatId: caller.seatId,
           fromHandle: caller.handle,
           toHandles: [lead.handle],
-          wokenHandles:
-            !requiresOwnerApproval && effectiveMode !== "passive_pin" ? [lead.handle] : [],
+          wokenHandles: [],
           proposedWakeHandles: requiresOwnerApproval ? [lead.handle] : [],
           visibility: "room",
           sourceThreadId: caller.threadId,
@@ -1053,7 +1225,8 @@ export const layer: Layer.Layer<
           now,
         });
 
-        if (!requiresOwnerApproval && effectiveMode !== "passive_pin") {
+        let persistedEntry = entry;
+        if (guard.allowed && effectiveMode !== "passive_pin") {
           yield* threads
             .sendToThread({
               projectId: lead.targetProjectId,
@@ -1066,12 +1239,24 @@ export const layer: Layer.Layer<
               createdBy: "agent",
               creationSource: "mcp",
             })
-            .pipe(Effect.ignore);
+            .pipe(
+              Effect.tapError(() =>
+                store.releaseHopBudget({ roomId: room.id, count: 1, now }).pipe(Effect.ignore),
+              ),
+              Effect.mapError((cause) =>
+                toOrchestrationError(`Failed to deliver feed to room lead @${lead.handle}`, cause),
+              ),
+            );
+          persistedEntry =
+            (yield* store.updateEntryWokenHandles({
+              entryId: entry.id,
+              wokenHandles: [lead.handle],
+            })) ?? entry;
         }
 
         yield* publishUpdate(room.id);
         const snapshot = yield* buildSnapshot(room.id);
-        return { entry, appliedMode: effectiveMode, snapshot };
+        return { entry: persistedEntry, appliedMode: effectiveMode, snapshot };
       },
     );
 
@@ -1101,28 +1286,39 @@ export const layer: Layer.Layer<
             message: `Seat @${input.targetHandle} not found in room.`,
           });
         }
-        if (target.letCook) {
+
+        const now = yield* nowIso;
+        const guard = yield* checkAndReserveAgentWake({ room, caller, target, now });
+        if (!guard.allowed) {
+          const reasonMessage =
+            guard.reason === "self_wake"
+              ? "A seat cannot wake itself."
+              : guard.reason === "human_only"
+                ? "Room wakePolicy is human_only; agents cannot wake seats directly."
+                : guard.reason === "bench_only"
+                  ? "Room wakePolicy is bench_only; agents cannot wake the room lead directly. Use t3_room_feed_lead."
+                  : guard.reason === "let_cook"
+                    ? `Seat @${target.handle} has letCook protection enabled. Use t3_room_feed_lead or passive t3_room_post instead.`
+                    : `Room hop budget (${room.hopBudgetPerHumanTurn}) exhausted since the last human message.`;
           return yield* new ProjectRoomError({
             code: "policy_blocked",
-            message: `Seat @${target.handle} has letCook protection enabled. Use t3_room_feed_lead or passive t3_room_post instead.`,
+            message: reasonMessage,
           });
         }
 
-        const now = yield* nowIso;
         const entry = yield* store.appendEntry({
           roomId: room.id,
           kind: "agent_post",
           fromSeatId: caller.seatId,
           fromHandle: caller.handle,
           toHandles: [target.handle],
-          wokenHandles: [target.handle],
+          wokenHandles: [],
           visibility: input.visibility ?? "private",
           sourceThreadId: caller.threadId,
           text: input.text,
           now,
         });
 
-        let woken = false;
         yield* threads
           .sendToThread({
             projectId: target.targetProjectId,
@@ -1136,20 +1332,26 @@ export const layer: Layer.Layer<
             creationSource: "mcp",
           })
           .pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                woken = true;
-              }),
+            Effect.tapError(() =>
+              store.releaseHopBudget({ roomId: room.id, count: 1, now }).pipe(Effect.ignore),
             ),
-            Effect.ignore,
+            Effect.mapError((cause) =>
+              toOrchestrationError(`Failed to deliver message to @${target.handle}`, cause),
+            ),
           );
+
+        const persistedEntry =
+          (yield* store.updateEntryWokenHandles({
+            entryId: entry.id,
+            wokenHandles: [target.handle],
+          })) ?? entry;
 
         yield* publishUpdate(room.id);
         return {
-          entry,
+          entry: persistedEntry,
           targetHandle: target.handle,
           targetThreadId: target.threadId,
-          woken,
+          woken: true,
         };
       },
     );
@@ -1211,165 +1413,257 @@ export const layer: Layer.Layer<
       },
     );
 
+    const tryProjectTurnSummary = Effect.fn("RoomService.tryProjectTurnSummary")(function* (input: {
+      readonly room: ProjectRoom;
+      readonly seat: ProjectRoomSeat;
+      readonly eventSequence: number;
+      readonly explicitRunId?: RunId | undefined;
+      readonly explicitRunStatus?: "completed" | "failed" | "interrupted" | undefined;
+    }) {
+      if (input.eventSequence < (input.seat.joinedEventSequence ?? 0)) {
+        return false;
+      }
+      const records = yield* threads
+        .getThreadRecords(input.seat.threadId, [
+          "runs",
+          "providerThreads",
+          "turnItems",
+          "runtimeRequests",
+        ])
+        .pipe(Effect.orElseSucceed(() => null));
+      if (records === null) return false;
+
+      const hasActiveRun = records.runs.some(isRunLive);
+      if (hasActiveRun) {
+        return false;
+      }
+
+      const sortedRuns = [...records.runs]
+        .filter((r) => r.status !== "rolled_back")
+        .toSorted((a, b) => a.ordinal - b.ordinal);
+      const targetRun =
+        input.explicitRunId !== undefined
+          ? records.runs.find((r) => r.id === input.explicitRunId)
+          : sortedRuns.at(-1);
+      if (targetRun === undefined) return false;
+
+      // Only project runs that are still in a valid terminal state (not rolled back / cancelled).
+      if (
+        targetRun.status !== "completed" &&
+        targetRun.status !== "failed" &&
+        targetRun.status !== "interrupted"
+      ) {
+        return false;
+      }
+      if (input.explicitRunStatus !== undefined && targetRun.status !== input.explicitRunStatus) {
+        return false;
+      }
+
+      const pendingWork = derivePendingBackgroundWork({
+        latestRun: targetRun,
+        providerThreads: records.providerThreads,
+        turnItems: records.turnItems,
+        hasActiveRun,
+        runs: sortedRuns,
+        pullRequests: records.thread.pullRequests,
+      });
+      const shell = yield* threads
+        .getThreadShell(input.seat.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        backgroundWorkHoldsCompletion(pendingWork) ||
+        (shell !== null && monitorHoldsWakeCompletion(shell))
+      ) {
+        return false;
+      }
+
+      const runItems = records.turnItems.filter((item) => item.runId === targetRun.id);
+      const text = formatTurnCompleteSummary({ status: targetRun.status, turnItems: runItems });
+      const now = yield* nowIso;
+
+      // NEVER advance the authoring seat's cursor here; keep mid-run incoming messages visible.
+      const entry = yield* store
+        .appendTurnSummaryOnce({
+          roomId: input.room.id,
+          fromSeatId: input.seat.seatId,
+          fromHandle: input.seat.handle,
+          toHandles: [],
+          wokenHandles: [],
+          visibility: "room",
+          sourceThreadId: input.seat.threadId,
+          sourceRunId: targetRun.id,
+          runStatus: targetRun.status,
+          text,
+          now,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+
+      return entry !== null;
+    });
+
     const handleOrchestrationEvent = Effect.fn("RoomService.handleOrchestrationEvent")(function* (
       stored: OrchestrationV2StoredEvent,
     ) {
       const event = stored.event;
-      if (
-        event.type !== "run.updated" &&
-        event.type !== "run.created" &&
-        event.type !== "turn-item.updated" &&
-        event.type !== "runtime-request.updated"
-      ) {
-        return;
+      const shouldCheckSettlement =
+        (event.type === "run.updated" &&
+          (event.payload.status === "completed" ||
+            event.payload.status === "failed" ||
+            event.payload.status === "interrupted")) ||
+        event.type === "run.background-work-cancelled" ||
+        event.type === "provider-session.detached" ||
+        (event.type === "subagent.updated" && !isOrchestrationV2WorkActive(event.payload.status)) ||
+        (event.type === "provider-thread.updated" &&
+          !backgroundWorkHoldsCompletion(event.payload.pendingBackgroundTasks ?? [])) ||
+        (event.type === "turn-item.updated" && turnItemUpdateCanEndBackgroundWork(event.payload)) ||
+        (event.type === "provider-session.updated" &&
+          event.payload.status !== "starting" &&
+          event.payload.status !== "running");
+
+      const isUrgentApproval = event.type === "runtime-request.updated";
+      const isOrdinaryProgress =
+        event.type === "run.created" ||
+        event.type === "run.updated" ||
+        event.type === "turn-item.updated";
+
+      if (shouldCheckSettlement || isUrgentApproval || isOrdinaryProgress) {
+        const found = yield* store
+          .findActiveSeatByThread(event.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (found !== null) {
+          const { room, seat } = found;
+          if (shouldCheckSettlement) {
+            const createdSummary = yield* tryProjectTurnSummary({
+              room,
+              seat,
+              eventSequence: stored.sequence,
+              ...(event.type === "run.updated" &&
+              (event.payload.status === "completed" ||
+                event.payload.status === "failed" ||
+                event.payload.status === "interrupted")
+                ? { explicitRunId: event.payload.id, explicitRunStatus: event.payload.status }
+                : {}),
+            });
+            if (createdSummary || isUrgentApproval) {
+              yield* publishUpdate(room.id);
+            } else {
+              yield* scheduleThrottledUpdate(room.id);
+            }
+          } else if (isUrgentApproval) {
+            // Approvals and user input requests must bypass throttling and notify immediately.
+            yield* publishUpdate(room.id);
+          } else {
+            yield* scheduleThrottledUpdate(room.id);
+          }
+        }
       }
 
-      const found = yield* store
-        .findActiveSeatByThread(event.threadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (found === null) return;
-      const { room, seat } = found;
-
-      if (
-        event.type === "run.updated" &&
-        (event.payload.status === "completed" ||
-          event.payload.status === "failed" ||
-          event.payload.status === "interrupted")
-      ) {
-        const runStatus = event.payload.status;
-        const runId = event.payload.id;
-        const records = yield* threads
-          .getThreadRecords(seat.threadId, [
-            "runs",
-            "providerThreads",
-            "turnItems",
-            "runtimeRequests",
-          ])
-          .pipe(Effect.orElseSucceed(() => null));
-        if (records === null) return;
-
-        const hasActiveRun = records.runs.some(isRunLive);
-        if (hasActiveRun) {
-          yield* publishUpdate(room.id);
-          return;
-        }
-
-        const latestRun = records.runs.find((r) => r.id === runId) ?? event.payload;
-        const settledRuns = records.runs.filter((r) => r.status !== "rolled_back");
-        const pendingWork = derivePendingBackgroundWork({
-          latestRun,
-          providerThreads: records.providerThreads,
-          turnItems: records.turnItems,
-          hasActiveRun,
-          runs: settledRuns,
-          pullRequests: records.thread.pullRequests,
-        });
-        const shell = yield* threads
-          .getThreadShell(seat.threadId)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (
-          backgroundWorkHoldsCompletion(pendingWork) ||
-          (shell !== null && monitorHoldsWakeCompletion(shell))
-        ) {
-          yield* publishUpdate(room.id);
-          return;
-        }
-
-        const runItems = records.turnItems.filter((item) => item.runId === runId);
-        const text = formatTurnCompleteSummary({ status: runStatus, turnItems: runItems });
-        const now = yield* nowIso;
-
-        const entry = yield* store
-          .appendTurnSummaryOnce({
-            roomId: room.id,
-            fromSeatId: seat.seatId,
-            fromHandle: seat.handle,
-            toHandles: [],
-            wokenHandles: [],
-            visibility: "room",
-            sourceThreadId: seat.threadId,
-            sourceRunId: runId,
-            runStatus,
-            text,
-            now,
-          })
-          .pipe(Effect.orElseSucceed(() => null));
-
-        // Do NOT advance ownerLastReadSeq; advance only the authoring seat's own cursor.
-        if (entry !== null) {
-          yield* store
-            .advanceSeatCursor({
-              roomId: room.id,
-              seatId: seat.seatId,
-              seq: entry.seq,
-            })
-            .pipe(Effect.ignore);
-        }
-
-        yield* publishUpdate(room.id);
-        return;
-      }
-
-      const nowMs = yield* Clock.currentTimeMillis;
-      const lastMs = lastNotifyByRoom.get(room.id) ?? 0;
-      if (nowMs - lastMs >= 400) {
-        lastNotifyByRoom.set(room.id, nowMs);
-        yield* publishUpdate(room.id);
-      }
+      yield* store.setObserverSequence(stored.sequence).pipe(Effect.ignore);
     });
 
     const startObserver: RoomServiceShape["startObserver"] = Effect.fn("RoomService.startObserver")(
       function* () {
-        if (observerFiber !== null) return;
-        observerFiber = yield* eventSink.stream().pipe(
-          Stream.runForEach((event) => handleOrchestrationEvent(event)),
-          Effect.ignore,
-          Effect.forkDetach,
-        );
+        if (observerFiber !== null || observerStarting) return;
+        observerStarting = true;
+        const loop: Effect.Effect<void, never> = Effect.gen(function* () {
+          const afterSequence = yield* store
+            .getObserverSequence()
+            .pipe(Effect.orElseSucceed(() => 0));
+          yield* eventSink.stream({ afterSequence }).pipe(
+            Stream.runForEach((event) => handleOrchestrationEvent(event)),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("RoomService observer stream failed; retrying", { cause }).pipe(
+                Effect.andThen(Effect.sleep(Duration.seconds(1))),
+                Effect.andThen(loop),
+              ),
+            ),
+          );
+        });
+        observerFiber = yield* loop.pipe(Effect.forkIn(serviceScope));
+        observerStarting = false;
       },
     );
 
-    const resolveTargetRoomId = Effect.fn("RoomService.resolveTargetRoomId")(function* (
-      input: ProjectRoomSubscribeInput,
-    ) {
-      if (input.roomId !== undefined) return input.roomId;
-      if (input.threadId !== undefined) {
-        const found = yield* store.findActiveSeatByThread(input.threadId);
-        return found?.room.id ?? null;
-      }
-      return null;
-    });
+    const resolveTargetRoomForSubscribe = Effect.fn("RoomService.resolveTargetRoomForSubscribe")(
+      function* (input: ProjectRoomSubscribeInput) {
+        if (input.roomId !== undefined) {
+          return { activeRoomId: input.roomId, archivedRoom: null as ProjectRoomSummary | null };
+        }
+        if (input.threadId !== undefined) {
+          const active = yield* store.findActiveSeatByThread(input.threadId);
+          if (active !== null) {
+            return {
+              activeRoomId: active.room.id,
+              archivedRoom: null as ProjectRoomSummary | null,
+            };
+          }
+          const archived = yield* store.findSeatByThread(input.threadId, { includeArchived: true });
+          if (archived !== null && archived.room.archivedAt !== null) {
+            return {
+              activeRoomId: null as RoomId | null,
+              archivedRoom: yield* buildSummary(archived.room),
+            };
+          }
+        }
+        return {
+          activeRoomId: null as RoomId | null,
+          archivedRoom: null as ProjectRoomSummary | null,
+        };
+      },
+    );
 
     const subscribe: RoomServiceShape["subscribe"] = (input) =>
       Stream.unwrap(
         Effect.gen(function* () {
+          // Subscribe BEFORE reading initial snapshot so zero events are missed in the gap.
+          const subscription = yield* PubSub.subscribe(updatesPubSub);
           const initialList = yield* listRooms({});
-          const targetRoomId = yield* resolveTargetRoomId(input);
+          const initialTarget = yield* resolveTargetRoomForSubscribe(input);
           const initialDetail =
-            targetRoomId === null
+            initialTarget.activeRoomId === null
               ? null
-              : yield* buildSnapshot(targetRoomId).pipe(Effect.orElseSucceed(() => null));
+              : yield* buildSnapshot(initialTarget.activeRoomId).pipe(
+                  Effect.orElseSucceed(() => null),
+                );
 
           const initialEvent: ProjectRoomStreamEvent = {
             type: "snapshot",
             rooms: [...initialList.rooms],
             detail: initialDetail,
+            archivedRoom: initialTarget.archivedRoom,
           };
 
-          const liveStream = Stream.fromPubSub(updatesPubSub).pipe(
+          const liveStream = Stream.fromSubscription(subscription).pipe(
+            Stream.filterEffect((updatedRoomId) =>
+              Effect.gen(function* () {
+                if (input.roomId !== undefined) {
+                  return updatedRoomId === input.roomId;
+                }
+                if (input.threadId !== undefined) {
+                  const found = yield* store.findSeatByThread(input.threadId, {
+                    includeArchived: true,
+                  });
+                  return found !== null && found.room.id === updatedRoomId;
+                }
+                return true;
+              }),
+            ),
             Stream.mapEffect((updatedRoomId) =>
               Effect.gen(function* () {
                 const currentList = yield* listRooms({});
-                const resolvedId = yield* resolveTargetRoomId(input);
+                const resolved = yield* resolveTargetRoomForSubscribe(input);
                 const detail =
-                  resolvedId === null
+                  resolved.activeRoomId === null
                     ? null
-                    : yield* buildSnapshot(resolvedId).pipe(Effect.orElseSucceed(() => null));
+                    : yield* buildSnapshot(resolved.activeRoomId).pipe(
+                        Effect.orElseSucceed(() => null),
+                      );
                 return {
                   type: "room_updated" as const,
                   roomId: updatedRoomId,
                   rooms: [...currentList.rooms],
                   detail,
+                  archivedRoom: resolved.archivedRoom,
                 } satisfies ProjectRoomStreamEvent;
               }),
             ),

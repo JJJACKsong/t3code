@@ -13,6 +13,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
 export const RoomId = TrimmedNonEmptyString.pipe(Schema.brand("RoomId"));
 export type RoomId = typeof RoomId.Type;
@@ -113,6 +114,7 @@ export const ProjectRoomSeat = Schema.Struct({
   letCook: Schema.Boolean,
   lastSeenSeq: NonNegativeInt,
   directoryVersionSeen: NonNegativeInt,
+  joinedEventSequence: Schema.optional(NonNegativeInt),
   createdAt: IsoDateTime,
 });
 export type ProjectRoomSeat = typeof ProjectRoomSeat.Type;
@@ -122,6 +124,8 @@ export const ProjectRoomSeatView = Schema.Struct({
   threadTitle: Schema.String,
   projectTitle: Schema.String,
   modelSelection: Schema.NullOr(ModelSelection),
+  runtimeMode: Schema.optional(RuntimeMode),
+  interactionMode: Schema.optional(ProviderInteractionMode),
   state: RoomSeatState,
   activeRunSummary: Schema.NullOr(Schema.String),
   unreadCount: NonNegativeInt,
@@ -213,6 +217,7 @@ export type ProjectRoomForThreadInput = typeof ProjectRoomForThreadInput.Type;
 
 export const ProjectRoomForThreadResult = Schema.Struct({
   room: Schema.NullOr(ProjectRoomSummary),
+  archivedRoom: Schema.optional(Schema.NullOr(ProjectRoomSummary)),
 });
 export type ProjectRoomForThreadResult = typeof ProjectRoomForThreadResult.Type;
 
@@ -227,12 +232,14 @@ export const ProjectRoomStreamEvent = Schema.Union([
     type: Schema.Literal("snapshot"),
     rooms: Schema.Array(ProjectRoomSummary),
     detail: Schema.NullOr(ProjectRoomSnapshot),
+    archivedRoom: Schema.optional(Schema.NullOr(ProjectRoomSummary)),
   }),
   Schema.Struct({
     type: Schema.Literal("room_updated"),
     roomId: RoomId,
     rooms: Schema.Array(ProjectRoomSummary),
     detail: Schema.NullOr(ProjectRoomSnapshot),
+    archivedRoom: Schema.optional(Schema.NullOr(ProjectRoomSummary)),
   }),
 ]);
 export type ProjectRoomStreamEvent = typeof ProjectRoomStreamEvent.Type;

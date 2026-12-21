@@ -274,7 +274,11 @@ export function RoomInboxCard(props: {
   const sortedSeats = sortRoomSeatsByPriority(detail.seats);
   const attentionSeats = selectAttentionSeats(sortedSeats);
   const summaryCards = selectTurnSummaryCards(detail.entries, 10);
-  const unreadSummaries = countOwnerUnreadSummaries(detail.entries, detail.room.ownerLastReadSeq);
+  const maxDisplayedSummarySeq = summaryCards.reduce(
+    (max, entry) => (entry.seq > max ? entry.seq : max),
+    detail.room.ownerLastReadSeq,
+  );
+  const unreadSummaries = countOwnerUnreadSummaries(summaryCards, detail.room.ownerLastReadSeq);
   const pendingCount = detail.pendingRequests.length;
 
   return (
@@ -312,7 +316,7 @@ export function RoomInboxCard(props: {
               onClick={() =>
                 void markOwnerRead({
                   environmentId: props.environmentId,
-                  input: { roomId: detail.room.id, seq: detail.latestSeq },
+                  input: { roomId: detail.room.id, seq: maxDisplayedSummarySeq },
                 })
               }
               aria-label={gt`Mark room summaries read`}

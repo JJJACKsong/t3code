@@ -211,6 +211,32 @@ it.effect(
         const outsideResult = yield* invoke({ title: "Outside task" }, scopeFor(OUTSIDE_THREAD));
         expect(outsideResult.result).toMatchObject({ task: { id: 2, title: "Outside task" } });
         expect(createdCount.value).toBe(2);
+
+        // roomMembershipUnavailable MUST fail closed.
+        const unavailableResult = yield* invoke(
+          { title: "Should fail unavailable" },
+          { ...scopeFor(OUTSIDE_THREAD), roomMembershipUnavailable: true },
+        );
+        expect(unavailableResult.result).toMatchObject({ code: "capability_denied" });
+        expect(createdCount.value).toBe(2);
+
+        // RoomStore lookup failure MUST fail closed instead of allowing write.
+        const failingRoomStore = {
+          ...roomStore,
+          findActiveNonLeadSeat: () =>
+            Effect.fail({
+              _tag: "ProjectRoomError",
+              code: "storage_error",
+              message: "sqlite busy",
+            } as never),
+        };
+        const errorGuardResult = yield* Effect.exit(
+          McpToolAccess.assertRoomAllowsTaskboardWrite(
+            scopeFor(OUTSIDE_THREAD),
+            OUTSIDE_THREAD,
+          ).pipe(Effect.provideService(RoomStore, failingRoomStore as never)),
+        );
+        expect(errorGuardResult._tag).toBe("Failure");
       } finally {
         db.close();
       }

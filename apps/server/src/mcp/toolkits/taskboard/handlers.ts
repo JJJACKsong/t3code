@@ -1,7 +1,5 @@
 import * as C from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as RoomStore from "../../../room/RoomStore.ts";
 import * as Taskboard from "../../../taskboard/TaskboardService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
@@ -50,24 +48,7 @@ const caller = Effect.fn("TaskboardMcp.caller")(function* (requireThread = false
           "Subagents cannot write taskboard records; the main session owns the task timeline.",
       });
     }
-    if (scope.roomMembership !== undefined && !scope.roomMembership.isLead) {
-      return yield* new C.OrchestratorMcpFailure({
-        code: "capability_denied",
-        message: `Non-lead project room seat @${scope.roomMembership.handle} cannot modify the TaskBoard. Send your findings to room lead @${scope.roomMembership.leadHandle} to claim or update tasks.`,
-      });
-    }
-    const roomStore = yield* Effect.serviceOption(RoomStore.RoomStore);
-    if (Option.isSome(roomStore)) {
-      const nonLead = yield* roomStore.value
-        .findActiveNonLeadSeat(thread.id)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (nonLead !== null) {
-        return yield* new C.OrchestratorMcpFailure({
-          code: "capability_denied",
-          message: `Non-lead project room seat @${nonLead.seat.handle} cannot modify the TaskBoard. Send your findings to room lead @${nonLead.leadHandle} to claim or update tasks.`,
-        });
-      }
-    }
+    yield* McpToolAccess.assertRoomAllowsTaskboardWrite(scope, thread.id);
     return {
       actor: "agent" as const,
       envId: scope.environmentId,

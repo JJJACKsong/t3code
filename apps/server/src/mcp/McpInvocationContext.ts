@@ -187,6 +187,8 @@ export interface McpInvocationScope {
         readonly leadHandle: string;
       }
     | undefined;
+  /** True when `/mcp` failed to verify active room membership; TaskBoard writes must fail closed. */
+  readonly roomMembershipUnavailable?: boolean | undefined;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.

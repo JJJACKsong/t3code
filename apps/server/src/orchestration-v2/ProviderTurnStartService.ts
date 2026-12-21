@@ -58,7 +58,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RoomStore from "../room/RoomStore.ts";
-import { appendRoomDeltaForProviderTurn } from "../room/RoomTurnContext.ts";
+import { prepareRoomDeltaForProviderTurn } from "../room/RoomTurnContext.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeFindRemovedWorktree,
@@ -3336,7 +3336,18 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, turnContext]
+          const roomDelta =
+            roomStore === undefined ||
+            slashCommand ||
+            goalCommand ||
+            isProviderCommand(providerMessage) ||
+            userText.includes("<t3_room_delta ")
+              ? null
+              : yield* prepareRoomDeltaForProviderTurn({
+                  roomStore,
+                  threadId: projection.thread.id,
+                }).pipe(Effect.orElseSucceed(() => null));
+          const context = [delivery.context, sideChatContext, turnContext, roomDelta?.context ?? ""]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3355,18 +3366,9 @@ export const layer: Layer.Layer<
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const baseText = slashCommand ? userText : withInlineContext(context, requestText);
-          const text =
-            roomStore === undefined ||
-            slashCommand ||
-            goalCommand ||
-            isProviderCommand(providerMessage)
-              ? baseText
-              : yield* appendRoomDeltaForProviderTurn({
-                  roomStore,
-                  threadId: projection.thread.id,
-                  text: baseText,
-                }).pipe(Effect.orElseSucceed(() => baseText));
+          const text = slashCommand ? userText : withInlineContext(context, requestText);
+          const sentRoomDelta =
+            roomDelta !== null && !(turnInput.resume && !prompted) ? roomDelta : null;
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -3420,6 +3422,7 @@ export const layer: Layer.Layer<
               yield* Effect.forEach(
                 [
                   delivery.delivered,
+                  ...(sentRoomDelta === null ? [] : [sentRoomDelta.commit]),
                   ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
                     ? [persistHandoff(redeliveredSideChatHandoff)]
                     : sideChatContext === "" ||

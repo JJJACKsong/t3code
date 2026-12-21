@@ -25,6 +25,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as RoomStore from "../room/RoomStore.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import {
   assertFullAccessNamingLink,
@@ -449,6 +450,57 @@ const linksUnavailable = new OrchestratorMcpFailure({
   message: "This environment cannot reach linked environments.",
 });
 
+const isTaskboardWriteTool = (name: string): boolean =>
+  name.startsWith("taskboard_") && name !== "taskboard_list" && name !== "taskboard_show";
+
+/**
+ * Shared fail-closed guardrail blocking non-lead active project room seats from modifying
+ * the TaskBoard on both local and peer-forwarded paths.
+ */
+export const assertRoomAllowsTaskboardWrite = Effect.fn(
+  "McpToolAccess.assertRoomAllowsTaskboardWrite",
+)(function* (scope: McpInvocationContext.McpInvocationScope, threadId?: ThreadId) {
+  if (scope.roomMembershipUnavailable === true) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message:
+        "Could not verify project room membership for this thread; refusing TaskBoard write.",
+    });
+  }
+  if (scope.roomMembership !== undefined && !scope.roomMembership.isLead) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `Non-lead project room seat @${scope.roomMembership.handle} cannot modify the TaskBoard. Send your findings to room lead @${scope.roomMembership.leadHandle} to claim or update tasks.`,
+    });
+  }
+  const effectiveThreadId = threadId ?? scope.thread?.threadId;
+  if (effectiveThreadId === undefined) return;
+  const roomStore = yield* Effect.serviceOption(RoomStore.RoomStore);
+  if (Option.isNone(roomStore)) return;
+  const nonLead = yield* roomStore.value.findActiveNonLeadSeat(effectiveThreadId).pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("RoomStore lookup failed during TaskBoard write guard; failing closed", {
+        threadId: effectiveThreadId,
+        cause,
+      }),
+    ),
+    Effect.mapError(
+      () =>
+        new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "Could not verify project room membership for this thread; refusing TaskBoard write.",
+        }),
+    ),
+  );
+  if (nonLead !== null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `Non-lead project room seat @${nonLead.seat.handle} cannot modify the TaskBoard. Send your findings to room lead @${nonLead.leadHandle} to claim or update tasks.`,
+    });
+  }
+});
+
 const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
@@ -496,11 +548,12 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
+        if (isTaskboardWriteTool(name)) {
+          yield* assertRoomAllowsTaskboardWrite(scope, scope.thread?.threadId);
+        }
         if (
           scope.thread?.subagent === true &&
-          ((name.startsWith("taskboard_") &&
-            name !== "taskboard_list" &&
-            name !== "taskboard_show") ||
+          (isTaskboardWriteTool(name) ||
             Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) ===
               McpInvocationContext.hiddenFromSubagents)
         )

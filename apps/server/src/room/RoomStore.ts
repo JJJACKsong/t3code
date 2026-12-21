@@ -69,9 +69,16 @@ CREATE TABLE IF NOT EXISTS project_room_seats (
   let_cook INTEGER NOT NULL DEFAULT 0,
   last_seen_seq INTEGER NOT NULL DEFAULT 0,
   directory_version_seen INTEGER NOT NULL DEFAULT 1,
+  joined_event_sequence INTEGER NOT NULL DEFAULT 0,
+  is_active_room INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   UNIQUE(room_id, handle),
   UNIQUE(room_id, thread_id)
+);
+
+CREATE TABLE IF NOT EXISTS room_observer_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  last_event_sequence INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_room_seats_thread
@@ -138,6 +145,8 @@ interface SeatRow {
   readonly let_cook: number;
   readonly last_seen_seq: number;
   readonly directory_version_seen: number;
+  readonly joined_event_sequence: number;
+  readonly is_active_room: number;
   readonly created_at: string;
 }
 
@@ -204,6 +213,7 @@ function mapSeat(row: SeatRow): ProjectRoomSeat {
     letCook: row.let_cook !== 0,
     lastSeenSeq: row.last_seen_seq,
     directoryVersionSeen: row.directory_version_seen,
+    joinedEventSequence: row.joined_event_sequence,
     createdAt: row.created_at as IsoDateTime,
   };
 }
@@ -254,6 +264,7 @@ export interface CreateRoomRecordInput {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly letCook: boolean;
+    readonly joinedEventSequence?: number | undefined;
   };
   readonly now: IsoDateTime;
 }
@@ -271,6 +282,7 @@ export interface AddSeatRecordInput {
   readonly workspaceMode: RoomWorkspaceMode;
   readonly letCook: boolean;
   readonly lastSeenSeq: number;
+  readonly joinedEventSequence?: number | undefined;
   readonly now: IsoDateTime;
 }
 
@@ -370,12 +382,30 @@ export interface RoomStoreShape {
       readonly runStatus: RoomRunStatus;
     },
   ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
+  readonly updateEntryWokenHandles: (input: {
+    readonly entryId: RoomEntryId;
+    readonly wokenHandles: ReadonlyArray<string>;
+    readonly proposedWakeHandles?: ReadonlyArray<string> | undefined;
+    readonly kind?: RoomEntryKind | undefined;
+  }) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
   readonly listEntries: (input: {
     readonly roomId: RoomId;
     readonly afterSeq?: number | undefined;
     readonly limit?: number | undefined;
+    readonly latest?: boolean | undefined;
   }) => Effect.Effect<ReadonlyArray<ProjectRoomEntry>, ProjectRoomError>;
+  /** Returns the latest visible unread entries (chronological) plus the exact total visible unread count. */
+  readonly getUnreadWindowForSeat: (input: {
+    readonly roomId: RoomId;
+    readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle" | "lastSeenSeq">;
+    readonly limit: number;
+  }) => Effect.Effect<
+    { readonly entries: ReadonlyArray<ProjectRoomEntry>; readonly totalVisibleCount: number },
+    ProjectRoomError
+  >;
   readonly getLatestSeq: (roomId: RoomId) => Effect.Effect<number, ProjectRoomError>;
+  readonly getObserverSequence: () => Effect.Effect<number, ProjectRoomError>;
+  readonly setObserverSequence: (sequence: number) => Effect.Effect<void, ProjectRoomError>;
   readonly countUnreadForSeat: (input: {
     readonly roomId: RoomId;
     readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle" | "lastSeenSeq">;
@@ -405,6 +435,16 @@ export interface RoomStoreShape {
     readonly delta: number;
     readonly now: IsoDateTime;
   }) => Effect.Effect<ProjectRoom, ProjectRoomError>;
+  readonly reserveHopBudget: (input: {
+    readonly roomId: RoomId;
+    readonly count: number;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<boolean, ProjectRoomError>;
+  readonly releaseHopBudget: (input: {
+    readonly roomId: RoomId;
+    readonly count: number;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<void, ProjectRoomError>;
 }
 
 export class RoomStore extends Context.Service<RoomStore, RoomStoreShape>()("t3/room/RoomStore") {}
@@ -432,6 +472,38 @@ export function makeRoomStoreFromDatabase(
     // `:memory:` does not support WAL.
   }
   db.exec(SCHEMA_SQL);
+  // Migrate pre-existing rooms.sqlite databases before creating partial unique indexes on new columns.
+  const seatColumns = new Set(
+    (
+      db.prepare("PRAGMA table_info(project_room_seats)").all() as unknown as Array<{
+        readonly name: string;
+      }>
+    ).map((col) => col.name),
+  );
+  if (!seatColumns.has("joined_event_sequence")) {
+    db.exec(
+      "ALTER TABLE project_room_seats ADD COLUMN joined_event_sequence INTEGER NOT NULL DEFAULT 0;",
+    );
+  }
+  if (!seatColumns.has("is_active_room")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN is_active_room INTEGER NOT NULL DEFAULT 1;");
+    db.exec(
+      `UPDATE project_room_seats
+       SET is_active_room = CASE
+         WHEN EXISTS (
+           SELECT 1 FROM project_rooms r
+           WHERE r.id = project_room_seats.room_id AND r.archived_at IS NULL
+         ) THEN 1
+         ELSE 0
+       END;`,
+    );
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_seats_active_thread
+      ON project_room_seats(thread_id)
+      WHERE is_active_room = 1;
+  `);
+  db.exec("INSERT OR IGNORE INTO room_observer_state (id, last_event_sequence) VALUES (1, 0);");
 
   const isRoomError = Schema.is(ProjectRoomError);
   const runSync = <A>(operation: string, fn: () => A): Effect.Effect<A, ProjectRoomError> =>
@@ -473,6 +545,20 @@ export function makeRoomStoreFromDatabase(
       return yield* runSync("createRoomWithLead", () => {
         db.exec("BEGIN");
         try {
+          const activeExisting = db
+            .prepare(
+              `SELECT r.title FROM project_room_seats s
+               JOIN project_rooms r ON r.id = s.room_id
+               WHERE s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+               LIMIT 1`,
+            )
+            .get(input.leadSeat.threadId) as { readonly title: string } | undefined;
+          if (activeExisting) {
+            throw new ProjectRoomError({
+              code: "conflict",
+              message: `Thread ${input.leadSeat.threadId} already belongs to active room "${activeExisting.title}".`,
+            });
+          }
           db.prepare(
             `INSERT INTO project_rooms (
                 id, project_id, title, lead_seat_id, lead_thread_id, directory_version,
@@ -496,8 +582,8 @@ export function makeRoomStoreFromDatabase(
             `INSERT INTO project_room_seats (
                 seat_id, room_id, handle, name, responsibility, role, target_project_id,
                 environment_id, thread_id, workspace_mode, let_cook, last_seen_seq,
-                directory_version_seen, created_at
-              ) VALUES (?, ?, ?, ?, ?, 'lead', ?, ?, ?, 'worktree', ?, 0, 1, ?)`,
+                directory_version_seen, joined_event_sequence, is_active_room, created_at
+              ) VALUES (?, ?, ?, ?, ?, 'lead', ?, ?, ?, 'worktree', ?, 0, 1, ?, 1, ?)`,
           ).run(
             leadSeatId,
             roomId,
@@ -508,6 +594,7 @@ export function makeRoomStoreFromDatabase(
             input.leadSeat.environmentId,
             input.leadSeat.threadId,
             input.leadSeat.letCook ? 1 : 0,
+            input.leadSeat.joinedEventSequence ?? 0,
             input.now,
           );
           db.exec("COMMIT");
@@ -616,13 +703,40 @@ export function makeRoomStoreFromDatabase(
         db.exec("BEGIN");
         let directoryVersion: number;
         try {
+          const room = readRoom(input.roomId);
+          if (!room) {
+            throw new ProjectRoomError({
+              code: "not_found",
+              message: `Room ${input.roomId} not found.`,
+            });
+          }
+          if (room.archivedAt !== null) {
+            throw new ProjectRoomError({
+              code: "policy_blocked",
+              message: "Cannot add seats to an archived room. Restore the room first.",
+            });
+          }
+          const activeExisting = db
+            .prepare(
+              `SELECT r.title FROM project_room_seats s
+               JOIN project_rooms r ON r.id = s.room_id
+               WHERE s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+               LIMIT 1`,
+            )
+            .get(input.threadId) as { readonly title: string } | undefined;
+          if (activeExisting) {
+            throw new ProjectRoomError({
+              code: "conflict",
+              message: `Thread ${input.threadId} already belongs to active room "${activeExisting.title}".`,
+            });
+          }
           directoryVersion = bumpDirectoryVersion(input.roomId, input.now);
           db.prepare(
             `INSERT INTO project_room_seats (
                 seat_id, room_id, handle, name, responsibility, role, target_project_id,
                 environment_id, thread_id, workspace_mode, let_cook, last_seen_seq,
-                directory_version_seen, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                directory_version_seen, joined_event_sequence, is_active_room, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
           ).run(
             seatId,
             input.roomId,
@@ -637,6 +751,7 @@ export function makeRoomStoreFromDatabase(
             input.letCook ? 1 : 0,
             input.lastSeenSeq,
             directoryVersion,
+            input.joinedEventSequence ?? 0,
             input.now,
           );
           db.exec("COMMIT");
@@ -769,10 +884,42 @@ export function makeRoomStoreFromDatabase(
           sets.push("archived_at = ?");
           params.push(input.archivedAt);
         }
-        db.prepare(`UPDATE project_rooms SET ${sets.join(", ")} WHERE id = ?`).run(
-          ...params,
-          input.roomId,
-        );
+        db.exec("BEGIN");
+        try {
+          if (input.archivedAt === null && existing.archivedAt !== null) {
+            const conflicts = db
+              .prepare(
+                `SELECT s.thread_id, r.title FROM project_room_seats mine
+                 JOIN project_room_seats s ON s.thread_id = mine.thread_id AND s.room_id != mine.room_id
+                 JOIN project_rooms r ON r.id = s.room_id
+                 WHERE mine.room_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+                 LIMIT 1`,
+              )
+              .get(input.roomId) as
+              | { readonly thread_id: string; readonly title: string }
+              | undefined;
+            if (conflicts) {
+              throw new ProjectRoomError({
+                code: "conflict",
+                message: `Cannot restore room: thread ${conflicts.thread_id} already belongs to active room "${conflicts.title}".`,
+              });
+            }
+          }
+          db.prepare(`UPDATE project_rooms SET ${sets.join(", ")} WHERE id = ?`).run(
+            ...params,
+            input.roomId,
+          );
+          if (input.archivedAt !== undefined) {
+            db.prepare("UPDATE project_room_seats SET is_active_room = ? WHERE room_id = ?").run(
+              input.archivedAt === null ? 1 : 0,
+              input.roomId,
+            );
+          }
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
         return readRoom(input.roomId)!;
       }),
 
@@ -848,14 +995,68 @@ export function makeRoomStoreFromDatabase(
       });
     }),
 
+    updateEntryWokenHandles: (input) =>
+      runSync("updateEntryWokenHandles", () => {
+        const sets = ["woken_handles_json = ?"];
+        const params: string[] = [JSON.stringify(input.wokenHandles)];
+        if (input.proposedWakeHandles !== undefined) {
+          sets.push("proposed_wake_handles_json = ?");
+          params.push(JSON.stringify(input.proposedWakeHandles));
+        }
+        if (input.kind !== undefined) {
+          sets.push("kind = ?");
+          params.push(input.kind);
+        }
+        const row = db
+          .prepare(`UPDATE project_room_entries SET ${sets.join(", ")} WHERE id = ? RETURNING *`)
+          .get(...params, input.entryId) as unknown as EntryRow | undefined;
+        return row ? mapEntry(row) : null;
+      }),
+
     listEntries: (input) =>
       runSync("listEntries", () => {
+        if (input.latest === true) {
+          const rows = db
+            .prepare(
+              "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ORDER BY seq DESC LIMIT ?",
+            )
+            .all(input.roomId, input.afterSeq ?? 0, input.limit ?? 100) as unknown as EntryRow[];
+          return rows.reverse().map(mapEntry);
+        }
         const rows = db
           .prepare(
             "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
           )
           .all(input.roomId, input.afterSeq ?? 0, input.limit ?? 100) as unknown as EntryRow[];
         return rows.map(mapEntry);
+      }),
+
+    getUnreadWindowForSeat: (input) =>
+      runSync("getUnreadWindowForSeat", () => {
+        const rows = db
+          .prepare(
+            "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ORDER BY seq DESC",
+          )
+          .all(input.roomId, input.seat.lastSeenSeq) as unknown as EntryRow[];
+        const handleLower = input.seat.handle.toLowerCase();
+        const picked: EntryRow[] = [];
+        let totalVisibleCount = 0;
+        for (const row of rows) {
+          if (row.from_seat_id === input.seat.seatId) continue;
+          const visible =
+            row.visibility === "room" ||
+            row.from_handle.toLowerCase() === handleLower ||
+            parseStringArray(row.to_handles_json).some((h) => h.toLowerCase() === handleLower);
+          if (!visible) continue;
+          totalVisibleCount += 1;
+          if (picked.length < input.limit) {
+            picked.push(row);
+          }
+        }
+        return {
+          entries: picked.reverse().map(mapEntry),
+          totalVisibleCount,
+        };
       }),
 
     getLatestSeq: (roomId) =>
@@ -866,6 +1067,21 @@ export function makeRoomStoreFromDatabase(
           )
           .get(roomId) as { readonly latest: number };
         return row.latest;
+      }),
+
+    getObserverSequence: () =>
+      runSync("getObserverSequence", () => {
+        const row = db
+          .prepare("SELECT last_event_sequence FROM room_observer_state WHERE id = 1")
+          .get() as { readonly last_event_sequence: number } | undefined;
+        return row?.last_event_sequence ?? 0;
+      }),
+
+    setObserverSequence: (sequence) =>
+      runSync("setObserverSequence", () => {
+        db.prepare(
+          "UPDATE room_observer_state SET last_event_sequence = MAX(last_event_sequence, ?) WHERE id = 1",
+        ).run(sequence);
       }),
 
     countUnreadForSeat: (input) =>
@@ -973,6 +1189,25 @@ export function makeRoomStoreFromDatabase(
           "UPDATE project_rooms SET hops_used = hops_used + ?, updated_at = ? WHERE id = ?",
         ).run(input.delta, input.now, input.roomId);
         return readRoom(input.roomId)!;
+      }),
+
+    reserveHopBudget: (input) =>
+      runSync("reserveHopBudget", () => {
+        if (input.count <= 0) return true;
+        const result = db
+          .prepare(
+            "UPDATE project_rooms SET hops_used = hops_used + ?, updated_at = ? WHERE id = ? AND hops_used + ? <= hop_budget",
+          )
+          .run(input.count, input.now, input.roomId, input.count);
+        return Number(result.changes) > 0;
+      }),
+
+    releaseHopBudget: (input) =>
+      runSync("releaseHopBudget", () => {
+        if (input.count <= 0) return;
+        db.prepare(
+          "UPDATE project_rooms SET hops_used = MAX(0, hops_used - ?), updated_at = ? WHERE id = ?",
+        ).run(input.count, input.now, input.roomId);
       }),
   };
 }

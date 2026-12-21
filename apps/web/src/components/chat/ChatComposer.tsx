@@ -189,6 +189,7 @@ import {
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { prepareImageForAttachment } from "../../lib/imageCompression";
 import {
+  getUploadedAttachments,
   releaseAttachmentUpload,
   releaseDraftAttachment,
   retryAttachmentUpload,
@@ -3107,15 +3108,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeRoomTarget.isRedirected &&
       activeThreadId !== null &&
       !activePendingProgress &&
-      promptRef.current.trim().length > 0
+      (promptRef.current.trim().length > 0 ||
+        composerImagesRef.current.length > 0 ||
+        composerFilesRef.current.length > 0)
     ) {
       const targetSeat = roomSeats.find((seat) => seat.seatId === activeRoomTarget.seatId);
       if (targetSeat) {
         event?.preventDefault();
+        const draftImages = [...composerImagesRef.current];
+        const draftFiles = [...composerFilesRef.current];
+        const directAttachments =
+          draftImages.length === 0 && draftFiles.length === 0
+            ? []
+            : getUploadedAttachments({
+                environmentId,
+                images: [...draftImages, ...draftFiles],
+              });
+        if (directAttachments === null) {
+          toastManager.add({
+            type: "warning",
+            title: gt`Wait for attachments to finish uploading before sending directly.`,
+          });
+          return true;
+        }
         const directText = promptRef.current;
-        setComposerDraftPrompt(composerDraftTarget, "");
-        promptRef.current = "";
-        setComposerCursor(0);
+        // Preserve the target seat's own permissions; never overwrite a read_only seat with lead rights.
+        const targetRuntimeMode =
+          targetSeat.runtimeMode ??
+          (targetSeat.workspaceMode === "read_only" ? "approval-required" : compatibleRuntimeMode);
+        const targetInteractionMode =
+          targetSeat.interactionMode ??
+          (targetSeat.workspaceMode === "read_only" ? "plan" : "default");
         void startRoomSeatTurn({
           environmentId,
           input: {
@@ -3124,18 +3147,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               messageId: newMessageId(),
               role: "user",
               text: directText,
-              attachments: [],
+              attachments: directAttachments,
             },
             modelSelection: targetSeat.modelSelection ?? selectedModelSelection,
-            runtimeMode: compatibleRuntimeMode,
-            interactionMode: targetSeat.workspaceMode === "read_only" ? "plan" : "default",
+            runtimeMode: targetRuntimeMode,
+            interactionMode: targetInteractionMode,
             dispatchMode: targetSeat.letCook ? "queue" : "auto",
           },
         }).then((result) => {
           if (result._tag === "Success") {
+            if (promptRef.current === directText) {
+              setComposerDraftPrompt(composerDraftTarget, "");
+              promptRef.current = "";
+              setComposerCursor(0);
+            }
+            for (const img of draftImages) {
+              removeComposerDraftImage(attachmentDraftTarget, img.id);
+            }
+            for (const file of draftFiles) {
+              removeComposerDraftFile(attachmentDraftTarget, file.id);
+            }
             toastManager.add({
               type: "info",
               title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
+            });
+          } else {
+            toastManager.add({
+              type: "error",
+              title: gt`Failed to send message directly. Your draft was kept.`,
             });
           }
         });

@@ -18,14 +18,12 @@ export function formatTurnCompleteSummary(input: {
   readonly status: RoomRunStatus;
   readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
 }): string {
-  const assistantText = input.turnItems
-    .filter(
-      (item): item is Extract<OrchestrationV2TurnItem, { type: "assistant_message" }> =>
-        item.type === "assistant_message" && item.text.trim().length > 0,
-    )
-    .map((item) => item.text.trim())
-    .join("\n\n")
-    .trim();
+  // Prefer the final non-empty assistant message (matching subagentProjection), not concatenated tool chatter.
+  const assistantMessages = input.turnItems.filter(
+    (item): item is Extract<OrchestrationV2TurnItem, { type: "assistant_message" }> =>
+      item.type === "assistant_message" && item.text.trim().length > 0,
+  );
+  const assistantText = (assistantMessages.at(-1)?.text ?? "").trim();
 
   const editedFiles = Array.from(
     new Set(
@@ -116,6 +114,7 @@ export function buildCompactRoomDelta(input: {
     Pick<ProjectRoomSeat, "handle" | "name" | "role" | "workspaceMode" | "letCook">
   >;
   readonly unreadEntries: ReadonlyArray<ProjectRoomEntry>;
+  readonly totalVisibleUnreadCount?: number | undefined;
 }): string | null {
   const directoryChanged = input.room.directoryVersion > input.seat.directoryVersionSeen;
   if (input.unreadEntries.length === 0 && !directoryChanged) {
@@ -143,10 +142,13 @@ export function buildCompactRoomDelta(input: {
     pushIfFits(`成员变更 v${input.room.directoryVersion}: ${compactText(roster, 220)}`);
   }
 
-  const totalUnread = input.unreadEntries.length;
+  const totalUnread = Math.max(
+    input.unreadEntries.length,
+    input.totalVisibleUnreadCount ?? input.unreadEntries.length,
+  );
   if (totalUnread > 0) {
     const candidates = input.unreadEntries.slice(-ROOM_DELTA_MAX_ITEMS);
-    let droppedCount = totalUnread - candidates.length;
+    let droppedCount = Math.max(0, totalUnread - candidates.length);
     const hintReserve = droppedCount > 0 ? 36 : 0;
     const chosen: string[] = [];
 

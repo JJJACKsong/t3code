@@ -101,6 +101,7 @@ export function RoomHeaderButton(props: {
   const [initialPrompt, setInitialPrompt] = useState("");
 
   const detail = sub.data?.detail ?? null;
+  const archivedRoom = sub.data?.archivedRoom ?? null;
   const seats = detail?.seats ?? [];
   const workingCount = seats.filter(
     (seat) => seat.state === "cooking" || seat.state === "working",
@@ -218,7 +219,61 @@ export function RoomHeaderButton(props: {
     }
   };
 
+  const handleRestoreArchivedRoom = async () => {
+    if (archivedRoom === null) return;
+    setBusy(true);
+    try {
+      await archiveRoom({
+        environmentId: threadRef.environmentId,
+        input: { roomId: archivedRoom.room.id, archived: false },
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (detail === null) {
+    if (archivedRoom !== null) {
+      return (
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            size="xs"
+            variant="secondary"
+            disabled={busy || operateDenied}
+            onClick={() => void handleRestoreArchivedRoom()}
+            className="shrink-0"
+          >
+            <ArchiveIcon aria-hidden className="size-3.5" />
+            <span className="text-xs">
+              <T>Restore room</T>
+            </span>
+          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={busy || operateDenied}
+                  onClick={() => void handleCreateRoom()}
+                  className="shrink-0"
+                />
+              }
+            >
+              <UsersIcon aria-hidden className="size-3.5" />
+              <span className="text-xs">
+                <T>Start room</T>
+              </span>
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              <T>Create a project room with this thread as the lead</T>
+            </TooltipPopup>
+          </Tooltip>
+        </div>
+      );
+    }
     return (
       <Tooltip>
         <TooltipTrigger

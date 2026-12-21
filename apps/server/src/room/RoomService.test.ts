@@ -18,16 +18,31 @@ import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   buildCompactRoomDelta,
   formatTurnCompleteSummary,
   visibleDeltaEntriesForSeat,
 } from "./RoomDeltaBuilder.ts";
-import { makeRoomStoreFromDatabase } from "./RoomStore.ts";
-import { appendRoomDeltaForProviderTurn } from "./RoomTurnContext.ts";
+import * as RoomService from "./RoomService.ts";
+import { makeRoomStoreFromDatabase, RoomStore } from "./RoomStore.ts";
+import {
+  appendRoomDeltaForProviderTurn,
+  prepareRoomDeltaForProviderTurn,
+} from "./RoomTurnContext.ts";
 
 const NOW = IsoDateTime.make("2026-12-21T16:00:00.000Z");
 const ENV_ID = EnvironmentId.make("env:local");
@@ -433,4 +448,442 @@ it.effect("archives and restores room without deleting seats", () =>
       db.close();
     }
   }),
+);
+
+it.effect("defers cursor commit until accepted delivery and selects newest 5 of 120 unread", () =>
+  Effect.gen(function* () {
+    const { db, store } = makeTestStore();
+    try {
+      const { room, lead } = yield* store.createRoomWithLead({
+        projectId: REPO_A,
+        title: "Backlog Room",
+        whiteboard: "",
+        rules: "",
+        wakePolicy: "bench_only",
+        hopBudgetPerHumanTurn: 2,
+        leadSeat: {
+          handle: RoomHandle.make("lead"),
+          name: "Lead",
+          responsibility: "",
+          environmentId: ENV_ID,
+          threadId: ThreadId.make("thread:lead-backlog"),
+          letCook: true,
+        },
+        now: NOW,
+      });
+
+      for (let i = 1; i <= 120; i += 1) {
+        yield* store.appendEntry({
+          roomId: room.id,
+          kind: "agent_post",
+          fromHandle: "advisor",
+          toHandles: [],
+          wokenHandles: [],
+          visibility: "room",
+          text: `msg-${i}`,
+          now: NOW,
+        });
+      }
+
+      // Default latest snapshot window returns entries 21..120 in ascending order.
+      const latestPage = yield* store.listEntries({ roomId: room.id, latest: true, limit: 100 });
+      expect(latestPage.length).toBe(100);
+      expect(latestPage[0]!.text).toBe("msg-21");
+      expect(latestPage[99]!.text).toBe("msg-120");
+
+      // Prepare does NOT advance cursor (simulating refused/unsent/promptless native resume).
+      const prepared = yield* prepareRoomDeltaForProviderTurn({
+        roomStore: store,
+        threadId: lead.threadId,
+      });
+      expect(prepared).not.toBeNull();
+      expect(prepared!.context).toContain("msg-120");
+      expect(prepared!.context).toContain("另115条未读");
+      expect((yield* store.listSeats(room.id))[0]!.lastSeenSeq).toBe(0);
+
+      // Only calling commit advances the cursor.
+      yield* prepared!.commit;
+      expect((yield* store.listSeats(room.id))[0]!.lastSeenSeq).toBe(120);
+    } finally {
+      db.close();
+    }
+  }),
+);
+
+it.effect("enforces one active room per thread in DB and blocks conflicting restore", () =>
+  Effect.gen(function* () {
+    const { db, store } = makeTestStore();
+    try {
+      const sharedThread = ThreadId.make("thread:shared");
+      const r1 = yield* store.createRoomWithLead({
+        projectId: REPO_A,
+        title: "Room 1",
+        whiteboard: "",
+        rules: "",
+        wakePolicy: "bench_only",
+        hopBudgetPerHumanTurn: 2,
+        leadSeat: {
+          handle: RoomHandle.make("lead"),
+          name: "Lead 1",
+          responsibility: "",
+          environmentId: ENV_ID,
+          threadId: sharedThread,
+          letCook: true,
+        },
+        now: NOW,
+      });
+
+      const dupCreate = yield* Effect.exit(
+        store.createRoomWithLead({
+          projectId: REPO_A,
+          title: "Room 2",
+          whiteboard: "",
+          rules: "",
+          wakePolicy: "bench_only",
+          hopBudgetPerHumanTurn: 2,
+          leadSeat: {
+            handle: RoomHandle.make("lead"),
+            name: "Lead 2",
+            responsibility: "",
+            environmentId: ENV_ID,
+            threadId: sharedThread,
+            letCook: true,
+          },
+          now: NOW,
+        }),
+      );
+      expect(Exit.isFailure(dupCreate)).toBe(true);
+
+      // Archiving Room 1 frees the thread for Room 2.
+      yield* store.updateRoom({ roomId: r1.room.id, archivedAt: NOW, now: NOW });
+      const r2 = yield* store.createRoomWithLead({
+        projectId: REPO_A,
+        title: "Room 2",
+        whiteboard: "",
+        rules: "",
+        wakePolicy: "bench_only",
+        hopBudgetPerHumanTurn: 2,
+        leadSeat: {
+          handle: RoomHandle.make("lead"),
+          name: "Lead 2",
+          responsibility: "",
+          environmentId: ENV_ID,
+          threadId: sharedThread,
+          letCook: true,
+        },
+        now: NOW,
+      });
+      expect(r2.room.title).toBe("Room 2");
+
+      // Restoring Room 1 while sharedThread is active in Room 2 MUST fail with conflict.
+      const restoreConflict = yield* Effect.exit(
+        store.updateRoom({ roomId: r1.room.id, archivedAt: null, now: NOW }),
+      );
+      expect(Exit.isFailure(restoreConflict)).toBe(true);
+    } finally {
+      db.close();
+    }
+  }),
+);
+
+it("prefers final assistant answer over concatenated intermediate messages", () => {
+  const card = formatTurnCompleteSummary({
+    status: "completed",
+    turnItems: [
+      {
+        type: "assistant_message",
+        text: "Checking files first...",
+      } as unknown as OrchestrationV2TurnItem,
+      {
+        type: "assistant_message",
+        text: "Final answer: all checks passed.",
+      } as unknown as OrchestrationV2TurnItem,
+    ],
+  });
+  expect(card).toContain("Final answer: all checks passed.");
+  expect(card).not.toContain("Checking files first");
+});
+
+it.effect(
+  "RoomService enforces wake policies, read-only permissions, honest wokenHandles, observer settlement & immediate approvals",
+  () =>
+    Effect.gen(function* () {
+      const { db, store } = makeTestStore();
+      try {
+        const eventPubSub = yield* PubSub.unbounded<any>();
+        const observerSubscribed = yield* Deferred.make<void>();
+        let observerMilestone: { target: number; done: Deferred.Deferred<void> } | null = null;
+        const wrappedStore = {
+          ...store,
+          setObserverSequence: (seq: number) =>
+            store
+              .setObserverSequence(seq)
+              .pipe(
+                Effect.tap(() =>
+                  observerMilestone !== null && seq >= observerMilestone.target
+                    ? Deferred.succeed(observerMilestone.done, undefined)
+                    : Effect.void,
+                ),
+              ),
+        };
+        let eventSeq = 10;
+        const sendFailures = new Set<string>();
+        const sentCalls: Array<{ threadId: ThreadId; text: string }> = [];
+        const launchedCalls: Array<{ runtimeMode: string; interactionMode: string }> = [];
+        const threadRecords = new Map<ThreadId, any>();
+
+        const makeThread = (id: ThreadId, runtimeMode: string, interactionMode: string) => ({
+          id,
+          projectId: REPO_A,
+          title: String(id),
+          deletedAt: null,
+          delegatedFrom: null,
+          lineage: { relationshipToParent: null, parentThreadId: null, rootThreadId: id },
+          worktreePath: null,
+          branch: null,
+          runtimeMode,
+          interactionMode,
+          modelSelection: { instanceId: "codex", model: "gpt-5" },
+          pullRequests: [],
+        });
+
+        const leadThread = ThreadId.make("thread:svc-lead");
+        const advisorThread = ThreadId.make("thread:svc-advisor");
+        const writerThread = ThreadId.make("thread:svc-writer");
+        const runBgId = RunId.make("run:bg-hold");
+
+        threadRecords.set(leadThread, {
+          thread: makeThread(leadThread, "full-access", "default"),
+          runs: [],
+          providerThreads: [],
+          turnItems: [],
+          runtimeRequests: [],
+        });
+        threadRecords.set(advisorThread, {
+          thread: makeThread(advisorThread, "approval-required", "plan"),
+          runs: [{ id: runBgId, ordinal: 1, status: "completed" }],
+          providerThreads: [
+            { id: "pt:adv", pendingBackgroundTasks: [{ taskId: "bg-1", kind: "background_task" }] },
+          ],
+          turnItems: [
+            { runId: runBgId, type: "assistant_message", text: "中间分析" },
+            { runId: runBgId, type: "assistant_message", text: "最终结论：已通过" },
+          ],
+          runtimeRequests: [],
+        });
+        threadRecords.set(writerThread, {
+          thread: makeThread(writerThread, "full-access", "default"),
+          runs: [],
+          providerThreads: [],
+          turnItems: [],
+          runtimeRequests: [],
+        });
+
+        const testLayer = RoomService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(RoomStore, wrappedStore),
+              Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(ENV_ID),
+              } as never),
+              Layer.succeed(ProjectService.ProjectService, {
+                getById: (id: ProjectId) =>
+                  Effect.succeedSome({
+                    id,
+                    title: id === REPO_A ? "Repo A" : "Repo B",
+                    workspaceRoot: "/tmp/repo-a",
+                  }),
+              } as never),
+              Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+              Layer.succeed(ThreadLaunchService, {
+                launch: (input: any) => {
+                  launchedCalls.push({
+                    runtimeMode: input.runtimeMode,
+                    interactionMode: input.interactionMode,
+                  });
+                  threadRecords.set(input.threadId, {
+                    thread: makeThread(input.threadId, input.runtimeMode, input.interactionMode),
+                    runs: [],
+                    providerThreads: [],
+                    turnItems: [],
+                    runtimeRequests: [],
+                  });
+                  return Effect.succeed({ threadId: input.threadId });
+                },
+              } as never),
+              Layer.succeed(ThreadManagement.ThreadManagementService, {
+                getThreadRecords: (id: ThreadId) =>
+                  Effect.succeed(
+                    threadRecords.get(id) ?? {
+                      thread: makeThread(id, "approval-required", "plan"),
+                      runs: [],
+                      providerThreads: [],
+                      turnItems: [],
+                      runtimeRequests: [],
+                    },
+                  ),
+                getThreadShell: (id: ThreadId) =>
+                  Effect.succeed(threadRecords.get(id)?.thread ?? null),
+                sendToThread: (input: any) =>
+                  sendFailures.has(input.threadId)
+                    ? Effect.fail({ _tag: "ProviderOffline", message: "provider offline" })
+                    : Effect.sync(() => {
+                        sentCalls.push({ threadId: input.threadId, text: input.text });
+                      }),
+                interruptThread: () => Effect.void,
+              } as never),
+              Layer.succeed(EventSink.EventSinkV2, {
+                latestSequence: () => Effect.succeed(eventSeq),
+                stream: (input?: { readonly afterSequence?: number }) =>
+                  Stream.unwrap(
+                    Effect.gen(function* () {
+                      const sub = yield* PubSub.subscribe(eventPubSub);
+                      yield* Deferred.succeed(observerSubscribed, undefined);
+                      return Stream.fromSubscription(sub).pipe(
+                        Stream.filter((e: any) => e.sequence > (input?.afterSequence ?? 0)),
+                      );
+                    }),
+                  ),
+              } as never),
+              Layer.succeed(SecureRandom.SecureRandom, {
+                uuidV4: () => Effect.sync(() => `svc-${++eventSeq}`),
+              } as never),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* RoomService.RoomService;
+          yield* service.startObserver();
+          yield* Deferred.await(observerSubscribed);
+
+          // Create room with bench_only and hopBudget=1.
+          const created = yield* service.createRoom({
+            threadId: leadThread,
+            title: "Integration Room",
+            wakePolicy: "bench_only",
+            hopBudgetPerHumanTurn: 1,
+          });
+          const roomId = created.room.id;
+
+          // Archived lookup works after archive -> restore.
+          yield* service.archiveRoom({ roomId, archived: true });
+          const archivedLookup = yield* service.findForThread({ threadId: leadThread });
+          expect(archivedLookup.room).toBeNull();
+          expect(archivedLookup.archivedRoom?.room.id).toBe(roomId);
+          yield* service.archiveRoom({ roomId, archived: false });
+
+          // Attaching a full-access thread as read_only MUST be rejected.
+          const badBind = yield* Effect.exit(
+            service.addSeat({
+              roomId,
+              handle: RoomHandle.make("bad"),
+              threadId: writerThread,
+              workspaceMode: "read_only",
+            }),
+          );
+          expect(Exit.isFailure(badBind)).toBe(true);
+
+          // Creating a read_only seat thread MUST force approval-required + plan (never inherit lead full-access).
+          yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("peer"),
+            workspaceMode: "read_only",
+            modelSelection: { instanceId: "codex" as any, model: "gpt-5" },
+          });
+          expect(launchedCalls[0]).toEqual({
+            runtimeMode: "approval-required",
+            interactionMode: "plan",
+          });
+
+          // Attach advisor thread (with pre-existing run completed at sequence <= join).
+          yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("advisor"),
+            threadId: advisorThread,
+            workspaceMode: "read_only",
+          });
+
+          // Delivery failure in agentSendSeat MUST fail, release hop budget, and NOT mark woken.
+          const snapBefore = yield* service.getRoom({ roomId });
+          const peerSeat = snapBefore.seats.find((s) => s.handle === "peer")!;
+          sendFailures.add(peerSeat.threadId);
+          const failedSend = yield* Effect.exit(
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: advisorThread,
+              targetHandle: "peer",
+              text: "ping",
+            }),
+          );
+          expect(Exit.isFailure(failedSend)).toBe(true);
+          const afterFailRoom = yield* service.getRoom({ roomId });
+          expect(afterFailRoom.room.hopsUsedSinceHuman).toBe(0);
+          expect(
+            afterFailRoom.entries.filter((e) => e.text === "ping" && e.wokenHandles.length > 0)
+              .length,
+          ).toBe(0);
+
+          // Mid-run incoming message must NOT be swallowed by advisor's agentPost.
+          sendFailures.delete(peerSeat.threadId);
+          const incoming = yield* store.appendEntry({
+            roomId,
+            kind: "agent_post",
+            fromHandle: "peer",
+            toHandles: ["advisor"],
+            wokenHandles: [],
+            visibility: "room",
+            text: "interleaved message",
+            now: NOW,
+          });
+          yield* service.agentPost({
+            roomId,
+            callerThreadId: advisorThread,
+            text: "advisor reply",
+            wakeMode: "none",
+          });
+          const advisorAfter = (yield* store.listSeats(roomId)).find(
+            (s) => s.handle === "advisor",
+          )!;
+          expect(advisorAfter.lastSeenSeq).toBeLessThan(incoming.seq);
+
+          // Pre-join event sequence MUST NOT project historical summary.
+          const preJoinSeq = (advisorAfter.joinedEventSequence ?? 0) - 1;
+          yield* PubSub.publish(eventPubSub, {
+            sequence: preJoinSeq,
+            event: {
+              type: "run.updated",
+              threadId: advisorThread,
+              payload: { id: runBgId, ordinal: 1, status: "completed" },
+            },
+          });
+
+          // Clear background work and emit unblocking provider-thread.updated after join boundary.
+          const advisorRecord = threadRecords.get(advisorThread)!;
+          advisorRecord.providerThreads = [{ id: "pt:adv", pendingBackgroundTasks: [] }];
+          const unblockSeq = (advisorAfter.joinedEventSequence ?? 0) + 5;
+          const unblockDone = yield* Deferred.make<void>();
+          observerMilestone = { target: unblockSeq, done: unblockDone };
+          eventSeq = unblockSeq;
+          yield* PubSub.publish(eventPubSub, {
+            sequence: unblockSeq,
+            event: {
+              type: "provider-thread.updated",
+              threadId: advisorThread,
+              payload: { id: "pt:adv", pendingBackgroundTasks: [] },
+            },
+          });
+          yield* Deferred.await(unblockDone);
+          const summaries = (yield* store.listEntries({ roomId })).filter(
+            (e) => e.kind === "turn_summary",
+          );
+          expect(summaries.length).toBe(1);
+          expect(summaries[0]!.text).toContain("最终结论：已通过");
+          expect(summaries[0]!.text).not.toContain("中间分析");
+          expect(yield* store.getObserverSequence()).toBeGreaterThanOrEqual(unblockSeq);
+        }).pipe(Effect.provide(testLayer), Effect.scoped);
+      } finally {
+        db.close();
+      }
+    }),
 );

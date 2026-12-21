@@ -485,6 +485,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const forge =
       limited.thread === undefined ? undefined : yield* lookupForge(limited.thread.threadId);
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    let roomMembershipUnavailable = false;
     const roomMembership =
       limited.thread !== undefined && Option.isSome(roomStore)
         ? yield* roomStore.value.findActiveSeatByThread(limited.thread.threadId).pipe(
@@ -508,7 +509,16 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                 })),
               );
             }),
-            Effect.orElseSucceed(() => null),
+            Effect.tapError((cause) =>
+              Effect.logWarning("Failed to verify project room membership for /mcp caller", {
+                threadId: limited.thread?.threadId,
+                cause,
+              }),
+            ),
+            Effect.catch(() => {
+              roomMembershipUnavailable = true;
+              return Effect.succeed(null);
+            }),
           )
         : null;
     return {
@@ -522,6 +532,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows,
       threadGroups,
       ...(roomMembership === null ? {} : { roomId: roomMembership.roomId, roomMembership }),
+      ...(roomMembershipUnavailable ? { roomMembershipUnavailable: true } : {}),
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
