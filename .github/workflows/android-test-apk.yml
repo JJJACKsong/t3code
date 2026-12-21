@@ -33,7 +33,7 @@ jobs:
           for key in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_RELAY_URL; do
             grep -E "^${key}=.+" .env.example >> "$GITHUB_ENV"
           done
-      - run: vp pm exec expo prebuild --platform android --no-install
+      - run: ./node_modules/.bin/expo prebuild --platform android --no-install
         working-directory: apps/mobile
       - name: Build standalone ARM64 APK
         working-directory: apps/mobile/android
