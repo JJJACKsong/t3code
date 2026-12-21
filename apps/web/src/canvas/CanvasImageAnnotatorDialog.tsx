@@ -5,7 +5,7 @@ import type {
   CanvasNode,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, type Msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   DownloadIcon,
@@ -34,7 +34,6 @@ import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { cn } from "~/lib/utils";
 import {
@@ -86,12 +85,12 @@ type DragInteraction =
       moved: boolean;
     };
 
-const ANNOTATION_KIND_LABELS: Record<CanvasImageAnnotation["kind"], string> = {
-  pin: msg("Pin", { $context: "canvas image annotation" }),
-  rect: msg("Box", { $context: "canvas image annotation" }),
-  arrow: msg("Arrow", { $context: "canvas image annotation" }),
-  freehand: msg("Draw", { $context: "canvas image annotation" }),
-  text: msg("Text", { $context: "canvas image annotation" }),
+const ANNOTATION_KIND_LABELS: Record<CanvasImageAnnotation["kind"], string | Msg> = {
+  pin: msg({ context: "canvas image annotation" })`Pin`,
+  rect: msg({ context: "canvas image annotation" })`Box`,
+  arrow: msg({ context: "canvas image annotation" })`Arrow`,
+  freehand: msg({ context: "canvas image annotation" })`Draw`,
+  text: msg({ context: "canvas image annotation" })`Text`,
 };
 
 function AnnotationKindIcon({
@@ -169,6 +168,7 @@ export function CanvasImageAnnotatorDialog({
   onBranchAnnotationToNode,
 }: CanvasImageAnnotatorDialogProps) {
   const gt = useGT();
+  const m = useMessages();
   const resolve = useMessages();
   const image = node.image;
   const resource = image
@@ -610,7 +610,7 @@ export function CanvasImageAnnotatorDialog({
     if (!blob) {
       toastManager.add({
         type: "error",
-        title: m(msg("Failed to export annotated image")),
+        title: m(msg`Failed to export annotated image`),
       });
       return;
     }
@@ -624,7 +624,7 @@ export function CanvasImageAnnotatorDialog({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toastManager.add({
       type: "success",
-      title: m(msg("Exported annotated PNG")),
+      title: m(msg`Exported annotated PNG`),
     });
   };
 
@@ -640,12 +640,12 @@ export function CanvasImageAnnotatorDialog({
     readonly shortcut: string;
     readonly icon: typeof MousePointer2Icon;
   }> = [
-    { id: "select", label: gt("Select / Move"), shortcut: "V", icon: MousePointer2Icon },
-    { id: "pin", label: gt("Pin note"), shortcut: "P", icon: MapPinIcon },
-    { id: "rect", label: gt("Rectangle"), shortcut: "R", icon: SquareIcon },
-    { id: "arrow", label: gt("Arrow"), shortcut: "A", icon: ArrowUpRightIcon },
-    { id: "freehand", label: gt("Freehand pen"), shortcut: "D", icon: PencilIcon },
-    { id: "text", label: gt("Text label"), shortcut: "T", icon: TypeIcon },
+    { id: "select", label: gt`Select / Move`, shortcut: "V", icon: MousePointer2Icon },
+    { id: "pin", label: gt`Pin note`, shortcut: "P", icon: MapPinIcon },
+    { id: "rect", label: gt`Rectangle`, shortcut: "R", icon: SquareIcon },
+    { id: "arrow", label: gt`Arrow`, shortcut: "A", icon: ArrowUpRightIcon },
+    { id: "freehand", label: gt`Freehand pen`, shortcut: "D", icon: PencilIcon },
+    { id: "text", label: gt`Text label`, shortcut: "T", icon: TypeIcon },
   ];
 
   const stageCursorClass = panning
@@ -755,14 +755,14 @@ export function CanvasImageAnnotatorDialog({
                       size="icon-xs"
                       variant="ghost"
                       disabled={undoStack.length === 0}
-                      aria-label={gt("Undo")}
+                      aria-label={gt`Undo`}
                       onClick={handleUndo}
                     />
                   }
                 >
                   <Undo2Icon />
                 </TooltipTrigger>
-                <TooltipPopup side="bottom">{gt("Undo")}</TooltipPopup>
+                <TooltipPopup side="bottom">{gt`Undo`}</TooltipPopup>
               </Tooltip>
 
               <Tooltip>
@@ -772,14 +772,14 @@ export function CanvasImageAnnotatorDialog({
                       size="icon-xs"
                       variant="ghost"
                       disabled={redoStack.length === 0}
-                      aria-label={gt("Redo")}
+                      aria-label={gt`Redo`}
                       onClick={handleRedo}
                     />
                   }
                 >
                   <Redo2Icon />
                 </TooltipTrigger>
-                <TooltipPopup side="bottom">{gt("Redo")}</TooltipPopup>
+                <TooltipPopup side="bottom">{gt`Redo`}</TooltipPopup>
               </Tooltip>
 
               <Tooltip>
@@ -789,20 +789,20 @@ export function CanvasImageAnnotatorDialog({
                       size="icon-xs"
                       variant="ghost"
                       disabled={!imageSrc || exporting}
-                      aria-label={gt("Export annotated PNG")}
+                      aria-label={gt`Export annotated PNG`}
                       onClick={() => void handleExportPng()}
                     />
                   }
                 >
                   {exporting ? <Spinner className="size-3.5" /> : <DownloadIcon />}
                 </TooltipTrigger>
-                <TooltipPopup side="bottom">{gt("Export annotated PNG")}</TooltipPopup>
+                <TooltipPopup side="bottom">{gt`Export annotated PNG`}</TooltipPopup>
               </Tooltip>
 
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Close", { $context: "button, closes the dialog" })}
+                aria-label={gt({ context: "button, closes the dialog" })`Close`}
                 disabled={saving}
                 onClick={requestClose}
               >
@@ -863,7 +863,7 @@ export function CanvasImageAnnotatorDialog({
                 {assetState._tag === "Failure" || imageLoadError ? (
                   <div className="m-auto flex flex-col items-center gap-2.5 text-center text-xs text-muted-foreground">
                     <ImageOffIcon aria-hidden className="size-6" />
-                    <span>{gt("Failed to load image")}</span>
+                    <span>{gt`Failed to load image`}</span>
                     <Button
                       size="sm"
                       variant="outline"
@@ -873,7 +873,7 @@ export function CanvasImageAnnotatorDialog({
                       }}
                     >
                       <RotateCwIcon />
-                      <span>{gt("Retry")}</span>
+                      <span>{gt`Retry`}</span>
                     </Button>
                   </div>
                 ) : imageSrc === null ? (
@@ -934,8 +934,8 @@ export function CanvasImageAnnotatorDialog({
                           autoFocus
                           rows={2}
                           size="sm"
-                          aria-label={gt("Annotation note")}
-                          placeholder={gt("Add a note...")}
+                          aria-label={gt`Annotation note`}
+                          placeholder={gt`Add a note...`}
                           value={floating.text}
                           onFocus={() => beginNote(floating.id)}
                           onBlur={() => {
@@ -967,7 +967,7 @@ export function CanvasImageAnnotatorDialog({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={gt("Zoom out")}
+                    aria-label={gt`Zoom out`}
                     onClick={() =>
                       setZoom((current) => Math.max(0.5, Math.round((current - 0.25) * 100) / 100))
                     }
@@ -984,7 +984,7 @@ export function CanvasImageAnnotatorDialog({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={gt("Zoom in")}
+                    aria-label={gt`Zoom in`}
                     onClick={() =>
                       setZoom((current) => Math.min(3.5, Math.round((current + 0.25) * 100) / 100))
                     }
@@ -1096,7 +1096,7 @@ export function CanvasImageAnnotatorDialog({
                                         size="icon-xs"
                                         variant="ghost"
                                         disabled={branchingId === annotation.id}
-                                        aria-label={gt("Branch annotation as canvas node")}
+                                        aria-label={gt`Branch annotation as canvas node`}
                                         onClick={(event) => {
                                           event.stopPropagation();
                                           void handleBranch(annotation, index);
@@ -1111,7 +1111,7 @@ export function CanvasImageAnnotatorDialog({
                                     )}
                                   </TooltipTrigger>
                                   <TooltipPopup side="top">
-                                    {gt("Branch annotation as canvas node")}
+                                    {gt`Branch annotation as canvas node`}
                                   </TooltipPopup>
                                 </Tooltip>
                               ) : null}
@@ -1119,7 +1119,7 @@ export function CanvasImageAnnotatorDialog({
                               <Button
                                 size="icon-xs"
                                 variant="ghost-destructive"
-                                aria-label={gt("Delete annotation")}
+                                aria-label={gt`Delete annotation`}
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   handleDeleteAnnotation(annotation.id);
@@ -1157,8 +1157,8 @@ export function CanvasImageAnnotatorDialog({
                             onChange={(event) => updateNoteText(annotation.id, event.target.value)}
                             placeholder={
                               annotation.kind === "text"
-                                ? gt("Type label shown on image...")
-                                : gt("Add note or feedback for this mark...")
+                                ? gt`Type label shown on image...`
+                                : gt`Add note or feedback for this mark...`
                             }
                           />
                         </div>

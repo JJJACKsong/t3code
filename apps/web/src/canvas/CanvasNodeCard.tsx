@@ -212,7 +212,7 @@ function InlineNodeTitleInput({
           >
             <CrosshairIcon aria-hidden className="size-3" />
             <span className="max-w-36 truncate">
-              {gt("Point")} “{selectedMapping.quote}”
+              {gt`Point`} “{selectedMapping.quote}”
             </span>
           </button>
         </div>
@@ -437,7 +437,7 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
           <span className="truncate font-medium">{kindLabel}</span>
           <span className="font-mono text-2xs tabular-nums opacity-75">{node.id}</span>
           {node.createdBy === "agent" ? (
-            <BotIcon aria-label={gt("Created by agent")} className="size-3 shrink-0 text-primary" />
+            <BotIcon aria-label={gt`Created by agent`} className="size-3 shrink-0 text-primary" />
           ) : null}
         </div>
 
@@ -445,7 +445,7 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
           {!isEditing && !isPointingActive && onStartTextPick ? (
             <button
               type="button"
-              aria-label={gt("Highlight text to point to an image or node (L)")}
+              aria-label={gt`Highlight text to point to an image or node (L)`}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
@@ -464,7 +464,7 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
               )}
             >
               <CrosshairIcon aria-hidden className="size-3" />
-              <span>{isPickingText ? gt("Select text") : gt("Point")}</span>
+              <span>{isPickingText ? gt`Select text` : gt`Point`}</span>
             </button>
           ) : null}
 
@@ -490,7 +490,7 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
 
       {isPickingText ? (
         <div className="rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-2xs text-primary">
-          {gt("Drag to highlight a word below to link it to a target")}
+          {gt`Drag to highlight a word below to link it to a target`}
         </div>
       ) : null}
 
@@ -500,8 +500,8 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
           nodeId={id}
           initialTitle={node.title}
           initialBody={node.body}
-          placeholder={gt("Node title...")}
-          ariaLabel={gt("Node title")}
+          placeholder={gt`Node title...`}
+          ariaLabel={gt`Node title`}
           onCommit={(nextTitle, nextBody) => {
             if (onCommitContent) {
               onCommitContent(id, nextTitle, nextBody);
@@ -560,7 +560,7 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
                   ...(onHoverPointerEdge ? { onHoverPointerEdge } : {}),
                   ...(onFocusPointerTarget ? { onFocusPointerTarget } : {}),
                   ...(onDeletePointerEdge ? { onDeletePointerEdge } : {}),
-                  removeLabel: gt("Remove pointer"),
+                  removeLabel: gt`Remove pointer`,
                 })}
           </div>
           {node.body.trim() ? (
@@ -613,7 +613,7 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({
                     ...(onHoverPointerEdge ? { onHoverPointerEdge } : {}),
                     ...(onFocusPointerTarget ? { onFocusPointerTarget } : {}),
                     ...(onDeletePointerEdge ? { onDeletePointerEdge } : {}),
-                    removeLabel: gt("Remove pointer"),
+                    removeLabel: gt`Remove pointer`,
                   })}
             </p>
           ) : null}

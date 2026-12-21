@@ -21,52 +21,40 @@ export function TaskboardOverviewStrip({ tasks, onOpenDone }: TaskboardOverviewS
       count: summary.done,
       pct: summary.donePct,
       colorClass: "bg-success",
-      label: gt("Done: {count} ({pct}%)", {
-        count: summary.done,
-        pct: Math.round(summary.donePct),
-      }),
+      label: gt`Done: ${{ count: summary.done }} (${{ pct: Math.round(summary.donePct) }}%)`,
     },
     {
       key: "doing",
       count: summary.doing,
       pct: summary.doingPct,
       colorClass: "bg-primary",
-      label: gt("In progress: {count} ({pct}%)", {
-        count: summary.doing,
-        pct: Math.round(summary.doingPct),
-      }),
+      label: gt`In progress: ${{ count: summary.doing }} (${{ pct: Math.round(summary.doingPct) }}%)`,
     },
     {
       key: "todo",
       count: summary.todo,
       pct: summary.todoPct,
       colorClass: "bg-foreground/30",
-      label: gt("To do: {count} ({pct}%)", {
-        count: summary.todo,
-        pct: Math.round(summary.todoPct),
-      }),
+      label: gt`To do: ${{ count: summary.todo }} (${{ pct: Math.round(summary.todoPct) }}%)`,
     },
     {
       key: "parked",
       count: summary.parked,
       pct: summary.parkedPct,
       colorClass: "bg-warning",
-      label: gt("Parked: {count} ({pct}%)", {
-        count: summary.parked,
-        pct: Math.round(summary.parkedPct),
-      }),
+      label: gt`Parked: ${{ count: summary.parked }} (${{ pct: Math.round(summary.parkedPct) }}%)`,
     },
   ] as const;
 
   return (
     <section
-      aria-label={gt("Taskboard overview")}
+      aria-label={gt`Taskboard overview`}
       className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3.5 py-2.5 shadow-xs/5"
     >
       {/* Stacked distribution bar */}
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <div
-          aria-label={gt("Status distribution")}
+          aria-label={gt`Status distribution`}
           className="flex h-2 w-full max-w-72 min-w-32 overflow-hidden rounded-full bg-muted"
         >
           {summary.total === 0 ? (

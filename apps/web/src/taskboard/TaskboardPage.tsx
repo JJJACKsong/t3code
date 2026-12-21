@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, Var, useMessages } from "gt-react";
 import {
   CheckCircle2Icon,
   FolderGit2Icon,
@@ -52,7 +52,6 @@ import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { isElectron } from "~/env";
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { m } from "~/i18n/messages";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
@@ -95,6 +94,7 @@ const ALL_REPOS_VALUE = "__all__";
 
 export function TaskboardPage() {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const navigate = useNavigate({ from: "/board" });
   const search = useSearch({ from: "/_chat/board" });
@@ -325,17 +325,17 @@ export function TaskboardPage() {
           );
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result))
-        toastManager.add({ type: "error", title: gt("Task update failed") });
+        toastManager.add({ type: "error", title: gt`Task update failed` });
       return;
     }
     toastManager.add({
       type: "success",
       title:
         status === "done"
-          ? gt("Task marked done")
+          ? gt`Task marked done`
           : status === "parked"
-            ? gt("Task parked")
-            : gt("Task resumed"),
+            ? gt`Task parked`
+            : gt`Task resumed`,
     });
   };
   const allTasks = snapshot?.tasks ?? [];
@@ -387,7 +387,7 @@ export function TaskboardPage() {
     if (!parsed.ok) {
       toastManager.add({
         type: "error",
-        title: m(msg("Task title cannot be empty")),
+        title: m(msg`Task title cannot be empty`),
       });
       return false;
     }
@@ -413,7 +413,7 @@ export function TaskboardPage() {
           type: "error",
           title:
             thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-            m(msg("Failed to create task")),
+            m(msg`Failed to create task`),
         });
       }
       return false;
@@ -487,7 +487,7 @@ export function TaskboardPage() {
       toastManager.add({
         type: "info",
         title: m(
-          msg("Drag-and-drop reordering is only available on directly connected environments."),
+          msg`Drag-and-drop reordering is only available on directly connected environments.`,
         ),
       });
       return;
@@ -526,7 +526,7 @@ export function TaskboardPage() {
         type: "error",
         title:
           thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          m(msg("Failed to reorder task")),
+          m(msg`Failed to reorder task`),
       });
     }
   };
@@ -560,7 +560,7 @@ export function TaskboardPage() {
           reserveNativeControls
           className="relative bg-background"
         >
-          <WorkspaceBreadcrumb ariaLabel={gt("Board breadcrumb")}>
+          <WorkspaceBreadcrumb ariaLabel={gt`Board breadcrumb`}>
             <WorkspaceBreadcrumbItem current>
               <span className="inline-flex items-center gap-1.5">
                 {activeView === "canvas" ? (
@@ -580,7 +580,7 @@ export function TaskboardPage() {
           </WorkspaceBreadcrumb>
 
           <ToggleGroup
-            aria-label={gt("Board workspace mode")}
+            aria-label={gt`Board workspace mode`}
             variant="segmented"
             value={[activeView]}
             onValueChange={(next) => {
@@ -612,7 +612,7 @@ export function TaskboardPage() {
               <Select value={activeTarget.environmentId} onValueChange={handleSelectEnvironment}>
                 <SelectTrigger
                   size="sm"
-                  aria-label={gt("Environment")}
+                  aria-label={gt`Environment`}
                   className="w-auto min-w-32 max-w-60"
                 >
                   <SelectValue>
@@ -664,7 +664,7 @@ export function TaskboardPage() {
                 variant="outline"
                 disabled={boardQuery.isPending}
                 onClick={() => boardQuery.refresh()}
-                aria-label={gt("Refresh remote taskboard")}
+                aria-label={gt`Refresh remote taskboard`}
               >
                 <RefreshCwIcon aria-hidden className={cn(boardQuery.isPending && "animate-spin")} />
                 <span>
@@ -727,15 +727,15 @@ export function TaskboardPage() {
                       size="sm"
                       value={searchText}
                       onChange={(event) => setSearchText(event.target.value)}
-                      placeholder={gt("Search tasks (/ to focus)…")}
-                      aria-label={gt("Search tasks")}
+                      placeholder={gt`Search tasks (/ to focus)…`}
+                      aria-label={gt`Search tasks`}
                     />
                     {searchText ? (
                       <InputGroupAddon align="inline-end">
                         <Button
                           size="icon-xs"
                           variant="ghost-muted"
-                          aria-label={gt("Clear search")}
+                          aria-label={gt`Clear search`}
                           onClick={() => setSearchText("")}
                         >
                           <XIcon />
@@ -759,7 +759,7 @@ export function TaskboardPage() {
                     >
                       <SelectTrigger
                         size="sm"
-                        aria-label={gt("Repository")}
+                        aria-label={gt`Repository`}
                         className="w-auto min-w-36 max-w-56"
                       >
                         <SelectValue>
@@ -819,7 +819,7 @@ export function TaskboardPage() {
                       <Button
                         size="icon-xs"
                         variant="ghost-muted"
-                        aria-label={gt("All repositories")}
+                        aria-label={gt`All repositories`}
                         onClick={() => setRepoFilter("")}
                       >
                         <XIcon />
@@ -839,7 +839,7 @@ export function TaskboardPage() {
               {/* Narrow-screen 3-tab switcher */}
               <div
                 role="tablist"
-                aria-label={gt("Taskboard columns")}
+                aria-label={gt`Taskboard columns`}
                 className="grid shrink-0 grid-cols-3 gap-1 rounded-lg border border-border bg-muted/60 p-1 lg:hidden"
               >
                 {ACTIVE_COLUMNS.map((status) => {

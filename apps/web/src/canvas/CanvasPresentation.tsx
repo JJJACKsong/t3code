@@ -4,7 +4,7 @@ import type {
   CanvasNodeColor,
   CanvasNodeKind,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import {
   CheckCircle2Icon,
   FolderIcon,
@@ -17,22 +17,22 @@ import styles from "./canvas.module.css";
 
 export const CANVAS_RF_NO_DRAG = "nodrag nopan";
 
-export const NODE_KIND_LABELS: Record<CanvasNodeKind, string> = {
-  idea: msg("Idea"),
-  question: msg("Question"),
-  decision: msg("Decision"),
-  note: msg("Note", { $context: "canvas node kind" }),
-  group: msg("Group"),
-  image: msg("Image"),
+export const NODE_KIND_LABELS: Record<CanvasNodeKind, string | Msg> = {
+  idea: msg`Idea`,
+  question: msg`Question`,
+  decision: msg`Decision`,
+  note: msg({ context: "canvas node kind" })`Note`,
+  group: msg`Group`,
+  image: msg`Image`,
 };
 
-export const ANNOTATION_COLOR_LABELS: Record<CanvasAnnotationColor, string> = {
-  rose: msg("Red"),
-  amber: msg("Amber"),
-  blue: msg("Blue"),
-  green: msg("Green"),
-  purple: msg("Purple"),
-  neutral: msg("Ink"),
+export const ANNOTATION_COLOR_LABELS: Record<CanvasAnnotationColor, string | Msg> = {
+  rose: msg`Red`,
+  amber: msg`Amber`,
+  blue: msg`Blue`,
+  green: msg`Green`,
+  purple: msg`Purple`,
+  neutral: msg`Ink`,
 };
 
 export const ANNOTATION_COLOR_HEX: Record<
@@ -47,19 +47,19 @@ export const ANNOTATION_COLOR_HEX: Record<
   neutral: { stroke: "#18181b", textOnFill: "#ffffff" },
 };
 
-export const NODE_COLOR_LABELS: Record<CanvasNodeColor, string> = {
-  neutral: msg("Neutral"),
-  blue: msg("Blue"),
-  green: msg("Green"),
-  amber: msg("Amber"),
-  rose: msg("Rose"),
+export const NODE_COLOR_LABELS: Record<CanvasNodeColor, string | Msg> = {
+  neutral: msg`Neutral`,
+  blue: msg`Blue`,
+  green: msg`Green`,
+  amber: msg`Amber`,
+  rose: msg`Rose`,
 };
 
-export const EDGE_KIND_LABELS: Record<CanvasEdgeKind, string> = {
-  flow: msg("Flow"),
-  branch: msg("Branch"),
-  conflict: msg("Conflict"),
-  ref: msg("Reference"),
+export const EDGE_KIND_LABELS: Record<CanvasEdgeKind, string | Msg> = {
+  flow: msg`Flow`,
+  branch: msg`Branch`,
+  conflict: msg`Conflict`,
+  ref: msg`Reference`,
 };
 
 export const NODE_TONE_CLASS: Record<CanvasNodeColor, string> = {

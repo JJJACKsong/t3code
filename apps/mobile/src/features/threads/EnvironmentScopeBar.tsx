@@ -121,8 +121,8 @@ export function EnvironmentScopeBar(props: {
         {renderPill({
           key: ALL_ENVIRONMENTS_LAYOUT_KEY,
           layoutKey: ALL_ENVIRONMENTS_LAYOUT_KEY,
-          label: gt("All", { $context: "all environments scope chip" }),
-          accessibilityLabel: gt("All environments"),
+          label: gt({ context: "all environments scope chip" })`All`,
+          accessibilityLabel: gt`All environments`,
           selected: allSelected,
           onPress: () => props.onEnvironmentChange(null),
         })}

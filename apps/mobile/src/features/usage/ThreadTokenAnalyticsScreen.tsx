@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatCount, formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
-import { msg, useGT, useLocale, useMessages } from "gt-react-native";
+import { msg, type Msg, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -52,10 +52,10 @@ export type ThreadTokenAnalyticsParams = {
 const INITIAL_VISIBLE_TURNS = 10;
 
 const SCOPE_OPTIONS = [
-  { value: "all", label: msg("Total", { $context: "thread token analytics scope tab" }) },
-  { value: "self", label: msg("Main", { $context: "thread token analytics scope tab" }) },
-  { value: "subagents", label: msg("Subagents", { $context: "thread token analytics scope tab" }) },
-] as const satisfies readonly { value: ThreadTokenAnalyticsScope; label: string }[];
+  { value: "all", label: msg({ context: "thread token analytics scope tab" })`Total` },
+  { value: "self", label: msg({ context: "thread token analytics scope tab" })`Main` },
+  { value: "subagents", label: msg({ context: "thread token analytics scope tab" })`Subagents` },
+] as const satisfies readonly { value: ThreadTokenAnalyticsScope; label: string | Msg }[];
 
 const TONE_FILL_CLASS: Record<ContextUsageTone, string> = {
   normal: "bg-primary",
@@ -110,7 +110,7 @@ function HeroContextCard(props: {
   const fillPercent =
     hero === null || hero === undefined || hero.usedPercent === null ? 0 : hero.usedPercent;
 
-  const contextHeadline = hero?.isPeakFallback ? gt("Peak context") : gt("Context window");
+  const contextHeadline = hero?.isPeakFallback ? gt`Peak context` : gt`Context window`;
   const contextValue = hero
     ? hero.maxTokens !== null
       ? `${formatTokens(hero.usedTokens)} / ${formatTokens(hero.maxTokens)}${
@@ -160,13 +160,11 @@ function HeroContextCard(props: {
           </View>
           {hero.autoCompactThreshold !== null ? (
             <Text className="text-[11px] text-foreground-muted">
-              {gt("Auto-compacts near {threshold}", {
-                threshold: formatTokens(hero.autoCompactThreshold),
-              })}
+              {gt`Auto-compacts near ${{ threshold: formatTokens(hero.autoCompactThreshold) }}`}
             </Text>
           ) : hero.isPeakFallback ? (
             <Text className="text-[11px] text-foreground-muted">
-              {gt("Showing peak recorded context from turns.")}
+              {gt`Showing peak recorded context from turns.`}
             </Text>
           ) : null}
         </View>
@@ -175,37 +173,29 @@ function HeroContextCard(props: {
       <View className="gap-2.5">
         <View className="flex-row gap-2.5">
           <MetricTile
-            label={gt("Input tokens")}
+            label={gt`Input tokens`}
             value={formatTokens(inputTotal)}
-            detail={gt("{uncached} uncached", {
-              uncached: formatTokens(summary.totals.uncachedInputTokens),
-            })}
+            detail={gt`${{ uncached: formatTokens(summary.totals.uncachedInputTokens) }} uncached`}
           />
           <MetricTile
-            label={gt("Output tokens")}
+            label={gt`Output tokens`}
             value={formatTokens(summary.totals.outputTokens)}
-            detail={gt("{count} turns", {
-              count: formatCount(summary.turnCount, locale),
-            })}
+            detail={gt`${{ count: formatCount(summary.turnCount, locale) }} turns`}
           />
         </View>
         <View className="flex-row gap-2.5">
           <MetricTile
-            label={gt("Cache hit")}
+            label={gt`Cache hit`}
             value={formatPercent(cacheHitRate)}
-            detail={gt("{cached} cached", {
-              cached: formatTokens(summary.totals.cachedInputTokens),
-            })}
+            detail={gt`${{ cached: formatTokens(summary.totals.cachedInputTokens) }} cached`}
           />
           <MetricTile
-            label={gt("Est. cost")}
+            label={gt`Est. cost`}
             value={formatRmbCost(summary.costUsd, locale)}
             detail={
               summary.cacheSavingsUsd > 0
-                ? gt("Saved {amount}", {
-                    amount: formatRmbCost(summary.cacheSavingsUsd, locale),
-                  })
-                : gt("Estimated in CNY")
+                ? gt`Saved ${{ amount: formatRmbCost(summary.cacheSavingsUsd, locale) }}`
+                : gt`Estimated in CNY`
             }
           />
         </View>
@@ -228,7 +218,7 @@ function ModelBreakdownCard(props: {
       className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
     >
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-sm font-t3-semibold text-foreground">{gt("Models")}</Text>
+        <Text className="text-sm font-t3-semibold text-foreground">{gt`Models`}</Text>
         <Text className="text-xs tabular-nums text-foreground-muted">
           {formatCount(props.models.length, props.locale)}
         </Text>
@@ -261,11 +251,7 @@ function ModelBreakdownCard(props: {
               </View>
               <View className="flex-row items-center justify-between gap-2">
                 <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-                  {gt("{provider} · {turns} turns · {cache} cache", {
-                    provider: providerDisplayName(item.provider),
-                    turns: formatCount(item.turnCount, props.locale),
-                    cache: formatPercent(cacheHitRate),
-                  })}
+                  {gt`${{ provider: providerDisplayName(item.provider) }} · ${{ turns: formatCount(item.turnCount, props.locale) }} turns · ${{ cache: formatPercent(cacheHitRate) }} cache`}
                 </Text>
                 <Text className="text-xs tabular-nums text-foreground-muted">
                   {formatTokens(item.totalTokens)}
@@ -296,7 +282,7 @@ function NodesBreakdownCard(props: {
     >
       <View className="flex-row items-center justify-between gap-2">
         <Text className="text-sm font-t3-semibold text-foreground">
-          {gt("Threads & subagents")}
+          {gt`Threads & subagents`}
         </Text>
         {props.focusedNodeId !== null ? (
           <Pressable
@@ -304,10 +290,10 @@ function NodesBreakdownCard(props: {
             onPress={props.onClearFilter}
             className="rounded-md bg-subtle px-2 py-1 active:opacity-75"
           >
-            <Text className="text-xs font-t3-medium text-foreground">{gt("Clear filter")}</Text>
+            <Text className="text-xs font-t3-medium text-foreground">{gt`Clear filter`}</Text>
           </Pressable>
         ) : (
-          <Text className="text-xs text-foreground-muted">{gt("Tap to filter turns")}</Text>
+          <Text className="text-xs text-foreground-muted">{gt`Tap to filter turns`}</Text>
         )}
       </View>
       <View className="gap-2">
@@ -333,13 +319,8 @@ function NodesBreakdownCard(props: {
                 </Text>
                 <Text className="text-xs text-foreground-muted" numberOfLines={1}>
                   {durationText
-                    ? gt("{turns} turns · {duration}", {
-                        turns: formatCount(node.turnCount, props.locale),
-                        duration: durationText,
-                      })
-                    : gt("{turns} turns", {
-                        turns: formatCount(node.turnCount, props.locale),
-                      })}
+                    ? gt`${{ turns: formatCount(node.turnCount, props.locale) }} turns · ${{ duration: durationText }}`
+                    : gt`${{ turns: formatCount(node.turnCount, props.locale) }} turns`}
                 </Text>
               </View>
               <View className="items-end">
@@ -383,7 +364,7 @@ function TurnBreakdownCard(props: {
       className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
     >
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-sm font-t3-semibold text-foreground">{gt("Turns")}</Text>
+        <Text className="text-sm font-t3-semibold text-foreground">{gt`Turns`}</Text>
         <Text className="text-xs tabular-nums text-foreground-muted">
           {formatCount(props.turns.length, props.locale)}
         </Text>
@@ -392,22 +373,22 @@ function TurnBreakdownCard(props: {
       <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
         <View className="flex-row items-center gap-1.5">
           <View className="h-2 w-2 rounded-full" style={{ backgroundColor: mixColors.input }} />
-          <Text className="text-[11px] text-foreground-muted">{gt("Input")}</Text>
+          <Text className="text-[11px] text-foreground-muted">{gt`Input`}</Text>
         </View>
         <View className="flex-row items-center gap-1.5">
           <View className="h-2 w-2 rounded-full" style={{ backgroundColor: mixColors.cacheRead }} />
-          <Text className="text-[11px] text-foreground-muted">{gt("Cache read")}</Text>
+          <Text className="text-[11px] text-foreground-muted">{gt`Cache read`}</Text>
         </View>
         <View className="flex-row items-center gap-1.5">
           <View
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: mixColors.cacheWrite }}
           />
-          <Text className="text-[11px] text-foreground-muted">{gt("Cache write")}</Text>
+          <Text className="text-[11px] text-foreground-muted">{gt`Cache write`}</Text>
         </View>
         <View className="flex-row items-center gap-1.5">
           <View className="h-2 w-2 rounded-full" style={{ backgroundColor: mixColors.output }} />
-          <Text className="text-[11px] text-foreground-muted">{gt("Output")}</Text>
+          <Text className="text-[11px] text-foreground-muted">{gt`Output`}</Text>
         </View>
       </View>
 
@@ -490,15 +471,11 @@ function TurnBreakdownCard(props: {
 
               <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
                 <Text className="text-[11px] tabular-nums text-foreground-muted">
-                  {gt("In {input} · Cache {cached} · Out {output}", {
-                    input: formatTokens(turn.totals.uncachedInputTokens),
-                    cached: formatTokens(turn.totals.cachedInputTokens),
-                    output: formatTokens(turn.totals.outputTokens),
-                  })}
+                  {gt`In ${{ input: formatTokens(turn.totals.uncachedInputTokens) }} · Cache ${{ cached: formatTokens(turn.totals.cachedInputTokens) }} · Out ${{ output: formatTokens(turn.totals.outputTokens) }}`}
                 </Text>
                 {turn.contextUsedTokens !== null ? (
                   <Text className="text-[11px] tabular-nums text-foreground-muted">
-                    {gt("Context {tokens}", { tokens: formatTokens(turn.contextUsedTokens) })}
+                    {gt`Context ${{ tokens: formatTokens(turn.contextUsedTokens) }}`}
                   </Text>
                 ) : null}
               </View>
@@ -513,8 +490,8 @@ function TurnBreakdownCard(props: {
           size="compact"
           label={
             props.showAllTurns
-              ? gt("Show recent")
-              : gt("Show all ({count})", { count: formatCount(props.turns.length, props.locale) })
+              ? gt`Show recent`
+              : gt`Show all (${{ count: formatCount(props.turns.length, props.locale) }})`
           }
           onPress={props.onToggleShowAll}
         />
@@ -659,11 +636,11 @@ export function ThreadTokenAnalyticsScreen({
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={gt("Token analytics")}
+        title={gt`Token analytics`}
         subtitle={route.params.threadTitle ?? null}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
         refresh={{
-          accessibilityLabel: gt("Refresh token analytics"),
+          accessibilityLabel: gt`Refresh token analytics`,
           disabled: query.isPending,
           onPress: query.refresh,
         }}
@@ -678,7 +655,7 @@ export function ThreadTokenAnalyticsScreen({
             >
               <AppActivityIndicator />
               <Text className="text-sm text-foreground-muted">
-                {gt("Loading token analytics…")}
+                {gt`Loading token analytics…`}
               </Text>
             </View>
           ) : (
@@ -696,9 +673,9 @@ export function ThreadTokenAnalyticsScreen({
                 <View testID="thread-token-analytics-error">
                   <EmptyState
                     variant="card"
-                    title={gt("Could not load token analytics")}
+                    title={gt`Could not load token analytics`}
                     detail={query.error}
-                    actionLabel={gt("Retry")}
+                    actionLabel={gt`Retry`}
                     onAction={query.refresh}
                   />
                 </View>
@@ -706,10 +683,8 @@ export function ThreadTokenAnalyticsScreen({
                 <View testID="thread-token-analytics-empty">
                   <EmptyState
                     variant="card"
-                    title={gt("No token usage yet")}
-                    detail={gt(
-                      "Token counts and costs will appear here after the first turn runs.",
-                    )}
+                    title={gt`No token usage yet`}
+                    detail={gt`Token counts and costs will appear here after the first turn runs.`}
                   />
                 </View>
               ) : (

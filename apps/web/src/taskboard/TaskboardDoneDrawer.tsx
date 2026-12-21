@@ -14,7 +14,6 @@ import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Sheet, SheetPopup } from "~/components/ui/sheet";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { formatTaskRelativeTime, isSafeHttpUrl } from "./taskboard.logic";
 import { taskboardEnvironment } from "./taskboardAtoms";
 
@@ -38,6 +37,7 @@ export function TaskboardDoneDrawer({
   onOpenTask,
 }: TaskboardDoneDrawerProps) {
   const gt = useGT();
+  const m = useMessages();
   const resolve = useMessages();
   const registry = useContext(RegistryContext);
   const [query, setQuery] = useState("");
@@ -77,7 +77,7 @@ export function TaskboardDoneDrawer({
         type: "error",
         title:
           thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          m(msg("Failed to reopen task")),
+          m(msg`Failed to reopen task`),
       });
     }
   };
@@ -87,7 +87,7 @@ export function TaskboardDoneDrawer({
       <SheetPopup
         side="right"
         showCloseButton={false}
-        aria-label={gt("Done tasks")}
+        aria-label={gt`Done tasks`}
         className="w-full max-w-lg sm:max-w-lg"
       >
         <header className="flex shrink-0 flex-col gap-3 border-b border-border bg-background px-5 pt-4 pb-3.5 max-sm:px-4">
@@ -100,7 +100,7 @@ export function TaskboardDoneDrawer({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Close done drawer")}
+              aria-label={gt`Close done drawer`}
               onClick={onClose}
             >
               <XIcon />
@@ -116,8 +116,8 @@ export function TaskboardDoneDrawer({
               size="sm"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={gt("Filter completed tasks…")}
-              aria-label={gt("Filter completed tasks")}
+              placeholder={gt`Filter completed tasks…`}
+              aria-label={gt`Filter completed tasks`}
             />
           </InputGroup>
         </header>

@@ -18,7 +18,6 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { m } from "../../i18n/messages";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { filterAndSortDoneTasks, formatTaskRelativeTime, isSafeHttpUrl } from "./taskboard-mobile";
 
@@ -33,6 +32,7 @@ export function TaskboardDoneModal(props: {
   readonly onOpenTask: (taskId: number) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const resolve = useMessages();
   const registry = useContext(RegistryContext);
   const [query, setQuery] = useState("");
@@ -66,7 +66,7 @@ export function TaskboardDoneModal(props: {
     setReopeningId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       setErrorMessage(
-        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Failed to reopen task")),
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg`Failed to reopen task`),
       );
     }
   };
@@ -83,17 +83,17 @@ export function TaskboardDoneModal(props: {
           <SafeAreaView style={{ flex: 1 }}>
             <SheetHeader
               presentation="inline"
-              title={gt("Done ({count})", { count: doneTasks.length })}
+              title={gt`Done (${{ count: doneTasks.length }})`}
               onClose={props.onClose}
-              accessibilityLabel={gt("Close done tasks")}
+              accessibilityLabel={gt`Close done tasks`}
             />
             <View className="px-4 pb-3">
               <TextInput
                 testID="taskboard-done-search"
                 value={query}
                 onChangeText={setQuery}
-                placeholder={gt("Filter completed tasks…")}
-                accessibilityLabel={gt("Filter completed tasks")}
+                placeholder={gt`Filter completed tasks…`}
+                accessibilityLabel={gt`Filter completed tasks`}
                 className="min-h-11 rounded-xl px-3.5 py-2 text-sm"
               />
             </View>
@@ -113,13 +113,13 @@ export function TaskboardDoneModal(props: {
                   variant="card"
                   title={
                     doneTasks.length === 0
-                      ? gt("No completed tasks yet")
-                      : gt("No matching completed tasks")
+                      ? gt`No completed tasks yet`
+                      : gt`No matching completed tasks`
                   }
                   detail={
                     doneTasks.length === 0
-                      ? gt("Completed tasks will appear here once closed.")
-                      : gt("Try clearing or adjusting your filter.")
+                      ? gt`Completed tasks will appear here once closed.`
+                      : gt`Try clearing or adjusting your filter.`
                   }
                 />
               ) : (
@@ -154,7 +154,7 @@ export function TaskboardDoneModal(props: {
                             size="compact"
                             tone="secondary"
                             icon="arrow.uturn.backward"
-                            label={gt("Reopen")}
+                            label={gt`Reopen`}
                             loading={reopeningId === task.id}
                             disabled={props.readOnly || reopeningId !== null}
                             onPress={() => void handleReopen(task.id)}
@@ -180,7 +180,7 @@ export function TaskboardDoneModal(props: {
 
                       <View className="flex-row flex-wrap items-center gap-2 pt-0.5">
                         <Text className="text-xs tabular-nums text-foreground-muted">
-                          {gt("{count} relays", { count: task.relayCount })}
+                          {gt`${{ count: task.relayCount }} relays`}
                         </Text>
                         {task.closeCommit.trim() ? (
                           <View className="rounded-md bg-subtle px-2 py-0.5">

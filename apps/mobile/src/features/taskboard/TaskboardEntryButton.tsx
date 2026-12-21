@@ -16,8 +16,8 @@ export function TaskboardEntryButton(props: {
   const countLabel = props.count > 99 ? "99+" : String(props.count);
   const accessibilityLabel =
     props.count > 0
-      ? gt("Taskboard ({count})", { count: props.count })
-      : gt("Taskboard", { $context: "mobile navigation entry button" });
+      ? gt`Taskboard (${{ count: props.count }})`
+      : gt({ context: "mobile navigation entry button" })`Taskboard`;
 
   return (
     <View
@@ -37,7 +37,7 @@ export function TaskboardEntryButton(props: {
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
           <SymbolView name="square.grid.2x2" size={16} tintColorClassName="accent-primary" />
           <Text textRole="footnote" numberOfLines={1} className="font-t3-medium text-foreground">
-            {gt("Taskboard", { $context: "mobile navigation entry button" })}
+            {gt({ context: "mobile navigation entry button" })`Taskboard`}
           </Text>
         </View>
         <View className="flex-row items-center gap-1.5">

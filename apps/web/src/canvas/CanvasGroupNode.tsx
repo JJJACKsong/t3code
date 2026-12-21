@@ -125,7 +125,7 @@ export const CanvasGroupNode = memo(function CanvasGroupNode({
             <InlineGroupTitleInput
               key={node.id}
               initialTitle={node.title}
-              ariaLabel={gt("Group title")}
+              ariaLabel={gt`Group title`}
               onCommit={(nextTitle) => onCommitTitle(id, nextTitle)}
               onCancel={onCancelEdit}
             />

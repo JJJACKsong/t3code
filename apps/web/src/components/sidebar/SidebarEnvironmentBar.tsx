@@ -58,7 +58,7 @@ export function SidebarEnvironmentBar({
     <div className="mt-1.5 w-full min-w-0">
       <div
         role="group"
-        aria-label={gt("Workspace environments")}
+        aria-label={gt`Workspace environments`}
         data-testid="sidebar-environment-bar"
         className="flex w-full min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
@@ -75,7 +75,7 @@ export function SidebarEnvironmentBar({
           )}
         >
           <GlobeIcon aria-hidden className="size-3 shrink-0" />
-          <span>{gt("All", { $context: "sidebar environment filter" })}</span>
+          <span>{gt({ context: "sidebar environment filter" })`All`}</span>
         </button>
         {options.map((option) => {
           const isSelected = activeValue === option.environmentId;
@@ -105,7 +105,7 @@ export function SidebarEnvironmentBar({
                 <span className="min-w-0 truncate">{option.label}</span>
                 {option.isConnected ? null : (
                   <span
-                    aria-label={gt("Offline")}
+                    aria-label={gt`Offline`}
                     className="size-1.5 shrink-0 rounded-full bg-sidebar-muted-foreground/50"
                   />
                 )}

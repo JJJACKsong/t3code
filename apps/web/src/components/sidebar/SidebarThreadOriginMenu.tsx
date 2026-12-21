@@ -27,14 +27,14 @@ export function SidebarThreadOriginMenu({
 }) {
   const gt = useGT();
   const options = [
-    { value: "user", label: gt("Started by me") },
-    { value: "agent", label: gt("Started by agent") },
-    { value: "all", label: gt("All threads") },
+    { value: "user", label: gt`Started by me` },
+    { value: "agent", label: gt`Started by agent` },
+    { value: "all", label: gt`All threads` },
   ] as const;
   const filtered = origin !== "all";
-  const activeLabel = options.find((option) => option.value === origin)?.label ?? gt("All threads");
+  const activeLabel = options.find((option) => option.value === origin)?.label ?? gt`All threads`;
   // Names both the control and its state: the glyph alone cannot say which origin is kept.
-  const description = `${gt("Thread origin")}: ${activeLabel}`;
+  const description = `${gt`Thread origin`}: ${activeLabel}`;
 
   return (
     <Menu>
@@ -49,7 +49,7 @@ export function SidebarThreadOriginMenu({
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
         <MenuGroup>
-          <MenuGroupLabel>{gt("Thread origin")}</MenuGroupLabel>
+          <MenuGroupLabel>{gt`Thread origin`}</MenuGroupLabel>
           <MenuRadioGroup
             value={origin}
             onValueChange={(next) => {

@@ -32,7 +32,6 @@ export const make = Effect.fn("TaskboardPeerRelay.make")(function* (
       if (targetEnvironmentId === environmentId) return yield* here(input);
       const required = write ? C.AuthOrchestrationOperateScope : C.AuthOrchestrationReadScope;
       if (!scopes.includes(required)) return yield* new C.TaskboardError({ reason: "forbidden" });
-      if (!(yield* links.enabled)) return yield* new C.TaskboardError({ reason: "forbidden" });
       const link = yield* links
         .get(targetEnvironmentId)
         .pipe(Effect.mapError((cause) => new C.TaskboardError({ reason: "unreachable", cause })));

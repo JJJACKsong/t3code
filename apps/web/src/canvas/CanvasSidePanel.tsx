@@ -228,7 +228,7 @@ function ImageInspectorSection({
                   {index + 1}
                 </span>
                 <span className="line-clamp-4 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere text-foreground">
-                  {annotation.text.trim() || gt("No note")}
+                  {annotation.text.trim() || gt`No note`}
                 </span>
               </button>
             );
@@ -311,7 +311,7 @@ function NodeInspectorForm({
   );
   const currentParentTitle =
     allNodes.find((candidate) => candidate.id === node.parentId)?.title ??
-    gt("Top level (no group)");
+    gt`Top level (no group)`;
 
   return (
     <div className="flex flex-col gap-4">
@@ -342,7 +342,7 @@ function NodeInspectorForm({
           <Button
             size="icon-xs"
             variant="ghost-destructive"
-            aria-label={gt("Delete node")}
+            aria-label={gt`Delete node`}
             onClick={() => setConfirmDelete(true)}
           >
             <Trash2Icon />
@@ -463,7 +463,7 @@ function NodeInspectorForm({
             <SelectValue>{currentParentTitle}</SelectValue>
           </SelectTrigger>
           <SelectPopup>
-            <SelectItem value={NO_PARENT_VALUE}>{gt("Top level (no group)")}</SelectItem>
+            <SelectItem value={NO_PARENT_VALUE}>{gt`Top level (no group)`}</SelectItem>
             {availableGroups.map((group) => (
               <SelectItem key={group.id} value={group.id}>
                 {group.title} ({group.id})
@@ -499,7 +499,7 @@ function NodeInspectorForm({
           value={drafts.body}
           onChange={(event) => setDraftField("body", event.target.value, node.body)}
           onBlur={() => void commitField("body", drafts.body, node.body)}
-          placeholder={gt("Capture context, assumptions, or acceptance criteria...")}
+          placeholder={gt`Capture context, assumptions, or acceptance criteria...`}
         />
       </div>
 
@@ -619,7 +619,7 @@ function EdgeInspectorForm({
         <Button
           size="icon-xs"
           variant="ghost-destructive"
-          aria-label={gt("Delete connection")}
+          aria-label={gt`Delete connection`}
           disabled={isBusy}
           onClick={() => void onDeleteEdge(edge.id)}
         >
@@ -654,7 +654,7 @@ function EdgeInspectorForm({
           onKeyDown={(event) => {
             if (event.key === "Enter") event.currentTarget.blur();
           }}
-          placeholder={gt("e.g. leads to, blocks, alternative...")}
+          placeholder={gt`e.g. leads to, blocks, alternative...`}
         />
         <div className="flex flex-wrap gap-1 pt-0.5">
           {EDGE_LABEL_PRESETS.map((preset) => (
@@ -801,7 +801,7 @@ function CanvasMetaInspectorForm({
           onBlur={() =>
             void commitMetaField("canvasDescription", drafts.description, detail.canvas.description)
           }
-          placeholder={gt("What question or system is this canvas exploring?")}
+          placeholder={gt`What question or system is this canvas exploring?`}
         />
       </div>
 
@@ -934,7 +934,7 @@ function CanvasOutlineView({
           </span>
           <Button size="xs" variant="outline" onClick={() => void handleCopy()}>
             {copied ? <CheckIcon className="text-success-foreground" /> : <CopyIcon />}
-            <span>{gt("Copy")}</span>
+            <span>{gt`Copy`}</span>
           </Button>
         </div>
         <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
@@ -974,7 +974,7 @@ function CanvasSidePanelContent(props: CanvasSidePanelProps) {
     <div className="flex h-full min-h-0 flex-col bg-background">
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
         <ToggleGroup
-          aria-label={gt("Canvas side panel tabs")}
+          aria-label={gt`Canvas side panel tabs`}
           variant="segmented"
           value={[tab]}
           onValueChange={(next) => {
@@ -1001,7 +1001,7 @@ function CanvasSidePanelContent(props: CanvasSidePanelProps) {
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          aria-label={gt("Close panel")}
+          aria-label={gt`Close panel`}
           onClick={onClose}
         >
           <XIcon />
@@ -1060,7 +1060,7 @@ export function CanvasSidePanel(props: CanvasSidePanelProps) {
   if (isMobile) {
     return (
       <Sheet open={props.open} onOpenChange={(nextOpen) => !nextOpen && props.onClose()}>
-        <SheetPopup side="right" showCloseButton={false} aria-label={gt("Canvas side panel")}>
+        <SheetPopup side="right" showCloseButton={false} aria-label={gt`Canvas side panel`}>
           <CanvasSidePanelContent {...props} />
         </SheetPopup>
       </Sheet>
@@ -1069,7 +1069,7 @@ export function CanvasSidePanel(props: CanvasSidePanelProps) {
 
   return (
     <aside
-      aria-label={gt("Canvas side panel")}
+      aria-label={gt`Canvas side panel`}
       className={cn(
         styles.desktopSidePanel,
         "flex h-full shrink-0 flex-col border-l border-border",

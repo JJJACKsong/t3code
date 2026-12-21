@@ -30,8 +30,8 @@ export function TaskboardCard(props: {
   const hasLinkBadges = unresolvedBlockerIds.length > 0 || mutualIds.length > 0 || relatedCount > 0;
   const launchLabel =
     task.status === "todo"
-      ? gt("Start", { $context: "taskboard action" })
-      : gt("Continue", { $context: "taskboard action" });
+      ? gt({ context: "taskboard action" })`Start`
+      : gt({ context: "taskboard action" })`Continue`;
 
   return (
     <View
@@ -79,11 +79,11 @@ export function TaskboardCard(props: {
 
         {task.status === "parked" && task.parkReason.trim() ? (
           <Text className="text-[13px] leading-[18px] text-warning-foreground" numberOfLines={1}>
-            {gt("Parked: {reason}", { reason: task.parkReason })}
+            {gt`Parked: ${{ reason: task.parkReason }}`}
           </Text>
         ) : task.nextStep.trim() ? (
           <Text className="text-[13px] leading-[18px] text-foreground-secondary" numberOfLines={1}>
-            {gt("Next: {step}", { step: task.nextStep })}
+            {gt`Next: ${{ step: task.nextStep }}`}
           </Text>
         ) : null}
       </Pressable>
@@ -91,7 +91,7 @@ export function TaskboardCard(props: {
       <View className="flex-row items-center justify-between gap-2 pt-0.5">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Open task #{id}", { id: task.id })}
+          accessibilityLabel={gt`Open task #${{ id: task.id }}`}
           onPress={() => props.onOpen(task.id)}
           className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2.5 gap-y-1 active:opacity-80"
         >
@@ -102,13 +102,13 @@ export function TaskboardCard(props: {
               tintColorClassName="accent-icon-muted"
             />
             <Text className="text-xs tabular-nums text-foreground-muted">
-              {gt("{count} relays", { count: task.relayCount })}
+              {gt`${{ count: task.relayCount }} relays`}
             </Text>
           </View>
           <View className="flex-row items-center gap-1">
             <SymbolView name="git.commit" size={12} tintColorClassName="accent-icon-muted" />
             <Text className="text-xs tabular-nums text-foreground-muted">
-              {gt("{count} commits", { count: task.commitCount })}
+              {gt`${{ count: task.commitCount }} commits`}
             </Text>
           </View>
           {relativeTime ? (
@@ -124,7 +124,7 @@ export function TaskboardCard(props: {
                   stale ? "font-t3-medium text-warning-foreground" : "text-foreground-muted",
                 )}
               >
-                {stale ? gt("{time} · Needs push", { time: relativeTime }) : relativeTime}
+                {stale ? gt`${{ time: relativeTime }} · Needs push` : relativeTime}
               </Text>
             </View>
           ) : null}
@@ -139,7 +139,7 @@ export function TaskboardCard(props: {
             loading={props.isLaunching}
             disabled={!props.canLaunch || props.isLaunching}
             accessibilityHint={
-              !props.canLaunch ? gt("Direct connection required to start a thread") : undefined
+              !props.canLaunch ? gt`Direct connection required to start a thread` : undefined
             }
             onPress={() => props.onLaunch(task)}
           />
@@ -169,11 +169,8 @@ export function TaskboardCard(props: {
             <View className="rounded-md bg-warning-surface px-2 py-0.5">
               <Text className="text-[11px] font-t3-medium tabular-nums text-warning-foreground">
                 {unresolvedBlockerIds.length === 1
-                  ? gt("Waiting on #{id}", { id: unresolvedBlockerIds[0]! })
-                  : gt("Waiting on #{id} +{extra}", {
-                      id: unresolvedBlockerIds[0]!,
-                      extra: unresolvedBlockerIds.length - 1,
-                    })}
+                  ? gt`Waiting on #${{ id: unresolvedBlockerIds[0]! }}`
+                  : gt`Waiting on #${{ id: unresolvedBlockerIds[0]! }} +${{ extra: unresolvedBlockerIds.length - 1 }}`}
               </Text>
             </View>
           ) : null}
@@ -181,18 +178,15 @@ export function TaskboardCard(props: {
             <View className="rounded-md bg-primary/10 px-2 py-0.5">
               <Text className="text-[11px] font-t3-medium tabular-nums text-primary-text">
                 {mutualIds.length === 1
-                  ? gt("Mutual #{id}", { id: mutualIds[0]! })
-                  : gt("Mutual #{id} +{extra}", {
-                      id: mutualIds[0]!,
-                      extra: mutualIds.length - 1,
-                    })}
+                  ? gt`Mutual #${{ id: mutualIds[0]! }}`
+                  : gt`Mutual #${{ id: mutualIds[0]! }} +${{ extra: mutualIds.length - 1 }}`}
               </Text>
             </View>
           ) : null}
           {relatedCount > 0 ? (
             <View className="rounded-md bg-subtle px-2 py-0.5">
               <Text className="text-[11px] font-t3-medium tabular-nums text-foreground-secondary">
-                {gt("Related {count}", { count: relatedCount })}
+                {gt`Related ${{ count: relatedCount }}`}
               </Text>
             </View>
           ) : null}

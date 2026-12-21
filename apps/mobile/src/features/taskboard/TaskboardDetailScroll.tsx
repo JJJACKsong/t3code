@@ -106,15 +106,15 @@ export function TaskboardDetailScroll(props: {
     <>
       {selected ? (
         <View className="flex-row items-center border-b border-border-subtle bg-screen px-3">
-          {link("overview", gt("Overview"))}
-          {link("fields", gt("Next step"))}
-          {props.append ? link("append", gt("Add update")) : null}
-          {link("timeline", gt("Timeline"))}
+          {link("overview", gt`Overview`)}
+          {link("fields", gt`Next step`)}
+          {props.append ? link("append", gt`Add update`) : null}
+          {link("timeline", gt`Timeline`)}
           {props.hasEvents ? (
             <Pressable
               testID="taskboard-jump-latest"
               accessibilityRole="button"
-              accessibilityLabel={gt("Jump to latest activity")}
+              accessibilityLabel={gt`Jump to latest activity`}
               className="size-11 items-center justify-center active:opacity-70"
               onPress={() => jump("timeline", true)}
             >

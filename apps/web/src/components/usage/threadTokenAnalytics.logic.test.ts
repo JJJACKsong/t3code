@@ -32,7 +32,8 @@ import {
 
 const codex = ProviderDriverKind.make("codex");
 const instance = ProviderInstanceId.make("codex");
-const resolve = (message: string) => message;
+import { mSource } from "gt-react";
+const resolve = (message: Parameters<typeof mSource>[0]) => mSource(message) ?? "";
 
 function totals(
   uncachedInputTokens = 0,

@@ -91,16 +91,16 @@ function availabilityLabel(
     case "active":
       return null;
     case "closed":
-      return gt("Closed", { $context: "task tree availability badge" });
+      return gt({ context: "task tree availability badge" })`Closed`;
     case "reassigned":
-      return gt("Reassigned", { $context: "task tree availability badge" });
+      return gt({ context: "task tree availability badge" })`Reassigned`;
     case "removed":
-      return gt("Removed", { $context: "task tree availability badge" });
+      return gt({ context: "task tree availability badge" })`Removed`;
   }
 }
 
 function agentDisplayTitle(agent: SessionTaskTreeAgentNode, gt: ReturnType<typeof useGT>): string {
-  const raw = agent.subagent.title ?? agent.childThread?.title ?? gt("Subagent");
+  const raw = agent.subagent.title ?? agent.childThread?.title ?? gt`Subagent`;
   return formatSubagentDisplayTitle(raw);
 }
 
@@ -287,10 +287,9 @@ function TaskTreeSubagentRow({
           />
           {agent.recoveryCount > 0 ? (
             <div className="mt-1 border-t border-border/60 pt-1 text-2xs font-medium text-warning-foreground tabular-nums">
-              {gt(
-                "{count, plural, =1 {Auto-recovered 1 time} other {Auto-recovered {count} times}}",
-                { count: agent.recoveryCount },
-              )}
+              {agent.recoveryCount === 1
+                ? gt`Auto-recovered 1 time`
+                : gt`Auto-recovered ${{ count: agent.recoveryCount }} times`}
             </div>
           ) : null}
         </ThreadHoverCardPopup>
@@ -305,7 +304,7 @@ function TaskTreeSubagentRow({
                   variant="ghost"
                   part="icon"
                   tone="destructive"
-                  aria-label={gt("Stop subagent {threadTitle}", { threadTitle: title })}
+                  aria-label={gt`Stop subagent ${{ threadTitle: title }}`}
                   disabled={stoppingId !== null}
                   onClick={() => onStopSubagent(agent.childThreadId!, agent.subagent)}
                 />
@@ -396,7 +395,7 @@ function TaskGroupBlock({
             #{group.taskId}
           </span>
           <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground/90">
-            {task?.title ?? gt("Task #{id}", { id: group.taskId })}
+            {task?.title ?? gt`Task #${{ id: group.taskId }}`}
           </span>
         </button>
 
@@ -415,7 +414,7 @@ function TaskGroupBlock({
                     size="icon-xs"
                     variant="ghost"
                     part="icon"
-                    aria-label={gt("Close task #{id}", { id: group.taskId })}
+                    aria-label={gt`Close task #${{ id: group.taskId }}`}
                     onClick={() => onQuickClose(group.taskId)}
                   />
                 }
@@ -561,12 +560,12 @@ export function ThreadTaskTreeCard({
       .then((result) => {
         setStoppingId(null);
         if (result._tag === "Failure") {
-          toastManager.add({ type: "error", title: gt("Could not stop subagent") });
+          toastManager.add({ type: "error", title: gt`Could not stop subagent` });
         }
       })
       .catch(() => {
         setStoppingId(null);
-        toastManager.add({ type: "error", title: gt("Could not stop subagent") });
+        toastManager.add({ type: "error", title: gt`Could not stop subagent` });
       });
   };
 
@@ -578,7 +577,7 @@ export function ThreadTaskTreeCard({
   return (
     <>
       {!taskTree.isEmpty ? (
-        <section aria-label={gt("AgentTeam task tree")} className="px-2 pt-2 pb-2">
+        <section aria-label={gt`AgentTeam task tree`} className="px-2 pt-2 pb-2">
           <div className="flex min-h-7 items-center justify-between gap-2 px-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <NetworkIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />

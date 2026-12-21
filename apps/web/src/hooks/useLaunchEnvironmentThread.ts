@@ -16,11 +16,10 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useRouter } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useContext } from "react";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { m } from "~/i18n/messages";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import {
   NO_PROVIDER_MODEL_SELECTION,
@@ -57,6 +56,7 @@ export interface LaunchEnvironmentThreadInput {
  * model is configured or direct launch fails.
  */
 export function useLaunchEnvironmentThread() {
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
@@ -89,8 +89,8 @@ export function useLaunchEnvironmentThread() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: input.errorTitle ?? m(msg("Could not start thread")),
-          description: m(msg("No project is available in this environment.")),
+          title: input.errorTitle ?? m(msg`Could not start thread`),
+          description: m(msg`No project is available in this environment.`),
         }),
       );
       return { ok: false, startedDirectly: false };
@@ -125,9 +125,9 @@ export function useLaunchEnvironmentThread() {
       toastManager.add(
         stackedThreadToast({
           type: "info",
-          title: m(msg("Opened pre-filled draft")),
+          title: m(msg`Opened pre-filled draft`),
           description: m(
-            msg("No default model is configured in this environment. Pick a model to send."),
+            msg`No default model is configured in this environment. Pick a model to send.`,
           ),
         }),
       );
@@ -175,10 +175,10 @@ export function useLaunchEnvironmentThread() {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
-          title: m(msg("Switched to pre-filled draft")),
+          title: m(msg`Switched to pre-filled draft`),
           description:
             thrownErrorMessage(failure, m) ??
-            m(msg("Could not launch directly; opened a pre-filled draft instead.")),
+            m(msg`Could not launch directly; opened a pre-filled draft instead.`),
         }),
       );
       return { ok: true, startedDirectly: false };

@@ -28,7 +28,7 @@ import type {
   EnvironmentId,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
   CheckIcon,
@@ -58,7 +58,6 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { useComposerDraftStore, type ComposerImageAttachment } from "~/composerDraftStore";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -159,6 +158,7 @@ export function TaskboardSendToAgentDialog({
   const liveLinks = detail?.links ?? initialLinks ?? [];
   const claimedId = liveTask.currentThreadId;
   const gt = useGT();
+  const m = useMessages();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const allProjects = useProjects();
@@ -257,7 +257,7 @@ export function TaskboardSendToAgentDialog({
     const prepared = await Promise.all(
       images.map(async ({ id, title, image }, index) => {
         const url = urls[index];
-        if (!url) throw new Error(gt("Canvas image unavailable"));
+        if (!url) throw new Error(gt`Canvas image unavailable`);
         const blob = image.annotations.length
           ? await renderAnnotatedImageToBlob({
               imageUrl: url,
@@ -266,7 +266,7 @@ export function TaskboardSendToAgentDialog({
               annotations: image.annotations,
             })
           : await fetch(url).then((response) => (response.ok ? response.blob() : null));
-        if (!blob) throw new Error(gt("Could not attach canvas image"));
+        if (!blob) throw new Error(gt`Could not attach canvas image`);
         const mime = blob.type && blob.type.startsWith("image/") ? blob.type : "image/png";
         const fileName = `${id}.${canvasImageExtension(mime)}`;
         return {
@@ -290,7 +290,7 @@ export function TaskboardSendToAgentDialog({
     const ok = await writeTextToClipboard(prompt, namedClipboardTarget("task agent prompt"));
     if (ok) {
       setCopiedPrompt(true);
-      toastManager.add({ type: "success", title: m(msg("Copied agent prompt")) });
+      toastManager.add({ type: "success", title: m(msg`Copied agent prompt`) });
       setTimeout(() => setCopiedPrompt(false), 1500);
     }
   };
@@ -366,7 +366,7 @@ export function TaskboardSendToAgentDialog({
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: m(msg("Could not send task to Agent")),
+          title: m(msg`Could not send task to Agent`),
           description: error instanceof Error ? error.message : undefined,
         });
       })
@@ -490,8 +490,8 @@ export function TaskboardSendToAgentDialog({
                         setThreadFilter(event.target.value);
                         setSelectedThreadId(null);
                       }}
-                      placeholder={gt("Filter threads...")}
-                      aria-label={gt("Filter threads")}
+                      placeholder={gt`Filter threads...`}
+                      aria-label={gt`Filter threads`}
                     />
                   </div>
                 </div>
@@ -599,7 +599,7 @@ export function TaskboardSendToAgentDialog({
                 size="sm"
                 value={extraInstruction}
                 onChange={(event) => setExtraInstruction(event.target.value)}
-                placeholder={gt("e.g. Implement these UI changes directly and run tests...")}
+                placeholder={gt`e.g. Implement these UI changes directly and run tests...`}
               />
             </div>
           </div>

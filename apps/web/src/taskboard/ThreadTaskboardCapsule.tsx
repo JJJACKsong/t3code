@@ -44,13 +44,13 @@ function statusDotClassName(status: TaskboardStatus): string {
 function taskStatusLabel(status: TaskboardStatus, gt: ReturnType<typeof useGT>): string {
   switch (status) {
     case "doing":
-      return gt("In progress");
+      return gt`In progress`;
     case "parked":
-      return gt("Parked");
+      return gt`Parked`;
     case "done":
-      return gt("Done");
+      return gt`Done`;
     case "todo":
-      return gt("To do");
+      return gt`To do`;
   }
 }
 
@@ -207,10 +207,11 @@ function ThreadTaskboardCapsuleContent({
                     render={
                       <button
                         type="button"
-                        aria-label={gt(
-                          "Task #{id} and {count, plural, =1 {1 more task} other {{count} more tasks}}",
-                          { id: primaryTask.id, count: extraCount },
-                        )}
+                        aria-label={
+                          extraCount === 1
+                            ? gt`Task #${{ id: primaryTask.id }} and 1 more task`
+                            : gt`Task #${{ id: primaryTask.id }} and ${{ count: extraCount }} more tasks`
+                        }
                         className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-full text-left outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                       />
                     }
@@ -226,7 +227,7 @@ function ThreadTaskboardCapsuleContent({
                   </span>
                   <span className="text-muted-foreground">
                     {taskStatusLabel(primaryTask.status, gt)} ·{" "}
-                    {gt("{count} tasks in this thread", { count: sessionTasks.length })}
+                    {gt`${{ count: sessionTasks.length }} tasks in this thread`}
                   </span>
                 </div>
               </TooltipPopup>
@@ -290,7 +291,7 @@ function ThreadTaskboardCapsuleContent({
                                 type="button"
                                 size="icon-xs"
                                 variant="ghost-muted"
-                                aria-label={gt("Open task #{id} in Taskboard", { id: task.id })}
+                                aria-label={gt`Open task #${{ id: task.id }} in Taskboard`}
                                 onClick={() => {
                                   setMenuOpen(false);
                                   handleNavigateBoard(task.id);
@@ -300,7 +301,7 @@ function ThreadTaskboardCapsuleContent({
                           >
                             <ArrowUpRightIcon aria-hidden className="size-3.5" />
                           </TooltipTrigger>
-                          <TooltipPopup side="top">{gt("Open in Taskboard")}</TooltipPopup>
+                          <TooltipPopup side="top">{gt`Open in Taskboard`}</TooltipPopup>
                         </Tooltip>
                         {task.status !== "done" ? (
                           <Tooltip>
@@ -310,7 +311,7 @@ function ThreadTaskboardCapsuleContent({
                                   type="button"
                                   size="icon-xs"
                                   variant="ghost-muted"
-                                  aria-label={gt("Close task #{id}", { id: task.id })}
+                                  aria-label={gt`Close task #${{ id: task.id }}`}
                                   onClick={() => {
                                     setMenuOpen(false);
                                     setClosingTaskId(task.id);
@@ -339,7 +340,7 @@ function ThreadTaskboardCapsuleContent({
                 <button
                   type="button"
                   onClick={() => handleNavigateBoard(primaryTask.id)}
-                  aria-label={gt("Open task #{id} in Taskboard", { id: primaryTask.id })}
+                  aria-label={gt`Open task #${{ id: primaryTask.id }} in Taskboard`}
                   className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-full text-left outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 />
               }
@@ -352,7 +353,7 @@ function ThreadTaskboardCapsuleContent({
                   #{primaryTask.id} {primaryTask.title}
                 </span>
                 <span className="text-muted-foreground">
-                  {taskStatusLabel(primaryTask.status, gt)} · {gt("Open in Taskboard")}
+                  {taskStatusLabel(primaryTask.status, gt)} · {gt`Open in Taskboard`}
                   {taskTree.activeAgentCount > 0 ? (
                     <>
                       {" · "}

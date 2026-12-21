@@ -16,7 +16,7 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, Var, useMessages } from "gt-react";
 import { GitCommitHorizontalIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useContext, useEffect, useState, type FormEvent } from "react";
 import { Button } from "~/components/ui/button";
@@ -40,7 +40,6 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { serverEnvironment } from "~/state/server";
 import { vcsEnvironment } from "~/state/vcs";
 import { resolveCloseCommitDefault, resolveClosePrUrlDefaults } from "./taskboard.logic";
@@ -198,6 +197,7 @@ function TaskboardQuickCloseForm({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
 
   const staleState =
@@ -279,7 +279,7 @@ function TaskboardQuickCloseForm({
     const notifyCleanupFailed = () => {
       toastManager.add({
         type: "warning",
-        title: m(msg("Task closed, but worktree cleanup check failed")),
+        title: m(msg`Task closed, but worktree cleanup check failed`),
       });
     };
 
@@ -307,36 +307,30 @@ function TaskboardQuickCloseForm({
         if (cleaned.length > 0 && retained.length === 0) {
           toastManager.add({
             type: "info",
-            title: m(
-              msg(
-                "Cleaned up {count, plural, =1 {1 merged worktree} other {{count} merged worktrees}}",
-                { count: cleaned.length },
-              ),
-            ),
+            title:
+              cleaned.length === 1
+                ? m(msg`Cleaned up 1 merged worktree`)
+                : m(msg`Cleaned up ${{ count: cleaned.length }} merged worktrees`),
           });
         } else if (cleaned.length === 0 && retained.length > 0) {
           toastManager.add({
             type: "info",
-            title: m(
-              msg("Kept {count, plural, =1 {1 worktree} other {{count} worktrees}} ({reasons})", {
-                count: retained.length,
-                reasons,
-              }),
-            ),
+            title:
+              retained.length === 1
+                ? m(msg`Kept 1 worktree (${{ reasons }})`)
+                : m(msg`Kept ${{ count: retained.length }} worktrees (${{ reasons }})`),
           });
         } else {
           toastManager.add({
             type: "info",
-            title: m(
-              msg(
-                "Cleaned up {cleanedCount, plural, =1 {1 merged worktree} other {{cleanedCount} merged worktrees}}, kept {retainedCount} ({reasons})",
-                {
-                  cleanedCount: cleaned.length,
-                  retainedCount: retained.length,
-                  reasons,
-                },
-              ),
-            ),
+            title:
+              cleaned.length === 1
+                ? m(
+                    msg`Cleaned up 1 merged worktree, kept ${{ retainedCount: retained.length }} (${{ reasons }})`,
+                  )
+                : m(
+                    msg`Cleaned up ${{ cleanedCount: cleaned.length }} merged worktrees, kept ${{ retainedCount: retained.length }} (${{ reasons }})`,
+                  ),
           });
         }
       })
@@ -372,7 +366,7 @@ function TaskboardQuickCloseForm({
       onClose();
       toastManager.add({
         type: "success",
-        title: m(msg("Task #{id} closed", { id: task.id })),
+        title: m(msg`Task #${{ id: task.id }} closed`),
       });
       triggerDirectedWorktreeCleanup(task.id);
       return;
@@ -381,7 +375,7 @@ function TaskboardQuickCloseForm({
       const err = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: thrownErrorMessage(err, m) ?? m(msg("Failed to close task")),
+        title: thrownErrorMessage(err, m) ?? m(msg`Failed to close task`),
       });
     }
   };
@@ -399,7 +393,7 @@ function TaskboardQuickCloseForm({
         </DialogTitle>
         <DialogDescription>
           <span className="font-mono font-medium text-foreground">#{taskId}</span>{" "}
-          <span>{task?.title ?? gt("Removed task")}</span>
+          <span>{task?.title ?? gt`Removed task`}</span>
         </DialogDescription>
       </DialogHeader>
 
@@ -448,10 +442,10 @@ function TaskboardQuickCloseForm({
               <SelectTrigger
                 id={`capsule-close-task-${taskId}`}
                 size="sm"
-                aria-label={gt("Select task to close")}
+                aria-label={gt`Select task to close`}
               >
                 <SelectValue>
-                  #{taskId} · {task?.title ?? gt("Removed task")}
+                  #{taskId} · {task?.title ?? gt`Removed task`}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
@@ -480,7 +474,7 @@ function TaskboardQuickCloseForm({
             disabled={formDisabled}
             value={summary}
             onChange={(event) => setSummary(event.target.value)}
-            placeholder={gt("Summarize what was completed…")}
+            placeholder={gt`Summarize what was completed…`}
           />
         </div>
 
@@ -507,16 +501,16 @@ function TaskboardQuickCloseForm({
                 setPrDraft(!value || value === NO_PR_SELECTED_VALUE ? "" : value);
               }}
             >
-              <SelectTrigger size="sm" aria-label={gt("Select pull request")}>
+              <SelectTrigger size="sm" aria-label={gt`Select pull request`}>
                 <SelectValue>
                   {selectedPrLabel
                     ? `#${selectedPrLabel.number} · ${selectedPrLabel.title ?? selectedPrLabel.repository}`
-                    : gt("Choose linked pull request…")}
+                    : gt`Choose linked pull request…`}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 <SelectItem value={NO_PR_SELECTED_VALUE}>
-                  {gt("No pull request selected")}
+                  {gt`No pull request selected`}
                 </SelectItem>
                 {prDefaults.prOptions.map((option) => (
                   <SelectItem key={option.url} value={option.url}>
@@ -535,7 +529,7 @@ function TaskboardQuickCloseForm({
               disabled={formDisabled}
               value={prUrl}
               onChange={(event) => setPrDraft(event.target.value)}
-              placeholder={gt("PR URL (optional)")}
+              placeholder={gt`PR URL (optional)`}
               className="min-w-0 flex-1"
             />
             {prUrl.length > 0 ? (
@@ -544,7 +538,7 @@ function TaskboardQuickCloseForm({
                 size="icon-xs"
                 variant="ghost-muted"
                 disabled={formDisabled}
-                aria-label={gt("Clear PR URL")}
+                aria-label={gt`Clear PR URL`}
                 onClick={() => setPrDraft("")}
               >
                 <XIcon />
@@ -600,7 +594,7 @@ function TaskboardQuickCloseForm({
               disabled={formDisabled}
               value={commitSha}
               onChange={(event) => setCommitDraft(event.target.value)}
-              placeholder={gt("Commit SHA (optional)")}
+              placeholder={gt`Commit SHA (optional)`}
               className="min-w-0 flex-1"
             />
             {commitSha.length > 0 ? (
@@ -609,7 +603,7 @@ function TaskboardQuickCloseForm({
                 size="icon-xs"
                 variant="ghost-muted"
                 disabled={formDisabled}
-                aria-label={gt("Clear commit SHA")}
+                aria-label={gt`Clear commit SHA`}
                 onClick={() => setCommitDraft("")}
               >
                 <XIcon />

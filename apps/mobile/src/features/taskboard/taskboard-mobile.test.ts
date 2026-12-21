@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { decodeOptions } from "gt-react-native";
+import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -39,19 +39,10 @@ import {
   selectVisibleDirectEnvironments,
 } from "./taskboard-mobile";
 
-const mockResolve = ((raw: string, vars?: Record<string, unknown>) => {
-  const decoded = decodeOptions(raw);
-  const text = typeof decoded?.$_source === "string" ? decoded.$_source : raw;
-  const params =
-    typeof decoded?.$_source === "string" ? (decoded as Record<string, unknown>) : vars;
-  if (!params) return text;
-  if (text.includes("{count, plural,")) {
-    const count = Number(params.count ?? 0);
-    if (text.includes("m ago")) return `${count}m ago`;
-    if (text.includes("h ago")) return `${count}h ago`;
-    if (text.includes("d ago")) return `${count}d ago`;
-  }
-  return text.replace(/\{(\w+)\}/g, (_, key: string) => String(params[key] ?? ""));
+const mockResolve = ((raw, vars) => {
+  const text = mSource(raw) ?? "";
+  if (!vars) return text;
+  return text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? ""));
 }) as MessageResolver;
 
 function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {

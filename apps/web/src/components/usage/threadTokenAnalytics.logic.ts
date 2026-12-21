@@ -9,9 +9,8 @@ import {
   type ThreadTokenUsageStatus,
   type UsageTokenTotals,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg, mSource as m } from "gt-react";
 
-import { m } from "../../i18n/messages";
 import { contextWindowTone, type ContextWindowTone } from "../chat/threadContextWindowPill.logic";
 import type { ShareSegment } from "../usage/UsageShareBar";
 
@@ -116,31 +115,31 @@ export function tokenTypeSegments(
   return [
     {
       id: "uncachedInput",
-      label: msg("Input"),
+      label: msg`Input`,
       value: totals.uncachedInputTokens,
       color: TOKEN_COLORS.uncachedInput,
     },
     {
       id: "cacheRead",
-      label: msg("Cache read"),
+      label: msg`Cache read`,
       value: totals.cachedInputTokens,
       color: TOKEN_COLORS.cacheRead,
     },
     {
       id: "cacheWrite",
-      label: msg("Cache write"),
+      label: msg`Cache write`,
       value: totals.cacheCreationTokens,
       color: TOKEN_COLORS.cacheWrite,
     },
     {
       id: "output",
-      label: msg("Output"),
+      label: msg`Output`,
       value: totals.outputTokens,
       color: TOKEN_COLORS.output,
     },
     {
       id: "other",
-      label: msg("Other"),
+      label: msg`Other`,
       value: summary.otherInputTokens + summary.otherOutputTokens,
       color: TOKEN_COLORS.other,
     },
@@ -162,7 +161,7 @@ function sessionNode(data: OrchestrationV2ThreadTokenAnalytics): ThreadTokenAnal
  */
 export function attributionSegments(
   data: OrchestrationV2ThreadTokenAnalytics,
-  resolve: (message: string) => string = m,
+  resolve: (message: Msg | string) => string = m,
 ): readonly AttributionSegment[] {
   const session = sessionNode(data);
   if (session === null) return [];
@@ -184,13 +183,13 @@ export function attributionSegments(
   const segments: AttributionSegment[] = [
     {
       id: "main",
-      label: resolve(msg("Main session")),
+      label: resolve(msg`Main session`),
       value: session.totalTokens,
       color: ATTRIBUTION_MAIN,
     },
     ...shown.map((node, index) => ({
       id: `subagent:${node.nodeId}`,
-      label: node.title.trim() || resolve(msg("Subagent")),
+      label: node.title.trim() || resolve(msg`Subagent`),
       value: node.subtreeTotalTokens,
       color: ink(ATTRIBUTION_TONES[index] ?? ATTRIBUTION_TONES.at(-1)!),
     })),
@@ -198,7 +197,7 @@ export function attributionSegments(
       ? [
           {
             id: "other-subagents",
-            label: resolve(msg("Other subagents")),
+            label: resolve(msg`Other subagents`),
             value: otherTokens,
             color: ATTRIBUTION_OTHER,
           },
@@ -422,15 +421,15 @@ export type AnalyticsDataNoticeId = "partial" | "unavailable" | "snapshot" | "wo
 export interface AnalyticsDataNotice {
   readonly id: AnalyticsDataNoticeId;
   readonly count: number;
-  readonly label: string;
+  readonly label: string | Msg;
 }
 
-const DATA_NOTICE_LABELS: Record<AnalyticsDataNoticeId, string> = {
-  partial: msg("Some turns report partial usage."),
-  unavailable: msg("Some sessions report no usage."),
-  snapshot: msg("Some context figures come from a snapshot, not turn usage."),
-  workflow: msg("Some workflow figures come from a summary."),
-  remote: msg("Some subagents run on a remote environment."),
+const DATA_NOTICE_LABELS: Record<AnalyticsDataNoticeId, string | Msg> = {
+  partial: msg`Some turns report partial usage.`,
+  unavailable: msg`Some sessions report no usage.`,
+  snapshot: msg`Some context figures come from a snapshot, not turn usage.`,
+  workflow: msg`Some workflow figures come from a summary.`,
+  remote: msg`Some subagents run on a remote environment.`,
 };
 
 export function collectDataNotices(
@@ -455,46 +454,46 @@ export function collectDataNotices(
 }
 
 export const ANALYTICS_SCOPE_OPTIONS = [
-  { value: "all", label: msg("All") },
-  { value: "self", label: msg("Main session") },
-  { value: "subagents", label: msg("Subagents") },
-] as const satisfies readonly { readonly value: AnalyticsScope; readonly label: string }[];
+  { value: "all", label: msg`All` },
+  { value: "self", label: msg`Main session` },
+  { value: "subagents", label: msg`Subagents` },
+] as const satisfies readonly { readonly value: AnalyticsScope; readonly label: string | Msg }[];
 
 export const ANALYTICS_ORIGIN_OPTIONS = [
-  { value: "all", label: msg("All") },
-  { value: "app_owned", label: msg("Subagents") },
-  { value: "provider_native", label: msg("Native") },
-  { value: "workflow", label: msg("Workflow") },
-  { value: "remote", label: msg("Remote") },
+  { value: "all", label: msg`All` },
+  { value: "app_owned", label: msg`Subagents` },
+  { value: "provider_native", label: msg`Native` },
+  { value: "workflow", label: msg`Workflow` },
+  { value: "remote", label: msg`Remote` },
 ] as const satisfies readonly {
   readonly value: AnalyticsOriginFilter;
-  readonly label: string;
+  readonly label: string | Msg;
 }[];
 
 export const ANALYTICS_SORT_OPTIONS = [
-  { value: "tokens", label: msg("Tokens") },
-  { value: "cost", label: msg("Cost") },
-  { value: "time", label: msg("Time") },
-] as const satisfies readonly { readonly value: AnalyticsSort; readonly label: string }[];
+  { value: "tokens", label: msg`Tokens` },
+  { value: "cost", label: msg`Cost` },
+  { value: "time", label: msg`Time` },
+] as const satisfies readonly { readonly value: AnalyticsSort; readonly label: string | Msg }[];
 
-export const ORIGIN_LABELS: Record<ThreadTokenNodeOrigin, string> = {
-  root: msg("Root"),
-  app_owned: msg("Subagent"),
-  provider_native: msg("Native"),
-  workflow: msg("Workflow"),
-  remote: msg("Remote"),
+export const ORIGIN_LABELS: Record<ThreadTokenNodeOrigin, string | Msg> = {
+  root: msg`Root`,
+  app_owned: msg`Subagent`,
+  provider_native: msg`Native`,
+  workflow: msg`Workflow`,
+  remote: msg`Remote`,
 };
 
-export const USAGE_STATUS_LABELS: Record<ThreadTokenUsageStatus, string> = {
-  complete: msg("Complete"),
-  partial: msg("Partial"),
-  unavailable: msg("Unavailable"),
+export const USAGE_STATUS_LABELS: Record<ThreadTokenUsageStatus, string | Msg> = {
+  complete: msg`Complete`,
+  partial: msg`Partial`,
+  unavailable: msg`Unavailable`,
 };
 
-export const DATA_SOURCE_LABELS: Record<ThreadTokenDataSource, string> = {
-  turn_usage: msg("Turn usage"),
-  transcript: msg("Transcript"),
-  context_snapshot: msg("Context snapshot"),
-  workflow_summary: msg("Workflow summary"),
-  unavailable: msg("Unavailable"),
+export const DATA_SOURCE_LABELS: Record<ThreadTokenDataSource, string | Msg> = {
+  turn_usage: msg`Turn usage`,
+  transcript: msg`Transcript`,
+  context_snapshot: msg`Context snapshot`,
+  workflow_summary: msg`Workflow summary`,
+  unavailable: msg`Unavailable`,
 };

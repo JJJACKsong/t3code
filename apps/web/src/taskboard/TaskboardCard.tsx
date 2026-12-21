@@ -24,7 +24,6 @@ import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import {
   buildTaskRelayPrompt,
@@ -76,6 +75,7 @@ export const TaskboardCard = memo(function TaskboardCard({
   onDragEnd,
 }: TaskboardCardProps) {
   const gt = useGT();
+  const m = useMessages();
   const resolve = useMessages();
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
@@ -85,7 +85,7 @@ export const TaskboardCard = memo(function TaskboardCard({
   );
   const waiting = shell?.hasPendingUserInput || shell?.hasPendingApprovals;
   const running = threadRuntimeIsActive(shell?.runtime);
-  const stateLabel = waiting ? gt("Waiting for input") : running ? gt("Running") : gt("Idle");
+  const stateLabel = waiting ? gt`Waiting for input` : running ? gt`Running` : gt`Idle`;
   const [pending, setPending] = useState(false);
   const stale = isStaleDoingTask(task, nowMs);
   const relativeTime = formatTaskRelativeTime(task.updatedAt, nowMs, resolve);
@@ -112,13 +112,13 @@ export const TaskboardCard = memo(function TaskboardCard({
       setCopiedPrompt(true);
       toastManager.add({
         type: "success",
-        title: m(msg("Copied task prompt for AI")),
+        title: m(msg`Copied task prompt for AI`),
       });
       setTimeout(() => setCopiedPrompt(false), 1500);
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: error instanceof Error ? error.message : m(msg("Failed to copy task prompt")),
+        title: error instanceof Error ? error.message : m(msg`Failed to copy task prompt`),
       });
     }
   };
@@ -162,10 +162,10 @@ export const TaskboardCard = memo(function TaskboardCard({
               {(["done", task.status === "parked" ? "todo" : "parked"] as const).map((status) => {
                 const label =
                   status === "done"
-                    ? gt("Mark done")
+                    ? gt`Mark done`
                     : status === "parked"
-                      ? gt("Park")
-                      : gt("Resume");
+                      ? gt`Park`
+                      : gt`Resume`;
                 return (
                   <Tooltip key={status}>
                     <TooltipTrigger
@@ -203,14 +203,14 @@ export const TaskboardCard = memo(function TaskboardCard({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Copy prompt for AI")}
+                  aria-label={gt`Copy prompt for AI`}
                   onClick={(event) => void handleCopyPrompt(event)}
                 />
               }
             >
               {copiedPrompt ? <CheckIcon className="text-success-foreground" /> : <CopyIcon />}
             </TooltipTrigger>
-            <TooltipPopup side="top">{gt("Copy prompt for AI")}</TooltipPopup>
+            <TooltipPopup side="top">{gt`Copy prompt for AI`}</TooltipPopup>
           </Tooltip>
         </div>
       </div>
@@ -341,7 +341,7 @@ export const TaskboardCard = memo(function TaskboardCard({
                 }
               />
               <TooltipPopup side="top">
-                {gt("Direct connection required to start a thread")}
+                {gt`Direct connection required to start a thread`}
               </TooltipPopup>
             </Tooltip>
           )

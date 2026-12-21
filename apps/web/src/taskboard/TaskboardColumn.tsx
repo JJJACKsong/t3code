@@ -195,8 +195,8 @@ export const TaskboardColumn = memo(function TaskboardColumn({
                   complete(suggestions[cursor] ?? suggestions[0]!);
                 }
               }}
-              placeholder={gt("Quick add to-do (supports @repo title)…")}
-              aria-label={gt("Quick add to-do")}
+              placeholder={gt`Quick add to-do (supports @repo title)…`}
+              aria-label={gt`Quick add to-do`}
             />
             <InputGroupAddon align="inline-end">
               <Button
@@ -204,7 +204,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
                 size="icon-xs"
                 variant="default"
                 disabled={submitting || !draftTitle.trim()}
-                aria-label={gt("Add task")}
+                aria-label={gt`Add task`}
               >
                 {submitting ? <Spinner className="size-3.5" /> : <PlusIcon />}
               </Button>

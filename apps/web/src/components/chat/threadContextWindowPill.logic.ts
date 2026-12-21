@@ -88,8 +88,8 @@ export function contextWindowPillModel(
     autoCompactPercent,
     label:
       maxTokens === null
-        ? formatContextWindowTokens(usedTokens)
-        : `${formatContextWindowTokens(usedTokens)} / ${formatContextWindowTokens(maxTokens)}${
+        ? formatContextWindowTokens(usedTokens, undefined)
+        : `${formatContextWindowTokens(usedTokens, undefined)} / ${formatContextWindowTokens(maxTokens, undefined)}${
             usedPercent === null ? "" : ` (${formatContextWindowPercent(usedPercent)})`
           }`,
   };

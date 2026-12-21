@@ -15,8 +15,8 @@ export function SidebarTaskboardHeaderButton() {
 
   const label =
     activeTaskboardCount > 0
-      ? gt("Taskboard ({count})", { count: activeTaskboardCount })
-      : gt("Taskboard", { $context: "sidebar link to the taskboard" });
+      ? gt`Taskboard (${{ count: activeTaskboardCount }})`
+      : gt({ context: "sidebar link to the taskboard" })`Taskboard`;
 
   const handleClick = () => {
     if (isMobile) {

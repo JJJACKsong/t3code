@@ -52,10 +52,10 @@ export function SidebarEnvironmentScopePill({
     active !== null
       ? active.label
       : scope.environmentId === null && !scope.isLoading
-        ? gt("All environments")
-        : gt("This machine");
+        ? gt`All environments`
+        : gt`This machine`;
   // The control's name says what it scopes; the tooltip repeats the truncated label in full.
-  const description = `${gt("Workspace environment")}: ${activeLabel}`;
+  const description = `${gt`Workspace environment`}: ${activeLabel}`;
   const menuValue = resolveSidebarEnvironmentMenuValue(scope);
   // The glyph follows the label: a globe for every environment, a machine for the one in view.
   const showsEveryEnvironment = scope.environmentId === null && !scope.isLoading;
@@ -102,12 +102,12 @@ export function SidebarEnvironmentScopePill({
         </Tooltip>
         <MenuPopup align="start" side="top">
           <MenuGroup>
-            <MenuGroupLabel>{gt("Workspace environment")}</MenuGroupLabel>
+            <MenuGroupLabel>{gt`Workspace environment`}</MenuGroupLabel>
             <MenuRadioGroup value={menuValue} onValueChange={handleValueChange}>
               <MenuRadioItem closeOnClick value={SIDEBAR_ENVIRONMENT_SCOPE_ALL}>
                 <span className="flex min-w-0 items-center gap-2">
                   <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">{gt("All environments")}</span>
+                  <span className="min-w-0 flex-1 truncate">{gt`All environments`}</span>
                   <MenuRadioItemIndicator />
                 </span>
               </MenuRadioItem>
@@ -124,9 +124,9 @@ export function SidebarEnvironmentScopePill({
                       <MenuItemDetail>
                         <span className="inline-flex items-center gap-1.5">
                           {option.isLocal ? (
-                            <span>{gt("Local", { $context: "machine location" })}</span>
+                            <span>{gt({ context: "machine location" })`Local`}</span>
                           ) : null}
-                          {option.isConnected ? null : <span>{gt("Offline")}</span>}
+                          {option.isConnected ? null : <span>{gt`Offline`}</span>}
                         </span>
                       </MenuItemDetail>
                     ) : null}

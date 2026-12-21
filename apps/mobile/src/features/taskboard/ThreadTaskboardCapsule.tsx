@@ -25,7 +25,6 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { vcsEnvironment } from "../../state/vcs";
@@ -86,6 +85,7 @@ function ThreadTaskboardCapsuleContent(props: {
   readonly gitStatusCwd: string | null;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const resolve = useMessages();
   const registry = useContext(RegistryContext);
   const navigation = useNavigation();
@@ -178,7 +178,7 @@ function ThreadTaskboardCapsuleContent(props: {
     const trimmedSummary = summary.trim();
     if (!trimmedSummary || submitting) {
       if (!trimmedSummary) {
-        setErrorMessage(gt("Close summary cannot be empty"));
+        setErrorMessage(gt`Close summary cannot be empty`);
       }
       return;
     }
@@ -212,7 +212,7 @@ function ThreadTaskboardCapsuleContent(props: {
     }
     if (!isAtomCommandInterrupted(result)) {
       const err = squashAtomCommandFailure(result);
-      setErrorMessage(errorDisplayMessage(err, resolve) ?? resolve(m(msg("Task update failed"))));
+      setErrorMessage(errorDisplayMessage(err, resolve) ?? resolve(m(msg`Task update failed`)));
     }
   };
 
@@ -234,7 +234,7 @@ function ThreadTaskboardCapsuleContent(props: {
           <Pressable
             testID="thread-taskboard-capsule-open"
             accessibilityRole="button"
-            accessibilityLabel={gt("Open task #{id}", { id: props.task.id })}
+            accessibilityLabel={gt`Open task #${{ id: props.task.id }}`}
             onPress={handleOpenBoard}
             className="min-w-0 flex-1 flex-row items-center gap-2 active:opacity-75"
           >
@@ -256,13 +256,13 @@ function ThreadTaskboardCapsuleContent(props: {
             <Pressable
               testID="thread-taskboard-capsule-close"
               accessibilityRole="button"
-              accessibilityLabel={gt("Close task")}
+              accessibilityLabel={gt`Close task`}
               onPress={() => void handleOpenCloseModal()}
               hitSlop={6}
               className="flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
             >
               <SymbolView name="checkmark" size={12} tintColorClassName="accent-primary" />
-              <Text className="text-xs font-t3-medium text-primary">{gt("Close")}</Text>
+              <Text className="text-xs font-t3-medium text-primary">{gt`Close`}</Text>
             </Pressable>
           ) : (
             <View className="flex-row items-center gap-1">
@@ -271,7 +271,7 @@ function ThreadTaskboardCapsuleContent(props: {
                 size={13}
                 tintColorClassName="accent-adaptive-emerald-700-300"
               />
-              <Text className="text-xs font-t3-medium text-foreground-secondary">{gt("Done")}</Text>
+              <Text className="text-xs font-t3-medium text-foreground-secondary">{gt`Done`}</Text>
             </View>
           )}
         </View>
@@ -289,10 +289,10 @@ function ThreadTaskboardCapsuleContent(props: {
               <SafeAreaView style={{ flex: 1 }}>
                 <SheetHeader
                   presentation="inline"
-                  title={gt("Close & archive task")}
+                  title={gt`Close & archive task`}
                   subtitle={`#${props.task.id} · ${props.task.title}`}
                   onClose={handleDismissCloseModal}
-                  accessibilityLabel={gt("Cancel")}
+                  accessibilityLabel={gt`Cancel`}
                 />
                 <ScrollView
                   className="flex-1"
@@ -303,7 +303,7 @@ function ThreadTaskboardCapsuleContent(props: {
 
                   <View className="gap-1.5">
                     <Text className="text-xs font-t3-medium text-foreground-secondary">
-                      {gt("Completion summary")}
+                      {gt`Completion summary`}
                     </Text>
                     <TextInput
                       testID="thread-taskboard-close-summary"
@@ -314,8 +314,8 @@ function ThreadTaskboardCapsuleContent(props: {
                       }}
                       editable={!submitting}
                       multiline
-                      placeholder={gt("Summary of what was completed (required)")}
-                      accessibilityLabel={gt("Completion summary")}
+                      placeholder={gt`Summary of what was completed (required)`}
+                      accessibilityLabel={gt`Completion summary`}
                       className="min-h-24 rounded-xl px-3.5 py-2.5 text-sm"
                       textAlignVertical="top"
                     />
@@ -323,7 +323,7 @@ function ThreadTaskboardCapsuleContent(props: {
 
                   <View className="gap-1.5">
                     <Text className="text-xs font-t3-medium text-foreground-secondary">
-                      {gt("PR URL")}
+                      {gt`PR URL`}
                     </Text>
                     {prDefaults.prOptions.length > 1 ? (
                       <View className="flex-row items-center">
@@ -331,14 +331,14 @@ function ThreadTaskboardCapsuleContent(props: {
                           label={
                             selectedPrOption
                               ? `#${selectedPrOption.number} · ${selectedPrOption.title ?? selectedPrOption.repository}`
-                              : gt("PR URL")
+                              : gt`PR URL`
                           }
-                          accessibilityLabel={gt("PR URL")}
+                          accessibilityLabel={gt`PR URL`}
                           active={selectedPrOption !== null}
                           actions={[
                             {
                               id: NO_PR_MENU_ID,
-                              title: gt("None"),
+                              title: gt`None`,
                               state: selectedPrOption === null ? "on" : "off",
                             },
                             ...prDefaults.prOptions.map((option) => ({
@@ -363,8 +363,8 @@ function ThreadTaskboardCapsuleContent(props: {
                       editable={!submitting}
                       autoCapitalize="none"
                       autoCorrect={false}
-                      placeholder={gt("PR URL (optional)")}
-                      accessibilityLabel={gt("PR URL")}
+                      placeholder={gt`PR URL (optional)`}
+                      accessibilityLabel={gt`PR URL`}
                       className="min-h-11 rounded-xl px-3.5 py-2 text-sm"
                     />
                   </View>
@@ -372,7 +372,7 @@ function ThreadTaskboardCapsuleContent(props: {
                   <View className="gap-1.5">
                     <View className="flex-row items-center justify-between gap-2">
                       <Text className="text-xs font-t3-medium text-foreground-secondary">
-                        {gt("Commit SHA")}
+                        {gt`Commit SHA`}
                       </Text>
                       {headLoading ? (
                         <AppActivityIndicator />
@@ -406,8 +406,8 @@ function ThreadTaskboardCapsuleContent(props: {
                       editable={!submitting}
                       autoCapitalize="none"
                       autoCorrect={false}
-                      placeholder={gt("Commit SHA (optional)")}
-                      accessibilityLabel={gt("Commit SHA")}
+                      placeholder={gt`Commit SHA (optional)`}
+                      accessibilityLabel={gt`Commit SHA`}
                       className="min-h-11 rounded-xl px-3.5 py-2 font-t3-mono text-sm"
                     />
                   </View>
@@ -416,7 +416,7 @@ function ThreadTaskboardCapsuleContent(props: {
                     <Button
                       size="compact"
                       tone="secondary"
-                      label={gt("Cancel")}
+                      label={gt`Cancel`}
                       disabled={submitting}
                       onPress={handleDismissCloseModal}
                     />
@@ -424,7 +424,7 @@ function ThreadTaskboardCapsuleContent(props: {
                       <Button
                         size="compact"
                         tone="primary"
-                        label={gt("Close task")}
+                        label={gt`Close task`}
                         loading={submitting}
                         disabled={submitting || !summary.trim()}
                         onPress={() => void handleConfirmClose()}

@@ -25,7 +25,6 @@ const run = (
     access?: C.AuthMcpClientAccess;
     unreachable?: boolean;
     missing?: boolean;
-    disabled?: boolean;
   } = {},
 ) => {
   const calls: Array<{
@@ -42,7 +41,6 @@ const run = (
         Effect.succeed({ ...Testkit.liveThreadShell(id), title: "Verified title" }),
     }),
     Layer.mock(Links.PeerLinks)({
-      enabled: Effect.succeed(!options.disabled),
       get: () =>
         Effect.succeed(
           options.missing
@@ -222,7 +220,6 @@ it.effect("decodes legacy peer taskboard payloads missing linkSummary and links"
       getThreadShell: (id) => Effect.succeed(Testkit.liveThreadShell(id)),
     }),
     Layer.mock(Links.PeerLinks)({
-      enabled: Effect.succeed(true),
       get: () =>
         Effect.succeedSome({
           environmentId: peerEnv,
@@ -255,14 +252,14 @@ it.effect("decodes legacy peer taskboard payloads missing linkSummary and links"
   }).pipe(Effect.provide(legacyLayer));
 });
 
-it.effect.each([{ unreachable: true }, { missing: true }, { disabled: true }])(
+it.effect.each([{ unreachable: true }, { missing: true }])(
   "reports unavailable peers safely (%j)",
   (options) => {
     const { layer } = run(options);
     return Effect.gen(function* () {
       const relay = yield* Relay.make(grants);
       expect((yield* Effect.flip(relay.list({ targetEnvironmentId: target }))).reason).toBe(
-        options.disabled ? "forbidden" : "unreachable",
+        "unreachable",
       );
     }).pipe(Effect.provide(layer));
   },

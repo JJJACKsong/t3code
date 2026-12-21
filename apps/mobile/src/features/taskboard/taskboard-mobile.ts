@@ -183,24 +183,18 @@ export function formatTaskRelativeTime(
   const timestamp = Date.parse(iso);
   if (!Number.isFinite(timestamp)) return "";
   const diffSec = Math.max(0, Math.floor((nowMs - timestamp) / 1000));
-  if (diffSec < 60) return resolve(msg("just now"));
+  if (diffSec < 60) return resolve(msg`just now`);
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) {
-    return resolve(
-      msg("{count, plural, one {{count}m ago} other {{count}m ago}}", { count: diffMin }),
-    );
+    return resolve(msg`${{ count: diffMin }}m ago`);
   }
   const diffHours = Math.floor(diffMin / 60);
   if (diffHours < 24) {
-    return resolve(
-      msg("{count, plural, one {{count}h ago} other {{count}h ago}}", { count: diffHours }),
-    );
+    return resolve(msg`${{ count: diffHours }}h ago`);
   }
   const diffDays = Math.floor(diffHours / 24);
   if (diffDays < 30) {
-    return resolve(
-      msg("{count, plural, one {{count}d ago} other {{count}d ago}}", { count: diffDays }),
-    );
+    return resolve(msg`${{ count: diffDays }}d ago`);
   }
   const date = new Date(timestamp);
   return `${date.getMonth() + 1}/${date.getDate()}`;

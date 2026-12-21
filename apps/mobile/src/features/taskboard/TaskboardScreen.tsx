@@ -38,7 +38,6 @@ import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
-import { m } from "../../i18n/messages";
 import { useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -159,6 +158,7 @@ async function prepareTaskDraftParams(input: {
 
 export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | undefined>) {
   const gt = useGT();
+  const m = useMessages();
   const resolve = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -417,7 +417,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
     setQuickError(null);
     const parsed = parseQuickEntryInput(quickInput, effectiveRepoFilter);
     if (!parsed.ok) {
-      setQuickError(gt("Task title cannot be empty"));
+      setQuickError(gt`Task title cannot be empty`);
       return;
     }
     const requestSeq = quickCreateSeqRef.current + 1;
@@ -445,7 +445,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
       if (!isAtomCommandInterrupted(result)) {
         setQuickError(
           errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-            m(msg("Failed to create task")),
+            m(msg`Failed to create task`),
         );
       }
       return;
@@ -508,10 +508,10 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
     setLaunchingTaskId(null);
     if (!prepared.ok) {
       Dialog.alert(
-        gt("Could not start task thread"),
+        gt`Could not start task thread`,
         prepared.reason === "no_project"
-          ? gt("No project is available in this environment.")
-          : (prepared.message ?? gt("Failed to prepare draft thread.")),
+          ? gt`No project is available in this environment.`
+          : (prepared.message ?? gt`Failed to prepare draft thread.`),
       );
       return;
     }
@@ -525,8 +525,8 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
     subtitle:
       option.kind === "peer"
         ? option.readOnly
-          ? gt("Via {host} · Read-only", { host: option.hostLabel })
-          : gt("Via {host}", { host: option.hostLabel })
+          ? gt`Via ${{ host: option.hostLabel }} · Read-only`
+          : gt`Via ${{ host: option.hostLabel }}`
         : undefined,
     selected:
       activeTarget !== null &&
@@ -539,14 +539,8 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const subtitle = activeTarget
     ? activeTarget.kind === "peer"
       ? activeTarget.readOnly
-        ? gt("{label} · Via {host} · Read-only", {
-            label: activeTarget.label,
-            host: activeTarget.hostLabel,
-          })
-        : gt("{label} · Via {host}", {
-            label: activeTarget.label,
-            host: activeTarget.hostLabel,
-          })
+        ? gt`${{ label: activeTarget.label }} · Via ${{ host: activeTarget.hostLabel }} · Read-only`
+        : gt`${{ label: activeTarget.label }} · Via ${{ host: activeTarget.hostLabel }}`
       : activeTarget.label
     : null;
 
@@ -563,15 +557,15 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
           options={[
             {
               value: "todo",
-              label: gt("To do ({count})", { count: tabCounts.todo }),
+              label: gt`To do (${{ count: tabCounts.todo }})`,
             },
             {
               value: "doing",
-              label: gt("In progress ({count})", { count: tabCounts.doing }),
+              label: gt`In progress (${{ count: tabCounts.doing }})`,
             },
             {
               value: "parked",
-              label: gt("Parked ({count})", { count: tabCounts.parked }),
+              label: gt`Parked (${{ count: tabCounts.parked }})`,
             },
           ]}
           selected={activeTab}
@@ -592,14 +586,14 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                   label={
                     effectiveRepoFilter
                       ? `${effectiveRepoFilter} (${activeRepoCounts.byRepo.get(effectiveRepoFilter) ?? 0})`
-                      : `${gt("All repos")} (${activeRepoCounts.total})`
+                      : `${gt`All repos`} (${activeRepoCounts.total})`
                   }
-                  accessibilityLabel={gt("Repository")}
+                  accessibilityLabel={gt`Repository`}
                   active={effectiveRepoFilter !== ""}
                   actions={[
                     {
                       id: "__all__",
-                      title: `${gt("All repos")} (${activeRepoCounts.total})`,
+                      title: `${gt`All repos`} (${activeRepoCounts.total})`,
                       state: effectiveRepoFilter === "" ? "on" : "off",
                     },
                     ...snapshot.repos.map((repo) => ({
@@ -623,7 +617,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                 <Pressable
                   testID="taskboard-repo-filter-clear"
                   accessibilityRole="button"
-                  accessibilityLabel={gt("All repos")}
+                  accessibilityLabel={gt`All repos`}
                   hitSlop={6}
                   className="h-8 w-8 items-center justify-center active:opacity-75"
                   onPress={() => {
@@ -643,7 +637,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
           <Pressable
             testID="taskboard-done-button"
             accessibilityRole="button"
-            accessibilityLabel={gt("Done ({count})", { count: summary.done })}
+            accessibilityLabel={gt`Done (${{ count: summary.done }})`}
             onPress={() => setDoneModalEnvKey(activeEnvKey)}
             hitSlop={6}
             className="ms-auto min-h-8 shrink-0 flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
@@ -654,7 +648,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
               tintColorClassName="accent-adaptive-emerald-700-300"
             />
             <Text className="text-xs font-t3-medium tabular-nums text-foreground">
-              {gt("Done ({count})", { count: summary.done })}
+              {gt`Done (${{ count: summary.done }})`}
             </Text>
           </Pressable>
         </View>
@@ -664,7 +658,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   return (
     <View testID="taskboard-screen" className="flex-1 bg-screen">
       <AppBar
-        title={gt("Taskboard")}
+        title={gt`Taskboard`}
         subtitle={subtitle}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
         search={
@@ -675,8 +669,8 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                   setSearchText(text);
                   showFirstResult();
                 },
-                placeholder: gt("Search tasks…"),
-                accessibilityLabel: gt("Search tasks"),
+                placeholder: gt`Search tasks…`,
+                accessibilityLabel: gt`Search tasks`,
               }
             : undefined
         }
@@ -684,7 +678,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
           environmentMenuItems.length > 0
             ? [
                 {
-                  title: gt("Switch environment"),
+                  title: gt`Switch environment`,
                   icon: "server.rack",
                   items: environmentMenuItems,
                 },
@@ -694,7 +688,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
         refresh={
           activeTarget
             ? {
-                accessibilityLabel: gt("Refresh taskboard"),
+                accessibilityLabel: gt`Refresh taskboard`,
                 disabled: isInitialLoading || isRefreshing,
                 onPress: handleRefresh,
               }
@@ -712,7 +706,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
               className="flex-1 items-center justify-center gap-3 px-6 py-12"
             >
               <AppActivityIndicator />
-              <Text className="text-sm text-foreground-muted">{gt("Loading taskboard…")}</Text>
+              <Text className="text-sm text-foreground-muted">{gt`Loading taskboard…`}</Text>
             </View>
           ) : (
             <ScreenScrollView
@@ -763,7 +757,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                           )}
                         >
                           {option.kind === "peer"
-                            ? gt("{label} (Linked)", { label: option.label })
+                            ? gt`${{ label: option.label }} (Linked)`
                             : option.label}
                         </Text>
                       </Pressable>
@@ -776,9 +770,9 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                 <View testID="taskboard-no-environment">
                   <EmptyState
                     variant="card"
-                    title={gt("No environments connected")}
-                    detail={gt("Connect to an environment to view and manage its taskboard.")}
-                    actionLabel={gt("Environments")}
+                    title={gt`No environments connected`}
+                    detail={gt`Connect to an environment to view and manage its taskboard.`}
+                    actionLabel={gt`Environments`}
                     onAction={() => navigation.navigate("SettingsEnvironments")}
                   />
                 </View>
@@ -786,9 +780,9 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                 <View testID="taskboard-error">
                   <EmptyState
                     variant="card"
-                    title={gt("Could not load taskboard")}
+                    title={gt`Could not load taskboard`}
                     detail={snapshotError}
-                    actionLabel={gt("Retry")}
+                    actionLabel={gt`Retry`}
                     onAction={handleRefresh}
                   />
                 </View>
@@ -799,18 +793,13 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                   {permissions.isReadOnly ? (
                     <View testID="taskboard-readonly-notice">
                       <Notice
-                        message={gt(
-                          "Read-only linked environment. Viewing tasks and timelines only.",
-                        )}
+                        message={gt`Read-only linked environment. Viewing tasks and timelines only.`}
                         icon="info.circle"
                       />
                     </View>
                   ) : permissions.isPeerTarget ? (
                     <Notice
-                      message={gt(
-                        "Linked environment via {host}. Direct connection is required to start threads or delete tasks.",
-                        { host: activeTarget.hostLabel ?? "" },
-                      )}
+                      message={gt`Linked environment via ${{ host: activeTarget.hostLabel ?? "" }}. Direct connection is required to start threads or delete tasks.`}
                       icon="info.circle"
                     />
                   ) : null}
@@ -831,10 +820,10 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                             editable={permissions.canCreate && !quickSubmitting}
                             placeholder={
                               permissions.canCreate
-                                ? gt("Quick add: @repo Title…")
-                                : gt("Read-only environment")
+                                ? gt`Quick add: @repo Title…`
+                                : gt`Read-only environment`
                             }
-                            accessibilityLabel={gt("Quick add task")}
+                            accessibilityLabel={gt`Quick add task`}
                             returnKeyType="done"
                             onSubmitEditing={() => void handleQuickCreate()}
                             className="min-h-11 rounded-xl px-3.5 py-2 text-sm"
@@ -845,7 +834,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                             size="compact"
                             tone="primary"
                             icon="plus"
-                            label={gt("Add")}
+                            label={gt`Add`}
                             loading={quickSubmitting}
                             disabled={
                               !permissions.canCreate || quickSubmitting || !quickInput.trim()
@@ -864,21 +853,21 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                         variant="card"
                         title={
                           searchText.trim() || effectiveRepoFilter
-                            ? gt("No matching tasks")
+                            ? gt`No matching tasks`
                             : activeTab === "todo"
-                              ? gt("No to-do tasks")
+                              ? gt`No to-do tasks`
                               : activeTab === "doing"
-                                ? gt("Nothing in progress")
-                                : gt("No parked tasks")
+                                ? gt`Nothing in progress`
+                                : gt`No parked tasks`
                         }
                         detail={
                           searchText.trim() || effectiveRepoFilter
-                            ? gt("Try clearing the search query or repository filter.")
+                            ? gt`Try clearing the search query or repository filter.`
                             : activeTab === "todo"
-                              ? gt("Add a task above with an optional @repo prefix.")
+                              ? gt`Add a task above with an optional @repo prefix.`
                               : activeTab === "doing"
-                                ? gt("Start a task from To do to see active work here.")
-                                : gt("Tasks paused with a reason will appear here.")
+                                ? gt`Start a task from To do to see active work here.`
+                                : gt`Tasks paused with a reason will appear here.`
                         }
                       />
                     </View>

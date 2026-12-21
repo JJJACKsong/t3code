@@ -35,10 +35,10 @@ export function CanvasPicker({
             if (v !== null) onChange(v === "null" ? null : Number(v));
           }}
         >
-          <SelectTrigger size="sm" aria-label={gt("Linked canvas")}>
+          <SelectTrigger size="sm" aria-label={gt`Linked canvas`}>
             <SelectValue>
               {value === null
-                ? gt("None")
+                ? gt`None`
                 : (canvases.find((c) => c.id === value)?.title ?? "#" + value)}
             </SelectValue>
           </SelectTrigger>
@@ -59,7 +59,7 @@ export function CanvasPicker({
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={gt("Open canvas")}
+          aria-label={gt`Open canvas`}
           onClick={() => onOpenCanvas(value)}
         >
           <NetworkIcon />

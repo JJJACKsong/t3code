@@ -16,6 +16,7 @@ import * as Supervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { createVcsEnvironmentAtoms } from "./vcs.ts";
+import * as VcsStatuses from "./vcsStatuses.ts";
 import { runAtomCommand } from "./runtime.ts";
 
 vi.mock("./session.ts", () => ({
@@ -53,9 +54,10 @@ it.effect("reads the current head only when invoked and checks the host read gra
         Effect.provideService(effect, Supervisor.EnvironmentSupervisor, supervisor),
     } as EnvironmentRegistry.EnvironmentRegistry["Service"];
     const runtime = Atom.runtime(
-      Layer.merge(
+      Layer.mergeAll(
         Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, service),
         Layer.mock(Persistence.EnvironmentCacheStore)({}),
+        Layer.mock(VcsStatuses.VcsStatuses)({}),
       ),
     );
     const vcs = createVcsEnvironmentAtoms(runtime);

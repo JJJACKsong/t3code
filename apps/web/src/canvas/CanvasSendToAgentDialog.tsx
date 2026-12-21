@@ -7,7 +7,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, Var, useMessages } from "gt-react";
 import {
   BotIcon,
   CheckIcon,
@@ -38,7 +38,6 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { useComposerDraftStore, type ComposerImageAttachment } from "~/composerDraftStore";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { m } from "~/i18n/messages";
 import { cn, randomUUID } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -118,6 +117,7 @@ export function CanvasSendToAgentDialog({
   onClose,
 }: CanvasSendToAgentDialogProps) {
   const gt = useGT();
+  const m = useMessages();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const allProjects = useProjects();
@@ -281,7 +281,7 @@ export function CanvasSendToAgentDialog({
     );
     if (ok) {
       setCopiedPrompt(true);
-      toastManager.add({ type: "success", title: m(msg("Copied agent prompt")) });
+      toastManager.add({ type: "success", title: m(msg`Copied agent prompt`) });
       setTimeout(() => setCopiedPrompt(false), 1500);
     }
   };
@@ -300,7 +300,7 @@ export function CanvasSendToAgentDialog({
     if (destinationMode === "thread" && !targetThread) {
       toastManager.add({
         type: "error",
-        title: m(msg("Please select a target thread.")),
+        title: m(msg`Please select a target thread.`),
       });
       return;
     }
@@ -314,7 +314,7 @@ export function CanvasSendToAgentDialog({
     if (destinationMode === "project" && !targetProject) {
       toastManager.add({
         type: "error",
-        title: m(msg("No project is available in this environment.")),
+        title: m(msg`No project is available in this environment.`),
       });
       return;
     }
@@ -328,7 +328,7 @@ export function CanvasSendToAgentDialog({
     if (failedCount > 0) {
       toastManager.add({
         type: "warning",
-        title: m(msg("Could not attach {count} canvas image(s)", { count: failedCount })),
+        title: m(msg`Could not attach ${{ count: failedCount }} canvas image(s)`),
       });
     }
 
@@ -491,8 +491,8 @@ export function CanvasSendToAgentDialog({
                         setThreadFilter(event.target.value);
                         setSelectedThreadId(null);
                       }}
-                      placeholder={gt("Filter threads...")}
-                      aria-label={gt("Filter threads")}
+                      placeholder={gt`Filter threads...`}
+                      aria-label={gt`Filter threads`}
                     />
                   </div>
                 </div>
@@ -615,7 +615,7 @@ export function CanvasSendToAgentDialog({
                 size="sm"
                 value={extraInstruction}
                 onChange={(event) => setExtraInstruction(event.target.value)}
-                placeholder={gt("e.g. Implement these UI changes directly and run tests...")}
+                placeholder={gt`e.g. Implement these UI changes directly and run tests...`}
               />
             </div>
             <details className="min-w-0 text-xs">

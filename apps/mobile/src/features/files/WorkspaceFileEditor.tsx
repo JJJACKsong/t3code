@@ -1,4 +1,4 @@
-import { msg, useGT, useLocale, useMessages } from "gt-react-native";
+import { msg, type Msg, useGT, useLocale, useMessages } from "gt-react-native";
 import { useRef, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, type TextInputInstance, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -18,19 +18,19 @@ import {
 
 interface MarkdownToolbarItem {
   readonly id: MarkdownActionId;
-  readonly label: string;
-  readonly accessibilityLabel: string;
+  readonly label: string | Msg;
+  readonly accessibilityLabel: string | Msg;
 }
 
 const MARKDOWN_TOOLBAR_ITEMS: readonly MarkdownToolbarItem[] = [
-  { id: "heading", label: "#", accessibilityLabel: msg("Heading") },
-  { id: "bold", label: "**B**", accessibilityLabel: msg("Bold") },
-  { id: "italic", label: "*I*", accessibilityLabel: msg("Italic") },
-  { id: "list", label: msg("- List"), accessibilityLabel: msg("Bullet list") },
-  { id: "todo", label: "- [ ]", accessibilityLabel: msg("Task list") },
-  { id: "quote", label: msg("> Quote"), accessibilityLabel: msg("Blockquote") },
-  { id: "code", label: msg("`Code`"), accessibilityLabel: msg("Inline code") },
-  { id: "divider", label: "---", accessibilityLabel: msg("Divider") },
+  { id: "heading", label: "#", accessibilityLabel: msg`Heading` },
+  { id: "bold", label: "**B**", accessibilityLabel: msg`Bold` },
+  { id: "italic", label: "*I*", accessibilityLabel: msg`Italic` },
+  { id: "list", label: msg`- List`, accessibilityLabel: msg`Bullet list` },
+  { id: "todo", label: "- [ ]", accessibilityLabel: msg`Task list` },
+  { id: "quote", label: msg`> Quote`, accessibilityLabel: msg`Blockquote` },
+  { id: "code", label: msg`\`Code\``, accessibilityLabel: msg`Inline code` },
+  { id: "divider", label: "---", accessibilityLabel: msg`Divider` },
 ];
 
 export function WorkspaceFileEditor(props: {
@@ -90,13 +90,13 @@ export function WorkspaceFileEditor(props: {
           {props.isDirty ? (
             <View
               testID="file-editor-dirty-dot"
-              accessibilityLabel={gt("Unsaved changes")}
+              accessibilityLabel={gt`Unsaved changes`}
               className="h-2 w-2 rounded-full bg-primary"
             />
           ) : props.savedNotice ? (
             <View testID="file-editor-saved-badge" className="rounded-full bg-subtle px-2 py-0.5">
               <Text className="text-[11px] font-t3-medium text-foreground-secondary">
-                {gt("Saved")}
+                {gt`Saved`}
               </Text>
             </View>
           ) : null}
@@ -113,7 +113,7 @@ export function WorkspaceFileEditor(props: {
               props.isSaving && "opacity-50",
             )}
           >
-            <Text className="text-xs font-t3-medium text-foreground-secondary">{gt("Done")}</Text>
+            <Text className="text-xs font-t3-medium text-foreground-secondary">{gt`Done`}</Text>
           </Pressable>
 
           {props.isMarkdown ? (
@@ -124,7 +124,7 @@ export function WorkspaceFileEditor(props: {
               className="rounded-lg border border-border bg-subtle px-2.5 py-1.5 active:opacity-75"
             >
               <Text className="text-xs font-t3-medium text-foreground">
-                {props.previewMode ? gt("Edit") : gt("Preview")}
+                {props.previewMode ? gt`Edit` : gt`Preview`}
               </Text>
             </Pressable>
           ) : null}
@@ -133,7 +133,7 @@ export function WorkspaceFileEditor(props: {
             <Button
               tone="primary"
               size="compact"
-              label={props.isSaving ? gt("Saving...") : gt("Save")}
+              label={props.isSaving ? gt`Saving...` : gt`Save`}
               loading={props.isSaving}
               disabled={!props.isDirty || props.isSaving}
               onPress={props.onSave}
@@ -173,7 +173,7 @@ export function WorkspaceFileEditor(props: {
               autoCapitalize={props.isMarkdown ? "sentences" : "none"}
               autoCorrect={props.isMarkdown}
               spellCheck={props.isMarkdown}
-              placeholder={gt("Start writing...")}
+              placeholder={gt`Start writing...`}
               className={cn(
                 "flex-1 rounded-xl border border-border-subtle bg-card px-3.5 py-3 text-foreground",
                 props.isMarkdown ? "text-[15px] leading-6" : "text-[13px] leading-5",
@@ -218,14 +218,10 @@ export function WorkspaceFileEditor(props: {
             style={{ paddingBottom: Math.max(insets.bottom, 8) }}
           >
             <Text className="text-xs tabular-nums text-foreground-muted">
-              {gt("{words} words · {chars} chars · {lines} lines", {
-                words: wordFormatter.format(stats.words),
-                chars: wordFormatter.format(stats.characters),
-                lines: wordFormatter.format(stats.lines),
-              })}
+              {gt`${{ words: wordFormatter.format(stats.words) }} words · ${{ chars: wordFormatter.format(stats.characters) }} chars · ${{ lines: wordFormatter.format(stats.lines) }} lines`}
             </Text>
             <Text className="text-xs text-foreground-muted">
-              {props.isDirty ? gt("Modified") : gt("Up to date")}
+              {props.isDirty ? gt`Modified` : gt`Up to date`}
             </Text>
           </View>
         </KeyboardAvoidingView>

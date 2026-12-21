@@ -42,7 +42,7 @@ export function ThreadContextWindowPill({
   const m = useMessages();
   const locale = useLocale();
   const model = contextWindowPillModel(contextWindow);
-  const displayLabel = model.label ?? gt("Token analytics");
+  const displayLabel = model.label ?? gt`Token analytics`;
   const ringPercent = model.ringPercent;
   const dash = ringPercent === null ? 0 : (ringPercent / 100) * CIRCUMFERENCE;
   const ringClass =
@@ -55,7 +55,7 @@ export function ThreadContextWindowPill({
           <Link
             to="/token-analytics"
             search={{ env: environmentId, thread: threadId }}
-            aria-label={gt("Context window: {label}", { label: displayLabel })}
+            aria-label={gt`Context window: ${{ label: displayLabel }}`}
             className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/85 px-2.5 py-1 text-xs shadow-sm backdrop-blur-md transition hover:border-border hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
@@ -83,7 +83,7 @@ export function ThreadContextWindowPill({
           </svg>
         </span>
         <span className="whitespace-nowrap tabular-nums">
-          <span className="text-muted-foreground">{gt("Context")}</span>
+          <span className="text-muted-foreground">{gt`Context`}</span>
           <span aria-hidden className="px-1 text-muted-foreground/60">
             ·
           </span>
@@ -98,32 +98,23 @@ export function ThreadContextWindowPill({
         </span>
         {subagentCount > 0 ? (
           <span className="hidden whitespace-nowrap text-muted-foreground tabular-nums sm:inline">
-            {gt("· {count, plural, one {# subagent} other {# subagents}}", {
-              count: subagentCount,
-            })}
+            {subagentCount === 1 ? gt`· 1 subagent` : gt`· ${{ count: subagentCount }} subagents`}
           </span>
         ) : null}
       </TooltipTrigger>
       <TooltipPopup side="top" align="end">
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-foreground">{gt("Context window")}</span>
+          <span className="font-medium text-foreground">{gt`Context window`}</span>
           {model.usedTokens !== null ? (
             <span className="text-muted-foreground">
               {model.maxTokens !== null
-                ? gt("{used} of {max} tokens", {
-                    used: model.usedTokens.toLocaleString(locale),
-                    max: model.maxTokens.toLocaleString(locale),
-                  })
-                : gt("{used} tokens used", {
-                    used: model.usedTokens.toLocaleString(locale),
-                  })}
+                ? gt`${{ used: model.usedTokens.toLocaleString(locale) }} of ${{ max: model.maxTokens.toLocaleString(locale) }} tokens`
+                : gt`${{ used: model.usedTokens.toLocaleString(locale) }} tokens used`}
             </span>
           ) : null}
           {model.remainingTokens !== null ? (
             <span className="text-muted-foreground">
-              {gt("{tokens} tokens remaining", {
-                tokens: model.remainingTokens.toLocaleString(locale),
-              })}
+              {gt`${{ tokens: model.remainingTokens.toLocaleString(locale) }} tokens remaining`}
             </span>
           ) : null}
           {model.autoCompactThreshold !== null ? (
@@ -133,12 +124,10 @@ export function ThreadContextWindowPill({
           ) : null}
           {subagentCount > 0 ? (
             <span className="text-muted-foreground">
-              {gt("{count, plural, one {# subagent} other {# subagents}}", {
-                count: subagentCount,
-              })}
+              {subagentCount === 1 ? gt`1 subagent` : gt`${{ count: subagentCount }} subagents`}
             </span>
           ) : null}
-          <span className="text-muted-foreground">{gt("Click to open token analytics")}</span>
+          <span className="text-muted-foreground">{gt`Click to open token analytics`}</span>
         </div>
       </TooltipPopup>
     </Tooltip>

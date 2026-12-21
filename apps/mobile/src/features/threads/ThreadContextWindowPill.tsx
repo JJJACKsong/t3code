@@ -48,8 +48,8 @@ export function ThreadContextWindowPill(props: {
   const strokeDashoffset = RING_CIRCUMFERENCE * (1 - fillFraction);
 
   const label = model.compactLabel
-    ? gt("Context · {usage}", { usage: model.compactLabel })
-    : gt("Token analytics");
+    ? gt`Context · ${{ usage: model.compactLabel }}`
+    : gt`Token analytics`;
 
   return (
     <View className="flex-row justify-end px-4 pb-1.5">
@@ -58,8 +58,8 @@ export function ThreadContextWindowPill(props: {
         accessibilityRole="button"
         accessibilityLabel={
           model.compactLabel
-            ? gt("Context window {usage}. Open token analytics.", { usage: model.compactLabel })
-            : gt("Open thread token analytics")
+            ? gt`Context window ${{ usage: model.compactLabel }}. Open token analytics.`
+            : gt`Open thread token analytics`
         }
         onPress={() => {
           Keyboard.dismiss();

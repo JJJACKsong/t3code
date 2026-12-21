@@ -8,8 +8,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, mSource as m } from "gt-react";
 import {
   compressImageToByteLimit,
   isHeicImageFile,
@@ -141,8 +140,8 @@ export async function uploadCanvasImageFile(input: {
       ok: false,
       error:
         prepared.reason === "too-large"
-          ? m(msg("Image is too large to upload."))
-          : m(msg("Could not read this image file.")),
+          ? m(msg`Image is too large to upload.`)
+          : m(msg`Could not read this image file.`),
     };
   }
 
@@ -159,8 +158,8 @@ export async function uploadCanvasImageFile(input: {
         ok: false,
         error:
           converted.reason === "too-large"
-            ? m(msg("Image is too large to upload."))
-            : m(msg("Could not read this image file.")),
+            ? m(msg`Image is too large to upload.`)
+            : m(msg`Could not read this image file.`),
       };
     }
     fileToUpload = converted.file;
@@ -188,7 +187,7 @@ export async function uploadCanvasImageFile(input: {
       ok: false,
       error:
         thrownErrorMessage(squashAtomCommandFailure(minted), m) ??
-        m(msg("Failed to prepare image upload.")),
+        m(msg`Failed to prepare image upload.`),
     };
   }
 
@@ -203,7 +202,7 @@ export async function uploadCanvasImageFile(input: {
       environmentId: input.environmentId,
       attachmentId: minted.value.attachmentId,
     });
-    return { ok: false, error: m(msg("The environment is not connected.")) };
+    return { ok: false, error: m(msg`The environment is not connected.`) };
   }
 
   try {
@@ -213,7 +212,7 @@ export async function uploadCanvasImageFile(input: {
       body: fileToUpload,
     });
     if (!response.ok) {
-      throw new Error(m(msg("Upload rejected ({status})", { status: response.status })));
+      throw new Error(m(msg`Upload rejected (${{ status: response.status }})`));
     }
   } catch (error) {
     deletePendingAttachmentUpload({
@@ -224,7 +223,7 @@ export async function uploadCanvasImageFile(input: {
     });
     return {
       ok: false,
-      error: error instanceof Error ? error.message : m(msg("Failed to upload image.")),
+      error: error instanceof Error ? error.message : m(msg`Failed to upload image.`),
     };
   }
 

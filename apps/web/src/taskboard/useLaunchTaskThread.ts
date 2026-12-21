@@ -14,11 +14,10 @@ import {
   type TaskboardTask,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useLaunchEnvironmentThread } from "~/hooks/useLaunchEnvironmentThread";
-import { m } from "~/i18n/messages";
 import { readProjects } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import {
@@ -66,6 +65,7 @@ interface LaunchTaskOptions {
 }
 
 export function useLaunchTaskThread() {
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const router = useRouter();
   const { launchEnvironmentThread } = useLaunchEnvironmentThread();
@@ -88,7 +88,7 @@ export function useLaunchTaskThread() {
       prompt,
       preferredProject,
       navigateOnDirectStart: false,
-      errorTitle: m(msg("Could not start task thread")),
+      errorTitle: m(msg`Could not start task thread`),
     });
 
     if (!launchResult.ok) return false;
@@ -115,7 +115,7 @@ export function useLaunchTaskThread() {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
-          title: m(msg("Thread started, but task claim failed")),
+          title: m(msg`Thread started, but task claim failed`),
           description: thrownErrorMessage(squashAtomCommandFailure(claimResult), m) ?? undefined,
         }),
       );

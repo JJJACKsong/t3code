@@ -172,8 +172,8 @@ export const CanvasImageNode = memo(function CanvasImageNode({
               <InlineImageTitleInput
                 key={node.id}
                 initialTitle={node.title}
-                placeholder={gt("Image title...")}
-                ariaLabel={gt("Image title")}
+                placeholder={gt`Image title...`}
+                ariaLabel={gt`Image title`}
                 onCommit={(nextTitle) => onCommitTitle(id, nextTitle)}
                 onCancel={onCancelEdit}
               />
@@ -185,7 +185,7 @@ export const CanvasImageNode = memo(function CanvasImageNode({
             </span>
             {node.createdBy === "agent" ? (
               <BotIcon
-                aria-label={gt("Created by agent")}
+                aria-label={gt`Created by agent`}
                 className="size-3 shrink-0 text-primary"
               />
             ) : null}
@@ -200,14 +200,14 @@ export const CanvasImageNode = memo(function CanvasImageNode({
                   event.stopPropagation();
                   onOpenAnnotator(id);
                 }}
-                aria-label={gt("Annotate image")}
+                aria-label={gt`Annotate image`}
                 className={cn(
                   CANVAS_RF_NO_DRAG,
                   "inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background/80 px-1.5 py-0.5 text-2xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                 )}
               >
                 <MessageSquarePlusIcon aria-hidden className="size-3 text-primary" />
-                <span>{annotationCount > 0 ? String(annotationCount) : gt("Annotate")}</span>
+                <span>{annotationCount > 0 ? String(annotationCount) : gt`Annotate`}</span>
               </button>
             ) : null}
 
@@ -246,12 +246,12 @@ export const CanvasImageNode = memo(function CanvasImageNode({
           {!image ? (
             <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
               <ImageOffIcon aria-hidden className="size-5" />
-              <span>{gt("Image unavailable")}</span>
+              <span>{gt`Image unavailable`}</span>
             </div>
           ) : assetState._tag === "Failure" || imageLoadError ? (
             <div className="flex flex-col items-center gap-2 p-2 text-center text-xs text-muted-foreground">
               <ImageOffIcon aria-hidden className="size-5" />
-              <span>{gt("Failed to load image")}</span>
+              <span>{gt`Failed to load image`}</span>
               <button
                 type="button"
                 onPointerDown={(event) => event.stopPropagation()}
@@ -266,7 +266,7 @@ export const CanvasImageNode = memo(function CanvasImageNode({
                 )}
               >
                 <RotateCwIcon aria-hidden className="size-3" />
-                <span>{gt("Retry")}</span>
+                <span>{gt`Retry`}</span>
               </button>
             </div>
           ) : imageSrc === null ? (
@@ -340,7 +340,7 @@ export const CanvasImageNode = memo(function CanvasImageNode({
                   >
                     {index + 1}
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{summaryText || gt("No note")}</span>
+                  <span className="min-w-0 flex-1 truncate">{summaryText || gt`No note`}</span>
                 </button>
               );
             })}
@@ -357,7 +357,7 @@ export const CanvasImageNode = memo(function CanvasImageNode({
                   "cursor-pointer px-1 pt-0.5 text-left text-3xs font-medium text-muted-foreground hover:text-foreground",
                 )}
               >
-                +{overflowCount} {gt("more")}
+                +{overflowCount} {gt`more`}
               </button>
             ) : null}
           </div>

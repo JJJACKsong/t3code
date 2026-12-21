@@ -19,7 +19,7 @@ import type {
   TaskboardTask,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, type Msg, T, useGT, Var, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckCircle2Icon,
@@ -50,7 +50,6 @@ import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import {
   buildTaskRelayPrompt,
@@ -88,12 +87,12 @@ interface TaskboardDetailDrawerProps extends CanvasOptions {
 
 const STATUS_OPTIONS: ReadonlyArray<{
   readonly value: TaskboardStatus;
-  readonly label: string;
+  readonly label: string | Msg;
 }> = [
-  { value: "todo", label: msg("To do") },
-  { value: "doing", label: msg("In progress") },
-  { value: "parked", label: msg("Parked") },
-  { value: "done", label: msg("Done") },
+  { value: "todo", label: msg`To do` },
+  { value: "doing", label: msg`In progress` },
+  { value: "parked", label: msg`Parked` },
+  { value: "done", label: msg`Done` },
 ];
 
 const AUTO_PROJECT_VALUE = "__auto__";
@@ -118,21 +117,21 @@ function linkRelationshipLabel(
   gt: ReturnType<typeof useGT>,
 ): string {
   if (link.kind === "depends_on") {
-    return link.direction === "outgoing" ? gt("Blocked by") : gt("Blocks");
+    return link.direction === "outgoing" ? gt`Blocked by` : gt`Blocks`;
   }
-  return link.kind === "mutual" ? gt("Mutual") : gt("Related");
+  return link.kind === "mutual" ? gt`Mutual` : gt`Related`;
 }
 
 function linkStatusLabel(status: TaskboardStatus, gt: ReturnType<typeof useGT>): string {
   switch (status) {
     case "todo":
-      return gt("To do");
+      return gt`To do`;
     case "doing":
-      return gt("In progress");
+      return gt`In progress`;
     case "parked":
-      return gt("Parked");
+      return gt`Parked`;
     case "done":
-      return gt("Done");
+      return gt`Done`;
   }
 }
 
@@ -251,6 +250,7 @@ function TaskboardDetailDrawerContent({
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const { task, events, links } = detail;
   const taskEnvId = targetEnvironmentId ?? environmentId;
@@ -299,7 +299,7 @@ function TaskboardDetailDrawerContent({
   const envProjects = projects.filter((project) => project.environmentId === taskEnvId);
   const selectedProjectTitle =
     envProjects.find((project) => project.id === task.projectId)?.title ??
-    gt("Auto match by repo or Scratch");
+    gt`Auto match by repo or Scratch`;
 
   const setDraftField = <K extends keyof TaskboardDraftOverrides>(
     field: K,
@@ -344,7 +344,7 @@ function TaskboardDetailDrawerContent({
         const err = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: thrownErrorMessage(err, m) ?? m(msg("Task update failed")),
+          title: thrownErrorMessage(err, m) ?? m(msg`Task update failed`),
         });
       }
       return false;
@@ -428,7 +428,7 @@ function TaskboardDetailDrawerContent({
       toastManager.add({
         type: "info",
         title: m(
-          msg("Switching between To do and In progress is only available on direct connections."),
+          msg`Switching between To do and In progress is only available on direct connections.`,
         ),
       });
       return;
@@ -527,7 +527,7 @@ function TaskboardDetailDrawerContent({
     if (!canDelete) {
       toastManager.add({
         type: "info",
-        title: m(msg("Deleting tasks is only available on directly connected environments.")),
+        title: m(msg`Deleting tasks is only available on directly connected environments.`),
       });
       return;
     }
@@ -543,7 +543,7 @@ function TaskboardDetailDrawerContent({
       );
       if (ok) {
         setCopiedPrompt(true);
-        toastManager.add({ type: "success", title: m(msg("Copied task prompt for AI")) });
+        toastManager.add({ type: "success", title: m(msg`Copied task prompt for AI`) });
         setTimeout(() => setCopiedPrompt(false), 1500);
       }
     } catch {
@@ -555,7 +555,7 @@ function TaskboardDetailDrawerContent({
     try {
       const ok = await writeTextToClipboard(sha, namedClipboardTarget("commit SHA"));
       if (ok) {
-        toastManager.add({ type: "success", title: m(msg("Copied commit SHA")) });
+        toastManager.add({ type: "success", title: m(msg`Copied commit SHA`) });
       }
     } catch {
       // Clipboard helper shows error
@@ -631,7 +631,7 @@ function TaskboardDetailDrawerContent({
                     }
                   />
                   <TooltipPopup side="bottom">
-                    {gt("Direct connection required to start a thread")}
+                    {gt`Direct connection required to start a thread`}
                   </TooltipPopup>
                 </Tooltip>
               )
@@ -663,7 +663,7 @@ function TaskboardDetailDrawerContent({
                 <Button
                   size="icon-xs"
                   variant="ghost-destructive"
-                  aria-label={gt("Delete task")}
+                  aria-label={gt`Delete task`}
                   onClick={() => setConfirmDelete(true)}
                 >
                   <Trash2Icon />
@@ -677,7 +677,7 @@ function TaskboardDetailDrawerContent({
                       <Button
                         size="icon-xs"
                         variant="ghost-destructive"
-                        aria-label={gt("Delete task")}
+                        aria-label={gt`Delete task`}
                         disabled
                       >
                         <Trash2Icon />
@@ -687,8 +687,8 @@ function TaskboardDetailDrawerContent({
                 />
                 <TooltipPopup side="bottom">
                   {readOnly
-                    ? gt("This paired environment is read-only")
-                    : gt("Deleting tasks is only available on directly connected environments")}
+                    ? gt`This paired environment is read-only`
+                    : gt`Deleting tasks is only available on directly connected environments`}
                 </TooltipPopup>
               </Tooltip>
             )}
@@ -696,7 +696,7 @@ function TaskboardDetailDrawerContent({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Close drawer")}
+              aria-label={gt`Close drawer`}
               onClick={onClose}
             >
               <XIcon />
@@ -709,7 +709,7 @@ function TaskboardDetailDrawerContent({
           type="text"
           value={drafts.title}
           readOnly={!canEditFields}
-          aria-label={gt("Task title")}
+          aria-label={gt`Task title`}
           onChange={(event) => setDraftField("title", event.target.value, task.title)}
           onBlur={() => void handleTitleBlur()}
           onKeyDown={(event) => {
@@ -726,7 +726,7 @@ function TaskboardDetailDrawerContent({
         {/* 4-state Segmented Control with status icons */}
         <div
           role="radiogroup"
-          aria-label={gt("Task status")}
+          aria-label={gt`Task status`}
           className="inline-flex w-fit flex-wrap items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5"
         >
           {STATUS_OPTIONS.map((option) => {
@@ -848,8 +848,8 @@ function TaskboardDetailDrawerContent({
               onChange={(event) =>
                 setDraftField("closeSummary", event.target.value, task.closeSummary)
               }
-              placeholder={gt("Completion summary (required)…")}
-              aria-label={gt("Completion summary")}
+              placeholder={gt`Completion summary (required)…`}
+              aria-label={gt`Completion summary`}
             />
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Input
@@ -857,8 +857,8 @@ function TaskboardDetailDrawerContent({
                 size="sm"
                 value={drafts.closePrUrl}
                 onChange={(event) => setDraftField("closePrUrl", event.target.value, task.prUrl)}
-                placeholder={gt("PR URL (optional)")}
-                aria-label={gt("PR URL")}
+                placeholder={gt`PR URL (optional)`}
+                aria-label={gt`PR URL`}
               />
               <Input
                 type="text"
@@ -868,8 +868,8 @@ function TaskboardDetailDrawerContent({
                 onChange={(event) =>
                   setDraftField("closeCommit", event.target.value, task.closeCommit)
                 }
-                placeholder={gt("Commit SHA (optional)")}
-                aria-label={gt("Commit SHA")}
+                placeholder={gt`Commit SHA (optional)`}
+                aria-label={gt`Commit SHA`}
               />
             </div>
             {unresolvedMutualLinks.length > 0 ? (
@@ -916,8 +916,8 @@ function TaskboardDetailDrawerContent({
               onChange={(event) =>
                 setDraftField("parkReasonInput", event.target.value, task.parkReason)
               }
-              placeholder={gt("Reason for parking (optional)…")}
-              aria-label={gt("Reason for parking")}
+              placeholder={gt`Reason for parking (optional)…`}
+              aria-label={gt`Reason for parking`}
             />
             <div className="flex items-center justify-end gap-2">
               <Button
@@ -1002,7 +1002,7 @@ function TaskboardDetailDrawerContent({
                   clearSubmittedDraftFields({ repo: rawRepo });
                 }
               }}
-              placeholder={gt("e.g. t3code")}
+              placeholder={gt`e.g. t3code`}
             />
 
             <label
@@ -1026,7 +1026,7 @@ function TaskboardDetailDrawerContent({
               </SelectTrigger>
               <SelectPopup>
                 <SelectItem value={AUTO_PROJECT_VALUE}>
-                  {gt("Auto match by repo or Scratch")}
+                  {gt`Auto match by repo or Scratch`}
                 </SelectItem>
                 {envProjects.map((project) => (
                   <SelectItem key={project.id} value={project.id}>
@@ -1058,7 +1058,7 @@ function TaskboardDetailDrawerContent({
                   clearSubmittedDraftFields({ nextStep: rawNextStep });
                 }
               }}
-              placeholder={gt("Concrete next action…")}
+              placeholder={gt`Concrete next action…`}
             />
 
             {task.status === "parked" || task.parkReason.trim() ? (
@@ -1090,7 +1090,7 @@ function TaskboardDetailDrawerContent({
                       clearSubmittedDraftFields({ parkReason: rawParkReason });
                     }
                   }}
-                  placeholder={gt("Why is this paused?")}
+                  placeholder={gt`Why is this paused?`}
                 />
               </>
             ) : null}
@@ -1132,7 +1132,7 @@ function TaskboardDetailDrawerContent({
                 onChange={(event) =>
                   setDraftField("description", event.target.value, task.description)
                 }
-                placeholder={gt("Describe context, constraints, or acceptance criteria…")}
+                placeholder={gt`Describe context, constraints, or acceptance criteria…`}
               />
               <div className="flex justify-end gap-2">
                 <Button
@@ -1255,7 +1255,7 @@ function TaskboardDetailDrawerContent({
                       size="icon-xs"
                       variant="ghost-muted"
                       disabled={busyAction}
-                      aria-label={gt("Remove linked task")}
+                      aria-label={gt`Remove linked task`}
                       onClick={() => {
                         const isIncomingDependsOn =
                           link.kind === "depends_on" && link.direction === "incoming";
@@ -1288,21 +1288,21 @@ function TaskboardDetailDrawerContent({
               >
                 <SelectTrigger
                   size="sm"
-                  aria-label={gt("Link relationship")}
+                  aria-label={gt`Link relationship`}
                   className="w-32 shrink-0"
                 >
                   <SelectValue>
                     {newLinkKind === "depends_on"
-                      ? gt("Blocked by")
+                      ? gt`Blocked by`
                       : newLinkKind === "mutual"
-                        ? gt("Mutual")
-                        : gt("Related")}
+                        ? gt`Mutual`
+                        : gt`Related`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value="depends_on">{gt("Blocked by")}</SelectItem>
-                  <SelectItem value="mutual">{gt("Mutual")}</SelectItem>
-                  <SelectItem value="related">{gt("Related")}</SelectItem>
+                  <SelectItem value="depends_on">{gt`Blocked by`}</SelectItem>
+                  <SelectItem value="mutual">{gt`Mutual`}</SelectItem>
+                  <SelectItem value="related">{gt`Related`}</SelectItem>
                 </SelectPopup>
               </Select>
 
@@ -1313,17 +1313,17 @@ function TaskboardDetailDrawerContent({
                 }
                 onValueChange={(value) => setNewLinkTargetId(value ?? NO_LINK_TARGET_VALUE)}
               >
-                <SelectTrigger size="sm" aria-label={gt("Target task")} className="min-w-0 flex-1">
+                <SelectTrigger size="sm" aria-label={gt`Target task`} className="min-w-0 flex-1">
                   <SelectValue>
                     {selectedLinkCandidate
                       ? `#${selectedLinkCandidate.id} ${selectedLinkCandidate.title}`
                       : linkCandidates.length === 0
-                        ? gt("No other tasks available")
-                        : gt("Select task…")}
+                        ? gt`No other tasks available`
+                        : gt`Select task…`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup className="max-h-64">
-                  <SelectItem value={NO_LINK_TARGET_VALUE}>{gt("Select task…")}</SelectItem>
+                  <SelectItem value={NO_LINK_TARGET_VALUE}>{gt`Select task…`}</SelectItem>
                   {linkCandidates.map((candidate) => (
                     <SelectItem key={candidate.id} value={String(candidate.id)}>
                       #{candidate.id} · {candidate.title} ({linkStatusLabel(candidate.status, gt)})
@@ -1412,8 +1412,8 @@ function TaskboardDetailDrawerContent({
                 font="mono"
                 value={appendSha}
                 onChange={(event) => setAppendSha(event.target.value)}
-                placeholder={gt("SHA")}
-                aria-label={gt("Commit SHA")}
+                placeholder={gt`SHA`}
+                aria-label={gt`Commit SHA`}
                 className="w-28 shrink-0"
               />
             ) : null}
@@ -1435,10 +1435,10 @@ function TaskboardDetailDrawerContent({
               onChange={(event) => setAppendMessage(event.target.value)}
               placeholder={
                 appendMode === "commit"
-                  ? gt("Commit message or summary…")
-                  : gt("Add progress note…")
+                  ? gt`Commit message or summary…`
+                  : gt`Add progress note…`
               }
-              aria-label={gt("Activity message")}
+              aria-label={gt`Activity message`}
               className="min-w-0 flex-1 [&_textarea]:max-h-28"
             />
             <Button type="submit" size="sm" disabled={busyAction || !appendMessage.trim()}>

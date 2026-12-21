@@ -34,7 +34,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, Var, useMessages } from "gt-react";
 import {
   ArrowDownUpIcon,
   ArrowLeftRightIcon,
@@ -76,7 +76,6 @@ import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { attachmentEnvironment } from "~/state/attachments";
 import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
@@ -149,7 +148,7 @@ function CanvasEmptyState({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const ok = await onCreateCanvas(title.trim() || gt("Untitled Thinking Canvas"));
+    const ok = await onCreateCanvas(title.trim() || gt`Untitled Thinking Canvas`);
     if (ok) setTitle("");
   };
 
@@ -180,8 +179,8 @@ function CanvasEmptyState({
             size="sm"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder={gt("Canvas name (e.g. Architecture notes)...")}
-            aria-label={gt("Canvas name")}
+            placeholder={gt`Canvas name (e.g. Architecture notes)...`}
+            aria-label={gt`Canvas name`}
             className="min-w-0 flex-1"
           />
           <Button type="submit" size="sm" disabled={busy}>
@@ -214,6 +213,7 @@ function CanvasBoardEditor({
   readonly onOpenLinkedTask: (taskId: number) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const reactFlow = useReactFlow<CanvasFlowNode, CanvasFlowEdge>();
 
@@ -323,7 +323,7 @@ function CanvasBoardEditor({
     const ok = await runCanvasCommand(
       canvasEnvironment.batchMutate,
       { id: detail.canvas.id, actor: "user", ...buildCanvasRestorePatch(before, target) },
-      redo ? m(msg("Failed to redo")) : m(msg("Failed to undo")),
+      redo ? m(msg`Failed to redo`) : m(msg`Failed to undo`),
       false,
     );
     if (!ok) return;
@@ -342,7 +342,7 @@ function CanvasBoardEditor({
     await runCanvasCommand(
       canvasEnvironment.upsertNode,
       { canvasId: detail.canvas.id, node: { id, title }, actor: "user" },
-      m(msg("Failed to update node title")),
+      m(msg`Failed to update node title`),
     );
   };
 
@@ -354,7 +354,7 @@ function CanvasBoardEditor({
     await runCanvasCommand(
       canvasEnvironment.upsertNode,
       { canvasId: detail.canvas.id, node: { id, title, body }, actor: "user" },
-      m(msg("Failed to update node")),
+      m(msg`Failed to update node`),
     );
   };
 
@@ -366,7 +366,7 @@ function CanvasBoardEditor({
     await runCanvasCommand(
       canvasEnvironment.upsertEdge,
       { canvasId: detail.canvas.id, edge: { id, label }, actor: "user" },
-      m(msg("Failed to update edge label")),
+      m(msg`Failed to update edge label`),
     );
   };
 
@@ -429,16 +429,13 @@ function CanvasBoardEditor({
         },
         actor: "user",
       },
-      m(msg("Failed to link text pointer")),
+      m(msg`Failed to link text pointer`),
     );
     if (ok) {
       toastManager.add({
         type: "success",
         title: m(
-          msg("Linked “{quote}” to {target}", {
-            quote: draft.quote,
-            target: targetNode?.title ?? targetNodeId,
-          }),
+          msg`Linked “${{ quote: draft.quote }}” to ${{ target: targetNode?.title ?? targetNodeId }}`,
         ),
       });
     }
@@ -470,7 +467,7 @@ function CanvasBoardEditor({
     await runCanvasCommand(
       canvasEnvironment.deleteEdges,
       { id: detail.canvas.id, ids: [edgeId] },
-      m(msg("Failed to delete connection")),
+      m(msg`Failed to delete connection`),
     );
   };
 
@@ -605,7 +602,7 @@ function CanvasBoardEditor({
   ) => {
     if (!detail || files.length === 0) return;
     setUploadingImagesCount((count) => count + files.length);
-    const fallbackTitle = m(msg("Image"));
+    const fallbackTitle = m(msg`Image`);
     const results = await Promise.all(
       files.map((file) =>
         uploadCanvasImageFile({
@@ -690,7 +687,7 @@ function CanvasBoardEditor({
         ...(pointerEdges ? { edges: pointerEdges } : {}),
         actor: "user",
       },
-      m(msg("Failed to insert image")),
+      m(msg`Failed to insert image`),
     );
     if (ok) {
       setSelectedNodeIds(new Set(createdIds));
@@ -702,10 +699,10 @@ function CanvasBoardEditor({
       toastManager.add({
         type: "success",
         title: linkPointer
-          ? m(msg("Pasted image and linked “{quote}”", { quote: linkPointer.quote }))
+          ? m(msg`Pasted image and linked “${{ quote: linkPointer.quote }}”`)
           : uploaded.length === 1
-            ? m(msg("Inserted image onto canvas"))
-            : m(msg("Inserted {count} images onto canvas", { count: uploaded.length })),
+            ? m(msg`Inserted image onto canvas`)
+            : m(msg`Inserted ${{ count: uploaded.length }} images onto canvas`),
       });
     } else {
       for (const item of uploaded) {
@@ -726,7 +723,7 @@ function CanvasBoardEditor({
       registry,
       environmentId,
       file,
-      fallbackTitle: m(msg("Image")),
+      fallbackTitle: m(msg`Image`),
     }).finally(() => {
       setUploadingImagesCount((count) => Math.max(0, count - 1));
     });
@@ -754,10 +751,10 @@ function CanvasBoardEditor({
         },
         actor: "user",
       },
-      m(msg("Failed to replace image")),
+      m(msg`Failed to replace image`),
     );
     if (ok) {
-      toastManager.add({ type: "success", title: m(msg("Replaced image")) });
+      toastManager.add({ type: "success", title: m(msg`Replaced image`) });
     } else {
       deletePendingAttachmentUpload({
         registry,
@@ -786,10 +783,10 @@ function CanvasBoardEditor({
         },
         actor: "user",
       },
-      m(msg("Failed to save image annotations")),
+      m(msg`Failed to save image annotations`),
     );
     if (ok) {
-      toastManager.add({ type: "success", title: m(msg("Saved image annotations")) });
+      toastManager.add({ type: "success", title: m(msg`Saved image annotations`) });
     }
     return ok;
   };
@@ -820,7 +817,7 @@ function CanvasBoardEditor({
       ? firstLine.length > 64
         ? `${firstLine.slice(0, 61)}...`
         : firstLine
-      : m(msg("Annotation #{number}", { number: index + 1 }));
+      : m(msg`Annotation #${{ number: index + 1 }}`);
     const restBody = noteLines.slice(1).join("\n").replace(/^\n+/, "").trimEnd();
     const body = firstLine.length > 64 ? noteText : restBody;
 
@@ -840,12 +837,12 @@ function CanvasBoardEditor({
         ],
         actor: "user",
       },
-      m(msg("Failed to create node from annotation")),
+      m(msg`Failed to create node from annotation`),
     );
     if (ok) {
       toastManager.add({
         type: "success",
-        title: m(msg("Created connected node from annotation #{number}", { number: index + 1 })),
+        title: m(msg`Created connected node from annotation #${{ number: index + 1 }}`),
       });
     }
     return ok;
@@ -875,11 +872,11 @@ function CanvasBoardEditor({
       canvasEnvironment.batchMutate,
       {
         id: detail.canvas.id,
-        nodes: [{ id: nodeId, kind: "idea", title: m(msg("New idea")), x, y, parentId }],
+        nodes: [{ id: nodeId, kind: "idea", title: m(msg`New idea`), x, y, parentId }],
         edges: [edge],
         actor: "user",
       },
-      m(msg("Failed to create connected idea")),
+      m(msg`Failed to create connected idea`),
     );
     if (ok) {
       setSelectedNodeIds(new Set([nodeId]));
@@ -1039,7 +1036,7 @@ function CanvasBoardEditor({
     await runCanvasCommand(
       canvasEnvironment.moveNodes,
       { id: detail.canvas.id, moves },
-      m(msg("Failed to resize node")),
+      m(msg`Failed to resize node`),
     ).finally(() => {
       setTransient((current) =>
         clearSettledTransientOverrides(current, settledPosTokens, settledSizeTokens),
@@ -1183,7 +1180,7 @@ function CanvasBoardEditor({
     await runCanvasCommand(
       canvasEnvironment.moveNodes,
       { id: detail.canvas.id, moves },
-      m(msg("Failed to save node position")),
+      m(msg`Failed to save node position`),
     ).finally(() => {
       setTransient((current) =>
         clearSettledTransientOverrides(current, settledPosTokens, new Map()),
@@ -1211,7 +1208,7 @@ function CanvasBoardEditor({
         },
         actor: "user",
       },
-      m(msg("Failed to connect nodes")),
+      m(msg`Failed to connect nodes`),
     );
     if (ok) {
       setSelectedNodeIds(new Set());
@@ -1256,7 +1253,7 @@ function CanvasBoardEditor({
           {
             id: newNodeId,
             kind: "idea",
-            title: m(msg("New idea")),
+            title: m(msg`New idea`),
             x,
             y,
             parentId: fromNode.parentId,
@@ -1272,7 +1269,7 @@ function CanvasBoardEditor({
         ],
         actor: "user",
       },
-      m(msg("Failed to branch node")),
+      m(msg`Failed to branch node`),
     ).then((ok) => {
       if (ok) {
         setSelectedNodeIds(new Set([newNodeId]));
@@ -1313,7 +1310,7 @@ function CanvasBoardEditor({
         ...(deleteEdgeIds.length > 0 ? { deleteEdgeIds } : {}),
         actor: "user",
       },
-      m(msg("Failed to delete selection")),
+      m(msg`Failed to delete selection`),
     ).then((ok) => {
       if (ok) {
         setSelectedNodeIds(new Set());
@@ -1347,10 +1344,10 @@ function CanvasBoardEditor({
       canvasEnvironment.batchMutate,
       {
         id: detail.canvas.id,
-        nodes: [{ id: nodeId, kind: "idea", title: m(msg("New idea")), x, y, parentId }],
+        nodes: [{ id: nodeId, kind: "idea", title: m(msg`New idea`), x, y, parentId }],
         actor: "user",
       },
-      m(msg("Failed to create idea node")),
+      m(msg`Failed to create idea node`),
     ).then((ok) => {
       if (ok) {
         setSelectedNodeIds(new Set([nodeId]));
@@ -1393,7 +1390,7 @@ function CanvasBoardEditor({
     if (files.length === 0) {
       toastManager.add({
         type: "info",
-        title: m(msg("Only image files can be dropped onto the canvas.")),
+        title: m(msg`Only image files can be dropped onto the canvas.`),
       });
       return;
     }
@@ -1448,14 +1445,14 @@ function CanvasBoardEditor({
           {
             id: nodeId,
             kind: "idea",
-            title: m(msg("New idea")),
+            title: m(msg`New idea`),
             x: Math.round(center.x - DEFAULT_NODE_WIDTH / 2),
             y: Math.round(center.y - DEFAULT_NODE_HEIGHT / 2),
           },
         ],
         actor: "user",
       },
-      m(msg("Failed to create node")),
+      m(msg`Failed to create node`),
     );
     if (ok) {
       setSelectedNodeIds(new Set([nodeId]));
@@ -1493,7 +1490,7 @@ function CanvasBoardEditor({
             {
               id: groupId,
               kind: "group",
-              title: m(msg("New group")),
+              title: m(msg`New group`),
               x,
               y,
               width,
@@ -1503,7 +1500,7 @@ function CanvasBoardEditor({
           ],
           actor: "user",
         },
-        m(msg("Failed to create group")),
+        m(msg`Failed to create group`),
       );
       if (ok) {
         setSelectedNodeIds(new Set([groupId]));
@@ -1528,7 +1525,7 @@ function CanvasBoardEditor({
           {
             id: groupId,
             kind: "group",
-            title: m(msg("New group")),
+            title: m(msg`New group`),
             x: Math.round(center.x - DEFAULT_GROUP_WIDTH / 2),
             y: Math.round(center.y - DEFAULT_GROUP_HEIGHT / 2),
             width: DEFAULT_GROUP_WIDTH,
@@ -1537,7 +1534,7 @@ function CanvasBoardEditor({
         ],
         actor: "user",
       },
-      m(msg("Failed to create group")),
+      m(msg`Failed to create group`),
     );
     if (ok) {
       setSelectedNodeIds(new Set([groupId]));
@@ -1550,7 +1547,7 @@ function CanvasBoardEditor({
     const ok = await runCanvasCommand(
       canvasEnvironment.layout,
       { id: detail.canvas.id, direction },
-      m(msg("Failed to auto-layout canvas")),
+      m(msg`Failed to auto-layout canvas`),
     );
     if (ok) {
       requestAnimationFrame(() => {
@@ -1564,7 +1561,7 @@ function CanvasBoardEditor({
     const ok = await writeTextToClipboard(detail.markdown, namedClipboardTarget("canvas markdown"));
     if (ok) {
       setCopiedMarkdown(true);
-      toastManager.add({ type: "success", title: m(msg("Copied semantic Markdown")) });
+      toastManager.add({ type: "success", title: m(msg`Copied semantic Markdown`) });
       setTimeout(() => setCopiedMarkdown(false), 1500);
     }
   };
@@ -1590,7 +1587,7 @@ function CanvasBoardEditor({
     ).finally(() => setCreatingTaskForNodeId(null));
 
     if (createResult._tag === "Failure") {
-      reportCommandError(createResult, m(msg("Failed to create task")));
+      reportCommandError(createResult, m(msg`Failed to create task`));
       return false;
     }
 
@@ -1602,12 +1599,12 @@ function CanvasBoardEditor({
         node: { id: node.id, linkedTaskId: createdTaskId },
         actor: "user",
       },
-      m(msg("Task created, but failed to link canvas node")),
+      m(msg`Task created, but failed to link canvas node`),
     );
     if (linkOk) {
       toastManager.add({
         type: "success",
-        title: m(msg("Added task #{id} to To do"), { id: createdTaskId }),
+        title: m(msg`Added task #{id} to To do`, { id: createdTaskId }),
       });
     }
     return linkOk;
@@ -1626,7 +1623,7 @@ function CanvasBoardEditor({
 
   const handleCreateFromToolbar = async (event: FormEvent) => {
     event.preventDefault();
-    const ok = await onCreateCanvas(newCanvasTitle.trim() || gt("Untitled Thinking Canvas"));
+    const ok = await onCreateCanvas(newCanvasTitle.trim() || gt`Untitled Thinking Canvas`);
     if (ok) {
       setNewCanvasTitle("");
       setCreateFormOpen(false);
@@ -1645,7 +1642,7 @@ function CanvasBoardEditor({
   const activeCanvasTitle =
     canvases.find((candidate) => candidate.id === canvasId)?.title ??
     detail?.canvas.title ??
-    gt("Canvas");
+    gt`Canvas`;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -1663,7 +1660,7 @@ function CanvasBoardEditor({
           >
             <SelectTrigger
               size="sm"
-              aria-label={gt("Active canvas")}
+              aria-label={gt`Active canvas`}
               className="w-auto min-w-36 max-w-56"
             >
               <SelectValue>{activeCanvasTitle}</SelectValue>
@@ -1688,8 +1685,8 @@ function CanvasBoardEditor({
                 autoFocus
                 value={newCanvasTitle}
                 onChange={(event) => setNewCanvasTitle(event.target.value)}
-                placeholder={gt("New canvas title...")}
-                aria-label={gt("New canvas title")}
+                placeholder={gt`New canvas title...`}
+                aria-label={gt`New canvas title`}
                 className="w-40"
               />
               <Button type="submit" size="compact" disabled={busyAction}>
@@ -1714,14 +1711,14 @@ function CanvasBoardEditor({
                   <Button
                     size="icon-xs"
                     variant="outline"
-                    aria-label={gt("New canvas")}
+                    aria-label={gt`New canvas`}
                     onClick={() => setCreateFormOpen(true)}
                   />
                 }
               >
                 <PlusIcon />
               </TooltipTrigger>
-              <TooltipPopup side="bottom">{gt("New canvas")}</TooltipPopup>
+              <TooltipPopup side="bottom">{gt`New canvas`}</TooltipPopup>
             </Tooltip>
           )}
 
@@ -1754,14 +1751,14 @@ function CanvasBoardEditor({
                   <Button
                     size="icon-xs"
                     variant="ghost-destructive"
-                    aria-label={gt("Delete canvas")}
+                    aria-label={gt`Delete canvas`}
                     onClick={() => setConfirmDeleteCanvas(true)}
                   />
                 }
               >
                 <Trash2Icon />
               </TooltipTrigger>
-              <TooltipPopup side="bottom">{gt("Delete canvas")}</TooltipPopup>
+              <TooltipPopup side="bottom">{gt`Delete canvas`}</TooltipPopup>
             </Tooltip>
           )}
         </div>
@@ -1825,7 +1822,7 @@ function CanvasBoardEditor({
                 <Button
                   size="compact"
                   variant="outline"
-                  aria-label={gt("Undo")}
+                  aria-label={gt`Undo`}
                   disabled={!detail || busyAction || undoStack.length === 0}
                   onClick={() => void restoreHistory(false)}
                 />
@@ -1833,7 +1830,7 @@ function CanvasBoardEditor({
             >
               <Undo2Icon />
             </TooltipTrigger>
-            <TooltipPopup side="bottom">{gt("Undo")}</TooltipPopup>
+            <TooltipPopup side="bottom">{gt`Undo`}</TooltipPopup>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger
@@ -1841,7 +1838,7 @@ function CanvasBoardEditor({
                 <Button
                   size="compact"
                   variant="outline"
-                  aria-label={gt("Redo")}
+                  aria-label={gt`Redo`}
                   disabled={!detail || busyAction || redoStack.length === 0}
                   onClick={() => void restoreHistory(true)}
                 />
@@ -1849,7 +1846,7 @@ function CanvasBoardEditor({
             >
               <Redo2Icon />
             </TooltipTrigger>
-            <TooltipPopup side="bottom">{gt("Redo")}</TooltipPopup>
+            <TooltipPopup side="bottom">{gt`Redo`}</TooltipPopup>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger
@@ -1865,7 +1862,7 @@ function CanvasBoardEditor({
               <ArrowLeftRightIcon />
               <span>LR</span>
             </TooltipTrigger>
-            <TooltipPopup side="bottom">{gt("Auto-layout left to right")}</TooltipPopup>
+            <TooltipPopup side="bottom">{gt`Auto-layout left to right`}</TooltipPopup>
           </Tooltip>
 
           <Tooltip>
@@ -1882,7 +1879,7 @@ function CanvasBoardEditor({
               <ArrowDownUpIcon />
               <span>TB</span>
             </TooltipTrigger>
-            <TooltipPopup side="bottom">{gt("Auto-layout top to bottom")}</TooltipPopup>
+            <TooltipPopup side="bottom">{gt`Auto-layout top to bottom`}</TooltipPopup>
           </Tooltip>
 
           <Button
@@ -2126,7 +2123,7 @@ function CanvasBoardEditor({
                 runCanvasCommand(
                   canvasEnvironment.update,
                   { id: detail.canvas.id, ...patch },
-                  m(msg("Failed to update canvas")),
+                  m(msg`Failed to update canvas`),
                   false,
                 )
               }
@@ -2134,14 +2131,14 @@ function CanvasBoardEditor({
                 runCanvasCommand(
                   canvasEnvironment.upsertNode,
                   { canvasId: detail.canvas.id, node: { id, ...patch }, actor: "user" },
-                  m(msg("Failed to update node")),
+                  m(msg`Failed to update node`),
                 )
               }
               onDeleteNode={(id) =>
                 runCanvasCommand(
                   canvasEnvironment.deleteNodes,
                   { id: detail.canvas.id, ids: [id] },
-                  m(msg("Failed to delete node")),
+                  m(msg`Failed to delete node`),
                 ).then((ok) => {
                   if (ok) setSelectedNodeIds(new Set());
                   return ok;
@@ -2151,14 +2148,14 @@ function CanvasBoardEditor({
                 runCanvasCommand(
                   canvasEnvironment.upsertEdge,
                   { canvasId: detail.canvas.id, edge: { id, ...patch }, actor: "user" },
-                  m(msg("Failed to update connection")),
+                  m(msg`Failed to update connection`),
                 )
               }
               onDeleteEdge={(id) =>
                 runCanvasCommand(
                   canvasEnvironment.deleteEdges,
                   { id: detail.canvas.id, ids: [id] },
-                  m(msg("Failed to delete connection")),
+                  m(msg`Failed to delete connection`),
                 ).then((ok) => {
                   if (ok) setSelectedEdgeIds(new Set());
                   return ok;
@@ -2229,6 +2226,7 @@ export function CanvasWorkspace({
   initialCanvasId,
   onOpenLinkedTask,
 }: CanvasWorkspaceProps) {
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const snapshotResult = useAtomValue(
     environmentId === null ? EMPTY_CANVAS_SNAPSHOT_ATOM : canvasEnvironment.snapshot(environmentId),
@@ -2278,7 +2276,7 @@ export function CanvasWorkspace({
           type: "error",
           title:
             thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-            m(msg("Failed to create canvas")),
+            m(msg`Failed to create canvas`),
         });
       }
       return false;
@@ -2302,7 +2300,7 @@ export function CanvasWorkspace({
           type: "error",
           title:
             thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-            m(msg("Failed to delete canvas")),
+            m(msg`Failed to delete canvas`),
         });
       }
       return false;

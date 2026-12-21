@@ -158,18 +158,18 @@ export function ThreadTokenAnalyticsPage() {
   };
 
   return (
-    <AppRouteModal label={gt("Token analytics")}>
+    <AppRouteModal label={gt`Token analytics`}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex shrink-0 flex-col gap-2 border-b px-4 py-2 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex min-w-0 flex-1 flex-col">
               <h1 className="truncate text-sm font-medium text-foreground">
-                {gt("Session token analytics")}
+                {gt`Session token analytics`}
               </h1>
               {data !== null ? (
                 <p className="truncate text-xs text-muted-foreground">
                   {activeThreadTitle === null || activeThreadTitle.trim().length === 0
-                    ? gt("Current session")
+                    ? gt`Current session`
                     : activeThreadTitle}
                 </p>
               ) : null}
@@ -179,11 +179,11 @@ export function ThreadTokenAnalyticsPage() {
           <div className="flex flex-wrap items-center gap-2">
             {data !== null && data.requestedThreadId !== data.rootThreadId ? (
               <Button variant="outline" size="sm-multiline" onClick={openRootTree}>
-                {gt("View full root thread tree")}
+                {gt`View full root thread tree`}
               </Button>
             ) : null}
             <ToggleGroup
-              aria-label={gt("Token scope")}
+              aria-label={gt`Token scope`}
               variant="segmented"
               value={[scope]}
               onValueChange={(next) => {
@@ -198,7 +198,7 @@ export function ThreadTokenAnalyticsPage() {
             </ToggleGroup>
             <Button
               onClick={query.refresh}
-              aria-label={gt("Refresh token analytics")}
+              aria-label={gt`Refresh token analytics`}
               aria-busy={query.isPending}
               disabled={query.isPending || environmentId === null || requestedThreadId === null}
               size="icon-sm"
@@ -213,10 +213,8 @@ export function ThreadTokenAnalyticsPage() {
           <WorkspacePageContainer width="wide">
             {environmentId === null || requestedThreadId === null ? (
               <EmptyNotice
-                title={gt("No thread selected")}
-                body={gt(
-                  "Open token analytics from a thread to see its session and subagent usage.",
-                )}
+                title={gt`No thread selected`}
+                body={gt`Open token analytics from a thread to see its session and subagent usage.`}
               />
             ) : query.isPending && data === null ? (
               <AnalyticsSkeleton />
@@ -229,7 +227,7 @@ export function ThreadTokenAnalyticsPage() {
                 <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
                   <p className="break-words">{query.error}</p>
                   <Button size="sm" variant="outline" onClick={query.refresh}>
-                    {gt("Retry")}
+                    {gt`Retry`}
                   </Button>
                 </div>
               </div>
@@ -253,49 +251,41 @@ export function ThreadTokenAnalyticsPage() {
 
                 {empty ? (
                   <EmptyNotice
-                    title={gt("No token usage recorded for this thread yet")}
-                    body={gt("Run a turn in this session, then reopen token analytics.")}
+                    title={gt`No token usage recorded for this thread yet`}
+                    body={gt`Run a turn in this session, then reopen token analytics.`}
                   />
                 ) : scoped === null ? null : (
                   <>
                     <section
-                      aria-label={gt("Session totals")}
+                      aria-label={gt`Session totals`}
                       className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
                     >
                       <StatCard
-                        label={gt("Total tokens")}
+                        label={gt`Total tokens`}
                         value={formatTokens(scoped.totalTokens)}
                         hint={
                           <span className="flex flex-wrap gap-x-2 gap-y-0.5">
                             <span>
-                              {gt("Main session {tokens}", {
-                                tokens: formatTokens(data.summary.self.totalTokens),
-                              })}
+                              {gt`Main session ${{ tokens: formatTokens(data.summary.self.totalTokens) }}`}
                             </span>
                             <span>
-                              {gt("Subagents {tokens}", {
-                                tokens: formatTokens(data.summary.subagents.totalTokens),
-                              })}
+                              {gt`Subagents ${{ tokens: formatTokens(data.summary.subagents.totalTokens) }}`}
                             </span>
                           </span>
                         }
                       />
                       <StatCard
-                        label={gt("Estimated cost")}
+                        label={gt`Estimated cost`}
                         value={formatRmbFromUsd(scoped.costUsd, locale)}
                         hint={
                           <span className="flex flex-wrap gap-x-2 gap-y-0.5">
                             <span>
                               {scoped.cacheHitRate === null
-                                ? gt("No cache activity")
-                                : gt("Cache hit rate {rate}", {
-                                    rate: formatPercent(scoped.cacheHitRate),
-                                  })}
+                                ? gt`No cache activity`
+                                : gt`Cache hit rate ${{ rate: formatPercent(scoped.cacheHitRate) }}`}
                             </span>
                             <span>
-                              {gt("Cache savings {cost}", {
-                                cost: formatRmbFromUsd(scoped.cacheSavingsUsd, locale),
-                              })}
+                              {gt`Cache savings ${{ cost: formatRmbFromUsd(scoped.cacheSavingsUsd, locale) }}`}
                             </span>
                           </span>
                         }
@@ -306,23 +296,23 @@ export function ThreadTokenAnalyticsPage() {
                               size="sm"
                             >
                               {pricingNotice === "unavailable"
-                                ? gt("Pricing unavailable")
+                                ? gt`Pricing unavailable`
                                 : pricingNotice === "unpriced"
-                                  ? gt("Some models unpriced")
-                                  : gt("Cached pricing")}
+                                  ? gt`Some models unpriced`
+                                  : gt`Cached pricing`}
                             </Badge>
                           )
                         }
                       />
                       <StatCard
-                        label={gt("Context window")}
+                        label={gt`Context window`}
                         value={
                           context.usedTokens === null
-                            ? gt("No context data")
-                            : `${formatContextWindowTokens(context.usedTokens)}${
+                            ? gt`No context data`
+                            : `${formatContextWindowTokens(context.usedTokens, undefined)}${
                                 context.maxTokens === null
                                   ? ""
-                                  : ` / ${formatContextWindowTokens(context.maxTokens)}`
+                                  : ` / ${formatContextWindowTokens(context.maxTokens, undefined)}`
                               }`
                         }
                         hint={
@@ -332,9 +322,7 @@ export function ThreadTokenAnalyticsPage() {
                             )}
                             {context.peakTokens === null ? null : (
                               <span>
-                                {gt("Peak {tokens}", {
-                                  tokens: formatContextWindowTokens(context.peakTokens),
-                                })}
+                                {gt`Peak ${{ tokens: formatContextWindowTokens(context.peakTokens, undefined) }}`}
                               </span>
                             )}
                           </span>
@@ -361,21 +349,15 @@ export function ThreadTokenAnalyticsPage() {
                         }
                       />
                       <StatCard
-                        label={gt("Turns and subagents")}
+                        label={gt`Turns and subagents`}
                         value={formatCount(scoped.turnCount, locale)}
                         hint={
                           <span className="flex flex-wrap gap-x-2 gap-y-0.5">
                             <span>
-                              {gt("{measured} of {total} measured", {
-                                measured: formatCount(scoped.measuredTurnCount, locale),
-                                total: formatCount(scoped.turnCount, locale),
-                              })}
+                              {gt`${{ measured: formatCount(scoped.measuredTurnCount, locale) }} of ${{ total: formatCount(scoped.turnCount, locale) }} measured`}
                             </span>
                             <span>
-                              {gt("{total} subagents, {active} active", {
-                                total: formatCount(data.summary.subagentCount, locale),
-                                active: formatCount(data.summary.activeSubagentCount, locale),
-                              })}
+                              {gt`${{ total: formatCount(data.summary.subagentCount, locale) }} subagents, ${{ active: formatCount(data.summary.activeSubagentCount, locale) }} active`}
                             </span>
                             <span>{formatDuration(scoped.durationMs, m)}</span>
                           </span>
@@ -385,7 +367,7 @@ export function ThreadTokenAnalyticsPage() {
 
                     <section className="grid grid-cols-1 gap-6 rounded-xl border border-border bg-card/50 p-4 lg:grid-cols-2">
                       <UsageShareBar
-                        label={gt("Token types")}
+                        label={gt`Token types`}
                         segments={tokenSegments}
                         format={formatTokens}
                         aside={
@@ -395,7 +377,7 @@ export function ThreadTokenAnalyticsPage() {
                         }
                       />
                       <AttributionShareBar
-                        label={gt("Session vs subagents")}
+                        label={gt`Session vs subagents`}
                         segments={attribution}
                         format={formatTokens}
                       />
@@ -404,11 +386,11 @@ export function ThreadTokenAnalyticsPage() {
                     <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card/50 p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-sm font-medium text-foreground">
-                          {gt("Session and subagent tree")}
+                          {gt`Session and subagent tree`}
                         </h2>
                         <div className="flex flex-wrap items-center gap-2">
                           <ToggleGroup
-                            aria-label={gt("Filter by origin")}
+                            aria-label={gt`Filter by origin`}
                             variant="segmented"
                             value={[origin]}
                             onValueChange={(next) => {
@@ -422,7 +404,7 @@ export function ThreadTokenAnalyticsPage() {
                             ))}
                           </ToggleGroup>
                           <ToggleGroup
-                            aria-label={gt("Sort sessions")}
+                            aria-label={gt`Sort sessions`}
                             variant="segmented"
                             value={[sort]}
                             onValueChange={(next) => {
@@ -439,7 +421,7 @@ export function ThreadTokenAnalyticsPage() {
                       </div>
                       {treeRows.length === 0 ? (
                         <p className="py-6 text-center text-sm text-muted-foreground">
-                          {gt("No sessions match this filter.")}
+                          {gt`No sessions match this filter.`}
                         </p>
                       ) : (
                         <ul className="flex min-w-0 flex-col gap-0.5">
@@ -459,7 +441,7 @@ export function ThreadTokenAnalyticsPage() {
 
                     <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card/50 p-4">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <h2 className="text-sm font-medium text-foreground">{gt("Turn usage")}</h2>
+                        <h2 className="text-sm font-medium text-foreground">{gt`Turn usage`}</h2>
                         {focusedNode === null ? null : (
                           <span className="min-w-0 truncate text-xs text-muted-foreground">
                             {focusedNode.title}
@@ -468,7 +450,7 @@ export function ThreadTokenAnalyticsPage() {
                       </div>
                       {chart.bars.length === 0 ? (
                         <p className="py-6 text-center text-sm text-muted-foreground">
-                          {gt("No turns recorded for this session.")}
+                          {gt`No turns recorded for this session.`}
                         </p>
                       ) : (
                         <>
@@ -479,10 +461,10 @@ export function ThreadTokenAnalyticsPage() {
                     </section>
 
                     <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card/50 p-4">
-                      <h2 className="text-sm font-medium text-foreground">{gt("By model")}</h2>
+                      <h2 className="text-sm font-medium text-foreground">{gt`By model`}</h2>
                       {models.length === 0 ? (
                         <p className="py-6 text-center text-sm text-muted-foreground">
-                          {gt("No model usage recorded.")}
+                          {gt`No model usage recorded.`}
                         </p>
                       ) : (
                         <ModelTable models={models} />
@@ -667,31 +649,33 @@ function AnalyticsTreeRow({
         </button>
         <dl className="pointer-events-none relative z-10 hidden shrink-0 items-center gap-3 text-right text-xs tabular-nums lg:flex">
           <div className="w-14">
-            <dt className="sr-only">{gt("Tokens")}</dt>
+            <dt className="sr-only">{gt`Tokens`}</dt>
             <dd className="text-foreground">{formatTokens(node.totalTokens)}</dd>
           </div>
           <div className="hidden w-12 xl:block">
-            <dt className="sr-only">{gt("Cache hit rate")}</dt>
+            <dt className="sr-only">{gt`Cache hit rate`}</dt>
             <dd className="text-muted-foreground">
               {node.cacheHitRate === null ? "–" : formatPercent(node.cacheHitRate)}
             </dd>
           </div>
           <div className="hidden w-14 xl:block">
-            <dt className="sr-only">{gt("Cost")}</dt>
+            <dt className="sr-only">{gt`Cost`}</dt>
             <dd className="text-muted-foreground">{formatRmbFromUsd(node.costUsd, locale)}</dd>
           </div>
           <div className="hidden w-20 md:block">
-            <dt className="sr-only">{gt("Context window")}</dt>
+            <dt className="sr-only">{gt`Context window`}</dt>
             <dd className="text-muted-foreground">
-              {context.usedTokens === null ? "–" : formatContextWindowTokens(context.usedTokens)}
+              {context.usedTokens === null
+                ? "–"
+                : formatContextWindowTokens(context.usedTokens, undefined)}
             </dd>
           </div>
           <div className="hidden w-10 md:block">
-            <dt className="sr-only">{gt("Turns")}</dt>
+            <dt className="sr-only">{gt`Turns`}</dt>
             <dd className="text-muted-foreground">{formatCount(node.turnCount, locale)}</dd>
           </div>
           <div className="hidden w-14 xl:block">
-            <dt className="sr-only">{gt("Duration")}</dt>
+            <dt className="sr-only">{gt`Duration`}</dt>
             <dd className="text-muted-foreground">
               {node.durationMs === null ? "–" : formatDuration(node.durationMs, m)}
             </dd>
@@ -704,11 +688,11 @@ function AnalyticsTreeRow({
               environmentId,
               threadId: node.threadId,
             })}
-            aria-label={gt("Open thread")}
+            aria-label={gt`Open thread`}
             className="relative z-10 inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <ExternalLinkIcon aria-hidden className="size-3" />
-            <span className="hidden sm:inline">{gt("Open")}</span>
+            <span className="hidden sm:inline">{gt`Open`}</span>
           </Link>
         ) : node.remoteTarget === undefined ? null : (
           <Tooltip>
@@ -749,7 +733,7 @@ function TurnChart({ chart }: { readonly chart: TurnChartModel }) {
           height={CHART_HEIGHT}
           viewBox={`0 0 ${width} ${CHART_HEIGHT}`}
           role="img"
-          aria-label={gt("Tokens by turn")}
+          aria-label={gt`Tokens by turn`}
           className="block max-w-none"
         >
           <line
@@ -773,10 +757,7 @@ function TurnChart({ chart }: { readonly chart: TurnChartModel }) {
                 key={bar.turn.turnId}
                 tabIndex={0}
                 role="img"
-                aria-label={gt("Turn {turn}: {tokens}", {
-                  turn: bar.turn.ordinal,
-                  tokens: formatTokens(bar.total),
-                })}
+                aria-label={gt`Turn ${{ turn: bar.turn.ordinal }}: ${{ tokens: formatTokens(bar.total) }}`}
                 className="cursor-default outline-none [&:focus-visible>rect:first-child]:stroke-2 [&:focus-visible>rect:first-child]:stroke-ring"
                 onPointerEnter={() => setActive(index)}
                 onPointerLeave={() => setActive((current) => (current === index ? null : current))}
@@ -836,19 +817,17 @@ function TurnChart({ chart }: { readonly chart: TurnChartModel }) {
             }}
           >
             <p className="font-medium text-foreground">
-              {gt("Turn {turn}", { turn: activeBar.turn.ordinal })}
+              {gt`Turn ${{ turn: activeBar.turn.ordinal }}`}
             </p>
             <p className="text-muted-foreground">
-              {gt("{tokens} tokens", { tokens: formatTokens(activeBar.total) })}
+              {gt`${{ tokens: formatTokens(activeBar.total) }} tokens`}
             </p>
             {activeBar.turn.model === null ? null : (
               <p className="truncate text-muted-foreground">{activeBar.turn.model}</p>
             )}
             {activeBar.contextPercent === null ? null : (
               <p className="text-muted-foreground">
-                {gt("Context {percent}", {
-                  percent: formatPercent(activeBar.contextPercent / 100),
-                })}
+                {gt`Context ${{ percent: formatPercent(activeBar.contextPercent / 100) }}`}
               </p>
             )}
             <p className="text-muted-foreground">
@@ -877,20 +856,20 @@ function TurnTable({ turns }: { readonly turns: readonly ThreadTokenTurnEntry[] 
   return (
     <div className="max-w-full overflow-x-auto rounded-lg border border-border/60">
       <table className="w-full min-w-[56rem] text-sm">
-        <caption className="sr-only">{gt("Usage by turn")}</caption>
+        <caption className="sr-only">{gt`Usage by turn`}</caption>
         <thead>
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
-            <th className="py-2 pr-3 pl-2 font-normal">{gt("Turn")}</th>
-            <th className="py-2 pr-3 font-normal">{gt("Model")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Input")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Cache read")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Cache write")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Output")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Other")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Context")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Duration")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Cost")}</th>
-            <th className="py-2 pr-2 font-normal">{gt("Source")}</th>
+            <th className="py-2 pr-3 pl-2 font-normal">{gt`Turn`}</th>
+            <th className="py-2 pr-3 font-normal">{gt`Model`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Input`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Cache read`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Cache write`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Output`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Other`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Context`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Duration`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Cost`}</th>
+            <th className="py-2 pr-2 font-normal">{gt`Source`}</th>
           </tr>
         </thead>
         <tbody>
@@ -919,10 +898,10 @@ function TurnTable({ turns }: { readonly turns: readonly ThreadTokenTurnEntry[] 
               <td className="py-2 pr-3 text-right">
                 {turn.contextUsedTokens === null
                   ? "–"
-                  : `${formatContextWindowTokens(turn.contextUsedTokens)}${
+                  : `${formatContextWindowTokens(turn.contextUsedTokens, undefined)}${
                       turn.contextMaxTokens === null
                         ? ""
-                        : ` / ${formatContextWindowTokens(turn.contextMaxTokens)}`
+                        : ` / ${formatContextWindowTokens(turn.contextMaxTokens, undefined)}`
                     }`}
               </td>
               <td className="py-2 pr-3 text-right">
@@ -957,17 +936,17 @@ function ModelTable({ models }: { readonly models: readonly ThreadTokenModelBrea
   return (
     <div className="max-w-full overflow-x-auto rounded-lg border border-border/60">
       <table className="w-full min-w-[44rem] text-sm">
-        <caption className="sr-only">{gt("Usage by model")}</caption>
+        <caption className="sr-only">{gt`Usage by model`}</caption>
         <thead>
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
-            <th className="py-2 pr-3 pl-2 font-normal">{gt("Provider")}</th>
-            <th className="py-2 pr-3 font-normal">{gt("Model")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Main session")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Subagents")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Total")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Cache hit rate")}</th>
-            <th className="py-2 pr-3 text-right font-normal">{gt("Turns")}</th>
-            <th className="py-2 pr-2 text-right font-normal">{gt("Cost")}</th>
+            <th className="py-2 pr-3 pl-2 font-normal">{gt`Provider`}</th>
+            <th className="py-2 pr-3 font-normal">{gt`Model`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Main session`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Subagents`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Total`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Cache hit rate`}</th>
+            <th className="py-2 pr-3 text-right font-normal">{gt`Turns`}</th>
+            <th className="py-2 pr-2 text-right font-normal">{gt`Cost`}</th>
           </tr>
         </thead>
         <tbody>

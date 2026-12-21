@@ -35,9 +35,9 @@ export function TaskboardOverviewStrip({ summary }: { readonly summary: Taskboar
           accessible
           accessibilityRole="image"
           accessibilityLabel={[
-            gt("In progress {count}", { count: summary.doing }),
-            gt("To do {count}", { count: summary.todo }),
-            gt("Parked {count}", { count: summary.parked }),
+            gt`In progress ${{ count: summary.doing }}`,
+            gt`To do ${{ count: summary.todo }}`,
+            gt`Parked ${{ count: summary.parked }}`,
           ].join(", ")}
           className="h-2 flex-1 flex-row overflow-hidden rounded-full bg-subtle-strong"
         >
@@ -54,15 +54,12 @@ export function TaskboardOverviewStrip({ summary }: { readonly summary: Taskboar
             : null}
         </View>
         <Text className="shrink-0 text-xs font-t3-medium tabular-nums text-foreground">
-          {gt("{rate}% done", { rate: summary.completionRate })}
+          {gt`${{ rate: summary.completionRate }}% done`}
         </Text>
       </View>
 
       <Text className="text-[11px] tabular-nums text-foreground-muted">
-        {gt("{relays} relays · {commits} commits", {
-          relays: summary.totalRelays,
-          commits: summary.totalCommits,
-        })}
+        {gt`${{ relays: summary.totalRelays }} relays · ${{ commits: summary.totalCommits }} commits`}
       </Text>
     </View>
   );

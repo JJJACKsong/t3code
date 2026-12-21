@@ -1,6 +1,17 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import { stepMobileEnvironmentScope } from "../threads/mobileHybridFolders";
+function stepMobileEnvironmentScope(
+  selectedEnvironmentId: EnvironmentId | null,
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  delta: 1 | -1,
+): EnvironmentId | null | undefined {
+  if (environmentIds.length < 2) return undefined;
+  const scopes: ReadonlyArray<EnvironmentId | null> = [null, ...environmentIds];
+  const currentIndex = selectedEnvironmentId === null ? 0 : scopes.indexOf(selectedEnvironmentId);
+  const baseIndex = currentIndex === -1 ? 0 : currentIndex;
+  const nextIndex = (baseIndex + delta + scopes.length) % scopes.length;
+  return scopes[nextIndex];
+}
 
 export const ENVIRONMENT_SWIPE_DISTANCE_THRESHOLD = 48;
 export const ENVIRONMENT_SWIPE_VELOCITY_THRESHOLD = 450;

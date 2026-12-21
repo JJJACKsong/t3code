@@ -74,7 +74,7 @@ export function TaskboardTimeline(props: {
 
   if (ordered.length === 0) {
     return (
-      <Text className="py-2 text-xs text-foreground-muted">{gt("No activity recorded yet.")}</Text>
+      <Text className="py-2 text-xs text-foreground-muted">{gt`No activity recorded yet.`}</Text>
     );
   }
 
@@ -89,7 +89,7 @@ export function TaskboardTimeline(props: {
         >
           <SymbolView name="chevron.up" size={12} tintColorClassName="accent-primary" />
           <Text className="text-xs font-t3-medium text-primary-text">
-            {gt("Load earlier activity")}
+            {gt`Load earlier activity`}
           </Text>
         </Pressable>
       ) : null}
@@ -101,19 +101,19 @@ export function TaskboardTimeline(props: {
         const headline =
           event.kind === "claim" || event.kind === "handoff"
             ? round === 1
-              ? gt("Relay #1 · Main thread claimed")
-              : gt("Relay #{round} · Session handoff", { round: round ?? 2 })
+              ? gt`Relay #1 · Main thread claimed`
+              : gt`Relay #${{ round: round ?? 2 }} · Session handoff`
             : event.kind === "commit"
-              ? gt("Commit recorded")
+              ? gt`Commit recorded`
               : event.kind === "note"
-                ? gt("Progress note")
+                ? gt`Progress note`
                 : event.kind === "park"
-                  ? gt("Task parked")
+                  ? gt`Task parked`
                   : event.kind === "close"
-                    ? gt("Closed")
+                    ? gt`Closed`
                     : event.kind === "reopen"
-                      ? gt("Reopened")
-                      : gt("Created");
+                      ? gt`Reopened`
+                      : gt`Created`;
 
         return (
           <View key={event.id} className={cn("relative pl-8", !isLast && "pb-4")}>
@@ -148,7 +148,7 @@ export function TaskboardTimeline(props: {
                   <Text className="text-xs font-t3-semibold text-foreground">{headline}</Text>
                   <View className="rounded-md bg-subtle px-1.5 py-0.5">
                     <Text className="text-[11px] text-foreground-secondary">
-                      {event.actor === "agent" ? gt("Agent") : gt("User")}
+                      {event.actor === "agent" ? gt`Agent` : gt`User`}
                     </Text>
                   </View>
                 </View>
@@ -227,7 +227,7 @@ export function TaskboardTimeline(props: {
                         className="max-w-[160px] text-xs font-t3-medium text-primary"
                         numberOfLines={1}
                       >
-                        {event.threadTitle.trim() ? event.threadTitle : gt("Open thread")}
+                        {event.threadTitle.trim() ? event.threadTitle : gt`Open thread`}
                       </Text>
                       <SymbolView
                         name="arrow.up.right"

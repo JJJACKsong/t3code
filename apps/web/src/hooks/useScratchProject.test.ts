@@ -39,20 +39,4 @@ describe("scratchEnvironmentId", () => {
     expect(actions(local, "/local/scratch").scratchEnvironmentId(remote)).toBe(local);
     expect(actions(local, "/local/scratch").scratchEnvironmentId(null)).toBe(local);
   });
-
-  it("falls back when the primary environment offers no scratch root", () => {
-    expect(actions(local, null).scratchEnvironmentId(remote)).toBe(remote);
-    expect(actions(null, null).scratchEnvironmentId(remote)).toBe(remote);
-    expect(actions(null, null, null).scratchEnvironmentId(remote)).toBe(other);
-    expect(actions(local, null).scratchEnvironmentId(null)).toBeNull();
-  });
-
-  it("prefers the requested environment when preferFallback is enabled", () => {
-    expect(
-      actions(local, "/local/scratch").scratchEnvironmentId(remote, { preferFallback: true }),
-    ).toBe(remote);
-    expect(
-      actions(local, "/local/scratch", null).scratchEnvironmentId(remote, { preferFallback: true }),
-    ).toBe(local);
-  });
 });

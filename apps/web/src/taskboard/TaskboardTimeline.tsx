@@ -17,7 +17,6 @@ import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { formatTaskRelativeTime, isSafeHttpUrl, projectTaskTimeline } from "./taskboard.logic";
 import styles from "./taskboardTypography.module.css";
@@ -74,6 +73,7 @@ export function TaskboardTimeline({
   onNavigateThread,
 }: TaskboardTimelineProps) {
   const gt = useGT();
+  const m = useMessages();
   const resolve = useMessages();
   const ordered = [...events].toSorted((a, b) => a.id - b.id);
   const { roundByEventId } = projectTaskTimeline(task, ordered);
@@ -84,7 +84,7 @@ export function TaskboardTimeline({
       if (ok) {
         toastManager.add({
           type: "success",
-          title: m(msg("Copied {target}", { target: label })),
+          title: m(msg`Copied ${{ target: label }}`),
         });
       }
     } catch {
@@ -237,7 +237,7 @@ export function TaskboardTimeline({
                           <Button
                             size="compact"
                             variant="ghost-muted"
-                            aria-label={gt("Copy thread ID")}
+                            aria-label={gt`Copy thread ID`}
                             onClick={() => void handleCopy("thread ID", event.threadId)}
                           />
                         }

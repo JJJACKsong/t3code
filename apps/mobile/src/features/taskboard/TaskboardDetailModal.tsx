@@ -13,7 +13,7 @@ import type {
   TaskboardStatus,
   TaskboardTask,
 } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, type Msg, useGT, useMessages } from "gt-react-native";
 import { useContext, useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -26,18 +26,20 @@ import { Notice } from "../../components/ui/Notice";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
-import { m } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { canTransitionTaskStatus, type MobileTaskboardPermissions } from "./taskboard-mobile";
 import { TaskboardDetailScroll } from "./TaskboardDetailScroll";
 import { TaskboardTimeline } from "./TaskboardTimeline";
 
-const STATUS_OPTIONS: ReadonlyArray<{ readonly value: TaskboardStatus; readonly label: string }> = [
-  { value: "todo", label: msg("To do") },
-  { value: "doing", label: msg("In progress") },
-  { value: "parked", label: msg("Parked") },
-  { value: "done", label: msg("Done") },
+const STATUS_OPTIONS: ReadonlyArray<{
+  readonly value: TaskboardStatus;
+  readonly label: string | Msg;
+}> = [
+  { value: "todo", label: msg`To do` },
+  { value: "doing", label: msg`In progress` },
+  { value: "parked", label: msg`Parked` },
+  { value: "done", label: msg`Done` },
 ];
 
 function mobileLinkRelationshipLabel(
@@ -45,21 +47,21 @@ function mobileLinkRelationshipLabel(
   gt: ReturnType<typeof useGT>,
 ): string {
   if (link.kind === "depends_on") {
-    return link.direction === "outgoing" ? gt("Blocked by") : gt("Blocks");
+    return link.direction === "outgoing" ? gt`Blocked by` : gt`Blocks`;
   }
-  return link.kind === "mutual" ? gt("Mutual") : gt("Related");
+  return link.kind === "mutual" ? gt`Mutual` : gt`Related`;
 }
 
 function mobileLinkStatusLabel(status: TaskboardStatus, gt: ReturnType<typeof useGT>): string {
   switch (status) {
     case "todo":
-      return gt("To do");
+      return gt`To do`;
     case "doing":
-      return gt("In progress");
+      return gt`In progress`;
     case "parked":
-      return gt("Parked");
+      return gt`Parked`;
     case "done":
-      return gt("Done");
+      return gt`Done`;
   }
 }
 
@@ -114,7 +116,7 @@ export function TaskboardDetailModal(props: {
                 presentation="inline"
                 title={`#${props.taskId}`}
                 onClose={props.onClose}
-                accessibilityLabel={gt("Close task details")}
+                accessibilityLabel={gt`Close task details`}
               />
             ) : null}
             {detail ? (
@@ -134,15 +136,15 @@ export function TaskboardDetailModal(props: {
             ) : isLoading ? (
               <View className="flex-1 items-center justify-center gap-3 px-6">
                 <AppActivityIndicator />
-                <Text className="text-sm text-foreground-muted">{gt("Loading task…")}</Text>
+                <Text className="text-sm text-foreground-muted">{gt`Loading task…`}</Text>
               </View>
             ) : (
               <View className="flex-1 justify-center px-4">
                 <EmptyState
                   variant="card"
-                  title={detailQuery.error ? gt("Could not load task") : gt("Task not found")}
-                  detail={detailQuery.error ?? gt("This task may have been deleted.")}
-                  actionLabel={gt("Retry")}
+                  title={detailQuery.error ? gt`Could not load task` : gt`Task not found`}
+                  detail={detailQuery.error ?? gt`This task may have been deleted.`}
+                  actionLabel={gt`Retry`}
                   onAction={detailQuery.refresh}
                 />
               </View>
@@ -171,6 +173,7 @@ function TaskboardDetailContent(props: {
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const resolve = useMessages();
   const registry = useContext(RegistryContext);
   const { task, events, links } = props.detail;
@@ -230,7 +233,7 @@ function TaskboardDetailContent(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         setFeedbackError(
-          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Task update failed")),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg`Task update failed`),
         );
       }
       return false;
@@ -242,7 +245,7 @@ function TaskboardDetailContent(props: {
     if (!permissions.canEditFields) return;
     const trimmedTitle = effectiveTitle.trim();
     if (!trimmedTitle) {
-      setFeedbackError(gt("Task title cannot be empty"));
+      setFeedbackError(gt`Task title cannot be empty`);
       return;
     }
     const ok = await runMutation(taskboardEnvironment.update, {
@@ -259,7 +262,7 @@ function TaskboardDetailContent(props: {
       setRepoDraft((draft) => (draft === repoDraft ? null : draft));
       setNextStepDraft((draft) => (draft === nextStepDraft ? null : draft));
       setDescriptionDraft((draft) => (draft === descriptionDraft ? null : draft));
-      setFeedbackNotice(gt("Saved changes"));
+      setFeedbackNotice(gt`Saved changes`);
     }
   };
 
@@ -326,7 +329,7 @@ function TaskboardDetailContent(props: {
   const handleSubmitClose = async () => {
     if (!permissions.canParkAndClose) return;
     if (!closeSummary.trim()) {
-      setFeedbackError(gt("Close summary cannot be empty"));
+      setFeedbackError(gt`Close summary cannot be empty`);
       return;
     }
     const ok = await runMutation(taskboardEnvironment.close, {
@@ -344,7 +347,7 @@ function TaskboardDetailContent(props: {
     if (!permissions.canNoteAndCommit) return;
     const text = appendMessage.trim();
     if (!text) {
-      setFeedbackError(gt("Message cannot be empty"));
+      setFeedbackError(gt`Message cannot be empty`);
       return;
     }
     const ok =
@@ -378,16 +381,12 @@ function TaskboardDetailContent(props: {
     <>
       {permissions.isReadOnly ? (
         <Notice
-          message={gt(
-            "This linked environment is read-only. You can inspect details and timelines.",
-          )}
+          message={gt`This linked environment is read-only. You can inspect details and timelines.`}
           icon="info.circle"
         />
       ) : permissions.isPeerTarget ? (
         <Notice
-          message={gt(
-            "Linked environment: you can add notes, commits, park, close, or reopen. Editing fields, deleting, and launching require a direct connection.",
-          )}
+          message={gt`Linked environment: you can add notes, commits, park, close, or reopen. Editing fields, deleting, and launching require a direct connection.`}
           icon="info.circle"
         />
       ) : null}
@@ -404,8 +403,8 @@ function TaskboardDetailContent(props: {
             returnKeyType="done"
             value={effectiveTitle}
             onChangeText={setTitleDraft}
-            placeholder={gt("Task title")}
-            accessibilityLabel={gt("Task title")}
+            placeholder={gt`Task title`}
+            accessibilityLabel={gt`Task title`}
             className="min-h-11 rounded-xl px-3 py-2 text-base font-t3-semibold"
           />
         ) : (
@@ -457,8 +456,8 @@ function TaskboardDetailContent(props: {
                 icon={task.status === "todo" ? "play" : "arrow.up.right"}
                 label={
                   task.status === "todo"
-                    ? gt("Start", { $context: "taskboard action" })
-                    : gt("Continue", { $context: "taskboard action" })
+                    ? gt({ context: "taskboard action" })`Start`
+                    : gt({ context: "taskboard action" })`Continue`
                 }
                 fullWidth
                 loading={props.isLaunching}
@@ -468,7 +467,7 @@ function TaskboardDetailContent(props: {
             </View>
             {!permissions.canLaunch ? (
               <Text className="text-center text-xs text-foreground-muted">
-                {gt("Direct connection required to start or continue a thread.")}
+                {gt`Direct connection required to start or continue a thread.`}
               </Text>
             ) : null}
           </View>
@@ -483,7 +482,7 @@ function TaskboardDetailContent(props: {
                   tone="secondary"
                   size="compact"
                   icon="arrow.uturn.backward"
-                  label={gt("Reopen task")}
+                  label={gt`Reopen task`}
                   disabled={busy}
                   onPress={() => void handleSelectStatus("todo")}
                 />
@@ -499,13 +498,13 @@ function TaskboardDetailContent(props: {
           testID="taskboard-park-form"
           className="gap-2.5 rounded-xl border border-warning-border bg-card p-3.5"
         >
-          <Text className="text-sm font-t3-semibold text-foreground">{gt("Park task")}</Text>
+          <Text className="text-sm font-t3-semibold text-foreground">{gt`Park task`}</Text>
           <TextInput
             testID="taskboard-park-reason-input"
             value={parkReasonInput}
             onChangeText={setParkReasonInput}
-            placeholder={gt("Why is this paused? (optional)")}
-            accessibilityLabel={gt("Park reason")}
+            placeholder={gt`Why is this paused? (optional)`}
+            accessibilityLabel={gt`Park reason`}
             className="min-h-11 rounded-xl px-3 py-2 text-sm"
           />
           <View className="flex-row gap-2">
@@ -513,7 +512,7 @@ function TaskboardDetailContent(props: {
               <Button
                 tone="primary"
                 size="compact"
-                label={gt("Confirm park")}
+                label={gt`Confirm park`}
                 disabled={busy}
                 onPress={() => void handleSubmitPark()}
               />
@@ -521,7 +520,7 @@ function TaskboardDetailContent(props: {
             <Button
               tone="text"
               size="compact"
-              label={gt("Cancel")}
+              label={gt`Cancel`}
               onPress={() => setParkFormOpen(false)}
             />
           </View>
@@ -535,15 +534,15 @@ function TaskboardDetailContent(props: {
           className="gap-2.5 rounded-xl border border-border bg-card p-3.5"
         >
           <Text className="text-sm font-t3-semibold text-foreground">
-            {gt("Close & archive task")}
+            {gt`Close & archive task`}
           </Text>
           <TextInput
             testID="taskboard-close-summary-input"
             multiline
             value={closeSummary}
             onChangeText={setCloseSummary}
-            placeholder={gt("Summary of what was completed (required)")}
-            accessibilityLabel={gt("Completion summary")}
+            placeholder={gt`Summary of what was completed (required)`}
+            accessibilityLabel={gt`Completion summary`}
             textAlignVertical="top"
             className="min-h-20 rounded-xl px-3 py-2.5 text-sm"
           />
@@ -551,8 +550,8 @@ function TaskboardDetailContent(props: {
             testID="taskboard-close-pr-input"
             value={closePrUrl}
             onChangeText={setClosePrUrl}
-            placeholder={gt("PR URL (optional)")}
-            accessibilityLabel={gt("PR URL")}
+            placeholder={gt`PR URL (optional)`}
+            accessibilityLabel={gt`PR URL`}
             autoCapitalize="none"
             className="min-h-11 rounded-xl px-3 py-2 text-sm"
           />
@@ -560,8 +559,8 @@ function TaskboardDetailContent(props: {
             testID="taskboard-close-sha-input"
             value={closeCommit}
             onChangeText={setCloseCommit}
-            placeholder={gt("Commit SHA (optional)")}
-            accessibilityLabel={gt("Commit SHA")}
+            placeholder={gt`Commit SHA (optional)`}
+            accessibilityLabel={gt`Commit SHA`}
             autoCapitalize="none"
             className="min-h-11 rounded-xl px-3 py-2 font-mono text-sm"
           />
@@ -571,7 +570,7 @@ function TaskboardDetailContent(props: {
                 tone="primary"
                 size="compact"
                 icon="checkmark.circle"
-                label={gt("Close task")}
+                label={gt`Close task`}
                 disabled={busy || !closeSummary.trim()}
                 onPress={() => void handleSubmitClose()}
               />
@@ -579,7 +578,7 @@ function TaskboardDetailContent(props: {
             <Button
               tone="text"
               size="compact"
-              label={gt("Cancel")}
+              label={gt`Cancel`}
               onPress={() => setCloseFormOpen(false)}
             />
           </View>
@@ -591,7 +590,7 @@ function TaskboardDetailContent(props: {
   const fields = (
     <>
       <View className="gap-1.5">
-        <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Next step")}</Text>
+        <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Next step`}</Text>
         {permissions.canEditFields ? (
           <TextInput
             testID="taskboard-detail-next-step-input"
@@ -602,36 +601,36 @@ function TaskboardDetailContent(props: {
             returnKeyType="done"
             value={effectiveNextStep}
             onChangeText={setNextStepDraft}
-            placeholder={gt("What should happen next?")}
-            accessibilityLabel={gt("Next step")}
+            placeholder={gt`What should happen next?`}
+            accessibilityLabel={gt`Next step`}
             className="min-h-11 rounded-xl px-3 py-2 text-sm"
           />
         ) : (
-          <Text className="text-sm text-foreground">{task.nextStep.trim() || gt("None")}</Text>
+          <Text className="text-sm text-foreground">{task.nextStep.trim() || gt`None`}</Text>
         )}
       </View>
 
       <View className="gap-1.5">
-        <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Repository")}</Text>
+        <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Repository`}</Text>
         {permissions.canEditFields ? (
           <TextInput
             testID="taskboard-detail-repo-input"
             value={effectiveRepo}
             onChangeText={setRepoDraft}
-            placeholder={gt("Repository tag (optional)")}
-            accessibilityLabel={gt("Repository")}
+            placeholder={gt`Repository tag (optional)`}
+            accessibilityLabel={gt`Repository`}
             autoCapitalize="none"
             className="min-h-11 rounded-xl px-3 py-2 text-sm"
           />
         ) : (
-          <Text className="text-sm text-foreground">{task.repo.trim() || gt("None")}</Text>
+          <Text className="text-sm text-foreground">{task.repo.trim() || gt`None`}</Text>
         )}
       </View>
 
       {links.length > 0 ? (
         <View testID="taskboard-detail-links" className="gap-2">
           <Text className="text-xs font-t3-medium text-foreground-muted">
-            {gt("Linked tasks ({count})", { count: links.length })}
+            {gt`Linked tasks (${{ count: links.length }})`}
           </Text>
           <View className="gap-1.5">
             {links.map((link) => (
@@ -674,19 +673,19 @@ function TaskboardDetailContent(props: {
             testID="taskboard-detail-toggle-background"
             accessibilityRole="button"
             accessibilityLabel={
-              showBackground ? gt("Collapse description") : gt("Expand description")
+              showBackground ? gt`Collapse description` : gt`Expand description`
             }
             accessibilityState={{ expanded: showBackground }}
             onPress={() => setBackgroundExpanded(!backgroundExpanded)}
             className="min-h-11 flex-row items-center justify-between gap-2 active:opacity-70"
           >
-            <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Background")}</Text>
+            <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Background`}</Text>
             <Text className="text-xs font-t3-medium text-primary-text">
-              {showBackground ? gt("Show less") : gt("Show more")}
+              {showBackground ? gt`Show less` : gt`Show more`}
             </Text>
           </Pressable>
         ) : (
-          <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Background")}</Text>
+          <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Background`}</Text>
         )}
         {showBackground && permissions.canEditFields ? (
           <TextInput
@@ -695,8 +694,8 @@ function TaskboardDetailContent(props: {
             scrollEnabled={false}
             value={effectiveDescription}
             onChangeText={setDescriptionDraft}
-            placeholder={gt("Context, links, acceptance criteria…")}
-            accessibilityLabel={gt("Background")}
+            placeholder={gt`Context, links, acceptance criteria…`}
+            accessibilityLabel={gt`Background`}
             textAlignVertical="top"
             className="min-h-20 rounded-xl px-3 py-2.5 text-sm"
           />
@@ -705,7 +704,7 @@ function TaskboardDetailContent(props: {
             numberOfLines={showBackground ? undefined : 4}
             className="text-sm leading-relaxed text-foreground"
           >
-            {effectiveDescription.trim() || gt("No background description.")}
+            {effectiveDescription.trim() || gt`No background description.`}
           </Text>
         )}
       </View>
@@ -719,8 +718,8 @@ function TaskboardDetailContent(props: {
         size="compact"
         role="tab"
         options={[
-          { value: "note", label: gt("Add note") },
-          { value: "commit", label: gt("Record commit") },
+          { value: "note", label: gt`Add note` },
+          { value: "commit", label: gt`Record commit` },
         ]}
         selected={appendMode}
         onSelect={(value) => setAppendMode(value)}
@@ -732,10 +731,10 @@ function TaskboardDetailContent(props: {
         onChangeText={setAppendMessage}
         placeholder={
           appendMode === "commit"
-            ? gt("What did this commit accomplish?")
-            : gt("Write a progress note…")
+            ? gt`What did this commit accomplish?`
+            : gt`Write a progress note…`
         }
-        accessibilityLabel={appendMode === "commit" ? gt("Commit message") : gt("Progress note")}
+        accessibilityLabel={appendMode === "commit" ? gt`Commit message` : gt`Progress note`}
         textAlignVertical="top"
         className="min-h-18 rounded-xl px-3 py-2 text-sm"
       />
@@ -744,8 +743,8 @@ function TaskboardDetailContent(props: {
           testID="taskboard-append-sha-input"
           value={appendSha}
           onChangeText={setAppendSha}
-          placeholder={gt("Commit SHA (optional)")}
-          accessibilityLabel={gt("Commit SHA")}
+          placeholder={gt`Commit SHA (optional)`}
+          accessibilityLabel={gt`Commit SHA`}
           autoCapitalize="none"
           className="min-h-11 rounded-xl px-3 py-2 font-mono text-sm"
         />
@@ -755,7 +754,7 @@ function TaskboardDetailContent(props: {
           tone="secondary"
           size="compact"
           icon={appendMode === "commit" ? "git.commit" : "plus.bubble"}
-          label={appendMode === "commit" ? gt("Add commit") : gt("Add note")}
+          label={appendMode === "commit" ? gt`Add commit` : gt`Add note`}
           disabled={busy || !appendMessage.trim()}
           onPress={() => void handleAppendSubmit()}
         />
@@ -765,7 +764,7 @@ function TaskboardDetailContent(props: {
 
   const timeline = (
     <>
-      <Text className="text-sm font-t3-semibold text-foreground">{gt("Timeline")}</Text>
+      <Text className="text-sm font-t3-semibold text-foreground">{gt`Timeline`}</Text>
       <TaskboardTimeline
         task={task}
         events={events}
@@ -783,15 +782,15 @@ function TaskboardDetailContent(props: {
         title={`#${task.id}`}
         subtitle={task.repo.trim() ? task.repo : undefined}
         onClose={props.onClose}
-        accessibilityLabel={gt("Close task details")}
+        accessibilityLabel={gt`Close task details`}
         trailing={
           permissions.canEditFields && hasUnsavedFieldChanges ? (
             <View testID="taskboard-detail-save-fields">
               <Button
                 tone="primary"
                 size="compact"
-                label={gt("Save")}
-                accessibilityLabel={gt("Save changes")}
+                label={gt`Save`}
+                accessibilityLabel={gt`Save changes`}
                 disabled={busy}
                 onPress={() => void handleSaveFields()}
               />
@@ -824,21 +823,21 @@ function TaskboardDetailContent(props: {
                   tone="danger"
                   size="compact"
                   icon="trash"
-                  label={gt("Delete task")}
+                  label={gt`Delete task`}
                   disabled
                   onPress={() => {}}
                 />
               </View>
               <Text className="text-xs text-foreground-muted">
                 {permissions.isReadOnly
-                  ? gt("This linked environment is read-only.")
-                  : gt("Deleting tasks is only available on directly connected environments.")}
+                  ? gt`This linked environment is read-only.`
+                  : gt`Deleting tasks is only available on directly connected environments.`}
               </Text>
             </>
           ) : confirmDelete ? (
             <View className="gap-2">
               <Text className="text-xs text-danger-foreground">
-                {gt("Delete task #{id}? This removes its timeline permanently.", { id: task.id })}
+                {gt`Delete task #${{ id: task.id }}? This removes its timeline permanently.`}
               </Text>
               <View className="flex-row gap-2">
                 <View testID="taskboard-delete-confirm">
@@ -846,7 +845,7 @@ function TaskboardDetailContent(props: {
                     tone="danger"
                     size="compact"
                     icon="trash"
-                    label={gt("Confirm delete")}
+                    label={gt`Confirm delete`}
                     disabled={busy}
                     onPress={() => void handleDelete()}
                   />
@@ -854,7 +853,7 @@ function TaskboardDetailContent(props: {
                 <Button
                   tone="text"
                   size="compact"
-                  label={gt("Cancel")}
+                  label={gt`Cancel`}
                   onPress={() => setConfirmDelete(false)}
                 />
               </View>
@@ -865,7 +864,7 @@ function TaskboardDetailContent(props: {
                 tone="danger"
                 size="compact"
                 icon="trash"
-                label={gt("Delete task")}
+                label={gt`Delete task`}
                 disabled={busy}
                 onPress={() => setConfirmDelete(true)}
               />

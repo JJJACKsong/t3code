@@ -263,7 +263,7 @@ it.effect(
     }> = [];
     let remoteDetail: TaskboardDetail | undefined;
     const forwarding = PeerForwarding.layer.pipe(
-      Layer.provide(Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(true) })),
+      Layer.provide(Layer.mock(PeerLinks.PeerLinks)({ disabled: undefined })),
       Layer.provide(
         Layer.mock(PeerMcpClient.PeerMcpClient)({
           call: (input) =>

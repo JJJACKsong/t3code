@@ -149,8 +149,8 @@ export const CanvasCustomEdge = memo(function CanvasCustomEdge({
               <InlineEdgeLabelInput
                 key={id}
                 initialLabel={edge?.label ?? ""}
-                placeholder={gt("Relationship...")}
-                ariaLabel={gt("Edge relationship label")}
+                placeholder={gt`Relationship...`}
+                ariaLabel={gt`Edge relationship label`}
                 onCommit={(nextLabel) => data.onCommitLabel(id, nextLabel)}
                 onCancel={data.onCancelEdit}
               />
@@ -191,7 +191,7 @@ export const CanvasCustomEdge = memo(function CanvasCustomEdge({
                   </span>
                 ) : null}
                 <span>
-                  {label || (anchor ? anchor.quote : gt("+ Label"))}
+                  {label || (anchor ? anchor.quote : gt`+ Label`)}
                   {targetAnnotationIndex !== null && !label.includes(`#${targetAnnotationIndex}`)
                     ? ` → #${targetAnnotationIndex}`
                     : ""}

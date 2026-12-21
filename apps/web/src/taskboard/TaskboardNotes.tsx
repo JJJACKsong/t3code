@@ -63,7 +63,7 @@ export function TaskboardNotes({
           <input
             type="checkbox"
             disabled={disabled}
-            aria-label={content || gt("Checklist item")}
+            aria-label={content || gt`Checklist item`}
             checked={check[1] !== " "}
             onClick={(e) => e.stopPropagation()}
             onChange={() => onToggle(index)}
