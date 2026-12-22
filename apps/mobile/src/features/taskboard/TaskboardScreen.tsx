@@ -5,6 +5,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   ThreadId,
@@ -16,29 +17,35 @@ import {
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View, type ScrollViewInstance } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
+import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
+import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import { Notice } from "../../components/ui/Notice";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView, ScreenScrollViewSurface } from "../../components/ui/ScreenScrollView";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
-import { useProjects } from "../../state/entities";
+import { useProjects, useThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import {
@@ -52,19 +59,18 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
-import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
+import { resolveEnvironmentSwipeDirection } from "../home/environment-swipe";
 import { linkedThreadRouteParams } from "../threads/linkedThreadRoute";
-import { TaskboardCard } from "./TaskboardCard";
 import { TaskboardDetailModal } from "./TaskboardDetailModal";
 import { TaskboardDoneModal } from "./TaskboardDoneModal";
-import { TaskboardOverviewStrip } from "./TaskboardOverviewStrip";
+import { TaskboardListRow } from "./TaskboardListRow";
+import { TaskboardQuickCreateModal } from "./TaskboardQuickCreateModal";
 import {
+  buildMobileTaskboardSections,
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
   computeActiveRepoCounts,
   computeTaskboardSummary,
-  countActiveTasksByStatus,
-  filterAndSortMobileTasks,
   mergeTaskboardEnvironmentOptions,
   parseQuickEntryInput,
   reconcileTaskboardManualRefresh,
@@ -72,9 +78,13 @@ import {
   resolveMobileTaskboardPermissions,
   resolveTargetProjectForTask,
   selectVisibleDirectEnvironments,
-  type TaskboardActiveTab,
+  stepTaskboardEnvironmentOption,
+  taskboardEnvironmentOptionKey,
+  type MobileTaskRowEntry,
   type TaskboardEnvironmentOption,
+  type TaskboardFilterTab,
   type TaskboardManualRefreshState,
+  type TaskboardSectionKey,
 } from "./taskboard-mobile";
 
 const MANUAL_REFRESH_TIMEOUT_MS = 10_000;
@@ -168,6 +178,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const registry = useContext(RegistryContext);
   const nowMs = useNowMinuteMs();
   const projects = useProjects();
+  const threadShells = useThreadShells();
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
 
   const { directEnvironments, reconnectingDirectEnvironments, peerHosts, peerListsLoading } =
@@ -234,9 +245,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const targetEnvironmentId =
     activeTarget?.kind === "peer" ? activeTarget.environmentId : undefined;
 
-  const activeEnvKey = activeTarget
-    ? `${activeTarget.kind}:${activeTarget.hostEnvironmentId ?? ""}:${activeTarget.environmentId}`
-    : "";
+  const activeEnvKey = activeTarget ? taskboardEnvironmentOptionKey(activeTarget) : "";
 
   const directSnapshotAtom =
     activeTarget?.kind === "direct"
@@ -307,13 +316,20 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
       : activeTarget?.kind === "direct" && AsyncResult.isInitial(directSnapshotResult));
   const isRefreshing = reconciledRefresh !== null;
 
-  const [activeTab, setActiveTab] = useState<TaskboardActiveTab>("todo");
+  const [activeFilter, setActiveFilter] = useState<TaskboardFilterTab>("all");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [repoFilter, setRepoFilter] = useState("");
-  const [quickInput, setQuickInput] = useState("");
+  const [createModalOpen, setCreateModalOpen] = useState(false);
   const [quickSubmitting, setQuickSubmitting] = useState(false);
   const [quickError, setQuickError] = useState<string | null>(null);
   const [launchingTaskId, setLaunchingTaskId] = useState<number | null>(null);
+  const [collapsedSections, setCollapsedSections] = useState<Record<TaskboardSectionKey, boolean>>({
+    attention: false,
+    doing: false,
+    todo: false,
+    parked: true,
+  });
 
   const [detailSelection, setDetailSelection] = useState<{
     readonly envKey: string;
@@ -369,9 +385,62 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
     setInitialTaskConsumed(true);
     setRepoFilter("");
     setQuickError(null);
+    setCreateModalOpen(false);
     setDetailSelection(null);
     setDoneModalEnvKey(null);
   };
+
+  const latestEnvKeyRef = useRef(activeEnvKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep swipe cursor synced with committed environment key outside render
+  useLayoutEffect(() => {
+    latestEnvKeyRef.current = activeEnvKey;
+  }, [activeEnvKey]);
+
+  const environmentSwipeEnabled =
+    environmentOptions.length >= 2 &&
+    !searchOpen &&
+    searchText.trim().length === 0 &&
+    !createModalOpen &&
+    !doneModalOpen &&
+    detailTaskId === null;
+  const panOffsetX = useSharedValue(0);
+  const environmentSwipeStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: panOffsetX.get() }],
+  }));
+  const commitEnvironmentSwipe = useEffectEvent((direction: 1 | -1) => {
+    const nextOption = stepTaskboardEnvironmentOption(
+      environmentOptions,
+      latestEnvKeyRef.current,
+      direction,
+    );
+    if (!nextOption) return;
+    latestEnvKeyRef.current = taskboardEnvironmentOptionKey(nextOption);
+    selectEnvironmentOption(nextOption);
+  });
+  // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is a gesture factory, not a React component.
+  const environmentSwipeGesture = Gesture.Pan()
+    .enabled(environmentSwipeEnabled)
+    // Reserve the outer edge strips for Android/iOS system back gestures.
+    .hitSlop({ left: -32, right: -32 })
+    .activeOffsetX([-24, 24])
+    .failOffsetY([-14, 14])
+    .onUpdate((event) => {
+      "worklet";
+      const damped = Math.max(-32, Math.min(32, event.translationX * 0.35));
+      panOffsetX.set(damped);
+    })
+    .onEnd((event, success) => {
+      "worklet";
+      const direction = resolveEnvironmentSwipeDirection(event, success);
+      if (direction !== null) {
+        runOnJS(commitEnvironmentSwipe)(direction);
+      }
+      panOffsetX.set(withSpring(0, { damping: 24, stiffness: 280, mass: 0.7 }));
+    })
+    .onFinalize(() => {
+      "worklet";
+      panOffsetX.set(withSpring(0, { damping: 24, stiffness: 280, mass: 0.7 }));
+    });
 
   const handleRefresh = () => {
     if (!activeTarget || isInitialLoading || isRefreshing) return;
@@ -402,23 +471,36 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const summary = computeTaskboardSummary(tasks);
   const activeRepoCounts = computeActiveRepoCounts(tasks);
   const effectiveRepoFilter = repoFilter && snapshot?.repos.includes(repoFilter) ? repoFilter : "";
-  const tabCounts = countActiveTasksByStatus(tasks, {
+
+  const threadShellById = (() => {
+    const map = new Map<string, EnvironmentThreadShell>();
+    if (activeTarget?.kind !== "direct") return map;
+    for (const shell of threadShells) {
+      if (shell.environmentId === activeTarget.environmentId) {
+        map.set(String(shell.id), shell);
+      }
+    }
+    return map;
+  })();
+
+  const sections = buildMobileTaskboardSections(tasks, {
     repoFilter: effectiveRepoFilter,
     searchQuery: searchText,
-  });
-  const visibleTasks = filterAndSortMobileTasks(tasks, {
-    status: activeTab,
-    repoFilter: effectiveRepoFilter,
-    searchQuery: searchText,
+    nowMs,
+    lookupThreadShell: (threadId) => threadShellById.get(threadId) ?? null,
+    resolve,
   });
 
-  const handleQuickCreate = async () => {
-    if (!rpcEnvironmentId || !permissions.canCreate || quickSubmitting) return;
+  const effectiveFilter: TaskboardFilterTab =
+    activeFilter === "attention" && sections.counts.attention === 0 ? "all" : activeFilter;
+
+  const handleQuickCreate = async (rawInput: string, defaultRepo: string): Promise<boolean> => {
+    if (!rpcEnvironmentId || !permissions.canCreate || quickSubmitting) return false;
     setQuickError(null);
-    const parsed = parseQuickEntryInput(quickInput, effectiveRepoFilter);
+    const parsed = parseQuickEntryInput(rawInput, defaultRepo);
     if (!parsed.ok) {
       setQuickError(gt`Task title cannot be empty`);
-      return;
+      return false;
     }
     const requestSeq = quickCreateSeqRef.current + 1;
     quickCreateSeqRef.current = requestSeq;
@@ -439,18 +521,17 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
       },
       { label: "taskboard:quick-create", reportFailure: false, reportDefect: true },
     );
-    if (requestSeq !== quickCreateSeqRef.current) return;
+    if (requestSeq !== quickCreateSeqRef.current) return false;
     setQuickSubmitting(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         setQuickError(
-          errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-            m(msg`Failed to create task`),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg`Failed to create task`),
         );
       }
-      return;
+      return false;
     }
-    setQuickInput("");
+    return true;
   };
 
   const handleNavigateThread = (threadId: string, eventEnvId?: string) => {
@@ -519,139 +600,275 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
     navigation.dispatch(StackActions.push("Thread", { draft: prepared.draft }));
   };
 
-  const environmentMenuItems: AppBarMenuItem[] = environmentOptions.map((option) => ({
-    id: `${option.kind}:${option.hostEnvironmentId ?? ""}:${option.environmentId}`,
-    title: option.label,
-    subtitle:
-      option.kind === "peer"
-        ? option.readOnly
-          ? gt`Via ${{ host: option.hostLabel }} · Read-only`
-          : gt`Via ${{ host: option.hostLabel }}`
-        : undefined,
-    selected:
-      activeTarget !== null &&
-      option.kind === activeTarget.kind &&
-      option.environmentId === activeTarget.environmentId &&
-      option.hostEnvironmentId === activeTarget.hostEnvironmentId,
-    onPress: () => selectEnvironmentOption(option),
-  }));
+  const repoMenuItems: AppBarMenuItem[] =
+    snapshot && snapshot.repos.length > 0
+      ? [
+          {
+            id: "__all__",
+            title: `${gt`All repos`} (${activeRepoCounts.total})`,
+            selected: effectiveRepoFilter === "",
+            onPress: () => {
+              setRepoFilter("");
+              taskList.current?.scrollTo({ y: 0, animated: false });
+            },
+          },
+          ...snapshot.repos.map((repo) => ({
+            id: JSON.stringify(repo),
+            title: `${repo} (${activeRepoCounts.byRepo.get(repo) ?? 0})`,
+            selected: effectiveRepoFilter === repo,
+            onPress: () => {
+              setRepoFilter(repo);
+              taskList.current?.scrollTo({ y: 0, animated: false });
+            },
+          })),
+        ]
+      : [];
 
-  const subtitle = activeTarget
-    ? activeTarget.kind === "peer"
-      ? activeTarget.readOnly
-        ? gt`${{ label: activeTarget.label }} · Via ${{ host: activeTarget.hostLabel }} · Read-only`
-        : gt`${{ label: activeTarget.label }} · Via ${{ host: activeTarget.hostLabel }}`
-      : activeTarget.label
-    : null;
+  const appBarMenus: ReadonlyArray<AppBarMenu> | undefined =
+    activeTarget && snapshot && snapshot.repos.length > 0
+      ? [
+          {
+            title: gt`Filter by repository`,
+            icon: effectiveRepoFilter
+              ? "line.3.horizontal.decrease.circle.fill"
+              : "line.3.horizontal.decrease.circle",
+            items: repoMenuItems,
+          },
+        ]
+      : undefined;
 
-  const filters =
+  const appBarActions: ReadonlyArray<AppBarAction> | undefined =
+    activeTarget && snapshot
+      ? [
+          {
+            accessibilityLabel: gt`Done (${{ count: summary.done }})`,
+            icon: "checkmark.circle",
+            onPress: () => setDoneModalEnvKey(activeEnvKey),
+          },
+        ]
+      : undefined;
+
+  const filterChips: ReadonlyArray<{
+    readonly value: TaskboardFilterTab;
+    readonly label: string;
+    readonly dot?: boolean;
+  }> = [
+    { value: "all", label: gt`All ${{ count: sections.counts.all }}` },
+    ...(sections.counts.attention > 0
+      ? [
+          {
+            value: "attention" as const,
+            label: gt`Needs you ${{ count: sections.counts.attention }}`,
+            dot: true,
+          },
+        ]
+      : []),
+    { value: "doing", label: gt`In progress ${{ count: sections.counts.doing }}` },
+    { value: "todo", label: gt`To do ${{ count: sections.counts.todo }}` },
+    { value: "parked", label: gt`Parked ${{ count: sections.counts.parked }}` },
+  ];
+
+  const toggleSection = (key: TaskboardSectionKey) => {
+    setCollapsedSections((current) => ({ ...current, [key]: !current[key] }));
+  };
+
+  const renderSection = (
+    key: TaskboardSectionKey,
+    title: string,
+    entries: ReadonlyArray<MobileTaskRowEntry>,
+    isAttention: boolean,
+  ) => {
+    if (entries.length === 0 || !activeTarget) return null;
+    const isCollapsed = effectiveFilter === "all" && collapsedSections[key];
+    return (
+      <View key={key} testID={`taskboard-section-${key}`} className="gap-1.5">
+        <Pressable
+          testID={`taskboard-section-toggle-${key}`}
+          accessibilityRole="button"
+          accessibilityLabel={title}
+          accessibilityState={{ expanded: !isCollapsed }}
+          onPress={() => toggleSection(key)}
+          className="flex-row items-center justify-between px-0.5 py-0.5 active:opacity-70"
+        >
+          <View className="flex-row items-center gap-1.5">
+            <SymbolView
+              name={isCollapsed ? "chevron.right" : "chevron.down"}
+              size={12}
+              tintColorClassName={isAttention ? "accent-warning-foreground" : "accent-icon-muted"}
+            />
+            <Text
+              className={cn(
+                "text-xs font-t3-semibold",
+                isAttention ? "text-warning-foreground" : "text-foreground-secondary",
+              )}
+            >
+              {title}
+            </Text>
+          </View>
+          <Text className="text-[11px] font-t3-medium tabular-nums text-foreground-muted">
+            {entries.length}
+          </Text>
+        </Pressable>
+
+        {isCollapsed ? null : (
+          <View
+            className={cn(
+              "overflow-hidden rounded-2xl border",
+              isAttention ? "border-warning-border bg-warning" : "border-border-subtle bg-card",
+            )}
+          >
+            {entries.map((entry, index) => (
+              <TaskboardListRow
+                key={entry.task.id}
+                task={entry.task}
+                live={entry.live}
+                environmentId={activeTarget.environmentId}
+                nowMs={nowMs}
+                isLaunching={launchingTaskId === entry.task.id}
+                permissions={permissions}
+                showTopDivider={index > 0}
+                onOpen={openDetailModal}
+                onLaunch={(selectedTask) => void handleLaunchTask(selectedTask)}
+                onNavigateThread={handleNavigateThread}
+              />
+            ))}
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  const renderedSections =
+    effectiveFilter === "all"
+      ? [
+          renderSection("attention", gt`Needs you`, sections.attention, true),
+          renderSection("doing", gt`In progress`, sections.doing, false),
+          renderSection("todo", gt`To do`, sections.todo, false),
+          renderSection("parked", gt`Parked`, sections.parked, false),
+        ].filter(Boolean)
+      : effectiveFilter === "attention"
+        ? [renderSection("attention", gt`Needs you`, sections.attention, true)].filter(Boolean)
+        : effectiveFilter === "doing"
+          ? [renderSection("doing", gt`In progress`, sections.doing, false)].filter(Boolean)
+          : effectiveFilter === "todo"
+            ? [renderSection("todo", gt`To do`, sections.todo, false)].filter(Boolean)
+            : [renderSection("parked", gt`Parked`, sections.parked, false)].filter(Boolean);
+
+  const headerControls =
     activeTarget && snapshot && !isInitialLoading ? (
       <View
-        className="w-full max-w-[720px] self-center gap-2 border-b border-border-subtle px-4 py-2"
+        className="w-full max-w-[720px] self-center gap-2 border-b border-border-subtle pb-2.5 pt-1"
         style={{ marginTop: barOverlap }}
       >
-        <SegmentedControl
-          variant="card"
-          size="compact"
-          role="tab"
-          options={[
-            {
-              value: "todo",
-              label: gt`To do (${{ count: tabCounts.todo }})`,
-            },
-            {
-              value: "doing",
-              label: gt`In progress (${{ count: tabCounts.doing }})`,
-            },
-            {
-              value: "parked",
-              label: gt`Parked (${{ count: tabCounts.parked }})`,
-            },
-          ]}
-          selected={activeTab}
-          onSelect={(value) => {
-            setActiveTab(value);
-            showFirstResult();
-          }}
-        />
-
-        <View className="flex-row items-center justify-between gap-2">
-          {snapshot.repos.length > 0 ? (
-            <View
-              testID="taskboard-repo-filter-bar"
-              className="min-w-0 shrink flex-row items-center gap-1.5"
+        {environmentOptions.length > 1 ? (
+          <View className="flex-row items-center gap-2 px-4">
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6, alignItems: "center" }}
+              className="min-w-0 flex-1"
             >
-              <View className="min-w-0 shrink">
-                <ListFilterMenu
-                  label={
-                    effectiveRepoFilter
-                      ? `${effectiveRepoFilter} (${activeRepoCounts.byRepo.get(effectiveRepoFilter) ?? 0})`
-                      : `${gt`All repos`} (${activeRepoCounts.total})`
-                  }
-                  accessibilityLabel={gt`Repository`}
-                  active={effectiveRepoFilter !== ""}
-                  actions={[
-                    {
-                      id: "__all__",
-                      title: `${gt`All repos`} (${activeRepoCounts.total})`,
-                      state: effectiveRepoFilter === "" ? "on" : "off",
-                    },
-                    ...snapshot.repos.map((repo) => ({
-                      id: JSON.stringify(repo),
-                      title: `${repo} (${activeRepoCounts.byRepo.get(repo) ?? 0})`,
-                      state: effectiveRepoFilter === repo ? ("on" as const) : ("off" as const),
-                    })),
-                  ]}
-                  onSelect={(id) => {
-                    showFirstResult();
-                    if (id === "__all__") {
-                      setRepoFilter("");
-                      return;
-                    }
-                    const matched = snapshot.repos.find((repo) => JSON.stringify(repo) === id);
-                    if (matched !== undefined) setRepoFilter(matched);
-                  }}
-                />
-              </View>
-              {effectiveRepoFilter !== "" ? (
-                <Pressable
-                  testID="taskboard-repo-filter-clear"
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`All repos`}
-                  hitSlop={6}
-                  className="h-8 w-8 items-center justify-center active:opacity-75"
-                  onPress={() => {
-                    setRepoFilter("");
-                    showFirstResult();
-                  }}
-                >
-                  <SymbolView
-                    name="xmark.circle.fill"
-                    size={18}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                </Pressable>
-              ) : null}
-            </View>
-          ) : null}
-          <Pressable
-            testID="taskboard-done-button"
-            accessibilityRole="button"
-            accessibilityLabel={gt`Done (${{ count: summary.done }})`}
-            onPress={() => setDoneModalEnvKey(activeEnvKey)}
-            hitSlop={6}
-            className="ms-auto min-h-8 shrink-0 flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
-          >
-            <SymbolView
-              name="checkmark.circle"
-              size={13}
-              tintColorClassName="accent-adaptive-emerald-700-300"
-            />
-            <Text className="text-xs font-t3-medium tabular-nums text-foreground">
-              {gt`Done (${{ count: summary.done }})`}
+              {environmentOptions.map((option) => {
+                const selected =
+                  option.kind === activeTarget.kind &&
+                  option.environmentId === activeTarget.environmentId &&
+                  option.hostEnvironmentId === activeTarget.hostEnvironmentId;
+                const key = taskboardEnvironmentOptionKey(option);
+                return (
+                  <Pressable
+                    key={key}
+                    testID={`taskboard-env-pill-${option.environmentId}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => selectEnvironmentOption(option)}
+                    className={cn(
+                      "rounded-full border px-3 py-1 active:opacity-75",
+                      selected ? "border-primary bg-primary" : "border-border-subtle bg-card",
+                    )}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      className={cn(
+                        "max-w-[180px] text-xs font-t3-medium",
+                        selected ? "text-primary-foreground" : "text-foreground-secondary",
+                      )}
+                    >
+                      {option.kind === "peer"
+                        ? gt`${{ label: option.label }} (Linked)`
+                        : option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <Text className="shrink-0 text-[11px] text-foreground-tertiary">
+              {gt`Swipe to switch`}
             </Text>
-          </Pressable>
-        </View>
+          </View>
+        ) : null}
+
+        <ScrollView
+          testID="taskboard-filter-row"
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 6, paddingHorizontal: 16, alignItems: "center" }}
+        >
+          {filterChips.map((chip) => {
+            const active = effectiveFilter === chip.value;
+            return (
+              <Pressable
+                key={chip.value}
+                testID={`taskboard-filter-${chip.value}`}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  setActiveFilter(chip.value);
+                  showFirstResult();
+                }}
+                className={cn(
+                  "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-75",
+                  active ? "bg-foreground" : "bg-subtle",
+                )}
+              >
+                {chip.dot ? (
+                  <View className="h-1.5 w-1.5 rounded-full bg-warning-foreground" />
+                ) : null}
+                <Text
+                  numberOfLines={1}
+                  className={cn(
+                    "text-xs tabular-nums",
+                    active
+                      ? "font-t3-semibold text-screen"
+                      : "font-t3-medium text-foreground-muted",
+                  )}
+                >
+                  {chip.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+
+          {effectiveRepoFilter !== "" ? (
+            <Pressable
+              testID="taskboard-repo-filter-clear"
+              accessibilityRole="button"
+              accessibilityLabel={gt`Clear repository filter ${{ repo: effectiveRepoFilter }}`}
+              onPress={() => {
+                setRepoFilter("");
+                showFirstResult();
+              }}
+              className="flex-row items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1.5 active:opacity-75"
+            >
+              <Text
+                numberOfLines={1}
+                className="max-w-[120px] text-xs font-t3-medium text-primary-text"
+              >
+                {effectiveRepoFilter}
+              </Text>
+              <SymbolView name="xmark" size={11} tintColorClassName="accent-primary" />
+            </Pressable>
+          ) : null}
+        </ScrollView>
       </View>
     ) : null;
 
@@ -659,12 +876,30 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
     <View testID="taskboard-screen" className="flex-1 bg-screen">
       <AppBar
         title={gt`Taskboard`}
-        subtitle={subtitle}
+        titleContent={
+          activeTarget && snapshot && !isInitialLoading ? (
+            <View className="flex-row items-center gap-2">
+              <Text textRole="title" numberOfLines={1} className="shrink text-header-foreground">
+                {gt`Taskboard`}
+              </Text>
+              <View
+                testID="taskboard-active-count-badge"
+                className="min-w-5 items-center justify-center rounded-full bg-subtle px-1.5 py-0.5"
+              >
+                <Text className="text-[11px] font-t3-semibold tabular-nums text-foreground-muted">
+                  {sections.counts.all}
+                </Text>
+              </View>
+            </View>
+          ) : undefined
+        }
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
         search={
           activeTarget
             ? {
                 value: searchText,
+                onOpen: () => setSearchOpen(true),
+                onClose: () => setSearchOpen(false),
                 onChangeText: (text) => {
                   setSearchText(text);
                   showFirstResult();
@@ -674,17 +909,8 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
               }
             : undefined
         }
-        menus={
-          environmentMenuItems.length > 0
-            ? [
-                {
-                  title: gt`Switch environment`,
-                  icon: "server.rack",
-                  items: environmentMenuItems,
-                },
-              ]
-            : undefined
-        }
+        menus={appBarMenus}
+        actions={appBarActions}
         refresh={
           activeTarget
             ? {
@@ -699,7 +925,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
 
       <ScreenScrollViewSurface value="bg-screen">
         <ScreenContent surface="screen">
-          {filters}
+          {headerControls}
           {isInitialLoading ? (
             <View
               testID="taskboard-loading"
@@ -709,195 +935,144 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
               <Text className="text-sm text-foreground-muted">{gt`Loading taskboard…`}</Text>
             </View>
           ) : (
-            <ScreenScrollView
-              ref={taskList}
-              contentInsetAdjustmentBehavior="automatic"
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              className="flex-1"
-              contentContainerClassName="gap-3.5 px-4 pt-3"
-              contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 16 }}
-              refreshControl={
-                activeTarget ? (
-                  <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />
-                ) : undefined
-              }
-            >
-              {environmentOptions.length > 1 ? (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 8 }}
+            <GestureDetector gesture={environmentSwipeGesture}>
+              <Animated.View style={[{ flex: 1 }, environmentSwipeStyle]}>
+                <ScreenScrollView
+                  ref={taskList}
+                  contentInsetAdjustmentBehavior="automatic"
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  keyboardDismissMode="on-drag"
+                  className="flex-1"
+                  contentContainerClassName="gap-3.5 px-4 pt-3"
+                  contentContainerStyle={{
+                    paddingBottom: Math.max(insets.bottom, 20) + (permissions.canCreate ? 76 : 16),
+                  }}
+                  refreshControl={
+                    activeTarget ? (
+                      <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />
+                    ) : undefined
+                  }
                 >
-                  {environmentOptions.map((option) => {
-                    const selected =
-                      activeTarget !== null &&
-                      option.kind === activeTarget.kind &&
-                      option.environmentId === activeTarget.environmentId &&
-                      option.hostEnvironmentId === activeTarget.hostEnvironmentId;
-                    const key = `${option.kind}:${option.hostEnvironmentId ?? ""}:${option.environmentId}`;
-                    return (
-                      <Pressable
-                        key={key}
-                        testID={`taskboard-env-pill-${option.environmentId}`}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        onPress={() => selectEnvironmentOption(option)}
-                        className={cn(
-                          "rounded-full border px-3 py-1.5 active:opacity-75",
-                          selected ? "border-primary bg-primary" : "border-border-subtle bg-card",
-                        )}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          className={cn(
-                            "max-w-[180px] text-xs font-t3-medium",
-                            selected ? "text-primary-foreground" : "text-foreground-secondary",
-                          )}
-                        >
-                          {option.kind === "peer"
-                            ? gt`${{ label: option.label }} (Linked)`
-                            : option.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              ) : null}
-
-              {activeTarget === null ? (
-                <View testID="taskboard-no-environment">
-                  <EmptyState
-                    variant="card"
-                    title={gt`No environments connected`}
-                    detail={gt`Connect to an environment to view and manage its taskboard.`}
-                    actionLabel={gt`Environments`}
-                    onAction={() => navigation.navigate("SettingsEnvironments")}
-                  />
-                </View>
-              ) : snapshotError !== null && snapshot === null ? (
-                <View testID="taskboard-error">
-                  <EmptyState
-                    variant="card"
-                    title={gt`Could not load taskboard`}
-                    detail={snapshotError}
-                    actionLabel={gt`Retry`}
-                    onAction={handleRefresh}
-                  />
-                </View>
-              ) : (
-                <>
-                  {snapshotError !== null ? <ErrorBanner message={snapshotError} /> : null}
-
-                  {permissions.isReadOnly ? (
-                    <View testID="taskboard-readonly-notice">
-                      <Notice
-                        message={gt`Read-only linked environment. Viewing tasks and timelines only.`}
-                        icon="info.circle"
-                      />
-                    </View>
-                  ) : permissions.isPeerTarget ? (
-                    <Notice
-                      message={gt`Linked environment via ${{ host: activeTarget.hostLabel ?? "" }}. Direct connection is required to start threads or delete tasks.`}
-                      icon="info.circle"
-                    />
-                  ) : null}
-
-                  <TaskboardOverviewStrip summary={summary} />
-
-                  {activeTab === "todo" ? (
-                    <View className="gap-1.5">
-                      <View className="flex-row items-center gap-2">
-                        <View className="min-w-0 flex-1">
-                          <TextInput
-                            testID="taskboard-quick-entry-input"
-                            value={quickInput}
-                            onChangeText={(text) => {
-                              setQuickInput(text);
-                              if (quickError) setQuickError(null);
-                            }}
-                            editable={permissions.canCreate && !quickSubmitting}
-                            placeholder={
-                              permissions.canCreate
-                                ? gt`Quick add: @repo Title…`
-                                : gt`Read-only environment`
-                            }
-                            accessibilityLabel={gt`Quick add task`}
-                            returnKeyType="done"
-                            onSubmitEditing={() => void handleQuickCreate()}
-                            className="min-h-11 rounded-xl px-3.5 py-2 text-sm"
-                          />
-                        </View>
-                        <View testID="taskboard-quick-entry-submit">
-                          <Button
-                            size="compact"
-                            tone="primary"
-                            icon="plus"
-                            label={gt`Add`}
-                            loading={quickSubmitting}
-                            disabled={
-                              !permissions.canCreate || quickSubmitting || !quickInput.trim()
-                            }
-                            onPress={() => void handleQuickCreate()}
-                          />
-                        </View>
-                      </View>
-                      {quickError ? <ErrorBanner message={quickError} /> : null}
-                    </View>
-                  ) : null}
-
-                  {visibleTasks.length === 0 ? (
-                    <View testID="taskboard-empty">
+                  {activeTarget === null ? (
+                    <View testID="taskboard-no-environment">
                       <EmptyState
                         variant="card"
-                        title={
-                          searchText.trim() || effectiveRepoFilter
-                            ? gt`No matching tasks`
-                            : activeTab === "todo"
-                              ? gt`No to-do tasks`
-                              : activeTab === "doing"
-                                ? gt`Nothing in progress`
-                                : gt`No parked tasks`
-                        }
-                        detail={
-                          searchText.trim() || effectiveRepoFilter
-                            ? gt`Try clearing the search query or repository filter.`
-                            : activeTab === "todo"
-                              ? gt`Add a task above with an optional @repo prefix.`
-                              : activeTab === "doing"
-                                ? gt`Start a task from To do to see active work here.`
-                                : gt`Tasks paused with a reason will appear here.`
-                        }
+                        title={gt`No environments connected`}
+                        detail={gt`Connect to an environment to view and manage its taskboard.`}
+                        actionLabel={gt`Environments`}
+                        onAction={() => navigation.navigate("SettingsEnvironments")}
+                      />
+                    </View>
+                  ) : snapshotError !== null && snapshot === null ? (
+                    <View testID="taskboard-error">
+                      <EmptyState
+                        variant="card"
+                        title={gt`Could not load taskboard`}
+                        detail={snapshotError}
+                        actionLabel={gt`Retry`}
+                        onAction={handleRefresh}
                       />
                     </View>
                   ) : (
-                    <View className="gap-3">
-                      {visibleTasks.map((task) => (
-                        <TaskboardCard
-                          key={task.id}
-                          task={task}
-                          environmentId={activeTarget.environmentId}
-                          nowMs={nowMs}
-                          isLaunching={launchingTaskId === task.id}
-                          canLaunch={permissions.canLaunch}
-                          readOnly={permissions.isReadOnly}
-                          onOpen={openDetailModal}
-                          onLaunch={(selectedTask) => void handleLaunchTask(selectedTask)}
-                          onNavigateThread={handleNavigateThread}
+                    <>
+                      {snapshotError !== null ? <ErrorBanner message={snapshotError} /> : null}
+
+                      {permissions.isReadOnly ? (
+                        <View testID="taskboard-readonly-notice">
+                          <Notice
+                            message={gt`Read-only linked environment. Viewing tasks and timelines only.`}
+                            icon="info.circle"
+                          />
+                        </View>
+                      ) : permissions.isPeerTarget ? (
+                        <Notice
+                          message={gt`Linked environment via ${{ host: activeTarget.hostLabel ?? "" }}. Direct connection is required to start threads or delete tasks.`}
+                          icon="info.circle"
                         />
-                      ))}
-                    </View>
+                      ) : null}
+
+                      {renderedSections.length === 0 ? (
+                        <View testID="taskboard-empty">
+                          <EmptyState
+                            variant="card"
+                            title={
+                              searchText.trim() || effectiveRepoFilter
+                                ? gt`No matching tasks`
+                                : effectiveFilter === "todo"
+                                  ? gt`No to-do tasks`
+                                  : effectiveFilter === "doing"
+                                    ? gt`Nothing in progress`
+                                    : effectiveFilter === "parked"
+                                      ? gt`No parked tasks`
+                                      : effectiveFilter === "attention"
+                                        ? gt`Nothing waiting on you`
+                                        : gt`No active tasks`
+                            }
+                            detail={
+                              searchText.trim() || effectiveRepoFilter
+                                ? gt`Try clearing the search query or repository filter.`
+                                : effectiveFilter === "todo"
+                                  ? gt`Tap New to add a task with an optional #repo prefix.`
+                                  : effectiveFilter === "doing"
+                                    ? gt`Start a task from To do to see active work here.`
+                                    : effectiveFilter === "parked"
+                                      ? gt`Tasks paused with a reason will appear here.`
+                                      : effectiveFilter === "attention"
+                                        ? gt`Tasks needing approval, stalled, or blocked will appear here.`
+                                        : gt`Tap New to add your first task.`
+                            }
+                          />
+                        </View>
+                      ) : (
+                        renderedSections
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </ScreenScrollView>
+                </ScreenScrollView>
+              </Animated.View>
+            </GestureDetector>
           )}
         </ScreenContent>
       </ScreenScrollViewSurface>
 
+      {activeTarget !== null && snapshot !== null && !isInitialLoading && permissions.canCreate ? (
+        <View
+          testID="taskboard-fab"
+          style={{
+            position: "absolute",
+            right: 16,
+            bottom: Math.max(insets.bottom, 16) + 8,
+          }}
+        >
+          <FloatingActionButton
+            variant="extended"
+            tone="primary"
+            icon="plus"
+            label={gt({ context: "taskboard action" })`New`}
+            onPress={() => {
+              setQuickError(null);
+              setCreateModalOpen(true);
+            }}
+          />
+        </View>
+      ) : null}
+
       {rpcEnvironmentId ? (
         <>
+          <TaskboardQuickCreateModal
+            visible={createModalOpen && permissions.canCreate}
+            repos={snapshot?.repos ?? []}
+            defaultRepo={effectiveRepoFilter}
+            submitting={quickSubmitting}
+            error={quickError}
+            onClearError={() => setQuickError(null)}
+            onClose={() => {
+              setQuickError(null);
+              setCreateModalOpen(false);
+            }}
+            onSubmit={handleQuickCreate}
+          />
           <TaskboardDetailModal
             taskId={detailTaskId}
             environmentId={rpcEnvironmentId}

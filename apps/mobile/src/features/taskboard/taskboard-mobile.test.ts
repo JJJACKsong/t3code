@@ -1,7 +1,11 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   ProjectId,
+  ThreadId,
   emptyTaskboardLinkSummary,
   type TaskboardEvent,
   type TaskboardSnapshot,
@@ -14,6 +18,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { MessageResolver } from "../../i18n/messages";
 import {
+  buildMobileTaskboardSections,
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
   canTransitionTaskStatus,
@@ -34,9 +39,14 @@ import {
   resolveActiveTaskboardEnvironment,
   resolveCloseCommitDefault,
   resolveClosePrUrlDefaults,
+  resolveMobileTaskLiveState,
+  resolveMobileTaskRowInteraction,
+  resolveMobileTaskRowSummary,
   resolveMobileTaskboardPermissions,
   resolveTargetProjectForTask,
   selectVisibleDirectEnvironments,
+  stepTaskboardEnvironmentOption,
+  taskboardEnvironmentOptionKey,
 } from "./taskboard-mobile";
 
 const mockResolve = ((raw, vars) => {
@@ -92,11 +102,16 @@ function makeEvent(overrides: Partial<TaskboardEvent> = {}): TaskboardEvent {
 }
 
 describe("taskboard-mobile pure logic", () => {
-  it("parses @repo quick entry and rejects empty titles", () => {
+  it("parses @repo and #repo quick entry and rejects empty titles", () => {
     expect(parseQuickEntryInput("  @t3code  Fix mobile header  ")).toEqual({
       ok: true,
       repo: "t3code",
       title: "Fix mobile header",
+    });
+    expect(parseQuickEntryInput("  #social-ops  Audit pinned comments  ")).toEqual({
+      ok: true,
+      repo: "social-ops",
+      title: "Audit pinned comments",
     });
     expect(parseQuickEntryInput("Plain task", "fallback-repo")).toEqual({
       ok: true,
@@ -105,6 +120,7 @@ describe("taskboard-mobile pure logic", () => {
     });
     expect(parseQuickEntryInput("   ")).toEqual({ ok: false });
     expect(parseQuickEntryInput("@t3code")).toEqual({ ok: false });
+    expect(parseQuickEntryInput("#t3code")).toEqual({ ok: false });
   });
 
   it("filters, searches, counts, and sorts active & done tasks", () => {
@@ -683,5 +699,200 @@ describe("taskboard-mobile pure logic", () => {
       status: "resolved",
       option: expect.objectContaining({ kind: "direct", environmentId: env1 }),
     });
+  });
+
+  it("derives live task state, keeps grouped counts self-consistent, and handles row interactions", () => {
+    const nowMs = Date.parse("2026-12-22T12:00:00.000Z");
+    const makeShell = (overrides: Partial<EnvironmentThreadShell>): EnvironmentThreadShell =>
+      ({
+        environmentId: EnvironmentId.make("env-1"),
+        id: ThreadId.make("t-1"),
+        projectId: ProjectId.make("p-1"),
+        title: "Thread",
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+        pendingSubagentRequest: null,
+        pendingGuestMessageCount: 0,
+        pendingBackgroundTasks: [],
+        runningSubagentCount: 0,
+        latestRun: null,
+        runtime: null,
+        lastVisitedAt: null,
+        source: {},
+        ...overrides,
+      }) as EnvironmentThreadShell;
+
+    const approvalTask = makeTask({
+      id: 1,
+      status: "doing",
+      currentThreadId: "t-approval",
+      updatedAt: "2026-12-22T11:58:00.000Z",
+    });
+    const staleTask = makeTask({
+      id: 2,
+      status: "doing",
+      updatedAt: "2026-12-18T00:00:00.000Z",
+      nextStep: "Wait for device",
+    });
+    const blockedTask = makeTask({
+      id: 3,
+      status: "doing",
+      updatedAt: "2026-12-22T11:50:00.000Z",
+      linkSummary: {
+        ...emptyTaskboardLinkSummary(),
+        blockedByCount: 1,
+        unresolvedBlockerIds: [9],
+      },
+    });
+    const workingTask = makeTask({
+      id: 4,
+      status: "doing",
+      currentThreadId: "t-working",
+      updatedAt: "2026-12-22T11:55:00.000Z",
+    });
+    const reviewTask = makeTask({
+      id: 5,
+      status: "doing",
+      currentThreadId: "t-review",
+      updatedAt: "2026-12-22T11:45:00.000Z",
+    });
+    const fallbackDoingTask = makeTask({
+      id: 6,
+      status: "doing",
+      currentThreadId: "t-missing",
+      updatedAt: "2026-12-22T11:30:00.000Z",
+    });
+    const todoTask = makeTask({ id: 7, status: "todo" });
+    const parkedTask = makeTask({ id: 8, status: "parked", parkReason: "Paused" });
+    const doneTask = makeTask({ id: 9, status: "done" });
+
+    const shells = new Map<string, EnvironmentThreadShell>([
+      ["t-approval", makeShell({ id: ThreadId.make("t-approval"), hasPendingApprovals: true })],
+      [
+        "t-working",
+        makeShell({
+          id: ThreadId.make("t-working"),
+          runningSubagentCount: 2,
+          runtime: {
+            status: "running",
+            activeRunId: "run-1" as never,
+            activityStartedAt: "2026-12-22T11:56:00.000Z",
+            providerInstanceId: "codex" as never,
+            providerName: null,
+            lastError: null,
+            lastErrorClass: null,
+            lastErrorCode: null,
+            usageLimitResetAt: null,
+            updatedAt: "2026-12-22T11:59:00.000Z",
+          },
+        }),
+      ],
+      [
+        "t-review",
+        makeShell({
+          id: ThreadId.make("t-review"),
+          lastVisitedAt: "2026-12-22T11:00:00.000Z",
+          latestRun: {
+            runId: "run-2" as never,
+            status: "completed",
+            requestedAt: "2026-12-22T11:40:00.000Z",
+            startedAt: "2026-12-22T11:40:00.000Z",
+            completedAt: "2026-12-22T11:45:00.000Z",
+            assistantMessageId: null,
+          },
+        }),
+      ],
+    ]);
+
+    const sections = buildMobileTaskboardSections(
+      [
+        doneTask,
+        parkedTask,
+        todoTask,
+        fallbackDoingTask,
+        reviewTask,
+        workingTask,
+        blockedTask,
+        staleTask,
+        approvalTask,
+      ],
+      {
+        nowMs,
+        lookupThreadShell: (id) => shells.get(id) ?? null,
+        resolve: mockResolve,
+      },
+    );
+
+    expect(sections.attention.map((entry) => entry.task.id)).toEqual([1, 2, 3]);
+    expect(sections.attention.map((entry) => entry.live.visualState)).toEqual([
+      "approval",
+      "stale",
+      "blocked",
+    ]);
+    expect(sections.doing.map((entry) => entry.task.id)).toEqual([4, 5, 6]);
+    expect(sections.doing.map((entry) => entry.live.visualState)).toEqual([
+      "working",
+      "review",
+      "idle",
+    ]);
+    expect(sections.doing[0]?.live.elapsedLabel).toBe("4m");
+    expect(sections.doing[0]?.live.subagentCount).toBe(2);
+    expect(sections.todo.map((entry) => entry.task.id)).toEqual([7]);
+    expect(sections.parked.map((entry) => entry.task.id)).toEqual([8]);
+
+    // Strict count self-consistency: all = attention + doing + todo + parked
+    expect(sections.counts).toEqual({
+      all: 8,
+      attention: 3,
+      doing: 3,
+      todo: 1,
+      parked: 1,
+    });
+    expect(sections.counts.all).toBe(
+      sections.counts.attention +
+        sections.counts.doing +
+        sections.counts.todo +
+        sections.counts.parked,
+    );
+
+    expect(
+      resolveMobileTaskLiveState(fallbackDoingTask, null, nowMs, mockResolve).visualState,
+    ).toBe("idle");
+    expect(
+      resolveMobileTaskRowSummary(approvalTask, sections.attention[0]!.live, mockResolve),
+    ).toEqual({ text: "Waiting for your approval", tone: "warning" });
+    expect(
+      resolveMobileTaskRowSummary(blockedTask, sections.attention[2]!.live, mockResolve),
+    ).toEqual({ text: "Waiting on #9", tone: "warning" });
+    expect(resolveMobileTaskRowSummary(parkedTask, sections.parked[0]!.live, mockResolve)).toEqual({
+      text: "Parked: Paused",
+      tone: "warning",
+    });
+
+    // Row click interactions
+    expect(
+      resolveMobileTaskRowInteraction(approvalTask, { canLaunch: true, isReadOnly: false }),
+    ).toEqual({ rowAction: "thread", trailingAction: "details" });
+    expect(
+      resolveMobileTaskRowInteraction(todoTask, { canLaunch: true, isReadOnly: false }),
+    ).toEqual({ rowAction: "detail", trailingAction: "launch" });
+    expect(
+      resolveMobileTaskRowInteraction(todoTask, { canLaunch: false, isReadOnly: true }),
+    ).toEqual({ rowAction: "detail", trailingAction: "none" });
+    expect(
+      resolveMobileTaskRowInteraction(staleTask, { canLaunch: true, isReadOnly: false }),
+    ).toEqual({ rowAction: "detail", trailingAction: "details" });
+
+    // Environment swipe stepping wraps cleanly
+    const envOptions = mergeTaskboardEnvironmentOptions({
+      directEnvironments: [
+        { environmentId: EnvironmentId.make("env-1"), label: "Mac mini" },
+        { environmentId: EnvironmentId.make("env-2"), label: "MacBook Air" },
+      ],
+      peerHosts: [],
+    });
+    const firstKey = taskboardEnvironmentOptionKey(envOptions[0]!);
+    expect(stepTaskboardEnvironmentOption(envOptions, firstKey, 1)?.environmentId).toBe("env-2");
+    expect(stepTaskboardEnvironmentOption(envOptions, firstKey, -1)?.environmentId).toBe("env-2");
   });
 });

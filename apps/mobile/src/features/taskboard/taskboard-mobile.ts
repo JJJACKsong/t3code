@@ -3,7 +3,17 @@ import {
   matchTaskForThread,
   matchTasksForThread,
 } from "@t3tools/client-runtime/taskboard";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  formatWorkingDurationLabel,
+  resolveThreadWorkingStartedAt,
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+  type ThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import {
   parseTaskboardQuickEntry,
   type EnvironmentId,
@@ -32,8 +42,9 @@ export type QuickEntryParseResult =
 export function parseQuickEntryInput(raw: string, explicitRepo = ""): QuickEntryParseResult {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: false };
+  const normalized = trimmed.replace(/^#([^\s]+)/u, "@$1");
   try {
-    const parsed = parseTaskboardQuickEntry(trimmed, explicitRepo.trim());
+    const parsed = parseTaskboardQuickEntry(normalized, explicitRepo.trim());
     return { ok: true, title: parsed.title, repo: parsed.repo };
   } catch {
     return { ok: false };
@@ -818,4 +829,387 @@ export function resolveCloseCommitDefault(input: {
     autoFilledFromHead: head.length > 0,
     latestHeadSha: head.length > 0 ? head : null,
   };
+}
+
+export type TaskboardFilterTab = "all" | "attention" | "doing" | "todo" | "parked";
+export type TaskboardSectionKey = "attention" | "doing" | "todo" | "parked";
+
+export type MobileTaskVisualState =
+  | "approval"
+  | "input"
+  | "action"
+  | "request"
+  | "failed"
+  | "limited"
+  | "stale"
+  | "blocked"
+  | "working"
+  | "review"
+  | "idle"
+  | "todo"
+  | "parked";
+
+export interface MobileTaskLiveState {
+  readonly visualState: MobileTaskVisualState;
+  readonly needsAttention: boolean;
+  readonly hasLiveThread: boolean;
+  readonly elapsedLabel: string | null;
+  readonly subagentCount: number;
+  readonly threadStatus: ThreadListStatus | null;
+}
+
+export interface MobileTaskRowEntry {
+  readonly task: TaskboardTask;
+  readonly live: MobileTaskLiveState;
+}
+
+export interface MobileTaskboardSections {
+  readonly attention: ReadonlyArray<MobileTaskRowEntry>;
+  readonly doing: ReadonlyArray<MobileTaskRowEntry>;
+  readonly todo: ReadonlyArray<MobileTaskRowEntry>;
+  readonly parked: ReadonlyArray<MobileTaskRowEntry>;
+  readonly counts: {
+    readonly all: number;
+    readonly attention: number;
+    readonly doing: number;
+    readonly todo: number;
+    readonly parked: number;
+  };
+}
+
+export function resolveMobileTaskLiveState(
+  task: Pick<TaskboardTask, "status" | "updatedAt" | "currentThreadId" | "linkSummary">,
+  threadShell: EnvironmentThreadShell | null,
+  nowMs: number,
+  resolve: MessageResolver,
+): MobileTaskLiveState {
+  if (task.status === "todo") {
+    return {
+      visualState: "todo",
+      needsAttention: false,
+      hasLiveThread: false,
+      elapsedLabel: null,
+      subagentCount: 0,
+      threadStatus: null,
+    };
+  }
+  if (task.status === "parked" || task.status === "done") {
+    return {
+      visualState: "parked",
+      needsAttention: false,
+      hasLiveThread: false,
+      elapsedLabel: null,
+      subagentCount: 0,
+      threadStatus: null,
+    };
+  }
+
+  const stale = isStaleDoingTask(task, nowMs);
+  const blocked = task.linkSummary.unresolvedBlockerIds.length > 0;
+  const hasLinkedThread = task.currentThreadId.trim().length > 0;
+  const liveShell = hasLinkedThread ? threadShell : null;
+
+  if (liveShell !== null) {
+    const threadStatus = resolveThreadListRowStatus(liveShell);
+    const subagentCount = liveShell.runningSubagentCount ?? 0;
+
+    if (
+      threadStatus === "approval" ||
+      threadStatus === "input" ||
+      threadStatus === "action" ||
+      threadStatus === "request" ||
+      threadStatus === "failed" ||
+      threadStatus === "limited"
+    ) {
+      return {
+        visualState: threadStatus,
+        needsAttention: true,
+        hasLiveThread: true,
+        elapsedLabel: null,
+        subagentCount,
+        threadStatus,
+      };
+    }
+
+    if (stale) {
+      return {
+        visualState: "stale",
+        needsAttention: true,
+        hasLiveThread: true,
+        elapsedLabel: null,
+        subagentCount,
+        threadStatus,
+      };
+    }
+
+    if (blocked) {
+      return {
+        visualState: "blocked",
+        needsAttention: true,
+        hasLiveThread: true,
+        elapsedLabel: null,
+        subagentCount,
+        threadStatus,
+      };
+    }
+
+    if (threadStatus === "working" || threadStatus === "preparing") {
+      const startedAt = resolveThreadWorkingStartedAt(liveShell);
+      const startedAtMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+      const elapsedLabel = Number.isFinite(startedAtMs)
+        ? formatWorkingDurationLabel(Math.max(0, nowMs - startedAtMs), resolve)
+        : null;
+      return {
+        visualState: "working",
+        needsAttention: false,
+        hasLiveThread: true,
+        elapsedLabel,
+        subagentCount,
+        threadStatus,
+      };
+    }
+
+    if (hasUnseenCompletion(liveShell)) {
+      return {
+        visualState: "review",
+        needsAttention: false,
+        hasLiveThread: true,
+        elapsedLabel: null,
+        subagentCount,
+        threadStatus,
+      };
+    }
+
+    return {
+      visualState: "idle",
+      needsAttention: false,
+      hasLiveThread: true,
+      elapsedLabel: null,
+      subagentCount,
+      threadStatus,
+    };
+  }
+
+  if (stale) {
+    return {
+      visualState: "stale",
+      needsAttention: true,
+      hasLiveThread: false,
+      elapsedLabel: null,
+      subagentCount: 0,
+      threadStatus: null,
+    };
+  }
+  if (blocked) {
+    return {
+      visualState: "blocked",
+      needsAttention: true,
+      hasLiveThread: false,
+      elapsedLabel: null,
+      subagentCount: 0,
+      threadStatus: null,
+    };
+  }
+  return {
+    visualState: "idle",
+    needsAttention: false,
+    hasLiveThread: false,
+    elapsedLabel: null,
+    subagentCount: 0,
+    threadStatus: null,
+  };
+}
+
+function attentionUrgencyRank(visualState: MobileTaskVisualState): number {
+  switch (visualState) {
+    case "approval":
+    case "input":
+    case "action":
+      return 0;
+    case "request":
+      return 1;
+    case "failed":
+    case "limited":
+      return 2;
+    case "stale":
+      return 3;
+    case "blocked":
+      return 4;
+    default:
+      return 5;
+  }
+}
+
+export function buildMobileTaskboardSections(
+  tasks: ReadonlyArray<TaskboardTask>,
+  input: {
+    readonly repoFilter?: string;
+    readonly searchQuery?: string;
+    readonly nowMs: number;
+    readonly lookupThreadShell: (threadId: string) => EnvironmentThreadShell | null;
+    readonly resolve: MessageResolver;
+  },
+): MobileTaskboardSections {
+  const repo = input.repoFilter?.trim() ?? "";
+  const query = input.searchQuery ?? "";
+  const attention: MobileTaskRowEntry[] = [];
+  const doing: MobileTaskRowEntry[] = [];
+  const todo: MobileTaskRowEntry[] = [];
+  const parked: MobileTaskRowEntry[] = [];
+
+  for (const task of tasks) {
+    if (task.status === "done") continue;
+    if (repo && task.repo !== repo) continue;
+    if (!matchesTaskSearchQuery(task, query)) continue;
+
+    const trimmedThreadId = task.currentThreadId.trim();
+    const shell =
+      task.status === "doing" && trimmedThreadId.length > 0
+        ? input.lookupThreadShell(trimmedThreadId)
+        : null;
+    const live = resolveMobileTaskLiveState(task, shell, input.nowMs, input.resolve);
+    const entry: MobileTaskRowEntry = { task, live };
+
+    if (task.status === "doing") {
+      if (live.needsAttention) attention.push(entry);
+      else doing.push(entry);
+    } else if (task.status === "todo") {
+      todo.push(entry);
+    } else {
+      parked.push(entry);
+    }
+  }
+
+  const bySortOrder = (a: MobileTaskRowEntry, b: MobileTaskRowEntry) =>
+    a.task.sortOrder - b.task.sortOrder || a.task.id - b.task.id;
+
+  attention.sort(
+    (a, b) =>
+      attentionUrgencyRank(a.live.visualState) - attentionUrgencyRank(b.live.visualState) ||
+      bySortOrder(a, b),
+  );
+  doing.sort(bySortOrder);
+  todo.sort(bySortOrder);
+  parked.sort(bySortOrder);
+
+  return {
+    attention,
+    doing,
+    todo,
+    parked,
+    counts: {
+      all: attention.length + doing.length + todo.length + parked.length,
+      attention: attention.length,
+      doing: doing.length,
+      todo: todo.length,
+      parked: parked.length,
+    },
+  };
+}
+
+export function resolveMobileTaskRowSummary(
+  task: Pick<
+    TaskboardTask,
+    "status" | "parkReason" | "nextStep" | "currentThreadTitle" | "linkSummary"
+  >,
+  live: Pick<MobileTaskLiveState, "visualState">,
+  resolve: MessageResolver,
+): { readonly text: string; readonly tone: "warning" | "danger" | "muted" } | null {
+  switch (live.visualState) {
+    case "approval":
+      return { text: resolve(msg`Waiting for your approval`), tone: "warning" };
+    case "input":
+      return { text: resolve(msg`Waiting for your answer`), tone: "warning" };
+    case "action":
+      return { text: resolve(msg`Needs your action`), tone: "warning" };
+    case "request":
+      return { text: resolve(msg`Guest message waiting`), tone: "warning" };
+    case "failed":
+      return { text: resolve(msg`Last run failed`), tone: "danger" };
+    case "limited":
+      return { text: resolve(msg`Hit usage limit`), tone: "warning" };
+    default:
+      break;
+  }
+
+  const blockerIds = task.linkSummary.unresolvedBlockerIds;
+  if (blockerIds.length > 0 && live.visualState === "blocked") {
+    return {
+      text:
+        blockerIds.length === 1
+          ? resolve(msg`Waiting on #${{ id: blockerIds[0]! }}`)
+          : resolve(
+              msg`Waiting on #${{ id: blockerIds[0]! }} +${{ extra: blockerIds.length - 1 }}`,
+            ),
+      tone: "warning",
+    };
+  }
+
+  if (live.visualState === "stale") {
+    if (blockerIds.length > 0) {
+      return {
+        text:
+          blockerIds.length === 1
+            ? resolve(msg`Waiting on #${{ id: blockerIds[0]! }}`)
+            : resolve(
+                msg`Waiting on #${{ id: blockerIds[0]! }} +${{ extra: blockerIds.length - 1 }}`,
+              ),
+        tone: "danger",
+      };
+    }
+    const nextStep = task.nextStep.trim();
+    return {
+      text: nextStep
+        ? resolve(msg`Stale · ${{ step: nextStep }}`)
+        : resolve(msg`No updates in over 3 days`),
+      tone: "danger",
+    };
+  }
+
+  if (task.status === "parked" && task.parkReason.trim()) {
+    return { text: resolve(msg`Parked: ${{ reason: task.parkReason.trim() }}`), tone: "warning" };
+  }
+  if (task.nextStep.trim()) {
+    return { text: task.nextStep.trim(), tone: "muted" };
+  }
+  if (task.currentThreadTitle.trim()) {
+    return { text: task.currentThreadTitle.trim(), tone: "muted" };
+  }
+  return null;
+}
+
+export function resolveMobileTaskRowInteraction(
+  task: Pick<TaskboardTask, "status" | "currentThreadId">,
+  permissions: Pick<MobileTaskboardPermissions, "canLaunch" | "isReadOnly">,
+): {
+  readonly rowAction: "thread" | "detail";
+  readonly trailingAction: "details" | "launch" | "none";
+} {
+  const hasActiveThread = task.status !== "done" && task.currentThreadId.trim().length > 0;
+  if (hasActiveThread) {
+    return { rowAction: "thread", trailingAction: "details" };
+  }
+  if (task.status === "todo") {
+    return {
+      rowAction: "detail",
+      trailingAction: !permissions.isReadOnly && permissions.canLaunch ? "launch" : "none",
+    };
+  }
+  return { rowAction: "detail", trailingAction: "details" };
+}
+
+export function taskboardEnvironmentOptionKey(option: TaskboardEnvironmentOption): string {
+  return `${option.kind}:${option.hostEnvironmentId ?? ""}:${option.environmentId}`;
+}
+
+export function stepTaskboardEnvironmentOption(
+  options: ReadonlyArray<TaskboardEnvironmentOption>,
+  currentKey: string,
+  direction: 1 | -1,
+): TaskboardEnvironmentOption | null {
+  if (options.length < 2) return null;
+  const index = options.findIndex((option) => taskboardEnvironmentOptionKey(option) === currentKey);
+  const baseIndex = index === -1 ? 0 : index;
+  const nextIndex = (baseIndex + direction + options.length) % options.length;
+  return options[nextIndex] ?? null;
 }

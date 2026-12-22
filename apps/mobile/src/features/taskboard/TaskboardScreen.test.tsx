@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
 import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
@@ -8,6 +9,7 @@ import {
   type TaskboardSnapshot,
   type TaskboardTask,
 } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act, createElement, useImperativeHandle, type ReactNode, type Ref } from "react";
@@ -74,6 +76,7 @@ const mocks = vi.hoisted(() => ({
       isScratch: false,
     },
   ],
+  threadShells: [] as ReadonlyArray<EnvironmentThreadShell>,
   runAtomCommand: vi.fn(),
   scrollTo: vi.fn(),
   detailScroll: {} as MockScrollView,
@@ -151,30 +154,81 @@ vi.mock("expo-clipboard", () => ({
   setStringAsync: vi.fn(async () => {}),
 }));
 
-vi.mock("gt-react-native", () => ({
-  msg: (text: string) => text,
-  useGT: () => (text: string, vars?: Record<string, string | number>) =>
-    vars ? text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? "")) : text,
-  useMessages: () => (text: string, vars?: Record<string, string | number>) =>
-    vars ? text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? "")) : text,
-}));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
+});
 
 vi.mock("../../components/ui/AppActivityIndicator", () => ({
   AppActivityIndicator: () => createElement("span", { "data-testid": "spinner" }, "loading"),
 }));
 
+vi.mock("react-native-gesture-handler", () => {
+  const createPan = () => {
+    const gesture = {
+      enabled: () => gesture,
+      hitSlop: () => gesture,
+      activeOffsetX: () => gesture,
+      failOffsetY: () => gesture,
+      onUpdate: () => gesture,
+      onEnd: () => gesture,
+      onFinalize: () => gesture,
+    };
+    return gesture;
+  };
+  return {
+    Gesture: { Pan: createPan },
+    GestureDetector: (props: { children?: ReactNode }) =>
+      createElement("div", null, props.children),
+  };
+});
+
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: (props: { testID?: string; children?: ReactNode }) =>
+      createElement("div", { "data-testid": props.testID }, props.children),
+  },
+  runOnJS: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+  useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+  useSharedValue: <T,>(initial: T) => ({
+    get: () => initial,
+    set: () => {},
+  }),
+  withSpring: <T,>(value: T) => value,
+}));
+
+vi.mock("../../components/ui/FloatingActionButton", () => ({
+  FloatingActionButton: (props: { label: string; onPress: () => void; disabled?: boolean }) =>
+    createElement(
+      "button",
+      {
+        type: "button",
+        "aria-label": props.label,
+        disabled: Boolean(props.disabled),
+        onClick: props.disabled ? undefined : props.onPress,
+      },
+      props.label,
+    ),
+}));
+
 vi.mock("../../components/ui/AppBar", () => ({
   AppBar: (props: {
     title: string;
+    titleContent?: ReactNode;
     subtitle?: string | null;
     actions?: ReadonlyArray<{ accessibilityLabel: string; onPress: () => void }>;
+    menus?: ReadonlyArray<{
+      title: string;
+      items: ReadonlyArray<{ id: string; title: string; selected?: boolean; onPress: () => void }>;
+    }>;
     refresh?: { accessibilityLabel: string; disabled?: boolean; onPress: () => void };
     search?: { value: string; onChangeText: (value: string) => void; placeholder: string };
   }) =>
     createElement(
       "header",
       { "data-testid": "app-bar" },
-      createElement("span", null, props.title),
+      props.titleContent ?? createElement("span", null, props.title),
       props.subtitle ? createElement("span", null, ` - ${props.subtitle}`) : null,
       props.search
         ? createElement("input", {
@@ -185,6 +239,25 @@ vi.mock("../../components/ui/AppBar", () => ({
               props.search?.onChangeText(event.target.value),
           })
         : null,
+      ...(props.menus ?? []).map((menu) =>
+        createElement(
+          "div",
+          { key: menu.title, "data-testid": "appbar-menu", "aria-label": menu.title },
+          ...menu.items.map((item) =>
+            createElement(
+              "button",
+              {
+                key: item.id,
+                type: "button",
+                "data-menu-action-id": item.id,
+                "aria-pressed": Boolean(item.selected),
+                onClick: item.onPress,
+              },
+              item.title,
+            ),
+          ),
+        ),
+      ),
       props.refresh
         ? createElement(
             "button",
@@ -204,6 +277,7 @@ vi.mock("../../components/ui/AppBar", () => ({
           {
             key: action.accessibilityLabel,
             type: "button",
+            "data-testid": "appbar-action",
             "aria-label": action.accessibilityLabel,
             onClick: action.onPress,
           },
@@ -365,6 +439,7 @@ vi.mock("../../lib/uuid", () => ({
 
 vi.mock("../../state/entities", () => ({
   useProjects: () => mocks.projects,
+  useThreadShells: () => mocks.threadShells,
 }));
 
 vi.mock("../../state/projects", () => ({
@@ -583,6 +658,7 @@ describe("TaskboardScreen", () => {
     mocks.detailQuery.error = null;
     mocks.detailQuery.isPending = false;
     mocks.detailQuery.refresh.mockClear();
+    mocks.threadShells = [];
     mocks.peerHostsState = {
       directEnvironments: [{ environmentId: "env-1" as EnvironmentId, label: "Mac Studio" }],
       reconnectingDirectEnvironments: [],
@@ -623,12 +699,30 @@ describe("TaskboardScreen", () => {
     await mounted.unmount();
   });
 
-  it("renders groups, filters, quick entry, launch draft, detail actions, and done reopen", async () => {
+  it("renders grouped compact rows, live status aggregation, FAB quick create, click-to-thread, and done reopen", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
 
     const snapshot = sampleSnapshot();
     mocks.snapshotResult = AsyncResult.success(snapshot);
+    mocks.threadShells = [
+      {
+        environmentId: EnvironmentId.make("env-1"),
+        id: ThreadId.make("thread-99"),
+        projectId: ProjectId.make("proj-1"),
+        title: "Timeline session",
+        hasPendingApprovals: true,
+        hasPendingUserInput: false,
+        pendingSubagentRequest: null,
+        pendingGuestMessageCount: 0,
+        pendingBackgroundTasks: [],
+        runningSubagentCount: 1,
+        latestRun: null,
+        runtime: null,
+        lastVisitedAt: null,
+        source: {},
+      } as unknown as EnvironmentThreadShell,
+    ];
     mocks.detailQuery.data = {
       task: snapshot.tasks[0]!,
       events: [
@@ -657,17 +751,92 @@ describe("TaskboardScreen", () => {
     ));
     await mounted.render();
 
-    // Overview strip & To do tab active by default
-    expect(mounted.host.textContent).toContain("25% done");
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-101"]')).not.toBeNull();
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).toBeNull();
+    // Overview strip is gone; active count badge and strictly consistent filter chips are shown.
+    expect(mounted.host.textContent).not.toContain("25% done");
+    expect(
+      mounted.host.querySelector('[data-testid="taskboard-active-count-badge"]')?.textContent,
+    ).toBe("3");
+    expect(mounted.host.querySelector('[data-testid="taskboard-filter-all"]')?.textContent).toBe(
+      "All 3",
+    );
+    expect(
+      mounted.host.querySelector('[data-testid="taskboard-filter-attention"]')?.textContent,
+    ).toBe("Needs you 1");
+    expect(mounted.host.querySelector('[data-testid="taskboard-filter-doing"]')?.textContent).toBe(
+      "In progress 0",
+    );
+    expect(mounted.host.querySelector('[data-testid="taskboard-filter-todo"]')?.textContent).toBe(
+      "To do 1",
+    );
+    expect(mounted.host.querySelector('[data-testid="taskboard-filter-parked"]')?.textContent).toBe(
+      "Parked 1",
+    );
 
-    // Quick entry with @repo syntax
+    // Attention task with pending approval is pinned top; parked task is collapsed by default.
+    expect(
+      mounted.host.querySelector('[data-testid="taskboard-section-attention"]'),
+    ).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-102"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-102"]')?.textContent).toContain(
+      "Waiting for your approval",
+    );
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-101"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-103"]')).toBeNull();
+
+    // Expand parked section in All view
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-section-toggle-parked"]')
+        ?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-103"]')).not.toBeNull();
+    expect(mounted.host.textContent).toContain("Waiting on server schema");
+
+    // Clicking active row with linked thread navigates directly to that thread.
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-row-main-102"]')
+        ?.click();
+    });
+    expect(mocks.navDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "PUSH",
+        payload: {
+          name: "Thread",
+          params: { environmentId: "env-1", threadId: "thread-99" },
+        },
+      }),
+    );
+
+    // Trailing ⋯ button on linked row opens full detail modal.
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-row-details-102"]')
+        ?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-detail-modal"]')).not.toBeNull();
+    await act(async () => {
+      const closeBtn = Array.from(
+        mounted.host.querySelectorAll<HTMLButtonElement>('[data-testid="sheet-header"] button'),
+      ).find((button) => button.textContent === "Close");
+      closeBtn?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-detail-modal"]')).toBeNull();
+
+    // Open Quick Create modal from bottom-right FAB and submit with #repo prefix
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-fab"] button')
+        ?.click();
+    });
+    expect(
+      mounted.host.querySelector('[data-testid="taskboard-quick-create-modal"]'),
+    ).not.toBeNull();
     const quickInput = mounted.host.querySelector<HTMLInputElement>(
       '[data-testid="taskboard-quick-entry-input"]',
     )!;
     await act(async () => {
-      setInputValue(quickInput, "@mobile Fix swipe");
+      setInputValue(quickInput, "#mobile Fix swipe");
     });
     await act(async () => {
       mounted.host
@@ -688,13 +857,11 @@ describe("TaskboardScreen", () => {
       expect.anything(),
     );
 
-    // Launch task into pre-filled mobile draft flow
-    const card = mounted.host.querySelector('[data-testid="taskboard-card-101"]')!;
-    const startButton = Array.from(card.querySelectorAll("button")).find(
-      (button) => button.textContent === "Start",
-    )!;
+    // Launch todo task into pre-filled mobile draft via compact trailing ▶ button
     await act(async () => {
-      startButton.click();
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-row-launch-101"]')
+        ?.click();
     });
     expect(mocks.createNewTaskDraft).toHaveBeenCalledWith({
       environmentId: "env-1",
@@ -720,24 +887,19 @@ describe("TaskboardScreen", () => {
       }),
     );
 
-    // Switch to In progress and Parked tabs
-    await act(async () => {
-      mounted.host.querySelector<HTMLButtonElement>('[data-testid="segment-doing"]')?.click();
-    });
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).not.toBeNull();
-    expect(mocks.scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ y: 0 }));
-
-    await act(async () => {
-      mounted.host.querySelector<HTMLButtonElement>('[data-testid="segment-parked"]')?.click();
-    });
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-103"]')).not.toBeNull();
-    expect(mounted.host.textContent).toContain("Waiting on server schema");
-
-    // Open Done modal & reopen task
+    // Filter chips scroll back to top
     await act(async () => {
       mounted.host
-        .querySelector<HTMLButtonElement>('[data-testid="taskboard-done-button"]')
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-filter-parked"]')
         ?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-103"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-101"]')).toBeNull();
+    expect(mocks.scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ y: 0 }));
+
+    // Open Done modal from AppBar action & reopen task
+    await act(async () => {
+      mounted.host.querySelector<HTMLButtonElement>('[data-testid="appbar-action"]')?.click();
     });
     expect(mounted.host.querySelector('[data-testid="taskboard-done-modal"]')).not.toBeNull();
     await act(async () => {
@@ -1029,14 +1191,14 @@ describe("TaskboardScreen", () => {
     await mounted.render();
 
     expect(mounted.host.querySelector('[data-testid="taskboard-readonly-notice"]')).not.toBeNull();
-    const quickInput = mounted.host.querySelector<HTMLInputElement>(
-      '[data-testid="taskboard-quick-entry-input"]',
-    )!;
-    expect(quickInput.disabled).toBe(true);
-    const card = mounted.host.querySelector('[data-testid="taskboard-card-101"]')!;
-    expect(card.textContent).not.toContain("Start");
+    expect(mounted.host.querySelector('[data-testid="taskboard-fab"]')).toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-launch-101"]')).toBeNull();
     mocks.detailQuery.data = { task: sampleTask(), events: [], links: [] };
-    await act(async () => card.querySelector("button")!.click());
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-row-main-101"]')
+        ?.click();
+    });
     expect(mounted.host.querySelector('[data-testid="taskboard-jump-fields"]')).not.toBeNull();
     expect(mounted.host.querySelector('[data-testid="taskboard-jump-append"]')).toBeNull();
     expect(mounted.host.querySelector('[data-testid="taskboard-jump-latest"]')).toBeNull();
@@ -1126,10 +1288,9 @@ describe("TaskboardScreen", () => {
     ));
     await mounted.render();
 
-    const menu = mounted.host.querySelector('[data-testid="list-filter-menu"]')!;
-    expect(menu.getAttribute("data-label")).toBe("All repos (2)");
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-101"]')).not.toBeNull();
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).not.toBeNull();
+    const menu = mounted.host.querySelector('[data-testid="appbar-menu"]')!;
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-101"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-102"]')).not.toBeNull();
 
     const teamOption = menu.querySelector<HTMLButtonElement>(
       `[data-menu-action-id='${JSON.stringify("team")}']`,
@@ -1140,9 +1301,8 @@ describe("TaskboardScreen", () => {
     });
 
     expect(mocks.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ y: 0 }));
-    expect(menu.getAttribute("data-label")).toBe("team (1)");
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-101"]')).not.toBeNull();
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-101"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-102"]')).toBeNull();
 
     const clearButton = mounted.host.querySelector<HTMLButtonElement>(
       '[data-testid="taskboard-repo-filter-clear"]',
@@ -1151,8 +1311,7 @@ describe("TaskboardScreen", () => {
       clearButton.click();
     });
 
-    expect(menu.getAttribute("data-label")).toBe("All repos (2)");
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-102"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-102"]')).not.toBeNull();
     await mounted.unmount();
   });
 
@@ -1364,14 +1523,16 @@ describe("TaskboardScreen", () => {
       <TaskboardScreen route={{ key: "board", name: "Taskboard", params: undefined } as never} />
     ));
     await mounted.render();
-    expect(mounted.host.querySelector('[data-testid="app-bar"]')?.textContent).toContain(
-      "Mac Studio",
-    );
+    expect(
+      mounted.host
+        .querySelector('[data-testid="taskboard-env-pill-env-1"]')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
 
     // Open task detail modal before connection jitter.
     await act(async () => {
       mounted.host
-        .querySelector<HTMLButtonElement>('[data-testid="taskboard-card-101"] button')
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-row-main-101"]')
         ?.click();
     });
     expect(mounted.host.querySelector('[data-testid="taskboard-detail-modal"]')).not.toBeNull();
@@ -1387,12 +1548,14 @@ describe("TaskboardScreen", () => {
     };
     await mounted.render();
 
-    expect(mounted.host.querySelector('[data-testid="app-bar"]')?.textContent).toContain(
-      "Mac Studio",
-    );
+    expect(
+      mounted.host
+        .querySelector('[data-testid="taskboard-env-pill-env-1"]')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
     expect(mounted.host.querySelector('[data-testid="taskboard-loading"]')).toBeNull();
     expect(mounted.host.querySelector('[data-testid="taskboard-no-environment"]')).toBeNull();
-    expect(mounted.host.querySelector('[data-testid="taskboard-card-101"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-101"]')).not.toBeNull();
     expect(mounted.host.querySelector('[data-testid="taskboard-detail-modal"]')).not.toBeNull();
 
     await mounted.unmount();
@@ -1463,12 +1626,13 @@ describe("TaskboardScreen", () => {
     await mounted.unmount();
   });
 
-  it("renders read-only link badges on cards and navigates between linked tasks in detail modal", async () => {
+  it("surfaces blocker summary on compact rows and navigates between linked tasks in detail modal", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
 
     const taskWithLinks = sampleTask({
       id: 101,
+      status: "doing",
       title: "Primary task",
       linkSummary: {
         blockedByCount: 1,
@@ -1504,15 +1668,19 @@ describe("TaskboardScreen", () => {
     ));
     await mounted.render();
 
-    const badges = mounted.host.querySelector('[data-testid="taskboard-card-links-101"]');
-    expect(badges).not.toBeNull();
-    expect(badges?.textContent).toContain("Waiting on #102");
-    expect(badges?.textContent).toContain("Mutual #103");
-    expect(badges?.textContent).toContain("Related 2");
+    // Link badges stay out of the compact list row, while unresolved blockers lift the row into Needs you.
+    expect(mounted.host.querySelector('[data-testid="taskboard-card-links-101"]')).toBeNull();
+    const attentionSection = mounted.host.querySelector(
+      '[data-testid="taskboard-section-attention"]',
+    );
+    expect(attentionSection?.querySelector('[data-testid="taskboard-row-101"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[data-testid="taskboard-row-101"]')?.textContent).toContain(
+      "Waiting on #102",
+    );
 
     await act(async () => {
       mounted.host
-        .querySelector<HTMLButtonElement>('[data-testid="taskboard-card-101"] button')
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-row-main-101"]')
         ?.click();
     });
     expect(mounted.host.querySelector('[data-testid="taskboard-detail-links"]')).not.toBeNull();
