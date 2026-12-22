@@ -57,6 +57,7 @@ export const RoomEntryKind = Schema.Literals([
   "turn_summary",
   "agent_post",
   "lead_feed",
+  "owner_message",
   "handoff_proposal",
   "whiteboard_update",
   "watermark",
@@ -191,10 +192,13 @@ export const ProjectRoomSeat = Schema.Struct({
   contextBoundaryAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   handoffInFlightGen: Schema.optional(Schema.NullOr(PositiveInt)),
   handoffClientRequestId: Schema.optional(Schema.NullOr(Schema.String)),
+  handoffAttemptId: Schema.optional(Schema.NullOr(Schema.String)),
   handoffRunId: Schema.optional(Schema.NullOr(Schema.String)),
   handoffPendingSeq: Schema.optional(Schema.NullOr(NonNegativeInt)),
   pendingHandoffMode: Schema.optional(Schema.NullOr(Schema.Literals(["handoff", "clean"]))),
   pendingHandoffNote: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingHandoffCard: Schema.optional(Schema.NullOr(SeatHandoffCardInput)),
+  pendingHandoffArtifactRefs: Schema.optional(Schema.NullOr(Schema.Array(ProjectRoomArtifactRef))),
   suppressNextDelta: Schema.optional(Schema.Boolean),
   lastActiveAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   contextPolicy: Schema.optional(Schema.NullOr(RoomContextPolicy)),
@@ -280,6 +284,14 @@ export const ProjectRoomSummary = Schema.Struct({
   latestSeq: NonNegativeInt,
   leadThreadId: ThreadId,
   seatThreadIds: Schema.Array(ThreadId),
+  seatThreadRefs: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        threadId: ThreadId,
+      }),
+    ),
+  ),
 });
 export type ProjectRoomSummary = typeof ProjectRoomSummary.Type;
 
@@ -491,6 +503,7 @@ export const ProjectRoomSendSeatInput = Schema.Struct({
   text: Schema.String.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue"])),
+  clientRequestId: Schema.optional(Schema.String),
 });
 export type ProjectRoomSendSeatInput = typeof ProjectRoomSendSeatInput.Type;
 
@@ -518,9 +531,10 @@ export type ProjectRoomHandoffSeatInput = typeof ProjectRoomHandoffSeatInput.Typ
 export const ProjectRoomHandoffSeatResult = Schema.Struct({
   seatId: RoomSeatId,
   contextGeneration: PositiveInt,
-  status: Schema.optional(Schema.Literals(["completed", "queued"])),
+  status: Schema.optional(Schema.Literals(["completed", "queued", "started"])),
   runId: Schema.optional(Schema.NullOr(Schema.String)),
   clientRequestId: Schema.optional(Schema.String),
+  attemptId: Schema.optional(Schema.String),
   contextMode: Schema.optional(Schema.Literals(["handoff", "clean"])),
   handoffCard: Schema.optional(Schema.NullOr(SeatHandoffCard)),
   entry: ProjectRoomEntry,

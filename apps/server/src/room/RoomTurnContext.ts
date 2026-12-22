@@ -1,4 +1,10 @@
-import { ROOM_DELTA_MAX_ITEMS, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import {
+  ROOM_DELTA_MAX_ITEMS,
+  type EnvironmentId,
+  type MessageId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { buildCompactRoomDelta } from "./RoomDeltaBuilder.ts";
@@ -21,6 +27,8 @@ export const prepareRoomDeltaForProviderTurn = Effect.fn(
   readonly roomStore: RoomStore.RoomStoreShape;
   readonly environmentId?: EnvironmentId | undefined;
   readonly threadId: ThreadId;
+  readonly messageId?: MessageId | undefined;
+  readonly runId?: RunId | undefined;
 }) {
   const found = yield* input.roomStore.findActiveSeatByThread(input.threadId, input.environmentId);
   if (found === null) {
@@ -28,12 +36,16 @@ export const prepareRoomDeltaForProviderTurn = Effect.fn(
   }
 
   const { room, seat } = found;
-  if (seat.suppressNextDelta === true) {
-    yield* input.roomStore.clearSeatSuppressNextDelta({
+  if (input.messageId !== undefined || input.runId !== undefined) {
+    const suppressForTurn = yield* input.roomStore.shouldSuppressDeltaForTurn({
       roomId: room.id,
       seatId: seat.seatId,
+      messageId: input.messageId,
+      runId: input.runId,
     });
-    return null;
+    if (suppressForTurn) {
+      return null;
+    }
   }
   const latestSeq = yield* input.roomStore.getLatestSeq(room.id);
   const directoryChanged = room.directoryVersion > seat.directoryVersionSeen;
@@ -94,6 +106,8 @@ export const appendRoomDeltaForProviderTurn = Effect.fn(
   readonly roomStore: RoomStore.RoomStoreShape;
   readonly environmentId?: EnvironmentId | undefined;
   readonly threadId: ThreadId;
+  readonly messageId?: MessageId | undefined;
+  readonly runId?: RunId | undefined;
   readonly text: string;
 }) {
   if (input.text.includes("<t3_room_delta ")) {
@@ -103,6 +117,8 @@ export const appendRoomDeltaForProviderTurn = Effect.fn(
     roomStore: input.roomStore,
     environmentId: input.environmentId,
     threadId: input.threadId,
+    messageId: input.messageId,
+    runId: input.runId,
   });
   if (prepared === null) {
     return input.text;

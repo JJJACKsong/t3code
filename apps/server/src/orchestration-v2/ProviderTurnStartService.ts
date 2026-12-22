@@ -3352,6 +3352,8 @@ export const layer: Layer.Layer<
                   roomStore,
                   environmentId: localEnvironmentId,
                   threadId: projection.thread.id,
+                  messageId: turnInput.message.messageId,
+                  runId: run.id,
                 }).pipe(Effect.orElseSucceed(() => null));
           const context = [delivery.context, sideChatContext, turnContext, roomDelta?.context ?? ""]
             .filter((part) => part !== "")

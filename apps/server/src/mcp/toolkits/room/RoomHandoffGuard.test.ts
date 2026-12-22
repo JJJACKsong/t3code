@@ -4,12 +4,14 @@ import { expect, it } from "@effect/vitest";
 import { EnvironmentId, IsoDateTime, ProjectId, RoomHandle, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 
 import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import { RoomService } from "../../../room/RoomService.ts";
 import { makeRoomStoreFromDatabase, RoomStore } from "../../../room/RoomStore.ts";
+import { makeRoomWorkflowBridge } from "../../../room/RoomWorkflowBridge.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -166,6 +168,37 @@ it.effect("restricts t3_room_handoff_seat to the room lead", () =>
         seq: 1,
       });
       expect(handoffCalls).toEqual([workerSeat.seatId]);
+
+      // P0-9: resolve_seat MUST return pure JSON (no explicit undefined fields) and pass Schema.Json encode/decode.
+      const bridge = makeRoomWorkflowBridge({
+        roomStore,
+        localEnvironmentId: ENV_ID,
+        workflows: {
+          start: () => Effect.die("unused"),
+          get: () => Effect.die("unused"),
+          resume: () => Effect.die("unused"),
+          cancel: () => Effect.die("unused"),
+        } as never,
+      });
+      const cleanResolved = yield* bridge.resolveStepTarget({
+        roomId: room.id,
+        handle: "worker",
+        executionMode: "clean",
+      });
+      const seatResolved = yield* bridge.resolveStepTarget({
+        roomId: room.id,
+        handle: "worker",
+        executionMode: "seat_thread",
+      });
+      const decodeJson = Schema.decodeUnknownEffect(Schema.Json);
+      yield* decodeJson(cleanResolved);
+      yield* decodeJson(seatResolved);
+      expect(Object.values(cleanResolved).every((v) => v !== undefined)).toBe(true);
+      expect(Object.values(seatResolved).every((v) => v !== undefined)).toBe(true);
+      expect("thread" in cleanResolved).toBe(false);
+      expect("launch" in cleanResolved).toBe(true);
+      expect("launch" in seatResolved).toBe(false);
+      expect("thread" in seatResolved).toBe(true);
     } finally {
       db.close();
     }

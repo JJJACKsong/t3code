@@ -51,23 +51,34 @@ export function selectTurnSummaryCards(
 }
 
 /**
- * Deduplicates room entries sharing the same `(sourceThreadId, sourceRunId)` so an explicit
- * `agent_post` / `lead_feed` wins over a duplicate auto-projected `turn_summary`.
+ * Deduplicates room entries sharing the same `(sourceThreadId, sourceRunId, sender)` so an explicit
+ * seat `agent_post` / `lead_feed` wins over that same seat's duplicate auto-projected `turn_summary`.
+ * Owner messages are NEVER suppressed and NEVER suppress a seat's reply.
  */
 export function dedupeRoomEntriesBySourceRunId(
   entries: ReadonlyArray<ProjectRoomEntry>,
 ): ProjectRoomEntry[] {
   const explicitByKey = new Set<string>();
   for (const entry of entries) {
-    if (entry.sourceRunId !== null && (entry.kind === "agent_post" || entry.kind === "lead_feed")) {
-      explicitByKey.add(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}`);
+    if (
+      entry.sourceRunId !== null &&
+      entry.fromHandle.toLowerCase() !== "owner" &&
+      (entry.kind === "agent_post" || entry.kind === "lead_feed")
+    ) {
+      const senderKey = entry.fromSeatId ?? entry.fromHandle.toLowerCase();
+      explicitByKey.add(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}:${senderKey}`);
     }
   }
   return entries.filter((entry) => {
-    if (entry.kind !== "turn_summary" || entry.sourceRunId === null) {
+    if (
+      entry.kind !== "turn_summary" ||
+      entry.sourceRunId === null ||
+      entry.fromHandle.toLowerCase() === "owner"
+    ) {
       return true;
     }
-    return !explicitByKey.has(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}`);
+    const senderKey = entry.fromSeatId ?? entry.fromHandle.toLowerCase();
+    return !explicitByKey.has(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}:${senderKey}`);
   });
 }
 
@@ -222,7 +233,9 @@ export function projectRoomTimeline(
 
     const lineCount = entry.text.split("\n").length;
     const isLong = entry.text.length > maxChars || lineCount > maxLines;
-    const isOwner = entry.fromHandle.toLowerCase() === "owner" && !isWorkflowBubble;
+    const isOwner =
+      (entry.kind === "owner_message" || entry.fromHandle.toLowerCase() === "owner") &&
+      !isWorkflowBubble;
 
     return {
       type: isOwner ? "owner_bubble" : "member_bubble",
@@ -307,9 +320,13 @@ export function projectSidebarRoomGrouping(input: {
     for (const summary of summaries) {
       if (summary.room.archivedAt !== null) continue;
       const leadKey = `${envId}:${summary.leadThreadId}`;
-      const memberKeys = summary.seatThreadIds
-        .filter((threadId) => threadId !== summary.leadThreadId)
-        .map((threadId) => `${envId}:${threadId}`);
+      const memberRefs =
+        summary.seatThreadRefs !== undefined
+          ? summary.seatThreadRefs
+          : summary.seatThreadIds.map((threadId) => ({ environmentId: envId, threadId }));
+      const memberKeys = memberRefs
+        .filter((ref) => !(ref.environmentId === envId && ref.threadId === summary.leadThreadId))
+        .map((ref) => `${ref.environmentId}:${ref.threadId}`);
 
       roomByLeadKey.set(leadKey, summary);
       memberKeysByLeadKey.set(leadKey, memberKeys);
@@ -332,7 +349,9 @@ export function projectSidebarRoomGrouping(input: {
         parentLeadKeyByMemberKey.set(memberKey, leadKey);
         const matchedSearch = hasSearchFilter && input.searchMatchedThreadKeys!.has(memberKey);
         const isActive = input.activeThreadKey === memberKey;
-        if (leadVisible && !expanded && !matchedSearch && !isActive) {
+        // Grouped members stay hidden from top-level lists whether collapsed OR expanded
+        // (when expanded they render indented under the lead row to avoid duplicates).
+        if (leadVisible && !matchedSearch && !isActive) {
           hiddenMemberKeys.add(memberKey);
         }
       }

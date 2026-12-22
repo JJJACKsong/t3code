@@ -1613,12 +1613,14 @@ function ThreadDetailBody(
       }
       const trimmed = draft.text.trim();
       if (trimmed.length === 0) return null;
+      const clientRequestId = `mobile_room_send:${roomDetail.room.id}:${activeRoomTarget.seatId}:${Date.now()}`;
       const result = await sendRoomSeat({
         environmentId: props.environmentId,
         input: {
           roomId: roomDetail.room.id,
           seatId: activeRoomTarget.seatId,
           text: draft.text,
+          clientRequestId,
         },
       });
       if (result._tag === "Success") {

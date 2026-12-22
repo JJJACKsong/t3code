@@ -82,21 +82,26 @@ export function RoomSettingsDialog(props: {
           ? Math.round(parsedIdleHours * HOUR_MS)
           : null;
 
-      await updateRoom({
+      const updateResult = await updateRoom({
         environmentId,
         input: {
           roomId: detail.room.id,
           wakePolicy,
           hopBudgetPerHumanTurn: parsedHop,
           contextPolicy: {
+            ...currentPolicy,
             maxContextTokens: parsedMaxTokens,
             hardContextRatio: parsedRatio,
             idleRotateAfterMs,
           },
         },
       });
+      if (updateResult._tag === "Failure") {
+        toastManager.add({ type: "error", title: gt`Failed to save room settings` });
+        return;
+      }
       if (leadSeat !== null && leadLetCook !== leadSeat.letCook) {
-        await updateSeat({
+        const seatResult = await updateSeat({
           environmentId,
           input: {
             roomId: detail.room.id,
@@ -104,6 +109,10 @@ export function RoomSettingsDialog(props: {
             letCook: leadLetCook,
           },
         });
+        if (seatResult._tag === "Failure") {
+          toastManager.add({ type: "error", title: gt`Failed to save room lead protection` });
+          return;
+        }
       }
       toastManager.add({ type: "info", title: gt`Room settings saved` });
       onOpenChange(false);
@@ -116,16 +125,24 @@ export function RoomSettingsDialog(props: {
     setBusy(true);
     try {
       if (isPaused) {
-        await resumeRoom({ environmentId, input: { roomId: detail.room.id } });
+        const result = await resumeRoom({ environmentId, input: { roomId: detail.room.id } });
+        if (result._tag === "Failure") {
+          toastManager.add({ type: "error", title: gt`Failed to resume room` });
+          return;
+        }
         toastManager.add({ type: "info", title: gt`Room resumed` });
       } else {
-        await pauseRoom({
+        const result = await pauseRoom({
           environmentId,
           input: {
             roomId: detail.room.id,
             ...(pauseReason.trim().length > 0 ? { reason: pauseReason.trim() } : {}),
           },
         });
+        if (result._tag === "Failure") {
+          toastManager.add({ type: "error", title: gt`Failed to pause room` });
+          return;
+        }
         toastManager.add({ type: "info", title: gt`Room paused` });
       }
     } finally {
@@ -139,7 +156,7 @@ export function RoomSettingsDialog(props: {
   ) => {
     setBusy(true);
     try {
-      await handoffSeat({
+      const result = await handoffSeat({
         environmentId,
         input: {
           roomId: detail.room.id,
@@ -147,12 +164,22 @@ export function RoomSettingsDialog(props: {
           contextMode,
         },
       });
+      if (result._tag === "Failure") {
+        toastManager.add({ type: "error", title: gt`Failed to hand off seat` });
+        return;
+      }
+      const status = result.value.status;
+      const seatLabel = seat.name || seat.handle;
       toastManager.add({
         type: "info",
         title:
-          contextMode === "clean"
-            ? gt`Clean session started for @${{ name: seat.name || seat.handle }}`
-            : gt`Handoff requested for @${{ name: seat.name || seat.handle }}`,
+          status === "completed"
+            ? contextMode === "clean"
+              ? gt`Clean session started for @${{ name: seatLabel }}`
+              : gt`Handoff completed for @${{ name: seatLabel }}`
+            : status === "started"
+              ? gt`Handoff started for @${{ name: seatLabel }}`
+              : gt`Handoff queued for @${{ name: seatLabel }}`,
       });
     } finally {
       setBusy(false);

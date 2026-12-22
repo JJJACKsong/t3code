@@ -22,6 +22,7 @@ import {
   RoomWorkspaceMode,
   RunId,
   type SeatHandoffCard,
+  type SeatHandoffCardInput,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -85,10 +86,13 @@ CREATE TABLE IF NOT EXISTS project_room_seats (
   context_boundary_at TEXT,
   handoff_in_flight_gen INTEGER,
   handoff_client_request_id TEXT,
+  handoff_attempt_id TEXT,
   handoff_run_id TEXT,
   handoff_pending_seq INTEGER,
   pending_handoff_mode TEXT,
   pending_handoff_note TEXT,
+  pending_handoff_card_json TEXT,
+  pending_handoff_artifact_refs_json TEXT,
   suppress_next_delta INTEGER NOT NULL DEFAULT 0,
   last_active_at TEXT,
   context_policy_json TEXT,
@@ -141,12 +145,26 @@ CREATE TABLE IF NOT EXISTS project_room_entries (
   run_status TEXT,
   inject_to_delta INTEGER,
   artifact_refs_json TEXT,
+  client_request_id TEXT,
   text TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_room_entries_room_seq
   ON project_room_entries(room_id, seq ASC);
+
+CREATE TABLE IF NOT EXISTS project_room_clean_messages (
+  room_id TEXT NOT NULL,
+  seat_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  run_id TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (seat_id, message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_room_clean_messages_run
+  ON project_room_clean_messages(seat_id, run_id)
+  WHERE run_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS project_room_workflows (
   room_id TEXT NOT NULL REFERENCES project_rooms(id) ON DELETE CASCADE,
@@ -160,7 +178,7 @@ CREATE TABLE IF NOT EXISTS project_room_workflows (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (room_id, workflow_run_id),
-  UNIQUE (room_id, idempotency_key)
+  UNIQUE (room_id, workflow_name, idempotency_key)
 );
 `;
 
@@ -209,10 +227,13 @@ interface SeatRow {
   readonly context_boundary_at: string | null;
   readonly handoff_in_flight_gen: number | null;
   readonly handoff_client_request_id: string | null;
+  readonly handoff_attempt_id?: string | null;
   readonly handoff_run_id: string | null;
   readonly handoff_pending_seq?: number | null;
   readonly pending_handoff_mode?: string | null;
   readonly pending_handoff_note?: string | null;
+  readonly pending_handoff_card_json?: string | null;
+  readonly pending_handoff_artifact_refs_json?: string | null;
   readonly suppress_next_delta?: number | null;
   readonly last_active_at?: string | null;
   readonly context_policy_json?: string | null;
@@ -290,6 +311,7 @@ interface EntryRow {
   readonly run_status: string | null;
   readonly inject_to_delta?: number | null;
   readonly artifact_refs_json?: string | null;
+  readonly client_request_id?: string | null;
   readonly text: string;
   readonly created_at: string;
 }
@@ -394,10 +416,15 @@ function mapSeat(row: SeatRow): ProjectRoomSeat {
       row.context_boundary_at == null ? null : (row.context_boundary_at as IsoDateTime),
     handoffInFlightGen: row.handoff_in_flight_gen ?? null,
     handoffClientRequestId: row.handoff_client_request_id ?? null,
+    handoffAttemptId: row.handoff_attempt_id ?? null,
     handoffRunId: row.handoff_run_id ?? null,
     handoffPendingSeq: row.handoff_pending_seq ?? null,
     pendingHandoffMode: pendingMode,
     pendingHandoffNote: row.pending_handoff_note ?? null,
+    pendingHandoffCard: parseJsonOrNull<SeatHandoffCardInput>(row.pending_handoff_card_json),
+    pendingHandoffArtifactRefs: parseJsonOrNull<ProjectRoomArtifactRef[]>(
+      row.pending_handoff_artifact_refs_json,
+    ),
     suppressNextDelta: (row.suppress_next_delta ?? 0) !== 0,
     lastActiveAt: row.last_active_at == null ? null : (row.last_active_at as IsoDateTime),
     contextPolicy: parseJsonOrNull<RoomContextPolicy>(row.context_policy_json),
@@ -427,7 +454,7 @@ function mapEntry(row: EntryRow): ProjectRoomEntry {
   const artifactRefs = parseJsonOrNull<ProjectRoomArtifactRef[]>(row.artifact_refs_json);
   const injectToDelta =
     row.inject_to_delta === null || row.inject_to_delta === undefined
-      ? row.kind !== "system"
+      ? row.kind !== "system" && row.kind !== "owner_message"
       : row.inject_to_delta !== 0;
   return {
     seq: row.seq,
@@ -475,6 +502,7 @@ export interface CreateRoomRecordInput {
     readonly responsibility: string;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
+    readonly workspaceMode?: RoomWorkspaceMode | undefined;
     readonly letCook: boolean;
     readonly joinedEventSequence?: number | undefined;
   };
@@ -513,6 +541,7 @@ export interface AppendRoomEntryInput {
   readonly runStatus?: RoomRunStatus | null;
   readonly injectToDelta?: boolean | undefined;
   readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | undefined;
+  readonly clientRequestId?: string | undefined;
   readonly text: string;
   readonly now: IsoDateTime;
 }
@@ -635,6 +664,14 @@ export interface RoomStoreShape {
   readonly appendEntry: (
     input: AppendRoomEntryInput,
   ) => Effect.Effect<ProjectRoomEntry, ProjectRoomError>;
+  /** Idempotent entry insert keyed by deterministic `id`; returns `null` if already persisted. */
+  readonly appendEntryIfAbsent: (
+    input: AppendRoomEntryInput & { readonly id: RoomEntryId },
+  ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
+  readonly findEntryByClientRequestId: (
+    roomId: RoomId,
+    clientRequestId: string,
+  ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
   /** Idempotent write for `turn_summary` keyed by `(roomId, sourceEnvironmentId, sourceThreadId, sourceRunId)`. Returns `null` if duplicate. */
   readonly appendTurnSummaryOnce: (
     input: Omit<AppendRoomEntryInput, "kind"> & {
@@ -741,7 +778,18 @@ export interface RoomStoreShape {
     readonly seatId: RoomSeatId;
     readonly mode: "handoff" | "clean" | null;
     readonly note?: string | null | undefined;
+    readonly handoffCard?: SeatHandoffCardInput | null | undefined;
+    readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | null | undefined;
   }) => Effect.Effect<void, ProjectRoomError>;
+  readonly deferSeatHandoff: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly mode: "handoff" | "clean";
+    readonly note?: string | null | undefined;
+    readonly handoffCard?: SeatHandoffCard | null | undefined;
+    readonly pendingCardInput?: SeatHandoffCardInput | null | undefined;
+    readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | null | undefined;
+  }) => Effect.Effect<ProjectRoomSeat, ProjectRoomError>;
   readonly setSeatSuppressNextDelta: (input: {
     readonly roomId: RoomId;
     readonly seatId: RoomSeatId;
@@ -750,6 +798,28 @@ export interface RoomStoreShape {
   readonly clearSeatSuppressNextDelta: (input: {
     readonly roomId: RoomId;
     readonly seatId: RoomSeatId;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly registerCleanMessage: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly messageId: string;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly bindCleanMessageRun: (input: {
+    readonly seatId: RoomSeatId;
+    readonly messageId: string;
+    readonly runId: string;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly shouldSuppressDeltaForTurn: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly messageId?: string | undefined;
+    readonly runId?: string | undefined;
+  }) => Effect.Effect<boolean, ProjectRoomError>;
+  readonly clearCleanMessage: (input: {
+    readonly seatId: RoomSeatId;
+    readonly messageId?: string | undefined;
+    readonly runId?: string | undefined;
   }) => Effect.Effect<void, ProjectRoomError>;
   readonly touchSeatLastActive: (input: {
     readonly roomId: RoomId;
@@ -761,13 +831,20 @@ export interface RoomStoreShape {
     readonly seatId: RoomSeatId;
     readonly expectedGeneration: number;
     readonly clientRequestId: string;
+    readonly attemptId?: string | undefined;
     readonly pendingSeq?: number | null | undefined;
+    readonly handoffCard?: SeatHandoffCard | null | undefined;
+    readonly pendingMode?: "handoff" | "clean" | null | undefined;
+    readonly pendingNote?: string | null | undefined;
+    readonly pendingCardInput?: SeatHandoffCardInput | null | undefined;
+    readonly pendingArtifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | null | undefined;
     readonly now: IsoDateTime;
   }) => Effect.Effect<ProjectRoomSeat, ProjectRoomError>;
   readonly markSeatHandoffQueued: (input: {
     readonly roomId: RoomId;
     readonly seatId: RoomSeatId;
     readonly clientRequestId: string;
+    readonly attemptId?: string | undefined;
     readonly runId: string;
     readonly pendingSeq?: number | null | undefined;
   }) => Effect.Effect<ProjectRoomSeat, ProjectRoomError>;
@@ -775,12 +852,15 @@ export interface RoomStoreShape {
     readonly roomId: RoomId;
     readonly seatId: RoomSeatId;
     readonly clientRequestId: string;
+    readonly attemptId?: string | undefined;
+    readonly clearPending?: boolean | undefined;
   }) => Effect.Effect<void, ProjectRoomError>;
   readonly commitSeatHandoff: (input: {
     readonly roomId: RoomId;
     readonly seatId: RoomSeatId;
     readonly expectedGeneration: number;
     readonly clientRequestId?: string | undefined;
+    readonly attemptId?: string | undefined;
     readonly lastSeenSeq: number;
     readonly directoryVersionSeen: number;
     readonly boundaryProviderThreadId?: string | null | undefined;
@@ -792,6 +872,32 @@ export interface RoomStoreShape {
     { readonly seat: ProjectRoomSeat; readonly entry: ProjectRoomEntry },
     ProjectRoomError
   >;
+  readonly reserveRoomWorkflowLink: (input: {
+    readonly roomId: RoomId;
+    readonly workflowName: string;
+    readonly idempotencyKey: string;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<
+    { readonly reserved: boolean; readonly link: RoomWorkflowLinkRecord },
+    ProjectRoomError
+  >;
+  readonly finalizeRoomWorkflowLink: (input: {
+    readonly roomId: RoomId;
+    readonly workflowName: string;
+    readonly idempotencyKey: string;
+    readonly workflowRunId: string;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<RoomWorkflowLinkRecord, ProjectRoomError>;
+  readonly deleteRoomWorkflowReservation: (input: {
+    readonly roomId: RoomId;
+    readonly workflowName: string;
+    readonly idempotencyKey: string;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly getRoomWorkflowByKey: (input: {
+    readonly roomId: RoomId;
+    readonly workflowName: string;
+    readonly idempotencyKey: string;
+  }) => Effect.Effect<RoomWorkflowLinkRecord | null, ProjectRoomError>;
   readonly upsertRoomWorkflowLink: (input: {
     readonly roomId: RoomId;
     readonly workflowRunId: string;
@@ -924,6 +1030,15 @@ export function makeRoomStoreFromDatabase(
   if (!seatColumns.has("context_policy_json")) {
     db.exec("ALTER TABLE project_room_seats ADD COLUMN context_policy_json TEXT;");
   }
+  if (!seatColumns.has("handoff_attempt_id")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN handoff_attempt_id TEXT;");
+  }
+  if (!seatColumns.has("pending_handoff_card_json")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN pending_handoff_card_json TEXT;");
+  }
+  if (!seatColumns.has("pending_handoff_artifact_refs_json")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN pending_handoff_artifact_refs_json TEXT;");
+  }
   if (!seatColumns.has("handoff_card_json")) {
     db.exec("ALTER TABLE project_room_seats ADD COLUMN handoff_card_json TEXT;");
   }
@@ -959,6 +1074,46 @@ export function makeRoomStoreFromDatabase(
   if (!entryColumns.has("artifact_refs_json")) {
     db.exec("ALTER TABLE project_room_entries ADD COLUMN artifact_refs_json TEXT;");
   }
+  if (!entryColumns.has("client_request_id")) {
+    db.exec("ALTER TABLE project_room_entries ADD COLUMN client_request_id TEXT;");
+  }
+  const workflowsTableSql = (
+    db
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'project_room_workflows'",
+      )
+      .get() as { readonly sql?: string } | undefined
+  )?.sql;
+  if (
+    workflowsTableSql !== undefined &&
+    workflowsTableSql.includes("UNIQUE (room_id, idempotency_key)")
+  ) {
+    db.exec(`
+      BEGIN;
+      CREATE TABLE project_room_workflows_v2 (
+        room_id TEXT NOT NULL REFERENCES project_rooms(id) ON DELETE CASCADE,
+        workflow_run_id TEXT NOT NULL,
+        workflow_name TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        paused_at TEXT,
+        pause_reason TEXT,
+        last_projected_status TEXT,
+        last_projected_steps_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (room_id, workflow_run_id),
+        UNIQUE (room_id, workflow_name, idempotency_key)
+      );
+      INSERT INTO project_room_workflows_v2
+        SELECT room_id, workflow_run_id, workflow_name, idempotency_key, paused_at,
+               pause_reason, last_projected_status, last_projected_steps_json,
+               created_at, updated_at
+        FROM project_room_workflows;
+      DROP TABLE project_room_workflows;
+      ALTER TABLE project_room_workflows_v2 RENAME TO project_room_workflows;
+      COMMIT;
+    `);
+  }
   db.exec(`
     DROP INDEX IF EXISTS idx_project_room_seats_active_thread;
     DROP INDEX IF EXISTS idx_project_room_seats_thread;
@@ -971,6 +1126,9 @@ export function makeRoomStoreFromDatabase(
     CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_entries_turn_summary_dedupe
       ON project_room_entries(room_id, COALESCE(source_environment_id, ''), source_thread_id, source_run_id)
       WHERE kind = 'turn_summary' AND source_thread_id IS NOT NULL AND source_run_id IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_entries_client_request
+      ON project_room_entries(room_id, client_request_id)
+      WHERE client_request_id IS NOT NULL;
   `);
   db.exec("INSERT OR IGNORE INTO room_observer_state (id, last_event_sequence) VALUES (1, 0);");
 
@@ -1054,7 +1212,7 @@ export function makeRoomStoreFromDatabase(
                 seat_id, room_id, handle, name, responsibility, role, target_project_id,
                 environment_id, thread_id, workspace_mode, let_cook, last_seen_seq,
                 directory_version_seen, joined_event_sequence, is_active_room, created_at
-              ) VALUES (?, ?, ?, ?, ?, 'lead', ?, ?, ?, 'worktree', ?, 0, 1, ?, 1, ?)`,
+              ) VALUES (?, ?, ?, ?, ?, 'lead', ?, ?, ?, ?, ?, 0, 1, ?, 1, ?)`,
           ).run(
             leadSeatId,
             roomId,
@@ -1064,6 +1222,7 @@ export function makeRoomStoreFromDatabase(
             input.projectId,
             input.leadSeat.environmentId,
             input.leadSeat.threadId,
+            input.leadSeat.workspaceMode ?? "local",
             input.leadSeat.letCook ? 1 : 0,
             input.leadSeat.joinedEventSequence ?? 0,
             input.now,
@@ -1540,7 +1699,8 @@ export function makeRoomStoreFromDatabase(
 
     appendEntry: Effect.fn("RoomStore.appendEntry")(function* (input) {
       const id = (input.id ?? `rent_${yield* resolveUuid()}`) as RoomEntryId;
-      const injectFlag = input.injectToDelta ?? input.kind !== "system";
+      const injectFlag =
+        input.injectToDelta ?? (input.kind !== "system" && input.kind !== "owner_message");
       return yield* runSync("appendEntry", () => {
         const row = db
           .prepare(
@@ -1548,8 +1708,8 @@ export function makeRoomStoreFromDatabase(
                 id, room_id, kind, from_seat_id, from_handle, to_handles_json,
                 woken_handles_json, proposed_wake_handles_json, visibility,
                 source_thread_id, source_run_id, run_status, inject_to_delta,
-                artifact_refs_json, text, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                artifact_refs_json, client_request_id, text, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               RETURNING *`,
           )
           .get(
@@ -1569,6 +1729,7 @@ export function makeRoomStoreFromDatabase(
             input.artifactRefs && input.artifactRefs.length > 0
               ? JSON.stringify(input.artifactRefs)
               : null,
+            input.clientRequestId ?? null,
             input.text,
             input.now,
           ) as unknown as EntryRow;
@@ -1579,6 +1740,60 @@ export function makeRoomStoreFromDatabase(
         return mapEntry(row);
       });
     }),
+
+    appendEntryIfAbsent: (input) => {
+      const injectFlag =
+        input.injectToDelta ?? (input.kind !== "system" && input.kind !== "owner_message");
+      return runSync("appendEntryIfAbsent", () => {
+        const row = db
+          .prepare(
+            `INSERT OR IGNORE INTO project_room_entries (
+                id, room_id, kind, from_seat_id, from_handle, to_handles_json,
+                woken_handles_json, proposed_wake_handles_json, visibility,
+                source_thread_id, source_run_id, run_status, inject_to_delta,
+                artifact_refs_json, client_request_id, text, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              RETURNING *`,
+          )
+          .get(
+            input.id,
+            input.roomId,
+            input.kind,
+            input.fromSeatId ?? null,
+            input.fromHandle,
+            JSON.stringify(input.toHandles),
+            JSON.stringify(input.wokenHandles),
+            JSON.stringify(input.proposedWakeHandles ?? []),
+            input.visibility,
+            input.sourceThreadId ?? null,
+            input.sourceRunId ?? null,
+            input.runStatus ?? null,
+            injectFlag ? 1 : 0,
+            input.artifactRefs && input.artifactRefs.length > 0
+              ? JSON.stringify(input.artifactRefs)
+              : null,
+            input.clientRequestId ?? null,
+            input.text,
+            input.now,
+          ) as unknown as EntryRow | undefined;
+        if (!row) return null;
+        db.prepare("UPDATE project_rooms SET updated_at = ? WHERE id = ?").run(
+          input.now,
+          input.roomId,
+        );
+        return mapEntry(row);
+      });
+    },
+
+    findEntryByClientRequestId: (roomId, clientRequestId) =>
+      runSync("findEntryByClientRequestId", () => {
+        const row = db
+          .prepare(
+            "SELECT * FROM project_room_entries WHERE room_id = ? AND client_request_id = ? LIMIT 1",
+          )
+          .get(roomId, clientRequestId) as EntryRow | undefined;
+        return row ? mapEntry(row) : null;
+      }),
 
     appendTurnSummaryOnce: Effect.fn("RoomStore.appendTurnSummaryOnce")(function* (input) {
       const id = (input.id ?? `rent_${yield* resolveUuid()}`) as RoomEntryId;
@@ -1667,7 +1882,7 @@ export function makeRoomStoreFromDatabase(
           if (row.from_seat_id === input.seat.seatId) continue;
           const inject =
             row.inject_to_delta === null || row.inject_to_delta === undefined
-              ? row.kind !== "system"
+              ? row.kind !== "system" && row.kind !== "owner_message"
               : row.inject_to_delta !== 0;
           if (!inject) continue;
           const visible =
@@ -1985,11 +2200,71 @@ export function makeRoomStoreFromDatabase(
 
     setSeatPendingHandoff: (input) =>
       runSync("setSeatPendingHandoff", () => {
+        const sets: string[] = ["pending_handoff_mode = ?", "pending_handoff_note = ?"];
+        const params: (string | null)[] = [input.mode, input.note ?? null];
+        if (input.mode === null) {
+          sets.push(
+            "pending_handoff_card_json = NULL",
+            "pending_handoff_artifact_refs_json = NULL",
+          );
+        } else {
+          if (input.handoffCard !== undefined) {
+            sets.push("pending_handoff_card_json = ?");
+            params.push(input.handoffCard === null ? null : JSON.stringify(input.handoffCard));
+          }
+          if (input.artifactRefs !== undefined) {
+            sets.push("pending_handoff_artifact_refs_json = ?");
+            params.push(input.artifactRefs === null ? null : JSON.stringify(input.artifactRefs));
+          }
+        }
         db.prepare(
-          `UPDATE project_room_seats
-           SET pending_handoff_mode = ?, pending_handoff_note = ?
-           WHERE room_id = ? AND seat_id = ?`,
-        ).run(input.mode, input.note ?? null, input.roomId, input.seatId);
+          `UPDATE project_room_seats SET ${sets.join(", ")} WHERE room_id = ? AND seat_id = ?`,
+        ).run(...params, input.roomId, input.seatId);
+      }),
+
+    deferSeatHandoff: (input) =>
+      runSync("deferSeatHandoff", () => {
+        db.exec("BEGIN");
+        try {
+          const seat = readSeat(input.roomId, input.seatId);
+          if (seat === null) {
+            throw new ProjectRoomError({
+              code: "not_found",
+              message: `Seat ${input.seatId} not found in room ${input.roomId}.`,
+            });
+          }
+          if (seat.handoffInFlightGen != null) {
+            throw new ProjectRoomError({
+              code: "conflict",
+              message: `Seat @${seat.handle} already has a handoff in flight (${seat.handoffClientRequestId ?? "pending"}).`,
+            });
+          }
+          const sets: string[] = [
+            "pending_handoff_mode = ?",
+            "pending_handoff_note = ?",
+            "pending_handoff_card_json = ?",
+            "pending_handoff_artifact_refs_json = ?",
+          ];
+          const params: (string | null)[] = [
+            input.mode,
+            input.note ?? null,
+            input.pendingCardInput == null ? null : JSON.stringify(input.pendingCardInput),
+            input.artifactRefs == null ? null : JSON.stringify(input.artifactRefs),
+          ];
+          if (input.handoffCard !== undefined) {
+            sets.push("handoff_card_json = ?");
+            params.push(input.handoffCard === null ? null : JSON.stringify(input.handoffCard));
+          }
+          db.prepare(
+            `UPDATE project_room_seats SET ${sets.join(", ")} WHERE room_id = ? AND seat_id = ?`,
+          ).run(...params, input.roomId, input.seatId);
+          const updated = readSeat(input.roomId, input.seatId)!;
+          db.exec("COMMIT");
+          return updated;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
       }),
 
     setSeatSuppressNextDelta: (input) =>
@@ -2004,6 +2279,67 @@ export function makeRoomStoreFromDatabase(
         db.prepare(
           `UPDATE project_room_seats SET suppress_next_delta = 0 WHERE room_id = ? AND seat_id = ?`,
         ).run(input.roomId, input.seatId);
+      }),
+
+    registerCleanMessage: (input) =>
+      runSync("registerCleanMessage", () => {
+        db.prepare(
+          `INSERT INTO project_room_clean_messages (room_id, seat_id, message_id, run_id, created_at)
+           VALUES (?, ?, ?, NULL, ?)
+           ON CONFLICT(seat_id, message_id) DO NOTHING`,
+        ).run(input.roomId, input.seatId, input.messageId, input.now);
+      }),
+
+    bindCleanMessageRun: (input) =>
+      runSync("bindCleanMessageRun", () => {
+        db.prepare(
+          `UPDATE project_room_clean_messages
+           SET run_id = ?
+           WHERE seat_id = ? AND message_id = ?`,
+        ).run(input.runId, input.seatId, input.messageId);
+      }),
+
+    shouldSuppressDeltaForTurn: (input) =>
+      runSync("shouldSuppressDeltaForTurn", () => {
+        if (input.messageId !== undefined) {
+          const byMsg = db
+            .prepare(
+              `SELECT 1 FROM project_room_clean_messages
+               WHERE room_id = ? AND seat_id = ? AND message_id = ?
+               LIMIT 1`,
+            )
+            .get(input.roomId, input.seatId, input.messageId);
+          if (byMsg !== undefined) return true;
+        }
+        if (input.runId !== undefined) {
+          const byRun = db
+            .prepare(
+              `SELECT 1 FROM project_room_clean_messages
+               WHERE room_id = ? AND seat_id = ? AND run_id = ?
+               LIMIT 1`,
+            )
+            .get(input.roomId, input.seatId, input.runId);
+          if (byRun !== undefined) return true;
+        }
+        return false;
+      }),
+
+    clearCleanMessage: (input) =>
+      runSync("clearCleanMessage", () => {
+        if (input.messageId !== undefined && input.runId !== undefined) {
+          db.prepare(
+            `DELETE FROM project_room_clean_messages
+             WHERE seat_id = ? AND (message_id = ? OR run_id = ?)`,
+          ).run(input.seatId, input.messageId, input.runId);
+        } else if (input.messageId !== undefined) {
+          db.prepare(
+            `DELETE FROM project_room_clean_messages WHERE seat_id = ? AND message_id = ?`,
+          ).run(input.seatId, input.messageId);
+        } else if (input.runId !== undefined) {
+          db.prepare(
+            `DELETE FROM project_room_clean_messages WHERE seat_id = ? AND run_id = ?`,
+          ).run(input.seatId, input.runId);
+        }
       }),
 
     touchSeatLastActive: (input) =>
@@ -2042,17 +2378,46 @@ export function makeRoomStoreFromDatabase(
               message: `Seat @${seat.handle} already has a handoff in flight (${seat.handoffClientRequestId ?? "pending"}).`,
             });
           }
-          db.prepare(
-            `UPDATE project_room_seats
-             SET handoff_in_flight_gen = ?, handoff_client_request_id = ?, handoff_run_id = NULL, handoff_pending_seq = ?
-             WHERE room_id = ? AND seat_id = ?`,
-          ).run(
+          const sets: string[] = [
+            "handoff_in_flight_gen = ?",
+            "handoff_client_request_id = ?",
+            "handoff_attempt_id = ?",
+            "handoff_run_id = NULL",
+            "handoff_pending_seq = ?",
+          ];
+          const params: (string | number | null)[] = [
             input.expectedGeneration,
             input.clientRequestId,
+            input.attemptId ?? null,
             input.pendingSeq ?? null,
-            input.roomId,
-            input.seatId,
-          );
+          ];
+          if (input.handoffCard !== undefined) {
+            sets.push("handoff_card_json = ?");
+            params.push(input.handoffCard === null ? null : JSON.stringify(input.handoffCard));
+          }
+          if (input.pendingMode !== undefined) {
+            sets.push("pending_handoff_mode = ?");
+            params.push(input.pendingMode);
+          }
+          if (input.pendingNote !== undefined) {
+            sets.push("pending_handoff_note = ?");
+            params.push(input.pendingNote);
+          }
+          if (input.pendingCardInput !== undefined) {
+            sets.push("pending_handoff_card_json = ?");
+            params.push(
+              input.pendingCardInput === null ? null : JSON.stringify(input.pendingCardInput),
+            );
+          }
+          if (input.pendingArtifactRefs !== undefined) {
+            sets.push("pending_handoff_artifact_refs_json = ?");
+            params.push(
+              input.pendingArtifactRefs === null ? null : JSON.stringify(input.pendingArtifactRefs),
+            );
+          }
+          db.prepare(
+            `UPDATE project_room_seats SET ${sets.join(", ")} WHERE room_id = ? AND seat_id = ?`,
+          ).run(...params, input.roomId, input.seatId);
           const updated = readSeat(input.roomId, input.seatId)!;
           db.exec("COMMIT");
           return updated;
@@ -2064,18 +2429,24 @@ export function makeRoomStoreFromDatabase(
 
     markSeatHandoffQueued: (input) =>
       runSync("markSeatHandoffQueued", () => {
+        const clauses = ["room_id = ?", "seat_id = ?", "handoff_client_request_id = ?"];
+        const whereParams: (string | null)[] = [input.roomId, input.seatId, input.clientRequestId];
+        if (input.attemptId !== undefined) {
+          clauses.push("(handoff_attempt_id IS NULL OR handoff_attempt_id = ?)");
+          whereParams.push(input.attemptId);
+        }
         if (input.pendingSeq !== undefined) {
           db.prepare(
             `UPDATE project_room_seats
              SET handoff_run_id = ?, handoff_pending_seq = ?
-             WHERE room_id = ? AND seat_id = ? AND handoff_client_request_id = ?`,
-          ).run(input.runId, input.pendingSeq, input.roomId, input.seatId, input.clientRequestId);
+             WHERE ${clauses.join(" AND ")}`,
+          ).run(input.runId, input.pendingSeq, ...whereParams);
         } else {
           db.prepare(
             `UPDATE project_room_seats
              SET handoff_run_id = ?
-             WHERE room_id = ? AND seat_id = ? AND handoff_client_request_id = ?`,
-          ).run(input.runId, input.roomId, input.seatId, input.clientRequestId);
+             WHERE ${clauses.join(" AND ")}`,
+          ).run(input.runId, ...whereParams);
         }
         const updated = readSeat(input.roomId, input.seatId);
         if (updated === null) {
@@ -2089,14 +2460,30 @@ export function makeRoomStoreFromDatabase(
 
     releaseSeatHandoff: (input) =>
       runSync("releaseSeatHandoff", () => {
+        const sets = [
+          "handoff_in_flight_gen = NULL",
+          "handoff_client_request_id = NULL",
+          "handoff_attempt_id = NULL",
+          "handoff_run_id = NULL",
+          "handoff_pending_seq = NULL",
+        ];
+        if (input.clearPending === true) {
+          sets.push(
+            "pending_handoff_mode = NULL",
+            "pending_handoff_note = NULL",
+            "pending_handoff_card_json = NULL",
+            "pending_handoff_artifact_refs_json = NULL",
+          );
+        }
+        const clauses = ["room_id = ?", "seat_id = ?", "handoff_client_request_id = ?"];
+        const params: (string | null)[] = [input.roomId, input.seatId, input.clientRequestId];
+        if (input.attemptId !== undefined) {
+          clauses.push("(handoff_attempt_id IS NULL OR handoff_attempt_id = ?)");
+          params.push(input.attemptId);
+        }
         db.prepare(
-          `UPDATE project_room_seats
-           SET handoff_in_flight_gen = NULL,
-               handoff_client_request_id = NULL,
-               handoff_run_id = NULL,
-               handoff_pending_seq = NULL
-           WHERE room_id = ? AND seat_id = ? AND handoff_client_request_id = ?`,
-        ).run(input.roomId, input.seatId, input.clientRequestId);
+          `UPDATE project_room_seats SET ${sets.join(", ")} WHERE ${clauses.join(" AND ")}`,
+        ).run(...params);
       }),
 
     commitSeatHandoff: (input) =>
@@ -2128,6 +2515,16 @@ export function makeRoomStoreFromDatabase(
                 message: `Seat @${seat.handle} handoff reservation mismatch.`,
               });
             }
+            if (
+              input.attemptId !== undefined &&
+              seat.handoffAttemptId != null &&
+              seat.handoffAttemptId !== input.attemptId
+            ) {
+              throw new ProjectRoomError({
+                code: "conflict",
+                message: `Seat @${seat.handle} handoff attempt mismatch.`,
+              });
+            }
             const nextGen = currentGen + 1;
             const nextCardJson =
               input.handoffCard !== undefined
@@ -2146,10 +2543,13 @@ export function makeRoomStoreFromDatabase(
                      context_boundary_at = ?,
                      handoff_in_flight_gen = NULL,
                      handoff_client_request_id = NULL,
+                     handoff_attempt_id = NULL,
                      handoff_run_id = NULL,
                      handoff_pending_seq = NULL,
                      pending_handoff_mode = NULL,
                      pending_handoff_note = NULL,
+                     pending_handoff_card_json = NULL,
+                     pending_handoff_artifact_refs_json = NULL,
                      handoff_card_json = ?,
                      last_active_at = ?,
                      last_seen_seq = MAX(last_seen_seq, ?),
@@ -2178,10 +2578,13 @@ export function makeRoomStoreFromDatabase(
                      context_boundary_at = ?,
                      handoff_in_flight_gen = NULL,
                      handoff_client_request_id = NULL,
+                     handoff_attempt_id = NULL,
                      handoff_run_id = NULL,
                      handoff_pending_seq = NULL,
                      pending_handoff_mode = NULL,
                      pending_handoff_note = NULL,
+                     pending_handoff_card_json = NULL,
+                     pending_handoff_artifact_refs_json = NULL,
                      last_active_at = ?,
                      last_seen_seq = MAX(last_seen_seq, ?),
                      directory_version_seen = MAX(directory_version_seen, ?)
@@ -2234,6 +2637,108 @@ export function makeRoomStoreFromDatabase(
           }
         }),
       ),
+
+    reserveRoomWorkflowLink: (input) =>
+      runSync("reserveRoomWorkflowLink", () => {
+        const placeholderRunId = `pending:${input.workflowName}:${input.idempotencyKey}`;
+        db.exec("BEGIN");
+        try {
+          const existing = db
+            .prepare(
+              `SELECT * FROM project_room_workflows
+               WHERE room_id = ? AND workflow_name = ? AND idempotency_key = ?
+               LIMIT 1`,
+            )
+            .get(input.roomId, input.workflowName, input.idempotencyKey) as
+            | RoomWorkflowRow
+            | undefined;
+          if (existing) {
+            db.exec("COMMIT");
+            return { reserved: false, link: mapRoomWorkflow(existing) };
+          }
+          db.prepare(
+            `INSERT INTO project_room_workflows (
+               room_id, workflow_run_id, workflow_name, idempotency_key,
+               paused_at, pause_reason, last_projected_status, last_projected_steps_json,
+               created_at, updated_at
+             ) VALUES (?, ?, ?, ?, NULL, NULL, NULL, '{}', ?, ?)`,
+          ).run(
+            input.roomId,
+            placeholderRunId,
+            input.workflowName,
+            input.idempotencyKey,
+            input.now,
+            input.now,
+          );
+          const row = db
+            .prepare(
+              `SELECT * FROM project_room_workflows
+               WHERE room_id = ? AND workflow_name = ? AND idempotency_key = ?
+               LIMIT 1`,
+            )
+            .get(
+              input.roomId,
+              input.workflowName,
+              input.idempotencyKey,
+            ) as unknown as RoomWorkflowRow;
+          db.exec("COMMIT");
+          return { reserved: true, link: mapRoomWorkflow(row) };
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      }),
+
+    finalizeRoomWorkflowLink: (input) =>
+      runSync("finalizeRoomWorkflowLink", () => {
+        db.exec("BEGIN");
+        try {
+          db.prepare(
+            `UPDATE project_room_workflows
+             SET workflow_run_id = ?, updated_at = ?
+             WHERE room_id = ? AND workflow_name = ? AND idempotency_key = ?`,
+          ).run(
+            input.workflowRunId,
+            input.now,
+            input.roomId,
+            input.workflowName,
+            input.idempotencyKey,
+          );
+          const row = db
+            .prepare(
+              "SELECT * FROM project_room_workflows WHERE room_id = ? AND workflow_run_id = ?",
+            )
+            .get(input.roomId, input.workflowRunId) as unknown as RoomWorkflowRow;
+          db.exec("COMMIT");
+          return mapRoomWorkflow(row);
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      }),
+
+    deleteRoomWorkflowReservation: (input) =>
+      runSync("deleteRoomWorkflowReservation", () => {
+        db.prepare(
+          `DELETE FROM project_room_workflows
+           WHERE room_id = ? AND workflow_name = ? AND idempotency_key = ?
+             AND workflow_run_id LIKE 'pending:%'`,
+        ).run(input.roomId, input.workflowName, input.idempotencyKey);
+      }),
+
+    getRoomWorkflowByKey: (input) =>
+      runSync("getRoomWorkflowByKey", () => {
+        const row = db
+          .prepare(
+            `SELECT * FROM project_room_workflows
+             WHERE room_id = ? AND workflow_name = ? AND idempotency_key = ?
+             LIMIT 1`,
+          )
+          .get(input.roomId, input.workflowName, input.idempotencyKey) as
+          | RoomWorkflowRow
+          | undefined;
+        return row ? mapRoomWorkflow(row) : null;
+      }),
 
     upsertRoomWorkflowLink: (input) =>
       runSync("upsertRoomWorkflowLink", () => {

@@ -175,6 +175,56 @@ describe("projectRoomTimeline", () => {
       expect(wfBubble.isWorkflow).toBe(true);
     }
   });
+  it("preserves both Owner question and seat reply when they share the same sourceRunId", () => {
+    const sharedRunId = RunId.make("run:qa-1");
+    const items = projectRoomTimeline([
+      makeEntry({
+        seq: 10,
+        kind: "owner_message",
+        fromSeatId: null,
+        fromHandle: "owner",
+        toHandles: ["writer"],
+        sourceRunId: sharedRunId,
+        text: "帮我检查第一段措辞",
+      }),
+      makeEntry({
+        seq: 11,
+        kind: "turn_summary",
+        fromHandle: "writer",
+        sourceRunId: sharedRunId,
+        runStatus: "completed",
+        text: "本轮完成：已精简第一段措辞。",
+      }),
+    ]);
+
+    expect(items.map((i) => i.type)).toEqual(["owner_bubble", "member_bubble"]);
+    expect(items[0]?.text).toBe("帮我检查第一段措辞");
+    expect(items[1]?.text).toBe("本轮完成：已精简第一段措辞。");
+  });
+
+  it("keeps legacy owner agent_post with same sourceRunId from suppressing seat turn_summary", () => {
+    const sharedRunId = RunId.make("run:qa-legacy");
+    const items = projectRoomTimeline([
+      makeEntry({
+        seq: 1,
+        kind: "agent_post",
+        fromSeatId: null,
+        fromHandle: "owner",
+        sourceRunId: sharedRunId,
+        text: "旧记录里的 Owner 提问",
+      }),
+      makeEntry({
+        seq: 2,
+        kind: "turn_summary",
+        fromHandle: "writer",
+        sourceRunId: sharedRunId,
+        runStatus: "completed",
+        text: "席位回复不应被隐藏",
+      }),
+    ]);
+    expect(items).toHaveLength(2);
+    expect(items.map((i) => i.type)).toEqual(["owner_bubble", "member_bubble"]);
+  });
 });
 
 describe("projectSidebarRoomGrouping", () => {
@@ -243,7 +293,10 @@ describe("projectSidebarRoomGrouping", () => {
       visibleThreadKeys: visibleKeys,
       expandedRoomIds: new Set([ROOM_ID]),
     });
-    expect(expanded.hiddenMemberKeys.size).toBe(0);
+    // Expanded members stay hidden from top-level lists so they never duplicate under the lead row.
+    expect(expanded.hiddenMemberKeys.has(seatAKey)).toBe(true);
+    expect(expanded.hiddenMemberKeys.has(seatBKey)).toBe(true);
+    expect(expanded.hiddenMemberKeys.has(archivedSeatKey)).toBe(false);
 
     const searchVisible = projectSidebarRoomGrouping({
       roomsByEnvironment: roomsByEnv,
@@ -254,6 +307,29 @@ describe("projectSidebarRoomGrouping", () => {
     });
     expect(searchVisible.hiddenMemberKeys.has(seatAKey)).toBe(false);
     expect(searchVisible.hiddenMemberKeys.has(seatBKey)).toBe(false);
+  });
+
+  it("groups cross-environment members using seatThreadRefs without mutating lead environment", () => {
+    const remoteEnv = EnvironmentId.make("env:remote-mac");
+    const lead = ThreadId.make("thread:lead-cross");
+    const remoteSeat = ThreadId.make("thread:remote-seat");
+    const summary: ProjectRoomSummary = {
+      ...makeRoomSummary({
+        leadThreadId: lead,
+        seatThreadIds: [lead, remoteSeat],
+      }),
+      seatThreadRefs: [
+        { environmentId: ENV_ID, threadId: lead },
+        { environmentId: remoteEnv, threadId: remoteSeat },
+      ],
+    };
+    const grouped = projectSidebarRoomGrouping({
+      roomsByEnvironment: new Map([[ENV_ID, [summary]]]),
+      visibleThreadKeys: new Set([`${ENV_ID}:${lead}`, `${remoteEnv}:${remoteSeat}`]),
+      expandedRoomIds: new Set(),
+    });
+    expect(grouped.hiddenMemberKeys.has(`${remoteEnv}:${remoteSeat}`)).toBe(true);
+    expect(grouped.hiddenMemberKeys.has(`${ENV_ID}:${remoteSeat}`)).toBe(false);
   });
 });
 

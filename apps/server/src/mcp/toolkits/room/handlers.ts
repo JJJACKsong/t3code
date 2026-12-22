@@ -236,7 +236,8 @@ const handlers = {
               ...(modelSelection === undefined ? {} : { modelSelection }),
               ...(spec.threadId === undefined ? {} : { threadId: spec.threadId }),
               ...(spec.initialPrompt === undefined ? {} : { initialPrompt: spec.initialPrompt }),
-            })
+              actor: "agent",
+            } as never)
             .pipe(Effect.mapError(toMcpFailure));
         }
       }
@@ -445,13 +446,14 @@ const handlers = {
           contextMode,
           ...(input.handoffCard === undefined ? {} : { handoffCard: input.handoffCard }),
           ...(input.artifactRefs === undefined ? {} : { artifactRefs: input.artifactRefs }),
-        })
+          actor: "agent",
+        } as never)
         .pipe(Effect.mapError(toMcpFailure));
       return {
         seatId: result.seatId,
         targetHandle: target.handle,
         contextGeneration: result.contextGeneration,
-        status: result.status ?? "completed",
+        status: result.status ?? "started",
         runId: result.runId ?? null,
         contextMode: result.contextMode ?? contextMode,
         seq: result.entry.seq,
@@ -459,129 +461,168 @@ const handlers = {
     }),
   ),
 
-  t3_room_workflow: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const { scope, room } = yield* resolveCallerRoom("t3_room_workflow");
-      const storeOpt = yield* Effect.serviceOption(RoomStore.RoomStore);
-      if (Option.isNone(storeOpt)) {
-        return yield* unavailableRooms();
-      }
-      const threads = yield* ThreadManagementService.ThreadManagementService;
-      const bridge = yield* makeOptionalRoomWorkflowBridge({
-        roomStore: storeOpt.value,
-        localEnvironmentId: scope.environmentId,
-        threads,
-      });
-      if (bridge === null) {
-        return yield* new OrchestratorMcpFailure({
-          code: "orchestration_error",
-          message:
-            'Workflows service is not mounted in this server runtime. Enable Settings → Labs → Workflows or set "workflowsEnabled": true in userdata/settings.json.',
+  t3_room_workflow: McpToolAccess.either(
+    (input) => input.action === "get" || input.action === "list" || input.action === "resolve_seat",
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const { scope, room, rooms } = yield* resolveCallerRoom("t3_room_workflow");
+        const storeOpt = yield* Effect.serviceOption(RoomStore.RoomStore);
+        if (Option.isNone(storeOpt)) {
+          return yield* unavailableRooms();
+        }
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const bridge = yield* makeOptionalRoomWorkflowBridge({
+          roomStore: storeOpt.value,
+          localEnvironmentId: scope.environmentId,
+          threads,
+          onRoomUpdated: (roomId) =>
+            rooms.notifyRoomUpdated(roomId).pipe(Effect.orElseSucceed(() => undefined)),
         });
-      }
+        if (bridge === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message:
+              'Workflows service is not mounted in this server runtime. Enable Settings → Labs → Workflows or set "workflowsEnabled": true in userdata/settings.json.',
+          });
+        }
 
-      let data: unknown;
-      if (input.action === "start") {
-        if (!input.workflow || !input.idempotencyKey) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "start requires workflow and idempotencyKey.",
-          });
+        let data: unknown;
+        if (input.action === "get") {
+          if (!input.runId) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "get requires runId.",
+            });
+          }
+          data = yield* bridge
+            .getWorkflow({ roomId: room.id, runId: input.runId })
+            .pipe(Effect.mapError(toMcpFailure));
+        } else if (input.action === "list") {
+          data = yield* bridge
+            .listWorkflows({
+              roomId: room.id,
+              status: input.status as never,
+              limit: input.limit,
+            })
+            .pipe(Effect.mapError(toMcpFailure));
+        } else {
+          if (!input.targetHandle) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "resolve_seat requires targetHandle.",
+            });
+          }
+          data = yield* bridge
+            .resolveStepTarget({
+              roomId: room.id,
+              handle: input.targetHandle,
+              executionMode: input.executionMode,
+            })
+            .pipe(Effect.mapError(toMcpFailure));
         }
-        data = yield* bridge
-          .startWorkflow({
-            roomId: room.id,
-            workflow: input.workflow,
-            input: input.input ?? {},
-            idempotencyKey: input.idempotencyKey,
-            version: input.version,
-            artifactRefs: input.artifactRefs,
-          })
-          .pipe(Effect.mapError(toMcpFailure));
-      } else if (input.action === "get") {
-        if (!input.runId) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "get requires runId.",
+        return {
+          action: input.action,
+          roomId: room.id,
+          data: data as never,
+        };
+      }),
+    ),
+    McpToolAccess.writesOwnerWork(
+      "start, cancel, resume, or project linked room workflows",
+      (input) =>
+        Effect.gen(function* () {
+          const { scope, room, rooms } = yield* resolveCallerRoom("t3_room_workflow");
+          const storeOpt = yield* Effect.serviceOption(RoomStore.RoomStore);
+          if (Option.isNone(storeOpt)) {
+            return yield* unavailableRooms();
+          }
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const bridge = yield* makeOptionalRoomWorkflowBridge({
+            roomStore: storeOpt.value,
+            localEnvironmentId: scope.environmentId,
+            threads,
+            onRoomUpdated: (roomId) =>
+              rooms.notifyRoomUpdated(roomId).pipe(Effect.orElseSucceed(() => undefined)),
           });
-        }
-        data = yield* bridge
-          .getWorkflow({ roomId: room.id, runId: input.runId })
-          .pipe(Effect.mapError(toMcpFailure));
-      } else if (input.action === "list") {
-        data = yield* bridge
-          .listWorkflows({
-            roomId: room.id,
-            status: input.status as never,
-            limit: input.limit,
-          })
-          .pipe(Effect.mapError(toMcpFailure));
-      } else if (input.action === "pause") {
-        if (!input.runId) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "pause requires runId.",
-          });
-        }
-        data = yield* bridge
-          .pauseWorkflow({ roomId: room.id, runId: input.runId, reason: input.reason })
-          .pipe(Effect.mapError(toMcpFailure));
-      } else if (input.action === "resume") {
-        if (!input.runId) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "resume requires runId.",
-          });
-        }
-        data = yield* bridge
-          .resumeWorkflow({ roomId: room.id, runId: input.runId })
-          .pipe(Effect.mapError(toMcpFailure));
-      } else if (input.action === "cancel") {
-        if (!input.runId) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "cancel requires runId.",
-          });
-        }
-        data = yield* bridge
-          .cancelWorkflow({ roomId: room.id, runId: input.runId, reason: input.reason })
-          .pipe(Effect.mapError(toMcpFailure));
-      } else if (input.action === "project") {
-        if (!input.runId) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "project requires runId.",
-          });
-        }
-        data = yield* bridge
-          .projectRunEvents({
-            roomId: room.id,
-            runId: input.runId,
-            artifactRefs: input.artifactRefs,
-          })
-          .pipe(Effect.mapError(toMcpFailure));
-      } else {
-        if (!input.targetHandle) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "resolve_seat requires targetHandle.",
-          });
-        }
-        data = yield* bridge
-          .resolveStepTarget({
-            roomId: room.id,
-            handle: input.targetHandle,
-            executionMode: input.executionMode,
-          })
-          .pipe(Effect.mapError(toMcpFailure));
-      }
+          if (bridge === null) {
+            return yield* new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message:
+                'Workflows service is not mounted in this server runtime. Enable Settings → Labs → Workflows or set "workflowsEnabled": true in userdata/settings.json.',
+            });
+          }
 
-      return {
-        action: input.action,
-        roomId: room.id,
-        data: data as never,
-      };
-    }),
+          let data: unknown;
+          if (input.action === "start") {
+            if (!input.workflow || !input.idempotencyKey) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "start requires workflow and idempotencyKey.",
+              });
+            }
+            data = yield* bridge
+              .startWorkflow({
+                roomId: room.id,
+                workflow: input.workflow,
+                input: input.input ?? {},
+                idempotencyKey: input.idempotencyKey,
+                version: input.version,
+                artifactRefs: input.artifactRefs,
+              })
+              .pipe(Effect.mapError(toMcpFailure));
+          } else if (input.action === "pause") {
+            if (!input.runId) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "pause requires runId.",
+              });
+            }
+            data = yield* bridge
+              .pauseWorkflow({ roomId: room.id, runId: input.runId, reason: input.reason })
+              .pipe(Effect.mapError(toMcpFailure));
+          } else if (input.action === "resume") {
+            if (!input.runId) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "resume requires runId.",
+              });
+            }
+            data = yield* bridge
+              .resumeWorkflow({ roomId: room.id, runId: input.runId })
+              .pipe(Effect.mapError(toMcpFailure));
+          } else if (input.action === "cancel") {
+            if (!input.runId) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "cancel requires runId.",
+              });
+            }
+            data = yield* bridge
+              .cancelWorkflow({ roomId: room.id, runId: input.runId, reason: input.reason })
+              .pipe(Effect.mapError(toMcpFailure));
+          } else {
+            if (!input.runId) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "project requires runId.",
+              });
+            }
+            data = yield* bridge
+              .projectRunEvents({
+                roomId: room.id,
+                runId: input.runId,
+                artifactRefs: input.artifactRefs,
+              })
+              .pipe(Effect.mapError(toMcpFailure));
+          }
+
+          return {
+            action: input.action,
+            roomId: room.id,
+            data: data as never,
+          };
+        }),
+    ),
   ),
 
   t3_room_peer_bind: McpToolAccess.writesEnvironment(
@@ -663,6 +704,7 @@ const handlers = {
       const records = yield* threads
         .getThreadRecords(input.threadId, [
           "runs",
+          "messages",
           "providerThreads",
           "providerTurns",
           "runtimeRequests",
@@ -765,10 +807,20 @@ const handlers = {
             run.completedAt === null ? null : IsoDateTime.make(DateTime.formatIso(run.completedAt)),
         }));
 
+      const expectedMessageId =
+        input.clientRequestId !== undefined ? `${input.clientRequestId}:msg` : undefined;
+      const matchedMessage =
+        expectedMessageId !== undefined && Array.isArray(records.messages)
+          ? records.messages.find((m) => m.id === expectedMessageId)
+          : undefined;
       const matchedTracked =
-        input.trackedRunId === undefined
-          ? undefined
-          : records.runs.find((run) => run.id === input.trackedRunId);
+        input.trackedRunId !== undefined
+          ? records.runs.find((run) => run.id === input.trackedRunId)
+          : matchedMessage?.runId != null
+            ? records.runs.find((run) => run.id === matchedMessage.runId)
+            : expectedMessageId !== undefined
+              ? records.runs.find((run) => run.userMessageId === expectedMessageId)
+              : undefined;
 
       return {
         threadId: records.thread.id,

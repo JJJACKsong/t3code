@@ -1,6 +1,7 @@
 import {
   IsoDateTime,
   ProjectRoomError,
+  RoomEntryId,
   type EnvironmentId,
   type ModelSelection,
   type ProjectId,
@@ -29,13 +30,13 @@ export interface ResolvedRoomWorkflowStepTarget {
   readonly seatId: string;
   readonly handle: string;
   readonly project: ProjectId;
-  readonly environment: EnvironmentId | undefined;
+  readonly environment?: EnvironmentId;
   readonly workspaceMode: RoomWorkspaceMode;
   readonly executionMode: RoomWorkflowExecutionMode;
-  readonly thread: ThreadId | undefined;
+  readonly thread?: ThreadId;
   readonly freshContext: boolean;
-  readonly model: ModelSelection | undefined;
-  readonly launch: {
+  readonly model?: ModelSelection;
+  readonly launch?: {
     readonly workspace: { readonly type: "root" } | { readonly type: "worktree" };
     readonly runtimeMode: "approval-required" | "full-access";
     readonly interactionMode: "plan" | "default";
@@ -107,6 +108,7 @@ export function makeRoomWorkflowBridge(deps: {
   readonly workflows: Workflows.Workflows["Service"];
   readonly localEnvironmentId: EnvironmentId;
   readonly getThreadModel?: (threadId: ThreadId) => Effect.Effect<ModelSelection | undefined>;
+  readonly getThreadWorktreePath?: (threadId: ThreadId) => Effect.Effect<string | null>;
   readonly onRoomUpdated?: (roomId: RoomId) => Effect.Effect<void>;
 }) {
   const requireRoom = Effect.fn("RoomWorkflowBridge.requireRoom")(function* (roomId: RoomId) {
@@ -118,6 +120,20 @@ export function makeRoomWorkflowBridge(deps: {
       });
     }
     return room;
+  });
+
+  const requireLinkedWorkflow = Effect.fn("RoomWorkflowBridge.requireLinkedWorkflow")(function* (
+    roomId: RoomId,
+    runId: string,
+  ) {
+    const link = yield* deps.roomStore.getRoomWorkflowLink(roomId, runId);
+    if (link === null) {
+      return yield* new ProjectRoomError({
+        code: "not_found",
+        message: `Workflow run ${runId} is not linked to room ${roomId}.`,
+      });
+    }
+    return link;
   });
 
   const requireActiveUnpausedRoom = Effect.fn("RoomWorkflowBridge.requireActiveUnpausedRoom")(
@@ -144,17 +160,22 @@ export function makeRoomWorkflowBridge(deps: {
     readonly runId: string;
     readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | undefined;
   }): Effect.fn.Return<RoomWorkflowProjectedResult, ProjectRoomError> {
+    yield* requireRoom(input.roomId);
+    const existingLink = yield* requireLinkedWorkflow(input.roomId, input.runId);
     const detail = yield* deps.workflows
       .get(input.runId)
       .pipe(Effect.mapError(toWorkflowRoomError));
     const now = yield* nowIso;
-    const existingLink = yield* deps.roomStore.getRoomWorkflowLink(input.roomId, input.runId);
-    const nextSteps: Record<string, string> = { ...existingLink?.lastProjectedSteps };
+    const nextSteps: Record<string, string> = { ...existingLink.lastProjectedSteps };
     const projectedEntries: ProjectRoomEntry[] = [];
 
-    const runStatusChanged = existingLink?.lastProjectedStatus !== detail.run.status;
+    const runStatusChanged = existingLink.lastProjectedStatus !== detail.run.status;
     if (runStatusChanged) {
-      const entry = yield* deps.roomStore.appendEntry({
+      const statusEntryId = RoomEntryId.make(
+        `wf:${input.roomId}:${detail.run.runId}:status:${detail.run.status}`,
+      );
+      const entry = yield* deps.roomStore.appendEntryIfAbsent({
+        id: statusEntryId,
         roomId: input.roomId,
         kind: "system",
         fromHandle: "workflow",
@@ -169,7 +190,7 @@ export function makeRoomWorkflowBridge(deps: {
         }`,
         now,
       });
-      projectedEntries.push(entry);
+      if (entry !== null) projectedEntries.push(entry);
     }
 
     for (const step of detail.steps) {
@@ -182,7 +203,11 @@ export function makeRoomWorkflowBridge(deps: {
         step.status === "completed" ||
         step.attempts > 1;
       if (!shouldProject) continue;
-      const entry = yield* deps.roomStore.appendEntry({
+      const stepEntryId = RoomEntryId.make(
+        `wf:${input.roomId}:${detail.run.runId}:step:${step.name}:${signature}`,
+      );
+      const entry = yield* deps.roomStore.appendEntryIfAbsent({
+        id: stepEntryId,
         roomId: input.roomId,
         kind: "system",
         fromHandle: "workflow",
@@ -198,7 +223,7 @@ export function makeRoomWorkflowBridge(deps: {
         }`,
         now,
       });
-      projectedEntries.push(entry);
+      if (entry !== null) projectedEntries.push(entry);
     }
 
     const updatedLink = yield* deps.roomStore.updateRoomWorkflowState({
@@ -225,21 +250,54 @@ export function makeRoomWorkflowBridge(deps: {
     input: RoomWorkflowStartInput,
   ): Effect.fn.Return<RoomWorkflowProjectedResult, ProjectRoomError> {
     yield* requireActiveUnpausedRoom(input.roomId, "start a linked workflow");
-    const scopedKey = `room:${input.roomId}:${input.idempotencyKey.trim()}`;
-    const started = yield* deps.workflows
-      .start(input.workflow, input.input, {
-        idempotencyKey: scopedKey,
-        ...(input.version === undefined ? {} : { version: input.version }),
-        ...(input.subject === undefined ? {} : { subject: input.subject }),
-      })
-      .pipe(Effect.mapError(toWorkflowRoomError));
+    const rawKey = input.idempotencyKey.trim();
+    const scopedKey = `room:${input.roomId}:${input.workflow}:${rawKey}`;
     const now = yield* nowIso;
-    yield* deps.roomStore.upsertRoomWorkflowLink({
+
+    // Reserve BEFORE starting the engine so a DB failure never leaves an unlinked double-started run.
+    const reservation = yield* deps.roomStore.reserveRoomWorkflowLink({
       roomId: input.roomId,
-      workflowRunId: started.runId,
       workflowName: input.workflow,
       idempotencyKey: scopedKey,
       now,
+    });
+    if (!reservation.reserved && !reservation.link.workflowRunId.startsWith("pending:")) {
+      return yield* projectRunEvents({
+        roomId: input.roomId,
+        runId: reservation.link.workflowRunId,
+        artifactRefs: input.artifactRefs,
+      });
+    }
+
+    const startedExit = yield* Effect.exit(
+      deps.workflows
+        .start(input.workflow, input.input, {
+          idempotencyKey: scopedKey,
+          ...(input.version === undefined ? {} : { version: input.version }),
+          ...(input.subject === undefined ? {} : { subject: input.subject }),
+        })
+        .pipe(Effect.mapError(toWorkflowRoomError)),
+    );
+    if (startedExit._tag === "Failure") {
+      if (reservation.reserved) {
+        yield* deps.roomStore
+          .deleteRoomWorkflowReservation({
+            roomId: input.roomId,
+            workflowName: input.workflow,
+            idempotencyKey: scopedKey,
+          })
+          .pipe(Effect.ignore);
+      }
+      return yield* Effect.failCause(startedExit.cause);
+    }
+
+    const started = startedExit.value;
+    yield* deps.roomStore.finalizeRoomWorkflowLink({
+      roomId: input.roomId,
+      workflowName: input.workflow,
+      idempotencyKey: scopedKey,
+      workflowRunId: started.runId,
+      now: yield* nowIso,
     });
     return yield* projectRunEvents({
       roomId: input.roomId,
@@ -253,6 +311,7 @@ export function makeRoomWorkflowBridge(deps: {
     readonly runId: string;
   }): Effect.fn.Return<RoomWorkflowProjectedResult, ProjectRoomError> {
     yield* requireRoom(input.roomId);
+    yield* requireLinkedWorkflow(input.roomId, input.runId);
     return yield* projectRunEvents({ roomId: input.roomId, runId: input.runId });
   });
 
@@ -269,6 +328,7 @@ export function makeRoomWorkflowBridge(deps: {
       readonly run: WorkflowRun | null;
     }> = [];
     for (const link of links.slice(0, limit)) {
+      if (link.workflowRunId.startsWith("pending:")) continue;
       const detail = yield* deps.workflows
         .get(link.workflowRunId)
         .pipe(Effect.orElseSucceed(() => null));
@@ -285,39 +345,13 @@ export function makeRoomWorkflowBridge(deps: {
     readonly reason?: string | undefined;
   }) {
     yield* requireRoom(input.roomId);
-    const now = yield* nowIso;
-    const reason = input.reason?.trim() || null;
-    const link = yield* deps.roomStore.updateRoomWorkflowState({
-      roomId: input.roomId,
-      workflowRunId: input.runId,
-      pausedAt: now,
-      pauseReason: reason,
-      now,
+    yield* requireLinkedWorkflow(input.roomId, input.runId);
+    // WorkflowEngine does not expose a manual pause primitive; never fake paused state in rooms.sqlite.
+    return yield* new ProjectRoomError({
+      code: "invalid_input",
+      message:
+        "Pausing a running workflow is unsupported by the workflow engine. Use room pause to block new starts, or cancel the run.",
     });
-    if (link === null) {
-      return yield* new ProjectRoomError({
-        code: "not_found",
-        message: `Workflow run ${input.runId} is not linked to room ${input.roomId}.`,
-      });
-    }
-    yield* deps.roomStore.appendEntry({
-      roomId: input.roomId,
-      kind: "system",
-      fromHandle: "workflow",
-      toHandles: [],
-      wokenHandles: [],
-      visibility: "room",
-      sourceRunId: input.runId as RunId,
-      injectToDelta: false,
-      text: reason
-        ? `Workflow「${link.workflowName}」已暂停：${reason}`
-        : `Workflow「${link.workflowName}」已暂停。`,
-      now,
-    });
-    if (deps.onRoomUpdated !== undefined) {
-      yield* deps.onRoomUpdated(input.roomId);
-    }
-    return link;
   });
 
   const resumeWorkflow = Effect.fn("RoomWorkflowBridge.resumeWorkflow")(function* (input: {
@@ -325,13 +359,7 @@ export function makeRoomWorkflowBridge(deps: {
     readonly runId: string;
   }) {
     yield* requireActiveUnpausedRoom(input.roomId, "resume a linked workflow");
-    const link = yield* deps.roomStore.getRoomWorkflowLink(input.roomId, input.runId);
-    if (link === null) {
-      return yield* new ProjectRoomError({
-        code: "not_found",
-        message: `Workflow run ${input.runId} is not linked to room ${input.roomId}.`,
-      });
-    }
+    yield* requireLinkedWorkflow(input.roomId, input.runId);
     const detail = yield* deps.workflows
       .get(input.runId)
       .pipe(Effect.mapError(toWorkflowRoomError));
@@ -355,6 +383,7 @@ export function makeRoomWorkflowBridge(deps: {
     readonly reason?: string | undefined;
   }) {
     yield* requireRoom(input.roomId);
+    yield* requireLinkedWorkflow(input.roomId, input.runId);
     yield* deps.workflows
       .cancel(input.runId, input.reason)
       .pipe(Effect.mapError(toWorkflowRoomError));
@@ -376,24 +405,41 @@ export function makeRoomWorkflowBridge(deps: {
       });
     }
     const executionMode: RoomWorkflowExecutionMode = input.executionMode ?? "clean";
+    const isLocal = seat.environmentId === deps.localEnvironmentId;
     const model =
-      deps.getThreadModel !== undefined && seat.environmentId === deps.localEnvironmentId
+      deps.getThreadModel !== undefined && isLocal
         ? yield* deps.getThreadModel(seat.threadId).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
-    const isReadOnly = seat.workspaceMode === "read_only";
-    return {
+    // Resolve real workspace mode for legacy lead seats that may have been persisted as "worktree".
+    let effectiveWorkspaceMode: RoomWorkspaceMode = seat.workspaceMode;
+    if (seat.role === "lead" && isLocal && deps.getThreadWorktreePath !== undefined) {
+      const worktreePath = yield* deps
+        .getThreadWorktreePath(seat.threadId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (worktreePath !== undefined) {
+        effectiveWorkspaceMode = worktreePath !== null ? "worktree" : "local";
+      }
+    }
+    const isReadOnly = effectiveWorkspaceMode === "read_only";
+    const base = {
       roomId: input.roomId,
       seatId: seat.seatId,
       handle: seat.handle,
       project: seat.targetProjectId,
-      environment: seat.environmentId === deps.localEnvironmentId ? undefined : seat.environmentId,
-      workspaceMode: seat.workspaceMode,
+      workspaceMode: effectiveWorkspaceMode,
       executionMode,
-      thread: executionMode === "seat_thread" ? seat.threadId : undefined,
       freshContext: executionMode === "clean",
-      model,
+      ...(!isLocal ? { environment: seat.environmentId } : {}),
+      ...(model !== undefined ? { model } : {}),
+    };
+    if (executionMode === "seat_thread") {
+      // Continuing an existing thread must NOT include `launch` (WorkflowAgentThreads rejects it).
+      return { ...base, thread: seat.threadId };
+    }
+    return {
+      ...base,
       launch: {
-        workspace: seat.workspaceMode === "worktree" ? { type: "worktree" } : { type: "root" },
+        workspace: effectiveWorkspaceMode === "worktree" ? { type: "worktree" } : { type: "root" },
         runtimeMode: isReadOnly ? "approval-required" : "full-access",
         interactionMode: isReadOnly ? "plan" : "default",
       },
@@ -419,6 +465,7 @@ export const makeOptionalRoomWorkflowBridge = Effect.fn(
   readonly roomStore: RoomStore.RoomStoreShape;
   readonly localEnvironmentId: EnvironmentId;
   readonly threads?: ThreadManagement.ThreadManagementService["Service"] | undefined;
+  readonly onRoomUpdated?: ((roomId: RoomId) => Effect.Effect<void>) | undefined;
 }) {
   const workflowsOpt = yield* Effect.serviceOption(Workflows.Workflows);
   if (Option.isNone(workflowsOpt)) {
@@ -432,10 +479,20 @@ export const makeOptionalRoomWorkflowBridge = Effect.fn(
             Effect.map((r) => r.thread.modelSelection),
             Effect.orElseSucceed(() => undefined),
           );
+  const getThreadWorktreePath =
+    input.threads === undefined
+      ? undefined
+      : (threadId: ThreadId) =>
+          input.threads!.getThreadRecords(threadId, []).pipe(
+            Effect.map((r) => r.thread.worktreePath),
+            Effect.orElseSucceed(() => null),
+          );
   return makeRoomWorkflowBridge({
     roomStore: input.roomStore,
     workflows: workflowsOpt.value,
     localEnvironmentId: input.localEnvironmentId,
     ...(getThreadModel === undefined ? {} : { getThreadModel }),
+    ...(getThreadWorktreePath === undefined ? {} : { getThreadWorktreePath }),
+    ...(input.onRoomUpdated === undefined ? {} : { onRoomUpdated: input.onRoomUpdated }),
   });
 });

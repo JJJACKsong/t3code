@@ -82,24 +82,37 @@ export function formatTurnCompleteSummary(input: {
 
 /** Determines whether an entry kind is injected into seat `<t3_room_delta>` by default. */
 export function defaultInjectToDeltaForKind(kind: ProjectRoomEntry["kind"]): boolean {
-  return kind !== "system";
+  return kind !== "system" && kind !== "owner_message";
 }
 
-/** Deduplicates entries sharing `(sourceThreadId, sourceRunId)`, preferring explicit posts over `turn_summary`. */
+/**
+ * Deduplicates entries sharing `(sourceThreadId, sourceRunId, sender)`, preferring explicit seat
+ * posts over that same seat's `turn_summary`. Owner messages never hide or get hidden by replies.
+ */
 export function dedupeRoomEntriesBySourceRunId(
   entries: ReadonlyArray<ProjectRoomEntry>,
 ): ProjectRoomEntry[] {
   const explicitByKey = new Set<string>();
   for (const entry of entries) {
-    if (entry.sourceRunId !== null && (entry.kind === "agent_post" || entry.kind === "lead_feed")) {
-      explicitByKey.add(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}`);
+    if (
+      entry.sourceRunId !== null &&
+      entry.fromHandle.toLowerCase() !== "owner" &&
+      (entry.kind === "agent_post" || entry.kind === "lead_feed")
+    ) {
+      const senderKey = entry.fromSeatId ?? entry.fromHandle.toLowerCase();
+      explicitByKey.add(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}:${senderKey}`);
     }
   }
   return entries.filter((entry) => {
-    if (entry.kind !== "turn_summary" || entry.sourceRunId === null) {
+    if (
+      entry.kind !== "turn_summary" ||
+      entry.sourceRunId === null ||
+      entry.fromHandle.toLowerCase() === "owner"
+    ) {
       return true;
     }
-    return !explicitByKey.has(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}`);
+    const senderKey = entry.fromSeatId ?? entry.fromHandle.toLowerCase();
+    return !explicitByKey.has(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}:${senderKey}`);
   });
 }
 
@@ -443,6 +456,7 @@ export function deriveFallbackSeatHandoffCard(input: {
     .filter(
       (entry) =>
         entry.fromSeatId === input.seat.seatId &&
+        entry.fromHandle.toLowerCase() !== "owner" &&
         (entry.kind === "agent_post" ||
           entry.kind === "lead_feed" ||
           entry.kind === "turn_summary"),

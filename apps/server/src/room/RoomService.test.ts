@@ -1151,7 +1151,18 @@ it.effect(
                       }),
                     );
                   }
-                  return Effect.succeed({ delivery: "started", run: { id: "run:local-handoff" } });
+                  const runId = RunId.make("run:local-handoff");
+                  const rec = threadRecords.get(input.threadId);
+                  if (rec) {
+                    (rec.messages ??= []).push({ id: String(input.messageId), runId });
+                    (rec.runs ??= []).push({
+                      id: runId,
+                      ordinal: rec.runs.length + 1,
+                      status: "completed",
+                      userMessageId: String(input.messageId),
+                    });
+                  }
+                  return Effect.succeed({ delivery: "started", run: { id: runId } });
                 },
                 interruptThread: () => Effect.void,
               } as never),
@@ -1968,7 +1979,7 @@ it.effect(
                     rec.runs.push({
                       id: runId,
                       ordinal: rec.runs.length + 1,
-                      status: sendDeliveryMode === "queued" ? "queued" : "completed",
+                      status: sendDeliveryMode === "queued" ? "queued" : "running",
                       userMessageId: String(input.messageId),
                     });
                   }
@@ -2149,14 +2160,18 @@ it.effect(
           });
 
           // Scenario 2: `clean` mode contains ZERO whiteboard, ZERO recentEntries, ZERO `<t3_room_delta>`.
+          // Also verifies P0-1/P0-4: `started` stays in-flight (does NOT commit G2 early), and clean
+          // isolation is strictly bound to the clean messageId/runId (earlier queued messages NEVER steal it!).
           sendDeliveryMode = "started";
-          yield* service.handoffSeat({
+          const cleanHandoff = yield* service.handoffSeat({
             roomId,
             seatId: seatA.seatId,
             contextMode: "clean",
             note: "执行纯净单任务",
             artifactRefs: [{ path: "docs/spec.md", label: "规范" }],
           });
+          expect(cleanHandoff.status).toBe("started");
+          expect(cleanHandoff.contextGeneration).toBe(2);
           const cleanSent = sentCalls.at(-1)!;
           expect(cleanSent.text).toContain("负责主目录修改 A");
           expect(cleanSent.text).toContain("执行纯净单任务");
@@ -2164,13 +2179,37 @@ it.effect(
           expect(cleanSent.text).not.toContain("OLD_SECRET_WHITEBOARD_FRAGMENT");
           expect(cleanSent.text).not.toContain("NOISY_HISTORICAL_CHAT_ENTRY_SHOULD_NOT_LEAK");
           expect(cleanSent.text).not.toContain("<t3_room_delta");
-          // `suppressNextDelta` causes `prepareRoomDeltaForProviderTurn` to skip injection once.
+          // An earlier unrelated queued message does NOT steal delta suppression from the clean message.
+          const earlierMessageDelta = yield* prepareRoomDeltaForProviderTurn({
+            roomStore: store,
+            environmentId: ENV_ID,
+            threadId: seatA.threadId,
+            messageId: "msg:earlier-queued" as any,
+          });
+          expect(earlierMessageDelta).not.toBeNull();
+          // The clean message itself strictly suppresses `<t3_room_delta>` even on retry!
           const deltaOnCleanTurn = yield* prepareRoomDeltaForProviderTurn({
             roomStore: store,
             environmentId: ENV_ID,
             threadId: seatA.threadId,
+            messageId: cleanSent.messageId as any,
           });
           expect(deltaOnCleanTurn).toBeNull();
+          const deltaOnCleanRetry = yield* prepareRoomDeltaForProviderTurn({
+            roomStore: store,
+            environmentId: ENV_ID,
+            threadId: seatA.threadId,
+            messageId: cleanSent.messageId as any,
+          });
+          expect(deltaOnCleanRetry).toBeNull();
+          // Complete the clean run via reconciliation -> advances G2 -> G3 and clears old handoffCard.
+          recA.runs.at(-1)!.status = "completed";
+          yield* service.reconcileInFlightHandoffs();
+          const seatAAfterClean = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === seatA.seatId,
+          )!;
+          expect(seatAAfterClean.contextGeneration).toBe(3);
+          expect(seatAAfterClean.handoffCard).toBeNull();
 
           // Scenario 2b: Card bounding + 400K / 70% min hard limit + idle rotation + pending approval deferral.
           const boundedCard = buildBoundedSeatHandoffCard({
@@ -2449,10 +2488,10 @@ it.effect(
             executionMode: "clean",
           });
           expect(cleanTarget.workspaceMode).toBe("local");
-          expect(cleanTarget.launch.workspace).toEqual({ type: "root" });
-          expect(cleanTarget.launch.runtimeMode).toBe("full-access");
+          expect(cleanTarget.launch?.workspace).toEqual({ type: "root" });
+          expect(cleanTarget.launch?.runtimeMode).toBe("full-access");
           expect(cleanTarget.freshContext).toBe(true);
-          expect(cleanTarget.thread).toBeUndefined();
+          expect("thread" in cleanTarget).toBe(false);
 
           const seatTarget = yield* bridge.resolveStepTarget({
             roomId,
@@ -2461,6 +2500,368 @@ it.effect(
           });
           expect(seatTarget.thread).toBe(seatA.threadId);
           expect(seatTarget.freshContext).toBe(false);
+          expect("launch" in seatTarget).toBe(false);
+        }).pipe(Effect.provide(testLayer), Effect.scoped);
+      } finally {
+        db.close();
+      }
+    }),
+);
+
+it.effect(
+  "adversarial P0/P1 regressions: started-then-failed, fresh attemptId retry, legacy unknown lock, card overwrite conflict, pause agent gates, cross-room workflow rejection, owner send idempotency",
+  () =>
+    Effect.gen(function* () {
+      const db = new NodeSqlite.DatabaseSync(":memory:");
+      let seq = 0;
+      const store = makeRoomStoreFromDatabase(db, {
+        uuidV4: Effect.sync(() => `adv-${++seq}`),
+      });
+      const eventPubSub = yield* PubSub.unbounded<any>();
+      const threadRecords = new Map<ThreadId, any>();
+      const sentCalls: Array<{
+        threadId: ThreadId;
+        commandId: string;
+        messageId: string;
+        text: string;
+      }> = [];
+      let nextRunNum = 0;
+      let nextSendMode: "started" | "queued" = "started";
+
+      const ADV_PROJECT_ID = ProjectId.make("proj:adv");
+      const makeThread = (id: ThreadId, worktreePath: string | null = null) => ({
+        id,
+        projectId: ADV_PROJECT_ID,
+        title: `Thread ${id}`,
+        modelSelection: { instanceId: "codex" as any, model: "gpt-5" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        worktreePath,
+        branch: worktreePath ? "feat/wt" : "main",
+        deletedAt: null,
+        delegatedFrom: null,
+        lineage: { parentThreadId: null, relationshipToParent: "root" },
+        parentThreadId: null,
+        pullRequests: [],
+      });
+
+      const leadThread = ThreadId.make("thread:adv-lead");
+      // Root lead thread -> MUST persist workspaceMode: "local" (not hardcoded "worktree"!).
+      threadRecords.set(leadThread, {
+        thread: makeThread(leadThread, null),
+        runs: [],
+        messages: [],
+        providerThreads: [{ id: "pt:lead", status: "open", contextUsage: null }],
+        providerTurns: [],
+        turnItems: [],
+        runtimeRequests: [],
+      });
+
+      const testLayer = RoomService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(RoomStore, store),
+            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(ENV_ID),
+            } as never),
+            Layer.succeed(ProjectService.ProjectService, {
+              getById: (id: ProjectId) =>
+                Effect.succeedSome({
+                  id,
+                  title: "Repo Adv",
+                  workspaceRoot: "/tmp/repo-adv",
+                  defaultModelSelection: null,
+                }),
+            } as never),
+            Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+            Layer.succeed(ThreadLaunchService, {
+              launch: (input: any) => {
+                threadRecords.set(input.threadId, {
+                  thread: makeThread(input.threadId, null),
+                  runs: [],
+                  messages: [],
+                  providerThreads: [
+                    { id: `pt:${input.threadId}`, status: "open", contextUsage: null },
+                  ],
+                  providerTurns: [],
+                  turnItems: [],
+                  runtimeRequests: [],
+                });
+                return Effect.succeed({ threadId: input.threadId });
+              },
+            } as never),
+            Layer.succeed(ThreadManagement.ThreadManagementService, {
+              getThreadRecords: (id: ThreadId) => Effect.succeed(threadRecords.get(id) ?? null),
+              getThreadShell: (id: ThreadId) =>
+                Effect.succeed(threadRecords.get(id)?.thread ?? null),
+              sendToThread: (input: any) => {
+                const runId = RunId.make(`run:adv-${++nextRunNum}`);
+                sentCalls.push({
+                  threadId: input.threadId,
+                  commandId: String(input.commandId),
+                  messageId: String(input.messageId),
+                  text: input.text,
+                });
+                const rec = threadRecords.get(input.threadId);
+                if (rec) {
+                  rec.messages.push({ id: String(input.messageId), runId });
+                  rec.runs.push({
+                    id: runId,
+                    ordinal: rec.runs.length + 1,
+                    status: nextSendMode === "queued" ? "queued" : "running",
+                    userMessageId: String(input.messageId),
+                  });
+                }
+                return Effect.succeed({ delivery: nextSendMode, run: { id: runId } });
+              },
+              interruptThread: () => Effect.void,
+            } as never),
+            Layer.succeed(EventSink.EventSinkV2, {
+              latestSequence: () => Effect.succeed(1),
+              stream: () =>
+                Stream.unwrap(
+                  Effect.gen(function* () {
+                    const sub = yield* PubSub.subscribe(eventPubSub);
+                    return Stream.fromSubscription(sub);
+                  }),
+                ),
+            } as never),
+            Layer.succeed(SecureRandom.SecureRandom, {
+              uuidV4: () => Effect.sync(() => `adv-${++seq}`),
+            } as never),
+          ),
+        ),
+      );
+
+      try {
+        yield* Effect.gen(function* () {
+          const service = yield* RoomService.RoomService;
+          const created = yield* service.createRoom({
+            threadId: leadThread,
+            title: "Adv Room",
+            wakePolicy: "assisted",
+            hopBudgetPerHumanTurn: 3,
+          });
+          const roomId = created.room.id;
+          // P1-8: lead on root checkout persists workspaceMode = "local" (not "worktree").
+          const leadSeat = created.seats.find((s) => s.role === "lead")!;
+          expect(leadSeat.workspaceMode).toBe("local");
+
+          const afterAdd = yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("worker"),
+            workspaceMode: "local",
+            modelSelection: { instanceId: "codex" as any, model: "gpt-5" },
+          });
+          const worker = afterAdd.seats.find((s) => s.handle === "worker")!;
+
+          // P0-1 & P0-2: `started` handoff followed by FAILED run does NOT bump generation,
+          // and retry produces a brand-new attemptId / commandId / messageId.
+          nextSendMode = "started";
+          const attempt1 = yield* service.handoffSeat({
+            roomId,
+            seatId: worker.seatId,
+            contextMode: "handoff",
+            handoffCard: {
+              completedAndDecisions: "ORIGINAL_CARD_MUST_SURVIVE_CONFLICT",
+              inProgressAndBlockers: "waiting run",
+            },
+          });
+          expect(attempt1.status).toBe("started");
+          expect(attempt1.contextGeneration).toBe(1);
+          const firstCmdId = sentCalls.at(-1)!.commandId;
+          const firstMsgId = sentCalls.at(-1)!.messageId;
+
+          // P0-5: conflicting handoff while in-flight MUST NOT overwrite handoffCard or pending fields!
+          const conflictExit = yield* Effect.exit(
+            service.handoffSeat({
+              roomId,
+              seatId: worker.seatId,
+              contextMode: "handoff",
+              handoffCard: {
+                completedAndDecisions: "ATTACKER_OVERWRITE_CARD",
+              },
+              note: "should fail",
+            }),
+          );
+          expect(Exit.isFailure(conflictExit)).toBe(true);
+          const midSeat = (yield* store.listSeats(roomId)).find((s) => s.seatId === worker.seatId)!;
+          expect(midSeat.handoffCard?.completedAndDecisions).toBe(
+            "ORIGINAL_CARD_MUST_SURVIVE_CONFLICT",
+          );
+
+          // Fail attempt 1 run -> reconcile releases cleanly without advancing generation.
+          threadRecords.get(worker.threadId)!.runs.at(-1)!.status = "failed";
+          const rec1 = yield* service.reconcileInFlightHandoffs();
+          expect(rec1.released).toBe(1);
+          const afterFail = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === worker.seatId,
+          )!;
+          expect(afterFail.contextGeneration).toBe(1);
+          expect(afterFail.handoffInFlightGen).toBeNull();
+
+          // Retry produces distinct attemptId, commandId, and messageId (never replays stale receipt!).
+          const attempt2 = yield* service.handoffSeat({
+            roomId,
+            seatId: worker.seatId,
+            contextMode: "handoff",
+          });
+          const secondCmdId = sentCalls.at(-1)!.commandId;
+          const secondMsgId = sentCalls.at(-1)!.messageId;
+          expect(attempt2.attemptId).not.toBe(attempt1.attemptId);
+          expect(secondCmdId).not.toBe(firstCmdId);
+          expect(secondMsgId).not.toBe(firstMsgId);
+          // Finish attempt 2 cleanly.
+          threadRecords.get(worker.threadId)!.runs.at(-1)!.status = "completed";
+          yield* service.reconcileInFlightHandoffs();
+
+          // P0-3: Legacy random clientRequestId without CommandReceiptStore MUST remain locked as `unknown`.
+          yield* store.reserveSeatHandoff({
+            roomId,
+            seatId: worker.seatId,
+            expectedGeneration: 2,
+            clientRequestId: "legacy-random-id-xyz",
+            now: NOW,
+          });
+          const legacyRec = yield* service.reconcileInFlightHandoffs();
+          expect(legacyRec.unknown).toBe(1);
+          expect(legacyRec.released).toBe(0);
+          const stillLocked = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === worker.seatId,
+          )!;
+          expect(stillLocked.handoffInFlightGen).toBe(2);
+          yield* store.releaseSeatHandoff({
+            roomId,
+            seatId: worker.seatId,
+            clientRequestId: "legacy-random-id-xyz",
+          });
+
+          // P0-11, P0-12 & P1-7: Owner sendSeat resets hop budget, records kind="owner_message",
+          // is idempotent by clientRequestId, and keeps same-runId Owner Q&A + seat reply.
+          yield* store.incrementHopsUsed({ roomId, delta: 2, now: NOW });
+          const sendsBefore = sentCalls.length;
+          const ownerSend1 = yield* service.sendSeat({
+            roomId,
+            seatId: worker.seatId,
+            text: "请核对边界条件",
+            clientRequestId: "req:owner-idem-1",
+          });
+          const ownerSend2 = yield* service.sendSeat({
+            roomId,
+            seatId: worker.seatId,
+            text: "请核对边界条件",
+            clientRequestId: "req:owner-idem-1",
+          });
+          expect(sentCalls.length).toBe(sendsBefore + 1);
+          expect(ownerSend1.entry?.kind).toBe("owner_message");
+          expect(ownerSend2.entry?.id).toBe(ownerSend1.entry?.id);
+          expect((yield* store.getRoom(roomId))!.hopsUsedSinceHuman).toBe(0);
+
+          // P0-7: Paused room blocks agent handoff and agent addSeat with initialPrompt.
+          yield* service.pauseRoom({ roomId, reason: "暂停审核" });
+          const blockedAgentHandoff = yield* Effect.exit(
+            service.handoffSeat({
+              roomId,
+              seatId: worker.seatId,
+              actor: "agent",
+            }),
+          );
+          expect(Exit.isFailure(blockedAgentHandoff)).toBe(true);
+          const blockedAgentAddWithPrompt = yield* Effect.exit(
+            service.addSeat({
+              roomId,
+              handle: RoomHandle.make("blocked-seat"),
+              workspaceMode: "local",
+              modelSelection: { instanceId: "codex" as any, model: "gpt-5" },
+              initialPrompt: "do work now",
+              actor: "agent",
+            }),
+          );
+          expect(Exit.isFailure(blockedAgentAddWithPrompt)).toBe(true);
+          yield* service.resumeRoom({ roomId });
+
+          // P0-8 & P0-10: Cross-room workflow rejection & pauseWorkflow explicit unsupported error.
+          const room2Lead = ThreadId.make("thread:room2-lead");
+          threadRecords.set(room2Lead, {
+            thread: makeThread(room2Lead, null),
+            runs: [],
+            messages: [],
+            providerThreads: [{ id: "pt:r2", status: "open", contextUsage: null }],
+            providerTurns: [],
+            turnItems: [],
+            runtimeRequests: [],
+          });
+          const room2 = yield* service.createRoom({
+            threadId: room2Lead,
+            title: "Room 2",
+          });
+          const otherRoomId = room2.room.id;
+          const wfStoreMap = new Map<string, any>();
+          const bridge = makeRoomWorkflowBridge({
+            roomStore: store,
+            localEnvironmentId: ENV_ID,
+            workflows: {
+              start: (workflow: string, _input: unknown, opts: { idempotencyKey: string }) =>
+                Effect.sync(() => {
+                  const runId = `wf_adv_${opts.idempotencyKey}`;
+                  wfStoreMap.set(runId, {
+                    run: {
+                      runId,
+                      workflow,
+                      idempotencyKey: opts.idempotencyKey,
+                      version: 1,
+                      title: workflow,
+                      tags: [],
+                      status: "running",
+                      detail: null,
+                      result: null,
+                      pauses: 0,
+                      startedAt: NOW,
+                      updatedAt: NOW,
+                      endedAt: null,
+                    },
+                    steps: [],
+                    references: [],
+                    questions: [],
+                  });
+                  return { runId };
+                }),
+              get: (runId: string) => Effect.succeed(wfStoreMap.get(runId)),
+              cancel: () => Effect.void,
+              resume: () => Effect.void,
+            } as any,
+          });
+          const wfStarted = yield* bridge.startWorkflow({
+            roomId,
+            workflow: "demo-wf",
+            input: {},
+            idempotencyKey: "key-1",
+          });
+          // Cross-room get/cancel/pause MUST reject with not_found.
+          const crossGet = yield* Effect.exit(
+            bridge.getWorkflow({ roomId: otherRoomId, runId: wfStarted.run.runId }),
+          );
+          const crossCancel = yield* Effect.exit(
+            bridge.cancelWorkflow({ roomId: otherRoomId, runId: wfStarted.run.runId }),
+          );
+          expect(Exit.isFailure(crossGet)).toBe(true);
+          expect(Exit.isFailure(crossCancel)).toBe(true);
+          // pauseWorkflow MUST explicitly refuse (never fake pausedAt in DB).
+          const fakePause = yield* Effect.exit(
+            bridge.pauseWorkflow({ roomId, runId: wfStarted.run.runId, reason: "try fake" }),
+          );
+          expect(Exit.isFailure(fakePause)).toBe(true);
+          const linkAfterPauseAttempt = yield* store.getRoomWorkflowLink(
+            roomId,
+            wfStarted.run.runId,
+          );
+          expect(linkAfterPauseAttempt?.pausedAt).toBeNull();
+
+          // P1-3: summary carries seatThreadRefs with environmentId.
+          const summaryList = yield* service.listRooms({});
+          const r1Summary = summaryList.rooms.find((r) => r.room.id === roomId)!;
+          expect(r1Summary.seatThreadRefs?.length).toBeGreaterThanOrEqual(2);
+          expect(r1Summary.seatThreadRefs?.every((r) => r.environmentId === ENV_ID)).toBe(true);
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       } finally {
         db.close();

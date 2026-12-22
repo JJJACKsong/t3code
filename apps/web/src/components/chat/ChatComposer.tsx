@@ -3105,12 +3105,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     // Route redirected seat sends and group-chat-mode sends through projectRoom.sendSeat
     // so every Owner message is recorded once in the room stream without duplicating into delta.
+    // Never intercept queued-message edits or drafts carrying inline contexts that sendSeat drops.
+    const currentDraftForRoom =
+      activeRoomTarget !== null &&
+      activeRoom.roomId !== null &&
+      (activeRoomTarget.isRedirected || roomGroupChatActive)
+        ? getComposerDraft(composerDraftTarget)
+        : null;
+    const hasInlineDraftContext =
+      currentDraftForRoom !== null &&
+      ((currentDraftForRoom.terminalContexts?.length ?? 0) > 0 ||
+        (currentDraftForRoom.previewAnnotations?.length ?? 0) > 0 ||
+        (currentDraftForRoom.reviewComments?.length ?? 0) > 0 ||
+        (currentDraftForRoom.threadContexts?.length ?? 0) > 0 ||
+        (currentDraftForRoom.environmentContexts?.length ?? 0) > 0);
     if (
       activeRoomTarget !== null &&
       activeRoom.roomId !== null &&
       (activeRoomTarget.isRedirected || roomGroupChatActive) &&
       activeThreadId !== null &&
       !activePendingProgress &&
+      !isEditingQueuedMessage &&
+      !hasInlineDraftContext &&
       (promptRef.current.trim().length > 0 ||
         composerImagesRef.current.length > 0 ||
         composerFilesRef.current.length > 0)
@@ -3135,6 +3151,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return true;
         }
         const directText = promptRef.current;
+        const explicitMode = dispatchMode === "queue" ? "queue" : undefined;
+        const clientRequestId = `web_room_send:${activeRoom.roomId}:${targetSeat.seatId}:${Date.now()}`;
         const onDirectSendSuccess = () => {
           if (promptRef.current === directText) {
             setComposerDraftPrompt(composerDraftTarget, "");
@@ -3167,7 +3185,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             seatId: targetSeat.seatId,
             text: directText,
             ...(directAttachments.length > 0 ? { attachments: directAttachments } : {}),
-            dispatchMode: targetSeat.letCook ? "queue" : "auto",
+            dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
+            clientRequestId,
           },
         }).then((result) => {
           if (result._tag === "Success") onDirectSendSuccess();

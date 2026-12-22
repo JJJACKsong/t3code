@@ -49,6 +49,8 @@ function formatEntryKindLabel(
       return gt`Room sync`;
     case "lead_feed":
       return gt`Lead brief`;
+    case "owner_message":
+      return gt`You`;
     case "handoff_proposal":
       return gt`Handoff note`;
     case "whiteboard_update":
@@ -289,6 +291,7 @@ export function RoomInboxSheet(props: {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [handoffTarget, setHandoffTarget] = useState<ProjectRoomSeatView | null>(null);
   const [handoffNote, setHandoffNote] = useState("");
+  const [handoffMode, setHandoffMode] = useState<"handoff" | "clean">("handoff");
 
   const detail = props.detail;
   const archivedRoom = props.archivedRoom;
@@ -397,6 +400,7 @@ export function RoomInboxSheet(props: {
       input: {
         roomId: detail.room.id,
         seatId,
+        contextMode: handoffMode,
         ...(note.length > 0 ? { note } : {}),
       },
     });
@@ -411,8 +415,18 @@ export function RoomInboxSheet(props: {
       );
       return;
     }
+    if (result._tag === "Success") {
+      const status = result.value.status;
+      if (status === "queued" || status === "started") {
+        Dialog.alert(
+          status === "queued" ? gt`Handoff queued` : gt`Handoff started`,
+          gt`The new context generation will be committed once the run completes.`,
+        );
+      }
+    }
     setHandoffTarget(null);
     setHandoffNote("");
+    setHandoffMode("handoff");
   };
 
   return (
@@ -494,6 +508,36 @@ export function RoomInboxSheet(props: {
                     <AppText className="text-xs text-foreground-muted">
                       {gt`Start a fresh context on the same seat thread while keeping role, branch, and permissions.`}
                     </AppText>
+                    <View className="flex-row items-center gap-2">
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => setHandoffMode("handoff")}
+                        className={cn(
+                          "rounded-full border px-3 py-1 active:opacity-80",
+                          handoffMode === "handoff"
+                            ? "border-primary bg-primary/10"
+                            : "border-border-subtle bg-card",
+                        )}
+                      >
+                        <AppText className="text-3xs font-t3-medium text-foreground">
+                          {gt`Handoff card`}
+                        </AppText>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => setHandoffMode("clean")}
+                        className={cn(
+                          "rounded-full border px-3 py-1 active:opacity-80",
+                          handoffMode === "clean"
+                            ? "border-primary bg-primary/10"
+                            : "border-border-subtle bg-card",
+                        )}
+                      >
+                        <AppText className="text-3xs font-t3-medium text-foreground">
+                          {gt`Clean start`}
+                        </AppText>
+                      </Pressable>
+                    </View>
                     <TextInput
                       value={handoffNote}
                       onChangeText={setHandoffNote}
@@ -572,6 +616,7 @@ export function RoomInboxSheet(props: {
                         onRequestHandoff={(target) => {
                           setHandoffTarget(target);
                           setHandoffNote("");
+                          setHandoffMode("handoff");
                         }}
                       />
                     ))}
