@@ -4,7 +4,9 @@ import { useEffect, useEffectEvent, useRef, type ComponentRef } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
+import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 import type { HomeListFilterMenuEnvironment } from "../home/home-list-filter-menu";
 
 interface ChipLayout {
@@ -14,10 +16,25 @@ interface ChipLayout {
 
 const ALL_ENVIRONMENTS_LAYOUT_KEY = "__all__";
 
+export type EnvironmentScopeBarItem = Pick<
+  HomeListFilterMenuEnvironment,
+  "environmentId" | "label"
+> &
+  Partial<Pick<HomeListFilterMenuEnvironment, "icon">> &
+  Partial<Pick<WorkspaceEnvironment, "connectionState">>;
+
+function connectionStatusDotClassName(
+  connectionState: WorkspaceEnvironment["connectionState"] | undefined,
+): string | null {
+  if (connectionState === undefined || connectionState === "connected") return null;
+  if (connectionState === "connecting" || connectionState === "reconnecting") {
+    return "bg-warning-foreground";
+  }
+  return "bg-danger-foreground";
+}
+
 export function EnvironmentScopeBar(props: {
-  readonly environments: ReadonlyArray<
-    Pick<HomeListFilterMenuEnvironment, "environmentId" | "label">
-  >;
+  readonly environments: ReadonlyArray<EnvironmentScopeBarItem>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   /** List padding the scroller bleeds through so pills align with row content. */
@@ -58,42 +75,64 @@ export function EnvironmentScopeBar(props: {
     readonly label: string;
     readonly accessibilityLabel: string;
     readonly selected: boolean;
+    readonly icon?: EnvironmentScopeBarItem["icon"];
+    readonly connectionState?: EnvironmentScopeBarItem["connectionState"];
     readonly onPress: () => void;
-  }) => (
-    <Pressable
-      key={input.key}
-      accessibilityRole="button"
-      accessibilityLabel={input.accessibilityLabel}
-      accessibilityState={{ selected: input.selected }}
-      hitSlop={4}
-      onLayout={(event) => {
-        chipLayoutsRef.current[input.layoutKey] = event.nativeEvent.layout;
-        if (input.selected) {
-          scrollKeyIntoView(input.layoutKey, false);
-        }
-      }}
-      onPress={input.onPress}
-      className={cn(
-        "rounded-full border px-3.5 py-1.5 active:opacity-75",
-        input.selected
-          ? "border-primary bg-primary"
-          : sidebarPane
-            ? "border-border-subtle bg-grouped-card"
-            : "border-border-subtle bg-card",
-      )}
-    >
-      <AppText
-        textRole="footnote"
-        numberOfLines={1}
+  }) => {
+    const statusDotClass = connectionStatusDotClassName(input.connectionState);
+    return (
+      <Pressable
+        key={input.key}
+        accessibilityRole="button"
+        accessibilityLabel={input.accessibilityLabel}
+        accessibilityState={{ selected: input.selected }}
+        hitSlop={4}
+        onLayout={(event) => {
+          chipLayoutsRef.current[input.layoutKey] = event.nativeEvent.layout;
+          if (input.selected) {
+            scrollKeyIntoView(input.layoutKey, false);
+          }
+        }}
+        onPress={input.onPress}
         className={cn(
-          "max-w-[180px] font-t3-medium",
-          input.selected ? "text-primary-foreground" : "text-foreground-secondary",
+          "flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5 active:opacity-75",
+          input.selected
+            ? "border-primary bg-primary"
+            : sidebarPane
+              ? "border-border-subtle bg-grouped-card"
+              : "border-border-subtle bg-card",
         )}
       >
-        {input.label}
-      </AppText>
-    </Pressable>
-  );
+        {input.icon ? (
+          <SymbolView
+            name={input.icon}
+            size={13}
+            type="monochrome"
+            tintColorClassName={
+              input.selected ? "accent-primary-foreground" : "accent-foreground-secondary"
+            }
+          />
+        ) : null}
+        <AppText
+          textRole="footnote"
+          numberOfLines={1}
+          className={cn(
+            "max-w-[180px] font-t3-medium",
+            input.selected ? "text-primary-foreground" : "text-foreground-secondary",
+          )}
+        >
+          {input.label}
+        </AppText>
+        {statusDotClass ? (
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+            className={cn("h-1.5 w-1.5 rounded-full", statusDotClass)}
+          />
+        ) : null}
+      </Pressable>
+    );
+  };
 
   return (
     <View
@@ -134,6 +173,8 @@ export function EnvironmentScopeBar(props: {
             label: environment.label,
             accessibilityLabel: environment.label,
             selected,
+            icon: environment.icon,
+            connectionState: environment.connectionState,
             onPress: () => props.onEnvironmentChange(environment.environmentId),
           });
         })}

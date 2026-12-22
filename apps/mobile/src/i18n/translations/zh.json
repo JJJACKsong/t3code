@@ -22975,5 +22975,12 @@
   "108f12471a39b0e6": "{count, plural, one {{count} 分钟前} other {{count} 分钟前}}",
   "8ac1ad304d7ac496": "{count, plural, one {{count} 小时前} other {{count} 小时前}}",
   "f96657d22847e731": "{count, plural, one {{count} 天前} other {{count} 天前}}",
-  "c92593c8c5f278ab": "切换“待做”与“进行中”状态需要直连环境。"
+  "c92593c8c5f278ab": "切换“待做”与“进行中”状态需要直连环境。",
+  "3d5dab3f58636fe7": "我发起的",
+  "c64a8523741effa4": "Agent 发起的",
+  "a5c510be6394cee8": "全部会话",
+  "895389ceb397cd21": "会话来源",
+  "20bdc9acb3ac2c1f": "全部",
+  "d7bae592e451f1b9": "进行中",
+  "05fac5d02583f029": "最近动态"
 }

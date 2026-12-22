@@ -7,6 +7,8 @@ import { useMemo } from "react";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+const EMPTY_HYBRID_FOLDER_EXPANSION: Readonly<Record<string, boolean>> = {};
+
 export function useThreadListShelfPreferences() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -19,6 +21,9 @@ export function useThreadListShelfPreferences() {
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
   const boringSidebarEnabled = loaded && preferencesResult.value.boringSidebarEnabled === true;
+  const hybridFolderExpandedByKey = loaded
+    ? (preferencesResult.value.hybridFolderExpandedByKey ?? EMPTY_HYBRID_FOLDER_EXPANSION)
+    : EMPTY_HYBRID_FOLDER_EXPANSION;
   const collapsedFolders = loaded
     ? preferencesResult.value.threadListCollapsedProjectFolders
     : null;
@@ -64,6 +69,17 @@ export function useThreadListShelfPreferences() {
       },
     });
   };
+  const toggleHybridFolder = (folderKey: string) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        hybridFolderExpandedByKey: {
+          ...current.hybridFolderExpandedByKey,
+          [folderKey]: current.hybridFolderExpandedByKey?.[folderKey] !== true,
+        },
+      }),
+    });
+  };
 
   const toggleThreadGroup = ({ section, group }: ThreadListGroupHeading) => {
     if (!loaded) return;
@@ -85,12 +101,14 @@ export function useThreadListShelfPreferences() {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    hybridFolderExpandedByKey,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleHybridFolder,
     toggleProjectFolder,
   } as const;
 }

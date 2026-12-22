@@ -31,7 +31,7 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { HomeScreen } from "./HomeScreen";
-import { useHomeListOptions } from "./home-list-options";
+import { filterThreadOrigin, useHomeListOptions } from "./home-list-options";
 import {
   runWhenHomeCovered,
   useAtomValueWhileVisible,
@@ -79,7 +79,7 @@ export function HomeRouteScreen() {
   useThreadListOnScreen(
     visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
   );
-  const threads = useLaunchingThreads(
+  const launches = useLaunchingThreads(
     useAtomValueWhileVisible(
       searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
       visible,
@@ -149,9 +149,18 @@ export function HomeRouteScreen() {
   );
   const {
     options: listOptions,
+    setOrigin,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
   } = useHomeListOptions(availableEnvironmentIds);
+  const threads = useMemo(
+    () => filterThreadOrigin(launches, listOptions.origin),
+    [launches, listOptions.origin],
+  );
+  const originFilter =
+    Platform.OS === "android"
+      ? { value: listOptions.origin, change: setOrigin, defaultValue: "user" as const }
+      : undefined;
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const taskboardEnvironmentId = useDefaultTaskboardEnvironmentId(selectedEnvironmentId);
   const activeTaskboardCount = useActiveTaskboardCount(taskboardEnvironmentId);
@@ -184,7 +193,7 @@ export function HomeRouteScreen() {
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
+  const selectionResetKey = `${listOptions.origin}:${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
   if (resetSelection) {
@@ -219,11 +228,15 @@ export function HomeRouteScreen() {
           accessibilityLabel: gt`Search threads`,
         }}
         filter={{
-          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+          customized:
+            (Platform.OS === "android" && listOptions.origin !== "user") ||
+            selectedEnvironmentId !== null ||
+            selectedProjectKey !== null,
           items: buildHomeListFilterMenuItems(
             {
               environments,
               projects: projectFilterOptions,
+              originFilter,
               selectedEnvironmentId,
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
@@ -288,7 +301,8 @@ export function HomeRouteScreen() {
         onSelectionChange={setSelection}
         onHasSelectableThreadsChange={setHasSelectableThreads}
         onStartNewTask={startNewTask}
-        pendingTasks={pendingTasks}
+        originFilter={originFilter}
+        pendingTasks={listOptions.origin === "agent" ? [] : pendingTasks}
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}
         projectSortOrder={listOptions.projectSortOrder}

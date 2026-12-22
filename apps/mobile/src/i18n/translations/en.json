@@ -25766,5 +25766,12 @@
   "108f12471a39b0e6": "{count, plural, one {{count}m ago} other {{count}m ago}}",
   "8ac1ad304d7ac496": "{count, plural, one {{count}h ago} other {{count}h ago}}",
   "f96657d22847e731": "{count, plural, one {{count}d ago} other {{count}d ago}}",
-  "c92593c8c5f278ab": "Switching between To do and In progress requires a direct connection."
+  "c92593c8c5f278ab": "Switching between To do and In progress requires a direct connection.",
+  "3d5dab3f58636fe7": "Started by me",
+  "c64a8523741effa4": "Started by agents",
+  "a5c510be6394cee8": "All threads",
+  "895389ceb397cd21": "Thread origin",
+  "20bdc9acb3ac2c1f": "All",
+  "d7bae592e451f1b9": "In progress",
+  "05fac5d02583f029": "Recent activity"
 }

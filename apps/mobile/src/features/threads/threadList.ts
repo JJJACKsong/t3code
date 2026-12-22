@@ -361,6 +361,8 @@ export interface ThreadListLayout {
   readonly groupHeadings?: ReadonlyArray<ThreadListGroupHeadingPlacement>;
 }
 
+import type { ThreadListCardGroupPosition } from "./thread-list-row-appearance";
+
 export interface ThreadListThreadRow {
   readonly type: "list-thread";
   readonly key: string;
@@ -374,6 +376,8 @@ export interface ThreadListThreadRow {
   readonly reorderSupported: boolean;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
+  readonly hideProjectAndEnvironment?: boolean;
+  readonly cardGroupPosition?: ThreadListCardGroupPosition;
 }
 
 export interface ThreadListPendingListItem {
@@ -382,6 +386,7 @@ export interface ThreadListPendingListItem {
   readonly pendingTask: PendingNewTask;
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider: boolean;
+  readonly cardGroupPosition?: ThreadListCardGroupPosition;
 }
 
 export interface ThreadListWorkingShelfListItem {
@@ -457,7 +462,9 @@ export function threadListRowsAreEqual(
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.reorderSupported === item.reorderSupported &&
         previous.canMoveUp === item.canMoveUp &&
-        previous.canMoveDown === item.canMoveDown
+        previous.canMoveDown === item.canMoveDown &&
+        previous.hideProjectAndEnvironment === item.hideProjectAndEnvironment &&
+        previous.cardGroupPosition === item.cardGroupPosition
       );
     case "list-group":
       return (
@@ -471,7 +478,8 @@ export function threadListRowsAreEqual(
         previous.key === item.key &&
         previous.pendingTask === item.pendingTask &&
         previous.showPendingDivider === item.showPendingDivider &&
-        previous.showTrailingDivider === item.showTrailingDivider
+        previous.showTrailingDivider === item.showTrailingDivider &&
+        previous.cardGroupPosition === item.cardGroupPosition
       );
     case "list-project-folder":
     case "list-project-folder-more":

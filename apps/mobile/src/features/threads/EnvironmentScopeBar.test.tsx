@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -62,8 +63,17 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: (props: { children?: ReactNode }) => createElement("span", null, props.children),
 }));
 
+vi.mock("../../components/ui/AppSymbol", () => ({
+  SymbolView: (props: { name: string }) => createElement("span", { "data-symbol": props.name }),
+}));
+
 vi.mock("gt-react-native", () => ({
-  useGT: () => (text: string) => text,
+  useGT: () => (text: string | TemplateStringsArray | Record<string, unknown>) =>
+    typeof text === "string"
+      ? text
+      : "raw" in text
+        ? (text as TemplateStringsArray)[0]
+        : (strings: TemplateStringsArray) => strings[0],
 }));
 
 import { EnvironmentScopeBar } from "./EnvironmentScopeBar";
@@ -71,17 +81,46 @@ import { EnvironmentScopeBar } from "./EnvironmentScopeBar";
 const envLocal = "env-local" as EnvironmentId;
 const envStudio = "env-studio" as EnvironmentId;
 
+it("stays hidden when fewer than two environments exist", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <EnvironmentScopeBar
+        environments={[{ environmentId: envLocal, label: "Local Mac" }]}
+        selectedEnvironmentId={null}
+        onEnvironmentChange={vi.fn()}
+      />,
+    ),
+  );
+  expect(container.innerHTML).toBe("");
+  act(() => root.unmount());
+});
+
 it("auto-scrolls the active environment pill into view and triggers onEnvironmentChange on press", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
   scrollToMock.mockClear();
   const onChange = vi.fn();
   const environments = [
-    { environmentId: envLocal, label: "Local Mac" },
-    { environmentId: envStudio, label: "Studio Mini" },
+    {
+      environmentId: envLocal,
+      label: "Local Mac",
+      icon: "laptopcomputer" as const,
+      connectionState: "connected" as const,
+    },
+    {
+      environmentId: envStudio,
+      label: "Studio Mini",
+      icon: "desktopcomputer" as const,
+      connectionState: "reconnecting" as const,
+    },
   ];
 
-  const root = createRoot(document.createElement("div"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
   await act(async () =>
     root.render(
       <EnvironmentScopeBar
@@ -91,6 +130,10 @@ it("auto-scrolls the active environment pill into view and triggers onEnvironmen
       />,
     ),
   );
+
+  expect(container.querySelector('[data-symbol="laptopcomputer"]')).not.toBeNull();
+  expect(container.querySelector('[data-symbol="desktopcomputer"]')).not.toBeNull();
+  expect(container.querySelector(".bg-warning-foreground")).not.toBeNull();
 
   await act(async () =>
     root.render(

@@ -9,8 +9,16 @@ import type {
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
 } from "./home-list-filter-menu";
+import type { ThreadOrigin } from "./home-list-options";
 
 export function ThreadListFilters(props: {
+  readonly originFilter?:
+    | {
+        readonly value: ThreadOrigin;
+        readonly change: (origin: ThreadOrigin) => void;
+        readonly defaultValue?: ThreadOrigin;
+      }
+    | undefined;
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -24,12 +32,23 @@ export function ThreadListFilters(props: {
 }) {
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
+  const originFilter = props.originFilter;
+  const defaultOrigin = originFilter?.defaultValue ?? "all";
+  const originLabels: Record<ThreadOrigin, string> = {
+    user: gt`Started by me`,
+    agent: gt`Started by agents`,
+    all: gt`All threads`,
+  };
   const selectedEnvironment = props.environments.find(
     (environment) => environment.environmentId === props.selectedEnvironmentId,
   );
   const selectedProject = props.projects.find(
     (project) => project.key === props.selectedProjectKey,
   );
+  const hasActiveFilters =
+    (originFilter !== undefined && originFilter.value !== defaultOrigin) ||
+    props.selectedEnvironmentId !== null ||
+    props.selectedProjectKey !== null;
   return (
     <ScrollView
       horizontal
@@ -37,6 +56,23 @@ export function ThreadListFilters(props: {
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
+      {originFilter ? (
+        <ListFilterMenu
+          label={originLabels[originFilter.value]}
+          accessibilityLabel={gt`Thread origin`}
+          active={originFilter.value !== defaultOrigin}
+          actions={(["user", "agent", "all"] as const).map((origin) => ({
+            id: origin,
+            title: originLabels[origin],
+            state: originFilter.value === origin ? ("on" as const) : ("off" as const),
+          }))}
+          onSelect={(id) => {
+            if (id === "user" || id === "agent" || id === "all") {
+              originFilter.change(id);
+            }
+          }}
+        />
+      ) : null}
       <ListFilterMenu
         label={selectedEnvironment?.label ?? gt`All environments`}
         selectionIcon={selectedEnvironment?.icon}
@@ -94,12 +130,15 @@ export function ThreadListFilters(props: {
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      {hasActiveFilters ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
           className="h-8 w-8 items-center justify-center"
           onPress={() => {
+            if (originFilter && originFilter.value !== defaultOrigin) {
+              originFilter.change(defaultOrigin);
+            }
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
           }}

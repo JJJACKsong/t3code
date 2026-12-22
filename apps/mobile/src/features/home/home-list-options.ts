@@ -17,7 +17,7 @@ import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectSortOrder } from "./homeThreadList";
 
-export type ThreadOrigin = "all" | "user" | "agent";
+export type ThreadOrigin = NonNullable<ThreadListFilters["origin"]>;
 
 export { filterThreadOrigin } from "@t3tools/client-runtime/state/models";
 
@@ -34,7 +34,7 @@ export interface ResolvedHomeListOptions extends HomeListOptions {
 
 function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
   return {
-    origin: Platform.OS === "android" ? "user" : "all",
+    origin: Platform.OS === "android" ? (filters?.origin ?? "user") : "all",
     selectedEnvironmentId: filters?.environmentId ?? null,
     selectedProjectKey: filters?.projectKey ?? null,
     projectSortOrder:
@@ -123,6 +123,7 @@ export function HomeListOptionsProvider({
       const persist = (snapshot: HomeListOptions) => {
         void savePreferences({
           threadListFilters: {
+            ...(Platform.OS === "android" ? { origin: snapshot.origin } : {}),
             environmentId: snapshot.selectedEnvironmentId,
             projectKey: snapshot.selectedProjectKey,
           },
