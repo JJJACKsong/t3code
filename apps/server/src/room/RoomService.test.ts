@@ -2,8 +2,10 @@ import * as NodeSqlite from "node:sqlite";
 
 import { expect, it } from "@effect/vitest";
 import {
+  CLIENT_GUARDED_RPC_SCOPES,
   EnvironmentId,
   IsoDateTime,
+  PROJECT_ROOM_WS_METHODS,
   ProjectId,
   ProjectRoomError,
   ROOM_DELTA_MAX_CHARS,
@@ -2306,6 +2308,12 @@ it.effect(
           expect(deduped[0]!.kind).toBe("agent_post");
 
           // Scenario 4: Room pause blocks agent wakes and Workflow starts; resume does NOT replay.
+          expect(PROJECT_ROOM_WS_METHODS.projectRoomPause).toBe("projectRoom.pause");
+          expect(PROJECT_ROOM_WS_METHODS.projectRoomResume).toBe("projectRoom.resume");
+          expect(CLIENT_GUARDED_RPC_SCOPES[PROJECT_ROOM_WS_METHODS.projectRoomPause]).toBeDefined();
+          expect(
+            CLIENT_GUARDED_RPC_SCOPES[PROJECT_ROOM_WS_METHODS.projectRoomResume],
+          ).toBeDefined();
           const pausedSnap = yield* service.pauseRoom({ roomId, reason: "人工复核中" });
           expect(pausedSnap.room.pausedAt).not.toBeNull();
           const sentBeforePause = sentCalls.length;

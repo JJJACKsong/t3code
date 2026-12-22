@@ -1,9 +1,12 @@
 import type {
   EnvironmentId,
+  ProjectRoomArtifactRef,
   ProjectRoomContextWatermark,
   ProjectRoomEntry,
   ProjectRoomSeatView,
+  ProjectRoomSummary,
   RoomEnvironmentStatus,
+  RoomId,
   RoomSeatId,
   RoomSeatState,
   ThreadId,
@@ -140,5 +143,207 @@ export function resolveRoomDirectSendTarget(input: {
     ...(chosen.environmentStatus === undefined
       ? {}
       : { environmentStatus: chosen.environmentStatus }),
+  };
+}
+
+export const ROOM_TIMELINE_COLLAPSE_MAX_CHARS = 240;
+export const ROOM_TIMELINE_COLLAPSE_MAX_LINES = 5;
+
+export interface RoomTimelineBubbleItem {
+  readonly type: "owner_bubble" | "member_bubble";
+  readonly id: ProjectRoomEntry["id"];
+  readonly seq: number;
+  readonly kind: ProjectRoomEntry["kind"];
+  readonly fromSeatId: ProjectRoomEntry["fromSeatId"];
+  readonly fromHandle: string;
+  readonly toHandles: ReadonlyArray<string>;
+  readonly artifactRefs: ReadonlyArray<ProjectRoomArtifactRef>;
+  readonly sourceThreadId: ThreadId | null;
+  readonly sourceRunId: ProjectRoomEntry["sourceRunId"];
+  readonly visibility: ProjectRoomEntry["visibility"];
+  readonly runStatus: ProjectRoomEntry["runStatus"];
+  readonly text: string;
+  readonly createdAt: string;
+  readonly isLong: boolean;
+  readonly isWorkflow: boolean;
+}
+
+export interface RoomTimelineSystemItem {
+  readonly type: "system_line";
+  readonly id: ProjectRoomEntry["id"];
+  readonly seq: number;
+  readonly kind: ProjectRoomEntry["kind"];
+  readonly fromHandle: string;
+  readonly sourceThreadId: ThreadId | null;
+  readonly text: string;
+  readonly createdAt: string;
+}
+
+export type RoomTimelineItem = RoomTimelineBubbleItem | RoomTimelineSystemItem;
+
+function isSubstantiveWorkflowProjection(entry: ProjectRoomEntry): boolean {
+  if (entry.fromHandle.toLowerCase() !== "workflow") return false;
+  if ((entry.artifactRefs?.length ?? 0) > 0) return true;
+  return /步骤|交棒|等待审批|返工|已完成|失败/.test(entry.text);
+}
+
+/**
+ * Projects deduplicated room entries into `owner_bubble`, `member_bubble`, and `system_line`
+ * items for the lightweight group chat timeline (explicit posts win over `turn_summary`).
+ */
+export function projectRoomTimeline(
+  entries: ReadonlyArray<ProjectRoomEntry>,
+  options?: {
+    readonly maxCollapsedChars?: number | undefined;
+    readonly maxCollapsedLines?: number | undefined;
+  },
+): RoomTimelineItem[] {
+  const maxChars = options?.maxCollapsedChars ?? ROOM_TIMELINE_COLLAPSE_MAX_CHARS;
+  const maxLines = options?.maxCollapsedLines ?? ROOM_TIMELINE_COLLAPSE_MAX_LINES;
+  const deduped = dedupeRoomEntriesBySourceRunId(entries);
+  const sorted = [...deduped].sort((a, b) => a.seq - b.seq);
+
+  return sorted.map((entry): RoomTimelineItem => {
+    const isSystemLike = entry.kind === "system" || entry.kind === "watermark";
+    const isWorkflowBubble = entry.kind === "system" && isSubstantiveWorkflowProjection(entry);
+
+    if (isSystemLike && !isWorkflowBubble) {
+      return {
+        type: "system_line",
+        id: entry.id,
+        seq: entry.seq,
+        kind: entry.kind,
+        fromHandle: entry.fromHandle,
+        sourceThreadId: entry.sourceThreadId,
+        text: entry.text,
+        createdAt: entry.createdAt,
+      };
+    }
+
+    const lineCount = entry.text.split("\n").length;
+    const isLong = entry.text.length > maxChars || lineCount > maxLines;
+    const isOwner = entry.fromHandle.toLowerCase() === "owner" && !isWorkflowBubble;
+
+    return {
+      type: isOwner ? "owner_bubble" : "member_bubble",
+      id: entry.id,
+      seq: entry.seq,
+      kind: entry.kind,
+      fromSeatId: entry.fromSeatId,
+      fromHandle: entry.fromHandle,
+      toHandles: entry.toHandles,
+      artifactRefs: entry.artifactRefs ?? [],
+      sourceThreadId: entry.sourceThreadId,
+      sourceRunId: entry.sourceRunId,
+      visibility: entry.visibility,
+      runStatus: entry.runStatus,
+      text: entry.text,
+      createdAt: entry.createdAt,
+      isLong,
+      isWorkflow: entry.fromHandle.toLowerCase() === "workflow",
+    };
+  });
+}
+
+export interface SidebarRoomGroupingProjection {
+  /** Active non-archived room summary keyed by `${environmentId}:${leadThreadId}`. */
+  readonly roomByLeadKey: ReadonlyMap<string, ProjectRoomSummary>;
+  /** Active non-archived room membership for non-lead seats, keyed by `${environmentId}:${seatThreadId}`. */
+  readonly parentLeadKeyByMemberKey: ReadonlyMap<string, string>;
+  /** Member thread keys that should be visually folded under their lead row. */
+  readonly hiddenMemberKeys: ReadonlySet<string>;
+  /** Ordered non-lead member thread keys belonging to each lead row key. */
+  readonly memberKeysByLeadKey: ReadonlyMap<string, ReadonlyArray<string>>;
+  /** Aggregated attention / working / unread / paused indicator for each lead row key. */
+  readonly leadBadgeByKey: ReadonlyMap<
+    string,
+    {
+      readonly roomId: RoomId;
+      readonly title: string;
+      readonly seatCount: number;
+      readonly workingCount: number;
+      readonly attentionCount: number;
+      readonly ownerUnreadCount: number;
+      readonly paused: boolean;
+      readonly expanded: boolean;
+    }
+  >;
+}
+
+/**
+ * Pure visual grouping projector for sidebars consuming ONLY shared `ProjectRoomSummary` lists.
+ * Never mutates a thread's `projectId` or `parentThreadId`. Archived rooms never hide threads,
+ * and search hits (or the currently active seat thread) always stay visible.
+ */
+export function projectSidebarRoomGrouping(input: {
+  readonly roomsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>;
+  readonly visibleThreadKeys: ReadonlySet<string>;
+  readonly expandedRoomIds: ReadonlySet<string>;
+  readonly searchMatchedThreadKeys?: ReadonlySet<string> | undefined;
+  readonly activeThreadKey?: string | null | undefined;
+}): SidebarRoomGroupingProjection {
+  const roomByLeadKey = new Map<string, ProjectRoomSummary>();
+  const parentLeadKeyByMemberKey = new Map<string, string>();
+  const hiddenMemberKeys = new Set<string>();
+  const memberKeysByLeadKey = new Map<string, ReadonlyArray<string>>();
+  const leadBadgeByKey = new Map<
+    string,
+    {
+      readonly roomId: RoomId;
+      readonly title: string;
+      readonly seatCount: number;
+      readonly workingCount: number;
+      readonly attentionCount: number;
+      readonly ownerUnreadCount: number;
+      readonly paused: boolean;
+      readonly expanded: boolean;
+    }
+  >();
+
+  const hasSearchFilter =
+    input.searchMatchedThreadKeys !== undefined && input.searchMatchedThreadKeys.size > 0;
+
+  for (const [envId, summaries] of input.roomsByEnvironment.entries()) {
+    for (const summary of summaries) {
+      if (summary.room.archivedAt !== null) continue;
+      const leadKey = `${envId}:${summary.leadThreadId}`;
+      const memberKeys = summary.seatThreadIds
+        .filter((threadId) => threadId !== summary.leadThreadId)
+        .map((threadId) => `${envId}:${threadId}`);
+
+      roomByLeadKey.set(leadKey, summary);
+      memberKeysByLeadKey.set(leadKey, memberKeys);
+
+      const leadVisible = input.visibleThreadKeys.has(leadKey);
+      const expanded = input.expandedRoomIds.has(summary.room.id);
+
+      leadBadgeByKey.set(leadKey, {
+        roomId: summary.room.id,
+        title: summary.room.title,
+        seatCount: summary.seatCount,
+        workingCount: summary.workingCount,
+        attentionCount: summary.attentionCount,
+        ownerUnreadCount: summary.ownerUnreadCount,
+        paused: summary.room.pausedAt != null,
+        expanded,
+      });
+
+      for (const memberKey of memberKeys) {
+        parentLeadKeyByMemberKey.set(memberKey, leadKey);
+        const matchedSearch = hasSearchFilter && input.searchMatchedThreadKeys!.has(memberKey);
+        const isActive = input.activeThreadKey === memberKey;
+        if (leadVisible && !expanded && !matchedSearch && !isActive) {
+          hiddenMemberKeys.add(memberKey);
+        }
+      }
+    }
+  }
+
+  return {
+    roomByLeadKey,
+    parentLeadKeyByMemberKey,
+    hiddenMemberKeys,
+    memberKeysByLeadKey,
+    leadBadgeByKey,
   };
 }

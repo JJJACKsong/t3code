@@ -564,6 +564,8 @@ export const PROJECT_ROOM_WS_METHODS = {
   projectRoomFeedLead: "projectRoom.feedLead",
   projectRoomStop: "projectRoom.stop",
   projectRoomArchive: "projectRoom.archive",
+  projectRoomPause: "projectRoom.pause",
+  projectRoomResume: "projectRoom.resume",
   projectRoomSendSeat: "projectRoom.sendSeat",
   projectRoomHandoffSeat: "projectRoom.handoffSeat",
 } as const;
@@ -639,6 +641,16 @@ export const projectRoomRpcs = [
   }),
   Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomArchive, {
     payload: ProjectRoomArchiveInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomPause, {
+    payload: ProjectRoomPauseInput,
+    success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomResume, {
+    payload: ProjectRoomResumeInput,
     success: ProjectRoomSnapshot,
     error: roomRpcError,
   }),

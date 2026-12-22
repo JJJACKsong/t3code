@@ -1,9 +1,16 @@
 export {
   countOwnerUnreadSummaries,
+  dedupeRoomEntriesBySourceRunId,
   formatWatermarkBadge,
+  projectRoomTimeline,
+  projectSidebarRoomGrouping,
   resolveRoomDirectSendTarget,
   selectAttentionSeats,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
   type DirectSendTarget,
+  type RoomTimelineBubbleItem,
+  type RoomTimelineItem,
+  type RoomTimelineSystemItem,
+  type SidebarRoomGroupingProjection,
 } from "@t3tools/client-runtime/room-inbox";

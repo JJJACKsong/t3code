@@ -1,22 +1,36 @@
 import {
   countOwnerUnreadSummaries,
+  dedupeRoomEntriesBySourceRunId,
   formatWatermarkBadge,
+  projectRoomTimeline,
+  projectSidebarRoomGrouping,
   resolveRoomDirectSendTarget,
   selectAttentionSeats,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
   type DirectSendTarget,
+  type RoomTimelineBubbleItem,
+  type RoomTimelineItem,
+  type RoomTimelineSystemItem,
+  type SidebarRoomGroupingProjection,
 } from "@t3tools/client-runtime/room-inbox";
 import type { ProjectRoomSnapshot, ProjectRoomSummary } from "@t3tools/contracts";
 
 export {
   countOwnerUnreadSummaries,
+  dedupeRoomEntriesBySourceRunId,
   formatWatermarkBadge,
+  projectRoomTimeline,
+  projectSidebarRoomGrouping,
   resolveRoomDirectSendTarget,
   selectAttentionSeats,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
   type DirectSendTarget,
+  type RoomTimelineBubbleItem,
+  type RoomTimelineItem,
+  type RoomTimelineSystemItem,
+  type SidebarRoomGroupingProjection,
 };
 
 export interface MobileRoomPillModel {

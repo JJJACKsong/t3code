@@ -84,6 +84,7 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 
 import { ArrowUpLeftIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
+  Fragment,
   memo,
   useEffect,
   useLayoutEffect,
@@ -330,6 +331,12 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import {
+  makeSidebarRoomSummariesAtom,
+  SidebarRoomLeadStrip,
+  SidebarRoomMemberRows,
+} from "./sidebar/SidebarRoomGroupBar";
+import { projectSidebarRoomGrouping } from "./room/roomInbox.logic";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -361,6 +368,11 @@ function sameSidebarProviderEntries(
   }
   return true;
 }
+
+const sidebarRoomEnvIdsAtom = Atom.make((get) => [
+  ...get(environmentPresentations.serverConfigsAtom).keys(),
+]);
+const sidebarRoomSummariesAtom = makeSidebarRoomSummariesAtom(sidebarRoomEnvIdsAtom);
 
 // Resolve providers per environment because default instance ids collide across environments.
 export const sidebarProviderEntriesAtom = Atom.make((get) => {
@@ -1761,6 +1773,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
+  const roomsByEnvironment = useAtomValue(sidebarRoomSummariesAtom);
+  const [expandedRoomIds, setExpandedRoomIds] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleRoomExpanded = (roomId: string) => {
+    setExpandedRoomIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(roomId)) next.delete(roomId);
+      else next.add(roomId);
+      return next;
+    });
+  };
+  const roomGrouping = projectSidebarRoomGrouping({
+    roomsByEnvironment,
+    visibleThreadKeys: new Set(threadByKey.keys()),
+    expandedRoomIds,
+    searchMatchedThreadKeys: isSearchingThreads ? new Set(searchResultKeys) : undefined,
+    activeThreadKey: routeThreadKey,
+  });
   const settledThreadKeysRef = useRef(settledThreadKeys);
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
@@ -4306,7 +4335,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             : isCard
                               ? "card"
                               : "slim";
-                        return (
+                        const rowElement = (
                           <MemoSortableThreadRow
                             key={rowKey}
                             sortableId={rowKey}
@@ -4425,6 +4454,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onFileDropThreads={handleFileDrop}
                           />
                         );
+                        const roomBadge = roomGrouping.leadBadgeByKey.get(threadKey);
+                        if (!roomBadge) return rowElement;
+                        const memberKeys = roomGrouping.memberKeysByLeadKey.get(threadKey) ?? [];
+                        const memberThreads = memberKeys
+                          .map((memberKey) => threadByKey.get(memberKey))
+                          .filter((t): t is EnvironmentThreadShell => t !== undefined);
+                        return (
+                          <Fragment key={`room-group:${rowKey}`}>
+                            {rowElement}
+                            <li className="list-none">
+                              <SidebarRoomLeadStrip
+                                roomId={roomBadge.roomId}
+                                seatCount={roomBadge.seatCount}
+                                workingCount={roomBadge.workingCount}
+                                attentionCount={roomBadge.attentionCount}
+                                ownerUnreadCount={roomBadge.ownerUnreadCount}
+                                paused={roomBadge.paused}
+                                expanded={roomBadge.expanded}
+                                onToggle={toggleRoomExpanded}
+                              />
+                              {roomBadge.expanded && memberThreads.length > 0 ? (
+                                <SidebarRoomMemberRows
+                                  roomId={roomBadge.roomId}
+                                  members={memberThreads}
+                                  projectTitleByKey={projectDisplayNameByKey}
+                                  activeThreadKey={routeThreadKey}
+                                  onOpenThread={navigateToThread}
+                                />
+                              ) : null}
+                            </li>
+                          </Fragment>
+                        );
                       };
                       const from =
                         isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
@@ -4473,6 +4534,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           if (!collapsed) {
                             for (const thread of folder.threads) {
+                              if (
+                                roomGrouping.hiddenMemberKeys.has(
+                                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+                                )
+                              ) {
+                                continue;
+                              }
                               items.push(
                                 renderThreadRow(
                                   thread,
@@ -4497,6 +4565,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             </li>,
                           );
                           for (const thread of hybridInProgressThreads) {
+                            if (
+                              roomGrouping.hiddenMemberKeys.has(
+                                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+                              )
+                            ) {
+                              continue;
+                            }
                             items.push(renderThreadRow(thread, "working"));
                           }
                         }
@@ -4627,6 +4702,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           // Folders draw active rows in their own place below.
                           if (projectFolders !== null && item.section === "active") continue;
+                          if (roomGrouping.hiddenMemberKeys.has(item.key)) continue;
                           if (!item.hidden)
                             items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                           continue;
@@ -4652,6 +4728,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               />,
                             );
                             for (const thread of folder.threads) {
+                              if (
+                                roomGrouping.hiddenMemberKeys.has(
+                                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+                                )
+                              ) {
+                                continue;
+                              }
                               items.push(renderThreadRow(thread, "active", folderRow));
                             }
                             if (showMore || folder.canShowLess) {

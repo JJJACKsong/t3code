@@ -65,6 +65,14 @@ export const roomsEnvironment = {
     label: "environment-data:project-rooms:archive",
     tag: WS_METHODS.projectRoomArchive,
   }),
+  pauseRoom: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:project-rooms:pause",
+    tag: WS_METHODS.projectRoomPause,
+  }),
+  resumeRoom: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:project-rooms:resume",
+    tag: WS_METHODS.projectRoomResume,
+  }),
   sendSeat: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:project-rooms:send-seat",
     tag: WS_METHODS.projectRoomSendSeat,

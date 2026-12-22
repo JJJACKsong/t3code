@@ -14861,5 +14861,11 @@
   "8ac1ad304d7ac496": "{count, plural, one {{count}h ago} other {{count}h ago}}",
   "f96657d22847e731": "{count, plural, one {{count}d ago} other {{count}d ago}}",
   "c92593c8c5f278ab": "Switching between To do and In progress requires a direct connection.",
-  "9d05421baf6e6d4b": "Local"
+  "9d05421baf6e6d4b": "Local",
+  "0dbb03bdf909aae8": "Pause failed",
+  "89db95eaed5597f6": "Resume failed",
+  "16b1573615e31864": "Room paused",
+  "34d6677126d7a723": "New agent wakes and workflow starts are blocked until resumed.",
+  "5c006dc383c48f24": "Resume room",
+  "b86fa191d6199fc0": "Pause room"
 }

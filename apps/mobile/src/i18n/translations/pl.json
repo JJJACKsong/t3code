@@ -15858,5 +15858,11 @@
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
   "69b9a667f6add019": ["Odwołanie w ", ["source"]],
-  "9d05421baf6e6d4b": "Local"
+  "9d05421baf6e6d4b": "Local",
+  "0dbb03bdf909aae8": "Pause failed",
+  "89db95eaed5597f6": "Resume failed",
+  "16b1573615e31864": "Room paused",
+  "34d6677126d7a723": "New agent wakes and workflow starts are blocked until resumed.",
+  "5c006dc383c48f24": "Resume room",
+  "b86fa191d6199fc0": "Pause room"
 }

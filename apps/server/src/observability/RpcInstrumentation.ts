@@ -45,6 +45,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectRoomFeedLead]: "projectRoom",
   [WS_METHODS.projectRoomStop]: "projectRoom",
   [WS_METHODS.projectRoomArchive]: "projectRoom",
+  [WS_METHODS.projectRoomPause]: "projectRoom",
+  [WS_METHODS.projectRoomResume]: "projectRoom",
   [WS_METHODS.projectRoomSendSeat]: "projectRoom",
   [WS_METHODS.projectRoomHandoffSeat]: "projectRoom",
 

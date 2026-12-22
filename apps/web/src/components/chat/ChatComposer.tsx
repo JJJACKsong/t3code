@@ -299,9 +299,7 @@ import {
   buildExpandedImagePreview,
   type ExpandedImagePreview,
 } from "./ExpandedImagePreview";
-import { cn, isMacPlatform, newMessageId, randomUUID } from "~/lib/utils";
-import { threadEnvironment } from "../../state/threads";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
 import { roomsEnvironment } from "../../state/rooms";
 import { resolveRoomDirectSendTarget } from "../room/roomInbox.logic";
@@ -546,6 +544,7 @@ export interface ChatComposerProps {
   bannerItems: readonly ComposerBannerStackItem[];
   /** The Scroll to end button is showing just above the composer, where the level pill floats. */
   scrollToEndShown?: boolean;
+  roomGroupChatActive?: boolean | undefined;
   resumeCompactionTokens: number | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
@@ -799,6 +798,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pullRequestRepository,
     threadPullRequests,
     onComposerOverlayHeightChange,
+    roomGroupChatActive = false,
     promptRef,
     composerRef,
     composerImagesRef,
@@ -1397,12 +1397,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activeRoom = useActiveRoomContext(environmentId, activeThreadId);
   const roomSeats = activeRoom.seats;
   const [selectedRoomSeatId, setSelectedRoomSeatId] = useState<RoomSeatId | null>(null);
-  const startRoomSeatTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
-    reportFailure: true,
-  });
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const activeRoomTarget =
-    activeThreadId !== null && roomSeats.length > 1
+    activeThreadId !== null &&
+    (roomSeats.length > 1 || (roomGroupChatActive && roomSeats.length > 0))
       ? resolveRoomDirectSendTarget({
           activeThreadId,
           seats: roomSeats,
@@ -3105,10 +3103,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
-    // Redirect directly to the selected room seat's native thread without waking the lead.
+    // Route redirected seat sends and group-chat-mode sends through projectRoom.sendSeat
+    // so every Owner message is recorded once in the room stream without duplicating into delta.
     if (
       activeRoomTarget !== null &&
-      activeRoomTarget.isRedirected &&
+      activeRoom.roomId !== null &&
+      (activeRoomTarget.isRedirected || roomGroupChatActive) &&
       activeThreadId !== null &&
       !activePendingProgress &&
       (promptRef.current.trim().length > 0 ||
@@ -3158,43 +3158,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             title: m(msg("Failed to send message.")),
           });
         };
-        // Route remote seats through projectRoom.sendSeat so offline/unreachable failures preserve the draft.
-        if (targetSeat.isRemote && activeRoom.roomId !== null) {
-          void sendRoomSeat({
-            environmentId,
-            input: {
-              roomId: activeRoom.roomId,
-              seatId: targetSeat.seatId,
-              text: directText,
-              ...(directAttachments.length > 0 ? { attachments: directAttachments } : {}),
-              dispatchMode: targetSeat.letCook ? "queue" : "auto",
-            },
-          }).then((result) => {
-            if (result._tag === "Success") onDirectSendSuccess();
-            else onDirectSendFailure();
-          });
-          return true;
-        }
-        // Preserve the target seat's own permissions; never overwrite a read_only seat with lead rights.
-        const targetRuntimeMode =
-          targetSeat.runtimeMode ??
-          (targetSeat.workspaceMode === "read_only" ? "approval-required" : compatibleRuntimeMode);
-        const targetInteractionMode =
-          targetSeat.interactionMode ??
-          (targetSeat.workspaceMode === "read_only" ? "plan" : "default");
-        void startRoomSeatTurn({
+        // Route room direct sends through projectRoom.sendSeat so both local and remote seats
+        // (and group-chat sends to @lead) record an owner bubble without duplicating into delta.
+        void sendRoomSeat({
           environmentId,
           input: {
-            threadId: targetSeat.threadId,
-            message: {
-              messageId: newMessageId(),
-              role: "user",
-              text: directText,
-              attachments: directAttachments,
-            },
-            modelSelection: targetSeat.modelSelection ?? selectedModelSelection,
-            runtimeMode: targetRuntimeMode,
-            interactionMode: targetInteractionMode,
+            roomId: activeRoom.roomId,
+            seatId: targetSeat.seatId,
+            text: directText,
+            ...(directAttachments.length > 0 ? { attachments: directAttachments } : {}),
             dispatchMode: targetSeat.letCook ? "queue" : "auto",
           },
         }).then((result) => {

@@ -43,6 +43,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectRoomFeedLead]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectRoomStop]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectRoomArchive]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomPause]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectRoomResume]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectRoomSendSeat]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectRoomHandoffSeat]: AuthOrchestrationOperateScope,
 

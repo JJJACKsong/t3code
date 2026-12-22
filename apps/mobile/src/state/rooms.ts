@@ -37,6 +37,14 @@ export const roomsEnvironment = {
     label: "mobile-rooms:remove-seat",
     tag: WS_METHODS.projectRoomRemoveSeat,
   }),
+  updateRoom: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "mobile-rooms:update",
+    tag: WS_METHODS.projectRoomUpdate,
+  }),
+  updateSeat: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "mobile-rooms:update-seat",
+    tag: WS_METHODS.projectRoomUpdateSeat,
+  }),
   markOwnerRead: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "mobile-rooms:mark-owner-read",
     tag: WS_METHODS.projectRoomMarkOwnerRead,
@@ -48,6 +56,14 @@ export const roomsEnvironment = {
   archiveRoom: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "mobile-rooms:archive",
     tag: WS_METHODS.projectRoomArchive,
+  }),
+  pauseRoom: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "mobile-rooms:pause",
+    tag: WS_METHODS.projectRoomPause,
+  }),
+  resumeRoom: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "mobile-rooms:resume",
+    tag: WS_METHODS.projectRoomResume,
   }),
   sendSeat: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "mobile-rooms:send-seat",

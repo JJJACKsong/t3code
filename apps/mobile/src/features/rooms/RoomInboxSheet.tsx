@@ -282,6 +282,8 @@ export function RoomInboxSheet(props: {
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: false });
   const stopRoom = useAtomCommand(roomsEnvironment.stopRoom, { reportFailure: false });
   const archiveRoom = useAtomCommand(roomsEnvironment.archiveRoom, { reportFailure: false });
+  const pauseRoom = useAtomCommand(roomsEnvironment.pauseRoom, { reportFailure: false });
+  const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: false });
   const handoffSeat = useAtomCommand(roomsEnvironment.handoffSeat, { reportFailure: false });
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -292,6 +294,7 @@ export function RoomInboxSheet(props: {
   const archivedRoom = props.archivedRoom;
   const activeRoom = detail?.room ?? archivedRoom?.room ?? null;
   const isArchived = detail !== null ? detail.room.archivedAt !== null : archivedRoom !== null;
+  const isPaused = detail !== null && detail.room.pausedAt != null;
 
   const sortedSeats = detail !== null ? sortRoomSeatsByPriority(detail.seats) : [];
   const summaryCards = detail !== null ? selectTurnSummaryCards(detail.entries, 50) : [];
@@ -321,6 +324,22 @@ export function RoomInboxSheet(props: {
       Dialog.alert(
         gt`Action failed`,
         failure instanceof Error ? failure.message : gt`Failed to mark read.`,
+      );
+    }
+    setBusyAction(null);
+  };
+
+  const handleTogglePause = async (paused: boolean) => {
+    if (detail === null || busyAction !== null) return;
+    setBusyAction(paused ? "pause" : "resume");
+    const result = paused
+      ? await pauseRoom({ environmentId: props.environmentId, input: { roomId: detail.room.id } })
+      : await resumeRoom({ environmentId: props.environmentId, input: { roomId: detail.room.id } });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      Dialog.alert(
+        paused ? gt`Pause failed` : gt`Resume failed`,
+        failure instanceof Error ? failure.message : gt`Please try again.`,
       );
     }
     setBusyAction(null);
@@ -441,6 +460,32 @@ export function RoomInboxSheet(props: {
                   </View>
                 ) : null}
 
+                {!isArchived && isPaused && detail !== null ? (
+                  <View
+                    testID="mobile-room-paused-banner"
+                    className="gap-2 rounded-xl border border-warning-border bg-warning-surface p-3"
+                  >
+                    <AppText className="text-sm font-t3-semibold text-foreground">
+                      {gt`Room paused`}
+                    </AppText>
+                    <AppText className="text-xs text-foreground-muted">
+                      {detail.room.pauseReason ??
+                        gt`New agent wakes and workflow starts are blocked until resumed.`}
+                    </AppText>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={busyAction !== null}
+                      testID="mobile-room-resume-button"
+                      onPress={() => void handleTogglePause(false)}
+                      className="self-start rounded-full bg-primary px-3 py-1.5 active:opacity-80"
+                    >
+                      <AppText className="text-xs font-t3-semibold text-primary-foreground">
+                        {gt`Resume room`}
+                      </AppText>
+                    </Pressable>
+                  </View>
+                ) : null}
+
                 {detail !== null && handoffTarget !== null ? (
                   <View className="gap-2 rounded-xl border border-warning-border bg-warning-surface p-3">
                     <AppText className="text-sm font-t3-semibold text-foreground">
@@ -500,9 +545,24 @@ export function RoomInboxSheet(props: {
 
                 {detail !== null ? (
                   <View className="gap-2">
-                    <AppText className="text-xs font-t3-semibold text-foreground-muted">
-                      {`${gt`Seats`} (${sortedSeats.length})`}
-                    </AppText>
+                    <View className="flex-row items-center justify-between gap-2">
+                      <AppText className="text-xs font-t3-semibold text-foreground-muted">
+                        {`${gt`Seats`} (${sortedSeats.length})`}
+                      </AppText>
+                      {!isArchived ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={busyAction !== null}
+                          testID="mobile-room-pause-toggle"
+                          onPress={() => void handleTogglePause(!isPaused)}
+                          hitSlop={6}
+                        >
+                          <AppText className="text-xs font-t3-medium text-primary">
+                            {isPaused ? gt`Resume room` : gt`Pause room`}
+                          </AppText>
+                        </Pressable>
+                      ) : null}
+                    </View>
                     {sortedSeats.map((seat) => (
                       <SeatRow
                         key={seat.seatId}
