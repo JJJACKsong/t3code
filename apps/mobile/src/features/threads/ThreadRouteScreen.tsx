@@ -1674,6 +1674,7 @@ function ThreadRouteContent(
         environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
         feedbackSubmissions={composer.feedbackSubmissions}
         onDismissFeedback={composer.dismissFeedback}
+        contextWindow={composer.contextWindow}
         pendingCreationMessage={selectedThreadCreation?.message ?? null}
         pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}

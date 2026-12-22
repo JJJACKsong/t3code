@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { I18nManager, Platform, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
@@ -270,6 +270,45 @@ export function useComposerChrome() {
   };
 }
 
+const ANDROID_COMPOSER_MIN_BOTTOM_INSET = 12;
+
+let cachedAndroidBottomInset = 0;
+
+export function resolveComposerBottomInset(input: {
+  readonly platformOs: string;
+  readonly isPad: boolean;
+  readonly windowBottomSafeArea: number | undefined;
+  readonly insetsBottom: number;
+  readonly cachedAndroidBottomInset?: number;
+  readonly bottomBarInset: number | undefined;
+  readonly usesSplitView: boolean;
+  readonly hasSidebarTabBar: boolean;
+}): number {
+  const rawBottomSafeArea =
+    input.platformOs === "ios"
+      ? (input.windowBottomSafeArea ?? input.insetsBottom)
+      : input.insetsBottom;
+  // Android can transiently report 0 bottom inset during attach, keyboard, or selection transitions.
+  const bottomSafeArea =
+    input.platformOs === "android" && rawBottomSafeArea <= 0
+      ? Math.max(0, input.cachedAndroidBottomInset ?? 0)
+      : rawBottomSafeArea;
+  // The pill already adds its own gutter; iPad and Duo align its edge with the native bar.
+  const alignedBottomInset =
+    input.bottomBarInset ??
+    (input.platformOs === "ios" && input.isPad
+      ? Math.max(bottomSafeArea, ANDROID_COMPOSER_MIN_BOTTOM_INSET) - (input.usesSplitView ? 5 : 0)
+      : undefined);
+  // The Duo's floating sidebar pill ends three points below the composer's usual gutter.
+  return Math.max(
+    0,
+    (alignedBottomInset !== undefined
+      ? alignedBottomInset - COMPOSER_BOTTOM_GUTTER
+      : Math.max(bottomSafeArea, ANDROID_COMPOSER_MIN_BOTTOM_INSET)) -
+      (input.hasSidebarTabBar ? 3 : 0),
+  );
+}
+
 /**
  * The inset below a composer pinned to the bottom of a page. Fixed while the keyboard animates:
  * changing it at keyboardDidHide makes the composer land low, then jump back above the safe area.
@@ -280,23 +319,24 @@ export function useComposerBottomInset() {
   const { layout } = useAdaptiveWorkspaceLayout();
   const bottomBarInset = useDuoBottomBarInset();
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
-  // A pushed screen temporarily inherits the outgoing tab bar's safe area.
-  // Use the window edge so hiding that bar cannot move the composer mid-push.
-  const bottomSafeArea =
-    Platform.OS === "ios" ? (windowMetrics?.safeArea.bottom ?? insets.bottom) : insets.bottom;
-  // The pill already adds its own gutter; iPad and Duo align its edge with the native bar.
-  const alignedBottomInset =
-    bottomBarInset ??
-    (Platform.OS === "ios" && Platform.isPad
-      ? Math.max(bottomSafeArea, 12) - (layout.usesSplitView ? 5 : 0)
-      : undefined);
-  // The Duo's floating sidebar pill ends three points below the composer's usual gutter.
-  return Math.max(
-    0,
-    (alignedBottomInset !== undefined
-      ? alignedBottomInset - COMPOSER_BOTTOM_GUTTER
-      : Math.max(bottomSafeArea, 12)) - (hasSidebarTabBar ? 3 : 0),
-  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers the last positive Android bottom inset across transient 0 reports
+  useLayoutEffect(() => {
+    if (Platform.OS === "android" && insets.bottom > 0) {
+      cachedAndroidBottomInset = insets.bottom;
+    }
+  }, [insets.bottom]);
+  return resolveComposerBottomInset({
+    platformOs: Platform.OS,
+    isPad: Platform.OS === "ios" && Platform.isPad,
+    // A pushed screen temporarily inherits the outgoing tab bar's safe area.
+    // Use the window edge so hiding that bar cannot move the composer mid-push.
+    windowBottomSafeArea: windowMetrics?.safeArea.bottom,
+    insetsBottom: insets.bottom,
+    cachedAndroidBottomInset,
+    bottomBarInset,
+    usesSplitView: layout.usesSplitView,
+    hasSidebarTabBar,
+  });
 }
 
 /** The editor's text style: the composer's scaled role in the theme's foreground color. */

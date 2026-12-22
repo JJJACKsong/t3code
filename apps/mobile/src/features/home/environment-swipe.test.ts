@@ -54,6 +54,17 @@ describe("stepEnvironmentScopeFromRef", () => {
     expect(emitted).toEqual([envA, envB, envA]);
   });
 
+  it("wraps around from last environment to All and backward from All to last environment", () => {
+    const latestEnvironmentIdRef: { current: EnvironmentId | null } = { current: envC };
+    const environmentIds = [envA, envB, envC];
+
+    expect(stepEnvironmentScopeFromRef(latestEnvironmentIdRef, environmentIds, 1)).toBeNull();
+    expect(latestEnvironmentIdRef.current).toBeNull();
+
+    expect(stepEnvironmentScopeFromRef(latestEnvironmentIdRef, environmentIds, -1)).toBe(envC);
+    expect(latestEnvironmentIdRef.current).toBe(envC);
+  });
+
   it("returns undefined without mutating ref when fewer than 2 environments exist", () => {
     const latestEnvironmentIdRef: { current: EnvironmentId | null } = { current: null };
     expect(stepEnvironmentScopeFromRef(latestEnvironmentIdRef, [envA], 1)).toBeUndefined();

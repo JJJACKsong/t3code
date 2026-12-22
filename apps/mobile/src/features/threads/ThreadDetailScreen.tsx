@@ -1,3 +1,4 @@
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -265,6 +266,7 @@ import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsShe
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
+import { ThreadContextWindowPill } from "./ThreadContextWindowPill";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
@@ -305,6 +307,7 @@ export interface ThreadDetailScreenProps {
   readonly environmentLabel: string | null;
   readonly feedbackSubmissions: ReadonlyArray<CodexFeedbackSubmission>;
   readonly onDismissFeedback: (id: MessageId) => void;
+  readonly contextWindow?: ContextWindowSnapshot | null;
   readonly selectedThreadFeed?: ReadonlyArray<ThreadFeedEntry>;
   readonly pendingCreationMessage?: QueuedThreadMessage | null;
   readonly pendingHandoff?: HandoffEndpoints | null;
@@ -2373,6 +2376,19 @@ function ThreadDetailBody(
                           seats={roomSeats}
                           selectedSeatId={selectedRoomSeatId}
                           onSelectSeatId={setSelectedRoomSeatId}
+                        />
+                      ) : null}
+                      {!props.draftMode ? (
+                        <ThreadContextWindowPill
+                          contextWindow={props.contextWindow}
+                          subagentCount={turnSubagents?.subagents.length ?? 0}
+                          onPress={() => {
+                            navigation.navigate("ThreadTokenAnalytics", {
+                              environmentId: String(props.environmentId),
+                              threadId: String(props.selectedThread.id),
+                              threadTitle: props.selectedThread.title,
+                            });
+                          }}
                         />
                       ) : null}
                       <ThreadComposer

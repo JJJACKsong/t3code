@@ -5,7 +5,11 @@ import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
-import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
+import {
+  compactBeforeSendTokens,
+  deriveLatestContextWindowSnapshot,
+  latestProviderTurnTokenUsage,
+} from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
@@ -445,6 +449,16 @@ export function useThreadComposerState(input: {
     );
   })();
   const runlessWorkActive = runlessWorkStartedAt !== null;
+
+  const projection = selectedThreadProjection?.projection;
+  const providerThread = projection?.providerThreads.find(
+    (thread) => thread.id === projection.thread.activeProviderThreadId,
+  );
+  const contextWindow = deriveLatestContextWindowSnapshot(
+    selectedThreadVisibleTurnItems,
+    latestProviderTurnTokenUsage(projection?.providerTurns ?? [], projection, providerThread),
+    providerThread,
+  );
 
   const providerSubagentStatus = selectedThreadProjection
     ? deriveProviderSubagentStatus(selectedThreadProjection.projection)
@@ -1079,6 +1093,7 @@ export function useThreadComposerState(input: {
   };
 
   return {
+    contextWindow,
     promptSuggestion,
     feedbackSubmissions,
     dismissFeedback,

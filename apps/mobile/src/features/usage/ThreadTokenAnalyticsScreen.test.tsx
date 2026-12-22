@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -48,15 +49,6 @@ vi.mock("@react-navigation/native", () => ({
 
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
-
-vi.mock("gt-react-native", () => ({
-  msg: (text: string) => text,
-  useGT: () => (text: string, vars?: Record<string, string | number>) =>
-    vars ? text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? "")) : text,
-  useLocale: () => "en-US",
-  useMessages: () => (text: string, vars?: Record<string, string | number>) =>
-    vars ? text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? "")) : text,
 }));
 
 vi.mock("../../components/ui/AppBar", () => ({
