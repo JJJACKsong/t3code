@@ -1458,6 +1458,20 @@ export const layer: Layer.Layer<
       if (input.explicitRunStatus !== undefined && targetRun.status !== input.explicitRunStatus) {
         return false;
       }
+      // Skip runs that completed before this seat joined the room (e.g. late
+      // provider-session.detached / updated events on a pre-existing idle thread).
+      const targetCompletedMs =
+        targetRun.completedAt !== null && targetRun.completedAt !== undefined
+          ? DateTime.toEpochMillis(targetRun.completedAt)
+          : NaN;
+      const seatJoinedMs = Date.parse(input.seat.createdAt);
+      if (
+        Number.isFinite(targetCompletedMs) &&
+        Number.isFinite(seatJoinedMs) &&
+        targetCompletedMs < seatJoinedMs
+      ) {
+        return false;
+      }
 
       const pendingWork = derivePendingBackgroundWork({
         latestRun: targetRun,

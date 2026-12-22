@@ -18,6 +18,7 @@ import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -650,13 +651,24 @@ it.effect(
         const leadThread = ThreadId.make("thread:svc-lead");
         const advisorThread = ThreadId.make("thread:svc-advisor");
         const writerThread = ThreadId.make("thread:svc-writer");
+        const preRoomRunId = RunId.make("run:lead-pre-room");
         const runBgId = RunId.make("run:bg-hold");
 
         threadRecords.set(leadThread, {
           thread: makeThread(leadThread, "full-access", "default"),
-          runs: [],
+          runs: [
+            {
+              id: preRoomRunId,
+              ordinal: 1,
+              status: "completed",
+              // Strictly before Effect TestClock epoch (1970-01-01T00:00:00.000Z).
+              completedAt: DateTime.makeUnsafe("1969-12-31T23:59:59.000Z"),
+            },
+          ],
           providerThreads: [],
-          turnItems: [],
+          turnItems: [
+            { runId: preRoomRunId, type: "assistant_message", text: "pre-room lead reply" },
+          ],
           runtimeRequests: [],
         });
         threadRecords.set(advisorThread, {
@@ -880,7 +892,27 @@ it.effect(
           expect(summaries.length).toBe(1);
           expect(summaries[0]!.text).toContain("最终结论：已通过");
           expect(summaries[0]!.text).not.toContain("中间分析");
-          expect(yield* store.getObserverSequence()).toBeGreaterThanOrEqual(unblockSeq);
+
+          // Late post-room settlement event on a thread whose last run finished BEFORE
+          // the room existed MUST NOT leak that pre-room run into the inbox.
+          const leadLateSeq = unblockSeq + 2;
+          const leadLateDone = yield* Deferred.make<void>();
+          observerMilestone = { target: leadLateSeq, done: leadLateDone };
+          eventSeq = leadLateSeq;
+          yield* PubSub.publish(eventPubSub, {
+            sequence: leadLateSeq,
+            event: {
+              type: "provider-session.detached",
+              threadId: leadThread,
+              payload: { id: "ps:lead" },
+            },
+          });
+          yield* Deferred.await(leadLateDone);
+          const summariesAfterLeadEvent = (yield* store.listEntries({ roomId })).filter(
+            (e) => e.kind === "turn_summary",
+          );
+          expect(summariesAfterLeadEvent.length).toBe(1);
+          expect(yield* store.getObserverSequence()).toBeGreaterThanOrEqual(leadLateSeq);
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       } finally {
         db.close();
