@@ -13,6 +13,7 @@ import {
   selectedThreadRowColors,
   getThreadListNewBranchMenuTitle,
   getThreadListRowAppearance,
+  type ThreadListCardGroupPosition,
 } from "./thread-list-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
@@ -581,12 +582,160 @@ export const ThreadListSettledShelfHeader = memo(function ThreadListSettledShelf
   return <ThreadListShelfHeader {...props} kind="settled" />;
 });
 
+export const ThreadListHybridInProgressHeader = memo(
+  function ThreadListHybridInProgressHeader(props: { readonly pane?: "screen" | "sidebar" }) {
+    const gt = useGT();
+    return (
+      <ThreadListSection
+        label={gt({ context: "hybrid sidebar section" })`In progress`}
+        pane={props.pane}
+      />
+    );
+  },
+);
+
+export const ThreadListHybridActivityHeader = memo(function ThreadListHybridActivityHeader(props: {
+  readonly pane?: "screen" | "sidebar";
+}) {
+  const gt = useGT();
+  return <ThreadListSection label={gt`Recent activity`} pane={props.pane} />;
+});
+
 const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   attention: "bg-warning-foreground",
   failed: "bg-danger-foreground",
   unread: "bg-adaptive-emerald-600-400",
   working: "bg-adaptive-sky-600-400",
 };
+
+export interface ThreadListHybridFolderRowFolder {
+  readonly key: string;
+  readonly project: EnvironmentProject;
+  readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly activeCount: number;
+  readonly expanded: boolean;
+  readonly statusDot: ProjectFolderDot | null;
+  readonly environmentLabel: string | null;
+}
+
+export const ThreadListHybridFolderRow = memo(function ThreadListHybridFolderRow(props: {
+  readonly folder: ThreadListHybridFolderRowFolder;
+  readonly disabled?: boolean;
+  readonly pane?: "screen" | "sidebar";
+  readonly showTrailingDivider?: boolean;
+  readonly cardGroupPosition?: ThreadListCardGroupPosition;
+  readonly onToggle: (folderKey: string) => void;
+  readonly onNewThreadInProject: (project: EnvironmentProject) => void;
+}) {
+  const gt = useGT();
+  const theme = useUniwindTheme();
+  const sidebarPane = props.pane === "sidebar";
+  const { folder, disabled } = props;
+  const cardGroupPosition =
+    props.cardGroupPosition ??
+    (folder.expanded && folder.activeThreads.length > 0 ? "first" : "solo");
+  const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, false, {
+    cardGroupPosition,
+  });
+  const { fontScale } = useWindowDimensions();
+  const titleTypography = useScaledTextRole("body");
+  const projectIconSize = titleTypography.fontSize * 1.2 * fontScale;
+  const dotClassName = folder.statusDot ? FOLDER_DOT_CLASS_NAME[folder.statusDot] : null;
+  const environmentText = folder.environmentLabel ? `, ${folder.environmentLabel}` : "";
+
+  const rowBody = (
+    <View className="flex-row items-center gap-2">
+      <SymbolView
+        name="chevron.right"
+        size={11}
+        tintColorClassName={rowAppearance.mutedIconTintClassName}
+        type="monochrome"
+        weight="semibold"
+        style={{ transform: [{ rotate: folder.expanded ? "90deg" : "0deg" }] }}
+      />
+      <ProjectFavicon
+        environmentId={folder.project.environmentId}
+        faviconPath={folder.project.faviconPath}
+        projectIcon={folder.project.projectIcon}
+        size={projectIconSize}
+        projectTitle={folder.project.title}
+        workspaceRoot={folder.project.workspaceRoot}
+      />
+      <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+        <Text
+          className={cn("shrink text-base font-t3-medium", rowAppearance.foregroundClassName)}
+          numberOfLines={1}
+        >
+          {folder.project.title}
+        </Text>
+        {folder.environmentLabel ? (
+          <Text
+            className={cn("shrink-0 text-xs", rowAppearance.tertiaryForegroundClassName)}
+            numberOfLines={1}
+          >
+            {folder.environmentLabel}
+          </Text>
+        ) : null}
+      </View>
+      <View className="flex-row items-center gap-2">
+        {dotClassName ? <View className={cn("h-2 w-2 rounded-full", dotClassName)} /> : null}
+        {folder.activeCount > 0 ? (
+          <Text className={cn("text-xs tabular-nums", rowAppearance.mutedForegroundClassName)}>
+            {folder.activeCount}
+          </Text>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`New thread in ${{ project: folder.project.title }}`}
+          hitSlop={8}
+          onPress={() => props.onNewThreadInProject(folder.project)}
+          className="h-7 w-7 items-center justify-center rounded-md"
+          style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}
+        >
+          <SymbolView
+            name="plus"
+            size={14}
+            tintColorClassName={rowAppearance.mutedIconTintClassName}
+            type="monochrome"
+            weight="semibold"
+          />
+        </Pressable>
+      </View>
+    </View>
+  );
+
+  const pressable = (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={`${folder.project.title}${environmentText}`}
+      accessibilityState={{ expanded: folder.expanded, disabled: disabled === true }}
+      disabled={disabled}
+      onPress={() => props.onToggle(folder.key)}
+      className={rowAppearance.className}
+      interactionClassName={rowAppearance.interactionClassName}
+      interactionOpacity={rowAppearance.interactionOpacity}
+      style={rowAppearance.cardStyle}
+    >
+      {sidebarPane ? (
+        rowBody
+      ) : (
+        <View>
+          <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowBody}</View>
+          {rowAppearance.showsGroupDivider ? (
+            <View className="ml-4 mr-3 h-px bg-border-subtle" />
+          ) : THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+            <View className="ml-5 h-px bg-border-subtle" />
+          ) : null}
+        </View>
+      )}
+    </RowPressable>
+  );
+
+  if (sidebarPane) {
+    return pressable;
+  }
+  return <View style={rowAppearance.swipeContainerStyle}>{pressable}</View>;
+});
 
 const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
@@ -1192,6 +1341,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly pane?: "screen" | "sidebar";
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider?: boolean;
+  readonly cardGroupPosition?: ThreadListCardGroupPosition;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onDeletePendingTask: (pendingTask: PendingNewTask) => void;
   readonly fullSwipeWidth?: number;
@@ -1207,7 +1357,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected ?? false;
-  const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected);
+  const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected, {
+    cardGroupPosition: props.cardGroupPosition,
+  });
   const gt = useGT();
   const m = useMessages();
   const isDraft = pendingTask.kind === "draft";
@@ -1434,6 +1586,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly threadSwipes?: ThreadSwipePreferences;
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
+  readonly cardGroupPosition?: ThreadListCardGroupPosition;
   readonly selected?: boolean;
   readonly selectionMode?: boolean;
   readonly multiSelected?: boolean;
@@ -1552,7 +1705,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
   const grouped = props.outline !== undefined;
-  const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected);
+  const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected, {
+    cardGroupPosition: props.cardGroupPosition,
+  });
 
   const swipeContainerStyle =
     grouped && rowAppearance.swipeContainerStyle
@@ -2586,9 +2741,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ) : (
           <View>
             <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
-            {THREAD_LIST_ROW_DIVIDERS &&
-            props.showTrailingDivider !== false &&
-            (!grouped || props.groupEnd) ? (
+            {rowAppearance.showsGroupDivider ? (
+              <View className="ml-4 mr-3 h-px bg-border-subtle" />
+            ) : THREAD_LIST_ROW_DIVIDERS &&
+              props.showTrailingDivider !== false &&
+              (!grouped || props.groupEnd) ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}
           </View>

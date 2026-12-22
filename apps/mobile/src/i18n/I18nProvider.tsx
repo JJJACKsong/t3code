@@ -9,9 +9,13 @@ import { mobilePreferencesAtom } from "../state/preferences";
 import { FormattingLocaleContext } from "./formattingLocale";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 
+function defaultLanguagePreference(): string {
+  return Platform.OS === "android" ? "zh" : DEFAULT_LOCALE;
+}
+
 export function useLanguagePreference(): string {
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const defaultLanguage = Platform.OS === "android" ? "zh" : DEFAULT_LOCALE;
+  const defaultLanguage = defaultLanguagePreference();
   return AsyncResult.isSuccess(preferences)
     ? (preferences.value.language ?? defaultLanguage)
     : defaultLanguage;
@@ -21,9 +25,10 @@ export function useLanguagePreference(): string {
 export function I18nProvider(props: { readonly children: ReactNode }) {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const waiting = AsyncResult.isInitial(preferences);
+  const defaultLanguage = defaultLanguagePreference();
   const language = AsyncResult.isSuccess(preferences) ? preferences.value.language : undefined;
   const { catalogLocale, formattingLocale } = resolveLocaleSelection(
-    language ?? DEFAULT_LOCALE,
+    language ?? defaultLanguage,
     getNativeLocales(),
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
