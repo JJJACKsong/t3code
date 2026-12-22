@@ -44,19 +44,19 @@ function formatEntryKindLabel(
 ): string {
   switch (kind) {
     case "turn_summary":
-      return gt`本轮完成`;
+      return gt`Turn done`;
     case "agent_post":
-      return gt`群内同步`;
+      return gt`Room sync`;
     case "lead_feed":
-      return gt`汇报总控`;
+      return gt`Lead brief`;
     case "handoff_proposal":
-      return gt`接棒建议`;
+      return gt`Handoff note`;
     case "whiteboard_update":
-      return gt`白板更新`;
+      return gt`Whiteboard`;
     case "watermark":
-      return gt`上下文水位`;
+      return gt`Context level`;
     case "system":
-      return gt`系统`;
+      return gt`System`;
   }
 }
 
@@ -90,7 +90,7 @@ function PendingRoomRequestItem(props: {
       <View className="flex-row items-center justify-between gap-2">
         <AppText numberOfLines={1} className="flex-1 text-xs font-t3-semibold text-foreground">
           {`@${props.request.name || props.request.handle} · ${
-            props.request.kind === "approval" ? gt`待审批` : gt`待回答`
+            props.request.kind === "approval" ? gt`Approval` : gt`Question`
           }`}
         </AppText>
         <Pressable
@@ -104,7 +104,7 @@ function PendingRoomRequestItem(props: {
           hitSlop={6}
           className="rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-75"
         >
-          <AppText className="text-3xs font-t3-medium text-foreground">{gt`打开会话`}</AppText>
+          <AppText className="text-3xs font-t3-medium text-foreground">{gt`Open thread`}</AppText>
         </Pressable>
       </View>
       {matchingApproval !== null ? (
@@ -127,7 +127,7 @@ function PendingRoomRequestItem(props: {
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
-              setError(failure instanceof Error ? failure.message : gt`审批提交失败。`);
+              setError(failure instanceof Error ? failure.message : gt`Approval failed.`);
             }
             setRespondingId(null);
             return result;
@@ -181,12 +181,12 @@ function SeatRow(props: {
             </AppText>
             {props.seat.role === "lead" ? (
               <View className="rounded-full bg-primary/15 px-1.5 py-0.5">
-                <AppText className="text-3xs font-t3-medium text-primary">{gt`总控`}</AppText>
+                <AppText className="text-3xs font-t3-medium text-primary">{gt`Lead`}</AppText>
               </View>
             ) : null}
             <View className="rounded-full border border-border-subtle bg-muted px-1.5 py-0.5">
               <AppText className="text-3xs text-foreground-muted">
-                {props.seat.workspaceMode === "worktree" ? gt`独立分支` : gt`只读`}
+                {props.seat.workspaceMode === "worktree" ? gt`Worktree` : gt`Read-only`}
               </AppText>
             </View>
             {props.seat.isRemote && props.seat.environmentLabel ? (
@@ -199,13 +199,13 @@ function SeatRow(props: {
             {isOffline ? (
               <View className="rounded-full border border-danger-border bg-danger-surface px-1.5 py-0.5">
                 <AppText className="text-3xs font-t3-medium text-danger-foreground">
-                  {gt`离线`}
+                  {gt`Offline`}
                 </AppText>
               </View>
             ) : isConnecting ? (
               <View className="rounded-full border border-warning-border bg-warning-surface px-1.5 py-0.5">
                 <AppText className="text-3xs font-t3-medium text-warning-foreground">
-                  {gt`连接中`}
+                  {gt`Connecting`}
                 </AppText>
               </View>
             ) : null}
@@ -255,7 +255,7 @@ function SeatRow(props: {
                 : "border-border-subtle bg-card",
           )}
         >
-          <AppText className="text-3xs font-t3-medium text-foreground">{gt`轻装接棒`}</AppText>
+          <AppText className="text-3xs font-t3-medium text-foreground">{gt`Hand off`}</AppText>
         </Pressable>
       </View>
     </View>
@@ -314,7 +314,10 @@ export function RoomInboxSheet(props: {
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
-      Dialog.alert(gt`操作失败`, failure instanceof Error ? failure.message : gt`标记已读失败。`);
+      Dialog.alert(
+        gt`Action failed`,
+        failure instanceof Error ? failure.message : gt`Failed to mark read.`,
+      );
     }
     setBusyAction(null);
   };
@@ -329,8 +332,8 @@ export function RoomInboxSheet(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       Dialog.alert(
-        archived ? gt`归档失败` : gt`恢复失败`,
-        failure instanceof Error ? failure.message : gt`请稍后重试。`,
+        archived ? gt`Archive failed` : gt`Restore failed`,
+        failure instanceof Error ? failure.message : gt`Please try again.`,
       );
     }
     setBusyAction(null);
@@ -345,7 +348,19 @@ export function RoomInboxSheet(props: {
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
-      Dialog.alert(gt`停止失败`, failure instanceof Error ? failure.message : gt`请稍后重试。`);
+      Dialog.alert(
+        gt`Stop failed`,
+        failure instanceof Error ? failure.message : gt`Please try again.`,
+      );
+    } else if (result._tag === "Success" && result.value.allStopped === false) {
+      const failed = (result.value.results ?? [])
+        .filter((r) => r.outcome === "failed" || r.outcome === "unknown")
+        .map((r) => `@${r.handle}`)
+        .join(", ");
+      Dialog.alert(
+        gt`Some room seats failed to stop`,
+        failed.length > 0 ? failed : gt`Please check the remote seat status.`,
+      );
     }
     setBusyAction(null);
   };
@@ -366,8 +381,10 @@ export function RoomInboxSheet(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       Dialog.alert(
-        gt`轻装接棒失败`,
-        failure instanceof Error ? failure.message : gt`未能发起新上下文，原代际未受影响。`,
+        gt`Handoff failed`,
+        failure instanceof Error
+          ? failure.message
+          : gt`Could not start a fresh context. The current generation was kept.`,
       );
       return;
     }
@@ -388,9 +405,9 @@ export function RoomInboxSheet(props: {
             <SafeAreaView style={{ flex: 1 }}>
               <SheetHeader
                 presentation="inline"
-                title={activeRoom?.title ?? gt`项目群收件箱`}
+                title={activeRoom?.title ?? gt`Room inbox`}
                 onClose={props.onClose}
-                accessibilityLabel={gt`关闭项目群收件箱`}
+                accessibilityLabel={gt`Close room inbox`}
               />
 
               <ScrollView
@@ -401,10 +418,10 @@ export function RoomInboxSheet(props: {
                 {isArchived && activeRoom !== null ? (
                   <View className="gap-2 rounded-xl border border-border-subtle bg-muted p-3">
                     <AppText className="text-sm font-t3-semibold text-foreground">
-                      {gt`此项目群已归档`}
+                      {gt`This project room is archived`}
                     </AppText>
                     <AppText className="text-xs text-foreground-muted">
-                      {gt`归档不会删除独立分支或线程，恢复后可继续协同。`}
+                      {gt`Archiving keeps all worktrees and threads intact. Restore to continue.`}
                     </AppText>
                     <Pressable
                       accessibilityRole="button"
@@ -414,7 +431,7 @@ export function RoomInboxSheet(props: {
                       className="self-start rounded-full bg-primary px-3 py-1.5 active:opacity-80"
                     >
                       <AppText className="text-xs font-t3-semibold text-primary-foreground">
-                        {gt`恢复项目群`}
+                        {gt`Restore room`}
                       </AppText>
                     </Pressable>
                   </View>
@@ -423,15 +440,15 @@ export function RoomInboxSheet(props: {
                 {detail !== null && handoffTarget !== null ? (
                   <View className="gap-2 rounded-xl border border-warning-border bg-warning-surface p-3">
                     <AppText className="text-sm font-t3-semibold text-foreground">
-                      {`${gt`轻装接棒`} @${handoffTarget.name || handoffTarget.handle}`}
+                      {`${gt`Hand off`} @${handoffTarget.name || handoffTarget.handle}`}
                     </AppText>
                     <AppText className="text-xs text-foreground-muted">
-                      {gt`在原席位线程开启全新上下文，保留角色职责、分支与权限设置。`}
+                      {gt`Start a fresh context on the same seat thread while keeping role, branch, and permissions.`}
                     </AppText>
                     <TextInput
                       value={handoffNote}
                       onChangeText={setHandoffNote}
-                      placeholder={gt`可选交接备注（留空直接接棒）`}
+                      placeholder={gt`Optional handoff note`}
                       className="rounded-lg border border-border-subtle bg-card px-3 py-2 text-sm text-foreground"
                       multiline
                     />
@@ -443,7 +460,7 @@ export function RoomInboxSheet(props: {
                         className="rounded-full bg-primary px-3 py-1.5 active:opacity-80"
                       >
                         <AppText className="text-xs font-t3-semibold text-primary-foreground">
-                          {gt`确认接棒`}
+                          {gt`Confirm handoff`}
                         </AppText>
                       </Pressable>
                       <Pressable
@@ -455,7 +472,7 @@ export function RoomInboxSheet(props: {
                         className="rounded-full border border-border-subtle bg-card px-3 py-1.5 active:opacity-80"
                       >
                         <AppText className="text-xs font-t3-medium text-foreground">
-                          {gt`取消`}
+                          {gt`Cancel`}
                         </AppText>
                       </Pressable>
                     </View>
@@ -465,7 +482,7 @@ export function RoomInboxSheet(props: {
                 {detail !== null && detail.pendingRequests.length > 0 ? (
                   <View className="gap-2">
                     <AppText className="text-xs font-t3-semibold text-warning-foreground">
-                      {`${gt`等待我拍板`} (${detail.pendingRequests.length})`}
+                      {`${gt`Waiting for me`} (${detail.pendingRequests.length})`}
                     </AppText>
                     {detail.pendingRequests.map((request) => (
                       <PendingRoomRequestItem
@@ -480,7 +497,7 @@ export function RoomInboxSheet(props: {
                 {detail !== null ? (
                   <View className="gap-2">
                     <AppText className="text-xs font-t3-semibold text-foreground-muted">
-                      {`${gt`席位成员`} (${sortedSeats.length})`}
+                      {`${gt`Seats`} (${sortedSeats.length})`}
                     </AppText>
                     {sortedSeats.map((seat) => (
                       <SeatRow
@@ -501,7 +518,7 @@ export function RoomInboxSheet(props: {
                   <View className="gap-2">
                     <View className="flex-row items-center justify-between gap-2">
                       <AppText className="text-xs font-t3-semibold text-foreground-muted">
-                        {`${gt`汇报与提醒`} (${summaryCards.length})`}
+                        {`${gt`Updates & alerts`} (${summaryCards.length})`}
                       </AppText>
                       {unreadCount > 0 ? (
                         <Pressable
@@ -512,7 +529,7 @@ export function RoomInboxSheet(props: {
                           hitSlop={6}
                         >
                           <AppText className="text-xs font-t3-medium text-primary">
-                            {`${gt`全部标已读`} (${unreadCount})`}
+                            {`${gt`Mark all read`} (${unreadCount})`}
                           </AppText>
                         </Pressable>
                       ) : null}
@@ -520,7 +537,7 @@ export function RoomInboxSheet(props: {
                     {summaryCards.length === 0 ? (
                       <View className="rounded-xl border border-border-subtle bg-card p-3">
                         <AppText className="text-xs text-foreground-muted">
-                          {gt`暂无汇报记录。`}
+                          {gt`No updates yet.`}
                         </AppText>
                       </View>
                     ) : (
@@ -582,7 +599,7 @@ export function RoomInboxSheet(props: {
                       className="flex-1 items-center rounded-xl border border-danger-border bg-danger-surface px-3 py-2.5 active:opacity-80"
                     >
                       <AppText className="text-xs font-t3-semibold text-danger-foreground">
-                        {gt`停止全群`}
+                        {gt`Stop room`}
                       </AppText>
                     </Pressable>
                     <Pressable
@@ -592,7 +609,7 @@ export function RoomInboxSheet(props: {
                       className="flex-1 items-center rounded-xl border border-border-subtle bg-card px-3 py-2.5 active:opacity-80"
                     >
                       <AppText className="text-xs font-t3-semibold text-foreground">
-                        {gt`归档项目群`}
+                        {gt`Archive room`}
                       </AppText>
                     </Pressable>
                   </View>

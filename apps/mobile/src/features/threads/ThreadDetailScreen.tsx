@@ -1592,17 +1592,23 @@ function ThreadDetailBody(
       const draft = getComposerDraftSnapshot(props.composerDraftKey);
       if (draft.attachments.length > 0 && activeRoomTarget.isRemote) {
         Dialog.alert(
-          gt`无法直投附件`,
-          gt`远端席位暂不支持直接发送附件，请打开对应席位会话发送。草稿已保留。`,
+          gt`Cannot send attachments directly`,
+          gt`Remote seats do not support direct attachments yet. Open the seat thread to attach files. Your draft was kept.`,
         );
         return null;
       }
       if (draft.attachments.length > 0) {
-        Dialog.alert(gt`无法直投附件`, gt`请打开对应席位会话发送附件，草稿已保留。`);
+        Dialog.alert(
+          gt`Cannot send attachments directly`,
+          gt`Open the target seat thread to attach files. Your draft was kept.`,
+        );
         return null;
       }
       if (activeRoomTarget.environmentStatus === "offline") {
-        Dialog.alert(gt`远端席位离线`, gt`目标机器当前离线，草稿已保留。`);
+        Dialog.alert(
+          gt`Remote seat offline`,
+          gt`The target machine is offline. Your draft was kept.`,
+        );
         return null;
       }
       const trimmed = draft.text.trim();
@@ -1613,7 +1619,6 @@ function ThreadDetailBody(
           roomId: roomDetail.room.id,
           seatId: activeRoomTarget.seatId,
           text: draft.text,
-          dispatchMode: "auto",
         },
       });
       if (result._tag === "Success") {
@@ -1622,7 +1627,10 @@ function ThreadDetailBody(
         }
         return null;
       }
-      Dialog.alert(gt`直投失败`, gt`未能发送到目标席位，草稿已保留。`);
+      Dialog.alert(
+        gt`Direct send failed`,
+        gt`Could not deliver to the target seat. Your draft was kept.`,
+      );
       return null;
     }
     const hasUserMessage =

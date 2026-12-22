@@ -57,6 +57,7 @@ import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RoomStore from "../room/RoomStore.ts";
 import { prepareRoomDeltaForProviderTurn } from "../room/RoomTurnContext.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -498,6 +499,10 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const roomStore = Option.getOrUndefined(yield* Effect.serviceOption(RoomStore.RoomStore));
+    const serverEnvOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
+    const localEnvironmentId = Option.isSome(serverEnvOpt)
+      ? yield* serverEnvOpt.value.getEnvironmentId
+      : undefined;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -3345,6 +3350,7 @@ export const layer: Layer.Layer<
               ? null
               : yield* prepareRoomDeltaForProviderTurn({
                   roomStore,
+                  environmentId: localEnvironmentId,
                   threadId: projection.thread.id,
                 }).pipe(Effect.orElseSucceed(() => null));
           const context = [delivery.context, sideChatContext, turnContext, roomDelta?.context ?? ""]

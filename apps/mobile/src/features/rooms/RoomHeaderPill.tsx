@@ -41,7 +41,7 @@ export function RoomHeaderPill(props: {
     >
       {model.hasAttention ? <View className="size-1.5 rounded-full bg-warning-foreground" /> : null}
       <AppText numberOfLines={1} className="text-xs font-t3-medium text-foreground tabular-nums">
-        {model.isArchived ? gt`已归档项目群` : `${gt`项目群`} · ${model.seatCount}`}
+        {model.isArchived ? gt`Archived room` : `${gt`Room`} · ${model.seatCount}`}
       </AppText>
       {badgeCount > 0 ? (
         <View

@@ -1,3 +1,4 @@
+import { useActiveRoomThreadKeys } from "../rooms/useProjectRoomThreadKeys";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { threadGroupHeadingPermissions } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
@@ -339,6 +340,9 @@ export function HomeScreen(props: HomeScreenProps) {
           )
         ? [props.selectedEnvironmentId]
         : [];
+  const activeRoomThreadKeys = useActiveRoomThreadKeys(
+    props.selectedEnvironmentId ?? searchEnvironmentIds[0] ?? null,
+  );
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
       openSwipeableRef.current?.close();
@@ -908,6 +912,9 @@ export function HomeScreen(props: HomeScreenProps) {
         canGroupThreads={rowPermissions.canGroupThreads}
         threadGroups={listedThreadGroups}
         hasQueuedMessages={item.hasQueuedMessages}
+        inProjectRoom={activeRoomThreadKeys.has(
+          `${item.item.thread.environmentId}:${item.item.thread.id}`,
+        )}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
         wokeAt={item.item.wokeAt}

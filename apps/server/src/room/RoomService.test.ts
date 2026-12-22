@@ -24,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
@@ -40,6 +41,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   buildCompactRoomDelta,
   buildHandoffCapsule,
+  buildHandoffCapsuleWithSeqs,
   formatTurnCompleteSummary,
   visibleDeltaEntriesForSeat,
 } from "./RoomDeltaBuilder.ts";
@@ -163,7 +165,7 @@ it.effect("supports cross-repo seats and multiple distinct role handles in the s
       // Lead sees non-lead guard as null; non-lead seats are identified for TaskBoard write blocking.
       expect(yield* store.findActiveNonLeadSeat(ThreadId.make("thread:lead"))).toBeNull();
       const guard = yield* store.findActiveNonLeadSeat(ThreadId.make("thread:director"));
-      expect(guard?.seat.handle).toBe("导演");
+      expect(guard?.handle).toBe("导演");
       expect(guard?.leadHandle).toBe("lead");
     } finally {
       db.close();
@@ -1074,12 +1076,31 @@ it.effect(
                 hasMore: false,
               });
             }
+            if (input.tool === "t3_room_peer_bind") {
+              return Effect.succeed({ ok: true, bound: input.arguments.action !== "unbind" });
+            }
+            if (input.tool === "t3_room_peer_seat_state") {
+              return Effect.succeed({
+                threadId: REMOTE_THREAD,
+                activeProviderThreadId: "pt:remote-1",
+                pendingRequests: [],
+                contextUsage: null,
+                completedRuns: [
+                  {
+                    runId: "run:remote-pre-join",
+                    status: "completed",
+                    completedAt: "1969-12-31T23:59:59.000Z",
+                  },
+                ],
+                trackedRun: null,
+              });
+            }
             return Effect.succeed({
               threadId: REMOTE_THREAD,
               messageId: "msg:remote",
               runId: "run:remote",
-              status: "queued",
-              delivery: "queued",
+              status: "running",
+              delivery: "started",
             });
           },
         } as never);
@@ -1120,7 +1141,7 @@ it.effect(
                       }),
                     );
                   }
-                  return Effect.succeed({ delivery: "queued" });
+                  return Effect.succeed({ delivery: "started", runId: "run:local-handoff" });
                 },
                 interruptThread: () => Effect.void,
               } as never),
@@ -1274,4 +1295,540 @@ it.effect(
         db.close();
       }
     }),
+);
+
+it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
+  Effect.gen(function* () {
+    const hostA = makeTestStore();
+    const hostB = makeTestStore();
+    try {
+      const ENV_A = EnvironmentId.make("env:host-a");
+      const ENV_B = EnvironmentId.make("env:host-b");
+      const PROJ_A = ProjectId.make("proj:a");
+      const PROJ_B = ProjectId.make("proj:b");
+      const SHARED_THREAD_ID = ThreadId.make("thread:same-id");
+      const LEAD_A = ThreadId.make("thread:lead-a");
+
+      const sentLocal: Array<{ threadId: ThreadId; text: string; freshContext?: boolean }> = [];
+      const peerCalls: Array<{
+        tool: string;
+        limits: PeerMcpClient.PeerCallLimits;
+        arguments: Record<string, unknown>;
+      }> = [];
+      let failRemoteBind = false;
+      let failRemoteRead = false;
+      let failRemoteInterrupt = false;
+      let blockLocalSendDeferred: Deferred.Deferred<void> | null = null;
+      let localSendEnteredDeferred: Deferred.Deferred<void> | null = null;
+      let localSendDelivery: "started" | "queued" = "started";
+      const peerSendDelivery = "started" as "started" | "queued";
+      let remoteOnline = true;
+      let remoteTrackedStatus = "queued";
+      let remoteReadMode: { runtimeMode: string; interactionMode: string } = {
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      };
+      let remoteCompletedRuns: Array<{
+        runId: string;
+        status: "completed" | "failed" | "interrupted";
+        completedAt: string | null;
+      }> = [];
+      let remotePendingRequests: Array<{
+        requestId: string;
+        kind: "approval" | "user_input";
+        title: string;
+      }> = [];
+      let remoteContextUsage: {
+        providerThreadId: string;
+        turnOrdinal: number | null;
+        usedTokens: number | null;
+        maxTokens: number | null;
+      } | null = null;
+      let seq = 0;
+
+      const threadRecords = new Map<string, any>();
+      threadRecords.set(LEAD_A, {
+        thread: {
+          id: LEAD_A,
+          projectId: PROJ_A,
+          title: "Lead A",
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: LEAD_A },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          modelSelection: { instanceId: "codex", model: "gpt-5" },
+          pullRequests: [],
+          deletedAt: null,
+        },
+        runs: [],
+        providerThreads: [
+          { id: "pt:g1", status: "open", contextUsage: { usedTokens: 95_000, maxTokens: 100_000 } },
+        ],
+        providerTurns: [
+          {
+            providerThreadId: "pt:g1",
+            ordinal: 3,
+            tokenUsage: { usedTokens: 95_000, maxTokens: 100_000 },
+          },
+        ],
+        turnItems: [],
+        runtimeRequests: [],
+      });
+
+      const fakePeerLinks = PeerLinks.PeerLinks.of({
+        get: (envId: EnvironmentId) =>
+          Effect.succeed(
+            envId === ENV_B
+              ? {
+                  _tag: "Some",
+                  value: {
+                    environmentId: ENV_B,
+                    label: "Host B",
+                    urls: ["http://host-b.test"],
+                    access: "full",
+                    linkedAt: DateTime.makeUnsafe("2026-12-22T00:00:00.000Z"),
+                    expiresAt: DateTime.makeUnsafe("2027-12-22T00:00:00.000Z"),
+                    lastReachedAt: null,
+                    lastError: remoteOnline ? null : "offline",
+                  },
+                }
+              : { _tag: "None" },
+          ),
+        resolve: (envId: EnvironmentId) =>
+          remoteOnline && envId === ENV_B
+            ? Effect.succeed({
+                link: { environmentId: ENV_B, label: "Host B" },
+                url: "http://host-b.test",
+                token: "tok",
+                capabilities: {},
+              })
+            : Effect.fail(
+                new ProjectRoomError({
+                  code: "orchestration_error",
+                  message: "Host B offline",
+                }),
+              ),
+      } as never);
+
+      const fakePeerMcp = PeerMcpClient.PeerMcpClient.of({
+        call: (input: any) =>
+          Effect.gen(function* () {
+            peerCalls.push({
+              tool: input.tool,
+              limits: input.limits,
+              arguments: input.arguments,
+            });
+            if (input.tool === "t3_room_peer_bind") {
+              if (failRemoteBind) {
+                return yield* new ProjectRoomError({
+                  code: "orchestration_error",
+                  message: "bind rejected",
+                });
+              }
+              const action = input.arguments.action as string;
+              if (action === "unbind") {
+                yield* hostB.store.removeRemoteBinding({
+                  environmentId: ENV_B,
+                  threadId: input.arguments.threadId,
+                });
+                return { ok: true, bound: false };
+              }
+              if (action === "set_active") {
+                const ok = yield* hostB.store.setRemoteBindingActive({
+                  environmentId: ENV_B,
+                  threadId: input.arguments.threadId,
+                  isActive: input.arguments.isActive !== false,
+                  now: NOW,
+                });
+                return { ok: true, bound: ok && input.arguments.isActive !== false };
+              }
+              yield* hostB.store.upsertRemoteBinding({
+                environmentId: ENV_B,
+                threadId: input.arguments.threadId,
+                ownerEnvironmentId: input.arguments.ownerEnvironmentId,
+                roomId: input.arguments.roomId,
+                seatId: input.arguments.seatId,
+                role: input.arguments.role,
+                handle: input.arguments.handle,
+                leadHandle: input.arguments.leadHandle,
+                isActive: input.arguments.isActive !== false,
+                now: NOW,
+              });
+              return { ok: true, bound: true };
+            }
+            if (
+              failRemoteRead &&
+              (input.tool === "t3_thread_read" || input.tool === "t3_room_peer_seat_state")
+            ) {
+              return yield* new ProjectRoomError({
+                code: "orchestration_error",
+                message: "read timeout",
+              });
+            }
+            if (input.tool === "t3_thread_read") {
+              return {
+                thread: {
+                  threadId: input.arguments.threadId,
+                  projectId: PROJ_B,
+                  title: "Remote B Seat",
+                  createdBy: "user",
+                  creationSource: "web",
+                  status: "idle",
+                  latestRunId: null,
+                  activeRunId: null,
+                  providerInstanceId: "codex",
+                  model: "gpt-5",
+                  runtimeMode: remoteReadMode.runtimeMode,
+                  interactionMode: remoteReadMode.interactionMode,
+                  linkedPullRequest: null,
+                  titleRegeneration: null,
+                  branch: "main",
+                  worktreePath: null,
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  readOnly: false,
+                },
+                recentRuns: [],
+                items: [],
+                nextPosition: null,
+                hasMore: false,
+              };
+            }
+            if (input.tool === "t3_room_peer_seat_state") {
+              return {
+                threadId: input.arguments.threadId,
+                activeProviderThreadId: remoteContextUsage?.providerThreadId ?? "pt:b1",
+                pendingRequests: remotePendingRequests,
+                contextUsage: remoteContextUsage,
+                completedRuns: remoteCompletedRuns,
+                trackedRun:
+                  input.arguments.trackedRunId !== undefined
+                    ? {
+                        runId: input.arguments.trackedRunId,
+                        status: remoteTrackedStatus,
+                        providerThreadId: "pt:b2",
+                      }
+                    : null,
+              };
+            }
+            if (input.tool === "t3_thread_send") {
+              return {
+                threadId: input.arguments.threadId,
+                messageId: "msg:b",
+                runId: "run:b-handoff",
+                status: peerSendDelivery === "queued" ? "queued" : "running",
+                delivery: peerSendDelivery,
+              };
+            }
+            if (input.tool === "t3_thread_interrupt") {
+              if (failRemoteInterrupt) {
+                return yield* new ProjectRoomError({
+                  code: "orchestration_error",
+                  message: "remote stop failed",
+                });
+              }
+              return { interrupted: true };
+            }
+            return {};
+          }),
+      } as never);
+
+      const eventPubSub = yield* PubSub.unbounded<any>();
+      const testLayer = RoomService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(RoomStore, hostA.store),
+            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(ENV_A),
+            } as never),
+            Layer.succeed(PeerLinks.PeerLinks, fakePeerLinks),
+            Layer.succeed(PeerMcpClient.PeerMcpClient, fakePeerMcp),
+            Layer.succeed(ProjectService.ProjectService, {
+              getById: (id: ProjectId) =>
+                Effect.succeedSome({ id, title: String(id), workspaceRoot: "/tmp/repo" }),
+            } as never),
+            Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+            Layer.succeed(ThreadLaunchService, {
+              launch: (input: any) => Effect.succeed({ threadId: input.threadId }),
+            } as never),
+            Layer.succeed(ThreadManagement.ThreadManagementService, {
+              getThreadRecords: (id: ThreadId) => Effect.succeed(threadRecords.get(id) ?? null),
+              getThreadShell: (id: ThreadId) =>
+                Effect.succeed(threadRecords.get(id)?.thread ?? null),
+              sendToThread: (input: any) =>
+                Effect.gen(function* () {
+                  if (localSendEnteredDeferred !== null) {
+                    yield* Deferred.succeed(localSendEnteredDeferred, undefined);
+                  }
+                  if (blockLocalSendDeferred !== null) {
+                    yield* Deferred.await(blockLocalSendDeferred);
+                  }
+                  sentLocal.push({
+                    threadId: input.threadId,
+                    text: input.text,
+                    freshContext: input.freshContext,
+                  });
+                  return { delivery: localSendDelivery, runId: "run:local-handoff" };
+                }),
+              interruptThread: () =>
+                Effect.fail(
+                  new ProjectRoomError({
+                    code: "orchestration_error",
+                    message: "no_active_run",
+                  }),
+                ),
+            } as never),
+            Layer.succeed(EventSink.EventSinkV2, {
+              latestSequence: () => Effect.succeed(1),
+              stream: () => Stream.fromPubSub(eventPubSub),
+            } as never),
+            Layer.succeed(SecureRandom.SecureRandom, {
+              uuidV4: () => Effect.sync(() => `adv-${++seq}`),
+            } as never),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* RoomService.RoomService;
+        const roomSnap = yield* service.createRoom({
+          threadId: LEAD_A,
+          title: "Audit Room",
+          wakePolicy: "assisted",
+          hopBudgetPerHumanTurn: 4,
+        });
+        const roomId = roomSnap.room.id;
+        const leadSeat = roomSnap.seats[0]!;
+
+        // P2-2: Reject existing remote read_only thread with non-plan interactionMode.
+        remoteReadMode = { runtimeMode: "approval-required", interactionMode: "default" };
+        const badMode = yield* Effect.exit(
+          service.addSeat({
+            roomId,
+            handle: RoomHandle.make("remote-bad"),
+            environmentId: ENV_B,
+            targetProjectId: PROJ_B,
+            threadId: SHARED_THREAD_ID,
+            workspaceMode: "read_only",
+          }),
+        );
+        expect(Exit.isFailure(badMode)).toBe(true);
+
+        // P1-1: Bind failure MUST fail-closed and reject seat entry.
+        remoteReadMode = { runtimeMode: "approval-required", interactionMode: "plan" };
+        failRemoteBind = true;
+        const bindFail = yield* Effect.exit(
+          service.addSeat({
+            roomId,
+            handle: RoomHandle.make("remote-b"),
+            environmentId: ENV_B,
+            targetProjectId: PROJ_B,
+            threadId: SHARED_THREAD_ID,
+            workspaceMode: "read_only",
+          }),
+        );
+        expect(Exit.isFailure(bindFail)).toBe(true);
+        expect((yield* hostA.store.listSeats(roomId)).length).toBe(1);
+
+        // P1-1: Successful remote bind persists into Host B's rooms.sqlite and blocks TaskBoard write on Host B.
+        failRemoteBind = false;
+        const withB = yield* service.addSeat({
+          roomId,
+          handle: RoomHandle.make("remote-b"),
+          environmentId: ENV_B,
+          targetProjectId: PROJ_B,
+          threadId: SHARED_THREAD_ID,
+          workspaceMode: "read_only",
+        });
+        const seatB = withB.seats.find((s) => s.handle === "remote-b")!;
+        const bNonLead = yield* hostB.store.findActiveNonLeadSeat(SHARED_THREAD_ID, ENV_B);
+        expect(bNonLead?.isRemoteBinding).toBe(true);
+        expect(bNonLead?.handle).toBe("remote-b");
+
+        // P1-6: Same threadId on ENV_A is NOT confused with ENV_B!
+        const otherRoom = yield* hostA.store.createRoomWithLead({
+          projectId: PROJ_A,
+          title: "Local Same ID Room",
+          whiteboard: "",
+          rules: "",
+          wakePolicy: "bench_only",
+          hopBudgetPerHumanTurn: 2,
+          leadSeat: {
+            handle: RoomHandle.make("lead2"),
+            name: "lead2",
+            responsibility: "",
+            environmentId: ENV_A,
+            threadId: SHARED_THREAD_ID,
+            letCook: true,
+          },
+          now: NOW,
+        });
+        const foundA = yield* hostA.store.findActiveSeatByThread(SHARED_THREAD_ID, ENV_A);
+        const foundB = yield* hostA.store.findActiveSeatByThread(SHARED_THREAD_ID, ENV_B);
+        expect(foundA?.room.id).toBe(otherRoom.room.id);
+        expect(foundB?.room.id).toBe(roomId);
+
+        // P1-2: Remote approvals, multi-run completion backfill & watermark persist BEFORE snapshot returns.
+        const futureRunAt1 = "2099-01-01T00:00:01.000Z";
+        const futureRunAt2 = "2099-01-01T00:00:02.000Z";
+        remotePendingRequests = [
+          { requestId: "req:b-1", kind: "approval", title: "Approve remote edit" },
+        ];
+        remoteCompletedRuns = [
+          { runId: "run:pre", status: "completed", completedAt: "1969-12-31T23:59:59.000Z" },
+          { runId: "run:b-1", status: "completed", completedAt: futureRunAt1 },
+          { runId: "run:b-2", status: "failed", completedAt: futureRunAt2 },
+        ];
+        remoteContextUsage = {
+          providerThreadId: "pt:b1",
+          turnOrdinal: 2,
+          usedTokens: 82_000,
+          maxTokens: 100_000,
+        };
+        const syncedSnap = yield* service.getRoom({ roomId });
+        expect(syncedSnap.pendingRequests.some((r) => r.requestId === "req:b-1")).toBe(true);
+        expect(
+          syncedSnap.entries.filter(
+            (e) => e.kind === "turn_summary" && e.sourceThreadId === SHARED_THREAD_ID,
+          ).length,
+        ).toBe(2);
+        expect(
+          syncedSnap.entries.some((e) => e.kind === "watermark" && e.fromHandle === "remote-b"),
+        ).toBe(true);
+
+        // P2-4: Remote read failure reports paused / connecting instead of pretending healthy idle.
+        failRemoteRead = true;
+        const readFailSnap = yield* service.getRoom({ roomId });
+        const readFailSeat = readFailSnap.seats.find((s) => s.seatId === seatB.seatId)!;
+        expect(readFailSeat.state).toBe("paused");
+        expect(readFailSeat.activeRunSummary).toBe("远端读取失败");
+        failRemoteRead = false;
+
+        // P1-8: postUserMessage & agentPost waking remote seat route through PeerMcpClient, NOT local sendToThread.
+        const localBefore = sentLocal.length;
+        const peerSendsBefore = peerCalls.filter((c) => c.tool === "t3_thread_send").length;
+        yield* service.postUserMessage({
+          roomId,
+          text: "Owner wakes remote-b",
+          toHandles: ["remote-b"],
+        });
+        yield* service.agentPost({
+          roomId,
+          callerThreadId: LEAD_A,
+          text: "Lead wakes remote-b",
+          toHandles: ["remote-b"],
+          wakeMode: "respect_policy",
+        });
+        expect(sentLocal.length).toBe(localBefore);
+        expect(peerCalls.filter((c) => c.tool === "t3_thread_send").length).toBe(
+          peerSendsBefore + 2,
+        );
+
+        // P1-7: stopRoom passes `stop: true` remotely and reports failure instead of claiming all stopped.
+        failRemoteInterrupt = true;
+        const stopped = yield* service.stopRoom({ roomId });
+        const remoteStopCall = [...peerCalls]
+          .reverse()
+          .find((c) => c.tool === "t3_thread_interrupt");
+        expect(remoteStopCall?.arguments.stop).toBe(true);
+        expect(stopped.allStopped).toBe(false);
+        expect(stopped.results?.find((r) => r.handle === "remote-b")?.outcome).toBe("failed");
+        expect(stopped.results?.find((r) => r.handle === "lead")?.outcome).toBe("idle");
+        expect(stopped.snapshot.entries.some((e) => e.text.includes("已停止全群运行"))).toBe(false);
+        expect(stopped.snapshot.entries.some((e) => e.text.includes("部分席位停止失败"))).toBe(
+          true,
+        );
+
+        // P1-1: Archive deactivates remote binding on Host B; restore re-registers it.
+        yield* service.archiveRoom({ roomId, archived: true });
+        expect(yield* hostB.store.findActiveNonLeadSeat(SHARED_THREAD_ID, ENV_B)).toBeNull();
+        yield* service.archiveRoom({ roomId, archived: false });
+        expect(
+          (yield* hostB.store.findActiveNonLeadSeat(SHARED_THREAD_ID, ENV_B))?.isRemoteBinding,
+        ).toBe(true);
+
+        // P1-5 & P2-1: UTF-8 byte-bounded capsule + safe cursor never skips unread private DM.
+        const dmEntry = yield* hostA.store.appendEntry({
+          roomId,
+          kind: "agent_post",
+          fromSeatId: seatB.seatId,
+          fromHandle: "remote-b",
+          toHandles: ["lead"],
+          wokenHandles: [],
+          visibility: "private",
+          text: "秘密私信".repeat(20),
+          now: NOW,
+        });
+        const capsuleWithSeqs = buildHandoffCapsuleWithSeqs({
+          room: roomSnap.room,
+          seat: leadSeat,
+          recentEntries: [dmEntry],
+          note: "汉".repeat(1_500),
+        });
+        expect(Buffer.byteLength(capsuleWithSeqs.text, "utf8")).toBeLessThanOrEqual(
+          ROOM_HANDOFF_CAPSULE_MAX_CHARS,
+        );
+        const safeIfMissingDm = yield* hostA.store.computeSafeCursorSeq({
+          roomId,
+          seat: leadSeat,
+          deliveredSeqs: [],
+          upToSeq: dmEntry.seq,
+        });
+        expect(safeIfMissingDm).toBeLessThan(dmEntry.seq);
+
+        // P1-4: Concurrent handoff sends ONLY ONCE; second call fails immediately with conflict.
+        localSendDelivery = "queued";
+        localSendEnteredDeferred = yield* Deferred.make<void>();
+        blockLocalSendDeferred = yield* Deferred.make<void>();
+        const localSentBeforeHandoff = sentLocal.length;
+        const h1Fiber = yield* Effect.forkChild(
+          service.handoffSeat({ roomId, seatId: leadSeat.seatId, note: "one" }),
+        );
+        yield* Deferred.await(localSendEnteredDeferred);
+        const h2 = yield* Effect.exit(
+          service.handoffSeat({ roomId, seatId: leadSeat.seatId, note: "two" }),
+        );
+        yield* Deferred.succeed(blockLocalSendDeferred, undefined);
+        const h1 = yield* Fiber.await(h1Fiber);
+        expect(sentLocal.length - localSentBeforeHandoff).toBe(1);
+        const okCount = [h1, h2].filter(Exit.isSuccess).length;
+        const failCount = [h1, h2].filter(Exit.isFailure).length;
+        expect(okCount).toBe(1);
+        expect(failCount).toBe(1);
+        // P1-5: `queued` handoff stays at G1 until confirmed!
+        const okVal = Exit.isSuccess(h1) ? h1.value : Exit.isSuccess(h2) ? h2.value : null;
+        expect(okVal?.status).toBe("queued");
+        expect(okVal?.contextGeneration).toBe(1);
+
+        // P1-3: After handoff commits on boundary (pt:g1, turn 3), old G1 95% does NOT trigger urgent on G2!
+        const leadUpdated = (yield* hostA.store.listSeats(roomId)).find(
+          (s) => s.seatId === leadSeat.seatId,
+        )!;
+        yield* hostA.store.commitSeatHandoff({
+          roomId,
+          seatId: leadSeat.seatId,
+          expectedGeneration: 1,
+          clientRequestId: leadUpdated.handoffClientRequestId ?? undefined,
+          lastSeenSeq: leadSeat.lastSeenSeq,
+          directoryVersionSeen: roomSnap.room.directoryVersion,
+          boundaryProviderThreadId: "pt:g1",
+          boundaryTurnOrdinal: 3,
+          entryText: "committed G2",
+          now: NOW,
+        });
+        const g2Snap = yield* service.getRoom({ roomId });
+        const g2Lead = g2Snap.seats.find((s) => s.seatId === leadSeat.seatId)!;
+        expect(g2Lead.contextWatermark?.contextGeneration).toBe(2);
+        expect(g2Lead.contextWatermark?.level).toBe("ok");
+        expect(g2Lead.contextWatermark?.usedTokens).toBeNull();
+        expect(
+          g2Snap.entries.some(
+            (e) => e.kind === "watermark" && e.fromHandle === "lead" && e.text.includes("G2"),
+          ),
+        ).toBe(false);
+      }).pipe(Effect.provide(testLayer), Effect.scoped);
+    } finally {
+      hostA.db.close();
+      hostB.db.close();
+    }
+  }),
 );

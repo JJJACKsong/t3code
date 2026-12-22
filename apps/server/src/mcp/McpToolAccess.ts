@@ -477,26 +477,29 @@ export const assertRoomAllowsTaskboardWrite = Effect.fn(
   if (effectiveThreadId === undefined) return;
   const roomStore = yield* Effect.serviceOption(RoomStore.RoomStore);
   if (Option.isNone(roomStore)) return;
-  const nonLead = yield* roomStore.value.findActiveNonLeadSeat(effectiveThreadId).pipe(
-    Effect.tapError((cause) =>
-      Effect.logWarning("RoomStore lookup failed during TaskBoard write guard; failing closed", {
-        threadId: effectiveThreadId,
-        cause,
-      }),
-    ),
-    Effect.mapError(
-      () =>
-        new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message:
-            "Could not verify project room membership for this thread; refusing TaskBoard write.",
+  const nonLead = yield* roomStore.value
+    .findActiveNonLeadSeat(effectiveThreadId, scope.environmentId)
+    .pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("RoomStore lookup failed during TaskBoard write guard; failing closed", {
+          threadId: effectiveThreadId,
+          environmentId: scope.environmentId,
+          cause,
         }),
-    ),
-  );
+      ),
+      Effect.mapError(
+        () =>
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message:
+              "Could not verify project room membership for this thread; refusing TaskBoard write.",
+          }),
+      ),
+    );
   if (nonLead !== null) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
-      message: `Non-lead project room seat @${nonLead.seat.handle} cannot modify the TaskBoard. Send your findings to room lead @${nonLead.leadHandle} to claim or update tasks.`,
+      message: `Non-lead project room seat @${nonLead.handle} cannot modify the TaskBoard. Send your findings to room lead @${nonLead.leadHandle} to claim or update tasks.`,
     });
   }
 });

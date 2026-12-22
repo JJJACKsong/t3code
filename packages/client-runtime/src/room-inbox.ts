@@ -80,6 +80,7 @@ export interface DirectSendTarget {
   readonly handle: string;
   readonly name: string;
   readonly isLead: boolean;
+  readonly letCook: boolean;
   readonly isRedirected: boolean;
   readonly isRemote: boolean;
   readonly environmentLabel?: string | undefined;
@@ -111,6 +112,7 @@ export function resolveRoomDirectSendTarget(input: {
     handle: chosen.handle,
     name: chosen.name,
     isLead: chosen.role === "lead",
+    letCook: chosen.letCook,
     isRedirected: chosen.threadId !== input.activeThreadId,
     isRemote: chosen.isRemote === true,
     ...(chosen.environmentLabel === undefined ? {} : { environmentLabel: chosen.environmentLabel }),

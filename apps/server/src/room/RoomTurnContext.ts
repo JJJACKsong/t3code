@@ -1,4 +1,4 @@
-import { ROOM_DELTA_MAX_ITEMS, type ThreadId } from "@t3tools/contracts";
+import { ROOM_DELTA_MAX_ITEMS, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { buildCompactRoomDelta } from "./RoomDeltaBuilder.ts";
@@ -17,8 +17,12 @@ export interface PreparedRoomDelta {
  */
 export const prepareRoomDeltaForProviderTurn = Effect.fn(
   "RoomTurnContext.prepareRoomDeltaForProviderTurn",
-)(function* (input: { readonly roomStore: RoomStore.RoomStoreShape; readonly threadId: ThreadId }) {
-  const found = yield* input.roomStore.findActiveSeatByThread(input.threadId);
+)(function* (input: {
+  readonly roomStore: RoomStore.RoomStoreShape;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly threadId: ThreadId;
+}) {
+  const found = yield* input.roomStore.findActiveSeatByThread(input.threadId, input.environmentId);
   if (found === null) {
     return null;
   }
@@ -81,6 +85,7 @@ export const appendRoomDeltaForProviderTurn = Effect.fn(
   "RoomTurnContext.appendRoomDeltaForProviderTurn",
 )(function* (input: {
   readonly roomStore: RoomStore.RoomStoreShape;
+  readonly environmentId?: EnvironmentId | undefined;
   readonly threadId: ThreadId;
   readonly text: string;
 }) {
@@ -89,6 +94,7 @@ export const appendRoomDeltaForProviderTurn = Effect.fn(
   }
   const prepared = yield* prepareRoomDeltaForProviderTurn({
     roomStore: input.roomStore,
+    environmentId: input.environmentId,
     threadId: input.threadId,
   });
   if (prepared === null) {

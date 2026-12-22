@@ -189,16 +189,49 @@ export function buildCompactRoomDelta(input: {
   return `${header}\n${lines.join("\n").slice(0, innerMax)}…\n${footer}`;
 }
 
+const utf8Encoder = new TextEncoder();
+
+function truncateUtf8Bytes(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  if (utf8Encoder.encode(text).byteLength <= maxBytes) {
+    return text;
+  }
+  const ellipsis = "…";
+  const ellipsisBytes = utf8Encoder.encode(ellipsis).byteLength;
+  const budget = Math.max(0, maxBytes - ellipsisBytes);
+  let out = "";
+  let used = 0;
+  for (const ch of text) {
+    const chBytes = utf8Encoder.encode(ch).byteLength;
+    if (used + chBytes > budget) break;
+    out += ch;
+    used += chBytes;
+  }
+  return `${out.trimEnd()}${ellipsis}`;
+}
+
+export interface BuiltHandoffCapsule {
+  readonly text: string;
+  readonly deliveredSeqs: ReadonlyArray<number>;
+}
+
 /**
- * Builds a bounded handoff capsule for `freshContext: true` seat renewal on the same thread.
- * Contains room goal, seat role/responsibility, recent room summaries, and an optional note.
+ * Builds a UTF-8 byte-bounded handoff capsule for `freshContext: true` seat renewal on the same
+ * thread, tracking the exact entry sequences included so callers never advance past undelivered
+ * private/direct messages.
  */
-export function buildHandoffCapsule(input: {
+export function buildHandoffCapsuleWithSeqs(input: {
   readonly room: Pick<ProjectRoom, "id" | "title" | "whiteboard">;
-  readonly seat: Pick<ProjectRoomSeat, "handle" | "name" | "role" | "responsibility">;
+  readonly seat: Pick<
+    ProjectRoomSeat,
+    "seatId" | "handle" | "name" | "role" | "responsibility" | "lastSeenSeq"
+  >;
   readonly recentEntries: ReadonlyArray<ProjectRoomEntry>;
   readonly note?: string | undefined;
-}): string {
+  readonly maxBytes?: number | undefined;
+}): BuiltHandoffCapsule {
+  const maxBytes = input.maxBytes ?? ROOM_HANDOFF_CAPSULE_MAX_CHARS;
+  const handleLower = input.seat.handle.toLowerCase();
   const lines: string[] = [
     `[项目群轻装接棒] 群：${compactText(input.room.title, 120)}`,
     `你的身份：@${input.seat.name || input.seat.handle}（${input.seat.role === "lead" ? "群主" : "席位"}）`,
@@ -212,20 +245,72 @@ export function buildHandoffCapsule(input: {
   if (input.note && input.note.trim().length > 0) {
     lines.push(`交接备注：${compactText(input.note, 360)}`);
   }
-  const relevant = input.recentEntries
-    .filter((entry) => entry.visibility === "room" && entry.kind !== "watermark")
-    .slice(-5);
-  if (relevant.length > 0) {
-    lines.push("近期进展：");
-    for (const entry of relevant) {
-      lines.push(`- #${entry.seq} @${entry.fromHandle}: ${compactText(entry.text, 160)}`);
+  const footer =
+    "请在新上下文中继续承担以上职责，保持成员间零广播；如需完整记录可调用 t3_room_read。";
+
+  const isVisibleToSeat = (entry: ProjectRoomEntry): boolean =>
+    entry.visibility === "room" ||
+    entry.fromSeatId === input.seat.seatId ||
+    entry.fromHandle.toLowerCase() === handleLower ||
+    entry.toHandles.some((h) => h.toLowerCase() === handleLower);
+
+  const visibleEntries = input.recentEntries
+    .filter((entry) => entry.kind !== "watermark" && isVisibleToSeat(entry))
+    .sort((a, b) => a.seq - b.seq);
+
+  // Prioritize unread entries targeted at this seat (including private DMs), then newest visible.
+  const unreadDirect = visibleEntries.filter(
+    (entry) =>
+      entry.seq > input.seat.lastSeenSeq &&
+      (entry.visibility === "private" ||
+        entry.toHandles.some((h) => h.toLowerCase() === handleLower)),
+  );
+  const selectedMap = new Map<number, ProjectRoomEntry>();
+  for (const entry of unreadDirect.slice(-5)) {
+    selectedMap.set(entry.seq, entry);
+  }
+  for (const entry of [...visibleEntries].reverse()) {
+    if (selectedMap.size >= 5) break;
+    selectedMap.set(entry.seq, entry);
+  }
+  const candidates = [...selectedMap.values()].sort((a, b) => a.seq - b.seq);
+
+  const deliveredSeqs: number[] = [];
+  const entryLines: string[] = [];
+  for (const entry of candidates) {
+    const scopeTag = entry.visibility === "private" ? "[私信]" : "";
+    const candidateLine = `- #${entry.seq} ${scopeTag}@${entry.fromHandle}: ${compactText(entry.text, 160)}`;
+    const nextText = [...lines, "近期进展：", ...entryLines, candidateLine, footer].join("\n");
+    if (utf8Encoder.encode(nextText).byteLength <= maxBytes) {
+      entryLines.push(candidateLine);
+      deliveredSeqs.push(entry.seq);
     }
   }
-  lines.push("请在新上下文中继续承担以上职责，保持成员间零广播；如需完整记录可调用 t3_room_read。");
+
+  if (entryLines.length > 0) {
+    lines.push("近期进展：", ...entryLines);
+  }
+  lines.push(footer);
 
   const joined = lines.join("\n");
-  if (joined.length <= ROOM_HANDOFF_CAPSULE_MAX_CHARS) {
-    return joined;
-  }
-  return `${joined.slice(0, ROOM_HANDOFF_CAPSULE_MAX_CHARS - 1).trimEnd()}…`;
+  return {
+    text: truncateUtf8Bytes(joined, maxBytes),
+    deliveredSeqs,
+  };
+}
+
+export function buildHandoffCapsule(input: {
+  readonly room: Pick<ProjectRoom, "id" | "title" | "whiteboard">;
+  readonly seat: Pick<ProjectRoomSeat, "handle" | "name" | "role" | "responsibility">;
+  readonly recentEntries: ReadonlyArray<ProjectRoomEntry>;
+  readonly note?: string | undefined;
+}): string {
+  return buildHandoffCapsuleWithSeqs({
+    ...input,
+    seat: {
+      ...input.seat,
+      seatId: "" as ProjectRoomSeat["seatId"],
+      lastSeenSeq: 0,
+    },
+  }).text;
 }

@@ -217,10 +217,21 @@ export function RoomHeaderButton(props: {
     if (detail === null) return;
     setBusy(true);
     try {
-      await stopRoom({
+      const result = await stopRoom({
         environmentId: threadRef.environmentId,
         input: { roomId: detail.room.id },
       });
+      if (result._tag === "Success" && result.value.allStopped === false) {
+        const failed = (result.value.results ?? [])
+          .filter((r) => r.outcome === "failed" || r.outcome === "unknown")
+          .map((r) => `@${r.handle}`)
+          .join(", ");
+        toastManager.add({
+          type: "error",
+          title: gt`Some room seats failed to stop`,
+          description: failed,
+        });
+      }
     } finally {
       setBusy(false);
     }

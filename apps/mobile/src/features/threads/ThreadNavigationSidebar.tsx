@@ -1,3 +1,4 @@
+import { useActiveRoomThreadKeys } from "../rooms/useProjectRoomThreadKeys";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { threadGroupHeadingPermissions } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
@@ -237,6 +238,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const { options, setOrigin, setSelectedEnvironmentId, setSelectedProjectKey } =
     useHomeListOptions(availableEnvironmentIds);
+  const activeRoomEnvId =
+    options.selectedEnvironmentId ??
+    workspaceEnvironments.find((environment) => environment.connectionState === "connected")
+      ?.environmentId ??
+    null;
+  const activeRoomThreadKeys = useActiveRoomThreadKeys(activeRoomEnvId);
   const launchingThreads = useMemo(
     () => filterThreadOrigin(launches, options.origin),
     [launches, options.origin],
@@ -717,6 +724,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             canGroupThreads={rowPermissions.canGroupThreads}
             threadGroups={listedThreadGroups}
             hasQueuedMessages={item.hasQueuedMessages}
+            inProjectRoom={activeRoomThreadKeys.has(
+              `${item.item.thread.environmentId}:${item.item.thread.id}`,
+            )}
             snoozed={item.item.snoozed}
             pinned={item.item.pinned}
             wokeAt={item.item.wokeAt}

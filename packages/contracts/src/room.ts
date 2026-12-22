@@ -139,6 +139,13 @@ export const ProjectRoomSeat = Schema.Struct({
   contextGeneration: Schema.optional(PositiveInt),
   watermarkWarnedGen: Schema.optional(NonNegativeInt),
   watermarkUrgentGen: Schema.optional(NonNegativeInt),
+  contextBoundaryProviderThreadId: Schema.optional(Schema.NullOr(Schema.String)),
+  contextBoundaryTurnOrdinal: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  contextBoundaryAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  handoffInFlightGen: Schema.optional(Schema.NullOr(PositiveInt)),
+  handoffClientRequestId: Schema.optional(Schema.NullOr(Schema.String)),
+  handoffRunId: Schema.optional(Schema.NullOr(Schema.String)),
+  remoteLastSyncedRunAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   createdAt: IsoDateTime,
 });
 export type ProjectRoomSeat = typeof ProjectRoomSeat.Type;
@@ -379,8 +386,23 @@ export const ProjectRoomStopInput = Schema.Struct({
 });
 export type ProjectRoomStopInput = typeof ProjectRoomStopInput.Type;
 
+export const ProjectRoomSeatStopOutcome = Schema.Literals(["stopped", "idle", "failed", "unknown"]);
+export type ProjectRoomSeatStopOutcome = typeof ProjectRoomSeatStopOutcome.Type;
+
+export const ProjectRoomSeatStopResult = Schema.Struct({
+  seatId: RoomSeatId,
+  handle: Schema.String,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  outcome: ProjectRoomSeatStopOutcome,
+  message: Schema.optional(Schema.String),
+});
+export type ProjectRoomSeatStopResult = typeof ProjectRoomSeatStopResult.Type;
+
 export const ProjectRoomStopResult = Schema.Struct({
   interruptedHandles: Schema.Array(Schema.String),
+  results: Schema.optional(Schema.Array(ProjectRoomSeatStopResult)),
+  allStopped: Schema.optional(Schema.Boolean),
   snapshot: ProjectRoomSnapshot,
 });
 export type ProjectRoomStopResult = typeof ProjectRoomStopResult.Type;
@@ -419,6 +441,8 @@ export type ProjectRoomHandoffSeatInput = typeof ProjectRoomHandoffSeatInput.Typ
 export const ProjectRoomHandoffSeatResult = Schema.Struct({
   seatId: RoomSeatId,
   contextGeneration: PositiveInt,
+  status: Schema.optional(Schema.Literals(["completed", "queued"])),
+  clientRequestId: Schema.optional(Schema.String),
   entry: ProjectRoomEntry,
   snapshot: ProjectRoomSnapshot,
 });

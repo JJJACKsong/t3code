@@ -2575,7 +2575,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           <>
             {props.inProjectRoom ? (
               <Text className="rounded bg-primary/10 px-1 py-px text-3xs font-t3-medium text-primary">
-                群
+                {gt`Room`}
               </Text>
             ) : null}
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}

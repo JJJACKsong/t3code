@@ -1,9 +1,12 @@
 import {
+  IsoDateTime,
   type ModelSelection,
   OrchestratorMcpFailure,
   type ProjectRoomError,
   type RoomId,
+  type RoomRunStatus,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -41,7 +44,7 @@ const resolveCallerRoom = Effect.fn("mcp.room.resolveCallerRoom")(function* (ope
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const threadScope = yield* McpInvocationContext.requireThreadScope(scope, operation);
   const found = yield* storeOpt.value
-    .findActiveSeatByThread(threadScope.thread.threadId)
+    .findActiveSeatByThread(threadScope.thread.threadId, threadScope.environmentId)
     .pipe(Effect.mapError(toMcpFailure));
   if (found === null) {
     return yield* new OrchestratorMcpFailure({
@@ -73,7 +76,10 @@ const handlers = {
       const callerThreadId = threadScope.thread.threadId;
 
       const existing = yield* store
-        .findSeatByThread(callerThreadId, { includeArchived: true })
+        .findSeatByThread(callerThreadId, {
+          includeArchived: true,
+          environmentId: threadScope.environmentId,
+        })
         .pipe(Effect.mapError(toMcpFailure));
 
       let roomId: RoomId;
@@ -166,6 +172,7 @@ const handlers = {
               handle: spec.handle,
               ...(spec.name === undefined ? {} : { name: spec.name }),
               ...(spec.responsibility === undefined ? {} : { responsibility: spec.responsibility }),
+              ...(spec.environmentId === undefined ? {} : { environmentId: spec.environmentId }),
               ...(spec.targetProjectId === undefined
                 ? {}
                 : { targetProjectId: spec.targetProjectId }),
@@ -372,6 +379,209 @@ const handlers = {
         targetHandle: target.handle,
         contextGeneration: result.contextGeneration,
         seq: result.entry.seq,
+      };
+    }),
+  ),
+
+  t3_room_peer_bind: McpToolAccess.writesEnvironment(
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.client?.linked !== true) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "t3_room_peer_bind is reserved for linked peer environments.",
+          });
+        }
+        const storeOpt = yield* Effect.serviceOption(RoomStore.RoomStore);
+        if (Option.isNone(storeOpt)) {
+          return yield* unavailableRooms();
+        }
+        const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+        if (input.action === "unbind") {
+          yield* storeOpt.value
+            .removeRemoteBinding({
+              environmentId: scope.environmentId,
+              threadId: input.threadId,
+            })
+            .pipe(Effect.mapError(toMcpFailure));
+          return { ok: true, bound: false };
+        }
+        if (input.action === "set_active") {
+          const updated = yield* storeOpt.value
+            .setRemoteBindingActive({
+              environmentId: scope.environmentId,
+              threadId: input.threadId,
+              isActive: input.isActive !== false,
+              now,
+            })
+            .pipe(Effect.mapError(toMcpFailure));
+          return { ok: true, bound: updated && input.isActive !== false };
+        }
+        if (
+          input.ownerEnvironmentId === undefined ||
+          input.roomId === undefined ||
+          input.seatId === undefined ||
+          input.role === undefined ||
+          input.handle === undefined
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "bind requires ownerEnvironmentId, roomId, seatId, role, and handle.",
+          });
+        }
+        yield* storeOpt.value
+          .upsertRemoteBinding({
+            environmentId: scope.environmentId,
+            threadId: input.threadId,
+            ownerEnvironmentId: input.ownerEnvironmentId,
+            roomId: input.roomId,
+            seatId: input.seatId,
+            role: input.role,
+            handle: input.handle,
+            leadHandle: input.leadHandle ?? "lead",
+            isActive: input.isActive ?? true,
+            now,
+          })
+          .pipe(Effect.mapError(toMcpFailure));
+        return { ok: true, bound: input.isActive !== false };
+      }),
+    { linkedCallers: "allowed" },
+  ),
+
+  t3_room_peer_seat_state: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.client?.linked !== true) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "t3_room_peer_seat_state is reserved for linked peer environments.",
+        });
+      }
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const records = yield* threads
+        .getThreadRecords(input.threadId, [
+          "runs",
+          "providerThreads",
+          "providerTurns",
+          "runtimeRequests",
+        ])
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: `Failed to read remote seat records: ${cause instanceof Error ? cause.message : String(cause)}`,
+              }),
+          ),
+        );
+      if (records === null || records.thread.deletedAt !== null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "thread_not_found",
+          message: `Thread ${input.threadId} not found.`,
+        });
+      }
+
+      const activePt =
+        records.providerThreads.find((pt) => pt.status !== "closed") ??
+        records.providerThreads.at(-1) ??
+        null;
+      const activeProviderThreadId = activePt?.id ?? null;
+
+      const pendingRequests = records.runtimeRequests
+        .filter((req) => req.status === "pending")
+        .map((req) => ({
+          requestId: String(req.id),
+          kind: req.kind === "user_input" ? ("user_input" as const) : ("approval" as const),
+          title:
+            req.kind === "user_input" ? "Waiting for answer" : `Approval required (${req.kind})`,
+        }));
+
+      let contextUsage: {
+        readonly providerThreadId: string;
+        readonly turnOrdinal: number | null;
+        readonly usedTokens: number | null;
+        readonly maxTokens: number | null;
+      } | null = null;
+      if (activePt !== null) {
+        const turnsForActive = (records.providerTurns ?? []).filter(
+          (t) => t.providerThreadId === activePt.id,
+        );
+        const latestTurn = [...turnsForActive]
+          .sort((a, b) => a.ordinal - b.ordinal)
+          .reverse()
+          .find((t) => t.tokenUsage?.usedTokens != null);
+        if (latestTurn?.tokenUsage?.usedTokens != null) {
+          contextUsage = {
+            providerThreadId: activePt.id,
+            turnOrdinal: latestTurn.ordinal,
+            usedTokens: Math.max(0, Math.round(latestTurn.tokenUsage.usedTokens)),
+            maxTokens:
+              typeof latestTurn.tokenUsage.maxTokens === "number" &&
+              latestTurn.tokenUsage.maxTokens > 0
+                ? Math.round(latestTurn.tokenUsage.maxTokens)
+                : null,
+          };
+        } else if (activePt.contextUsage != null) {
+          contextUsage = {
+            providerThreadId: activePt.id,
+            turnOrdinal: null,
+            usedTokens:
+              typeof activePt.contextUsage.usedTokens === "number"
+                ? Math.max(0, Math.round(activePt.contextUsage.usedTokens))
+                : null,
+            maxTokens:
+              typeof activePt.contextUsage.maxTokens === "number" &&
+              activePt.contextUsage.maxTokens > 0
+                ? Math.round(activePt.contextUsage.maxTokens)
+                : null,
+          };
+        }
+      }
+
+      const afterMs = input.afterCompletedAt ? Date.parse(input.afterCompletedAt) : NaN;
+      const limit = Math.min(50, Math.max(1, input.limit ?? 20));
+      const completedRuns = [...records.runs]
+        .filter(
+          (
+            run,
+          ): run is typeof run & {
+            readonly status: RoomRunStatus;
+          } =>
+            run.status === "completed" || run.status === "failed" || run.status === "interrupted",
+        )
+        .filter((run) => {
+          if (!Number.isFinite(afterMs) || run.completedAt === null) return true;
+          const completedMs = DateTime.toEpochMillis(run.completedAt);
+          return !Number.isFinite(completedMs) || completedMs >= afterMs;
+        })
+        .sort((a, b) => a.ordinal - b.ordinal)
+        .slice(-limit)
+        .map((run) => ({
+          runId: run.id,
+          status: run.status,
+          completedAt:
+            run.completedAt === null ? null : IsoDateTime.make(DateTime.formatIso(run.completedAt)),
+        }));
+
+      const matchedTracked =
+        input.trackedRunId === undefined
+          ? undefined
+          : records.runs.find((run) => run.id === input.trackedRunId);
+
+      return {
+        threadId: records.thread.id,
+        activeProviderThreadId,
+        pendingRequests,
+        contextUsage,
+        completedRuns,
+        trackedRun: matchedTracked
+          ? {
+              runId: matchedTracked.id,
+              status: matchedTracked.status,
+              providerThreadId: activeProviderThreadId,
+            }
+          : null,
       };
     }),
   ),

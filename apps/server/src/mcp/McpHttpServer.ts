@@ -488,38 +488,57 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     let roomMembershipUnavailable = false;
     const roomMembership =
       limited.thread !== undefined && Option.isSome(roomStore)
-        ? yield* roomStore.value.findActiveSeatByThread(limited.thread.threadId).pipe(
-            Effect.flatMap((found) => {
-              if (found === null) return Effect.succeed(null);
-              const isLead = found.seat.seatId === found.room.leadSeatId;
-              if (isLead) {
-                return Effect.succeed({
-                  roomId: found.room.id,
-                  isLead: true,
-                  handle: found.seat.handle,
-                  leadHandle: found.seat.handle,
-                });
-              }
-              return roomStore.value.findActiveNonLeadSeat(limited.thread!.threadId).pipe(
-                Effect.map((nonLead) => ({
-                  roomId: found.room.id,
-                  isLead: false,
-                  handle: found.seat.handle,
-                  leadHandle: nonLead?.leadHandle ?? "lead",
-                })),
-              );
-            }),
-            Effect.tapError((cause) =>
-              Effect.logWarning("Failed to verify project room membership for /mcp caller", {
-                threadId: limited.thread?.threadId,
-                cause,
+        ? yield* roomStore.value
+            .findActiveSeatByThread(limited.thread.threadId, limited.environmentId)
+            .pipe(
+              Effect.flatMap((found) => {
+                if (found !== null) {
+                  const isLead = found.seat.seatId === found.room.leadSeatId;
+                  if (isLead) {
+                    return Effect.succeed({
+                      roomId: found.room.id,
+                      isLead: true,
+                      handle: found.seat.handle,
+                      leadHandle: found.seat.handle,
+                    });
+                  }
+                  return roomStore.value
+                    .findActiveNonLeadSeat(limited.thread!.threadId, limited.environmentId)
+                    .pipe(
+                      Effect.map((nonLead) => ({
+                        roomId: found.room.id,
+                        isLead: false,
+                        handle: found.seat.handle,
+                        leadHandle: nonLead?.leadHandle ?? "lead",
+                      })),
+                    );
+                }
+                return roomStore.value
+                  .findActiveRemoteBinding(limited.environmentId, limited.thread!.threadId)
+                  .pipe(
+                    Effect.map((binding) =>
+                      binding === null
+                        ? null
+                        : {
+                            roomId: binding.roomId,
+                            isLead: binding.role === "lead",
+                            handle: binding.handle,
+                            leadHandle: binding.leadHandle,
+                          },
+                    ),
+                  );
               }),
-            ),
-            Effect.catch(() => {
-              roomMembershipUnavailable = true;
-              return Effect.succeed(null);
-            }),
-          )
+              Effect.tapError((cause) =>
+                Effect.logWarning("Failed to verify project room membership for /mcp caller", {
+                  threadId: limited.thread?.threadId,
+                  cause,
+                }),
+              ),
+              Effect.catch(() => {
+                roomMembershipUnavailable = true;
+                return Effect.succeed(null);
+              }),
+            )
         : null;
     return {
       ...limited,

@@ -12,6 +12,7 @@ import {
   normalizeRoomHandle,
   type EnvironmentId,
   type ModelSelection,
+  type ChatAttachment,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2StoredEvent,
@@ -37,7 +38,9 @@ import {
   type ProjectRoomPostMessageResult,
   type ProjectRoomRemoveSeatInput,
   type ProjectRoomSeat,
+  type ProjectRoomSeatStopResult,
   type ProjectRoomSeatView,
+  type RoomSeatId,
   type ProjectRoomSendSeatInput,
   type ProjectRoomSendSeatResult,
   type ProjectRoomSnapshot,
@@ -71,6 +74,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -90,7 +94,8 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { buildHandoffCapsule, formatTurnCompleteSummary } from "./RoomDeltaBuilder.ts";
+import { buildHandoffCapsuleWithSeqs, formatTurnCompleteSummary } from "./RoomDeltaBuilder.ts";
+import { RoomPeerSeatStateResult } from "../mcp/toolkits/room/tools.ts";
 import * as RoomStore from "./RoomStore.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -102,9 +107,61 @@ const RemoteThreadLaunchSuccess = Schema.Struct({
   status: Schema.NullOr(Schema.String),
 });
 
+const RemotePeerBindSuccess = Schema.Struct({
+  ok: Schema.Boolean,
+  bound: Schema.Boolean,
+});
+
+interface CachedRemoteSeatState {
+  readonly syncedAtMs: number;
+  readonly reachable: boolean;
+  readonly readFailed: boolean;
+  readonly threadTitle?: string | undefined;
+  readonly modelSelection?: ModelSelection | null | undefined;
+  readonly runtimeMode?: ProjectRoomSeatView["runtimeMode"] | undefined;
+  readonly interactionMode?: ProjectRoomSeatView["interactionMode"] | undefined;
+  readonly worktreePath?: string | null | undefined;
+  readonly branch?: string | null | undefined;
+  readonly state: RoomSeatState;
+  readonly activeRunSummary: string | null;
+  readonly pendingRefs: ReadonlyArray<ProjectRoomPendingRequestRef>;
+  readonly contextWatermark: ProjectRoomContextWatermark;
+  readonly activeProviderThreadId: string | null;
+  readonly contextTurnOrdinal: number | null;
+}
+
+function isUnknownOutcomeError(cause: unknown): boolean {
+  const msg = cause instanceof Error ? cause.message : String(cause);
+  return /timeout|timed out|abort|ECONNRESET|socket hang up/i.test(msg);
+}
+
+function classifyStopError(cause: unknown): {
+  readonly outcome: ProjectRoomSeatStopResult["outcome"];
+  readonly message: string | undefined;
+} {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  if (/no_active_run|not running|no active run|idle/i.test(detail)) {
+    return { outcome: "idle", message: undefined };
+  }
+  return {
+    outcome: isUnknownOutcomeError(cause) ? "unknown" : "failed",
+    message: detail,
+  };
+}
+
+/**
+ * Computes context watermark strictly from the ACTIVE provider thread and strictly AFTER
+ * any post-handoff boundary. Never mixes `usedTokens` and `maxTokens` across threads.
+ */
 function deriveSeatContextWatermark(input: {
   readonly contextGeneration: number;
+  readonly activeProviderThreadId?: string | null | undefined;
+  readonly boundaryProviderThreadId?: string | null | undefined;
+  readonly boundaryTurnOrdinal?: number | null | undefined;
+  readonly boundaryAt?: string | null | undefined;
   readonly providerThreads: ReadonlyArray<{
+    readonly id?: string | undefined;
+    readonly status?: string | undefined;
     readonly contextUsage?:
       | {
           readonly usedTokens?: number | null | undefined;
@@ -114,6 +171,9 @@ function deriveSeatContextWatermark(input: {
       | undefined;
   }>;
   readonly providerTurns?: ReadonlyArray<{
+    readonly providerThreadId?: string | undefined;
+    readonly ordinal?: number | undefined;
+    readonly createdAt?: unknown;
     readonly tokenUsage?:
       | {
           readonly usedTokens?: number | null | undefined;
@@ -123,39 +183,67 @@ function deriveSeatContextWatermark(input: {
       | undefined;
   }>;
 }): ProjectRoomContextWatermark {
+  const activePt =
+    input.activeProviderThreadId != null
+      ? (input.providerThreads.find((pt) => pt.id === input.activeProviderThreadId) ?? null)
+      : (input.providerThreads.find((pt) => pt.status !== "closed") ??
+        input.providerThreads.at(-1) ??
+        null);
+  const activePtId = activePt?.id ?? input.activeProviderThreadId ?? null;
+
   let usedTokens: number | null = null;
   let maxTokens: number | null = null;
 
-  const latestTurnWithUsage = input.providerTurns
-    ? [...input.providerTurns].reverse().find((turn) => turn.tokenUsage?.usedTokens !== undefined)
-    : undefined;
-  if (
-    latestTurnWithUsage?.tokenUsage?.usedTokens !== undefined &&
-    latestTurnWithUsage.tokenUsage.usedTokens !== null
-  ) {
-    usedTokens = Math.max(0, Math.round(latestTurnWithUsage.tokenUsage.usedTokens));
-    if (
-      typeof latestTurnWithUsage.tokenUsage.maxTokens === "number" &&
-      latestTurnWithUsage.tokenUsage.maxTokens > 0
-    ) {
-      maxTokens = Math.round(latestTurnWithUsage.tokenUsage.maxTokens);
-    }
-  }
+  if (activePt !== null || activePtId !== null) {
+    const boundaryMs = input.boundaryAt ? Date.parse(input.boundaryAt) : NaN;
+    const sameAsBoundaryPt =
+      input.boundaryProviderThreadId != null &&
+      activePtId !== null &&
+      input.boundaryProviderThreadId === activePtId;
 
-  if (usedTokens === null || maxTokens === null) {
-    const threadWithUsage = [...input.providerThreads]
-      .reverse()
-      .find((pt) => pt.contextUsage != null);
-    if (threadWithUsage?.contextUsage != null) {
-      if (usedTokens === null && typeof threadWithUsage.contextUsage.usedTokens === "number") {
-        usedTokens = Math.max(0, Math.round(threadWithUsage.contextUsage.usedTokens));
+    const matchingTurns = (input.providerTurns ?? [])
+      .filter((turn) => {
+        if (activePtId !== null && turn.providerThreadId !== undefined) {
+          if (turn.providerThreadId !== activePtId) return false;
+        }
+        if (sameAsBoundaryPt && input.boundaryTurnOrdinal != null && turn.ordinal !== undefined) {
+          if (turn.ordinal <= input.boundaryTurnOrdinal) return false;
+        }
+        if (sameAsBoundaryPt && Number.isFinite(boundaryMs) && turn.createdAt != null) {
+          const turnMs =
+            typeof turn.createdAt === "string"
+              ? Date.parse(turn.createdAt)
+              : DateTime.isDateTime(turn.createdAt)
+                ? DateTime.toEpochMillis(turn.createdAt)
+                : NaN;
+          if (Number.isFinite(turnMs) && turnMs < boundaryMs) return false;
+        }
+        return turn.tokenUsage?.usedTokens != null;
+      })
+      .sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
+
+    const latestTurn = matchingTurns.at(-1);
+    if (latestTurn?.tokenUsage?.usedTokens != null) {
+      usedTokens = Math.max(0, Math.round(latestTurn.tokenUsage.usedTokens));
+      if (
+        typeof latestTurn.tokenUsage.maxTokens === "number" &&
+        latestTurn.tokenUsage.maxTokens > 0
+      ) {
+        maxTokens = Math.round(latestTurn.tokenUsage.maxTokens);
+      }
+    } else if (
+      activePt?.contextUsage != null &&
+      (!sameAsBoundaryPt || matchingTurns.length > 0 || input.boundaryTurnOrdinal == null)
+    ) {
+      // Only fall back to the SAME active provider thread's contextUsage, never another thread's.
+      if (typeof activePt.contextUsage.usedTokens === "number") {
+        usedTokens = Math.max(0, Math.round(activePt.contextUsage.usedTokens));
       }
       if (
-        maxTokens === null &&
-        typeof threadWithUsage.contextUsage.maxTokens === "number" &&
-        threadWithUsage.contextUsage.maxTokens > 0
+        typeof activePt.contextUsage.maxTokens === "number" &&
+        activePt.contextUsage.maxTokens > 0
       ) {
-        maxTokens = Math.round(threadWithUsage.contextUsage.maxTokens);
+        maxTokens = Math.round(activePt.contextUsage.maxTokens);
       }
     }
   }
@@ -352,6 +440,542 @@ export const layer: Layer.Layer<
       interactionMode: seat.workspaceMode === "read_only" ? "plan" : "default",
     });
 
+    const remoteSeatCache = new Map<string, CachedRemoteSeatState>();
+
+    const deliverToSeat = Effect.fn("RoomService.deliverToSeat")(function* (input: {
+      readonly seat: ProjectRoomSeat;
+      readonly text: string;
+      readonly mode: "auto" | "queue";
+      readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+      readonly createdBy: "user" | "agent";
+      readonly creationSource: "web" | "mcp";
+      readonly freshContext?: boolean | undefined;
+      readonly clientRequestId?: string | undefined;
+    }): Effect.fn.Return<
+      {
+        readonly delivery: "started" | "queued" | "steered" | "restarted";
+        readonly runId: string | null;
+      },
+      ProjectRoomError
+    > {
+      if (input.seat.environmentId !== localEnvironmentId) {
+        if ((input.attachments?.length ?? 0) > 0) {
+          return yield* new ProjectRoomError({
+            code: "invalid_input",
+            message:
+              "Direct attachments to remote seats are not supported yet; open the remote seat thread to attach files.",
+          });
+        }
+        const { links, mcp } = yield* requirePeerServices();
+        yield* links
+          .resolve(input.seat.environmentId)
+          .pipe(
+            Effect.mapError((cause) =>
+              toOrchestrationError(
+                `Remote environment for @${input.seat.handle} is offline`,
+                cause,
+              ),
+            ),
+          );
+        const remoteResult = yield* mcp
+          .call({
+            environmentId: input.seat.environmentId,
+            tool: "t3_thread_send",
+            arguments: {
+              threadId: input.seat.threadId,
+              message: input.text,
+              mode: input.mode,
+              ...(input.freshContext === true ? { freshContext: true } : {}),
+              ...(input.clientRequestId === undefined
+                ? {}
+                : { clientRequestId: input.clientRequestId }),
+            },
+            limits: peerCallLimits(input.seat),
+            success: OrchestratorMcpThreadSendResult,
+          })
+          .pipe(
+            Effect.mapError((cause) =>
+              toOrchestrationError(
+                `Failed to deliver message to remote seat @${input.seat.handle}`,
+                cause,
+              ),
+            ),
+          );
+        return { delivery: remoteResult.delivery, runId: remoteResult.runId };
+      }
+
+      const localResult = yield* threads
+        .sendToThread({
+          projectId: input.seat.targetProjectId,
+          commandId: (input.clientRequestId ?? (yield* nextId("cmd"))) as CommandId,
+          threadId: input.seat.threadId,
+          messageId: (yield* nextId("msg")) as MessageId,
+          text: input.text,
+          attachments: input.attachments ?? [],
+          mode: input.mode,
+          ...(input.freshContext === true ? { freshContext: true } : {}),
+          createdBy: input.createdBy,
+          creationSource: input.creationSource,
+        })
+        .pipe(
+          Effect.mapError((cause) =>
+            toOrchestrationError(`Failed to deliver message to @${input.seat.handle}`, cause),
+          ),
+        );
+      return {
+        delivery: localResult.delivery,
+        runId:
+          "runId" in localResult && typeof localResult.runId === "string"
+            ? localResult.runId
+            : null,
+      };
+    });
+
+    const bindRemoteSeatOnPeer = Effect.fn("RoomService.bindRemoteSeatOnPeer")(function* (input: {
+      readonly room: ProjectRoom;
+      readonly seat: Pick<
+        ProjectRoomSeat,
+        "seatId" | "environmentId" | "threadId" | "role" | "handle" | "workspaceMode"
+      >;
+      readonly leadHandle: string;
+    }) {
+      const { links, mcp } = yield* requirePeerServices();
+      yield* links
+        .resolve(input.seat.environmentId)
+        .pipe(
+          Effect.mapError((cause) =>
+            toOrchestrationError(
+              `Remote environment for @${input.seat.handle} is offline; cannot register seat binding`,
+              cause,
+            ),
+          ),
+        );
+      yield* mcp
+        .call({
+          environmentId: input.seat.environmentId,
+          tool: "t3_room_peer_bind",
+          arguments: {
+            action: "bind",
+            threadId: input.seat.threadId,
+            ownerEnvironmentId: localEnvironmentId,
+            roomId: input.room.id,
+            seatId: input.seat.seatId,
+            role: input.seat.role,
+            handle: input.seat.handle,
+            leadHandle: input.leadHandle,
+            isActive: true,
+          },
+          limits: peerCallLimits(input.seat),
+          success: RemotePeerBindSuccess,
+        })
+        .pipe(
+          Effect.mapError((cause) =>
+            toOrchestrationError(
+              `Failed to register remote seat binding for @${input.seat.handle}`,
+              cause,
+            ),
+          ),
+        );
+    });
+
+    const setRemoteSeatBindingActiveOnPeer = Effect.fn(
+      "RoomService.setRemoteSeatBindingActiveOnPeer",
+    )(function* (input: {
+      readonly seat: Pick<
+        ProjectRoomSeat,
+        "environmentId" | "threadId" | "handle" | "workspaceMode"
+      >;
+      readonly isActive: boolean;
+    }) {
+      const { mcp } = yield* requirePeerServices();
+      yield* mcp
+        .call({
+          environmentId: input.seat.environmentId,
+          tool: "t3_room_peer_bind",
+          arguments: {
+            action: "set_active",
+            threadId: input.seat.threadId,
+            isActive: input.isActive,
+          },
+          limits: peerCallLimits(input.seat),
+          success: RemotePeerBindSuccess,
+        })
+        .pipe(
+          Effect.mapError((cause) =>
+            toOrchestrationError(
+              `Failed to update remote seat binding for @${input.seat.handle}`,
+              cause,
+            ),
+          ),
+        );
+    });
+
+    const unbindRemoteSeatOnPeer = Effect.fn("RoomService.unbindRemoteSeatOnPeer")(function* (
+      seat: Pick<ProjectRoomSeat, "environmentId" | "threadId" | "handle" | "workspaceMode">,
+    ) {
+      if (Option.isNone(peerMcpOpt)) return;
+      yield* peerMcpOpt.value
+        .call({
+          environmentId: seat.environmentId,
+          tool: "t3_room_peer_bind",
+          arguments: { action: "unbind", threadId: seat.threadId },
+          limits: peerCallLimits(seat),
+          success: RemotePeerBindSuccess,
+        })
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to unbind remote room seat", {
+              environmentId: seat.environmentId,
+              threadId: seat.threadId,
+              cause,
+            }),
+          ),
+        );
+    });
+
+    const finalizeQueuedHandoffIfReady = Effect.fn("RoomService.finalizeQueuedHandoffIfReady")(
+      function* (input: {
+        readonly room: ProjectRoom;
+        readonly seat: ProjectRoomSeat;
+        readonly observedStatus: string;
+        readonly activeProviderThreadId: string | null;
+        readonly turnOrdinal: number | null;
+      }) {
+        if (input.seat.handoffInFlightGen == null || input.seat.handoffRunId == null) {
+          return false;
+        }
+        if (
+          input.observedStatus !== "running" &&
+          input.observedStatus !== "completed" &&
+          input.observedStatus !== "failed" &&
+          input.observedStatus !== "interrupted"
+        ) {
+          return false;
+        }
+        const now = yield* nowIso;
+        const latestSeq = yield* store.getLatestSeq(input.room.id);
+        const expectedGen = input.seat.handoffInFlightGen;
+        const nextGen = expectedGen + 1;
+        const safeSeq = yield* store.computeSafeCursorSeq({
+          roomId: input.room.id,
+          seat: input.seat,
+          deliveredSeqs: [],
+          upToSeq: Math.min(latestSeq, input.seat.lastSeenSeq),
+        });
+        yield* store
+          .commitSeatHandoff({
+            roomId: input.room.id,
+            seatId: input.seat.seatId,
+            expectedGeneration: expectedGen,
+            clientRequestId: input.seat.handoffClientRequestId ?? undefined,
+            lastSeenSeq: safeSeq,
+            directoryVersionSeen: input.room.directoryVersion,
+            boundaryProviderThreadId: input.activeProviderThreadId,
+            boundaryTurnOrdinal: input.turnOrdinal,
+            entryText: `@${input.seat.name || input.seat.handle} 已轻装接棒（G${expectedGen} → G${nextGen}）。`,
+            now,
+          })
+          .pipe(Effect.ignore);
+        return true;
+      },
+    );
+
+    const syncRemoteSeat = Effect.fn("RoomService.syncRemoteSeat")(function* (
+      room: ProjectRoom,
+      seat: ProjectRoomSeat,
+    ): Effect.fn.Return<{ readonly changed: boolean; readonly cached: CachedRemoteSeatState }> {
+      const peerInfo = yield* resolveRemotePeerInfo(seat.environmentId);
+      const prev = remoteSeatCache.get(seat.seatId);
+      const emptyWatermark = deriveSeatContextWatermark({
+        contextGeneration: seat.contextGeneration ?? 1,
+        providerThreads: [],
+      });
+
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (peerInfo.status !== "online" || Option.isNone(peerMcpOpt)) {
+        const cached: CachedRemoteSeatState = {
+          syncedAtMs: nowMs,
+          reachable: false,
+          readFailed: peerInfo.status === "online",
+          threadTitle: prev?.threadTitle,
+          modelSelection: prev?.modelSelection,
+          runtimeMode: prev?.runtimeMode,
+          interactionMode: prev?.interactionMode,
+          worktreePath: prev?.worktreePath,
+          branch: prev?.branch,
+          state: "paused",
+          activeRunSummary: peerInfo.status === "offline" ? "远端离线" : "远端连接中",
+          pendingRefs: prev?.pendingRefs ?? [],
+          contextWatermark: prev?.contextWatermark ?? emptyWatermark,
+          activeProviderThreadId: prev?.activeProviderThreadId ?? null,
+          contextTurnOrdinal: prev?.contextTurnOrdinal ?? null,
+        };
+        remoteSeatCache.set(seat.seatId, cached);
+        return { changed: prev?.reachable !== false, cached };
+      }
+
+      const [remoteDetailOpt, remoteStateOpt] = yield* Effect.all([
+        peerMcpOpt.value
+          .call({
+            environmentId: seat.environmentId,
+            tool: "t3_thread_read",
+            arguments: { threadId: seat.threadId, limit: 1 },
+            limits: peerCallLimits(seat),
+            success: OrchestratorMcpThreadReadResult,
+          })
+          .pipe(Effect.timeoutOption(Duration.millis(2_500)), Effect.orElseSucceed(Option.none)),
+        peerMcpOpt.value
+          .call({
+            environmentId: seat.environmentId,
+            tool: "t3_room_peer_seat_state",
+            arguments: {
+              threadId: seat.threadId,
+              afterCompletedAt: seat.remoteLastSyncedRunAt ?? seat.createdAt,
+              limit: 20,
+              ...(seat.handoffRunId ? { trackedRunId: seat.handoffRunId } : {}),
+            },
+            limits: peerCallLimits(seat),
+            success: RoomPeerSeatStateResult,
+          })
+          .pipe(Effect.timeoutOption(Duration.millis(2_500)), Effect.orElseSucceed(Option.none)),
+      ]);
+
+      if (Option.isNone(remoteDetailOpt) && Option.isNone(remoteStateOpt)) {
+        const cached: CachedRemoteSeatState = {
+          syncedAtMs: nowMs,
+          reachable: true,
+          readFailed: true,
+          threadTitle: prev?.threadTitle,
+          modelSelection: prev?.modelSelection,
+          runtimeMode: prev?.runtimeMode,
+          interactionMode: prev?.interactionMode,
+          worktreePath: prev?.worktreePath,
+          branch: prev?.branch,
+          state: "paused",
+          activeRunSummary: "远端读取失败",
+          pendingRefs: prev?.pendingRefs ?? [],
+          contextWatermark: prev?.contextWatermark ?? emptyWatermark,
+          activeProviderThreadId: prev?.activeProviderThreadId ?? null,
+          contextTurnOrdinal: prev?.contextTurnOrdinal ?? null,
+        };
+        remoteSeatCache.set(seat.seatId, cached);
+        return { changed: prev?.readFailed !== true, cached };
+      }
+
+      let changed = false;
+      const now = yield* nowIso;
+      const pendingRefs: ProjectRoomPendingRequestRef[] = Option.isSome(remoteStateOpt)
+        ? remoteStateOpt.value.pendingRequests.map((req) => ({
+            environmentId: seat.environmentId,
+            threadId: seat.threadId,
+            requestId: req.requestId,
+            seatId: seat.seatId,
+            handle: seat.handle,
+            name: seat.name,
+            kind: req.kind,
+            title: req.title,
+          }))
+        : [];
+      if (
+        (prev?.pendingRefs.length ?? 0) !== pendingRefs.length ||
+        pendingRefs.some((r, idx) => prev?.pendingRefs[idx]?.requestId !== r.requestId)
+      ) {
+        changed = true;
+      }
+
+      const activePtId = Option.isSome(remoteStateOpt)
+        ? remoteStateOpt.value.activeProviderThreadId
+        : null;
+      const usage = Option.isSome(remoteStateOpt) ? remoteStateOpt.value.contextUsage : null;
+      const contextWatermark =
+        usage !== null
+          ? deriveSeatContextWatermark({
+              contextGeneration: seat.contextGeneration ?? 1,
+              activeProviderThreadId: activePtId ?? usage.providerThreadId,
+              boundaryProviderThreadId: seat.contextBoundaryProviderThreadId,
+              boundaryTurnOrdinal: seat.contextBoundaryTurnOrdinal,
+              boundaryAt: seat.contextBoundaryAt,
+              providerThreads: [
+                {
+                  id: usage.providerThreadId,
+                  status: "open",
+                  contextUsage: { usedTokens: usage.usedTokens, maxTokens: usage.maxTokens },
+                },
+              ],
+              providerTurns:
+                usage.turnOrdinal !== null
+                  ? [
+                      {
+                        providerThreadId: usage.providerThreadId,
+                        ordinal: usage.turnOrdinal,
+                        tokenUsage: { usedTokens: usage.usedTokens, maxTokens: usage.maxTokens },
+                      },
+                    ]
+                  : [],
+            })
+          : emptyWatermark;
+
+      if (contextWatermark.level === "warn" || contextWatermark.level === "urgent") {
+        const pct = contextWatermark.ratio === null ? 0 : Math.round(contextWatermark.ratio * 100);
+        const text =
+          contextWatermark.level === "urgent"
+            ? `@${seat.name || seat.handle} 上下文水位偏高（${pct}%，G${contextWatermark.contextGeneration}），建议尽快轻装接棒。`
+            : `@${seat.name || seat.handle} 上下文水位提醒（${pct}%，G${contextWatermark.contextGeneration}），可按需轻装接棒。`;
+        const inserted = yield* store
+          .recordWatermarkAlertOnce({
+            roomId: room.id,
+            seatId: seat.seatId,
+            level: contextWatermark.level,
+            generation: contextWatermark.contextGeneration,
+            text,
+            now,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (inserted !== null) {
+          changed = true;
+        }
+      }
+
+      const runsToProject: ReadonlyArray<{
+        readonly runId: RunId;
+        readonly status: "completed" | "failed" | "interrupted";
+        readonly completedAt: IsoDateTime | null;
+      }> = Option.isSome(remoteStateOpt)
+        ? remoteStateOpt.value.completedRuns
+        : Option.isSome(remoteDetailOpt)
+          ? remoteDetailOpt.value.recentRuns
+              .filter(
+                (
+                  r,
+                ): r is typeof r & {
+                  readonly status: "completed" | "failed" | "interrupted";
+                } =>
+                  r.status === "completed" || r.status === "failed" || r.status === "interrupted",
+              )
+              .map((r) => ({
+                runId: r.runId,
+                status: r.status,
+                completedAt: r.completedAt ?? null,
+              }))
+          : [];
+
+      const joinedMs = Date.parse(seat.createdAt);
+      let newestSyncedAt = seat.remoteLastSyncedRunAt ?? null;
+      for (const run of runsToProject) {
+        const completedMs = run.completedAt ? Date.parse(String(run.completedAt)) : NaN;
+        if (Number.isFinite(completedMs) && Number.isFinite(joinedMs) && completedMs < joinedMs) {
+          continue;
+        }
+        const inserted = yield* store
+          .appendTurnSummaryOnce({
+            roomId: room.id,
+            fromSeatId: seat.seatId,
+            fromHandle: seat.handle,
+            toHandles: [],
+            wokenHandles: [],
+            visibility: "room",
+            sourceEnvironmentId: seat.environmentId,
+            sourceThreadId: seat.threadId,
+            sourceRunId: run.runId,
+            runStatus: run.status,
+            text:
+              run.status === "failed"
+                ? "本轮失败（远端席位）"
+                : run.status === "interrupted"
+                  ? "本轮已中断（远端席位）"
+                  : "本轮完成（远端席位，点开查看详情）",
+            now,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (inserted !== null) {
+          changed = true;
+        }
+        if (
+          run.completedAt !== null &&
+          (newestSyncedAt === null || run.completedAt > newestSyncedAt)
+        ) {
+          newestSyncedAt = run.completedAt;
+        }
+      }
+      if (newestSyncedAt !== null && newestSyncedAt !== seat.remoteLastSyncedRunAt) {
+        yield* store
+          .setSeatRemoteSyncCursor({
+            roomId: room.id,
+            seatId: seat.seatId,
+            syncedAt: newestSyncedAt,
+          })
+          .pipe(Effect.ignore);
+      }
+
+      if (Option.isSome(remoteStateOpt) && remoteStateOpt.value.trackedRun !== null) {
+        const finalized = yield* finalizeQueuedHandoffIfReady({
+          room,
+          seat,
+          observedStatus: remoteStateOpt.value.trackedRun.status,
+          activeProviderThreadId: remoteStateOpt.value.trackedRun.providerThreadId,
+          turnOrdinal: usage?.turnOrdinal ?? null,
+        }).pipe(Effect.orElseSucceed(() => false));
+        if (finalized) {
+          changed = true;
+        }
+      }
+
+      let state: RoomSeatState = "idle";
+      let activeRunSummary: string | null = null;
+      let threadTitle = prev?.threadTitle;
+      let modelSelection = prev?.modelSelection;
+      let runtimeMode = prev?.runtimeMode;
+      let interactionMode = prev?.interactionMode;
+      let worktreePath = prev?.worktreePath;
+      let branch = prev?.branch;
+
+      if (Option.isSome(remoteDetailOpt)) {
+        const detail = remoteDetailOpt.value.thread;
+        threadTitle = detail.title;
+        modelSelection = { instanceId: detail.providerInstanceId, model: detail.model };
+        runtimeMode = detail.runtimeMode;
+        interactionMode = detail.interactionMode;
+        worktreePath = detail.worktreePath;
+        branch = detail.branch;
+        if (pendingRefs.length > 0) {
+          state = "waiting_owner";
+          activeRunSummary = pendingRefs[0]!.title;
+        } else if (detail.status === "running" || detail.status === "starting") {
+          state = seat.role === "lead" ? "cooking" : "working";
+          activeRunSummary = detail.status;
+        } else if (detail.status === "waiting") {
+          state = "waiting_owner";
+        } else if (detail.status === "failed") {
+          state = "error";
+        } else if (detail.status === "interrupted") {
+          state = "paused";
+        }
+      } else if (pendingRefs.length > 0) {
+        state = "waiting_owner";
+        activeRunSummary = pendingRefs[0]!.title;
+      }
+
+      const cached: CachedRemoteSeatState = {
+        syncedAtMs: nowMs,
+        reachable: true,
+        readFailed: false,
+        threadTitle,
+        modelSelection,
+        runtimeMode,
+        interactionMode,
+        worktreePath,
+        branch,
+        state,
+        activeRunSummary,
+        pendingRefs,
+        contextWatermark,
+        activeProviderThreadId: activePtId,
+        contextTurnOrdinal: usage?.turnOrdinal ?? null,
+      };
+      remoteSeatCache.set(seat.seatId, cached);
+      return { changed, cached };
+    });
+
     const resolveRemotePeerInfo = Effect.fn("RoomService.resolveRemotePeerInfo")(function* (
       environmentId: EnvironmentId,
     ): Effect.fn.Return<{ readonly label: string; readonly status: RoomEnvironmentStatus }> {
@@ -456,121 +1080,42 @@ export const layer: Layer.Layer<
     ) {
       const isRemote = seat.environmentId !== localEnvironmentId;
       if (isRemote) {
-        const [peerInfo, unreadCount] = yield* Effect.all([
+        const [peerInfo, unreadCount, synced] = yield* Effect.all([
           resolveRemotePeerInfo(seat.environmentId),
           store.countUnreadForSeat({ roomId: room.id, seat }),
+          syncRemoteSeat(room, seat),
         ]);
-        let state: RoomSeatState = peerInfo.status === "offline" ? "paused" : "idle";
-        let threadTitle = seat.name || `@${seat.handle}`;
-        let modelSelection: ModelSelection | null = null;
-        let runtimeMode: ProjectRoomSeatView["runtimeMode"] =
-          seat.workspaceMode === "read_only" ? "approval-required" : "full-access";
-        let interactionMode: ProjectRoomSeatView["interactionMode"] =
-          seat.workspaceMode === "read_only" ? "plan" : "default";
-        let worktreePath: string | null = null;
-        let branch: string | null = null;
-        let activeRunSummary: string | null = null;
-
-        if (peerInfo.status === "online" && Option.isSome(peerMcpOpt)) {
-          const remoteDetail = yield* peerMcpOpt.value
-            .call({
-              environmentId: seat.environmentId,
-              tool: "t3_thread_read",
-              arguments: { threadId: seat.threadId, limit: 1 },
-              limits: peerCallLimits(seat),
-              success: OrchestratorMcpThreadReadResult,
-            })
-            .pipe(Effect.timeoutOption(Duration.millis(2_500)), Effect.orElseSucceed(Option.none));
-          if (Option.isSome(remoteDetail)) {
-            const detail = remoteDetail.value.thread;
-            threadTitle = detail.title;
-            modelSelection = {
-              instanceId: detail.providerInstanceId,
-              model: detail.model,
-            };
-            runtimeMode = detail.runtimeMode;
-            interactionMode = detail.interactionMode;
-            worktreePath = detail.worktreePath;
-            branch = detail.branch;
-            if (detail.status === "running" || detail.status === "starting") {
-              state = seat.role === "lead" ? "cooking" : "working";
-              activeRunSummary = detail.status;
-            } else if (detail.status === "waiting") {
-              state = "waiting_owner";
-            } else if (detail.status === "failed") {
-              state = "error";
-            } else if (detail.status === "interrupted") {
-              state = "paused";
-            }
-            const latestRemoteRun = [...remoteDetail.value.recentRuns].at(-1);
-            if (
-              latestRemoteRun &&
-              (latestRemoteRun.status === "completed" ||
-                latestRemoteRun.status === "failed" ||
-                latestRemoteRun.status === "interrupted")
-            ) {
-              const completedMs = latestRemoteRun.completedAt
-                ? Date.parse(String(latestRemoteRun.completedAt))
-                : NaN;
-              const joinedMs = Date.parse(seat.createdAt);
-              // Enforce the same pre-join history filter for remote seats.
-              if (
-                !Number.isFinite(completedMs) ||
-                !Number.isFinite(joinedMs) ||
-                completedMs >= joinedMs
-              ) {
-                const now = yield* nowIso;
-                yield* store
-                  .appendTurnSummaryOnce({
-                    roomId: room.id,
-                    fromSeatId: seat.seatId,
-                    fromHandle: seat.handle,
-                    toHandles: [],
-                    wokenHandles: [],
-                    visibility: "room",
-                    sourceThreadId: seat.threadId,
-                    sourceRunId: latestRemoteRun.runId,
-                    runStatus: latestRemoteRun.status,
-                    text:
-                      latestRemoteRun.status === "failed"
-                        ? "本轮失败（远端席位）"
-                        : latestRemoteRun.status === "interrupted"
-                          ? "本轮已中断（远端席位）"
-                          : "本轮完成（远端席位，点开查看详情）",
-                    now,
-                  })
-                  .pipe(Effect.ignore);
-              }
-            }
-          }
-        }
-
-        const contextWatermark = deriveSeatContextWatermark({
-          contextGeneration: seat.contextGeneration ?? 1,
-          providerThreads: [],
-        });
-
+        const cached = synced.cached;
+        const environmentStatus: RoomEnvironmentStatus =
+          peerInfo.status === "offline"
+            ? "offline"
+            : cached.readFailed
+              ? "connecting"
+              : peerInfo.status;
         return {
           view: {
             ...seat,
-            threadTitle,
+            threadTitle: cached.threadTitle ?? (seat.name || `@${seat.handle}`),
             projectTitle: String(seat.targetProjectId),
-            modelSelection,
-            runtimeMode,
-            interactionMode,
-            state,
-            activeRunSummary,
+            modelSelection: cached.modelSelection ?? null,
+            runtimeMode:
+              cached.runtimeMode ??
+              (seat.workspaceMode === "read_only" ? "approval-required" : "full-access"),
+            interactionMode:
+              cached.interactionMode ?? (seat.workspaceMode === "read_only" ? "plan" : "default"),
+            state: cached.state,
+            activeRunSummary: cached.activeRunSummary,
             unreadCount,
-            worktreePath,
-            branch,
+            worktreePath: cached.worktreePath ?? null,
+            branch: cached.branch ?? null,
             latestTurnSummary: latestTurnSummary?.text ?? null,
-            pendingRequestCount: 0,
-            contextWatermark,
+            pendingRequestCount: cached.pendingRefs.length,
+            contextWatermark: cached.contextWatermark,
             isRemote: true,
             environmentLabel: peerInfo.label,
-            environmentStatus: peerInfo.status,
+            environmentStatus,
           } satisfies ProjectRoomSeatView,
-          pendingRefs: [] as ProjectRoomPendingRequestRef[],
+          pendingRefs: [...cached.pendingRefs],
         };
       }
 
@@ -610,6 +1155,9 @@ export const layer: Layer.Layer<
         branch = records.thread.branch;
         contextWatermark = deriveSeatContextWatermark({
           contextGeneration: seat.contextGeneration ?? 1,
+          boundaryProviderThreadId: seat.contextBoundaryProviderThreadId,
+          boundaryTurnOrdinal: seat.contextBoundaryTurnOrdinal,
+          boundaryAt: seat.contextBoundaryAt,
           providerThreads: records.providerThreads,
           providerTurns: records.providerTurns ?? [],
         });
@@ -681,9 +1229,17 @@ export const layer: Layer.Layer<
           message: `Project room ${roomId} not found.`,
         });
       }
-      const [rawSeats, latestSummaries, entries, latestSeq, ownerUnreadCount] = yield* Effect.all([
-        store.listSeats(roomId),
-        store.getLatestTurnSummaryBySeat(roomId),
+      const rawSeatsInitial = yield* store.listSeats(roomId);
+      const seatViews: ProjectRoomSeatView[] = [];
+      const pendingRequests: ProjectRoomPendingRequestRef[] = [];
+      const preLatestSummaries = yield* store.getLatestTurnSummaryBySeat(roomId);
+      for (const seat of rawSeatsInitial) {
+        const built = yield* buildSeatView(room, seat, preLatestSummaries.get(seat.threadId));
+        seatViews.push(built.view);
+        pendingRequests.push(...built.pendingRefs);
+      }
+      // Read entries/cursors AFTER remote sync so newly persisted summaries & watermarks are returned immediately.
+      const [entries, latestSeq, ownerUnreadCount] = yield* Effect.all([
         store.listEntries({
           roomId,
           afterSeq: options?.afterSeq ?? 0,
@@ -693,14 +1249,7 @@ export const layer: Layer.Layer<
         store.getLatestSeq(roomId),
         store.countUnreadForOwner({ roomId, ownerLastReadSeq: room.ownerLastReadSeq }),
       ]);
-
-      const seats: ProjectRoomSeatView[] = [];
-      const pendingRequests: ProjectRoomPendingRequestRef[] = [];
-      for (const seat of rawSeats) {
-        const built = yield* buildSeatView(room, seat, latestSummaries.get(seat.threadId));
-        seats.push(built.view);
-        pendingRequests.push(...built.pendingRefs);
-      }
+      const seats = seatViews;
 
       const leadView = seats.find((s) => s.seatId === room.leadSeatId);
       return {
@@ -765,11 +1314,14 @@ export const layer: Layer.Layer<
 
     const findForThread: RoomServiceShape["findForThread"] = Effect.fn("RoomService.findForThread")(
       function* (input) {
-        const active = yield* store.findActiveSeatByThread(input.threadId);
+        const active = yield* store.findActiveSeatByThread(input.threadId, localEnvironmentId);
         if (active !== null) {
           return { room: yield* buildSummary(active.room), archivedRoom: null };
         }
-        const archived = yield* store.findSeatByThread(input.threadId, { includeArchived: true });
+        const archived = yield* store.findSeatByThread(input.threadId, {
+          includeArchived: true,
+          environmentId: localEnvironmentId,
+        });
         if (archived !== null && archived.room.archivedAt !== null) {
           return { room: null, archivedRoom: yield* buildSummary(archived.room) };
         }
@@ -911,7 +1463,7 @@ export const layer: Layer.Layer<
 
     const createRoom: RoomServiceShape["createRoom"] = Effect.fn("RoomService.createRoom")(
       function* (input) {
-        const existing = yield* store.findActiveSeatByThread(input.threadId);
+        const existing = yield* store.findActiveSeatByThread(input.threadId, localEnvironmentId);
         if (existing !== null) {
           return yield* buildSnapshot(existing.room.id);
         }
@@ -1035,14 +1587,18 @@ export const layer: Layer.Layer<
             }
             if (
               workspaceMode === "read_only" &&
-              remoteRead.thread.runtimeMode !== "approval-required"
+              (remoteRead.thread.runtimeMode !== "approval-required" ||
+                remoteRead.thread.interactionMode !== "plan")
             ) {
               return yield* new ProjectRoomError({
                 code: "policy_blocked",
-                message: `Remote thread ${input.threadId} has runtimeMode "${remoteRead.thread.runtimeMode}" which grants write access.`,
+                message: `Remote thread ${input.threadId} must use runtimeMode "approval-required" and interactionMode "plan" for a read_only seat.`,
               });
             }
-            const alreadyInRoom = yield* store.findActiveSeatByThread(remoteRead.thread.threadId);
+            const alreadyInRoom = yield* store.findActiveSeatByThread(
+              remoteRead.thread.threadId,
+              environmentId,
+            );
             if (alreadyInRoom !== null) {
               return yield* new ProjectRoomError({
                 code: "conflict",
@@ -1088,13 +1644,20 @@ export const layer: Layer.Layer<
           }
         } else if (input.threadId !== undefined) {
           const existingThread = yield* ensureTopLevelThread(input.threadId);
-          if (workspaceMode === "read_only" && existingThread.runtimeMode !== "approval-required") {
+          if (
+            workspaceMode === "read_only" &&
+            (existingThread.runtimeMode !== "approval-required" ||
+              existingThread.interactionMode !== "plan")
+          ) {
             return yield* new ProjectRoomError({
               code: "policy_blocked",
-              message: `Existing thread ${existingThread.id} has runtimeMode "${existingThread.runtimeMode}" which grants write access. Switch it to approval-required or attach with workspaceMode "worktree".`,
+              message: `Existing thread ${existingThread.id} must use runtimeMode "approval-required" and interactionMode "plan" for a read_only seat.`,
             });
           }
-          const alreadyInRoom = yield* store.findActiveSeatByThread(existingThread.id);
+          const alreadyInRoom = yield* store.findActiveSeatByThread(
+            existingThread.id,
+            environmentId,
+          );
           if (alreadyInRoom !== null) {
             return yield* new ProjectRoomError({
               code: "conflict",
@@ -1122,11 +1685,31 @@ export const layer: Layer.Layer<
           initialPromptSentOnCreate = input.initialPrompt !== undefined;
         }
 
+        const leadSeat = seats.find((s) => s.seatId === room.leadSeatId);
+        const leadHandle = leadSeat?.handle ?? "lead";
+        const provisionalSeatId = `seat_${yield* nextId("remote")}` as RoomSeatId;
+        // Register the remote seat binding BEFORE inserting locally or running any turn (fail-closed TaskBoard guard).
+        if (isRemote) {
+          yield* bindRemoteSeatOnPeer({
+            room,
+            seat: {
+              seatId: provisionalSeatId,
+              environmentId,
+              threadId,
+              role: "seat",
+              handle,
+              workspaceMode,
+            },
+            leadHandle,
+          });
+        }
+
         const latestSeq = yield* store.getLatestSeq(room.id);
         const joinedEventSequence = yield* eventSink
           .latestSequence()
           .pipe(Effect.orElseSucceed(() => 0));
         const { seat } = yield* store.addSeat({
+          ...(isRemote ? { seatId: provisionalSeatId } : {}),
           roomId: room.id,
           handle,
           name: displayName,
@@ -1156,46 +1739,17 @@ export const layer: Layer.Layer<
 
         // Confirm initial prompt delivery before recording `handle` as woken.
         if (input.threadId !== undefined && input.initialPrompt !== undefined) {
-          if (isRemote) {
-            const { mcp } = yield* requirePeerServices();
-            yield* mcp
-              .call({
-                environmentId,
-                tool: "t3_thread_send",
-                arguments: { threadId, message: input.initialPrompt, mode: "auto" },
-                limits: peerCallLimits(seat),
-                success: OrchestratorMcpThreadSendResult,
-              })
-              .pipe(
-                Effect.tap(() =>
-                  store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles: [handle] }),
-                ),
-                Effect.mapError((cause) =>
-                  toOrchestrationError(`Failed to deliver initial prompt to @${handle}`, cause),
-                ),
-              );
-          } else {
-            yield* threads
-              .sendToThread({
-                projectId: actualProjectId,
-                commandId: (yield* nextId("cmd")) as CommandId,
-                threadId,
-                messageId: (yield* nextId("msg")) as MessageId,
-                text: input.initialPrompt,
-                attachments: [],
-                mode: "auto",
-                createdBy: "user",
-                creationSource: "web",
-              })
-              .pipe(
-                Effect.tap(() =>
-                  store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles: [handle] }),
-                ),
-                Effect.mapError((cause) =>
-                  toOrchestrationError(`Failed to deliver initial prompt to @${handle}`, cause),
-                ),
-              );
-          }
+          yield* deliverToSeat({
+            seat,
+            text: input.initialPrompt,
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          }).pipe(
+            Effect.tap(() =>
+              store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles: [handle] }),
+            ),
+          );
         } else if (initialPromptSentOnCreate) {
           yield* store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles: [handle] });
         }
@@ -1224,12 +1778,18 @@ export const layer: Layer.Layer<
 
     const removeSeat: RoomServiceShape["removeSeat"] = Effect.fn("RoomService.removeSeat")(
       function* (input) {
+        const seats = yield* store.listSeats(input.roomId);
+        const target = seats.find((s) => s.seatId === input.seatId);
         const now = yield* nowIso;
         yield* store.removeSeat({
           roomId: input.roomId,
           seatId: input.seatId,
           now,
         });
+        if (target && target.environmentId !== localEnvironmentId) {
+          yield* unbindRemoteSeatOnPeer(target);
+          remoteSeatCache.delete(target.seatId);
+        }
         yield* publishUpdate(input.roomId);
         return yield* buildSnapshot(input.roomId);
       },
@@ -1298,28 +1858,22 @@ export const layer: Layer.Layer<
       const wokenHandles: string[] = [];
       const skippedHandles: string[] = [];
       for (const seat of targetSeats) {
-        yield* threads
-          .sendToThread({
-            projectId: seat.targetProjectId,
-            commandId: (yield* nextId("cmd")) as CommandId,
-            threadId: seat.threadId,
-            messageId: (yield* nextId("msg")) as MessageId,
-            text: input.text,
-            attachments: [],
-            mode: seat.letCook ? "queue" : "auto",
-            createdBy: "user",
-            creationSource: "web",
-          })
-          .pipe(
-            Effect.tap(() => Effect.sync(() => wokenHandles.push(seat.handle))),
-            Effect.catch((cause) =>
-              Effect.logWarning("Failed to wake room seat from owner message", {
-                roomId: room.id,
-                handle: seat.handle,
-                cause,
-              }).pipe(Effect.andThen(Effect.sync(() => skippedHandles.push(seat.handle)))),
-            ),
-          );
+        yield* deliverToSeat({
+          seat,
+          text: input.text,
+          mode: seat.letCook ? "queue" : "auto",
+          createdBy: "user",
+          creationSource: "web",
+        }).pipe(
+          Effect.tap(() => Effect.sync(() => wokenHandles.push(seat.handle))),
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to wake room seat from owner message", {
+              roomId: room.id,
+              handle: seat.handle,
+              cause,
+            }).pipe(Effect.andThen(Effect.sync(() => skippedHandles.push(seat.handle)))),
+          ),
+        );
       }
 
       const persistedEntry =
@@ -1504,32 +2058,26 @@ export const layer: Layer.Layer<
         const wokenHandles: string[] = [];
         const failedHandles: string[] = [];
         for (const target of reservedTargets) {
-          yield* threads
-            .sendToThread({
-              projectId: target.targetProjectId,
-              commandId: (yield* nextId("cmd")) as CommandId,
-              threadId: target.threadId,
-              messageId: (yield* nextId("msg")) as MessageId,
-              text: input.text,
-              attachments: [],
-              mode: "auto",
-              createdBy: "agent",
-              creationSource: "mcp",
-            })
-            .pipe(
-              Effect.tap(() => Effect.sync(() => wokenHandles.push(target.handle))),
-              Effect.catch((cause) =>
-                Effect.gen(function* () {
-                  failedHandles.push(target.handle);
-                  yield* store.releaseHopBudget({ roomId: room.id, count: 1, now });
-                  yield* Effect.logWarning("Failed to wake room seat from agentPost", {
-                    roomId: room.id,
-                    handle: target.handle,
-                    cause,
-                  });
-                }),
-              ),
-            );
+          yield* deliverToSeat({
+            seat: target,
+            text: input.text,
+            mode: "auto",
+            createdBy: "agent",
+            creationSource: "mcp",
+          }).pipe(
+            Effect.tap(() => Effect.sync(() => wokenHandles.push(target.handle))),
+            Effect.catch((cause) =>
+              Effect.gen(function* () {
+                failedHandles.push(target.handle);
+                yield* store.releaseHopBudget({ roomId: room.id, count: 1, now });
+                yield* Effect.logWarning("Failed to wake room seat from agentPost", {
+                  roomId: room.id,
+                  handle: target.handle,
+                  cause,
+                });
+              }),
+            ),
+          );
         }
 
         const persistedEntry =
@@ -1715,46 +2263,17 @@ export const layer: Layer.Layer<
           now,
         });
 
-        const sendResult =
-          target.environmentId !== localEnvironmentId
-            ? yield* Effect.gen(function* () {
-                const { mcp } = yield* requirePeerServices();
-                return yield* mcp.call({
-                  environmentId: target.environmentId,
-                  tool: "t3_thread_send",
-                  arguments: { threadId: target.threadId, message: input.text, mode: "auto" },
-                  limits: peerCallLimits(target),
-                  success: OrchestratorMcpThreadSendResult,
-                });
-              }).pipe(
-                Effect.tapError(() =>
-                  store.releaseHopBudget({ roomId: room.id, count: 1, now }).pipe(Effect.ignore),
-                ),
-                Effect.mapError((cause) =>
-                  toOrchestrationError(`Failed to deliver message to @${target.handle}`, cause),
-                ),
-              )
-            : yield* threads
-                .sendToThread({
-                  projectId: target.targetProjectId,
-                  commandId: (yield* nextId("cmd")) as CommandId,
-                  threadId: target.threadId,
-                  messageId: (yield* nextId("msg")) as MessageId,
-                  text: input.text,
-                  attachments: [],
-                  mode: "auto",
-                  createdBy: "agent",
-                  creationSource: "mcp",
-                })
-                .pipe(
-                  Effect.tapError(() =>
-                    store.releaseHopBudget({ roomId: room.id, count: 1, now }).pipe(Effect.ignore),
-                  ),
-                  Effect.mapError((cause) =>
-                    toOrchestrationError(`Failed to deliver message to @${target.handle}`, cause),
-                  ),
-                );
-        void sendResult;
+        yield* deliverToSeat({
+          seat: target,
+          text: input.text,
+          mode: "auto",
+          createdBy: "agent",
+          creationSource: "mcp",
+        }).pipe(
+          Effect.tapError(() =>
+            store.releaseHopBudget({ roomId: room.id, count: 1, now }).pipe(Effect.ignore),
+          ),
+        );
 
         const persistedEntry =
           (yield* store.updateEntryWokenHandles({
@@ -1783,37 +2302,77 @@ export const layer: Layer.Layer<
         }
         const seats = yield* store.listSeats(room.id);
         const interruptedHandles: string[] = [];
+        const results: ProjectRoomSeatStopResult[] = [];
         for (const seat of seats) {
-          const interrupted =
-            seat.environmentId !== localEnvironmentId
-              ? yield* Effect.gen(function* () {
-                  const { mcp } = yield* requirePeerServices();
-                  yield* mcp.call({
-                    environmentId: seat.environmentId,
-                    tool: "t3_thread_interrupt",
-                    arguments: { threadId: seat.threadId },
-                    limits: peerCallLimits(seat),
-                    success: Schema.Unknown,
-                  });
-                  return true;
-                }).pipe(Effect.orElseSucceed(() => false))
-              : yield* threads
-                  .interruptThread({
-                    projectId: seat.targetProjectId,
-                    threadId: seat.threadId,
-                    commandId: (yield* nextId("cmd")) as CommandId,
-                    reason: "Project room stopped by owner.",
-                  })
-                  .pipe(
-                    Effect.as(true),
-                    Effect.orElseSucceed(() => false),
-                  );
-          if (interrupted) {
+          let outcome: ProjectRoomSeatStopResult["outcome"];
+          let message: string | undefined;
+          if (seat.environmentId !== localEnvironmentId) {
+            const remoteOutcome = yield* Effect.gen(function* () {
+              const { links, mcp } = yield* requirePeerServices();
+              yield* links.resolve(seat.environmentId);
+              yield* mcp.call({
+                environmentId: seat.environmentId,
+                tool: "t3_thread_interrupt",
+                arguments: { threadId: seat.threadId, stop: true },
+                limits: peerCallLimits(seat),
+                success: Schema.Unknown,
+              });
+              return {
+                outcome: "stopped" as ProjectRoomSeatStopResult["outcome"],
+                message: undefined as string | undefined,
+              };
+            }).pipe(Effect.catch((cause) => Effect.succeed(classifyStopError(cause))));
+            outcome = remoteOutcome.outcome;
+            message = remoteOutcome.message;
+          } else {
+            const localOutcome = yield* threads
+              .interruptThread({
+                projectId: seat.targetProjectId,
+                threadId: seat.threadId,
+                commandId: (yield* nextId("cmd")) as CommandId,
+                reason: "Project room stopped by owner.",
+              })
+              .pipe(
+                Effect.as({
+                  outcome: "stopped" as ProjectRoomSeatStopResult["outcome"],
+                  message: undefined as string | undefined,
+                }),
+                Effect.catch((cause) => Effect.succeed(classifyStopError(cause))),
+              );
+            outcome = localOutcome.outcome;
+            message = localOutcome.message;
+          }
+          if (outcome === "stopped") {
             interruptedHandles.push(seat.handle);
           }
+          results.push({
+            seatId: seat.seatId,
+            handle: seat.handle,
+            environmentId: seat.environmentId,
+            threadId: seat.threadId,
+            outcome,
+            ...(message === undefined ? {} : { message }),
+          });
         }
-        if (interruptedHandles.length > 0) {
-          const now = yield* nowIso;
+        const problemResults = results.filter(
+          (r) => r.outcome === "failed" || r.outcome === "unknown",
+        );
+        const allStopped = problemResults.length === 0;
+        const now = yield* nowIso;
+        if (!allStopped) {
+          yield* store.appendEntry({
+            roomId: room.id,
+            kind: "system",
+            fromHandle: "system",
+            toHandles: [],
+            wokenHandles: [],
+            visibility: "room",
+            text: `部分席位停止失败或状态未知：${problemResults
+              .map((r) => `@${r.handle}（${r.outcome === "unknown" ? "未知" : "失败"}）`)
+              .join("、")}。`,
+            now,
+          });
+        } else if (interruptedHandles.length > 0) {
           yield* store.appendEntry({
             roomId: room.id,
             kind: "system",
@@ -1827,12 +2386,28 @@ export const layer: Layer.Layer<
         }
         yield* publishUpdate(room.id);
         const snapshot = yield* buildSnapshot(room.id);
-        return { interruptedHandles, snapshot };
+        return { interruptedHandles, results, allStopped, snapshot };
       },
     );
 
     const archiveRoom: RoomServiceShape["archiveRoom"] = Effect.fn("RoomService.archiveRoom")(
       function* (input) {
+        const room = yield* store.getRoom(input.roomId);
+        if (room === null) {
+          return yield* new ProjectRoomError({
+            code: "not_found",
+            message: `Project room ${input.roomId} not found.`,
+          });
+        }
+        const seats = yield* store.listSeats(input.roomId);
+        const remoteSeats = seats.filter((s) => s.environmentId !== localEnvironmentId);
+        const leadHandle = seats.find((s) => s.seatId === room.leadSeatId)?.handle ?? "lead";
+        // Restore MUST re-register remote bindings fail-closed before reactivating the room.
+        if (!input.archived) {
+          for (const remoteSeat of remoteSeats) {
+            yield* bindRemoteSeatOnPeer({ room, seat: remoteSeat, leadHandle });
+          }
+        }
         const now = yield* nowIso;
         // Archive NEVER deletes worktrees and NEVER closes TaskBoard tasks.
         yield* store.updateRoom({
@@ -1840,6 +2415,19 @@ export const layer: Layer.Layer<
           archivedAt: input.archived ? now : null,
           now,
         });
+        if (input.archived) {
+          for (const remoteSeat of remoteSeats) {
+            yield* setRemoteSeatBindingActiveOnPeer({ seat: remoteSeat, isActive: false }).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to deactivate remote seat binding on archive", {
+                  roomId: room.id,
+                  seatId: remoteSeat.seatId,
+                  cause,
+                }),
+              ),
+            );
+          }
+        }
         yield* publishUpdate(input.roomId);
         return yield* buildSnapshot(input.roomId);
       },
@@ -1863,61 +2451,14 @@ export const layer: Layer.Layer<
           });
         }
         const dispatchMode = input.dispatchMode ?? (seat.letCook ? "queue" : "auto");
-        if (seat.environmentId !== localEnvironmentId) {
-          const { links, mcp } = yield* requirePeerServices();
-          yield* links
-            .resolve(seat.environmentId)
-            .pipe(
-              Effect.mapError((cause) =>
-                toOrchestrationError(`Remote environment for @${seat.handle} is offline`, cause),
-              ),
-            );
-          if ((input.attachments?.length ?? 0) > 0) {
-            return yield* new ProjectRoomError({
-              code: "invalid_input",
-              message:
-                "Direct attachments to remote seats are not supported yet; open the remote seat thread to attach files.",
-            });
-          }
-          yield* mcp
-            .call({
-              environmentId: seat.environmentId,
-              tool: "t3_thread_send",
-              arguments: {
-                threadId: seat.threadId,
-                message: input.text,
-                mode: dispatchMode,
-              },
-              limits: peerCallLimits(seat),
-              success: OrchestratorMcpThreadSendResult,
-            })
-            .pipe(
-              Effect.mapError((cause) =>
-                toOrchestrationError(
-                  `Failed to deliver message to remote seat @${seat.handle}`,
-                  cause,
-                ),
-              ),
-            );
-        } else {
-          yield* threads
-            .sendToThread({
-              projectId: seat.targetProjectId,
-              commandId: (yield* nextId("cmd")) as CommandId,
-              threadId: seat.threadId,
-              messageId: (yield* nextId("msg")) as MessageId,
-              text: input.text,
-              attachments: input.attachments ?? [],
-              mode: dispatchMode,
-              createdBy: "user",
-              creationSource: "web",
-            })
-            .pipe(
-              Effect.mapError((cause) =>
-                toOrchestrationError(`Failed to deliver message to @${seat.handle}`, cause),
-              ),
-            );
-        }
+        yield* deliverToSeat({
+          seat,
+          text: input.text,
+          mode: dispatchMode,
+          attachments: input.attachments,
+          createdBy: "user",
+          creationSource: "web",
+        });
         return {
           seatId: seat.seatId,
           environmentId: seat.environmentId,
@@ -1952,76 +2493,134 @@ export const layer: Layer.Layer<
           });
         }
         const expectedGeneration = seat.contextGeneration ?? 1;
+        const clientRequestId = `room_handoff:${room.id}:${seat.seatId}:g${expectedGeneration}`;
+        const reserveNow = yield* nowIso;
+        // Atomically reserve BEFORE sending so concurrent handoff calls never deliver twice.
+        yield* store.reserveSeatHandoff({
+          roomId: room.id,
+          seatId: seat.seatId,
+          expectedGeneration,
+          clientRequestId,
+          now: reserveNow,
+        });
+
         const recentEntries = yield* store.listEntries({
           roomId: room.id,
-          limit: 20,
+          limit: 50,
           latest: true,
         });
-        const capsule = buildHandoffCapsule({
+        const capsule = buildHandoffCapsuleWithSeqs({
           room,
           seat,
           recentEntries,
           note: input.note,
         });
         const latestSeq = yield* store.getLatestSeq(room.id);
+        const safeCursorSeq = yield* store.computeSafeCursorSeq({
+          roomId: room.id,
+          seat,
+          deliveredSeqs: capsule.deliveredSeqs,
+          upToSeq: latestSeq,
+        });
 
-        // Strictly require accepted `freshContext: true` delivery BEFORE advancing generation or cursor.
-        if (seat.environmentId !== localEnvironmentId) {
-          const { links, mcp } = yield* requirePeerServices();
-          yield* links
-            .resolve(seat.environmentId)
-            .pipe(
-              Effect.mapError((cause) =>
-                toOrchestrationError(`Remote environment for @${seat.handle} is offline`, cause),
-              ),
+        // Capture current provider thread/turn boundary BEFORE switching generation.
+        let boundaryProviderThreadId: string | null = null;
+        let boundaryTurnOrdinal: number | null = null;
+        if (seat.environmentId === localEnvironmentId) {
+          const preRecords = yield* threads
+            .getThreadRecords(seat.threadId, ["providerThreads", "providerTurns"])
+            .pipe(Effect.orElseSucceed(() => null));
+          const activePt =
+            preRecords?.providerThreads.find((pt) => pt.status !== "closed") ??
+            preRecords?.providerThreads.at(-1) ??
+            null;
+          boundaryProviderThreadId = activePt?.id ?? null;
+          if (activePt !== null && preRecords !== null) {
+            const ptTurns = (preRecords.providerTurns ?? []).filter(
+              (t) => t.providerThreadId === activePt.id,
             );
-          yield* mcp
-            .call({
-              environmentId: seat.environmentId,
-              tool: "t3_thread_send",
-              arguments: {
-                threadId: seat.threadId,
-                message: capsule,
-                mode: "queue",
-                freshContext: true,
-              },
-              limits: peerCallLimits(seat),
-              success: OrchestratorMcpThreadSendResult,
-            })
-            .pipe(
-              Effect.mapError((cause) =>
-                toOrchestrationError(`Failed to hand off remote seat @${seat.handle}`, cause),
-              ),
-            );
+            const maxOrd = ptTurns.reduce((max, t) => Math.max(max, t.ordinal), -1);
+            boundaryTurnOrdinal = maxOrd >= 0 ? maxOrd : null;
+          }
         } else {
-          yield* threads
-            .sendToThread({
-              projectId: seat.targetProjectId,
-              commandId: (yield* nextId("cmd")) as CommandId,
-              threadId: seat.threadId,
-              messageId: (yield* nextId("msg")) as MessageId,
-              text: capsule,
-              attachments: [],
-              mode: "queue",
-              freshContext: true,
-              createdBy: "user",
-              creationSource: "web",
-            })
-            .pipe(
-              Effect.mapError((cause) =>
-                toOrchestrationError(`Failed to hand off @${seat.handle}`, cause),
-              ),
-            );
+          const cached = remoteSeatCache.get(seat.seatId);
+          boundaryProviderThreadId = cached?.activeProviderThreadId ?? null;
+          boundaryTurnOrdinal = cached?.contextTurnOrdinal ?? null;
         }
 
+        const deliveryExit = yield* Effect.exit(
+          deliverToSeat({
+            seat,
+            text: capsule.text,
+            mode: "queue",
+            freshContext: true,
+            createdBy: "user",
+            creationSource: "web",
+            clientRequestId,
+          }),
+        );
+        if (Exit.isFailure(deliveryExit)) {
+          const cause = deliveryExit.cause;
+          const squashed =
+            cause.reasons.length === 1 && cause.reasons[0]?._tag === "Fail"
+              ? cause.reasons[0].error
+              : cause;
+          // Explicit failures release the reservation immediately; unknown/timeout outcomes keep it for safe reconciliation.
+          if (!isUnknownOutcomeError(squashed)) {
+            yield* store
+              .releaseSeatHandoff({ roomId: room.id, seatId: seat.seatId, clientRequestId })
+              .pipe(Effect.ignore);
+          }
+          return yield* Effect.failCause(cause);
+        }
+
+        const delivered = deliveryExit.value;
         const now = yield* nowIso;
+        if (delivered.delivery === "queued") {
+          if (delivered.runId !== null) {
+            yield* store
+              .markSeatHandoffQueued({
+                roomId: room.id,
+                seatId: seat.seatId,
+                clientRequestId,
+                runId: delivered.runId,
+              })
+              .pipe(Effect.ignore);
+          }
+          const queuedEntry = yield* store.appendEntry({
+            roomId: room.id,
+            kind: "system",
+            fromSeatId: seat.seatId,
+            fromHandle: seat.handle,
+            toHandles: [],
+            wokenHandles: [],
+            visibility: "room",
+            sourceThreadId: seat.threadId,
+            text: `@${seat.name || seat.handle} 轻装接棒已排队（G${expectedGeneration}，待新轮启动确认）。`,
+            now,
+          });
+          yield* publishUpdate(room.id);
+          const snapshot = yield* buildSnapshot(room.id);
+          return {
+            seatId: seat.seatId,
+            contextGeneration: expectedGeneration,
+            status: "queued" as const,
+            clientRequestId,
+            entry: queuedEntry,
+            snapshot,
+          };
+        }
+
         const nextGeneration = expectedGeneration + 1;
         const committed = yield* store.commitSeatHandoff({
           roomId: room.id,
           seatId: seat.seatId,
           expectedGeneration,
-          lastSeenSeq: latestSeq,
+          clientRequestId,
+          lastSeenSeq: safeCursorSeq,
           directoryVersionSeen: room.directoryVersion,
+          boundaryProviderThreadId,
+          boundaryTurnOrdinal,
           entryText: `@${seat.name || seat.handle} 已轻装接棒（G${expectedGeneration} → G${nextGeneration}）。`,
           now,
         });
@@ -2031,6 +2630,8 @@ export const layer: Layer.Layer<
         return {
           seatId: committed.seat.seatId,
           contextGeneration: committed.seat.contextGeneration ?? nextGeneration,
+          status: "completed" as const,
+          clientRequestId,
           entry: committed.entry,
           snapshot,
         };
@@ -2048,6 +2649,9 @@ export const layer: Layer.Layer<
       if (records === null) return false;
       const watermark = deriveSeatContextWatermark({
         contextGeneration: seat.contextGeneration ?? 1,
+        boundaryProviderThreadId: seat.contextBoundaryProviderThreadId,
+        boundaryTurnOrdinal: seat.contextBoundaryTurnOrdinal,
+        boundaryAt: seat.contextBoundaryAt,
         providerThreads: records.providerThreads,
         providerTurns: records.providerTurns ?? [],
       });
@@ -2164,6 +2768,7 @@ export const layer: Layer.Layer<
           toHandles: [],
           wokenHandles: [],
           visibility: "room",
+          sourceEnvironmentId: input.seat.environmentId,
           sourceThreadId: input.seat.threadId,
           sourceRunId: targetRun.id,
           runStatus: targetRun.status,
@@ -2206,10 +2811,22 @@ export const layer: Layer.Layer<
 
       if (shouldCheckSettlement || shouldCheckWatermark || isUrgentApproval || isOrdinaryProgress) {
         const found = yield* store
-          .findActiveSeatByThread(event.threadId)
+          .findActiveSeatByThread(event.threadId, localEnvironmentId)
           .pipe(Effect.orElseSucceed(() => null));
         if (found !== null) {
           const { room, seat } = found;
+          const handoffConfirmed =
+            seat.handoffRunId != null &&
+            event.type === "run.updated" &&
+            event.payload.id === seat.handoffRunId
+              ? yield* finalizeQueuedHandoffIfReady({
+                  room,
+                  seat,
+                  observedStatus: event.payload.status,
+                  activeProviderThreadId: seat.contextBoundaryProviderThreadId ?? null,
+                  turnOrdinal: seat.contextBoundaryTurnOrdinal ?? null,
+                })
+              : false;
           const createdWatermark = shouldCheckWatermark
             ? yield* maybeRecordWatermarkAlert(room, seat)
             : false;
@@ -2225,13 +2842,13 @@ export const layer: Layer.Layer<
                 ? { explicitRunId: event.payload.id, explicitRunStatus: event.payload.status }
                 : {}),
             });
-            if (createdSummary || createdWatermark || isUrgentApproval) {
+            if (createdSummary || createdWatermark || handoffConfirmed || isUrgentApproval) {
               yield* publishUpdate(room.id);
             } else {
               yield* scheduleThrottledUpdate(room.id);
             }
-          } else if (createdWatermark || isUrgentApproval) {
-            // Approvals and new watermark alerts notify immediately without waking agents.
+          } else if (createdWatermark || handoffConfirmed || isUrgentApproval) {
+            // Approvals, handoff confirmations, and new watermark alerts notify immediately without waking agents.
             yield* publishUpdate(room.id);
           } else {
             yield* scheduleThrottledUpdate(room.id);
@@ -2261,6 +2878,23 @@ export const layer: Layer.Layer<
           );
         });
         observerFiber = yield* loop.pipe(Effect.forkIn(serviceScope));
+        // Periodic remote seat sync (approvals, multi-turn completions, watermarks) scoped to service lifetime.
+        const remoteSyncLoop: Effect.Effect<void, never> = Effect.gen(function* () {
+          const activeRemote = yield* store
+            .findActiveRemoteSeats(localEnvironmentId)
+            .pipe(Effect.orElseSucceed(() => []));
+          const dirtyRooms = new Set<RoomId>();
+          for (const { room, seat } of activeRemote) {
+            const synced = yield* syncRemoteSeat(room, seat).pipe(Effect.orElseSucceed(() => null));
+            if (synced?.changed) {
+              dirtyRooms.add(room.id);
+            }
+          }
+          for (const roomId of dirtyRooms) {
+            yield* publishUpdate(roomId);
+          }
+        }).pipe(Effect.andThen(Effect.sleep(Duration.seconds(10))), Effect.forever);
+        yield* remoteSyncLoop.pipe(Effect.forkIn(serviceScope));
         observerStarting = false;
       },
     );
@@ -2271,14 +2905,17 @@ export const layer: Layer.Layer<
           return { activeRoomId: input.roomId, archivedRoom: null as ProjectRoomSummary | null };
         }
         if (input.threadId !== undefined) {
-          const active = yield* store.findActiveSeatByThread(input.threadId);
+          const active = yield* store.findActiveSeatByThread(input.threadId, localEnvironmentId);
           if (active !== null) {
             return {
               activeRoomId: active.room.id,
               archivedRoom: null as ProjectRoomSummary | null,
             };
           }
-          const archived = yield* store.findSeatByThread(input.threadId, { includeArchived: true });
+          const archived = yield* store.findSeatByThread(input.threadId, {
+            includeArchived: true,
+            environmentId: localEnvironmentId,
+          });
           if (archived !== null && archived.room.archivedAt !== null) {
             return {
               activeRoomId: null as RoomId | null,
@@ -2323,6 +2960,7 @@ export const layer: Layer.Layer<
                 if (input.threadId !== undefined) {
                   const found = yield* store.findSeatByThread(input.threadId, {
                     includeArchived: true,
+                    environmentId: localEnvironmentId,
                   });
                   return found !== null && found.room.id === updatedRoomId;
                 }

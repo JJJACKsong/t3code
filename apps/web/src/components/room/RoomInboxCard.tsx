@@ -186,6 +186,7 @@ function PendingRequestItem(props: {
 function TurnSummaryRow(props: {
   readonly entry: ProjectRoomEntry;
   readonly unread: boolean;
+  readonly sourceEnvironmentId: EnvironmentId;
   readonly panelRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -197,7 +198,7 @@ function TurnSummaryRow(props: {
       ? undefined
       : trigger((intent) => {
           openSideThread({
-            threadRef: scopeThreadRef(props.panelRef.environmentId, sourceThreadId),
+            threadRef: scopeThreadRef(props.sourceEnvironmentId, sourceThreadId),
             panelRef: props.panelRef,
             intent,
             navigate: (ref) =>
@@ -365,7 +366,7 @@ export function RoomInboxCard(props: {
               {attentionSeats.map((seat) => {
                 const openSeat = trigger((intent) => {
                   openSideThread({
-                    threadRef: scopeThreadRef(props.environmentId, seat.threadId),
+                    threadRef: scopeThreadRef(seat.environmentId, seat.threadId),
                     panelRef,
                     intent,
                     navigate: (ref) =>
@@ -552,14 +553,21 @@ export function RoomInboxCard(props: {
               <div className="px-1 text-3xs font-medium text-muted-foreground">
                 <T>Turn summaries</T>
               </div>
-              {summaryCards.map((entry) => (
-                <TurnSummaryRow
-                  key={entry.id}
-                  entry={entry}
-                  unread={entry.seq > detail.room.ownerLastReadSeq}
-                  panelRef={panelRef}
-                />
-              ))}
+              {summaryCards.map((entry) => {
+                const sourceSeat =
+                  entry.sourceThreadId === null
+                    ? undefined
+                    : detail.seats.find((seat) => seat.threadId === entry.sourceThreadId);
+                return (
+                  <TurnSummaryRow
+                    key={entry.id}
+                    entry={entry}
+                    unread={entry.seq > detail.room.ownerLastReadSeq}
+                    sourceEnvironmentId={sourceSeat?.environmentId ?? props.environmentId}
+                    panelRef={panelRef}
+                  />
+                );
+              })}
             </div>
           ) : null}
         </div>

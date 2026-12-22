@@ -432,6 +432,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Hand off", "Handing off", "Handed off", "a room seat"],
     "thread-send",
   ),
+  t3_room_peer_bind: tool(["Bind", "Binding", "Bound", "a remote room seat"], "thread-update"),
+  t3_room_peer_seat_state: tool(["Read", "Reading", "Read", "a remote room seat"], "thread-read"),
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),

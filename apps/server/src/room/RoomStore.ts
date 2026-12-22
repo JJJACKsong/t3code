@@ -74,9 +74,30 @@ CREATE TABLE IF NOT EXISTS project_room_seats (
   context_generation INTEGER NOT NULL DEFAULT 1,
   watermark_warned_gen INTEGER NOT NULL DEFAULT 0,
   watermark_urgent_gen INTEGER NOT NULL DEFAULT 0,
+  context_boundary_provider_thread_id TEXT,
+  context_boundary_turn_ordinal INTEGER,
+  context_boundary_at TEXT,
+  handoff_in_flight_gen INTEGER,
+  handoff_client_request_id TEXT,
+  handoff_run_id TEXT,
+  remote_last_synced_run_at TEXT,
   created_at TEXT NOT NULL,
   UNIQUE(room_id, handle),
-  UNIQUE(room_id, thread_id)
+  UNIQUE(room_id, environment_id, thread_id)
+);
+
+CREATE TABLE IF NOT EXISTS project_room_remote_bindings (
+  environment_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  owner_environment_id TEXT NOT NULL,
+  room_id TEXT NOT NULL,
+  seat_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  lead_handle TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (environment_id, thread_id)
 );
 
 CREATE TABLE IF NOT EXISTS room_observer_state (
@@ -84,8 +105,8 @@ CREATE TABLE IF NOT EXISTS room_observer_state (
   last_event_sequence INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE INDEX IF NOT EXISTS idx_project_room_seats_thread
-  ON project_room_seats(thread_id);
+CREATE INDEX IF NOT EXISTS idx_project_room_seats_env_thread
+  ON project_room_seats(environment_id, thread_id);
 CREATE INDEX IF NOT EXISTS idx_project_room_seats_room
   ON project_room_seats(room_id, created_at ASC);
 
@@ -101,6 +122,7 @@ CREATE TABLE IF NOT EXISTS project_room_entries (
   proposed_wake_handles_json TEXT NOT NULL DEFAULT '[]',
   proposal_approved_at TEXT,
   visibility TEXT NOT NULL DEFAULT 'room',
+  source_environment_id TEXT,
   source_thread_id TEXT,
   source_run_id TEXT,
   run_status TEXT,
@@ -110,10 +132,6 @@ CREATE TABLE IF NOT EXISTS project_room_entries (
 
 CREATE INDEX IF NOT EXISTS idx_project_room_entries_room_seq
   ON project_room_entries(room_id, seq ASC);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_entries_turn_summary_dedupe
-  ON project_room_entries(room_id, source_thread_id, source_run_id)
-  WHERE kind = 'turn_summary' AND source_thread_id IS NOT NULL AND source_run_id IS NOT NULL;
 `;
 
 interface RoomRow {
@@ -153,7 +171,40 @@ interface SeatRow {
   readonly context_generation: number;
   readonly watermark_warned_gen: number;
   readonly watermark_urgent_gen: number;
+  readonly context_boundary_provider_thread_id: string | null;
+  readonly context_boundary_turn_ordinal: number | null;
+  readonly context_boundary_at: string | null;
+  readonly handoff_in_flight_gen: number | null;
+  readonly handoff_client_request_id: string | null;
+  readonly handoff_run_id: string | null;
+  readonly remote_last_synced_run_at: string | null;
   readonly created_at: string;
+}
+
+interface RemoteBindingRow {
+  readonly environment_id: string;
+  readonly thread_id: string;
+  readonly owner_environment_id: string;
+  readonly room_id: string;
+  readonly seat_id: string;
+  readonly role: string;
+  readonly handle: string;
+  readonly lead_handle: string;
+  readonly is_active: number;
+  readonly updated_at: string;
+}
+
+export interface RemoteSeatBinding {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly ownerEnvironmentId: EnvironmentId;
+  readonly roomId: RoomId;
+  readonly seatId: RoomSeatId;
+  readonly role: RoomSeatRole;
+  readonly handle: string;
+  readonly leadHandle: string;
+  readonly isActive: boolean;
+  readonly updatedAt: IsoDateTime;
 }
 
 interface EntryRow {
@@ -223,7 +274,31 @@ function mapSeat(row: SeatRow): ProjectRoomSeat {
     contextGeneration: Math.max(1, row.context_generation ?? 1),
     watermarkWarnedGen: row.watermark_warned_gen ?? 0,
     watermarkUrgentGen: row.watermark_urgent_gen ?? 0,
+    contextBoundaryProviderThreadId: row.context_boundary_provider_thread_id ?? null,
+    contextBoundaryTurnOrdinal: row.context_boundary_turn_ordinal ?? null,
+    contextBoundaryAt:
+      row.context_boundary_at == null ? null : (row.context_boundary_at as IsoDateTime),
+    handoffInFlightGen: row.handoff_in_flight_gen ?? null,
+    handoffClientRequestId: row.handoff_client_request_id ?? null,
+    handoffRunId: row.handoff_run_id ?? null,
+    remoteLastSyncedRunAt:
+      row.remote_last_synced_run_at == null ? null : (row.remote_last_synced_run_at as IsoDateTime),
     createdAt: row.created_at as IsoDateTime,
+  };
+}
+
+function mapRemoteBinding(row: RemoteBindingRow): RemoteSeatBinding {
+  return {
+    environmentId: row.environment_id as EnvironmentId,
+    threadId: row.thread_id as ThreadId,
+    ownerEnvironmentId: row.owner_environment_id as EnvironmentId,
+    roomId: row.room_id as RoomId,
+    seatId: row.seat_id as RoomSeatId,
+    role: row.role as RoomSeatRole,
+    handle: row.handle,
+    leadHandle: row.lead_handle,
+    isActive: row.is_active !== 0,
+    updatedAt: row.updated_at as IsoDateTime,
   };
 }
 
@@ -326,26 +401,68 @@ export interface RoomStoreShape {
   readonly getRoom: (roomId: RoomId) => Effect.Effect<ProjectRoom | null, ProjectRoomError>;
   readonly findSeatByThread: (
     threadId: ThreadId,
-    options?: { readonly includeArchived?: boolean | undefined },
+    options?: {
+      readonly includeArchived?: boolean | undefined;
+      readonly environmentId?: EnvironmentId | undefined;
+    },
   ) => Effect.Effect<
     { readonly room: ProjectRoom; readonly seat: ProjectRoomSeat } | null,
     ProjectRoomError
   >;
   readonly findActiveSeatByThread: (
     threadId: ThreadId,
+    environmentId?: EnvironmentId | undefined,
   ) => Effect.Effect<
     { readonly room: ProjectRoom; readonly seat: ProjectRoomSeat } | null,
     ProjectRoomError
   >;
-  /** Returns non-null only when `threadId` is a non-lead seat inside an active (non-archived) room. */
-  readonly findActiveNonLeadSeat: (threadId: ThreadId) => Effect.Effect<
+  /** Returns non-null only when `(environmentId, threadId)` is a non-lead seat inside an active room (local or remote binding). */
+  readonly findActiveNonLeadSeat: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId | undefined,
+  ) => Effect.Effect<
     {
-      readonly room: ProjectRoom;
-      readonly seat: ProjectRoomSeat;
+      readonly roomId: RoomId;
+      readonly handle: string;
       readonly leadHandle: string;
+      readonly isRemoteBinding: boolean;
+      readonly room?: ProjectRoom | undefined;
+      readonly seat?: ProjectRoomSeat | undefined;
     } | null,
     ProjectRoomError
   >;
+  readonly findActiveRemoteSeats: (
+    localEnvironmentId: EnvironmentId,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly room: ProjectRoom; readonly seat: ProjectRoomSeat }>,
+    ProjectRoomError
+  >;
+  readonly upsertRemoteBinding: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly ownerEnvironmentId: EnvironmentId;
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly role: RoomSeatRole;
+    readonly handle: string;
+    readonly leadHandle: string;
+    readonly isActive?: boolean | undefined;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<RemoteSeatBinding, ProjectRoomError>;
+  readonly setRemoteBindingActive: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly isActive: boolean;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<boolean, ProjectRoomError>;
+  readonly removeRemoteBinding: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly findActiveRemoteBinding: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => Effect.Effect<RemoteSeatBinding | null, ProjectRoomError>;
   readonly listSeats: (
     roomId: RoomId,
   ) => Effect.Effect<ReadonlyArray<ProjectRoomSeat>, ProjectRoomError>;
@@ -383,9 +500,10 @@ export interface RoomStoreShape {
   readonly appendEntry: (
     input: AppendRoomEntryInput,
   ) => Effect.Effect<ProjectRoomEntry, ProjectRoomError>;
-  /** Idempotent write for `turn_summary` keyed by `(roomId, sourceThreadId, sourceRunId)`. Returns `null` if duplicate. */
+  /** Idempotent write for `turn_summary` keyed by `(roomId, sourceEnvironmentId, sourceThreadId, sourceRunId)`. Returns `null` if duplicate. */
   readonly appendTurnSummaryOnce: (
     input: Omit<AppendRoomEntryInput, "kind"> & {
+      readonly sourceEnvironmentId?: EnvironmentId | undefined;
       readonly sourceThreadId: ThreadId;
       readonly sourceRunId: RunId;
       readonly runStatus: RoomRunStatus;
@@ -462,12 +580,45 @@ export interface RoomStoreShape {
     readonly text: string;
     readonly now: IsoDateTime;
   }) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
+  readonly setSeatRemoteSyncCursor: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly syncedAt: IsoDateTime;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  /** Returns the highest seq `<= upToSeq` that skips NO visible unread entry missing from `deliveredSeqs`. */
+  readonly computeSafeCursorSeq: (input: {
+    readonly roomId: RoomId;
+    readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle" | "lastSeenSeq">;
+    readonly deliveredSeqs: ReadonlyArray<number>;
+    readonly upToSeq: number;
+  }) => Effect.Effect<number, ProjectRoomError>;
+  readonly reserveSeatHandoff: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly expectedGeneration: number;
+    readonly clientRequestId: string;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<ProjectRoomSeat, ProjectRoomError>;
+  readonly markSeatHandoffQueued: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly clientRequestId: string;
+    readonly runId: string;
+  }) => Effect.Effect<ProjectRoomSeat, ProjectRoomError>;
+  readonly releaseSeatHandoff: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly clientRequestId: string;
+  }) => Effect.Effect<void, ProjectRoomError>;
   readonly commitSeatHandoff: (input: {
     readonly roomId: RoomId;
     readonly seatId: RoomSeatId;
     readonly expectedGeneration: number;
+    readonly clientRequestId?: string | undefined;
     readonly lastSeenSeq: number;
     readonly directoryVersionSeen: number;
+    readonly boundaryProviderThreadId?: string | null | undefined;
+    readonly boundaryTurnOrdinal?: number | null | undefined;
     readonly entryText: string;
     readonly now: IsoDateTime;
   }) => Effect.Effect<
@@ -542,10 +693,49 @@ export function makeRoomStoreFromDatabase(
       "ALTER TABLE project_room_seats ADD COLUMN watermark_urgent_gen INTEGER NOT NULL DEFAULT 0;",
     );
   }
+  if (!seatColumns.has("context_boundary_provider_thread_id")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN context_boundary_provider_thread_id TEXT;");
+  }
+  if (!seatColumns.has("context_boundary_turn_ordinal")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN context_boundary_turn_ordinal INTEGER;");
+  }
+  if (!seatColumns.has("context_boundary_at")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN context_boundary_at TEXT;");
+  }
+  if (!seatColumns.has("handoff_in_flight_gen")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN handoff_in_flight_gen INTEGER;");
+  }
+  if (!seatColumns.has("handoff_client_request_id")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN handoff_client_request_id TEXT;");
+  }
+  if (!seatColumns.has("handoff_run_id")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN handoff_run_id TEXT;");
+  }
+  if (!seatColumns.has("remote_last_synced_run_at")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN remote_last_synced_run_at TEXT;");
+  }
+  const entryColumns = new Set(
+    (
+      db.prepare("PRAGMA table_info(project_room_entries)").all() as unknown as Array<{
+        readonly name: string;
+      }>
+    ).map((col) => col.name),
+  );
+  if (!entryColumns.has("source_environment_id")) {
+    db.exec("ALTER TABLE project_room_entries ADD COLUMN source_environment_id TEXT;");
+  }
   db.exec(`
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_seats_active_thread
-      ON project_room_seats(thread_id)
+    DROP INDEX IF EXISTS idx_project_room_seats_active_thread;
+    DROP INDEX IF EXISTS idx_project_room_seats_thread;
+    DROP INDEX IF EXISTS idx_project_room_entries_turn_summary_dedupe;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_seats_active_env_thread
+      ON project_room_seats(environment_id, thread_id)
       WHERE is_active_room = 1;
+    CREATE INDEX IF NOT EXISTS idx_project_room_seats_env_thread
+      ON project_room_seats(environment_id, thread_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_entries_turn_summary_dedupe
+      ON project_room_entries(room_id, COALESCE(source_environment_id, ''), source_thread_id, source_run_id)
+      WHERE kind = 'turn_summary' AND source_thread_id IS NOT NULL AND source_run_id IS NOT NULL;
   `);
   db.exec("INSERT OR IGNORE INTO room_observer_state (id, last_event_sequence) VALUES (1, 0);");
 
@@ -593,10 +783,12 @@ export function makeRoomStoreFromDatabase(
             .prepare(
               `SELECT r.title FROM project_room_seats s
                JOIN project_rooms r ON r.id = s.room_id
-               WHERE s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+               WHERE s.environment_id = ? AND s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
                LIMIT 1`,
             )
-            .get(input.leadSeat.threadId) as { readonly title: string } | undefined;
+            .get(input.leadSeat.environmentId, input.leadSeat.threadId) as
+            | { readonly title: string }
+            | undefined;
           if (activeExisting) {
             throw new ProjectRoomError({
               code: "conflict",
@@ -675,60 +867,180 @@ export function makeRoomStoreFromDatabase(
     findSeatByThread: (threadId, options) =>
       runSync("findSeatByThread", () => {
         const archivedFilter = options?.includeArchived === true ? "" : "AND r.archived_at IS NULL";
+        const envFilter = options?.environmentId !== undefined ? "AND s.environment_id = ?" : "";
+        const params =
+          options?.environmentId !== undefined ? [threadId, options.environmentId] : [threadId];
         const row = db
           .prepare(
             `SELECT s.* FROM project_room_seats s
              JOIN project_rooms r ON r.id = s.room_id
-             WHERE s.thread_id = ? ${archivedFilter}
+             WHERE s.thread_id = ? ${envFilter} ${archivedFilter}
              ORDER BY CASE WHEN r.archived_at IS NULL THEN 0 ELSE 1 END, r.updated_at DESC
              LIMIT 1`,
           )
-          .get(threadId) as SeatRow | undefined;
+          .get(...params) as SeatRow | undefined;
         if (!row) return null;
         const room = readRoom(row.room_id as RoomId);
         if (!room) return null;
         return { room, seat: mapSeat(row) };
       }),
 
-    findActiveSeatByThread: (threadId) =>
+    findActiveSeatByThread: (threadId, environmentId) =>
       runSync("findActiveSeatByThread", () => {
+        const envFilter = environmentId !== undefined ? "AND s.environment_id = ?" : "";
+        const params = environmentId !== undefined ? [threadId, environmentId] : [threadId];
         const row = db
           .prepare(
             `SELECT s.* FROM project_room_seats s
              JOIN project_rooms r ON r.id = s.room_id
-             WHERE s.thread_id = ? AND r.archived_at IS NULL
+             WHERE s.thread_id = ? ${envFilter} AND r.archived_at IS NULL
              ORDER BY r.updated_at DESC
              LIMIT 1`,
           )
-          .get(threadId) as SeatRow | undefined;
+          .get(...params) as SeatRow | undefined;
         if (!row) return null;
         const room = readRoom(row.room_id as RoomId);
         if (!room) return null;
         return { room, seat: mapSeat(row) };
       }),
 
-    findActiveNonLeadSeat: (threadId) =>
+    findActiveNonLeadSeat: (threadId, environmentId) =>
       runSync("findActiveNonLeadSeat", () => {
+        const envFilter = environmentId !== undefined ? "AND s.environment_id = ?" : "";
+        const params = environmentId !== undefined ? [threadId, environmentId] : [threadId];
         const row = db
           .prepare(
             `SELECT s.* FROM project_room_seats s
              JOIN project_rooms r ON r.id = s.room_id
-             WHERE s.thread_id = ? AND r.archived_at IS NULL AND s.seat_id != r.lead_seat_id
+             WHERE s.thread_id = ? ${envFilter} AND r.archived_at IS NULL AND s.seat_id != r.lead_seat_id
              ORDER BY r.updated_at DESC
              LIMIT 1`,
           )
-          .get(threadId) as SeatRow | undefined;
-        if (!row) return null;
-        const room = readRoom(row.room_id as RoomId);
-        if (!room) return null;
-        const leadRow = db
-          .prepare("SELECT handle FROM project_room_seats WHERE seat_id = ?")
-          .get(room.leadSeatId) as { readonly handle: string } | undefined;
+          .get(...params) as SeatRow | undefined;
+        if (row) {
+          const room = readRoom(row.room_id as RoomId);
+          if (room) {
+            const leadRow = db
+              .prepare("SELECT handle FROM project_room_seats WHERE seat_id = ?")
+              .get(room.leadSeatId) as { readonly handle: string } | undefined;
+            return {
+              roomId: room.id,
+              handle: row.handle,
+              leadHandle: leadRow?.handle ?? "lead",
+              isRemoteBinding: false,
+              room,
+              seat: mapSeat(row),
+            };
+          }
+        }
+        const bindingRow =
+          environmentId !== undefined
+            ? (db
+                .prepare(
+                  `SELECT * FROM project_room_remote_bindings
+                   WHERE environment_id = ? AND thread_id = ? AND is_active = 1 AND role != 'lead'
+                   LIMIT 1`,
+                )
+                .get(environmentId, threadId) as RemoteBindingRow | undefined)
+            : (db
+                .prepare(
+                  `SELECT * FROM project_room_remote_bindings
+                   WHERE thread_id = ? AND is_active = 1 AND role != 'lead'
+                   LIMIT 1`,
+                )
+                .get(threadId) as RemoteBindingRow | undefined);
+        if (!bindingRow) return null;
         return {
-          room,
-          seat: mapSeat(row),
-          leadHandle: leadRow?.handle ?? "lead",
+          roomId: bindingRow.room_id as RoomId,
+          handle: bindingRow.handle,
+          leadHandle: bindingRow.lead_handle,
+          isRemoteBinding: true,
         };
+      }),
+
+    findActiveRemoteSeats: (localEnvironmentId) =>
+      runSync("findActiveRemoteSeats", () => {
+        const rows = db
+          .prepare(
+            `SELECT s.* FROM project_room_seats s
+             JOIN project_rooms r ON r.id = s.room_id
+             WHERE s.environment_id != ? AND r.archived_at IS NULL
+             ORDER BY r.updated_at DESC, s.created_at ASC`,
+          )
+          .all(localEnvironmentId) as unknown as SeatRow[];
+        const results: Array<{ readonly room: ProjectRoom; readonly seat: ProjectRoomSeat }> = [];
+        for (const row of rows) {
+          const room = readRoom(row.room_id as RoomId);
+          if (room) {
+            results.push({ room, seat: mapSeat(row) });
+          }
+        }
+        return results;
+      }),
+
+    upsertRemoteBinding: (input) =>
+      runSync("upsertRemoteBinding", () => {
+        db.prepare(
+          `INSERT INTO project_room_remote_bindings (
+             environment_id, thread_id, owner_environment_id, room_id, seat_id,
+             role, handle, lead_handle, is_active, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(environment_id, thread_id) DO UPDATE SET
+             owner_environment_id = excluded.owner_environment_id,
+             room_id = excluded.room_id,
+             seat_id = excluded.seat_id,
+             role = excluded.role,
+             handle = excluded.handle,
+             lead_handle = excluded.lead_handle,
+             is_active = excluded.is_active,
+             updated_at = excluded.updated_at`,
+        ).run(
+          input.environmentId,
+          input.threadId,
+          input.ownerEnvironmentId,
+          input.roomId,
+          input.seatId,
+          input.role,
+          input.handle,
+          input.leadHandle,
+          input.isActive === false ? 0 : 1,
+          input.now,
+        );
+        const row = db
+          .prepare(
+            "SELECT * FROM project_room_remote_bindings WHERE environment_id = ? AND thread_id = ?",
+          )
+          .get(input.environmentId, input.threadId) as unknown as RemoteBindingRow;
+        return mapRemoteBinding(row);
+      }),
+
+    setRemoteBindingActive: (input) =>
+      runSync("setRemoteBindingActive", () => {
+        const result = db
+          .prepare(
+            "UPDATE project_room_remote_bindings SET is_active = ?, updated_at = ? WHERE environment_id = ? AND thread_id = ?",
+          )
+          .run(input.isActive ? 1 : 0, input.now, input.environmentId, input.threadId);
+        return Number(result.changes) > 0;
+      }),
+
+    removeRemoteBinding: (input) =>
+      runSync("removeRemoteBinding", () => {
+        db.prepare(
+          "DELETE FROM project_room_remote_bindings WHERE environment_id = ? AND thread_id = ?",
+        ).run(input.environmentId, input.threadId);
+      }),
+
+    findActiveRemoteBinding: (environmentId, threadId) =>
+      runSync("findActiveRemoteBinding", () => {
+        const row = db
+          .prepare(
+            `SELECT * FROM project_room_remote_bindings
+             WHERE environment_id = ? AND thread_id = ? AND is_active = 1
+             LIMIT 1`,
+          )
+          .get(environmentId, threadId) as RemoteBindingRow | undefined;
+        return row ? mapRemoteBinding(row) : null;
       }),
 
     listSeats: (roomId) =>
@@ -764,10 +1076,10 @@ export function makeRoomStoreFromDatabase(
             .prepare(
               `SELECT r.title FROM project_room_seats s
                JOIN project_rooms r ON r.id = s.room_id
-               WHERE s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+               WHERE s.environment_id = ? AND s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
                LIMIT 1`,
             )
-            .get(input.threadId) as { readonly title: string } | undefined;
+            .get(input.environmentId, input.threadId) as { readonly title: string } | undefined;
           if (activeExisting) {
             throw new ProjectRoomError({
               code: "conflict",
@@ -933,19 +1245,23 @@ export function makeRoomStoreFromDatabase(
           if (input.archivedAt === null && existing.archivedAt !== null) {
             const conflicts = db
               .prepare(
-                `SELECT s.thread_id, r.title FROM project_room_seats mine
-                 JOIN project_room_seats s ON s.thread_id = mine.thread_id AND s.room_id != mine.room_id
+                `SELECT s.environment_id, s.thread_id, r.title FROM project_room_seats mine
+                 JOIN project_room_seats s ON s.environment_id = mine.environment_id AND s.thread_id = mine.thread_id AND s.room_id != mine.room_id
                  JOIN project_rooms r ON r.id = s.room_id
                  WHERE mine.room_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
                  LIMIT 1`,
               )
               .get(input.roomId) as
-              | { readonly thread_id: string; readonly title: string }
+              | {
+                  readonly environment_id: string;
+                  readonly thread_id: string;
+                  readonly title: string;
+                }
               | undefined;
             if (conflicts) {
               throw new ProjectRoomError({
                 code: "conflict",
-                message: `Cannot restore room: thread ${conflicts.thread_id} already belongs to active room "${conflicts.title}".`,
+                message: `Cannot restore room: thread ${conflicts.environment_id}/${conflicts.thread_id} already belongs to active room "${conflicts.title}".`,
               });
             }
           }
@@ -1011,8 +1327,8 @@ export function makeRoomStoreFromDatabase(
             `INSERT OR IGNORE INTO project_room_entries (
                 id, room_id, kind, from_seat_id, from_handle, to_handles_json,
                 woken_handles_json, proposed_wake_handles_json, visibility,
-                source_thread_id, source_run_id, run_status, text, created_at
-              ) VALUES (?, ?, 'turn_summary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                source_environment_id, source_thread_id, source_run_id, run_status, text, created_at
+              ) VALUES (?, ?, 'turn_summary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               RETURNING *`,
           )
           .get(
@@ -1024,6 +1340,7 @@ export function makeRoomStoreFromDatabase(
             JSON.stringify(input.wokenHandles),
             JSON.stringify(input.proposedWakeHandles ?? []),
             input.visibility,
+            input.sourceEnvironmentId ?? null,
             input.sourceThreadId,
             input.sourceRunId,
             input.runStatus,
@@ -1320,6 +1637,115 @@ export function makeRoomStoreFromDatabase(
         }),
       ),
 
+    setSeatRemoteSyncCursor: (input) =>
+      runSync("setSeatRemoteSyncCursor", () => {
+        db.prepare(
+          `UPDATE project_room_seats
+           SET remote_last_synced_run_at = CASE
+             WHEN remote_last_synced_run_at IS NULL OR remote_last_synced_run_at < ? THEN ?
+             ELSE remote_last_synced_run_at
+           END
+           WHERE room_id = ? AND seat_id = ?`,
+        ).run(input.syncedAt, input.syncedAt, input.roomId, input.seatId);
+      }),
+
+    computeSafeCursorSeq: (input) =>
+      runSync("computeSafeCursorSeq", () => {
+        const delivered = new Set(input.deliveredSeqs);
+        const handleLower = input.seat.handle.toLowerCase();
+        const rows = db
+          .prepare(
+            `SELECT * FROM project_room_entries
+             WHERE room_id = ? AND seq > ? AND seq <= ? AND kind != 'watermark'
+             ORDER BY seq ASC`,
+          )
+          .all(input.roomId, input.seat.lastSeenSeq, input.upToSeq) as unknown as EntryRow[];
+        let safeSeq = input.seat.lastSeenSeq;
+        for (const row of rows) {
+          const toHandles = parseStringArray(row.to_handles_json);
+          const visible =
+            row.visibility === "room" ||
+            row.from_seat_id === input.seat.seatId ||
+            row.from_handle.toLowerCase() === handleLower ||
+            toHandles.some((h) => h.toLowerCase() === handleLower);
+          if (!visible) {
+            safeSeq = row.seq;
+            continue;
+          }
+          if (delivered.has(row.seq)) {
+            safeSeq = row.seq;
+            continue;
+          }
+          // Stop before the first unread visible entry that was NOT included in the handoff capsule.
+          break;
+        }
+        return safeSeq;
+      }),
+
+    reserveSeatHandoff: (input) =>
+      runSync("reserveSeatHandoff", () => {
+        db.exec("BEGIN");
+        try {
+          const seat = readSeat(input.roomId, input.seatId);
+          if (seat === null) {
+            throw new ProjectRoomError({
+              code: "not_found",
+              message: `Seat ${input.seatId} not found in room ${input.roomId}.`,
+            });
+          }
+          const currentGen = seat.contextGeneration ?? 1;
+          if (currentGen !== input.expectedGeneration) {
+            throw new ProjectRoomError({
+              code: "conflict",
+              message: `Seat @${seat.handle} context generation changed (${currentGen} != ${input.expectedGeneration}).`,
+            });
+          }
+          if (seat.handoffInFlightGen != null) {
+            throw new ProjectRoomError({
+              code: "conflict",
+              message: `Seat @${seat.handle} already has a handoff in flight (${seat.handoffClientRequestId ?? "pending"}).`,
+            });
+          }
+          db.prepare(
+            `UPDATE project_room_seats
+             SET handoff_in_flight_gen = ?, handoff_client_request_id = ?, handoff_run_id = NULL
+             WHERE room_id = ? AND seat_id = ?`,
+          ).run(input.expectedGeneration, input.clientRequestId, input.roomId, input.seatId);
+          const updated = readSeat(input.roomId, input.seatId)!;
+          db.exec("COMMIT");
+          return updated;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      }),
+
+    markSeatHandoffQueued: (input) =>
+      runSync("markSeatHandoffQueued", () => {
+        db.prepare(
+          `UPDATE project_room_seats
+           SET handoff_run_id = ?
+           WHERE room_id = ? AND seat_id = ? AND handoff_client_request_id = ?`,
+        ).run(input.runId, input.roomId, input.seatId, input.clientRequestId);
+        const updated = readSeat(input.roomId, input.seatId);
+        if (updated === null) {
+          throw new ProjectRoomError({
+            code: "not_found",
+            message: `Seat ${input.seatId} not found in room ${input.roomId}.`,
+          });
+        }
+        return updated;
+      }),
+
+    releaseSeatHandoff: (input) =>
+      runSync("releaseSeatHandoff", () => {
+        db.prepare(
+          `UPDATE project_room_seats
+           SET handoff_in_flight_gen = NULL, handoff_client_request_id = NULL, handoff_run_id = NULL
+           WHERE room_id = ? AND seat_id = ? AND handoff_client_request_id = ?`,
+        ).run(input.roomId, input.seatId, input.clientRequestId);
+      }),
+
     commitSeatHandoff: (input) =>
       Effect.flatMap(resolveUuid(), (rawId) =>
         runSync("commitSeatHandoff", () => {
@@ -1339,17 +1765,36 @@ export function makeRoomStoreFromDatabase(
                 message: `Seat @${seat.handle} context generation changed during handoff (${currentGen} != ${input.expectedGeneration}).`,
               });
             }
+            if (
+              input.clientRequestId !== undefined &&
+              seat.handoffClientRequestId != null &&
+              seat.handoffClientRequestId !== input.clientRequestId
+            ) {
+              throw new ProjectRoomError({
+                code: "conflict",
+                message: `Seat @${seat.handle} handoff reservation mismatch.`,
+              });
+            }
             const nextGen = currentGen + 1;
             db.prepare(
               `UPDATE project_room_seats
                SET context_generation = ?,
                    watermark_warned_gen = 0,
                    watermark_urgent_gen = 0,
+                   context_boundary_provider_thread_id = ?,
+                   context_boundary_turn_ordinal = ?,
+                   context_boundary_at = ?,
+                   handoff_in_flight_gen = NULL,
+                   handoff_client_request_id = NULL,
+                   handoff_run_id = NULL,
                    last_seen_seq = MAX(last_seen_seq, ?),
                    directory_version_seen = MAX(directory_version_seen, ?)
                WHERE room_id = ? AND seat_id = ?`,
             ).run(
               nextGen,
+              input.boundaryProviderThreadId ?? null,
+              input.boundaryTurnOrdinal ?? null,
+              input.now,
               input.lastSeenSeq,
               input.directoryVersionSeen,
               input.roomId,

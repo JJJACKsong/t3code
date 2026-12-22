@@ -1,4 +1,6 @@
 import {
+  EnvironmentId,
+  IsoDateTime,
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
@@ -8,11 +10,13 @@ import {
   RoomFeedLeadMode,
   RoomHandle,
   RoomId,
+  RoomRunStatus,
   RoomSeatId,
   RoomSeatRole,
   RoomVisibility,
   RoomWakePolicy,
   RoomWorkspaceMode,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -31,6 +35,7 @@ const RoomSeatSpec = Schema.Struct({
   handle: RoomHandle,
   name: Schema.optional(Schema.String),
   responsibility: Schema.optional(Schema.String),
+  environmentId: Schema.optional(EnvironmentId),
   targetProjectId: Schema.optional(ProjectId),
   workspaceMode: Schema.optional(RoomWorkspaceMode),
   modelSelection: Schema.optional(ModelSelection),
@@ -217,6 +222,87 @@ const RoomHandoffSeatTool = Tool.make("t3_room_handoff_seat", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideRoom);
 
+const RoomPeerBindTool = Tool.make("t3_room_peer_bind", {
+  description: "Internal peer RPC: register, activate/deactivate, or remove a remote seat binding.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["bind", "set_active", "unbind"]),
+    threadId: ThreadId,
+    ownerEnvironmentId: Schema.optional(EnvironmentId),
+    roomId: Schema.optional(RoomId),
+    seatId: Schema.optional(RoomSeatId),
+    role: Schema.optional(RoomSeatRole),
+    handle: Schema.optional(RoomHandle),
+    leadHandle: Schema.optional(Schema.String),
+    isActive: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    bound: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: baseDeps,
+})
+  .annotate(Tool.Title, "Bind remote room seat")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
+export const RoomPeerSeatStateResult = Schema.Struct({
+  threadId: ThreadId,
+  activeProviderThreadId: Schema.NullOr(Schema.String),
+  pendingRequests: Schema.Array(
+    Schema.Struct({
+      requestId: Schema.String,
+      kind: Schema.Literals(["approval", "user_input"]),
+      title: Schema.String,
+    }),
+  ),
+  contextUsage: Schema.NullOr(
+    Schema.Struct({
+      providerThreadId: Schema.String,
+      turnOrdinal: Schema.NullOr(NonNegativeInt),
+      usedTokens: Schema.NullOr(NonNegativeInt),
+      maxTokens: Schema.NullOr(PositiveInt),
+    }),
+  ),
+  completedRuns: Schema.Array(
+    Schema.Struct({
+      runId: RunId,
+      status: RoomRunStatus,
+      completedAt: Schema.NullOr(IsoDateTime),
+    }),
+  ),
+  trackedRun: Schema.NullOr(
+    Schema.Struct({
+      runId: RunId,
+      status: Schema.String,
+      providerThreadId: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type RoomPeerSeatStateResult = typeof RoomPeerSeatStateResult.Type;
+
+const RoomPeerSeatStateTool = Tool.make("t3_room_peer_seat_state", {
+  description:
+    "Internal peer RPC: read live approvals, active context usage, and completed runs for a remote room seat.",
+  parameters: Schema.Struct({
+    threadId: ThreadId,
+    afterCompletedAt: Schema.optional(IsoDateTime),
+    limit: Schema.optional(PositiveInt),
+    trackedRunId: Schema.optional(RunId),
+  }),
+  success: RoomPeerSeatStateResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: baseDeps,
+})
+  .annotate(Tool.Title, "Read remote room seat state")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const RoomToolkit = Toolkit.make(
   RoomManageTool,
   RoomReadTool,
@@ -224,4 +310,6 @@ export const RoomToolkit = Toolkit.make(
   RoomFeedLeadTool,
   RoomSendSeatTool,
   RoomHandoffSeatTool,
+  RoomPeerBindTool,
+  RoomPeerSeatStateTool,
 );

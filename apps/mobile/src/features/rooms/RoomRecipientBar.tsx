@@ -30,7 +30,7 @@ export function RoomRecipientBar(props: {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ alignItems: "center", gap: 6 }}
       >
-        <AppText className="text-3xs font-t3-medium text-foreground-muted">{gt`发送给`}</AppText>
+        <AppText className="text-3xs font-t3-medium text-foreground-muted">{gt`Send to`}</AppText>
         {props.seats.map((seat) => {
           const isSelected = activeTarget?.seatId === seat.seatId;
           const isCurrentThread = seat.threadId === props.activeThreadId;
@@ -68,14 +68,14 @@ export function RoomRecipientBar(props: {
                 )}
               >
                 {label}
-                {seat.role === "lead" ? ` · ${gt`总控`}` : ""}
+                {seat.role === "lead" ? ` · ${gt`Lead`}` : ""}
                 {seat.isRemote && seat.environmentLabel ? ` · ${seat.environmentLabel}` : ""}
               </AppText>
               {seat.workspaceMode === "read_only" ? (
-                <AppText className="text-3xs text-foreground-muted">{gt`只读`}</AppText>
+                <AppText className="text-3xs text-foreground-muted">{gt`Read-only`}</AppText>
               ) : null}
               {isOffline ? (
-                <AppText className="text-3xs text-danger-foreground">{gt`离线`}</AppText>
+                <AppText className="text-3xs text-danger-foreground">{gt`Offline`}</AppText>
               ) : null}
             </Pressable>
           );
@@ -84,10 +84,10 @@ export function RoomRecipientBar(props: {
       {activeTarget !== null && activeTarget.isRedirected ? (
         <AppText numberOfLines={1} className="text-3xs text-foreground-muted">
           {activeTarget.environmentStatus === "offline"
-            ? `${formatMobileRecipientBadge(activeTarget)} · ${gt`目标机器离线，直投将失败并保留草稿`}`
+            ? `${formatMobileRecipientBadge(activeTarget)} · ${gt`Target machine is offline; sending will fail and keep your draft`}`
             : activeSeat?.role === "lead"
-              ? `${gt`直投`} ${formatMobileRecipientBadge(activeTarget)}（${gt`不打断总控`}）`
-              : `${gt`直投`} ${formatMobileRecipientBadge(activeTarget)}`}
+              ? `${gt`Direct to`} ${formatMobileRecipientBadge(activeTarget)} (${gt`does not wake lead`})`
+              : `${gt`Direct to`} ${formatMobileRecipientBadge(activeTarget)}`}
         </AppText>
       ) : null}
     </View>
