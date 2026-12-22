@@ -1,0 +1,95 @@
+import type { ProjectRoomSeatView, RoomSeatId, ThreadId } from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
+import { Pressable, ScrollView, View } from "react-native";
+
+import { AppText } from "../../components/ui/AppText";
+import { cn } from "../../lib/cn";
+import { formatMobileRecipientBadge, resolveRoomDirectSendTarget } from "./roomInboxModel";
+
+export function RoomRecipientBar(props: {
+  readonly activeThreadId: ThreadId;
+  readonly seats: ReadonlyArray<ProjectRoomSeatView>;
+  readonly selectedSeatId: RoomSeatId | null;
+  readonly onSelectSeatId: (seatId: RoomSeatId | null) => void;
+}) {
+  const gt = useGT();
+  if (props.seats.length <= 1) return null;
+
+  const activeTarget = resolveRoomDirectSendTarget({
+    activeThreadId: props.activeThreadId,
+    seats: props.seats,
+    selectedSeatId: props.selectedSeatId,
+  });
+  const activeSeat = props.seats.find((seat) => seat.threadId === props.activeThreadId) ?? null;
+
+  return (
+    <View testID="mobile-room-recipient-bar" className="gap-1 px-4 pb-1.5">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ alignItems: "center", gap: 6 }}
+      >
+        <AppText className="text-3xs font-t3-medium text-foreground-muted">{gt`发送给`}</AppText>
+        {props.seats.map((seat) => {
+          const isSelected = activeTarget?.seatId === seat.seatId;
+          const isCurrentThread = seat.threadId === props.activeThreadId;
+          const isOffline = seat.environmentStatus === "offline";
+          const label =
+            seat.role === "lead" ? `@${seat.name || seat.handle}` : `@${seat.name || seat.handle}`;
+          return (
+            <Pressable
+              key={seat.seatId}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSelected }}
+              testID={`mobile-room-recipient-${seat.seatId}`}
+              onPress={() => {
+                props.onSelectSeatId(isCurrentThread ? null : seat.seatId);
+              }}
+              hitSlop={4}
+              className={cn(
+                "flex-row items-center gap-1 rounded-full border px-2.5 py-1 active:opacity-75",
+                isSelected
+                  ? isOffline
+                    ? "border-danger-border bg-danger-surface"
+                    : "border-primary bg-primary/10"
+                  : "border-border-subtle bg-card",
+              )}
+            >
+              <AppText
+                numberOfLines={1}
+                className={cn(
+                  "text-xs font-t3-medium",
+                  isSelected
+                    ? isOffline
+                      ? "text-danger-foreground"
+                      : "text-foreground"
+                    : "text-foreground-muted",
+                )}
+              >
+                {label}
+                {seat.role === "lead" ? ` · ${gt`总控`}` : ""}
+                {seat.isRemote && seat.environmentLabel ? ` · ${seat.environmentLabel}` : ""}
+              </AppText>
+              {seat.workspaceMode === "read_only" ? (
+                <AppText className="text-3xs text-foreground-muted">{gt`只读`}</AppText>
+              ) : null}
+              {isOffline ? (
+                <AppText className="text-3xs text-danger-foreground">{gt`离线`}</AppText>
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      {activeTarget !== null && activeTarget.isRedirected ? (
+        <AppText numberOfLines={1} className="text-3xs text-foreground-muted">
+          {activeTarget.environmentStatus === "offline"
+            ? `${formatMobileRecipientBadge(activeTarget)} · ${gt`目标机器离线，直投将失败并保留草稿`}`
+            : activeSeat?.role === "lead"
+              ? `${gt`直投`} ${formatMobileRecipientBadge(activeTarget)}（${gt`不打断总控`}）`
+              : `${gt`直投`} ${formatMobileRecipientBadge(activeTarget)}`}
+        </AppText>
+      ) : null}
+    </View>
+  );
+}

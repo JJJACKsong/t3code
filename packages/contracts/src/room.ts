@@ -12,6 +12,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ChatAttachment } from "./chatAttachment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
@@ -55,9 +56,29 @@ export const RoomEntryKind = Schema.Literals([
   "lead_feed",
   "handoff_proposal",
   "whiteboard_update",
+  "watermark",
   "system",
 ]);
 export type RoomEntryKind = typeof RoomEntryKind.Type;
+
+export const RoomContextWatermarkLevel = Schema.Literals(["ok", "warn", "urgent"]);
+export type RoomContextWatermarkLevel = typeof RoomContextWatermarkLevel.Type;
+
+export const RoomEnvironmentStatus = Schema.Literals(["online", "connecting", "offline"]);
+export type RoomEnvironmentStatus = typeof RoomEnvironmentStatus.Type;
+
+export const ROOM_WATERMARK_WARN_RATIO = 0.75;
+export const ROOM_WATERMARK_URGENT_RATIO = 0.85;
+export const ROOM_HANDOFF_CAPSULE_MAX_CHARS = 2_000;
+
+export const ProjectRoomContextWatermark = Schema.Struct({
+  usedTokens: Schema.NullOr(NonNegativeInt),
+  maxTokens: Schema.NullOr(PositiveInt),
+  ratio: Schema.NullOr(Schema.Number),
+  level: RoomContextWatermarkLevel,
+  contextGeneration: PositiveInt,
+});
+export type ProjectRoomContextWatermark = typeof ProjectRoomContextWatermark.Type;
 
 export const RoomRunStatus = Schema.Literals(["completed", "failed", "interrupted"]);
 export type RoomRunStatus = typeof RoomRunStatus.Type;
@@ -115,6 +136,9 @@ export const ProjectRoomSeat = Schema.Struct({
   lastSeenSeq: NonNegativeInt,
   directoryVersionSeen: NonNegativeInt,
   joinedEventSequence: Schema.optional(NonNegativeInt),
+  contextGeneration: Schema.optional(PositiveInt),
+  watermarkWarnedGen: Schema.optional(NonNegativeInt),
+  watermarkUrgentGen: Schema.optional(NonNegativeInt),
   createdAt: IsoDateTime,
 });
 export type ProjectRoomSeat = typeof ProjectRoomSeat.Type;
@@ -133,6 +157,10 @@ export const ProjectRoomSeatView = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   latestTurnSummary: Schema.NullOr(Schema.String),
   pendingRequestCount: NonNegativeInt,
+  contextWatermark: Schema.optional(ProjectRoomContextWatermark),
+  isRemote: Schema.optional(Schema.Boolean),
+  environmentLabel: Schema.optional(Schema.String),
+  environmentStatus: Schema.optional(RoomEnvironmentStatus),
 });
 export type ProjectRoomSeatView = typeof ProjectRoomSeatView.Type;
 
@@ -266,8 +294,10 @@ export const ProjectRoomAddSeatInput = Schema.Struct({
   responsibility: Schema.optional(
     Schema.String.check(Schema.isMaxLength(ROOM_RESPONSIBILITY_MAX_CHARS)),
   ),
-  /** Supports any registered local repo, including multiple seats on the same repo. */
+  /** Supports any registered local repo or linked remote environment repo. */
   targetProjectId: Schema.optional(ProjectId),
+  /** Optional linked remote environment ID; omit for local server environment. */
+  environmentId: Schema.optional(EnvironmentId),
   workspaceMode: Schema.optional(RoomWorkspaceMode),
   modelSelection: Schema.optional(ModelSelection),
   /** Attach an existing ordinary top-level thread instead of creating a new one. */
@@ -361,6 +391,39 @@ export const ProjectRoomArchiveInput = Schema.Struct({
 });
 export type ProjectRoomArchiveInput = typeof ProjectRoomArchiveInput.Type;
 
+export const ProjectRoomSendSeatInput = Schema.Struct({
+  roomId: RoomId,
+  seatId: RoomSeatId,
+  text: Schema.String.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
+  attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  dispatchMode: Schema.optional(Schema.Literals(["auto", "queue"])),
+});
+export type ProjectRoomSendSeatInput = typeof ProjectRoomSendSeatInput.Type;
+
+export const ProjectRoomSendSeatResult = Schema.Struct({
+  seatId: RoomSeatId,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  handle: RoomHandle,
+  delivered: Schema.Boolean,
+});
+export type ProjectRoomSendSeatResult = typeof ProjectRoomSendSeatResult.Type;
+
+export const ProjectRoomHandoffSeatInput = Schema.Struct({
+  roomId: RoomId,
+  seatId: RoomSeatId,
+  note: Schema.optional(Schema.String.check(Schema.isMaxLength(ROOM_RESPONSIBILITY_MAX_CHARS))),
+});
+export type ProjectRoomHandoffSeatInput = typeof ProjectRoomHandoffSeatInput.Type;
+
+export const ProjectRoomHandoffSeatResult = Schema.Struct({
+  seatId: RoomSeatId,
+  contextGeneration: PositiveInt,
+  entry: ProjectRoomEntry,
+  snapshot: ProjectRoomSnapshot,
+});
+export type ProjectRoomHandoffSeatResult = typeof ProjectRoomHandoffSeatResult.Type;
+
 export class ProjectRoomError extends Schema.TaggedError<ProjectRoomError>()("ProjectRoomError", {
   code: Schema.Literals([
     "not_found",
@@ -397,6 +460,8 @@ export const PROJECT_ROOM_WS_METHODS = {
   projectRoomFeedLead: "projectRoom.feedLead",
   projectRoomStop: "projectRoom.stop",
   projectRoomArchive: "projectRoom.archive",
+  projectRoomSendSeat: "projectRoom.sendSeat",
+  projectRoomHandoffSeat: "projectRoom.handoffSeat",
 } as const;
 
 const roomRpcError = Schema.Union([ProjectRoomError, EnvironmentAuthorizationError]);
@@ -471,6 +536,16 @@ export const projectRoomRpcs = [
   Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomArchive, {
     payload: ProjectRoomArchiveInput,
     success: ProjectRoomSnapshot,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomSendSeat, {
+    payload: ProjectRoomSendSeatInput,
+    success: ProjectRoomSendSeatResult,
+    error: roomRpcError,
+  }),
+  Rpc.make(PROJECT_ROOM_WS_METHODS.projectRoomHandoffSeat, {
+    payload: ProjectRoomHandoffSeatInput,
+    success: ProjectRoomHandoffSeatResult,
     error: roomRpcError,
   }),
 ] as const;

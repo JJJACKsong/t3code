@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS project_room_seats (
   directory_version_seen INTEGER NOT NULL DEFAULT 1,
   joined_event_sequence INTEGER NOT NULL DEFAULT 0,
   is_active_room INTEGER NOT NULL DEFAULT 1,
+  context_generation INTEGER NOT NULL DEFAULT 1,
+  watermark_warned_gen INTEGER NOT NULL DEFAULT 0,
+  watermark_urgent_gen INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   UNIQUE(room_id, handle),
   UNIQUE(room_id, thread_id)
@@ -147,6 +150,9 @@ interface SeatRow {
   readonly directory_version_seen: number;
   readonly joined_event_sequence: number;
   readonly is_active_room: number;
+  readonly context_generation: number;
+  readonly watermark_warned_gen: number;
+  readonly watermark_urgent_gen: number;
   readonly created_at: string;
 }
 
@@ -214,6 +220,9 @@ function mapSeat(row: SeatRow): ProjectRoomSeat {
     lastSeenSeq: row.last_seen_seq,
     directoryVersionSeen: row.directory_version_seen,
     joinedEventSequence: row.joined_event_sequence,
+    contextGeneration: Math.max(1, row.context_generation ?? 1),
+    watermarkWarnedGen: row.watermark_warned_gen ?? 0,
+    watermarkUrgentGen: row.watermark_urgent_gen ?? 0,
     createdAt: row.created_at as IsoDateTime,
   };
 }
@@ -445,6 +454,26 @@ export interface RoomStoreShape {
     readonly count: number;
     readonly now: IsoDateTime;
   }) => Effect.Effect<void, ProjectRoomError>;
+  readonly recordWatermarkAlertOnce: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly level: "warn" | "urgent";
+    readonly generation: number;
+    readonly text: string;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
+  readonly commitSeatHandoff: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly expectedGeneration: number;
+    readonly lastSeenSeq: number;
+    readonly directoryVersionSeen: number;
+    readonly entryText: string;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<
+    { readonly seat: ProjectRoomSeat; readonly entry: ProjectRoomEntry },
+    ProjectRoomError
+  >;
 }
 
 export class RoomStore extends Context.Service<RoomStore, RoomStoreShape>()("t3/room/RoomStore") {}
@@ -496,6 +525,21 @@ export function makeRoomStoreFromDatabase(
          ) THEN 1
          ELSE 0
        END;`,
+    );
+  }
+  if (!seatColumns.has("context_generation")) {
+    db.exec(
+      "ALTER TABLE project_room_seats ADD COLUMN context_generation INTEGER NOT NULL DEFAULT 1;",
+    );
+  }
+  if (!seatColumns.has("watermark_warned_gen")) {
+    db.exec(
+      "ALTER TABLE project_room_seats ADD COLUMN watermark_warned_gen INTEGER NOT NULL DEFAULT 0;",
+    );
+  }
+  if (!seatColumns.has("watermark_urgent_gen")) {
+    db.exec(
+      "ALTER TABLE project_room_seats ADD COLUMN watermark_urgent_gen INTEGER NOT NULL DEFAULT 0;",
     );
   }
   db.exec(`
@@ -1209,6 +1253,144 @@ export function makeRoomStoreFromDatabase(
           "UPDATE project_rooms SET hops_used = MAX(0, hops_used - ?), updated_at = ? WHERE id = ?",
         ).run(input.count, input.now, input.roomId);
       }),
+
+    recordWatermarkAlertOnce: (input) =>
+      Effect.flatMap(resolveUuid(), (rawId) =>
+        runSync("recordWatermarkAlertOnce", () => {
+          db.exec("BEGIN");
+          try {
+            const seat = readSeat(input.roomId, input.seatId);
+            if (seat === null) {
+              db.exec("COMMIT");
+              return null;
+            }
+            const currentGen = seat.contextGeneration ?? 1;
+            if (currentGen !== input.generation) {
+              db.exec("COMMIT");
+              return null;
+            }
+            const warnedGen = seat.watermarkWarnedGen ?? 0;
+            const urgentGen = seat.watermarkUrgentGen ?? 0;
+            if (input.level === "warn" && warnedGen >= input.generation) {
+              db.exec("COMMIT");
+              return null;
+            }
+            if (input.level === "urgent" && urgentGen >= input.generation) {
+              db.exec("COMMIT");
+              return null;
+            }
+            const column =
+              input.level === "urgent" ? "watermark_urgent_gen" : "watermark_warned_gen";
+            db.prepare(
+              `UPDATE project_room_seats SET ${column} = ? WHERE room_id = ? AND seat_id = ?`,
+            ).run(input.generation, input.roomId, input.seatId);
+            const entryId = `entry_${rawId}` as RoomEntryId;
+            const result = db
+              .prepare(
+                `INSERT INTO project_room_entries (
+                  id, room_id, kind, from_seat_id, from_handle,
+                  to_handles_json, woken_handles_json, proposed_wake_handles_json,
+                  proposal_approved_at, visibility, source_thread_id, source_run_id,
+                  run_status, text, created_at
+                ) VALUES (?, ?, 'watermark', ?, ?, '[]', '[]', '[]', NULL, 'room', ?, NULL, NULL, ?, ?)`,
+              )
+              .run(
+                entryId,
+                input.roomId,
+                seat.seatId,
+                seat.handle,
+                seat.threadId,
+                input.text,
+                input.now,
+              );
+            const seq = Number(result.lastInsertRowid);
+            db.prepare("UPDATE project_rooms SET updated_at = ? WHERE id = ?").run(
+              input.now,
+              input.roomId,
+            );
+            const row = db
+              .prepare("SELECT * FROM project_room_entries WHERE seq = ?")
+              .get(seq) as unknown as EntryRow;
+            db.exec("COMMIT");
+            return mapEntry(row);
+          } catch (error) {
+            db.exec("ROLLBACK");
+            throw error;
+          }
+        }),
+      ),
+
+    commitSeatHandoff: (input) =>
+      Effect.flatMap(resolveUuid(), (rawId) =>
+        runSync("commitSeatHandoff", () => {
+          db.exec("BEGIN");
+          try {
+            const seat = readSeat(input.roomId, input.seatId);
+            if (seat === null) {
+              throw new ProjectRoomError({
+                code: "not_found",
+                message: `Seat ${input.seatId} not found in room ${input.roomId}.`,
+              });
+            }
+            const currentGen = seat.contextGeneration ?? 1;
+            if (currentGen !== input.expectedGeneration) {
+              throw new ProjectRoomError({
+                code: "conflict",
+                message: `Seat @${seat.handle} context generation changed during handoff (${currentGen} != ${input.expectedGeneration}).`,
+              });
+            }
+            const nextGen = currentGen + 1;
+            db.prepare(
+              `UPDATE project_room_seats
+               SET context_generation = ?,
+                   watermark_warned_gen = 0,
+                   watermark_urgent_gen = 0,
+                   last_seen_seq = MAX(last_seen_seq, ?),
+                   directory_version_seen = MAX(directory_version_seen, ?)
+               WHERE room_id = ? AND seat_id = ?`,
+            ).run(
+              nextGen,
+              input.lastSeenSeq,
+              input.directoryVersionSeen,
+              input.roomId,
+              input.seatId,
+            );
+            const entryId = `entry_${rawId}` as RoomEntryId;
+            const result = db
+              .prepare(
+                `INSERT INTO project_room_entries (
+                  id, room_id, kind, from_seat_id, from_handle,
+                  to_handles_json, woken_handles_json, proposed_wake_handles_json,
+                  proposal_approved_at, visibility, source_thread_id, source_run_id,
+                  run_status, text, created_at
+                ) VALUES (?, ?, 'system', ?, ?, '[]', '[]', '[]', NULL, 'room', ?, NULL, NULL, ?, ?)`,
+              )
+              .run(
+                entryId,
+                input.roomId,
+                seat.seatId,
+                seat.handle,
+                seat.threadId,
+                input.entryText,
+                input.now,
+              );
+            const seq = Number(result.lastInsertRowid);
+            db.prepare("UPDATE project_rooms SET updated_at = ? WHERE id = ?").run(
+              input.now,
+              input.roomId,
+            );
+            const updatedSeat = readSeat(input.roomId, input.seatId)!;
+            const entryRow = db
+              .prepare("SELECT * FROM project_room_entries WHERE seq = ?")
+              .get(seq) as unknown as EntryRow;
+            db.exec("COMMIT");
+            return { seat: updatedSeat, entry: mapEntry(entryRow) };
+          } catch (error) {
+            db.exec("ROLLBACK");
+            throw error;
+          }
+        }),
+      ),
   };
 }
 

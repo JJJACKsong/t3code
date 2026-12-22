@@ -4034,6 +4034,10 @@ const layerWsRpc = (
             requireRoomService().pipe(Effect.flatMap((rooms) => rooms.stopRoom(input))),
           [PROJECT_ROOM_WS_METHODS.projectRoomArchive]: (input) =>
             requireRoomService().pipe(Effect.flatMap((rooms) => rooms.archiveRoom(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomSendSeat]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.sendSeat(input))),
+          [PROJECT_ROOM_WS_METHODS.projectRoomHandoffSeat]: (input) =>
+            requireRoomService().pipe(Effect.flatMap((rooms) => rooms.handoffSeat(input))),
           [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
             scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
           [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

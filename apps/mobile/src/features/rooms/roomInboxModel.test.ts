@@ -1,0 +1,211 @@
+import {
+  EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  RoomEntryId,
+  RoomHandle,
+  RoomId,
+  RoomSeatId,
+  ThreadId,
+  type ProjectRoomEntry,
+  type ProjectRoomSeatView,
+  type ProjectRoomSnapshot,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  buildMobileRoomPillModel,
+  countOwnerUnreadSummaries,
+  formatMobileRecipientBadge,
+  formatWatermarkBadge,
+  resolveRoomDirectSendTarget,
+  selectTurnSummaryCards,
+  sortRoomSeatsByPriority,
+} from "./roomInboxModel";
+
+const ENV_LOCAL = EnvironmentId.make("env:local");
+const ENV_REMOTE = EnvironmentId.make("env:mac-mini");
+const ROOM_ID = RoomId.make("room:1");
+const PROJ_A = ProjectId.make("proj:a");
+const NOW = IsoDateTime.make("2026-12-22T01:00:00.000Z");
+
+function seat(overrides: Partial<ProjectRoomSeatView>): ProjectRoomSeatView {
+  return {
+    seatId: RoomSeatId.make("seat:lead"),
+    roomId: ROOM_ID,
+    handle: RoomHandle.make("lead"),
+    name: "lead",
+    responsibility: "coord",
+    role: "lead",
+    targetProjectId: PROJ_A,
+    environmentId: ENV_LOCAL,
+    threadId: ThreadId.make("thread:lead"),
+    workspaceMode: "worktree",
+    letCook: true,
+    lastSeenSeq: 0,
+    directoryVersionSeen: 1,
+    createdAt: NOW,
+    threadTitle: "Lead",
+    projectTitle: "repo-a",
+    modelSelection: null,
+    state: "idle",
+    activeRunSummary: null,
+    unreadCount: 0,
+    worktreePath: null,
+    branch: "main",
+    latestTurnSummary: null,
+    pendingRequestCount: 0,
+    ...overrides,
+  };
+}
+
+function entry(seq: number, kind: ProjectRoomEntry["kind"], text: string): ProjectRoomEntry {
+  return {
+    seq,
+    id: RoomEntryId.make(`entry:${seq}`),
+    roomId: ROOM_ID,
+    kind,
+    fromSeatId: null,
+    fromHandle: "director",
+    toHandles: [],
+    wokenHandles: [],
+    proposedWakeHandles: [],
+    proposalApprovedAt: null,
+    visibility: "room",
+    sourceThreadId: ThreadId.make("thread:director"),
+    sourceRunId: null,
+    runStatus: null,
+    text,
+    createdAt: NOW,
+  };
+}
+
+describe("mobile roomInboxModel", () => {
+  it("prioritizes waiting_owner and error seats and formats watermark badges", () => {
+    const sLead = seat({ state: "cooking" });
+    const sErr = seat({
+      seatId: RoomSeatId.make("seat:err"),
+      handle: RoomHandle.make("err"),
+      name: "err",
+      role: "seat",
+      threadId: ThreadId.make("thread:err"),
+      state: "error",
+    });
+    const sWait = seat({
+      seatId: RoomSeatId.make("seat:wait"),
+      handle: RoomHandle.make("wait"),
+      name: "wait",
+      role: "seat",
+      threadId: ThreadId.make("thread:wait"),
+      state: "waiting_owner",
+    });
+    expect(sortRoomSeatsByPriority([sLead, sErr, sWait]).map((s) => s.handle)).toEqual([
+      "wait",
+      "err",
+      "lead",
+    ]);
+    expect(
+      formatWatermarkBadge({
+        usedTokens: 80_000,
+        maxTokens: 100_000,
+        ratio: 0.8,
+        level: "warn",
+        contextGeneration: 2,
+      }),
+    ).toBe("80% · G2");
+    expect(formatWatermarkBadge(undefined)).toBeNull();
+  });
+
+  it("includes watermark alerts in mobile summary cards and unread counts", () => {
+    const entries = [
+      entry(1, "system", "created"),
+      entry(2, "turn_summary", "done"),
+      entry(3, "watermark", "context 78%"),
+    ];
+    const cards = selectTurnSummaryCards(entries, 10);
+    expect(cards.map((e) => e.seq)).toEqual([3, 2]);
+    expect(countOwnerUnreadSummaries(cards, 2)).toBe(1);
+    expect(countOwnerUnreadSummaries(cards, 3)).toBe(0);
+  });
+
+  it("builds pill model for active and archived rooms and resolves remote direct-send targets", () => {
+    const remoteSeat = seat({
+      seatId: RoomSeatId.make("seat:remote"),
+      handle: RoomHandle.make("worker"),
+      name: "worker",
+      role: "seat",
+      environmentId: ENV_REMOTE,
+      threadId: ThreadId.make("thread:remote"),
+      isRemote: true,
+      environmentLabel: "mac-mini",
+      environmentStatus: "offline",
+    });
+    const leadSeat = seat({});
+    const target = resolveRoomDirectSendTarget({
+      activeThreadId: leadSeat.threadId,
+      seats: [leadSeat, remoteSeat],
+      selectedSeatId: remoteSeat.seatId,
+    });
+    expect(target).not.toBeNull();
+    expect(target?.isRedirected).toBe(true);
+    expect(target?.isRemote).toBe(true);
+    expect(target?.environmentStatus).toBe("offline");
+    expect(formatMobileRecipientBadge(target!)).toBe("@worker · mac-mini");
+
+    const snapshot: ProjectRoomSnapshot = {
+      room: {
+        id: ROOM_ID,
+        projectId: PROJ_A,
+        title: "Demo",
+        leadSeatId: leadSeat.seatId,
+        leadThreadId: leadSeat.threadId,
+        directoryVersion: 1,
+        ownerLastReadSeq: 0,
+        whiteboard: "",
+        rules: "",
+        wakePolicy: "bench_only",
+        hopBudgetPerHumanTurn: 2,
+        hopsUsedSinceHuman: 0,
+        createdAt: NOW,
+        updatedAt: NOW,
+        archivedAt: null,
+      },
+      seats: [leadSeat, remoteSeat],
+      entries: [entry(2, "turn_summary", "done")],
+      pendingRequests: [],
+      latestSeq: 2,
+      ownerUnreadCount: 1,
+      leadUnreadCount: 0,
+    };
+    expect(buildMobileRoomPillModel({ detail: snapshot, archivedRoom: null })).toEqual({
+      visible: true,
+      isArchived: false,
+      seatCount: 2,
+      unreadCount: 1,
+      pendingCount: 0,
+      hasAttention: false,
+    });
+    expect(
+      buildMobileRoomPillModel({
+        detail: null,
+        archivedRoom: {
+          room: { ...snapshot.room, archivedAt: NOW },
+          seatCount: 2,
+          workingCount: 0,
+          attentionCount: 0,
+          ownerUnreadCount: 0,
+          latestSeq: 2,
+          leadThreadId: leadSeat.threadId,
+          seatThreadIds: [leadSeat.threadId, remoteSeat.threadId],
+        },
+      }),
+    ).toEqual({
+      visible: true,
+      isArchived: true,
+      seatCount: 2,
+      unreadCount: 0,
+      pendingCount: 0,
+      hasAttention: false,
+    });
+  });
+});

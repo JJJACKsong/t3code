@@ -11,6 +11,10 @@
       "types": "./src/taskboard/index.ts",
       "default": "./src/taskboard/index.ts"
     },
+    "./room-inbox": {
+      "types": "./src/room-inbox.ts",
+      "default": "./src/room-inbox.ts"
+    },
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./list-format": "./src/listFormat.ts",

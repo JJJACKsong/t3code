@@ -197,10 +197,31 @@ const RoomSendSeatTool = Tool.make("t3_room_send_seat", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideRoom);
 
+const RoomHandoffSeatTool = Tool.make("t3_room_handoff_seat", {
+  description: "Reset one room seat with freshContext and a compact capsule. Lead only.",
+  parameters: Schema.Struct({
+    targetHandle: RoomHandle,
+    note: Schema.optional(Schema.String),
+  }),
+  success: Schema.Struct({
+    seatId: RoomSeatId,
+    targetHandle: Schema.String,
+    contextGeneration: PositiveInt,
+    seq: PositiveInt,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: baseDeps,
+})
+  .annotate(Tool.Title, "Hand off room seat")
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideRoom);
+
 export const RoomToolkit = Toolkit.make(
   RoomManageTool,
   RoomReadTool,
   RoomPostTool,
   RoomFeedLeadTool,
   RoomSendSeatTool,
+  RoomHandoffSeatTool,
 );

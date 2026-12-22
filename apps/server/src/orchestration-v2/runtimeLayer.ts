@@ -452,9 +452,12 @@ export const layerProduction = Layer.mergeAll(
   RoomService.layer.pipe(
     Layer.provideMerge(RoomStore.layer),
     Layer.provide(
-      Layer.mergeAll(layerEventSink, layerThreadManagementProvided, layerThreadLaunchProvided).pipe(
-        Layer.provideMerge(Layer.merge(layerProjectService, GitVcsDriver.layer)),
-      ),
+      Layer.mergeAll(
+        layerEventSink,
+        layerThreadManagementProvided,
+        layerThreadLaunchProvided,
+        PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
+      ).pipe(Layer.provideMerge(Layer.merge(layerProjectService, GitVcsDriver.layer))),
     ),
   ),
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),

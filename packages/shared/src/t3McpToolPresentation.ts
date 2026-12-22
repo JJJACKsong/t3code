@@ -428,6 +428,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_room_post: tool(["Post", "Posting", "Posted", "to a project room"], "thread-send"),
   t3_room_feed_lead: tool(["Brief", "Briefing", "Briefed", "the room lead"], "thread-send"),
   t3_room_send_seat: tool(["Message", "Messaging", "Messaged", "a room seat"], "thread-send"),
+  t3_room_handoff_seat: tool(
+    ["Hand off", "Handing off", "Handed off", "a room seat"],
+    "thread-send",
+  ),
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),

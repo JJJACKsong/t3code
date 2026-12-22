@@ -302,7 +302,8 @@ import {
 import { cn, isMacPlatform, newMessageId, randomUUID } from "~/lib/utils";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { RoomRecipientSwitcher, useActiveRoomSeats } from "../room/RoomRecipientSwitcher";
+import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
+import { roomsEnvironment } from "../../state/rooms";
 import { resolveRoomDirectSendTarget } from "../room/roomInbox.logic";
 import type { RoomSeatId } from "@t3tools/contracts";
 import {
@@ -1393,11 +1394,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     selectedModelOptionsForDispatch,
   );
-  const roomSeats = useActiveRoomSeats(environmentId, activeThreadId);
+  const activeRoom = useActiveRoomContext(environmentId, activeThreadId);
+  const roomSeats = activeRoom.seats;
   const [selectedRoomSeatId, setSelectedRoomSeatId] = useState<RoomSeatId | null>(null);
   const startRoomSeatTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: true,
   });
+  const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const activeRoomTarget =
     activeThreadId !== null && roomSeats.length > 1
       ? resolveRoomDirectSendTarget({
@@ -3127,11 +3130,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (directAttachments === null) {
           toastManager.add({
             type: "warning",
-            title: gt`Wait for attachments to finish uploading before sending directly.`,
+            title: m(msg("Wait for attachments to finish uploading, or remove failed uploads.")),
           });
           return true;
         }
         const directText = promptRef.current;
+        const onDirectSendSuccess = () => {
+          if (promptRef.current === directText) {
+            setComposerDraftPrompt(composerDraftTarget, "");
+            promptRef.current = "";
+            setComposerCursor(0);
+          }
+          for (const img of draftImages) {
+            removeComposerDraftImage(attachmentDraftTarget, img.id);
+          }
+          for (const file of draftFiles) {
+            removeComposerDraftFile(attachmentDraftTarget, file.id);
+          }
+          toastManager.add({
+            type: "info",
+            title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
+          });
+        };
+        const onDirectSendFailure = () => {
+          toastManager.add({
+            type: "error",
+            title: m(msg("Failed to send message.")),
+          });
+        };
+        // Route remote seats through projectRoom.sendSeat so offline/unreachable failures preserve the draft.
+        if (targetSeat.isRemote && activeRoom.roomId !== null) {
+          void sendRoomSeat({
+            environmentId,
+            input: {
+              roomId: activeRoom.roomId,
+              seatId: targetSeat.seatId,
+              text: directText,
+              ...(directAttachments.length > 0 ? { attachments: directAttachments } : {}),
+              dispatchMode: targetSeat.letCook ? "queue" : "auto",
+            },
+          }).then((result) => {
+            if (result._tag === "Success") onDirectSendSuccess();
+            else onDirectSendFailure();
+          });
+          return true;
+        }
         // Preserve the target seat's own permissions; never overwrite a read_only seat with lead rights.
         const targetRuntimeMode =
           targetSeat.runtimeMode ??
@@ -3155,28 +3198,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             dispatchMode: targetSeat.letCook ? "queue" : "auto",
           },
         }).then((result) => {
-          if (result._tag === "Success") {
-            if (promptRef.current === directText) {
-              setComposerDraftPrompt(composerDraftTarget, "");
-              promptRef.current = "";
-              setComposerCursor(0);
-            }
-            for (const img of draftImages) {
-              removeComposerDraftImage(attachmentDraftTarget, img.id);
-            }
-            for (const file of draftFiles) {
-              removeComposerDraftFile(attachmentDraftTarget, file.id);
-            }
-            toastManager.add({
-              type: "info",
-              title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
-            });
-          } else {
-            toastManager.add({
-              type: "error",
-              title: gt`Failed to send message directly. Your draft was kept.`,
-            });
-          }
+          if (result._tag === "Success") onDirectSendSuccess();
+          else onDirectSendFailure();
         });
         return true;
       }

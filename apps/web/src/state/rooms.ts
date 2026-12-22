@@ -65,4 +65,12 @@ export const roomsEnvironment = {
     label: "environment-data:project-rooms:archive",
     tag: WS_METHODS.projectRoomArchive,
   }),
+  sendSeat: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:project-rooms:send-seat",
+    tag: WS_METHODS.projectRoomSendSeat,
+  }),
+  handoffSeat: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:project-rooms:handoff-seat",
+    tag: WS_METHODS.projectRoomHandoffSeat,
+  }),
 };

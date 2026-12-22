@@ -1,6 +1,7 @@
 import {
   ROOM_DELTA_MAX_CHARS,
   ROOM_DELTA_MAX_ITEMS,
+  ROOM_HANDOFF_CAPSULE_MAX_CHARS,
   type OrchestrationV2TurnItem,
   type ProjectRoom,
   type ProjectRoomEntry,
@@ -95,7 +96,9 @@ function formatDeltaLine(entry: ProjectRoomEntry): string {
         ? "[待确认]"
         : entry.kind === "lead_feed"
           ? "[汇报]"
-          : "";
+          : entry.kind === "watermark"
+            ? "[水位]"
+            : "";
   const vis = entry.visibility === "private" ? "[私]" : "";
   return `#${entry.seq} @${entry.fromHandle}${vis}${tag}: ${compactText(entry.text, 160)}`;
 }
@@ -184,4 +187,45 @@ export function buildCompactRoomDelta(input: {
   }
   const innerMax = Math.max(0, ROOM_DELTA_MAX_CHARS - header.length - footer.length - 3);
   return `${header}\n${lines.join("\n").slice(0, innerMax)}…\n${footer}`;
+}
+
+/**
+ * Builds a bounded handoff capsule for `freshContext: true` seat renewal on the same thread.
+ * Contains room goal, seat role/responsibility, recent room summaries, and an optional note.
+ */
+export function buildHandoffCapsule(input: {
+  readonly room: Pick<ProjectRoom, "id" | "title" | "whiteboard">;
+  readonly seat: Pick<ProjectRoomSeat, "handle" | "name" | "role" | "responsibility">;
+  readonly recentEntries: ReadonlyArray<ProjectRoomEntry>;
+  readonly note?: string | undefined;
+}): string {
+  const lines: string[] = [
+    `[项目群轻装接棒] 群：${compactText(input.room.title, 120)}`,
+    `你的身份：@${input.seat.name || input.seat.handle}（${input.seat.role === "lead" ? "群主" : "席位"}）`,
+  ];
+  if (input.seat.responsibility.trim().length > 0) {
+    lines.push(`职责：${compactText(input.seat.responsibility, 240)}`);
+  }
+  if (input.room.whiteboard.trim().length > 0) {
+    lines.push(`目标与白板：${compactText(input.room.whiteboard, 360)}`);
+  }
+  if (input.note && input.note.trim().length > 0) {
+    lines.push(`交接备注：${compactText(input.note, 360)}`);
+  }
+  const relevant = input.recentEntries
+    .filter((entry) => entry.visibility === "room" && entry.kind !== "watermark")
+    .slice(-5);
+  if (relevant.length > 0) {
+    lines.push("近期进展：");
+    for (const entry of relevant) {
+      lines.push(`- #${entry.seq} @${entry.fromHandle}: ${compactText(entry.text, 160)}`);
+    }
+  }
+  lines.push("请在新上下文中继续承担以上职责，保持成员间零广播；如需完整记录可调用 t3_room_read。");
+
+  const joined = lines.join("\n");
+  if (joined.length <= ROOM_HANDOFF_CAPSULE_MAX_CHARS) {
+    return joined;
+  }
+  return `${joined.slice(0, ROOM_HANDOFF_CAPSULE_MAX_CHARS - 1).trimEnd()}…`;
 }

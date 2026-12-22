@@ -155,9 +155,17 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   captureComposerDraftInsertion,
   getComposerDraftSnapshot,
+  setComposerDraftText,
   setFreshSessionPending,
   insertComposerDraftText,
 } from "../../state/use-composer-drafts";
+import { useEnvironmentQuery } from "../../state/query";
+import { roomsEnvironment } from "../../state/rooms";
+import { RoomHeaderPill } from "../rooms/RoomHeaderPill";
+import { RoomInboxSheet } from "../rooms/RoomInboxSheet";
+import { RoomRecipientBar } from "../rooms/RoomRecipientBar";
+import { resolveRoomDirectSendTarget } from "../rooms/roomInboxModel";
+import type { RoomSeatId } from "@t3tools/contracts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
@@ -567,6 +575,28 @@ function ThreadDetailBody(
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession, pendingSendOwnerKey } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
+  const roomSubscription = useEnvironmentQuery(
+    !props.draftMode
+      ? roomsEnvironment.subscribe({
+          environmentId: props.environmentId,
+          input: { threadId: props.selectedThread.id },
+        })
+      : null,
+  );
+  const roomDetail = roomSubscription.data?.detail ?? null;
+  const archivedRoom = roomSubscription.data?.archivedRoom ?? null;
+  const roomSeats = roomDetail?.seats ?? [];
+  const [roomInboxOpen, setRoomInboxOpen] = useState(false);
+  const [selectedRoomSeatId, setSelectedRoomSeatId] = useState<RoomSeatId | null>(null);
+  const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
+  const activeRoomTarget =
+    !props.draftMode && roomDetail !== null && roomSeats.length > 1
+      ? resolveRoomDirectSendTarget({
+          activeThreadId: props.selectedThread.id,
+          seats: roomSeats,
+          selectedSeatId: selectedRoomSeatId,
+        })
+      : null;
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
   const devicePreviewCount = useThreadDevicePreviewCount({
@@ -1553,6 +1583,48 @@ function ThreadDetailBody(
   ) => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
+    if (
+      activeRoomTarget !== null &&
+      activeRoomTarget.isRedirected &&
+      roomDetail !== null &&
+      props.composerDraftKey !== null
+    ) {
+      const draft = getComposerDraftSnapshot(props.composerDraftKey);
+      if (draft.attachments.length > 0 && activeRoomTarget.isRemote) {
+        Dialog.alert(
+          gt`无法直投附件`,
+          gt`远端席位暂不支持直接发送附件，请打开对应席位会话发送。草稿已保留。`,
+        );
+        return null;
+      }
+      if (draft.attachments.length > 0) {
+        Dialog.alert(gt`无法直投附件`, gt`请打开对应席位会话发送附件，草稿已保留。`);
+        return null;
+      }
+      if (activeRoomTarget.environmentStatus === "offline") {
+        Dialog.alert(gt`远端席位离线`, gt`目标机器当前离线，草稿已保留。`);
+        return null;
+      }
+      const trimmed = draft.text.trim();
+      if (trimmed.length === 0) return null;
+      const result = await sendRoomSeat({
+        environmentId: props.environmentId,
+        input: {
+          roomId: roomDetail.room.id,
+          seatId: activeRoomTarget.seatId,
+          text: draft.text,
+          dispatchMode: "auto",
+        },
+      });
+      if (result._tag === "Success") {
+        if (getComposerDraftSnapshot(props.composerDraftKey).text === draft.text) {
+          setComposerDraftText(props.composerDraftKey, "");
+        }
+        return null;
+      }
+      Dialog.alert(gt`直投失败`, gt`未能发送到目标席位，草稿已保留。`);
+      return null;
+    }
     const hasUserMessage =
       selectedThreadFeed !== undefined
         ? selectedThreadFeed.some(
@@ -2272,6 +2344,27 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
+                      {!props.draftMode && (roomDetail !== null || archivedRoom !== null) ? (
+                        <View className="px-4 pb-1.5">
+                          <RoomHeaderPill
+                            environmentId={props.environmentId}
+                            detail={roomDetail}
+                            archivedRoom={archivedRoom}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              setRoomInboxOpen(true);
+                            }}
+                          />
+                        </View>
+                      ) : null}
+                      {!props.draftMode && roomDetail !== null && roomSeats.length > 1 ? (
+                        <RoomRecipientBar
+                          activeThreadId={props.selectedThread.id}
+                          seats={roomSeats}
+                          selectedSeatId={selectedRoomSeatId}
+                          onSelectSeatId={setSelectedRoomSeatId}
+                        />
+                      ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
@@ -2381,6 +2474,19 @@ function ThreadDetailBody(
           onClose={() => setGoalSheetThreadKey(null)}
           {...(canResumeGoal ? { onResume: () => void runGoalCommand("/goal resume") } : {})}
           {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
+        />
+      ) : null}
+      {roomInboxOpen && (roomDetail !== null || archivedRoom !== null) ? (
+        <RoomInboxSheet
+          visible={roomInboxOpen}
+          environmentId={props.environmentId}
+          threadId={props.selectedThread.id}
+          detail={roomDetail}
+          archivedRoom={archivedRoom}
+          onClose={() => setRoomInboxOpen(false)}
+          onOpenThread={(target) => {
+            openLinkedThread(target);
+          }}
         />
       ) : null}
     </View>

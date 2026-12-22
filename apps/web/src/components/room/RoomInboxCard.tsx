@@ -19,6 +19,7 @@ import {
   CheckCheckIcon,
   ChevronDownIcon,
   GitBranchIcon,
+  RefreshCwIcon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
@@ -38,6 +39,7 @@ import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalA
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import {
   countOwnerUnreadSummaries,
+  formatWatermarkBadge,
   selectAttentionSeats,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
@@ -210,7 +212,11 @@ function TurnSummaryRow(props: {
     <div
       className={cn(
         "rounded-md border px-2 py-1.5 text-xs",
-        props.unread ? "border-primary/35 bg-primary/5" : "border-border/60 bg-background/40",
+        props.entry.kind === "watermark"
+          ? "border-warning/40 bg-warning/5"
+          : props.unread
+            ? "border-primary/35 bg-primary/5"
+            : "border-border/60 bg-background/40",
       )}
     >
       <div className="flex items-center justify-between gap-1.5">
@@ -265,7 +271,9 @@ export function RoomInboxCard(props: {
   );
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: true });
   const removeSeat = useAtomCommand(roomsEnvironment.removeSeat, { reportFailure: true });
+  const handoffSeat = useAtomCommand(roomsEnvironment.handoffSeat, { reportFailure: true });
   const [collapsed, setCollapsed] = useState(false);
+  const [handingOffSeatId, setHandingOffSeatId] = useState<string | null>(null);
 
   const detail = sub.data?.detail ?? null;
   if (detail === null) return null;
@@ -394,7 +402,7 @@ export function RoomInboxCard(props: {
             {sortedSeats.map((seat) => {
               const openSeat = trigger((intent) => {
                 openSideThread({
-                  threadRef: scopeThreadRef(props.environmentId, seat.threadId),
+                  threadRef: scopeThreadRef(seat.environmentId, seat.threadId),
                   panelRef,
                   intent,
                   navigate: (ref) =>
@@ -404,6 +412,10 @@ export function RoomInboxCard(props: {
                     }),
                 });
               });
+              const watermarkLabel = formatWatermarkBadge(seat.contextWatermark);
+              const watermarkLevel = seat.contextWatermark?.level ?? "ok";
+              const isOffline = seat.environmentStatus === "offline";
+              const isConnecting = seat.environmentStatus === "connecting";
               return (
                 <div
                   key={seat.seatId}
@@ -428,6 +440,20 @@ export function RoomInboxCard(props: {
                             <T>lead</T>
                           </span>
                         ) : null}
+                        {seat.isRemote && seat.environmentLabel ? (
+                          <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
+                            {seat.environmentLabel}
+                          </span>
+                        ) : null}
+                        {isOffline ? (
+                          <span className="shrink-0 rounded bg-destructive/15 px-1 py-px text-3xs text-destructive">
+                            <T>offline</T>
+                          </span>
+                        ) : isConnecting ? (
+                          <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-3xs text-warning-foreground">
+                            <T>connecting</T>
+                          </span>
+                        ) : null}
                       </span>
                       <span className="flex min-w-0 flex-wrap items-center gap-1 text-3xs text-muted-foreground">
                         <span className="truncate">{seat.projectTitle}</span>
@@ -439,28 +465,80 @@ export function RoomInboxCard(props: {
                         ) : (
                           <span>{gt`read-only`}</span>
                         )}
+                        {watermarkLabel ? (
+                          <span
+                            className={cn(
+                              "rounded px-1 py-px font-mono tabular-nums",
+                              watermarkLevel === "urgent"
+                                ? "bg-destructive/15 text-destructive"
+                                : watermarkLevel === "warn"
+                                  ? "bg-warning/20 text-warning-foreground"
+                                  : "bg-muted/70 text-muted-foreground",
+                            )}
+                          >
+                            {watermarkLabel}
+                          </span>
+                        ) : null}
                       </span>
                     </span>
                     <span className="shrink-0 text-2xs text-muted-foreground">
                       {stateBadgeText(seat.state, gt)}
                     </span>
                   </ThreadDetailsControl>
-                  {seat.role !== "lead" && !operateDenied ? (
-                    <span className="opacity-0 transition-opacity group-hover/seat:opacity-100 focus-within:opacity-100">
+                  {!operateDenied ? (
+                    <span
+                      className={cn(
+                        "flex shrink-0 items-center gap-0.5 transition-opacity",
+                        watermarkLevel === "warn" || watermarkLevel === "urgent"
+                          ? "opacity-100"
+                          : "opacity-0 group-hover/seat:opacity-100 focus-within:opacity-100",
+                      )}
+                    >
                       <Button
                         type="button"
                         size="icon-xs"
-                        variant="ghost"
-                        aria-label={gt`Remove seat ${{ name: seat.name || seat.handle }}`}
-                        onClick={() =>
-                          void removeSeat({
+                        variant={
+                          watermarkLevel === "urgent"
+                            ? "destructive"
+                            : watermarkLevel === "warn"
+                              ? "secondary"
+                              : "ghost"
+                        }
+                        disabled={handingOffSeatId === seat.seatId || isOffline}
+                        aria-label={gt`Hand off seat ${{ name: seat.name || seat.handle }}`}
+                        title={gt`Fresh context handoff`}
+                        onClick={() => {
+                          setHandingOffSeatId(seat.seatId);
+                          void handoffSeat({
                             environmentId: props.environmentId,
                             input: { roomId: detail.room.id, seatId: seat.seatId },
-                          })
-                        }
+                          }).finally(() => setHandingOffSeatId(null));
+                        }}
                       >
-                        <XIcon aria-hidden className="size-3" />
+                        <RefreshCwIcon
+                          aria-hidden
+                          className={cn(
+                            "size-3",
+                            handingOffSeatId === seat.seatId && "animate-spin",
+                          )}
+                        />
                       </Button>
+                      {seat.role !== "lead" ? (
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={gt`Remove seat ${{ name: seat.name || seat.handle }}`}
+                          onClick={() =>
+                            void removeSeat({
+                              environmentId: props.environmentId,
+                              input: { roomId: detail.room.id, seatId: seat.seatId },
+                            })
+                          }
+                        >
+                          <XIcon aria-hidden className="size-3" />
+                        </Button>
+                      ) : null}
                     </span>
                   ) : null}
                 </div>

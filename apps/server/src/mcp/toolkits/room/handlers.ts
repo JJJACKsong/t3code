@@ -338,6 +338,43 @@ const handlers = {
       };
     }),
   ),
+
+  t3_room_handoff_seat: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { room, seat, rooms } = yield* resolveCallerRoom("t3_room_handoff_seat");
+      if (seat.role !== "lead") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Only the room lead can trigger t3_room_handoff_seat.",
+        });
+      }
+      const snapshot = yield* rooms
+        .getRoom({ roomId: room.id })
+        .pipe(Effect.mapError(toMcpFailure));
+      const target = snapshot.seats.find(
+        (s) => s.handle.toLowerCase() === input.targetHandle.toLowerCase(),
+      );
+      if (target === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "thread_not_found",
+          message: `Seat @${input.targetHandle} not found in room.`,
+        });
+      }
+      const result = yield* rooms
+        .handoffSeat({
+          roomId: room.id,
+          seatId: target.seatId,
+          note: input.note,
+        })
+        .pipe(Effect.mapError(toMcpFailure));
+      return {
+        seatId: result.seatId,
+        targetHandle: target.handle,
+        contextGeneration: result.contextGeneration,
+        seq: result.entry.seq,
+      };
+    }),
+  ),
 } satisfies McpToolAccess.Handlers<typeof RoomToolkit.tools>;
 
 export const layer = McpToolAccess.toLayer(RoomToolkit, handlers);

@@ -1,4 +1,10 @@
-import type { EnvironmentId, ProjectRoomSeatView, RoomSeatId, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ProjectRoomSeatView,
+  type RoomId,
+  type RoomSeatId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { AtSignIcon } from "lucide-react";
 
@@ -8,10 +14,10 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerControl } from "../chat/ComposerControl";
 import { resolveRoomDirectSendTarget } from "./roomInbox.logic";
 
-export function useActiveRoomSeats(
+export function useActiveRoomContext(
   environmentId: EnvironmentId,
   threadId: ThreadId | null,
-): ReadonlyArray<ProjectRoomSeatView> {
+): { readonly roomId: RoomId | null; readonly seats: ReadonlyArray<ProjectRoomSeatView> } {
   const sub = useEnvironmentQuery(
     threadId !== null
       ? roomsEnvironment.subscribe({
@@ -20,7 +26,10 @@ export function useActiveRoomSeats(
         })
       : null,
   );
-  return sub.data?.detail?.seats ?? [];
+  return {
+    roomId: sub.data?.detail?.room.id ?? null,
+    seats: sub.data?.detail?.seats ?? [],
+  };
 }
 
 /**

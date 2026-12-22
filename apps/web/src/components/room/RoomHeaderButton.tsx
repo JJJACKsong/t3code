@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   normalizeRoomHandle,
+  type EnvironmentId,
   type ProjectId,
   type ProviderInstanceId,
   type RoomWorkspaceMode,
@@ -17,6 +18,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
+import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
 import { useEnvironmentScopeDenied } from "../../state/session";
@@ -85,6 +87,9 @@ export function RoomHeaderButton(props: {
   const providers = (useEnvironmentProviders().get(threadRef.environmentId) ?? []).filter(
     (provider) => provider.enabled && provider.models.length > 0,
   );
+  const linkedEnvironments = [...useLinkedEnvironments(threadRef.environmentId).entries()].map(
+    ([environmentId, label]) => ({ environmentId, label }),
+  );
 
   const createRoom = useAtomCommand(roomsEnvironment.createRoom, { reportFailure: true });
   const addSeat = useAtomCommand(roomsEnvironment.addSeat, { reportFailure: true });
@@ -95,10 +100,15 @@ export function RoomHeaderButton(props: {
   const [addOpen, setAddOpen] = useState(false);
   const [handleInput, setHandleInput] = useState("");
   const [responsibilityInput, setResponsibilityInput] = useState("");
+  const [targetEnvironmentId, setTargetEnvironmentId] = useState<string>("");
   const [targetProjectId, setTargetProjectId] = useState<string>("");
+  const [remoteProjectIdInput, setRemoteProjectIdInput] = useState<string>("");
   const [workspaceMode, setWorkspaceMode] = useState<RoomWorkspaceMode>("read_only");
   const [providerKey, setProviderKey] = useState<string>("");
   const [initialPrompt, setInitialPrompt] = useState("");
+
+  const isRemoteSelected =
+    targetEnvironmentId.length > 0 && targetEnvironmentId !== threadRef.environmentId;
 
   const detail = sub.data?.detail ?? null;
   const archivedRoom = sub.data?.archivedRoom ?? null;
@@ -149,6 +159,13 @@ export function RoomHeaderButton(props: {
       toastManager.add({ type: "warning", title: gt`Enter a role handle` });
       return;
     }
+    const resolvedProjectId = isRemoteSelected
+      ? (remoteProjectIdInput.trim() as ProjectId)
+      : effectiveProjectId;
+    if (isRemoteSelected && !remoteProjectIdInput.trim()) {
+      toastManager.add({ type: "warning", title: gt`Enter target project ID on remote machine` });
+      return;
+    }
     setBusy(true);
     try {
       const existingThreadIds = new Set(seats.map((seat) => seat.threadId));
@@ -159,7 +176,8 @@ export function RoomHeaderButton(props: {
           handle: normalizeRoomHandle(rawHandle),
           name: rawHandle,
           ...(responsibilityInput.trim() ? { responsibility: responsibilityInput.trim() } : {}),
-          ...(effectiveProjectId ? { targetProjectId: effectiveProjectId } : {}),
+          ...(isRemoteSelected ? { environmentId: targetEnvironmentId as EnvironmentId } : {}),
+          ...(resolvedProjectId ? { targetProjectId: resolvedProjectId } : {}),
           workspaceMode,
           modelSelection: {
             instanceId: selectedModelChoice.instanceId as ProviderInstanceId,
@@ -173,11 +191,13 @@ export function RoomHeaderButton(props: {
         setAddOpen(false);
         setHandleInput("");
         setResponsibilityInput("");
+        setTargetEnvironmentId("");
+        setRemoteProjectIdInput("");
         setInitialPrompt("");
         setWorkspaceMode("read_only");
         if (added) {
           openSideThread({
-            threadRef: { environmentId: threadRef.environmentId, threadId: added.threadId },
+            threadRef: { environmentId: added.environmentId, threadId: added.threadId },
             panelRef: threadRef,
             intent: "panel",
             navigate: (targetRef) =>
@@ -336,7 +356,7 @@ export function RoomHeaderButton(props: {
               const isCurrent = seat.threadId === threadRef.threadId;
               const openProps = trigger((intent) => {
                 openSideThread({
-                  threadRef: { environmentId: threadRef.environmentId, threadId: seat.threadId },
+                  threadRef: { environmentId: seat.environmentId, threadId: seat.threadId },
                   panelRef: threadRef,
                   intent,
                   navigate: (targetRef) =>
@@ -447,21 +467,51 @@ export function RoomHeaderButton(props: {
                   placeholder={gt`One-line focus for this seat`}
                 />
               </label>
+              {linkedEnvironments.length > 0 ? (
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-foreground">
+                    <T>Environment</T>
+                  </span>
+                  <select
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                    value={targetEnvironmentId || threadRef.environmentId}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setTargetEnvironmentId(next === threadRef.environmentId ? "" : next);
+                    }}
+                  >
+                    <option value={threadRef.environmentId}>{gt`This machine`}</option>
+                    {linkedEnvironments.map((env) => (
+                      <option key={env.environmentId} value={env.environmentId}>
+                        {env.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label className="flex flex-col gap-1 text-xs">
                 <span className="font-medium text-foreground">
                   <T>Repository</T>
                 </span>
-                <select
-                  className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                  value={effectiveProjectId}
-                  onChange={(event) => setTargetProjectId(event.target.value)}
-                >
-                  {projects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.title}
-                    </option>
-                  ))}
-                </select>
+                {isRemoteSelected ? (
+                  <Input
+                    value={remoteProjectIdInput}
+                    onChange={(event) => setRemoteProjectIdInput(event.target.value)}
+                    placeholder={gt`Remote project ID`}
+                  />
+                ) : (
+                  <select
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                    value={effectiveProjectId}
+                    onChange={(event) => setTargetProjectId(event.target.value)}
+                  >
+                    {projects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </label>
               <label className="flex flex-col gap-1 text-xs">
                 <span className="font-medium text-foreground">

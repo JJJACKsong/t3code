@@ -5,8 +5,10 @@ import {
   EnvironmentId,
   IsoDateTime,
   ProjectId,
+  ProjectRoomError,
   ROOM_DELTA_MAX_CHARS,
   ROOM_DELTA_MAX_ITEMS,
+  ROOM_HANDOFF_CAPSULE_MAX_CHARS,
   RoomHandle,
   RunId,
   ThreadId,
@@ -31,10 +33,13 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   buildCompactRoomDelta,
+  buildHandoffCapsule,
   formatTurnCompleteSummary,
   visibleDeltaEntriesForSeat,
 } from "./RoomDeltaBuilder.ts";
@@ -913,6 +918,357 @@ it.effect(
           );
           expect(summariesAfterLeadEvent.length).toBe(1);
           expect(yield* store.getObserverSequence()).toBeGreaterThanOrEqual(leadLateSeq);
+        }).pipe(Effect.provide(testLayer), Effect.scoped);
+      } finally {
+        db.close();
+      }
+    }),
+);
+
+it.effect(
+  "deduplicates context watermark alerts, requires delivered freshContext handoff, and guards remote seats",
+  () =>
+    Effect.gen(function* () {
+      const { db, store } = makeTestStore();
+      try {
+        const REMOTE_ENV = EnvironmentId.make("env:remote-mac");
+        const REMOTE_PROJ = ProjectId.make("proj:remote");
+        const REMOTE_THREAD = ThreadId.make("thread:remote-worker");
+        const sentCalls: Array<{
+          readonly threadId: ThreadId;
+          readonly freshContext?: boolean | undefined;
+          readonly text: string;
+        }> = [];
+        const peerCalls: Array<{
+          readonly environmentId: EnvironmentId;
+          readonly tool: string;
+          readonly limits: PeerMcpClient.PeerCallLimits;
+          readonly arguments: Record<string, unknown>;
+        }> = [];
+        let failLocalSend = false;
+        let remoteOnline = true;
+        let p2Seq = 0;
+
+        const threadRecords = new Map<string, any>();
+        const makeThread = (id: ThreadId, runtimeMode: string, interactionMode: string) => ({
+          id,
+          projectId: REPO_A,
+          title: String(id),
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+          runtimeMode,
+          interactionMode,
+          modelSelection: { instanceId: "codex", model: "gpt-5" },
+          pullRequests: [],
+          deletedAt: null,
+        });
+
+        const leadThread = ThreadId.make("thread:p2-lead");
+        threadRecords.set(leadThread, {
+          thread: makeThread(leadThread, "full-access", "default"),
+          runs: [],
+          providerThreads: [
+            { id: "pt:p2-lead", contextUsage: { usedTokens: 78_000, maxTokens: 100_000 } },
+          ],
+          providerTurns: [],
+          turnItems: [],
+          runtimeRequests: [],
+        });
+
+        const fakePeerLinks = PeerLinks.PeerLinks.of({
+          get: (envId: EnvironmentId) =>
+            Effect.succeed(
+              envId === REMOTE_ENV
+                ? {
+                    _tag: "Some",
+                    value: {
+                      environmentId: REMOTE_ENV,
+                      label: "Mac mini",
+                      urls: ["http://remote.test"],
+                      access: "full",
+                      linkedAt: DateTime.makeUnsafe("2026-12-22T00:00:00.000Z"),
+                      expiresAt: DateTime.makeUnsafe("2027-12-22T00:00:00.000Z"),
+                      lastReachedAt: null,
+                      lastError: remoteOnline ? null : "connection refused",
+                    },
+                  }
+                : { _tag: "None" },
+            ),
+          resolve: (envId: EnvironmentId) =>
+            remoteOnline && envId === REMOTE_ENV
+              ? Effect.succeed({
+                  link: {
+                    environmentId: REMOTE_ENV,
+                    label: "Mac mini",
+                  },
+                  url: "http://remote.test",
+                  token: "tok",
+                  capabilities: {},
+                })
+              : Effect.fail(
+                  new ProjectRoomError({
+                    code: "orchestration_error",
+                    message: "remote offline",
+                  }),
+                ),
+        } as never);
+
+        const fakePeerMcp = PeerMcpClient.PeerMcpClient.of({
+          call: (input: any) => {
+            peerCalls.push({
+              environmentId: input.environmentId,
+              tool: input.tool,
+              limits: input.limits,
+              arguments: input.arguments,
+            });
+            if (!remoteOnline) {
+              return Effect.fail({
+                _tag: "OrchestratorMcpFailure",
+                code: "orchestration_error",
+                message: "remote offline",
+              } as never);
+            }
+            if (input.tool === "t3_thread_launch") {
+              return Effect.succeed({
+                threadId: REMOTE_THREAD,
+                projectId: REMOTE_PROJ,
+                modelSelection: input.arguments.modelSelection ?? {
+                  instanceId: "codex",
+                  model: "gpt-5",
+                },
+                runId: null,
+                status: "idle",
+              });
+            }
+            if (input.tool === "t3_thread_read") {
+              return Effect.succeed({
+                thread: {
+                  threadId: REMOTE_THREAD,
+                  projectId: REMOTE_PROJ,
+                  title: "@worker · remote",
+                  createdBy: "user",
+                  creationSource: "web",
+                  status: "idle",
+                  latestRunId: null,
+                  activeRunId: null,
+                  providerInstanceId: "codex",
+                  model: "gpt-5",
+                  runtimeMode: "approval-required",
+                  interactionMode: "plan",
+                  linkedPullRequest: null,
+                  titleRegeneration: null,
+                  branch: "main",
+                  worktreePath: null,
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  readOnly: false,
+                },
+                recentRuns: [
+                  {
+                    runId: "run:remote-pre-join",
+                    status: "completed",
+                    completedAt: "1969-12-31T23:59:59.000Z",
+                  },
+                ],
+                items: [],
+                nextPosition: null,
+                hasMore: false,
+              });
+            }
+            return Effect.succeed({
+              threadId: REMOTE_THREAD,
+              messageId: "msg:remote",
+              runId: "run:remote",
+              status: "queued",
+              delivery: "queued",
+            });
+          },
+        } as never);
+
+        const eventPubSub = yield* PubSub.unbounded<any>();
+        const testLayer = RoomService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(RoomStore, store),
+              Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(ENV_ID),
+              } as never),
+              Layer.succeed(PeerLinks.PeerLinks, fakePeerLinks),
+              Layer.succeed(PeerMcpClient.PeerMcpClient, fakePeerMcp),
+              Layer.succeed(ProjectService.ProjectService, {
+                getById: (id: ProjectId) =>
+                  Effect.succeedSome({ id, title: "Repo A", workspaceRoot: "/tmp/repo-a" }),
+              } as never),
+              Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+              Layer.succeed(ThreadLaunchService, {
+                launch: (input: any) => Effect.succeed({ threadId: input.threadId }),
+              } as never),
+              Layer.succeed(ThreadManagement.ThreadManagementService, {
+                getThreadRecords: (id: ThreadId) => Effect.succeed(threadRecords.get(id) ?? null),
+                getThreadShell: (id: ThreadId) =>
+                  Effect.succeed(threadRecords.get(id)?.thread ?? null),
+                sendToThread: (input: any) => {
+                  sentCalls.push({
+                    threadId: input.threadId,
+                    freshContext: input.freshContext,
+                    text: input.text,
+                  });
+                  if (failLocalSend) {
+                    return Effect.fail(
+                      new ProjectRoomError({
+                        code: "orchestration_error",
+                        message: "delivery rejected",
+                      }),
+                    );
+                  }
+                  return Effect.succeed({ delivery: "queued" });
+                },
+                interruptThread: () => Effect.void,
+              } as never),
+              Layer.succeed(EventSink.EventSinkV2, {
+                latestSequence: () => Effect.succeed(1),
+                stream: () => Stream.fromPubSub(eventPubSub),
+              } as never),
+              Layer.succeed(SecureRandom.SecureRandom, {
+                uuidV4: () => Effect.sync(() => `p2-${++p2Seq}`),
+              } as never),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* RoomService.RoomService;
+          const created = yield* service.createRoom({
+            threadId: leadThread,
+            title: "Phase 2 Room",
+            whiteboard: "Ship watermark, handoff, remote seats",
+          });
+          const roomId = created.room.id;
+          const leadSeat = created.seats[0]!;
+
+          // 1. Watermark alert deduplication per generation (warn at 78%, then urgent at 88%).
+          const w1 = yield* store.recordWatermarkAlertOnce({
+            roomId,
+            seatId: leadSeat.seatId,
+            level: "warn",
+            generation: 1,
+            text: "warn 78%",
+            now: NOW,
+          });
+          const w1Dup = yield* store.recordWatermarkAlertOnce({
+            roomId,
+            seatId: leadSeat.seatId,
+            level: "warn",
+            generation: 1,
+            text: "warn 78% dup",
+            now: NOW,
+          });
+          const wUrgent = yield* store.recordWatermarkAlertOnce({
+            roomId,
+            seatId: leadSeat.seatId,
+            level: "urgent",
+            generation: 1,
+            text: "urgent 88%",
+            now: NOW,
+          });
+          const wUrgentDup = yield* store.recordWatermarkAlertOnce({
+            roomId,
+            seatId: leadSeat.seatId,
+            level: "urgent",
+            generation: 1,
+            text: "urgent 88% dup",
+            now: NOW,
+          });
+          expect(w1).not.toBeNull();
+          expect(w1Dup).toBeNull();
+          expect(wUrgent).not.toBeNull();
+          expect(wUrgentDup).toBeNull();
+
+          // Capsule stays strictly bounded.
+          const capsule = buildHandoffCapsule({
+            room: created.room,
+            seat: leadSeat,
+            recentEntries: created.entries,
+            note: "A".repeat(3_000),
+          });
+          expect(capsule.length).toBeLessThanOrEqual(ROOM_HANDOFF_CAPSULE_MAX_CHARS);
+
+          // 2. Failed handoff MUST NOT bump contextGeneration or reset alerts.
+          failLocalSend = true;
+          const failedHandoff = yield* Effect.exit(
+            service.handoffSeat({ roomId, seatId: leadSeat.seatId, note: "try 1" }),
+          );
+          expect(Exit.isFailure(failedHandoff)).toBe(true);
+          const afterFailSeat = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === leadSeat.seatId,
+          )!;
+          expect(afterFailSeat.contextGeneration).toBe(1);
+          expect(afterFailSeat.watermarkWarnedGen).toBe(1);
+          expect(afterFailSeat.lastSeenSeq).toBe(leadSeat.lastSeenSeq);
+
+          // 3. Successful handoff sends freshContext: true, bumps generation, resets alerts.
+          failLocalSend = false;
+          const okHandoff = yield* service.handoffSeat({
+            roomId,
+            seatId: leadSeat.seatId,
+            note: "resume cleanly",
+          });
+          expect(okHandoff.contextGeneration).toBe(2);
+          expect(sentCalls.at(-1)?.freshContext).toBe(true);
+          const afterOkSeat = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === leadSeat.seatId,
+          )!;
+          expect(afterOkSeat.watermarkWarnedGen).toBe(0);
+          expect(afterOkSeat.watermarkUrgentGen).toBe(0);
+          expect(okHandoff.entry.text).toContain("已轻装接棒");
+
+          // After generation bump, warn can fire again once for G2.
+          const wGen2 = yield* store.recordWatermarkAlertOnce({
+            roomId,
+            seatId: leadSeat.seatId,
+            level: "warn",
+            generation: 2,
+            text: "warn G2",
+            now: NOW,
+          });
+          expect(wGen2).not.toBeNull();
+
+          // 4. Remote read_only seat launches with approval-required + plan and blocks pre-join runs.
+          const withRemote = yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("worker"),
+            environmentId: REMOTE_ENV,
+            targetProjectId: REMOTE_PROJ,
+            workspaceMode: "read_only",
+          });
+          const launchCall = peerCalls.find((c) => c.tool === "t3_thread_launch");
+          expect(launchCall?.limits).toEqual({
+            runtimeMode: "approval-required",
+            interactionMode: "plan",
+          });
+          const remoteSeat = withRemote.seats.find((s) => s.handle === "worker")!;
+          expect(remoteSeat.isRemote).toBe(true);
+          expect(remoteSeat.environmentLabel).toBe("Mac mini");
+          expect(remoteSeat.environmentStatus).toBe("online");
+          expect(
+            (yield* store.listEntries({ roomId })).filter(
+              (e) => e.kind === "turn_summary" && e.sourceThreadId === REMOTE_THREAD,
+            ).length,
+          ).toBe(0);
+
+          // 5. Offline remote seat fails explicitly on sendSeat and handoffSeat without advancing gen.
+          remoteOnline = false;
+          const offlineSend = yield* Effect.exit(
+            service.sendSeat({ roomId, seatId: remoteSeat.seatId, text: "hello" }),
+          );
+          expect(Exit.isFailure(offlineSend)).toBe(true);
+          const offlineHandoff = yield* Effect.exit(
+            service.handoffSeat({ roomId, seatId: remoteSeat.seatId, note: "offline" }),
+          );
+          expect(Exit.isFailure(offlineHandoff)).toBe(true);
+          const remoteSeatAfter = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === remoteSeat.seatId,
+          )!;
+          expect(remoteSeatAfter.contextGeneration).toBe(1);
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       } finally {
         db.close();
