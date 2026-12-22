@@ -108,6 +108,9 @@ it.effect("restricts t3_room_handoff_seat to the room lead", () =>
             return Effect.succeed({
               seatId: input.seatId,
               contextGeneration: 2,
+              status: "completed" as const,
+              runId: "run:handoff-1",
+              contextMode: "handoff" as const,
               entry: { seq: 1 },
             });
           },
@@ -133,9 +136,9 @@ it.effect("restricts t3_room_handoff_seat to the room lead", () =>
         issuedAt: 0,
       });
 
-      const invoke = (threadId: ThreadId) =>
+      const invoke = (threadId: ThreadId, targetHandle = "worker") =>
         toolkit
-          .handle("t3_room_handoff_seat", { targetHandle: "worker", note: "fresh start" } as never)
+          .handle("t3_room_handoff_seat", { targetHandle, note: "fresh start" } as never)
           .pipe(
             Stream.unwrap,
             Stream.run(Sink.last()),
@@ -148,11 +151,18 @@ it.effect("restricts t3_room_handoff_seat to the room lead", () =>
       expect(denied.result).toMatchObject({ code: "capability_denied" });
       expect(handoffCalls).toHaveLength(0);
 
+      const selfHandoff = yield* invoke(LEAD_THREAD, "lead");
+      expect(selfHandoff.result).toMatchObject({ code: "invalid_request" });
+      expect(handoffCalls).toHaveLength(0);
+
       const allowed = yield* invoke(LEAD_THREAD);
       expect(allowed.result).toMatchObject({
         seatId: workerSeat.seatId,
         targetHandle: "worker",
         contextGeneration: 2,
+        status: "completed",
+        runId: "run:handoff-1",
+        contextMode: "handoff",
         seq: 1,
       });
       expect(handoffCalls).toEqual([workerSeat.seatId]);

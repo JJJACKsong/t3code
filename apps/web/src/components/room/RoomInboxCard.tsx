@@ -463,6 +463,8 @@ export function RoomInboxCard(props: {
                             <GitBranchIcon aria-hidden className="size-2.5" />
                             <span>{seat.branch ?? gt`worktree`}</span>
                           </span>
+                        ) : seat.workspaceMode === "local" ? (
+                          <span>{gt`local`}</span>
                         ) : (
                           <span>{gt`read-only`}</span>
                         )}

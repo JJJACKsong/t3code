@@ -395,7 +395,9 @@ export function RoomHeaderButton(props: {
                         ? gt({ context: "room lead role" })`lead`
                         : seat.workspaceMode === "worktree"
                           ? gt({ context: "room seat workspace mode" })`worktree`
-                          : gt({ context: "read-only room seat badge" })`RO`}
+                          : seat.workspaceMode === "local"
+                            ? gt({ context: "local root room seat badge" })`local`
+                            : gt({ context: "read-only room seat badge" })`RO`}
                   </span>
                 </MenuItem>
               );
@@ -534,6 +536,7 @@ export function RoomHeaderButton(props: {
                   onChange={(event) => setWorkspaceMode(event.target.value as RoomWorkspaceMode)}
                 >
                   <option value="read_only">{gt`Read-only shared directory`}</option>
+                  <option value="local">{gt`Local project root`}</option>
                   <option value="worktree">{gt`Isolated git worktree`}</option>
                 </select>
               </label>

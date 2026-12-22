@@ -41,10 +41,31 @@ export function selectTurnSummaryCards(
   entries: ReadonlyArray<ProjectRoomEntry>,
   limit = 12,
 ): ProjectRoomEntry[] {
-  return entries
+  return dedupeRoomEntriesBySourceRunId(entries)
     .filter((entry) => entry.kind === "turn_summary" || entry.kind === "watermark")
     .slice(-limit)
     .reverse();
+}
+
+/**
+ * Deduplicates room entries sharing the same `(sourceThreadId, sourceRunId)` so an explicit
+ * `agent_post` / `lead_feed` wins over a duplicate auto-projected `turn_summary`.
+ */
+export function dedupeRoomEntriesBySourceRunId(
+  entries: ReadonlyArray<ProjectRoomEntry>,
+): ProjectRoomEntry[] {
+  const explicitByKey = new Set<string>();
+  for (const entry of entries) {
+    if (entry.sourceRunId !== null && (entry.kind === "agent_post" || entry.kind === "lead_feed")) {
+      explicitByKey.add(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}`);
+    }
+  }
+  return entries.filter((entry) => {
+    if (entry.kind !== "turn_summary" || entry.sourceRunId === null) {
+      return true;
+    }
+    return !explicitByKey.has(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}`);
+  });
 }
 
 export function countOwnerUnreadSummaries(

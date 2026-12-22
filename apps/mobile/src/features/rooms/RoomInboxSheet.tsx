@@ -186,7 +186,11 @@ function SeatRow(props: {
             ) : null}
             <View className="rounded-full border border-border-subtle bg-muted px-1.5 py-0.5">
               <AppText className="text-3xs text-foreground-muted">
-                {props.seat.workspaceMode === "worktree" ? gt`Worktree` : gt`Read-only`}
+                {props.seat.workspaceMode === "worktree"
+                  ? gt`Worktree`
+                  : props.seat.workspaceMode === "local"
+                    ? gt`Local`
+                    : gt`Read-only`}
               </AppText>
             </View>
             {props.seat.isRemote && props.seat.environmentLabel ? (

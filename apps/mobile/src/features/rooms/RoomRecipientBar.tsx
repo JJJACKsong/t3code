@@ -73,6 +73,8 @@ export function RoomRecipientBar(props: {
               </AppText>
               {seat.workspaceMode === "read_only" ? (
                 <AppText className="text-3xs text-foreground-muted">{gt`Read-only`}</AppText>
+              ) : seat.workspaceMode === "local" ? (
+                <AppText className="text-3xs text-foreground-muted">{gt`Local`}</AppText>
               ) : null}
               {isOffline ? (
                 <AppText className="text-3xs text-danger-foreground">{gt`Offline`}</AppText>

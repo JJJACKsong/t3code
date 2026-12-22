@@ -14,6 +14,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as RoomService from "../../../room/RoomService.ts";
 import * as RoomStore from "../../../room/RoomStore.ts";
+import { makeOptionalRoomWorkflowBridge } from "../../../room/RoomWorkflowBridge.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { RoomToolkit } from "./tools.ts";
@@ -108,23 +109,78 @@ const handlers = {
       }
 
       if (
-        existing !== null &&
-        (input.title !== undefined ||
-          input.whiteboard !== undefined ||
-          input.rules !== undefined ||
-          input.wakePolicy !== undefined ||
-          input.hopBudgetPerHumanTurn !== undefined)
+        input.title !== undefined ||
+        input.whiteboard !== undefined ||
+        input.rules !== undefined ||
+        input.wakePolicy !== undefined ||
+        input.hopBudgetPerHumanTurn !== undefined ||
+        input.contextPolicy !== undefined ||
+        input.paused !== undefined ||
+        input.pauseReason !== undefined
       ) {
+        if (
+          existing !== null ||
+          input.contextPolicy !== undefined ||
+          input.paused !== undefined ||
+          input.pauseReason !== undefined
+        ) {
+          yield* rooms
+            .updateRoom({
+              roomId,
+              ...(input.title === undefined ? {} : { title: input.title }),
+              ...(input.whiteboard === undefined ? {} : { whiteboard: input.whiteboard }),
+              ...(input.rules === undefined ? {} : { rules: input.rules }),
+              ...(input.wakePolicy === undefined ? {} : { wakePolicy: input.wakePolicy }),
+              ...(input.hopBudgetPerHumanTurn === undefined
+                ? {}
+                : { hopBudgetPerHumanTurn: input.hopBudgetPerHumanTurn }),
+              ...(input.contextPolicy === undefined ? {} : { contextPolicy: input.contextPolicy }),
+              ...(input.paused === undefined ? {} : { paused: input.paused }),
+              ...(input.pauseReason === undefined ? {} : { pauseReason: input.pauseReason }),
+            })
+            .pipe(Effect.mapError(toMcpFailure));
+        }
+      }
+
+      if (input.leadLetCook !== undefined) {
+        const snapshot = yield* rooms.getRoom({ roomId }).pipe(Effect.mapError(toMcpFailure));
         yield* rooms
-          .updateRoom({
+          .updateSeat({
             roomId,
-            ...(input.title === undefined ? {} : { title: input.title }),
-            ...(input.whiteboard === undefined ? {} : { whiteboard: input.whiteboard }),
-            ...(input.rules === undefined ? {} : { rules: input.rules }),
-            ...(input.wakePolicy === undefined ? {} : { wakePolicy: input.wakePolicy }),
-            ...(input.hopBudgetPerHumanTurn === undefined
+            seatId: snapshot.room.leadSeatId,
+            letCook: input.leadLetCook,
+          })
+          .pipe(Effect.mapError(toMcpFailure));
+      }
+
+      if (input.updateSeat !== undefined) {
+        const snapshot = yield* rooms.getRoom({ roomId }).pipe(Effect.mapError(toMcpFailure));
+        const target = snapshot.seats.find(
+          (s) => s.handle.toLowerCase() === input.updateSeat!.handle.toLowerCase(),
+        );
+        if (!target) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Seat @${input.updateSeat.handle} not found in room.`,
+          });
+        }
+        yield* rooms
+          .updateSeat({
+            roomId,
+            seatId: target.seatId,
+            ...(input.updateSeat.name === undefined ? {} : { name: input.updateSeat.name }),
+            ...(input.updateSeat.responsibility === undefined
               ? {}
-              : { hopBudgetPerHumanTurn: input.hopBudgetPerHumanTurn }),
+              : { responsibility: input.updateSeat.responsibility }),
+            ...(input.updateSeat.letCook === undefined
+              ? {}
+              : { letCook: input.updateSeat.letCook }),
+            ...(input.updateSeat.contextPolicy === undefined
+              ? {}
+              : { contextPolicy: input.updateSeat.contextPolicy }),
+            ...(input.updateSeat.handoffCard === undefined
+              ? {}
+              : { handoffCard: input.updateSeat.handoffCard }),
           })
           .pipe(Effect.mapError(toMcpFailure));
       }
@@ -210,8 +266,11 @@ const handlers = {
         roomId: finalSnapshot.room.id,
         title: finalSnapshot.room.title,
         archived: finalSnapshot.room.archivedAt !== null,
+        paused: finalSnapshot.room.pausedAt != null,
+        pauseReason: finalSnapshot.room.pauseReason ?? null,
         directoryVersion: finalSnapshot.room.directoryVersion,
         wakePolicy: finalSnapshot.room.wakePolicy,
+        hopBudgetPerHumanTurn: finalSnapshot.room.hopBudgetPerHumanTurn,
         seats: finalSnapshot.seats.map((s) => ({
           seatId: s.seatId,
           handle: s.handle,
@@ -293,6 +352,8 @@ const handlers = {
           toHandles: input.toHandles,
           visibility: input.visibility,
           wakeMode: input.wake,
+          ...(input.sourceRunId === undefined ? {} : { sourceRunId: input.sourceRunId }),
+          ...(input.artifactRefs === undefined ? {} : { artifactRefs: input.artifactRefs }),
         })
         .pipe(Effect.mapError(toMcpFailure));
       return {
@@ -314,6 +375,8 @@ const handlers = {
           summary: input.summary,
           mode: input.mode,
           pinToWhiteboard: input.pinToWhiteboard,
+          ...(input.sourceRunId === undefined ? {} : { sourceRunId: input.sourceRunId }),
+          ...(input.artifactRefs === undefined ? {} : { artifactRefs: input.artifactRefs }),
         })
         .pipe(Effect.mapError(toMcpFailure));
       return {
@@ -367,18 +430,156 @@ const handlers = {
           message: `Seat @${input.targetHandle} not found in room.`,
         });
       }
+      if (target.seatId === seat.seatId) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The room lead cannot hand off itself via t3_room_handoff_seat.",
+        });
+      }
+      const contextMode = input.contextMode ?? "handoff";
       const result = yield* rooms
         .handoffSeat({
           roomId: room.id,
           seatId: target.seatId,
           note: input.note,
+          contextMode,
+          ...(input.handoffCard === undefined ? {} : { handoffCard: input.handoffCard }),
+          ...(input.artifactRefs === undefined ? {} : { artifactRefs: input.artifactRefs }),
         })
         .pipe(Effect.mapError(toMcpFailure));
       return {
         seatId: result.seatId,
         targetHandle: target.handle,
         contextGeneration: result.contextGeneration,
+        status: result.status ?? "completed",
+        runId: result.runId ?? null,
+        contextMode: result.contextMode ?? contextMode,
         seq: result.entry.seq,
+      };
+    }),
+  ),
+
+  t3_room_workflow: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { scope, room } = yield* resolveCallerRoom("t3_room_workflow");
+      const storeOpt = yield* Effect.serviceOption(RoomStore.RoomStore);
+      if (Option.isNone(storeOpt)) {
+        return yield* unavailableRooms();
+      }
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const bridge = yield* makeOptionalRoomWorkflowBridge({
+        roomStore: storeOpt.value,
+        localEnvironmentId: scope.environmentId,
+        threads,
+      });
+      if (bridge === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message:
+            'Workflows service is not mounted in this server runtime. Enable Settings → Labs → Workflows or set "workflowsEnabled": true in userdata/settings.json.',
+        });
+      }
+
+      let data: unknown;
+      if (input.action === "start") {
+        if (!input.workflow || !input.idempotencyKey) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "start requires workflow and idempotencyKey.",
+          });
+        }
+        data = yield* bridge
+          .startWorkflow({
+            roomId: room.id,
+            workflow: input.workflow,
+            input: input.input ?? {},
+            idempotencyKey: input.idempotencyKey,
+            version: input.version,
+            artifactRefs: input.artifactRefs,
+          })
+          .pipe(Effect.mapError(toMcpFailure));
+      } else if (input.action === "get") {
+        if (!input.runId) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "get requires runId.",
+          });
+        }
+        data = yield* bridge
+          .getWorkflow({ roomId: room.id, runId: input.runId })
+          .pipe(Effect.mapError(toMcpFailure));
+      } else if (input.action === "list") {
+        data = yield* bridge
+          .listWorkflows({
+            roomId: room.id,
+            status: input.status as never,
+            limit: input.limit,
+          })
+          .pipe(Effect.mapError(toMcpFailure));
+      } else if (input.action === "pause") {
+        if (!input.runId) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "pause requires runId.",
+          });
+        }
+        data = yield* bridge
+          .pauseWorkflow({ roomId: room.id, runId: input.runId, reason: input.reason })
+          .pipe(Effect.mapError(toMcpFailure));
+      } else if (input.action === "resume") {
+        if (!input.runId) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "resume requires runId.",
+          });
+        }
+        data = yield* bridge
+          .resumeWorkflow({ roomId: room.id, runId: input.runId })
+          .pipe(Effect.mapError(toMcpFailure));
+      } else if (input.action === "cancel") {
+        if (!input.runId) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "cancel requires runId.",
+          });
+        }
+        data = yield* bridge
+          .cancelWorkflow({ roomId: room.id, runId: input.runId, reason: input.reason })
+          .pipe(Effect.mapError(toMcpFailure));
+      } else if (input.action === "project") {
+        if (!input.runId) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "project requires runId.",
+          });
+        }
+        data = yield* bridge
+          .projectRunEvents({
+            roomId: room.id,
+            runId: input.runId,
+            artifactRefs: input.artifactRefs,
+          })
+          .pipe(Effect.mapError(toMcpFailure));
+      } else {
+        if (!input.targetHandle) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "resolve_seat requires targetHandle.",
+          });
+        }
+        data = yield* bridge
+          .resolveStepTarget({
+            roomId: room.id,
+            handle: input.targetHandle,
+            executionMode: input.executionMode,
+          })
+          .pipe(Effect.mapError(toMcpFailure));
+      }
+
+      return {
+        action: input.action,
+        roomId: room.id,
+        data: data as never,
       };
     }),
   ),

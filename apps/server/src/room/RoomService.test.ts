@@ -9,6 +9,7 @@ import {
   ROOM_DELTA_MAX_CHARS,
   ROOM_DELTA_MAX_ITEMS,
   ROOM_HANDOFF_CAPSULE_MAX_CHARS,
+  ROOM_HANDOFF_CARD_MAX_CHARS,
   RoomHandle,
   RunId,
   ThreadId,
@@ -39,9 +40,14 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
+  buildBoundedSeatHandoffCard,
+  buildCleanDispatchPrompt,
   buildCompactRoomDelta,
   buildHandoffCapsule,
+  buildHandoffCapsuleV2,
   buildHandoffCapsuleWithSeqs,
+  dedupeRoomEntriesBySourceRunId,
+  evaluateSeatContextLifecycle,
   formatTurnCompleteSummary,
   visibleDeltaEntriesForSeat,
 } from "./RoomDeltaBuilder.ts";
@@ -51,6 +57,7 @@ import {
   appendRoomDeltaForProviderTurn,
   prepareRoomDeltaForProviderTurn,
 } from "./RoomTurnContext.ts";
+import { makeRoomWorkflowBridge } from "./RoomWorkflowBridge.ts";
 
 const NOW = IsoDateTime.make("2026-12-21T16:00:00.000Z");
 const ENV_ID = EnvironmentId.make("env:local");
@@ -748,6 +755,7 @@ it.effect(
                     ? Effect.fail({ _tag: "ProviderOffline", message: "provider offline" })
                     : Effect.sync(() => {
                         sentCalls.push({ threadId: input.threadId, text: input.text });
+                        return { delivery: "started", run: { id: `run:mock-${sentCalls.length}` } };
                       }),
                 interruptThread: () => Effect.void,
               } as never),
@@ -1141,7 +1149,7 @@ it.effect(
                       }),
                     );
                   }
-                  return Effect.succeed({ delivery: "started", runId: "run:local-handoff" });
+                  return Effect.succeed({ delivery: "started", run: { id: "run:local-handoff" } });
                 },
                 interruptThread: () => Effect.void,
               } as never),
@@ -1567,7 +1575,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                     text: input.text,
                     freshContext: input.freshContext,
                   });
-                  return { delivery: localSendDelivery, runId: "run:local-handoff" };
+                  return { delivery: localSendDelivery, run: { id: "run:local-handoff" } };
                 }),
               interruptThread: () =>
                 Effect.fail(
@@ -1831,4 +1839,623 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
       hostB.db.close();
     }
   }),
+);
+
+it.effect(
+  "Phase 1: queued handoff run.id reconciliation, clean/handoff card isolation, 400K/idle lifecycle",
+  () =>
+    Effect.gen(function* () {
+      const { db, store } = makeTestStore();
+      try {
+        const eventPubSub = yield* PubSub.unbounded<any>();
+        const observerReady = yield* Deferred.make<void>();
+        const sentCalls: Array<{
+          readonly threadId: ThreadId;
+          readonly commandId: string;
+          readonly messageId: string;
+          readonly text: string;
+          readonly freshContext?: boolean | undefined;
+        }> = [];
+        const threadRecords = new Map<string, any>();
+        let nextRunNum = 0;
+        let sendDeliveryMode: "started" | "queued" = "queued";
+
+        const makeThread = (
+          id: ThreadId,
+          worktreePath: string | null = null,
+          runtimeMode = "full-access",
+          interactionMode = "default",
+        ) => ({
+          id,
+          projectId: REPO_A,
+          title: String(id),
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+          runtimeMode,
+          interactionMode,
+          worktreePath,
+          branch: worktreePath ? "feat/lead" : null,
+          modelSelection: { instanceId: "codex", model: "gpt-5" },
+          pullRequests: [],
+          deletedAt: null,
+        });
+
+        const leadThread = ThreadId.make("thread:p1-lead-wt");
+        threadRecords.set(leadThread, {
+          thread: makeThread(leadThread, "/tmp/wt-lead"),
+          runs: [],
+          messages: [],
+          providerThreads: [
+            {
+              id: "pt:lead-1",
+              status: "open",
+              contextUsage: { usedTokens: 10_000, maxTokens: 1_000_000 },
+            },
+          ],
+          providerTurns: [],
+          turnItems: [],
+          runtimeRequests: [],
+        });
+
+        let seq = 0;
+        const launchedStrategies: Array<{
+          readonly threadId: ThreadId;
+          readonly strategy: any;
+          readonly runtimeMode: string;
+          readonly interactionMode: string;
+        }> = [];
+
+        const testLayer = RoomService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(RoomStore, store),
+              Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(ENV_ID),
+              } as never),
+              Layer.succeed(ProjectService.ProjectService, {
+                getById: (id: ProjectId) =>
+                  Effect.succeedSome({ id, title: "Repo A", workspaceRoot: "/tmp/repo-a" }),
+              } as never),
+              Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+              Layer.succeed(ThreadLaunchService, {
+                launch: (input: any) => {
+                  launchedStrategies.push({
+                    threadId: input.threadId,
+                    strategy: input.workspaceStrategy,
+                    runtimeMode: input.runtimeMode,
+                    interactionMode: input.interactionMode,
+                  });
+                  threadRecords.set(input.threadId, {
+                    thread: makeThread(
+                      input.threadId,
+                      input.workspaceStrategy?.type === "worktree" ? "/tmp/wt-new" : null,
+                      input.runtimeMode,
+                      input.interactionMode,
+                    ),
+                    runs: [],
+                    messages: [],
+                    providerThreads: [
+                      {
+                        id: `pt:${input.threadId}`,
+                        status: "open",
+                        contextUsage: { usedTokens: 10_000, maxTokens: 1_000_000 },
+                      },
+                    ],
+                    providerTurns: [],
+                    turnItems: [],
+                    runtimeRequests: [],
+                  });
+                  return Effect.succeed({ threadId: input.threadId });
+                },
+              } as never),
+              Layer.succeed(ThreadManagement.ThreadManagementService, {
+                getThreadRecords: (id: ThreadId) => Effect.succeed(threadRecords.get(id) ?? null),
+                getThreadShell: (id: ThreadId) =>
+                  Effect.succeed(threadRecords.get(id)?.thread ?? null),
+                sendToThread: (input: any) => {
+                  const runId = RunId.make(`run:p1-${++nextRunNum}`);
+                  sentCalls.push({
+                    threadId: input.threadId,
+                    commandId: String(input.commandId),
+                    messageId: String(input.messageId),
+                    text: input.text,
+                    freshContext: input.freshContext,
+                  });
+                  const rec = threadRecords.get(input.threadId);
+                  if (rec) {
+                    rec.messages.push({ id: String(input.messageId), runId });
+                    rec.runs.push({
+                      id: runId,
+                      ordinal: rec.runs.length + 1,
+                      status: sendDeliveryMode === "queued" ? "queued" : "completed",
+                      userMessageId: String(input.messageId),
+                    });
+                  }
+                  return Effect.succeed({ delivery: sendDeliveryMode, run: { id: runId } });
+                },
+                interruptThread: () => Effect.void,
+              } as never),
+              Layer.succeed(EventSink.EventSinkV2, {
+                latestSequence: () => Effect.succeed(1),
+                stream: () =>
+                  Stream.unwrap(
+                    Effect.gen(function* () {
+                      const sub = yield* PubSub.subscribe(eventPubSub);
+                      yield* Deferred.succeed(observerReady, undefined);
+                      return Stream.fromSubscription(sub);
+                    }),
+                  ),
+              } as never),
+              Layer.succeed(SecureRandom.SecureRandom, {
+                uuidV4: () => Effect.sync(() => `p1-${++seq}`),
+              } as never),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* RoomService.RoomService;
+          const created = yield* service.createRoom({
+            threadId: leadThread,
+            title: "Phase 1 Room",
+            whiteboard: "OLD_SECRET_WHITEBOARD_FRAGMENT",
+            wakePolicy: "assisted",
+            hopBudgetPerHumanTurn: 4,
+          });
+          const roomId = created.room.id;
+
+          // Scenario 3: `local` seats bind explicitly to project root (NEVER inherit lead worktree).
+          const afterLocal1 = yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("local-a"),
+            workspaceMode: "local",
+            responsibility: "负责主目录修改 A",
+            modelSelection: { instanceId: "codex" as any, model: "gpt-5" },
+          });
+          const afterLocal2 = yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("local-b"),
+            workspaceMode: "local",
+            responsibility: "负责主目录修改 B",
+            modelSelection: { instanceId: "codex" as any, model: "gpt-5" },
+          });
+          expect(launchedStrategies[0]?.strategy).toEqual({ type: "root" });
+          expect(launchedStrategies[0]?.runtimeMode).toBe("full-access");
+          expect(launchedStrategies[0]?.interactionMode).toBe("default");
+          expect(launchedStrategies[1]?.strategy).toEqual({ type: "root" });
+
+          const seatA = afterLocal1.seats.find((s) => s.handle === "local-a")!;
+          const seatB = afterLocal2.seats.find((s) => s.handle === "local-b")!;
+
+          // Attaching a worktree thread as `local` MUST fail policy validation.
+          const wtThread = ThreadId.make("thread:wrong-wt");
+          threadRecords.set(wtThread, {
+            thread: makeThread(wtThread, "/tmp/wt-other"),
+            runs: [],
+            messages: [],
+            providerThreads: [],
+            providerTurns: [],
+            turnItems: [],
+            runtimeRequests: [],
+          });
+          const badLocalAttach = yield* Effect.exit(
+            service.addSeat({
+              roomId,
+              handle: RoomHandle.make("bad-local"),
+              threadId: wtThread,
+              workspaceMode: "local",
+            }),
+          );
+          expect(Exit.isFailure(badLocalAttach)).toBe(true);
+
+          // Record noise entries that MUST NOT leak into `clean` or `handoff` V2 capsules.
+          yield* store.appendEntry({
+            roomId,
+            kind: "agent_post",
+            fromHandle: "someone",
+            toHandles: [],
+            wokenHandles: [],
+            visibility: "room",
+            text: "NOISY_HISTORICAL_CHAT_ENTRY_SHOULD_NOT_LEAK",
+            now: NOW,
+          });
+
+          // Scenario 1: Local busy queued handoff reads REAL `run.id`, persists `handoffRunId`,
+          // reconciles cleanly on completion, and never gets stuck in `already has a handoff in flight`.
+          sendDeliveryMode = "queued";
+          const queuedHandoff = yield* service.handoffSeat({
+            roomId,
+            seatId: seatA.seatId,
+            contextMode: "handoff",
+            handoffCard: {
+              completedAndDecisions: "完成基础契约",
+              inProgressAndBlockers: "待联调",
+              artifactRefs: ["contracts/room.ts"],
+              constraints: "严禁改动无关模块",
+            },
+            note: "继续下一步",
+          });
+          expect(queuedHandoff.status).toBe("queued");
+          expect(queuedHandoff.runId).toMatch(/^run:p1-/);
+          expect(queuedHandoff.contextGeneration).toBe(1);
+          const sentHandoff = sentCalls.at(-1)!;
+          expect(sentHandoff.freshContext).toBe(true);
+          expect(sentHandoff.messageId).toBe(`${sentHandoff.commandId}:msg`);
+          // V2 handoff capsule carries structured card and does NOT scrape recent chat entries.
+          expect(sentHandoff.text).toContain("完成基础契约");
+          expect(sentHandoff.text).not.toContain("NOISY_HISTORICAL_CHAT_ENTRY_SHOULD_NOT_LEAK");
+
+          const seatAPending = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === seatA.seatId,
+          )!;
+          expect(seatAPending.handoffRunId).toBe(queuedHandoff.runId);
+          expect(seatAPending.handoffInFlightGen).toBe(1);
+
+          // Simulate restart reconciliation while run is completed.
+          const recA = threadRecords.get(seatA.threadId)!;
+          recA.runs.at(-1)!.status = "completed";
+          const reconciled = yield* service.reconcileInFlightHandoffs();
+          expect(reconciled.committed).toBe(1);
+          const seatAAfter = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === seatA.seatId,
+          )!;
+          expect(seatAAfter.contextGeneration).toBe(2);
+          expect(seatAAfter.handoffInFlightGen).toBeNull();
+          expect(seatAAfter.handoffRunId).toBeNull();
+
+          // Scenario 1b: Restart reconciliation on failed run rolls back reservation safely.
+          const queuedB = yield* service.handoffSeat({
+            roomId,
+            seatId: seatB.seatId,
+            contextMode: "handoff",
+            note: "seat B independent handoff",
+          });
+          expect(queuedB.status).toBe("queued");
+          const recB = threadRecords.get(seatB.threadId)!;
+          recB.runs.at(-1)!.status = "failed";
+          const recFail = yield* service.reconcileInFlightHandoffs();
+          expect(recFail.released).toBe(1);
+          const seatBAfterFail = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === seatB.seatId,
+          )!;
+          expect(seatBAfterFail.contextGeneration).toBe(1);
+          expect(seatBAfterFail.handoffInFlightGen).toBeNull();
+
+          // Scenario 1c: Unknown outcome (runId set but missing from DB) keeps lock (never blindly resends).
+          yield* store.reserveSeatHandoff({
+            roomId,
+            seatId: seatB.seatId,
+            expectedGeneration: 1,
+            clientRequestId: "room_handoff:unknown:g1",
+            now: NOW,
+          });
+          yield* store.markSeatHandoffQueued({
+            roomId,
+            seatId: seatB.seatId,
+            clientRequestId: "room_handoff:unknown:g1",
+            runId: "run:missing-receipt",
+          });
+          const recUnknown = yield* service.reconcileInFlightHandoffs();
+          expect(recUnknown.unknown).toBe(1);
+          const seatBStillLocked = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === seatB.seatId,
+          )!;
+          expect(seatBStillLocked.handoffInFlightGen).toBe(1);
+          yield* store.releaseSeatHandoff({
+            roomId,
+            seatId: seatB.seatId,
+            clientRequestId: "room_handoff:unknown:g1",
+          });
+
+          // Scenario 2: `clean` mode contains ZERO whiteboard, ZERO recentEntries, ZERO `<t3_room_delta>`.
+          sendDeliveryMode = "started";
+          yield* service.handoffSeat({
+            roomId,
+            seatId: seatA.seatId,
+            contextMode: "clean",
+            note: "执行纯净单任务",
+            artifactRefs: [{ path: "docs/spec.md", label: "规范" }],
+          });
+          const cleanSent = sentCalls.at(-1)!;
+          expect(cleanSent.text).toContain("负责主目录修改 A");
+          expect(cleanSent.text).toContain("执行纯净单任务");
+          expect(cleanSent.text).toContain("规范: docs/spec.md");
+          expect(cleanSent.text).not.toContain("OLD_SECRET_WHITEBOARD_FRAGMENT");
+          expect(cleanSent.text).not.toContain("NOISY_HISTORICAL_CHAT_ENTRY_SHOULD_NOT_LEAK");
+          expect(cleanSent.text).not.toContain("<t3_room_delta");
+          // `suppressNextDelta` causes `prepareRoomDeltaForProviderTurn` to skip injection once.
+          const deltaOnCleanTurn = yield* prepareRoomDeltaForProviderTurn({
+            roomStore: store,
+            environmentId: ENV_ID,
+            threadId: seatA.threadId,
+          });
+          expect(deltaOnCleanTurn).toBeNull();
+
+          // Scenario 2b: Card bounding + 400K / 70% min hard limit + idle rotation + pending approval deferral.
+          const boundedCard = buildBoundedSeatHandoffCard({
+            card: {
+              completedAndDecisions: "A".repeat(1_200),
+              inProgressAndBlockers: "B".repeat(900),
+              artifactRefs: Array.from({ length: 10 }, (_, i) => `file-${i}.ts`),
+              constraints: "C".repeat(600),
+            },
+            generation: 1,
+            now: NOW,
+          });
+          const totalCardChars =
+            boundedCard.completedAndDecisions.length +
+            boundedCard.inProgressAndBlockers.length +
+            boundedCard.constraints.length +
+            boundedCard.artifactRefs.reduce((s, r) => s + r.length, 0);
+          expect(totalCardChars).toBeLessThanOrEqual(ROOM_HANDOFF_CARD_MAX_CHARS);
+
+          const v2Capsule = buildHandoffCapsuleV2({
+            room: created.room,
+            seat: seatA,
+            card: boundedCard,
+            note: "next",
+          });
+          expect(v2Capsule).toContain("交接卡");
+          expect(v2Capsule).not.toContain("NOISY_HISTORICAL_CHAT_ENTRY_SHOULD_NOT_LEAK");
+
+          const cleanPrompt = buildCleanDispatchPrompt({
+            seat: seatA,
+            task: "only task",
+            artifactRefs: [{ path: "a.ts" }],
+          });
+          expect(cleanPrompt).not.toContain("OLD_SECRET_WHITEBOARD_FRAGMENT");
+          expect(cleanPrompt).not.toContain("<t3_room_delta");
+
+          // 1M window -> hard limit min(400K, 700K) = 400K.
+          expect(
+            evaluateSeatContextLifecycle({
+              usedTokens: 400_000,
+              modelMaxTokens: 1_000_000,
+              lastActiveAt: NOW,
+              nowMs: Date.parse(NOW),
+            }).action,
+          ).toBe("rotate");
+          // 200K window -> hard limit min(400K, 140K) = 140K.
+          expect(
+            evaluateSeatContextLifecycle({
+              usedTokens: 140_000,
+              modelMaxTokens: 200_000,
+              lastActiveAt: NOW,
+              nowMs: Date.parse(NOW),
+            }).action,
+          ).toBe("rotate");
+          // Idle rotation after 12h.
+          expect(
+            evaluateSeatContextLifecycle({
+              roomPolicy: { idleRotateAfterMs: 12 * 60 * 60 * 1000 },
+              usedTokens: 1_000,
+              modelMaxTokens: 1_000_000,
+              lastActiveAt: "2026-12-21T00:00:00.000Z",
+              nowMs: Date.parse("2026-12-21T13:00:00.000Z"),
+            }),
+          ).toMatchObject({ action: "rotate", reason: "idle_rotate" });
+
+          // Pending approval prevents forced handoff and records `pendingHandoffMode`.
+          recB.runtimeRequests = [{ id: "req:pending", status: "pending", kind: "approval" }];
+          const deferredHandoff = yield* service.handoffSeat({
+            roomId,
+            seatId: seatB.seatId,
+            contextMode: "handoff",
+            note: "wait for approval",
+          });
+          expect(deferredHandoff.status).toBe("queued");
+          const seatBDeferred = (yield* store.listSeats(roomId)).find(
+            (s) => s.seatId === seatB.seatId,
+          )!;
+          expect(seatBDeferred.pendingHandoffMode).toBe("handoff");
+
+          // `sendSeat` records owner direct message with `injectToDelta: false`.
+          const direct = yield* service.sendSeat({
+            roomId,
+            seatId: seatA.seatId,
+            text: "直接发给 local-a 的消息",
+          });
+          expect(direct.entry?.injectToDelta).toBe(false);
+          expect(direct.runId).toMatch(/^run:p1-/);
+          const afterDirectDelta = yield* prepareRoomDeltaForProviderTurn({
+            roomStore: store,
+            environmentId: ENV_ID,
+            threadId: seatA.threadId,
+          });
+          expect(afterDirectDelta?.context ?? "").not.toContain("直接发给 local-a 的消息");
+
+          // Dedupe by `sourceRunId` prefers explicit `agent_post` over duplicate `turn_summary`.
+          const deduped = dedupeRoomEntriesBySourceRunId([
+            {
+              seq: 1,
+              id: "e1" as any,
+              roomId,
+              kind: "agent_post",
+              fromSeatId: seatA.seatId,
+              fromHandle: seatA.handle,
+              toHandles: [],
+              wokenHandles: [],
+              proposedWakeHandles: [],
+              proposalApprovedAt: null,
+              visibility: "room",
+              sourceThreadId: seatA.threadId,
+              sourceRunId: RunId.make("run:same"),
+              runStatus: null,
+              text: "显式汇报",
+              createdAt: NOW,
+            },
+            {
+              seq: 2,
+              id: "e2" as any,
+              roomId,
+              kind: "turn_summary",
+              fromSeatId: seatA.seatId,
+              fromHandle: seatA.handle,
+              toHandles: [],
+              wokenHandles: [],
+              proposedWakeHandles: [],
+              proposalApprovedAt: null,
+              visibility: "room",
+              sourceThreadId: seatA.threadId,
+              sourceRunId: RunId.make("run:same"),
+              runStatus: "completed",
+              text: "自动摘要",
+              createdAt: NOW,
+            },
+          ]);
+          expect(deduped).toHaveLength(1);
+          expect(deduped[0]!.kind).toBe("agent_post");
+
+          // Scenario 4: Room pause blocks agent wakes and Workflow starts; resume does NOT replay.
+          const pausedSnap = yield* service.pauseRoom({ roomId, reason: "人工复核中" });
+          expect(pausedSnap.room.pausedAt).not.toBeNull();
+          const sentBeforePause = sentCalls.length;
+          const blockedWake = yield* Effect.exit(
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "local-a",
+              text: "paused wake",
+            }),
+          );
+          expect(Exit.isFailure(blockedWake)).toBe(true);
+          expect(sentCalls.length).toBe(sentBeforePause);
+
+          // Scenario 5: RoomWorkflowBridge idempotency, pause gate, seat target resolution,
+          // and non-polluting progress projection (`injectToDelta: false`).
+          const wfRuns = new Map<string, any>();
+          const wfKeyToRunId = new Map<string, string>();
+          let wfSeq = 0;
+          const fakeWorkflows = {
+            start: (workflow: string, _input: unknown, opts: { idempotencyKey: string }) =>
+              Effect.sync(() => {
+                const existing = wfKeyToRunId.get(opts.idempotencyKey);
+                if (existing) return { runId: existing };
+                const runId = `wf_run_${++wfSeq}`;
+                wfKeyToRunId.set(opts.idempotencyKey, runId);
+                wfRuns.set(runId, {
+                  run: {
+                    runId,
+                    workflow,
+                    idempotencyKey: opts.idempotencyKey,
+                    version: 1,
+                    title: workflow,
+                    tags: [],
+                    status: "running",
+                    detail: null,
+                    result: null,
+                    pauses: 0,
+                    startedAt: NOW,
+                    updatedAt: NOW,
+                    endedAt: null,
+                  },
+                  steps: [
+                    {
+                      name: "render",
+                      kind: "wait",
+                      status: "running",
+                      attempts: 1,
+                      detail: "等待审批",
+                      threadId: null,
+                      environmentId: null,
+                      result: null,
+                      said: null,
+                      startedAt: NOW,
+                      endedAt: null,
+                    },
+                  ],
+                  references: [],
+                  questions: [],
+                });
+                return { runId };
+              }),
+            get: (runId: string) => Effect.succeed(wfRuns.get(runId)),
+            resume: (runId: string) =>
+              Effect.sync(() => {
+                const entry = wfRuns.get(runId);
+                if (entry) entry.run.status = "running";
+              }),
+            cancel: (runId: string) =>
+              Effect.sync(() => {
+                const entry = wfRuns.get(runId);
+                if (entry) entry.run.status = "cancelled";
+              }),
+          } as any;
+
+          const bridge = makeRoomWorkflowBridge({
+            roomStore: store,
+            workflows: fakeWorkflows,
+            localEnvironmentId: ENV_ID,
+            getThreadModel: () => Effect.succeed({ instanceId: "codex" as any, model: "gpt-5" }),
+          });
+
+          // Blocked while room is paused!
+          const blockedWf = yield* Effect.exit(
+            bridge.startWorkflow({
+              roomId,
+              workflow: "generic-pipeline",
+              input: { job: 1 },
+              idempotencyKey: "biz-1",
+            }),
+          );
+          expect(Exit.isFailure(blockedWf)).toBe(true);
+          // Read-only list still works while paused.
+          expect((yield* bridge.listWorkflows({ roomId })).length).toBe(0);
+
+          // Resume room -> does not replay prior blocked wake; workflow start succeeds idempotently.
+          const resumedSnap = yield* service.resumeRoom({ roomId });
+          expect(resumedSnap.room.pausedAt).toBeNull();
+          expect(sentCalls.length).toBe(sentBeforePause);
+
+          const started1 = yield* bridge.startWorkflow({
+            roomId,
+            workflow: "generic-pipeline",
+            input: { job: 1 },
+            idempotencyKey: "biz-1",
+            artifactRefs: [{ path: "out/report.json" }],
+          });
+          const started2 = yield* bridge.startWorkflow({
+            roomId,
+            workflow: "generic-pipeline",
+            input: { job: 1 },
+            idempotencyKey: "biz-1",
+          });
+          expect(started1.run.runId).toBe(started2.run.runId);
+          expect(started1.projectedEntries.length).toBeGreaterThanOrEqual(1);
+          expect(started1.projectedEntries.every((e) => e.injectToDelta === false)).toBe(true);
+          expect(started1.projectedEntries[0]?.artifactRefs).toEqual([{ path: "out/report.json" }]);
+          // Second idempotent call does not duplicate projected entries.
+          expect(started2.projectedEntries.length).toBe(0);
+
+          // Workflow progress entries MUST NOT pollute unrelated seat delta!
+          const seatBUnread = yield* store.getUnreadWindowForSeat({
+            roomId,
+            seat: seatB,
+            limit: 10,
+          });
+          expect(seatBUnread.entries.some((e) => e.fromHandle === "workflow")).toBe(false);
+
+          // Resolve seat handle into workflow step launch target (`clean` vs `seat_thread`).
+          const cleanTarget = yield* bridge.resolveStepTarget({
+            roomId,
+            handle: "local-a",
+            executionMode: "clean",
+          });
+          expect(cleanTarget.workspaceMode).toBe("local");
+          expect(cleanTarget.launch.workspace).toEqual({ type: "root" });
+          expect(cleanTarget.launch.runtimeMode).toBe("full-access");
+          expect(cleanTarget.freshContext).toBe(true);
+          expect(cleanTarget.thread).toBeUndefined();
+
+          const seatTarget = yield* bridge.resolveStepTarget({
+            roomId,
+            handle: "local-a",
+            executionMode: "seat_thread",
+          });
+          expect(seatTarget.thread).toBe(seatA.threadId);
+          expect(seatTarget.freshContext).toBe(false);
+        }).pipe(Effect.provide(testLayer), Effect.scoped);
+      } finally {
+        db.close();
+      }
+    }),
 );

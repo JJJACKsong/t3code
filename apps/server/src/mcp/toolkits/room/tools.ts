@@ -6,7 +6,9 @@ import {
   OrchestratorMcpFailure,
   PositiveInt,
   ProjectId,
+  ProjectRoomArtifactRef,
   RoomAgentWakeMode,
+  RoomContextPolicy,
   RoomFeedLeadMode,
   RoomHandle,
   RoomId,
@@ -17,6 +19,7 @@ import {
   RoomWakePolicy,
   RoomWorkspaceMode,
   RunId,
+  SeatHandoffCardInput,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -45,7 +48,7 @@ const RoomSeatSpec = Schema.Struct({
 
 const RoomManageTool = Tool.make("t3_room_manage", {
   description:
-    "Create, inspect, configure, stop, or archive a project room, and add/remove top-level seats across repos (read_only or worktree).",
+    "Create, inspect, configure, pause/resume, stop, or archive a project room, and add/update/remove top-level seats across repos (read_only, local, or worktree).",
   parameters: Schema.Struct({
     leadThreadId: Schema.optional(ThreadId),
     title: Schema.optional(TrimmedNonEmptyString),
@@ -53,7 +56,21 @@ const RoomManageTool = Tool.make("t3_room_manage", {
     rules: Schema.optional(Schema.String),
     wakePolicy: Schema.optional(RoomWakePolicy),
     hopBudgetPerHumanTurn: Schema.optional(NonNegativeInt),
+    leadLetCook: Schema.optional(Schema.Boolean),
+    contextPolicy: Schema.optional(Schema.NullOr(RoomContextPolicy)),
+    paused: Schema.optional(Schema.Boolean),
+    pauseReason: Schema.optional(Schema.NullOr(Schema.String)),
     addSeats: Schema.optional(Schema.Array(RoomSeatSpec)),
+    updateSeat: Schema.optional(
+      Schema.Struct({
+        handle: RoomHandle,
+        name: Schema.optional(Schema.String),
+        responsibility: Schema.optional(Schema.String),
+        letCook: Schema.optional(Schema.Boolean),
+        contextPolicy: Schema.optional(Schema.NullOr(RoomContextPolicy)),
+        handoffCard: Schema.optional(Schema.NullOr(SeatHandoffCardInput)),
+      }),
+    ),
     removeHandle: Schema.optional(RoomHandle),
     stopRoom: Schema.optional(Schema.Boolean),
     archived: Schema.optional(Schema.Boolean),
@@ -62,8 +79,11 @@ const RoomManageTool = Tool.make("t3_room_manage", {
     roomId: RoomId,
     title: Schema.String,
     archived: Schema.Boolean,
+    paused: Schema.Boolean,
+    pauseReason: Schema.NullOr(Schema.String),
     directoryVersion: PositiveInt,
     wakePolicy: RoomWakePolicy,
+    hopBudgetPerHumanTurn: NonNegativeInt,
     seats: Schema.Array(
       Schema.Struct({
         seatId: RoomSeatId,
@@ -145,6 +165,8 @@ const RoomPostTool = Tool.make("t3_room_post", {
     toHandles: Schema.optional(Schema.Array(RoomHandle)),
     visibility: Schema.optional(RoomVisibility),
     wake: Schema.optional(RoomAgentWakeMode),
+    sourceRunId: Schema.optional(Schema.NullOr(RunId)),
+    artifactRefs: Schema.optional(Schema.Array(ProjectRoomArtifactRef)),
   }),
   success: Schema.Struct({
     seq: PositiveInt,
@@ -166,6 +188,8 @@ const RoomFeedLeadTool = Tool.make("t3_room_feed_lead", {
     summary: TrimmedNonEmptyString,
     mode: RoomFeedLeadMode,
     pinToWhiteboard: Schema.optional(Schema.Boolean),
+    sourceRunId: Schema.optional(Schema.NullOr(RunId)),
+    artifactRefs: Schema.optional(Schema.Array(ProjectRoomArtifactRef)),
   }),
   success: Schema.Struct({
     seq: PositiveInt,
@@ -203,15 +227,22 @@ const RoomSendSeatTool = Tool.make("t3_room_send_seat", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideRoom);
 
 const RoomHandoffSeatTool = Tool.make("t3_room_handoff_seat", {
-  description: "Reset one room seat with freshContext and a compact capsule. Lead only.",
+  description:
+    "Reset one non-lead room seat with freshContext (handoff card or clean mode). Lead only; self-handoff is forbidden.",
   parameters: Schema.Struct({
     targetHandle: RoomHandle,
     note: Schema.optional(Schema.String),
+    contextMode: Schema.optional(Schema.Literals(["handoff", "clean"])),
+    handoffCard: Schema.optional(SeatHandoffCardInput),
+    artifactRefs: Schema.optional(Schema.Array(ProjectRoomArtifactRef)),
   }),
   success: Schema.Struct({
     seatId: RoomSeatId,
     targetHandle: Schema.String,
     contextGeneration: PositiveInt,
+    status: Schema.Literals(["completed", "queued"]),
+    runId: Schema.NullOr(Schema.String),
+    contextMode: Schema.Literals(["handoff", "clean"]),
     seq: PositiveInt,
   }),
   failure: OrchestratorMcpFailure,
@@ -219,6 +250,45 @@ const RoomHandoffSeatTool = Tool.make("t3_room_handoff_seat", {
   dependencies: baseDeps,
 })
   .annotate(Tool.Title, "Hand off room seat")
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideRoom);
+
+const RoomWorkflowTool = Tool.make("t3_room_workflow", {
+  description:
+    "Bridge a project room to durable T3 workflows (start idempotently, inspect/list read-only even when paused, pause/resume/cancel, project concise progress, or resolve a seat handle into workflow step launch options).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "start",
+      "get",
+      "list",
+      "pause",
+      "resume",
+      "cancel",
+      "project",
+      "resolve_seat",
+    ]),
+    workflow: Schema.optional(TrimmedNonEmptyString),
+    input: Schema.optional(Schema.Json),
+    idempotencyKey: Schema.optional(TrimmedNonEmptyString),
+    version: Schema.optional(PositiveInt),
+    runId: Schema.optional(TrimmedNonEmptyString),
+    reason: Schema.optional(Schema.String),
+    status: Schema.optional(Schema.String),
+    limit: Schema.optional(PositiveInt),
+    targetHandle: Schema.optional(RoomHandle),
+    executionMode: Schema.optional(Schema.Literals(["clean", "seat_thread"])),
+    artifactRefs: Schema.optional(Schema.Array(ProjectRoomArtifactRef)),
+  }),
+  success: Schema.Struct({
+    action: Schema.String,
+    roomId: RoomId,
+    data: Schema.Json,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: baseDeps,
+})
+  .annotate(Tool.Title, "Room workflow bridge")
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideRoom);
 
@@ -310,6 +380,7 @@ export const RoomToolkit = Toolkit.make(
   RoomFeedLeadTool,
   RoomSendSeatTool,
   RoomHandoffSeatTool,
+  RoomWorkflowTool,
   RoomPeerBindTool,
   RoomPeerSeatStateTool,
 );

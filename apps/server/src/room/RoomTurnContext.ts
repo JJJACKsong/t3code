@@ -28,6 +28,13 @@ export const prepareRoomDeltaForProviderTurn = Effect.fn(
   }
 
   const { room, seat } = found;
+  if (seat.suppressNextDelta === true) {
+    yield* input.roomStore.clearSeatSuppressNextDelta({
+      roomId: room.id,
+      seatId: seat.seatId,
+    });
+    return null;
+  }
   const latestSeq = yield* input.roomStore.getLatestSeq(room.id);
   const directoryChanged = room.directoryVersion > seat.directoryVersionSeen;
   const unreadWindow =

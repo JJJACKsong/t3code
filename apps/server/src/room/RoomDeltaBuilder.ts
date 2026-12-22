@@ -1,12 +1,22 @@
 import {
+  ROOM_DEFAULT_MAX_CONTEXT_TOKENS,
+  ROOM_DEFAULT_WARN_CONTEXT_TOKENS,
   ROOM_DELTA_MAX_CHARS,
   ROOM_DELTA_MAX_ITEMS,
   ROOM_HANDOFF_CAPSULE_MAX_CHARS,
+  ROOM_HANDOFF_CARD_MAX_CHARS,
+  ROOM_HARD_CONTEXT_RATIO,
+  ROOM_WARN_CONTEXT_RATIO,
+  type IsoDateTime,
   type OrchestrationV2TurnItem,
   type ProjectRoom,
+  type ProjectRoomArtifactRef,
   type ProjectRoomEntry,
   type ProjectRoomSeat,
+  type RoomContextPolicy,
   type RoomRunStatus,
+  type SeatHandoffCard,
+  type SeatHandoffCardInput,
 } from "@t3tools/contracts";
 
 function compactText(text: string, maxChars: number): string {
@@ -70,6 +80,29 @@ export function formatTurnCompleteSummary(input: {
   return parts.join("\n");
 }
 
+/** Determines whether an entry kind is injected into seat `<t3_room_delta>` by default. */
+export function defaultInjectToDeltaForKind(kind: ProjectRoomEntry["kind"]): boolean {
+  return kind !== "system";
+}
+
+/** Deduplicates entries sharing `(sourceThreadId, sourceRunId)`, preferring explicit posts over `turn_summary`. */
+export function dedupeRoomEntriesBySourceRunId(
+  entries: ReadonlyArray<ProjectRoomEntry>,
+): ProjectRoomEntry[] {
+  const explicitByKey = new Set<string>();
+  for (const entry of entries) {
+    if (entry.sourceRunId !== null && (entry.kind === "agent_post" || entry.kind === "lead_feed")) {
+      explicitByKey.add(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}`);
+    }
+  }
+  return entries.filter((entry) => {
+    if (entry.kind !== "turn_summary" || entry.sourceRunId === null) {
+      return true;
+    }
+    return !explicitByKey.has(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}`);
+  });
+}
+
 /** Filters entries visible to `seat` strictly after `afterSeq`. Zero cross-member broadcast for private items. */
 export function visibleDeltaEntriesForSeat(input: {
   readonly entries: ReadonlyArray<ProjectRoomEntry>;
@@ -77,9 +110,11 @@ export function visibleDeltaEntriesForSeat(input: {
   readonly afterSeq: number;
 }): ReadonlyArray<ProjectRoomEntry> {
   const handleLower = input.seat.handle.toLowerCase();
-  return input.entries.filter((entry) => {
+  return dedupeRoomEntriesBySourceRunId(input.entries).filter((entry) => {
     if (entry.seq <= input.afterSeq) return false;
     if (entry.fromSeatId === input.seat.seatId) return false;
+    const inject = entry.injectToDelta ?? defaultInjectToDeltaForKind(entry.kind);
+    if (!inject) return false;
     if (entry.visibility === "room") return true;
     return (
       entry.fromHandle.toLowerCase() === handleLower ||
@@ -313,4 +348,311 @@ export function buildHandoffCapsule(input: {
       lastSeenSeq: 0,
     },
   }).text;
+}
+
+function cardCharLength(card: {
+  readonly completedAndDecisions: string;
+  readonly inProgressAndBlockers: string;
+  readonly artifactRefs: ReadonlyArray<string>;
+  readonly constraints: string;
+}): number {
+  return (
+    card.completedAndDecisions.length +
+    card.inProgressAndBlockers.length +
+    card.constraints.length +
+    card.artifactRefs.reduce((sum, ref) => sum + ref.length, 0)
+  );
+}
+
+/**
+ * Builds a strictly bounded structured handoff card (`<= ROOM_HANDOFF_CARD_MAX_CHARS`).
+ * Never calls an LLM; callers supply structured fields or deterministic extraction fallback.
+ */
+export function buildBoundedSeatHandoffCard(input: {
+  readonly card: SeatHandoffCardInput;
+  readonly generation: number;
+  readonly now: IsoDateTime;
+  readonly maxChars?: number | undefined;
+}): SeatHandoffCard {
+  const maxChars = input.maxChars ?? ROOM_HANDOFF_CARD_MAX_CHARS;
+  const dedupedRefs = Array.from(
+    new Set((input.card.artifactRefs ?? []).map((r) => r.trim()).filter((r) => r.length > 0)),
+  ).slice(0, 12);
+
+  let completedAndDecisions = compactText(input.card.completedAndDecisions ?? "", 500);
+  let inProgressAndBlockers = compactText(input.card.inProgressAndBlockers ?? "", 400);
+  let constraints = compactText(input.card.constraints ?? "", 300);
+  let artifactRefs = dedupedRefs.map((r) => compactText(r, 120));
+
+  while (
+    cardCharLength({ completedAndDecisions, inProgressAndBlockers, artifactRefs, constraints }) >
+    maxChars
+  ) {
+    const excess =
+      cardCharLength({ completedAndDecisions, inProgressAndBlockers, artifactRefs, constraints }) -
+      maxChars;
+    if (
+      completedAndDecisions.length >= 80 &&
+      completedAndDecisions.length >= inProgressAndBlockers.length
+    ) {
+      completedAndDecisions = compactText(
+        completedAndDecisions,
+        Math.max(40, completedAndDecisions.length - Math.max(16, excess)),
+      );
+    } else if (inProgressAndBlockers.length >= 60) {
+      inProgressAndBlockers = compactText(
+        inProgressAndBlockers,
+        Math.max(32, inProgressAndBlockers.length - Math.max(16, excess)),
+      );
+    } else if (constraints.length >= 40) {
+      constraints = compactText(
+        constraints,
+        Math.max(24, constraints.length - Math.max(12, excess)),
+      );
+    } else if (artifactRefs.length > 0) {
+      artifactRefs = artifactRefs.slice(0, -1);
+    } else {
+      break;
+    }
+  }
+
+  return {
+    completedAndDecisions,
+    inProgressAndBlockers,
+    artifactRefs,
+    constraints,
+    updatedAt: input.now,
+    generation: Math.max(1, input.generation),
+    sourceRunId: input.card.sourceRunId ?? null,
+  };
+}
+
+/**
+ * Pure deterministic fallback that builds a `SeatHandoffCard` strictly from THIS seat's own
+ * recent explicit entries and optional note — zero cross-seat history scraping and zero LLM calls.
+ */
+export function deriveFallbackSeatHandoffCard(input: {
+  readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle" | "handoffCard" | "contextGeneration">;
+  readonly entries: ReadonlyArray<ProjectRoomEntry>;
+  readonly note?: string | undefined;
+  readonly generation: number;
+  readonly now: IsoDateTime;
+  readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | undefined;
+}): SeatHandoffCard {
+  const ownEntries = dedupeRoomEntriesBySourceRunId(input.entries)
+    .filter(
+      (entry) =>
+        entry.fromSeatId === input.seat.seatId &&
+        (entry.kind === "agent_post" ||
+          entry.kind === "lead_feed" ||
+          entry.kind === "turn_summary"),
+    )
+    .sort((a, b) => a.seq - b.seq);
+  const latestOwn = ownEntries.at(-1);
+  const previous = input.seat.handoffCard ?? null;
+
+  const collectedRefs = [
+    ...(input.artifactRefs ?? []).map((r) => (r.label ? `${r.label}: ${r.path}` : r.path)),
+    ...(latestOwn?.artifactRefs ?? []).map((r) => (r.label ? `${r.label}: ${r.path}` : r.path)),
+    ...(previous?.artifactRefs ?? []),
+  ];
+
+  const completedAndDecisions =
+    latestOwn !== undefined ? latestOwn.text : (previous?.completedAndDecisions ?? "");
+  const inProgressAndBlockers =
+    input.note && input.note.trim().length > 0
+      ? input.note.trim()
+      : (previous?.inProgressAndBlockers ?? "");
+  const constraints = previous?.constraints ?? "";
+
+  return buildBoundedSeatHandoffCard({
+    card: {
+      completedAndDecisions,
+      inProgressAndBlockers,
+      artifactRefs: collectedRefs,
+      constraints,
+      sourceRunId: latestOwn?.sourceRunId ?? previous?.sourceRunId ?? null,
+    },
+    generation: input.generation,
+    now: input.now,
+  });
+}
+
+/**
+ * V2 `handoff` capsule: strictly role + compact whiteboard + structured `SeatHandoffCard` + optional note.
+ * NEVER scrapes recent chat entries from room history.
+ */
+export function buildHandoffCapsuleV2(input: {
+  readonly room: Pick<ProjectRoom, "id" | "title" | "whiteboard">;
+  readonly seat: Pick<ProjectRoomSeat, "handle" | "name" | "role" | "responsibility">;
+  readonly card: SeatHandoffCard;
+  readonly note?: string | undefined;
+  readonly maxBytes?: number | undefined;
+}): string {
+  const maxBytes = input.maxBytes ?? ROOM_HANDOFF_CAPSULE_MAX_CHARS;
+  const lines: string[] = [
+    `[项目群换班接棒] 群：${compactText(input.room.title, 120)}`,
+    `你的身份：@${input.seat.name || input.seat.handle}（${input.seat.role === "lead" ? "群主" : "席位"}）`,
+  ];
+  if (input.seat.responsibility.trim().length > 0) {
+    lines.push(`职责：${compactText(input.seat.responsibility, 240)}`);
+  }
+  if (input.room.whiteboard.trim().length > 0) {
+    lines.push(`精简白板：${compactText(input.room.whiteboard, 320)}`);
+  }
+  lines.push(`交接卡（G${input.card.generation}）：`);
+  if (input.card.completedAndDecisions.trim().length > 0) {
+    lines.push(`- 已完成与决策：${input.card.completedAndDecisions.trim()}`);
+  }
+  if (input.card.inProgressAndBlockers.trim().length > 0) {
+    lines.push(`- 进行中与阻塞：${input.card.inProgressAndBlockers.trim()}`);
+  }
+  if (input.card.artifactRefs.length > 0) {
+    lines.push(`- 工件引用：${input.card.artifactRefs.join("；")}`);
+  }
+  if (input.card.constraints.trim().length > 0) {
+    lines.push(`- 约束条件：${input.card.constraints.trim()}`);
+  }
+  if (input.note && input.note.trim().length > 0) {
+    lines.push(`交接备注：${compactText(input.note, 260)}`);
+  }
+  lines.push("请在新会话中基于以上结构化交接卡继续推进；如需更多上下文可调用 t3_room_read。");
+  return truncateUtf8Bytes(lines.join("\n"), maxBytes);
+}
+
+/**
+ * `clean` dispatch prompt: ONLY seat responsibility + task body + explicit artifact refs.
+ * ZERO whiteboard, ZERO recent room entries, ZERO `<t3_room_delta>` tags.
+ */
+export function buildCleanDispatchPrompt(input: {
+  readonly seat: Pick<ProjectRoomSeat, "handle" | "name" | "role" | "responsibility">;
+  readonly task: string;
+  readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | undefined;
+}): string {
+  const lines: string[] = [
+    `[纯净新会话] 你的身份：@${input.seat.name || input.seat.handle}（${input.seat.role === "lead" ? "群主" : "席位"}）`,
+  ];
+  if (input.seat.responsibility.trim().length > 0) {
+    lines.push(`职责：${compactText(input.seat.responsibility, 400)}`);
+  }
+  const taskBody = input.task.trim();
+  if (taskBody.length > 0) {
+    lines.push(`本次任务：${taskBody}`);
+  }
+  const refs = (input.artifactRefs ?? [])
+    .map((ref) =>
+      ref.label && ref.label.trim().length > 0 ? `${ref.label}: ${ref.path}` : ref.path,
+    )
+    .filter((line) => line.length > 0);
+  if (refs.length > 0) {
+    lines.push("指定工件引用：", ...refs.map((ref) => `- ${ref}`));
+  }
+  return lines.join("\n");
+}
+
+export interface EffectiveRoomContextPolicy {
+  readonly maxContextTokens: number;
+  readonly warnContextTokens: number;
+  readonly hardContextRatio: number;
+  readonly warnContextRatio: number;
+  readonly idleRotateAfterMs: number | null;
+  readonly defaultDispatchContext: "continue" | "handoff" | "clean";
+}
+
+export function resolveEffectiveRoomContextPolicy(
+  roomPolicy?: RoomContextPolicy | null | undefined,
+  seatPolicy?: RoomContextPolicy | null | undefined,
+): EffectiveRoomContextPolicy {
+  const maxContextTokens =
+    seatPolicy?.maxContextTokens ?? roomPolicy?.maxContextTokens ?? ROOM_DEFAULT_MAX_CONTEXT_TOKENS;
+  const warnContextTokens =
+    seatPolicy?.warnContextTokens ??
+    roomPolicy?.warnContextTokens ??
+    ROOM_DEFAULT_WARN_CONTEXT_TOKENS;
+  const hardContextRatio =
+    seatPolicy?.hardContextRatio ?? roomPolicy?.hardContextRatio ?? ROOM_HARD_CONTEXT_RATIO;
+  const warnContextRatio =
+    seatPolicy?.warnContextRatio ?? roomPolicy?.warnContextRatio ?? ROOM_WARN_CONTEXT_RATIO;
+  const idleRotateAfterMs =
+    seatPolicy?.idleRotateAfterMs !== undefined
+      ? seatPolicy.idleRotateAfterMs
+      : roomPolicy?.idleRotateAfterMs !== undefined
+        ? roomPolicy.idleRotateAfterMs
+        : null;
+  const defaultDispatchContext =
+    seatPolicy?.defaultDispatchContext ?? roomPolicy?.defaultDispatchContext ?? "continue";
+
+  return {
+    maxContextTokens,
+    warnContextTokens,
+    hardContextRatio,
+    warnContextRatio,
+    idleRotateAfterMs,
+    defaultDispatchContext,
+  };
+}
+
+export type SeatLifecycleTrigger =
+  | {
+      readonly action: "none";
+      readonly reason: null;
+      readonly hardLimitTokens: number;
+      readonly warnLimitTokens: number;
+    }
+  | {
+      readonly action: "warn";
+      readonly reason: "warn_tokens";
+      readonly hardLimitTokens: number;
+      readonly warnLimitTokens: number;
+    }
+  | {
+      readonly action: "rotate";
+      readonly reason: "hard_tokens" | "idle_rotate";
+      readonly hardLimitTokens: number;
+      readonly warnLimitTokens: number;
+    };
+
+/**
+ * Evaluates seat context lifecycle thresholds:
+ * - hard limit = min(maxContextTokens=400_000, modelWindow * 0.70)
+ * - warn limit = min(warnContextTokens=350_000, modelWindow * 0.60)
+ * - optional idleRotateAfterMs (cross-day / idle rotation)
+ */
+export function evaluateSeatContextLifecycle(input: {
+  readonly roomPolicy?: RoomContextPolicy | null | undefined;
+  readonly seatPolicy?: RoomContextPolicy | null | undefined;
+  readonly usedTokens: number | null;
+  readonly modelMaxTokens: number | null;
+  readonly lastActiveAt: string | null | undefined;
+  readonly nowMs: number;
+}): SeatLifecycleTrigger {
+  const policy = resolveEffectiveRoomContextPolicy(input.roomPolicy, input.seatPolicy);
+  const hardLimitTokens =
+    input.modelMaxTokens !== null && input.modelMaxTokens > 0
+      ? Math.min(
+          policy.maxContextTokens,
+          Math.floor(input.modelMaxTokens * policy.hardContextRatio),
+        )
+      : policy.maxContextTokens;
+  const warnLimitTokens =
+    input.modelMaxTokens !== null && input.modelMaxTokens > 0
+      ? Math.min(
+          policy.warnContextTokens,
+          Math.floor(input.modelMaxTokens * policy.warnContextRatio),
+        )
+      : policy.warnContextTokens;
+
+  if (input.usedTokens !== null && input.usedTokens >= hardLimitTokens) {
+    return { action: "rotate", reason: "hard_tokens", hardLimitTokens, warnLimitTokens };
+  }
+  if (policy.idleRotateAfterMs !== null && input.lastActiveAt != null) {
+    const lastMs = Date.parse(input.lastActiveAt);
+    if (Number.isFinite(lastMs) && input.nowMs - lastMs >= policy.idleRotateAfterMs) {
+      return { action: "rotate", reason: "idle_rotate", hardLimitTokens, warnLimitTokens };
+    }
+  }
+  if (input.usedTokens !== null && input.usedTokens >= warnLimitTokens) {
+    return { action: "warn", reason: "warn_tokens", hardLimitTokens, warnLimitTokens };
+  }
+  return { action: "none", reason: null, hardLimitTokens, warnLimitTokens };
 }

@@ -33,10 +33,12 @@ import {
   type ProjectRoomListInput,
   type ProjectRoomListResult,
   type ProjectRoomMarkOwnerReadInput,
+  type ProjectRoomPauseInput,
   type ProjectRoomPendingRequestRef,
   type ProjectRoomPostMessageInput,
   type ProjectRoomPostMessageResult,
   type ProjectRoomRemoveSeatInput,
+  type ProjectRoomResumeInput,
   type ProjectRoomSeat,
   type ProjectRoomSeatStopResult,
   type ProjectRoomSeatView,
@@ -61,6 +63,8 @@ import {
   type RoomVisibility,
   type RoomWorkspaceMode,
   type RunId,
+  type ProjectRoomArtifactRef,
+  type SeatHandoffCard,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -94,7 +98,14 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { buildHandoffCapsuleWithSeqs, formatTurnCompleteSummary } from "./RoomDeltaBuilder.ts";
+import {
+  buildBoundedSeatHandoffCard,
+  buildCleanDispatchPrompt,
+  buildHandoffCapsuleV2,
+  deriveFallbackSeatHandoffCard,
+  evaluateSeatContextLifecycle,
+  formatTurnCompleteSummary,
+} from "./RoomDeltaBuilder.ts";
 import { RoomPeerSeatStateResult } from "../mcp/toolkits/room/tools.ts";
 import * as RoomStore from "./RoomStore.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -299,6 +310,8 @@ export interface AgentRoomPostInput {
   readonly toHandles?: ReadonlyArray<string> | undefined;
   readonly visibility?: RoomVisibility | undefined;
   readonly wakeMode?: RoomAgentWakeMode | undefined;
+  readonly sourceRunId?: RunId | null | undefined;
+  readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | undefined;
 }
 
 export interface AgentRoomPostResult {
@@ -314,6 +327,8 @@ export interface AgentRoomFeedLeadInput {
   readonly summary: string;
   readonly mode: RoomFeedLeadMode;
   readonly pinToWhiteboard?: boolean | undefined;
+  readonly sourceRunId?: RunId | null | undefined;
+  readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | undefined;
 }
 
 export interface AgentRoomSendSeatInput {
@@ -374,6 +389,12 @@ export interface RoomServiceShape {
   readonly archiveRoom: (
     input: ProjectRoomArchiveInput,
   ) => Effect.Effect<ProjectRoomSnapshot, ProjectRoomError>;
+  readonly pauseRoom: (
+    input: ProjectRoomPauseInput,
+  ) => Effect.Effect<ProjectRoomSnapshot, ProjectRoomError>;
+  readonly resumeRoom: (
+    input: ProjectRoomResumeInput,
+  ) => Effect.Effect<ProjectRoomSnapshot, ProjectRoomError>;
   readonly sendSeat: (
     input: ProjectRoomSendSeatInput,
   ) => Effect.Effect<ProjectRoomSendSeatResult, ProjectRoomError>;
@@ -389,6 +410,12 @@ export interface RoomServiceShape {
   readonly agentSendSeat: (
     input: AgentRoomSendSeatInput,
   ) => Effect.Effect<AgentRoomSendSeatResult, ProjectRoomError>;
+  readonly reconcileInFlightHandoffs: () => Effect.Effect<{
+    readonly committed: number;
+    readonly released: number;
+    readonly pending: number;
+    readonly unknown: number;
+  }>;
   readonly startObserver: () => Effect.Effect<void>;
 }
 
@@ -504,12 +531,16 @@ export const layer: Layer.Layer<
         return { delivery: remoteResult.delivery, runId: remoteResult.runId };
       }
 
+      const commandId = (input.clientRequestId ?? (yield* nextId("cmd"))) as CommandId;
+      const messageId = (
+        input.clientRequestId !== undefined ? `${input.clientRequestId}:msg` : yield* nextId("msg")
+      ) as MessageId;
       const localResult = yield* threads
         .sendToThread({
           projectId: input.seat.targetProjectId,
-          commandId: (input.clientRequestId ?? (yield* nextId("cmd"))) as CommandId,
+          commandId,
           threadId: input.seat.threadId,
-          messageId: (yield* nextId("msg")) as MessageId,
+          messageId,
           text: input.text,
           attachments: input.attachments ?? [],
           mode: input.mode,
@@ -522,12 +553,24 @@ export const layer: Layer.Layer<
             toOrchestrationError(`Failed to deliver message to @${input.seat.handle}`, cause),
           ),
         );
+      const localRunId =
+        localResult != null &&
+        typeof localResult === "object" &&
+        "run" in localResult &&
+        typeof localResult.run === "object" &&
+        localResult.run !== null &&
+        "id" in localResult.run &&
+        typeof localResult.run.id === "string"
+          ? localResult.run.id
+          : localResult != null &&
+              typeof localResult === "object" &&
+              "runId" in localResult &&
+              typeof localResult.runId === "string"
+            ? localResult.runId
+            : null;
       return {
         delivery: localResult.delivery,
-        runId:
-          "runId" in localResult && typeof localResult.runId === "string"
-            ? localResult.runId
-            : null,
+        runId: localRunId,
       };
     });
 
@@ -641,33 +684,63 @@ export const layer: Layer.Layer<
         readonly activeProviderThreadId: string | null;
         readonly turnOrdinal: number | null;
       }) {
-        if (input.seat.handoffInFlightGen == null || input.seat.handoffRunId == null) {
-          return false;
-        }
-        if (
-          input.observedStatus !== "running" &&
-          input.observedStatus !== "completed" &&
-          input.observedStatus !== "failed" &&
-          input.observedStatus !== "interrupted"
-        ) {
+        if (input.seat.handoffInFlightGen == null) {
           return false;
         }
         const now = yield* nowIso;
-        const latestSeq = yield* store.getLatestSeq(input.room.id);
         const expectedGen = input.seat.handoffInFlightGen;
+        const clientRequestId = input.seat.handoffClientRequestId ?? undefined;
+        if (
+          input.observedStatus === "failed" ||
+          input.observedStatus === "interrupted" ||
+          input.observedStatus === "cancelled" ||
+          input.observedStatus === "rolled_back"
+        ) {
+          if (clientRequestId !== undefined) {
+            yield* store
+              .releaseSeatHandoff({
+                roomId: input.room.id,
+                seatId: input.seat.seatId,
+                clientRequestId,
+              })
+              .pipe(Effect.ignore);
+          }
+          yield* store
+            .appendEntry({
+              roomId: input.room.id,
+              kind: "system",
+              fromSeatId: input.seat.seatId,
+              fromHandle: input.seat.handle,
+              toHandles: [],
+              wokenHandles: [],
+              visibility: "room",
+              sourceThreadId: input.seat.threadId,
+              injectToDelta: false,
+              text: `@${input.seat.name || input.seat.handle} 排队交棒未完成（${input.observedStatus}），已安全回滚预留（保持 G${expectedGen}）。`,
+              now,
+            })
+            .pipe(Effect.ignore);
+          return true;
+        }
+        if (input.observedStatus !== "completed") {
+          return false;
+        }
+        const latestSeq = yield* store.getLatestSeq(input.room.id);
         const nextGen = expectedGen + 1;
+        const targetUpTo =
+          input.seat.handoffPendingSeq ?? Math.min(latestSeq, input.seat.lastSeenSeq);
         const safeSeq = yield* store.computeSafeCursorSeq({
           roomId: input.room.id,
           seat: input.seat,
           deliveredSeqs: [],
-          upToSeq: Math.min(latestSeq, input.seat.lastSeenSeq),
+          upToSeq: targetUpTo,
         });
         yield* store
           .commitSeatHandoff({
             roomId: input.room.id,
             seatId: input.seat.seatId,
             expectedGeneration: expectedGen,
-            clientRequestId: input.seat.handoffClientRequestId ?? undefined,
+            clientRequestId,
             lastSeenSeq: safeSeq,
             directoryVersionSeen: input.room.directoryVersion,
             boundaryProviderThreadId: input.activeProviderThreadId,
@@ -679,6 +752,181 @@ export const layer: Layer.Layer<
         return true;
       },
     );
+
+    const reconcileInFlightHandoffs: RoomServiceShape["reconcileInFlightHandoffs"] = Effect.fn(
+      "RoomService.reconcileInFlightHandoffs",
+    )(function* () {
+      const inFlight = yield* store
+        .listSeatsWithHandoffInFlight()
+        .pipe(Effect.orElseSucceed(() => []));
+      let committed = 0;
+      let released = 0;
+      let pending = 0;
+      let unknown = 0;
+      const dirtyRooms = new Set<RoomId>();
+
+      for (const { room, seat } of inFlight) {
+        const expectedGen = seat.handoffInFlightGen;
+        const clientRequestId = seat.handoffClientRequestId ?? undefined;
+        if (expectedGen == null || clientRequestId === undefined) {
+          unknown += 1;
+          continue;
+        }
+
+        if (seat.environmentId !== localEnvironmentId) {
+          if (Option.isNone(peerMcpOpt) || seat.handoffRunId == null) {
+            unknown += 1;
+            continue;
+          }
+          const remoteStateOpt = yield* peerMcpOpt.value
+            .call({
+              environmentId: seat.environmentId,
+              tool: "t3_room_peer_seat_state",
+              arguments: {
+                threadId: seat.threadId,
+                limit: 10,
+                trackedRunId: seat.handoffRunId,
+              },
+              limits: peerCallLimits(seat),
+              success: RoomPeerSeatStateResult,
+            })
+            .pipe(Effect.timeoutOption(Duration.millis(2_500)), Effect.orElseSucceed(Option.none));
+          if (Option.isNone(remoteStateOpt) || remoteStateOpt.value.trackedRun === null) {
+            unknown += 1;
+            continue;
+          }
+          const tracked = remoteStateOpt.value.trackedRun;
+          if (tracked.status === "completed") {
+            yield* finalizeQueuedHandoffIfReady({
+              room,
+              seat,
+              observedStatus: "completed",
+              activeProviderThreadId: tracked.providerThreadId,
+              turnOrdinal: remoteStateOpt.value.contextUsage?.turnOrdinal ?? null,
+            }).pipe(Effect.orElseSucceed(() => false));
+            committed += 1;
+            dirtyRooms.add(room.id);
+          } else if (
+            tracked.status === "failed" ||
+            tracked.status === "interrupted" ||
+            tracked.status === "cancelled" ||
+            tracked.status === "rolled_back"
+          ) {
+            yield* finalizeQueuedHandoffIfReady({
+              room,
+              seat,
+              observedStatus: tracked.status,
+              activeProviderThreadId: tracked.providerThreadId,
+              turnOrdinal: null,
+            }).pipe(Effect.orElseSucceed(() => false));
+            released += 1;
+            dirtyRooms.add(room.id);
+          } else {
+            pending += 1;
+          }
+          continue;
+        }
+
+        const records = yield* threads
+          .getThreadRecords(seat.threadId, ["runs", "messages", "providerThreads", "providerTurns"])
+          .pipe(Effect.orElseSucceed(() => null));
+        if (records === null) {
+          unknown += 1;
+          continue;
+        }
+        const expectedMessageId = `${clientRequestId}:msg`;
+        const matchedMessage = Array.isArray(records.messages)
+          ? records.messages.find((m) => m.id === expectedMessageId)
+          : undefined;
+        const matchedRun =
+          seat.handoffRunId != null
+            ? records.runs.find((r) => r.id === seat.handoffRunId)
+            : matchedMessage?.runId != null
+              ? records.runs.find((r) => r.id === matchedMessage.runId)
+              : records.runs.find((r) => r.userMessageId === expectedMessageId);
+
+        if (matchedRun === undefined) {
+          if (seat.handoffRunId == null && Array.isArray(records.messages)) {
+            const now = yield* nowIso;
+            yield* store
+              .releaseSeatHandoff({ roomId: room.id, seatId: seat.seatId, clientRequestId })
+              .pipe(Effect.ignore);
+            yield* store
+              .appendEntry({
+                roomId: room.id,
+                kind: "system",
+                fromSeatId: seat.seatId,
+                fromHandle: seat.handle,
+                toHandles: [],
+                wokenHandles: [],
+                visibility: "room",
+                sourceThreadId: seat.threadId,
+                injectToDelta: false,
+                text: `@${seat.name || seat.handle} 重启对账：交棒预留未落地投递，已安全释放（保持 G${expectedGen}）。`,
+                now,
+              })
+              .pipe(Effect.ignore);
+            released += 1;
+            dirtyRooms.add(room.id);
+          } else {
+            unknown += 1;
+          }
+          continue;
+        }
+
+        if (matchedRun.status === "completed") {
+          const activePt =
+            records.providerThreads.find((pt) => pt.status !== "closed") ??
+            records.providerThreads.at(-1) ??
+            null;
+          const ptTurns = activePt
+            ? (records.providerTurns ?? []).filter((t) => t.providerThreadId === activePt.id)
+            : [];
+          const maxOrd = ptTurns.reduce((max, t) => Math.max(max, t.ordinal), -1);
+          yield* finalizeQueuedHandoffIfReady({
+            room,
+            seat,
+            observedStatus: "completed",
+            activeProviderThreadId: activePt?.id ?? null,
+            turnOrdinal: maxOrd >= 0 ? maxOrd : null,
+          }).pipe(Effect.orElseSucceed(() => false));
+          committed += 1;
+          dirtyRooms.add(room.id);
+        } else if (
+          matchedRun.status === "failed" ||
+          matchedRun.status === "interrupted" ||
+          matchedRun.status === "cancelled" ||
+          matchedRun.status === "rolled_back"
+        ) {
+          yield* finalizeQueuedHandoffIfReady({
+            room,
+            seat,
+            observedStatus: matchedRun.status,
+            activeProviderThreadId: null,
+            turnOrdinal: null,
+          }).pipe(Effect.orElseSucceed(() => false));
+          released += 1;
+          dirtyRooms.add(room.id);
+        } else {
+          if (seat.handoffRunId == null) {
+            yield* store
+              .markSeatHandoffQueued({
+                roomId: room.id,
+                seatId: seat.seatId,
+                clientRequestId,
+                runId: matchedRun.id,
+              })
+              .pipe(Effect.ignore);
+          }
+          pending += 1;
+        }
+      }
+
+      for (const roomId of dirtyRooms) {
+        yield* publishUpdate(roomId);
+      }
+      return { committed, released, pending, unknown };
+    });
 
     const syncRemoteSeat = Effect.fn("RoomService.syncRemoteSeat")(function* (
       room: ProjectRoom,
@@ -1410,6 +1658,9 @@ export const layer: Layer.Layer<
               : defaultBranch.branch,
             startFromOrigin: defaultBranch.remoteName !== null,
           };
+        } else if (input.workspaceMode === "local") {
+          // `local` ALWAYS binds directly to the target project root; NEVER inherit the lead's worktree.
+          workspaceStrategy = { type: "root" };
         } else if (targetProject.id === leadThread.projectId && leadThread.worktreePath !== null) {
           workspaceStrategy = {
             type: "existing_worktree",
@@ -1433,11 +1684,19 @@ export const layer: Layer.Layer<
             title: `@${input.displayName} · ${targetProject.title}`,
             titleRenamed: true,
             modelSelection: input.modelSelection,
-            // Read-only seats must enforce read-only sandbox defaults instead of inheriting lead full-access.
+            // Read-only seats force approval-required + plan; local seats explicitly grant full-access + default.
             runtimeMode:
-              input.workspaceMode === "read_only" ? "approval-required" : leadThread.runtimeMode,
+              input.workspaceMode === "read_only"
+                ? "approval-required"
+                : input.workspaceMode === "local"
+                  ? "full-access"
+                  : leadThread.runtimeMode,
             interactionMode:
-              input.workspaceMode === "read_only" ? "plan" : leadThread.interactionMode,
+              input.workspaceMode === "read_only"
+                ? "plan"
+                : input.workspaceMode === "local"
+                  ? "default"
+                  : leadThread.interactionMode,
             workspaceStrategy,
             ...(input.initialPrompt === undefined
               ? {}
@@ -1595,6 +1854,18 @@ export const layer: Layer.Layer<
                 message: `Remote thread ${input.threadId} must use runtimeMode "approval-required" and interactionMode "plan" for a read_only seat.`,
               });
             }
+            if (workspaceMode === "local" && remoteRead.thread.worktreePath !== null) {
+              return yield* new ProjectRoomError({
+                code: "policy_blocked",
+                message: `Remote thread ${input.threadId} is bound to a worktree (${remoteRead.thread.worktreePath}) and cannot be attached as local mode.`,
+              });
+            }
+            if (workspaceMode === "worktree" && remoteRead.thread.worktreePath === null) {
+              return yield* new ProjectRoomError({
+                code: "policy_blocked",
+                message: `Remote thread ${input.threadId} is on the project root and cannot be attached as worktree mode.`,
+              });
+            }
             const alreadyInRoom = yield* store.findActiveSeatByThread(
               remoteRead.thread.threadId,
               environmentId,
@@ -1652,6 +1923,18 @@ export const layer: Layer.Layer<
             return yield* new ProjectRoomError({
               code: "policy_blocked",
               message: `Existing thread ${existingThread.id} must use runtimeMode "approval-required" and interactionMode "plan" for a read_only seat.`,
+            });
+          }
+          if (workspaceMode === "local" && existingThread.worktreePath !== null) {
+            return yield* new ProjectRoomError({
+              code: "policy_blocked",
+              message: `Existing thread ${existingThread.id} is bound to a worktree (${existingThread.worktreePath}) and cannot be attached as local mode.`,
+            });
+          }
+          if (workspaceMode === "worktree" && existingThread.worktreePath === null) {
+            return yield* new ProjectRoomError({
+              code: "policy_blocked",
+              message: `Existing thread ${existingThread.id} is on the project root and cannot be attached as worktree mode.`,
             });
           }
           const alreadyInRoom = yield* store.findActiveSeatByThread(
@@ -1733,7 +2016,14 @@ export const layer: Layer.Layer<
           toHandles: [handle],
           wokenHandles: [],
           visibility: "room",
-          text: `@${handle} 入席（${isRemote ? "远端 · " : ""}${workspaceMode === "read_only" ? "只读共享" : "独立 worktree"}）${seat.responsibility ? `：${seat.responsibility}` : ""}。`,
+          injectToDelta: false,
+          text: `@${handle} 入席（${isRemote ? "远端 · " : ""}${
+            workspaceMode === "read_only"
+              ? "只读共享"
+              : workspaceMode === "local"
+                ? "本地主目录"
+                : "独立 worktree"
+          }）${seat.responsibility ? `：${seat.responsibility}` : ""}。`,
           now,
         });
 
@@ -1762,6 +2052,20 @@ export const layer: Layer.Layer<
     const updateSeat: RoomServiceShape["updateSeat"] = Effect.fn("RoomService.updateSeat")(
       function* (input) {
         const now = yield* nowIso;
+        let handoffCard: SeatHandoffCard | null | undefined = undefined;
+        if (input.handoffCard !== undefined) {
+          if (input.handoffCard === null) {
+            handoffCard = null;
+          } else {
+            const seats = yield* store.listSeats(input.roomId);
+            const target = seats.find((s) => s.seatId === input.seatId);
+            handoffCard = buildBoundedSeatHandoffCard({
+              card: input.handoffCard,
+              generation: target?.contextGeneration ?? 1,
+              now,
+            });
+          }
+        }
         yield* store.updateSeat({
           roomId: input.roomId,
           seatId: input.seatId,
@@ -1769,6 +2073,8 @@ export const layer: Layer.Layer<
           name: input.name,
           responsibility: input.responsibility,
           letCook: input.letCook,
+          contextPolicy: input.contextPolicy,
+          handoffCard,
           now,
         });
         yield* publishUpdate(input.roomId);
@@ -1795,9 +2101,89 @@ export const layer: Layer.Layer<
       },
     );
 
+    const pauseRoom: RoomServiceShape["pauseRoom"] = Effect.fn("RoomService.pauseRoom")(
+      function* (input) {
+        const room = yield* store.getRoom(input.roomId);
+        if (room === null) {
+          return yield* new ProjectRoomError({
+            code: "not_found",
+            message: `Project room ${input.roomId} not found.`,
+          });
+        }
+        const now = yield* nowIso;
+        const reason = input.reason?.trim() || null;
+        yield* store.updateRoom({
+          roomId: input.roomId,
+          pausedAt: room.pausedAt ?? now,
+          pauseReason: reason,
+          now,
+        });
+        yield* store.appendEntry({
+          roomId: input.roomId,
+          kind: "system",
+          fromHandle: "system",
+          toHandles: [],
+          wokenHandles: [],
+          visibility: "room",
+          injectToDelta: false,
+          text: reason ? `项目群已暂停：${reason}` : "项目群已暂停，新唤醒与 Workflow 启动已拦截。",
+          now,
+        });
+        yield* publishUpdate(input.roomId);
+        return yield* buildSnapshot(input.roomId);
+      },
+    );
+
+    const resumeRoom: RoomServiceShape["resumeRoom"] = Effect.fn("RoomService.resumeRoom")(
+      function* (input) {
+        const room = yield* store.getRoom(input.roomId);
+        if (room === null) {
+          return yield* new ProjectRoomError({
+            code: "not_found",
+            message: `Project room ${input.roomId} not found.`,
+          });
+        }
+        const now = yield* nowIso;
+        yield* store.updateRoom({
+          roomId: input.roomId,
+          pausedAt: null,
+          pauseReason: null,
+          now,
+        });
+        yield* store.appendEntry({
+          roomId: input.roomId,
+          kind: "system",
+          fromHandle: "system",
+          toHandles: [],
+          wokenHandles: [],
+          visibility: "room",
+          injectToDelta: false,
+          text: "项目群已恢复运行（不会自动追认暂停期间未授权的动作）。",
+          now,
+        });
+        yield* publishUpdate(input.roomId);
+        return yield* buildSnapshot(input.roomId);
+      },
+    );
+
     const updateRoom: RoomServiceShape["updateRoom"] = Effect.fn("RoomService.updateRoom")(
       function* (input) {
         const now = yield* nowIso;
+        const existing = yield* store.getRoom(input.roomId);
+        if (existing === null) {
+          return yield* new ProjectRoomError({
+            code: "not_found",
+            message: `Project room ${input.roomId} not found.`,
+          });
+        }
+        const pausedAtUpdate =
+          input.paused === undefined ? undefined : input.paused ? (existing.pausedAt ?? now) : null;
+        const pauseReasonUpdate =
+          input.paused === false
+            ? null
+            : input.pauseReason !== undefined
+              ? input.pauseReason?.trim() || null
+              : undefined;
         yield* store.updateRoom({
           roomId: input.roomId,
           title: input.title,
@@ -1805,8 +2191,39 @@ export const layer: Layer.Layer<
           rules: input.rules,
           wakePolicy: input.wakePolicy,
           hopBudgetPerHumanTurn: input.hopBudgetPerHumanTurn,
+          contextPolicy: input.contextPolicy,
+          pausedAt: pausedAtUpdate,
+          pauseReason: pauseReasonUpdate,
           now,
         });
+        if (input.paused === true && existing.pausedAt == null) {
+          yield* store.appendEntry({
+            roomId: input.roomId,
+            kind: "system",
+            fromHandle: "system",
+            toHandles: [],
+            wokenHandles: [],
+            visibility: "room",
+            injectToDelta: false,
+            text:
+              pauseReasonUpdate && pauseReasonUpdate.length > 0
+                ? `项目群已暂停：${pauseReasonUpdate}`
+                : "项目群已暂停，新唤醒与 Workflow 启动已拦截。",
+            now,
+          });
+        } else if (input.paused === false && existing.pausedAt != null) {
+          yield* store.appendEntry({
+            roomId: input.roomId,
+            kind: "system",
+            fromHandle: "system",
+            toHandles: [],
+            wokenHandles: [],
+            visibility: "room",
+            injectToDelta: false,
+            text: "项目群已恢复运行（不会自动追认暂停期间未授权的动作）。",
+            now,
+          });
+        }
         yield* publishUpdate(input.roomId);
         return yield* buildSnapshot(input.roomId);
       },
@@ -1974,6 +2391,9 @@ export const layer: Layer.Layer<
         if (input.target.seatId === input.caller.seatId) {
           return { allowed: false as const, reason: "self_wake" as const };
         }
+        if (input.room.pausedAt != null) {
+          return { allowed: false as const, reason: "room_paused" as const };
+        }
         if (input.room.wakePolicy === "human_only") {
           return { allowed: false as const, reason: "human_only" as const };
         }
@@ -2051,6 +2471,8 @@ export const layer: Layer.Layer<
           proposedWakeHandles: proposed.map((s) => s.handle),
           visibility,
           sourceThreadId: caller.threadId,
+          sourceRunId: input.sourceRunId ?? null,
+          artifactRefs: input.artifactRefs,
           text: input.text,
           now,
         });
@@ -2165,6 +2587,8 @@ export const layer: Layer.Layer<
           proposedWakeHandles: requiresOwnerApproval ? [lead.handle] : [],
           visibility: "room",
           sourceThreadId: caller.threadId,
+          sourceRunId: input.sourceRunId ?? null,
+          artifactRefs: input.artifactRefs,
           text: input.summary,
           now,
         });
@@ -2237,13 +2661,15 @@ export const layer: Layer.Layer<
           const reasonMessage =
             guard.reason === "self_wake"
               ? "A seat cannot wake itself."
-              : guard.reason === "human_only"
-                ? "Room wakePolicy is human_only; agents cannot wake seats directly."
-                : guard.reason === "bench_only"
-                  ? "Room wakePolicy is bench_only; agents cannot wake the room lead directly. Use t3_room_feed_lead."
-                  : guard.reason === "let_cook"
-                    ? `Seat @${target.handle} has letCook protection enabled. Use t3_room_feed_lead or passive t3_room_post instead.`
-                    : `Room hop budget (${room.hopBudgetPerHumanTurn}) exhausted since the last human message.`;
+              : guard.reason === "room_paused"
+                ? "Room is paused; agent wakes are blocked until resumed."
+                : guard.reason === "human_only"
+                  ? "Room wakePolicy is human_only; agents cannot wake seats directly."
+                  : guard.reason === "bench_only"
+                    ? "Room wakePolicy is bench_only; agents cannot wake the room lead directly. Use t3_room_feed_lead."
+                    : guard.reason === "let_cook"
+                      ? `Seat @${target.handle} has letCook protection enabled. Use t3_room_feed_lead or passive t3_room_post instead.`
+                      : `Room hop budget (${room.hopBudgetPerHumanTurn}) exhausted since the last human message.`;
           return yield* new ProjectRoomError({
             code: "policy_blocked",
             message: reasonMessage,
@@ -2451,7 +2877,7 @@ export const layer: Layer.Layer<
           });
         }
         const dispatchMode = input.dispatchMode ?? (seat.letCook ? "queue" : "auto");
-        yield* deliverToSeat({
+        const delivered = yield* deliverToSeat({
           seat,
           text: input.text,
           mode: dispatchMode,
@@ -2459,12 +2885,32 @@ export const layer: Layer.Layer<
           createdBy: "user",
           creationSource: "web",
         });
+        const now = yield* nowIso;
+        yield* store
+          .touchSeatLastActive({ roomId: room.id, seatId: seat.seatId, at: now })
+          .pipe(Effect.ignore);
+        const entry = yield* store.appendEntry({
+          roomId: room.id,
+          kind: "agent_post",
+          fromHandle: "owner",
+          toHandles: [seat.handle],
+          wokenHandles: [seat.handle],
+          visibility: "private",
+          sourceThreadId: seat.threadId,
+          sourceRunId: delivered.runId as RunId | null,
+          injectToDelta: false,
+          text: input.text,
+          now,
+        });
+        yield* publishUpdate(room.id);
         return {
           seatId: seat.seatId,
           environmentId: seat.environmentId,
           threadId: seat.threadId,
           handle: seat.handle,
           delivered: true,
+          runId: delivered.runId,
+          entry,
         };
       },
     );
@@ -2492,43 +2938,22 @@ export const layer: Layer.Layer<
             message: `Seat ${input.seatId} not found in room ${room.id}.`,
           });
         }
+
+        const contextMode: "handoff" | "clean" = input.contextMode ?? "handoff";
         const expectedGeneration = seat.contextGeneration ?? 1;
-        const clientRequestId = `room_handoff:${room.id}:${seat.seatId}:g${expectedGeneration}`;
         const reserveNow = yield* nowIso;
-        // Atomically reserve BEFORE sending so concurrent handoff calls never deliver twice.
-        yield* store.reserveSeatHandoff({
-          roomId: room.id,
-          seatId: seat.seatId,
-          expectedGeneration,
-          clientRequestId,
-          now: reserveNow,
-        });
 
-        const recentEntries = yield* store.listEntries({
-          roomId: room.id,
-          limit: 50,
-          latest: true,
-        });
-        const capsule = buildHandoffCapsuleWithSeqs({
-          room,
-          seat,
-          recentEntries,
-          note: input.note,
-        });
-        const latestSeq = yield* store.getLatestSeq(room.id);
-        const safeCursorSeq = yield* store.computeSafeCursorSeq({
-          roomId: room.id,
-          seat,
-          deliveredSeqs: capsule.deliveredSeqs,
-          upToSeq: latestSeq,
-        });
-
-        // Capture current provider thread/turn boundary BEFORE switching generation.
+        // Capture current provider thread/turn boundary and pending approval state BEFORE switching generation.
         let boundaryProviderThreadId: string | null = null;
         let boundaryTurnOrdinal: number | null = null;
+        let hasPendingApproval = false;
         if (seat.environmentId === localEnvironmentId) {
           const preRecords = yield* threads
-            .getThreadRecords(seat.threadId, ["providerThreads", "providerTurns"])
+            .getThreadRecords(seat.threadId, [
+              "providerThreads",
+              "providerTurns",
+              "runtimeRequests",
+            ])
             .pipe(Effect.orElseSucceed(() => null));
           const activePt =
             preRecords?.providerThreads.find((pt) => pt.status !== "closed") ??
@@ -2542,16 +2967,127 @@ export const layer: Layer.Layer<
             const maxOrd = ptTurns.reduce((max, t) => Math.max(max, t.ordinal), -1);
             boundaryTurnOrdinal = maxOrd >= 0 ? maxOrd : null;
           }
+          hasPendingApproval =
+            preRecords?.runtimeRequests?.some((r) => r.status === "pending") ?? false;
         } else {
           const cached = remoteSeatCache.get(seat.seatId);
           boundaryProviderThreadId = cached?.activeProviderThreadId ?? null;
           boundaryTurnOrdinal = cached?.contextTurnOrdinal ?? null;
+          hasPendingApproval = (cached?.pendingRefs.length ?? 0) > 0;
+        }
+
+        // Phase 1: Atomically persist structured SeatHandoffCard BEFORE opening a freshContext turn.
+        // Never calls an extra LLM; falls back deterministically to THIS seat's own recent entries.
+        let persistedCard: SeatHandoffCard | null = null;
+        let promptText: string;
+        if (contextMode === "clean") {
+          promptText = buildCleanDispatchPrompt({
+            seat,
+            task: input.note ?? "",
+            artifactRefs: input.artifactRefs,
+          });
+        } else {
+          const ownEntries = yield* store.listEntries({
+            roomId: room.id,
+            limit: 50,
+            latest: true,
+          });
+          persistedCard = input.handoffCard
+            ? buildBoundedSeatHandoffCard({
+                card: input.handoffCard,
+                generation: expectedGeneration,
+                now: reserveNow,
+              })
+            : deriveFallbackSeatHandoffCard({
+                seat,
+                entries: ownEntries,
+                note: input.note,
+                generation: expectedGeneration,
+                now: reserveNow,
+                artifactRefs: input.artifactRefs,
+              });
+          yield* store.saveSeatHandoffCard({
+            roomId: room.id,
+            seatId: seat.seatId,
+            card: persistedCard,
+          });
+          promptText = buildHandoffCapsuleV2({
+            room,
+            seat,
+            card: persistedCard,
+            note: input.note,
+          });
+        }
+
+        // Never force-clear a seat that has pending approvals; defer cleanly until idle.
+        if (hasPendingApproval) {
+          yield* store.setSeatPendingHandoff({
+            roomId: room.id,
+            seatId: seat.seatId,
+            mode: contextMode,
+            note: input.note ?? null,
+          });
+          const deferredEntry = yield* store.appendEntry({
+            roomId: room.id,
+            kind: "system",
+            fromSeatId: seat.seatId,
+            fromHandle: seat.handle,
+            toHandles: [],
+            wokenHandles: [],
+            visibility: "room",
+            sourceThreadId: seat.threadId,
+            injectToDelta: false,
+            text: `@${seat.name || seat.handle} 存在待审批项，已记录待换班标记（G${expectedGeneration}，待空闲后执行）。`,
+            now: reserveNow,
+          });
+          yield* publishUpdate(room.id);
+          const snapshot = yield* buildSnapshot(room.id);
+          return {
+            seatId: seat.seatId,
+            contextGeneration: expectedGeneration,
+            status: "queued" as const,
+            runId: null,
+            contextMode,
+            handoffCard: persistedCard,
+            entry: deferredEntry,
+            snapshot,
+          };
+        }
+
+        const latestSeq = yield* store.getLatestSeq(room.id);
+        const safeCursorSeq =
+          contextMode === "clean"
+            ? seat.lastSeenSeq
+            : yield* store.computeSafeCursorSeq({
+                roomId: room.id,
+                seat,
+                deliveredSeqs: [],
+                upToSeq: latestSeq,
+              });
+
+        const clientRequestId = `room_handoff:${room.id}:${seat.seatId}:g${expectedGeneration}`;
+        // Atomically reserve BEFORE sending so concurrent handoff calls never deliver twice.
+        yield* store.reserveSeatHandoff({
+          roomId: room.id,
+          seatId: seat.seatId,
+          expectedGeneration,
+          clientRequestId,
+          pendingSeq: safeCursorSeq,
+          now: reserveNow,
+        });
+
+        if (contextMode === "clean") {
+          yield* store.setSeatSuppressNextDelta({
+            roomId: room.id,
+            seatId: seat.seatId,
+            suppress: true,
+          });
         }
 
         const deliveryExit = yield* Effect.exit(
           deliverToSeat({
             seat,
-            text: capsule.text,
+            text: promptText,
             mode: "queue",
             freshContext: true,
             createdBy: "user",
@@ -2560,6 +3096,11 @@ export const layer: Layer.Layer<
           }),
         );
         if (Exit.isFailure(deliveryExit)) {
+          if (contextMode === "clean") {
+            yield* store
+              .clearSeatSuppressNextDelta({ roomId: room.id, seatId: seat.seatId })
+              .pipe(Effect.ignore);
+          }
           const cause = deliveryExit.cause;
           const squashed =
             cause.reasons.length === 1 && cause.reasons[0]?._tag === "Fail"
@@ -2576,6 +3117,9 @@ export const layer: Layer.Layer<
 
         const delivered = deliveryExit.value;
         const now = yield* nowIso;
+        yield* store
+          .touchSeatLastActive({ roomId: room.id, seatId: seat.seatId, at: now })
+          .pipe(Effect.ignore);
         if (delivered.delivery === "queued") {
           if (delivered.runId !== null) {
             yield* store
@@ -2584,6 +3128,7 @@ export const layer: Layer.Layer<
                 seatId: seat.seatId,
                 clientRequestId,
                 runId: delivered.runId,
+                pendingSeq: safeCursorSeq,
               })
               .pipe(Effect.ignore);
           }
@@ -2596,7 +3141,9 @@ export const layer: Layer.Layer<
             wokenHandles: [],
             visibility: "room",
             sourceThreadId: seat.threadId,
-            text: `@${seat.name || seat.handle} 轻装接棒已排队（G${expectedGeneration}，待新轮启动确认）。`,
+            sourceRunId: delivered.runId as RunId | null,
+            injectToDelta: false,
+            text: `@${seat.name || seat.handle} ${contextMode === "clean" ? "纯净新会话" : "轻装接棒"}已排队（G${expectedGeneration}，待完成确认）。`,
             now,
           });
           yield* publishUpdate(room.id);
@@ -2605,7 +3152,10 @@ export const layer: Layer.Layer<
             seatId: seat.seatId,
             contextGeneration: expectedGeneration,
             status: "queued" as const,
+            runId: delivered.runId,
             clientRequestId,
+            contextMode,
+            handoffCard: persistedCard,
             entry: queuedEntry,
             snapshot,
           };
@@ -2621,7 +3171,8 @@ export const layer: Layer.Layer<
           directoryVersionSeen: room.directoryVersion,
           boundaryProviderThreadId,
           boundaryTurnOrdinal,
-          entryText: `@${seat.name || seat.handle} 已轻装接棒（G${expectedGeneration} → G${nextGeneration}）。`,
+          handoffCard: persistedCard ?? undefined,
+          entryText: `@${seat.name || seat.handle} 已${contextMode === "clean" ? "开启纯净新会话" : "轻装接棒"}（G${expectedGeneration} → G${nextGeneration}）。`,
           now,
         });
 
@@ -2631,10 +3182,85 @@ export const layer: Layer.Layer<
           seatId: committed.seat.seatId,
           contextGeneration: committed.seat.contextGeneration ?? nextGeneration,
           status: "completed" as const,
+          runId: delivered.runId,
           clientRequestId,
+          contextMode,
+          handoffCard: persistedCard,
           entry: committed.entry,
           snapshot,
         };
+      },
+    );
+
+    const maybeAutoRotateSeatIfNeeded = Effect.fn("RoomService.maybeAutoRotateSeatIfNeeded")(
+      function* (room: ProjectRoom, seat: ProjectRoomSeat) {
+        if (room.archivedAt !== null || room.pausedAt != null) return false;
+        if (seat.environmentId !== localEnvironmentId) return false;
+        if (seat.handoffInFlightGen != null) return false;
+
+        const records = yield* threads
+          .getThreadRecords(seat.threadId, [
+            "runs",
+            "providerThreads",
+            "providerTurns",
+            "runtimeRequests",
+          ])
+          .pipe(Effect.orElseSucceed(() => null));
+        if (records === null) return false;
+
+        const hasActiveRun = records.runs.some(isRunLive);
+        const hasPendingApproval = records.runtimeRequests.some((r) => r.status === "pending");
+        const watermark = deriveSeatContextWatermark({
+          contextGeneration: seat.contextGeneration ?? 1,
+          boundaryProviderThreadId: seat.contextBoundaryProviderThreadId,
+          boundaryTurnOrdinal: seat.contextBoundaryTurnOrdinal,
+          boundaryAt: seat.contextBoundaryAt,
+          providerThreads: records.providerThreads,
+          providerTurns: records.providerTurns ?? [],
+        });
+
+        const nowMs = yield* Clock.currentTimeMillis;
+        const lifecycle = evaluateSeatContextLifecycle({
+          roomPolicy: room.contextPolicy,
+          seatPolicy: seat.contextPolicy,
+          usedTokens: watermark.usedTokens,
+          modelMaxTokens: watermark.maxTokens,
+          lastActiveAt: seat.lastActiveAt ?? seat.contextBoundaryAt ?? seat.createdAt,
+          nowMs,
+        });
+
+        const shouldRotate = lifecycle.action === "rotate" || seat.pendingHandoffMode != null;
+        if (!shouldRotate) return false;
+
+        const mode: "handoff" | "clean" = seat.pendingHandoffMode ?? "handoff";
+        const reasonText =
+          lifecycle.reason === "hard_tokens"
+            ? `上下文触达硬上限（${watermark.usedTokens}/${lifecycle.hardLimitTokens} tokens）自动换班`
+            : lifecycle.reason === "idle_rotate"
+              ? "满足空闲/跨天轮换条件自动换班"
+              : (seat.pendingHandoffNote ?? "执行待换班标记");
+
+        if (hasActiveRun || hasPendingApproval) {
+          yield* store
+            .setSeatPendingHandoff({
+              roomId: room.id,
+              seatId: seat.seatId,
+              mode,
+              note: reasonText,
+            })
+            .pipe(Effect.ignore);
+          return false;
+        }
+
+        const exit = yield* Effect.exit(
+          handoffSeat({
+            roomId: room.id,
+            seatId: seat.seatId,
+            contextMode: mode,
+            note: reasonText,
+          }),
+        );
+        return Exit.isSuccess(exit);
       },
     );
 
@@ -2831,6 +3457,10 @@ export const layer: Layer.Layer<
             ? yield* maybeRecordWatermarkAlert(room, seat)
             : false;
           if (shouldCheckSettlement) {
+            const now = yield* nowIso;
+            yield* store
+              .touchSeatLastActive({ roomId: room.id, seatId: seat.seatId, at: now })
+              .pipe(Effect.ignore);
             const createdSummary = yield* tryProjectTurnSummary({
               room,
               seat,
@@ -2842,7 +3472,16 @@ export const layer: Layer.Layer<
                 ? { explicitRunId: event.payload.id, explicitRunStatus: event.payload.status }
                 : {}),
             });
-            if (createdSummary || createdWatermark || handoffConfirmed || isUrgentApproval) {
+            const autoRotated = yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(
+              Effect.orElseSucceed(() => false),
+            );
+            if (
+              createdSummary ||
+              createdWatermark ||
+              handoffConfirmed ||
+              autoRotated ||
+              isUrgentApproval
+            ) {
               yield* publishUpdate(room.id);
             } else {
               yield* scheduleThrottledUpdate(room.id);
@@ -2863,6 +3502,7 @@ export const layer: Layer.Layer<
       function* () {
         if (observerFiber !== null || observerStarting) return;
         observerStarting = true;
+        yield* reconcileInFlightHandoffs().pipe(Effect.ignore);
         const loop: Effect.Effect<void, never> = Effect.gen(function* () {
           const afterSequence = yield* store
             .getObserverSequence()
@@ -3007,11 +3647,14 @@ export const layer: Layer.Layer<
       feedLead,
       stopRoom,
       archiveRoom,
+      pauseRoom,
+      resumeRoom,
       sendSeat,
       handoffSeat,
       agentPost,
       agentFeedLead,
       agentSendSeat,
+      reconcileInFlightHandoffs,
       startObserver,
     });
   }),

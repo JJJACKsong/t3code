@@ -198,6 +198,7 @@ const make = Effect.gen(function* () {
             text: input.prompt,
             attachments: [],
             mode: "queue",
+            ...(input.freshContext === true ? { freshContext: true } : {}),
             ...outputSchema,
             createdBy: "system",
             creationSource: "server",
