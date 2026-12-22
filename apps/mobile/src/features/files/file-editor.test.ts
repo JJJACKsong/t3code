@@ -69,6 +69,24 @@ describe("file-editor", () => {
         exists: false,
       }),
     ).toBe(false);
+    expect(
+      canEditWorkspaceFile({
+        canWriteFiles: true,
+        isTextFile: true,
+        truncated: false,
+        readOnly: true,
+        exists: true,
+      }),
+    ).toBe(false);
+    expect(
+      canEditWorkspaceFile({
+        canWriteFiles: true,
+        isTextFile: true,
+        truncated: false,
+        isDecodedText: true,
+        exists: true,
+      }),
+    ).toBe(false);
   });
 
   it("distinguishes markdown and text editable files from binary and media files", () => {
@@ -166,6 +184,17 @@ describe("file-editor", () => {
         draftContents: "draft",
       }),
     ).toEqual({ kind: "truncated" });
+
+    expect(
+      detectFileSaveConflict({
+        baseContents: "v1",
+        latestContents: "v2",
+        latestExists: true,
+        latestTruncated: false,
+        latestReadOnly: true,
+        draftContents: "draft",
+      }),
+    ).toEqual({ kind: "read_only" });
 
     expect(
       detectFileSaveConflict({

@@ -51,9 +51,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
-  onDragProject: ((key: string | null) => void) | undefined;
-  draggedProject: SidebarProjectSnapshot | undefined;
-  onDropProject: (group: SidebarProjectSnapshot) => void;
+  environmentLabel?: string | null | undefined;
+  onDragProject?: ((key: string | null) => void) | undefined;
+  draggedProject?: SidebarProjectSnapshot | undefined;
+  onDropProject?: ((group: SidebarProjectSnapshot) => void) | undefined;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
@@ -125,7 +126,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           if (!canDrop || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) return;
           event.preventDefault();
           setDragOver(false);
-          props.onDropProject(group);
+          props.onDropProject?.(group);
         }}
         data-thread-move-over={dragOver ? "" : undefined}
         onClick={() => props.onToggle(group)}
@@ -163,6 +164,14 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         >
           {group.displayName}
         </SharedTooltipTrigger>
+        {props.environmentLabel ? (
+          <span
+            data-testid="sidebar-project-folder-environment"
+            className="max-w-20 shrink-0 truncate rounded bg-sidebar-control-surface px-1.5 py-0.5 text-2xs font-medium text-sidebar-muted-foreground"
+          >
+            {props.environmentLabel}
+          </span>
+        ) : null}
         {group.pinned ? (
           <PinIcon
             aria-label={gt`Pinned`}

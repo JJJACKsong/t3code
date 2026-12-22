@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -36,15 +37,6 @@ vi.mock("react-native-keyboard-controller", () => ({
 
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => safeAreaMock,
-}));
-
-vi.mock("gt-react-native", () => ({
-  msg: (text: string) => text,
-  useGT: () => (text: string, vars?: Record<string, string | number>) =>
-    vars ? text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? "")) : text,
-  useLocale: () => "en-US",
-  useMessages: () => (text: string, vars?: Record<string, string | number>) =>
-    vars ? text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key] ?? "")) : text,
 }));
 
 const textInputCapture = vi.hoisted(() => ({
@@ -250,6 +242,31 @@ describe("executeWorkspaceFileSave", () => {
     });
 
     expect(outcome).toEqual({ kind: "truncated" });
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(confirmConflict).not.toHaveBeenCalled();
+    expect(confirmDeleted).not.toHaveBeenCalled();
+  });
+
+  it("blocks save when the server file became read-only", async () => {
+    const writeFile = vi.fn();
+    const confirmConflict = vi.fn();
+    const confirmDeleted = vi.fn();
+    const outcome = await executeWorkspaceFileSave({
+      baseContents: "v1",
+      draftContents: "edited",
+      readLatest: async () => ({
+        ok: true,
+        contents: "v1",
+        exists: true,
+        truncated: false,
+        readOnly: true,
+      }),
+      writeFile,
+      confirmConflict,
+      confirmDeleted,
+    });
+
+    expect(outcome).toEqual({ kind: "read_only" });
     expect(writeFile).not.toHaveBeenCalled();
     expect(confirmConflict).not.toHaveBeenCalled();
     expect(confirmDeleted).not.toHaveBeenCalled();

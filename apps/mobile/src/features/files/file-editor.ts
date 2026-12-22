@@ -26,6 +26,7 @@ export interface DocumentStats {
 export type FileSaveConflictResult =
   | { readonly kind: "ready" }
   | { readonly kind: "truncated" }
+  | { readonly kind: "read_only" }
   | { readonly kind: "deleted" }
   | { readonly kind: "conflict"; readonly latestContents: string };
 
@@ -66,13 +67,17 @@ export function canEditWorkspaceFile(input: {
   readonly truncated: boolean;
   readonly readFileTruncated?: boolean | undefined;
   readonly exists?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly isDecodedText?: boolean | undefined;
 }): boolean {
   return (
     input.canWriteFiles &&
     input.isTextFile &&
     input.truncated === false &&
     input.readFileTruncated !== true &&
-    input.exists !== false
+    input.exists !== false &&
+    input.readOnly !== true &&
+    input.isDecodedText !== true
   );
 }
 
@@ -215,6 +220,7 @@ export type ExecuteFileSaveOutcome =
   | { readonly kind: "reloaded"; readonly contents: string }
   | { readonly kind: "cancelled" }
   | { readonly kind: "truncated" }
+  | { readonly kind: "read_only" }
   | { readonly kind: "error"; readonly message: string };
 
 export async function executeWorkspaceFileSave(input: {
@@ -226,6 +232,7 @@ export async function executeWorkspaceFileSave(input: {
         readonly contents: string;
         readonly exists: boolean;
         readonly truncated: boolean;
+        readonly readOnly?: boolean | undefined;
       }
     | { readonly ok: false; readonly message: string }
   >;
@@ -245,11 +252,16 @@ export async function executeWorkspaceFileSave(input: {
     latestContents: latest.contents,
     latestExists: latest.exists,
     latestTruncated: latest.truncated,
+    latestReadOnly: latest.readOnly,
     draftContents: input.draftContents,
   });
 
   if (conflict.kind === "truncated") {
     return { kind: "truncated" };
+  }
+
+  if (conflict.kind === "read_only") {
+    return { kind: "read_only" };
   }
 
   if (conflict.kind === "deleted") {
@@ -312,10 +324,14 @@ export function detectFileSaveConflict(input: {
   readonly latestContents: string | null;
   readonly latestExists: boolean;
   readonly latestTruncated: boolean;
+  readonly latestReadOnly?: boolean | undefined;
   readonly draftContents: string;
 }): FileSaveConflictResult {
   if (input.latestTruncated) {
     return { kind: "truncated" };
+  }
+  if (input.latestReadOnly === true) {
+    return { kind: "read_only" };
   }
   if (!input.latestExists) {
     return { kind: "deleted" };
