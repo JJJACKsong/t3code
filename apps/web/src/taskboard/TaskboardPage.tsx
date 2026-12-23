@@ -75,6 +75,7 @@ import {
 import { taskboardEnvironment, useDefaultTaskboardEnvironmentId } from "./taskboardAtoms";
 import { TaskboardSendToAgentDialog } from "./TaskboardSendToAgentDialog";
 import { useNavigateToTaskThread } from "./useLaunchTaskThread";
+import { useTaskQuickAction } from "./useTaskQuickAction";
 
 const LazyCanvasWorkspace = lazy(() =>
   import("../canvas/CanvasWorkspace").then((mod) => ({ default: mod.CanvasWorkspace })),
@@ -304,41 +305,11 @@ export function TaskboardPage() {
       search: ({ taskId: _id, ...rest }) => ({ ...rest, view: "canvas", canvasId }),
     });
   };
-  const handleQuickAction = async (id: number, status: "done" | "parked" | "todo") => {
-    if (activeTarget?.kind !== "direct" || isReadOnly) return;
-    const environmentId = activeTarget.environmentId;
-    const input = { id, actor: "user" as const, envId: environmentId };
-    const options = { label: "taskboard:quick-action", reportFailure: false, reportDefect: true };
-    const result =
-      status === "parked"
-        ? await runAtomCommand(
-            registry,
-            taskboardEnvironment.park,
-            { environmentId, input },
-            options,
-          )
-        : await runAtomCommand(
-            registry,
-            taskboardEnvironment.update,
-            { environmentId, input: { ...input, status } },
-            options,
-          );
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result))
-        toastManager.add({ type: "error", title: gt`Task update failed` });
-      return;
-    }
-    toastManager.add({
-      type: "success",
-      title:
-        status === "done"
-          ? gt`Task marked done`
-          : status === "parked"
-            ? gt`Task parked`
-            : gt`Task resumed`,
-    });
-  };
   const allTasks = snapshot?.tasks ?? [];
+  const handleQuickAction = useTaskQuickAction(
+    activeTarget?.kind === "direct" && !isReadOnly ? activeTarget.environmentId : null,
+    allTasks,
+  );
   const effectiveRepoFilter =
     repoFilter && snapshot && snapshot.repos.includes(repoFilter) ? repoFilter : "";
   const activeRepoCounts = new Map<string, number>();
@@ -525,8 +496,7 @@ export function TaskboardPage() {
       toastManager.add({
         type: "error",
         title:
-          thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          m(msg`Failed to reorder task`),
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg`Failed to reorder task`),
       });
     }
   };

@@ -8,7 +8,7 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, BotIcon, CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
@@ -128,7 +128,6 @@ export function ThreadTaskboardCapsuleContent({
       ? sessionTasks.find((candidate) => candidate.id === selectedTaskId)
       : undefined) ?? sessionTasks[0]!;
   const extraCount = sessionTasks.length - 1;
-  const isMultiTask = sessionTasks.length > 1;
   const openTasks = sessionTasks.filter((candidate) => candidate.status !== "done");
 
   const handleNavigateBoard = (taskId: number) => {
@@ -139,12 +138,6 @@ export function ThreadTaskboardCapsuleContent({
         taskId,
       },
     });
-  };
-
-  const handleOpenCloseForPrimary = () => {
-    const target = primaryTask.status !== "done" ? primaryTask : (openTasks[0] ?? null);
-    if (!target) return;
-    setClosingTaskId(target.id);
   };
 
   const agentBadge =
@@ -183,9 +176,7 @@ export function ThreadTaskboardCapsuleContent({
         </span>
       ) : null}
       {agentBadge}
-      {isMultiTask ? (
-        <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-      ) : null}
+      <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
     </>
   );
 
@@ -193,155 +184,26 @@ export function ThreadTaskboardCapsuleContent({
     <>
       <div
         data-slot="thread-taskboard-capsule"
-        className={cn(
-          "flex h-6 min-w-0 max-w-72 shrink-0 items-center gap-1 rounded-full border border-border/80 bg-muted/50 py-0.5 pl-2 text-xs [-webkit-app-region:no-drag]",
-          openTasks.length === 0 ? "pr-2" : "pr-0.5",
-        )}
+        className="flex h-6 min-w-0 max-w-72 shrink-0 items-center gap-1 rounded-full border border-border/80 bg-muted/50 py-0.5 px-2 text-xs [-webkit-app-region:no-drag]"
       >
-        {isMultiTask ? (
-          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <PopoverTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={
-                          extraCount === 1
-                            ? gt`Task #${{ id: primaryTask.id }} and 1 more task`
-                            : gt`Task #${{ id: primaryTask.id }} and ${{ count: extraCount }} more tasks`
-                        }
-                        className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-full text-left outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                      />
-                    }
-                  />
-                }
-              >
-                {triggerPillBody}
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">
-                <div className="flex max-w-64 flex-col gap-0.5">
-                  <span className="font-medium">
-                    #{primaryTask.id} {primaryTask.title}
-                  </span>
-                  <span className="text-muted-foreground">
-                    {taskStatusLabel(primaryTask.status, gt)} ·{" "}
-                    {gt`${{ count: sessionTasks.length }} tasks in this thread`}
-                  </span>
-                </div>
-              </TooltipPopup>
-            </Tooltip>
-            <PopoverPopup align="start" padding="compact" width="md" className="w-80">
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between px-1.5 pb-1 text-2xs font-medium text-muted-foreground">
-                  <span>
-                    <T>Session tasks</T>
-                  </span>
-                  <span className="tabular-nums">{sessionTasks.length}</span>
-                </div>
-                <ul className="m-0 flex max-h-60 list-none flex-col gap-0.5 overflow-y-auto p-0">
-                  {sessionTasks.map((task) => {
-                    const group = taskTree.mainTasks.find(
-                      (candidate) => candidate.taskId === task.id,
-                    );
-                    const activeForTask =
-                      group?.agents.filter((agent) => agent.isActive).length ?? 0;
-                    const isSelected = task.id === primaryTask.id;
-                    return (
-                      <li
-                        key={task.id}
-                        className={cn(
-                          "flex items-center gap-1 rounded-lg px-1.5 py-1 transition-colors",
-                          isSelected ? "bg-accent/70" : "hover:bg-accent/40",
-                        )}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedTaskId(task.id);
-                            setMenuOpen(false);
-                          }}
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                        >
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "size-2 shrink-0 rounded-full",
-                              statusDotClassName(task.status),
-                            )}
-                          />
-                          <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-                            #{task.id}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                            {task.title}
-                          </span>
-                          {activeForTask > 0 ? (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-info/15 px-1.5 py-px text-3xs font-medium text-info tabular-nums">
-                              <BotIcon aria-hidden className="size-2.5" />
-                              {activeForTask}
-                            </span>
-                          ) : null}
-                        </button>
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <Button
-                                type="button"
-                                size="icon-xs"
-                                variant="ghost-muted"
-                                aria-label={gt`Open task #${{ id: task.id }} in Taskboard`}
-                                onClick={() => {
-                                  setMenuOpen(false);
-                                  handleNavigateBoard(task.id);
-                                }}
-                              />
-                            }
-                          >
-                            <ArrowUpRightIcon aria-hidden className="size-3.5" />
-                          </TooltipTrigger>
-                          <TooltipPopup side="top">{gt`Open in Taskboard`}</TooltipPopup>
-                        </Tooltip>
-                        {task.status !== "done" ? (
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={
-                                <Button
-                                  type="button"
-                                  size="icon-xs"
-                                  variant="ghost-muted"
-                                  aria-label={gt`Close task #${{ id: task.id }}`}
-                                  onClick={() => {
-                                    setMenuOpen(false);
-                                    setClosingTaskId(task.id);
-                                  }}
-                                />
-                              }
-                            >
-                              <CheckIcon aria-hidden className="size-3.5" />
-                            </TooltipTrigger>
-                            <TooltipPopup side="top">
-                              <T context="thread taskboard capsule">Close</T>
-                            </TooltipPopup>
-                          </Tooltip>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            </PopoverPopup>
-          </Popover>
-        ) : (
+        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  type="button"
-                  onClick={() => handleNavigateBoard(primaryTask.id)}
-                  aria-label={gt`Open task #${{ id: primaryTask.id }} in Taskboard`}
-                  className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-full text-left outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                <PopoverTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={
+                        extraCount === 0
+                          ? gt`Task #${{ id: primaryTask.id }}`
+                          : extraCount === 1
+                            ? gt`Task #${{ id: primaryTask.id }} and 1 more task`
+                            : gt`Task #${{ id: primaryTask.id }} and ${{ count: extraCount }} more tasks`
+                      }
+                      className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-full text-left outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    />
+                  }
                 />
               }
             >
@@ -353,34 +215,128 @@ export function ThreadTaskboardCapsuleContent({
                   #{primaryTask.id} {primaryTask.title}
                 </span>
                 <span className="text-muted-foreground">
-                  {taskStatusLabel(primaryTask.status, gt)} · {gt`Open in Taskboard`}
-                  {taskTree.activeAgentCount > 0 ? (
-                    <>
-                      {" · "}
-                      <T>
-                        <Var>{taskTree.activeAgentCount}</Var> running
-                      </T>
-                    </>
-                  ) : null}
+                  {taskStatusLabel(primaryTask.status, gt)}
+                  {extraCount > 0
+                    ? ` · ${gt`${{ count: sessionTasks.length }} tasks in this thread`}`
+                    : null}
                 </span>
               </div>
             </TooltipPopup>
           </Tooltip>
-        )}
-
-        {openTasks.length > 0 ? (
-          <Button
-            type="button"
-            size="micro"
-            variant="ghost-muted"
-            onClick={handleOpenCloseForPrimary}
-          >
-            <CheckIcon aria-hidden />
-            <span>
-              <T context="thread taskboard capsule">Close</T>
-            </span>
-          </Button>
-        ) : null}
+          <PopoverPopup align="start" padding="compact" width="md" className="w-80">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between px-1.5 pb-1 text-2xs font-medium text-muted-foreground">
+                <span>
+                  <T>Session tasks</T>
+                </span>
+                <span className="tabular-nums">{sessionTasks.length}</span>
+              </div>
+              <ul className="m-0 flex max-h-60 list-none flex-col gap-0.5 overflow-y-auto p-0">
+                {sessionTasks.map((task) => {
+                  const group = taskTree.mainTasks.find(
+                    (candidate) => candidate.taskId === task.id,
+                  );
+                  const activeForTask = group?.agents.filter((agent) => agent.isActive).length ?? 0;
+                  const isSelected = task.id === primaryTask.id;
+                  return (
+                    <li
+                      key={task.id}
+                      className={cn(
+                        "flex items-center gap-1 rounded-lg px-1.5 py-1 transition-colors",
+                        isSelected ? "bg-accent/70" : "hover:bg-accent/40",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (extraCount === 0) handleNavigateBoard(task.id);
+                          else setSelectedTaskId(task.id);
+                        }}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "size-2 shrink-0 rounded-full",
+                            statusDotClassName(task.status),
+                          )}
+                        />
+                        <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                          #{task.id}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                          {task.title}
+                        </span>
+                        {activeForTask > 0 ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-info/15 px-1.5 py-px text-3xs font-medium text-info tabular-nums">
+                            <BotIcon aria-hidden className="size-2.5" />
+                            {activeForTask}
+                          </span>
+                        ) : null}
+                      </button>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost-muted"
+                              aria-label={gt`Open task #${{ id: task.id }} in Taskboard`}
+                              onClick={() => {
+                                setMenuOpen(false);
+                                handleNavigateBoard(task.id);
+                              }}
+                            />
+                          }
+                        >
+                          <ArrowUpRightIcon aria-hidden className="size-3.5" />
+                        </TooltipTrigger>
+                        <TooltipPopup side="top">{gt`Open in Taskboard`}</TooltipPopup>
+                      </Tooltip>
+                      {task.status === "done" ? null : extraCount === 0 ? (
+                        <Button
+                          type="button"
+                          size="micro"
+                          variant="ghost-muted"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            setClosingTaskId(task.id);
+                          }}
+                        >
+                          <CheckIcon aria-hidden />
+                          <T>Complete task…</T>
+                        </Button>
+                      ) : (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost-muted"
+                                aria-label={gt`Complete task #${{ id: task.id }}…`}
+                                onClick={() => {
+                                  setMenuOpen(false);
+                                  setClosingTaskId(task.id);
+                                }}
+                              />
+                            }
+                          >
+                            <CheckIcon aria-hidden className="size-3.5" />
+                          </TooltipTrigger>
+                          <TooltipPopup side="top">
+                            <T>Complete task…</T>
+                          </TooltipPopup>
+                        </Tooltip>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </PopoverPopup>
+        </Popover>
       </div>
 
       <TaskboardQuickCloseDialog

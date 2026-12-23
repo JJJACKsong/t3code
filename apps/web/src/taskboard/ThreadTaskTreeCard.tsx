@@ -414,7 +414,7 @@ function TaskGroupBlock({
                     size="icon-xs"
                     variant="ghost"
                     part="icon"
-                    aria-label={gt`Close task #${{ id: group.taskId }}`}
+                    aria-label={gt`Complete task #${{ id: group.taskId }}…`}
                     onClick={() => onQuickClose(group.taskId)}
                   />
                 }
@@ -422,7 +422,7 @@ function TaskGroupBlock({
                 <CheckIcon aria-hidden className="size-3" />
               </TooltipTrigger>
               <TooltipPopup side="left">
-                <T context="thread taskboard capsule">Close</T>
+                <T>Complete task…</T>
               </TooltipPopup>
             </Tooltip>
           </div>

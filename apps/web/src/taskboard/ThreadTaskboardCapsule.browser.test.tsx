@@ -306,12 +306,15 @@ it("shows multi-task capsule with +N and agent count, and avoids cross-repo HEAD
   await expect.element(screen.getByText("+1")).toBeVisible();
   await expect.element(screen.getByText("1")).toBeVisible();
 
+  // Completing a task is never one stray click away on the capsule itself.
+  expect(screen.getByRole("button").elements()).toHaveLength(1);
+
   // Open multi-task dropdown and verify switching works
   await screen.getByRole("button", { name: /Task #67 and 1 more task/ }).click();
   await expect.element(page.getByText("Team Docs")).toBeVisible();
 
   // Close task #67 (t3code) from team thread -> must NOT prefill team's PR or HEAD!
-  await page.getByRole("button", { name: "Close task #67" }).click();
+  await page.getByRole("button", { name: "Complete task #67…" }).click();
 
   await expect.element(page.getByLabelText("Completion summary")).toBeVisible();
   expect(state.headCalls).toBe(0);
@@ -368,7 +371,8 @@ it("auto-fills HEAD and PR when task repository matches PR repository, and clear
     { router: "/env-local/thread-main" },
   );
 
-  await screen.getByRole("button", { name: "Close" }).click();
+  await screen.getByRole("button", { name: "Task #67" }).click();
+  await page.getByRole("button", { name: "Complete task…" }).click();
 
   await vi.waitFor(() => expect(state.headCalls).toBe(1));
   await expect
@@ -443,7 +447,8 @@ it("shows warning toast when cleanupTaskWorktrees fails after closing", async ()
     { router: "/env-local/thread-main" },
   );
 
-  await screen.getByRole("button", { name: "Close" }).click();
+  await screen.getByRole("button", { name: "Task #67" }).click();
+  await page.getByRole("button", { name: "Complete task…" }).click();
   await userEvent.type(page.getByLabelText("Completion summary"), "Done");
   await page.getByRole("button", { name: "Confirm close" }).click();
 
