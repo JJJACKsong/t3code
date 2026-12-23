@@ -5,11 +5,15 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 
+const COMPACT_TOUCH_SLOP = { top: 4, bottom: 8, right: 8 };
+
 export function TaskboardEntryButton(props: {
   readonly count: number;
   readonly onPress: () => void;
   readonly gutter?: number;
   readonly pane?: "screen" | "sidebar";
+  /** Only the icon and count, to share a line with other controls. */
+  readonly compact?: boolean;
 }) {
   const gt = useGT();
   const sidebarPane = props.pane === "sidebar";
@@ -18,6 +22,29 @@ export function TaskboardEntryButton(props: {
     props.count > 0
       ? gt`Taskboard (${{ count: props.count }})`
       : gt({ context: "mobile navigation entry button" })`Taskboard`;
+
+  if (props.compact) {
+    return (
+      <Pressable
+        testID="taskboard-entry-button"
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        hitSlop={COMPACT_TOUCH_SLOP}
+        onPress={props.onPress}
+        className="h-8 min-w-11 flex-row items-center justify-center gap-1.5 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-70"
+      >
+        <SymbolView
+          name="square.grid.2x2"
+          size={16}
+          type="monochrome"
+          tintColorClassName="accent-primary-text"
+        />
+        {props.count > 0 ? (
+          <Text className="text-xs font-t3-medium tabular-nums text-foreground">{countLabel}</Text>
+        ) : null}
+      </Pressable>
+    );
+  }
 
   return (
     <View

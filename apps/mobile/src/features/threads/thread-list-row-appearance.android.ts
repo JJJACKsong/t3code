@@ -6,6 +6,8 @@ import type { MobileThemeVariables } from "../../lib/mobileTheme";
 
 export const THREAD_LIST_ROW_CONTENT_CLASS_NAME = "px-3 py-2.5";
 export const THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[37px] pr-3";
+/** Starts an open folder's threads under its icon: past the chevron and its gap. */
+export const THREAD_LIST_FOLDER_CHILD_INDENT_CLASS_NAME = "pl-[31px]";
 export const THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[30px] pr-3";
 export const THREAD_LIST_ROW_DIVIDERS = false;
 export const THREAD_LIST_SIDEBAR_ROW_STYLE = {

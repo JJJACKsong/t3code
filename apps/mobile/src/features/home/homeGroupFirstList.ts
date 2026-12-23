@@ -5,6 +5,10 @@ import {
   type RoomCard,
   type RoomCardSeat,
 } from "@t3tools/client-runtime/room-inbox";
+import {
+  formatCompactRelativeElapsed,
+  relativeTimeElapsedMs,
+} from "@t3tools/client-runtime/relative-time";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   createThreadListTimeLabelResolver,
@@ -16,6 +20,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { mSource } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
+import type { ThreadListCardGroupPosition } from "../threads/thread-list-row-appearance";
 import {
   buildHybridFolderRows,
   buildHybridInProgressRows,
@@ -36,6 +41,8 @@ export interface HomeSectionHeaderItem {
   readonly type: "home-section";
   readonly key: string;
   readonly section: HomeSection;
+  /** Null where the rows below are grouped, so their number would not be the threads'. */
+  readonly count: number | null;
 }
 
 export interface HomeRoomCardItem {
@@ -43,6 +50,8 @@ export interface HomeRoomCardItem {
   readonly key: string;
   readonly card: RoomCard;
   readonly expanded: boolean;
+  readonly timeLabel: string;
+  readonly cardGroupPosition: ThreadListCardGroupPosition;
 }
 
 export interface HomeRoomSeatItem {
@@ -51,6 +60,10 @@ export interface HomeRoomSeatItem {
   readonly seat: RoomCardSeat;
   /** Set where the seat is listed away from its room's card. */
   readonly roomTitle: string | null;
+  /** The room waits on the user, which tints the outline its seats share. */
+  readonly roomNeedsUser: boolean;
+  readonly timeLabel: string;
+  readonly cardGroupPosition: ThreadListCardGroupPosition;
 }
 
 export type HomeListRowItem =
@@ -76,18 +89,30 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
   }
   if (previous.key !== item.key) return false;
   if (previous.type === "home-room" && item.type === "home-room") {
-    return previous.expanded === item.expanded && roomCardsAreEqual(previous.card, item.card);
+    return (
+      previous.expanded === item.expanded &&
+      previous.timeLabel === item.timeLabel &&
+      previous.cardGroupPosition === item.cardGroupPosition &&
+      roomCardsAreEqual(previous.card, item.card)
+    );
   }
   if (previous.type === "home-room-seat" && item.type === "home-room-seat") {
     return (
       previous.roomTitle === item.roomTitle &&
+      previous.roomNeedsUser === item.roomNeedsUser &&
+      previous.timeLabel === item.timeLabel &&
+      previous.cardGroupPosition === item.cardGroupPosition &&
       previous.seat.name === item.seat.name &&
       previous.seat.tone === item.seat.tone &&
       previous.seat.thread === item.seat.thread &&
       previous.seat.projectTitle === item.seat.projectTitle
     );
   }
-  return previous.type === "home-section" && item.type === "home-section";
+  return (
+    previous.type === "home-section" &&
+    item.type === "home-section" &&
+    previous.count === item.count
+  );
 }
 
 /** Splits rooms' threads from the rest: a lead shows as its room's card, a member inside it. */
@@ -196,6 +221,15 @@ interface HomeListContext extends HomeScope {
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }
 
+/** Frames every thread as a card, as in-progress rows are, so the list never mixes two styles. */
+function withCardFrames(items: ReadonlyArray<ThreadListRowItem>): ReadonlyArray<ThreadListRowItem> {
+  return items.map((item) =>
+    item.type === "list-thread" || item.type === "list-pending"
+      ? { ...item, cardGroupPosition: "solo" }
+      : item,
+  );
+}
+
 /**
  * The Conversations view: rooms first, then threads outside any room, with in-progress ones on top.
  * Room seats stay inside their card unless `showRoomSeats` lists them all.
@@ -228,21 +262,54 @@ export function buildHomeConversationItems(
     searchHitKeys: input.seatHitKeys,
   });
 
+  const seatTimeLabel = (seat: RoomCardSeat) =>
+    seat.thread === null
+      ? ""
+      : context.timeLabel(
+          {
+            thread: seat.thread,
+            variant: "card",
+            snoozed: false,
+            pinned: false,
+            wokeAt: null,
+            isLast: false,
+          },
+          false,
+        );
+  const roomTimeLabel = (card: RoomCard) => {
+    const elapsedMs = Number.isFinite(card.latestActivityMs)
+      ? relativeTimeElapsedMs(card.latestActivityMs)
+      : null;
+    return elapsedMs === null ? "" : formatCompactRelativeElapsed(elapsedMs, resolve);
+  };
+
   const roomItems = cards.flatMap((card): HomeListRowItem[] => {
     const expanded = input.expandedRoomKeys.has(card.key);
+    // The lead is listed too: the card's summary counts it, and it can be the seat that waits.
+    const allSeats = roomCardSeats(card);
     // A search that hit a seat shows that seat, or its room would match for no visible reason.
     const seats = expanded
-      ? card.members
+      ? allSeats
       : searching && !input.showRoomSeats
-        ? card.members.filter((seat) => input.seatHitKeys.has(seat.key))
+        ? allSeats.filter((seat) => input.seatHitKeys.has(seat.key))
         : [];
     return [
-      { type: "home-room", key: `home-room:${card.key}`, card, expanded },
-      ...seats.map((seat): HomeRoomSeatItem => ({
+      {
+        type: "home-room",
+        key: `home-room:${card.key}`,
+        card,
+        expanded,
+        timeLabel: roomTimeLabel(card),
+        cardGroupPosition: seats.length > 0 ? "first" : "solo",
+      },
+      ...seats.map((seat, index): HomeRoomSeatItem => ({
         type: "home-room-seat",
         key: `home-room-seat:${card.key}:${seat.key}`,
         seat,
         roomTitle: null,
+        roomNeedsUser: card.status === "attention",
+        timeLabel: seatTimeLabel(seat),
+        cardGroupPosition: index === seats.length - 1 ? "last" : "middle",
       })),
     ];
   });
@@ -258,9 +325,10 @@ export function buildHomeConversationItems(
           snoozeEnvironmentIds: input.snoozeEnvironmentIds,
           queuedThreadKeys: input.queuedThreadKeys,
         });
-  const standaloneItems: ReadonlyArray<ThreadListRowItem> =
-    inProgressThreads.length === 0
-      ? input.baseItems
+  const standaloneItems: ReadonlyArray<ThreadListRowItem> = input.projectFoldersEnabled
+    ? input.baseItems
+    : inProgressThreads.length === 0
+      ? withCardFrames(input.baseItems)
       : [
           ...buildHybridInProgressRows(inProgressThreads, context),
           ...withoutInProgressRows(input.baseItems, inProgressThreadKeys),
@@ -287,7 +355,15 @@ export function buildHomeConversationItems(
   const seatItems = seats.map(({ card, seat }, index): HomeListRowItem => {
     const key = `home-seat-thread:${card.key}:${seat.key}`;
     return seat.thread === null
-      ? { type: "home-room-seat", key, seat, roomTitle: card.title }
+      ? {
+          type: "home-room-seat",
+          key,
+          seat,
+          roomTitle: card.title,
+          roomNeedsUser: false,
+          timeLabel: "",
+          cardGroupPosition: "solo",
+        }
       : hybridThreadRow(context, {
           key,
           thread: seat.thread,
@@ -297,14 +373,25 @@ export function buildHomeConversationItems(
         });
   });
 
-  const section = (kind: HomeSection, items: ReadonlyArray<HomeListRowItem>) =>
+  const section = (
+    kind: HomeSection,
+    count: number | null,
+    items: ReadonlyArray<HomeListRowItem>,
+  ): ReadonlyArray<HomeListRowItem> =>
     items.length === 0
       ? []
-      : [{ type: "home-section", key: `home-section:${kind}`, section: kind } as const, ...items];
+      : [{ type: "home-section", key: `home-section:${kind}`, section: kind, count }, ...items];
+  const activeItems = standaloneItems.slice(0, shelfIndex);
+  const activeItemsAreThreads = activeItems.every(
+    (item) => item.type === "list-thread" || item.type === "list-pending",
+  );
   return [
-    ...section("rooms", roomItems),
-    ...section("standalone", standaloneItems.slice(0, shelfIndex)),
-    ...section("room-seats", seatItems),
+    ...section("rooms", cards.length, roomItems),
+    // "Outside any room" says nothing while no room is listed.
+    ...(cards.length === 0
+      ? activeItems
+      : section("standalone", activeItemsAreThreads ? activeItems.length : null, activeItems)),
+    ...section("room-seats", seatItems.length, seatItems),
     ...standaloneItems.slice(shelfIndex),
   ];
 }

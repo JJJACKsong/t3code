@@ -33,9 +33,9 @@ export function RoomHeaderPill(props: {
       className={cn(
         "flex-row items-center gap-1.5 self-start rounded-full border px-2.5 py-1 active:opacity-75",
         model.isArchived
-          ? "border-border-subtle bg-muted"
+          ? "border-border-subtle bg-grouped-card"
           : model.hasAttention
-            ? "border-warning-border bg-warning-surface"
+            ? "border-warning-border bg-warning"
             : "border-border-subtle bg-card",
       )}
     >
@@ -50,7 +50,12 @@ export function RoomHeaderPill(props: {
             model.pendingCount > 0 ? "bg-warning-foreground" : "bg-primary",
           )}
         >
-          <AppText className="text-3xs font-t3-semibold text-primary-foreground tabular-nums">
+          <AppText
+            className={cn(
+              "text-3xs font-t3-semibold tabular-nums",
+              model.pendingCount > 0 ? "text-screen" : "text-primary-foreground",
+            )}
+          >
             {badgeCount}
           </AppText>
         </View>

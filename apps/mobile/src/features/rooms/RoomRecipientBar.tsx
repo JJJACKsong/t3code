@@ -1,5 +1,6 @@
 import type { ProjectRoomSeatView, RoomSeatId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
+import type { ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
@@ -11,6 +12,8 @@ export function RoomRecipientBar(props: {
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
   readonly selectedSeatId: RoomSeatId | null;
   readonly onSelectSeatId: (seatId: RoomSeatId | null) => void;
+  /** Stays put at the start of the line while the seats scroll. */
+  readonly leading?: ReactNode;
 }) {
   const gt = useGT();
   if (props.seats.length <= 1) return null;
@@ -23,68 +26,79 @@ export function RoomRecipientBar(props: {
   const activeSeat = props.seats.find((seat) => seat.threadId === props.activeThreadId) ?? null;
 
   return (
-    <View testID="mobile-room-recipient-bar" className="gap-1 px-4 pb-1.5">
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ alignItems: "center", gap: 6 }}
-      >
-        <AppText className="text-3xs font-t3-medium text-foreground-muted">{gt`Send to`}</AppText>
-        {props.seats.map((seat) => {
-          const isSelected = activeTarget?.seatId === seat.seatId;
-          const isCurrentThread = seat.threadId === props.activeThreadId;
-          const isOffline = seat.environmentStatus === "offline";
-          const label =
-            seat.role === "lead" ? `@${seat.name || seat.handle}` : `@${seat.name || seat.handle}`;
-          return (
-            <Pressable
-              key={seat.seatId}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isSelected }}
-              testID={`mobile-room-recipient-${seat.seatId}`}
-              onPress={() => {
-                props.onSelectSeatId(isCurrentThread ? null : seat.seatId);
-              }}
-              hitSlop={4}
-              className={cn(
-                "flex-row items-center gap-1 rounded-full border px-2.5 py-1 active:opacity-75",
-                isSelected
-                  ? isOffline
-                    ? "border-danger-border bg-danger-surface"
-                    : "border-primary bg-primary/10"
-                  : "border-border-subtle bg-card",
-              )}
-            >
-              <AppText
-                numberOfLines={1}
+    <View testID="mobile-room-recipient-bar" className="gap-1 pb-1.5">
+      <View className="flex-row items-center">
+        {props.leading ? <View className="shrink-0 pl-4">{props.leading}</View> : null}
+        <ScrollView
+          horizontal
+          className="min-w-0 flex-1"
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            alignItems: "center",
+            gap: 6,
+            paddingLeft: props.leading ? 8 : 16,
+            paddingRight: 16,
+          }}
+        >
+          <AppText className="text-3xs font-t3-medium text-foreground-muted">{gt`Send to`}</AppText>
+          {props.seats.map((seat) => {
+            const isSelected = activeTarget?.seatId === seat.seatId;
+            const isCurrentThread = seat.threadId === props.activeThreadId;
+            const isOffline = seat.environmentStatus === "offline";
+            const label =
+              seat.role === "lead"
+                ? `@${seat.name || seat.handle}`
+                : `@${seat.name || seat.handle}`;
+            return (
+              <Pressable
+                key={seat.seatId}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                testID={`mobile-room-recipient-${seat.seatId}`}
+                onPress={() => {
+                  props.onSelectSeatId(isCurrentThread ? null : seat.seatId);
+                }}
+                hitSlop={4}
                 className={cn(
-                  "text-xs font-t3-medium",
+                  "flex-row items-center gap-1 rounded-full border px-2.5 py-1 active:opacity-75",
                   isSelected
                     ? isOffline
-                      ? "text-danger-foreground"
-                      : "text-foreground"
-                    : "text-foreground-muted",
+                      ? "border-danger-border bg-danger"
+                      : "border-primary bg-primary/10"
+                    : "border-border-subtle bg-card",
                 )}
               >
-                {label}
-                {seat.role === "lead" ? ` · ${gt`Lead`}` : ""}
-                {seat.isRemote && seat.environmentLabel ? ` · ${seat.environmentLabel}` : ""}
-              </AppText>
-              {seat.workspaceMode === "read_only" ? (
-                <AppText className="text-3xs text-foreground-muted">{gt`Read-only`}</AppText>
-              ) : seat.workspaceMode === "local" ? (
-                <AppText className="text-3xs text-foreground-muted">{gt`Local`}</AppText>
-              ) : null}
-              {isOffline ? (
-                <AppText className="text-3xs text-danger-foreground">{gt`Offline`}</AppText>
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+                <AppText
+                  numberOfLines={1}
+                  className={cn(
+                    "text-xs font-t3-medium",
+                    isSelected
+                      ? isOffline
+                        ? "text-danger-foreground"
+                        : "text-foreground"
+                      : "text-foreground-muted",
+                  )}
+                >
+                  {label}
+                  {seat.role === "lead" ? ` · ${gt`Lead`}` : ""}
+                  {seat.isRemote && seat.environmentLabel ? ` · ${seat.environmentLabel}` : ""}
+                </AppText>
+                {seat.workspaceMode === "read_only" ? (
+                  <AppText className="text-3xs text-foreground-muted">{gt`Read-only`}</AppText>
+                ) : seat.workspaceMode === "local" ? (
+                  <AppText className="text-3xs text-foreground-muted">{gt`Local`}</AppText>
+                ) : null}
+                {isOffline ? (
+                  <AppText className="text-3xs text-danger-foreground">{gt`Offline`}</AppText>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
       {activeTarget !== null && activeTarget.isRedirected ? (
-        <AppText numberOfLines={1} className="text-3xs text-foreground-muted">
+        <AppText numberOfLines={1} className="px-4 text-3xs text-foreground-muted">
           {activeTarget.environmentStatus === "offline"
             ? `${formatMobileRecipientBadge(activeTarget)} · ${gt`Target machine is offline; sending will fail and keep your draft`}`
             : activeSeat?.role === "lead"

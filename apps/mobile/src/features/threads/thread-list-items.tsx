@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
+  THREAD_LIST_FOLDER_CHILD_INDENT_CLASS_NAME,
   THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_GROUP_INSETS,
   THREAD_LIST_GROUP_RAIL_LIGHT_OPACITY,
@@ -477,6 +478,8 @@ type ThreadListShelfHeaderProps = {
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly pane?: "screen" | "sidebar";
+  /** The rows below are cards, whose content starts further in on Android. */
+  readonly alignToCards?: boolean;
 };
 
 const TRIAGE_MENU_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
@@ -539,7 +542,10 @@ function ThreadListShelfHeader(
         disabled: props.disabled,
         expanded: props.expanded,
       }}
-      className={cn("min-h-8 flex-row items-center gap-2", sidebarPane ? "px-3" : "px-5")}
+      className={cn(
+        "min-h-8 flex-row items-center gap-2",
+        sidebarPane ? "px-3" : props.alignToCards ? "px-5 android:px-6" : "px-5",
+      )}
       disabled={props.disabled}
       onPress={props.onToggle}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -600,6 +606,28 @@ export const ThreadListHybridActivityHeader = memo(function ThreadListHybridActi
   const gt = useGT();
   return <ThreadListSection label={gt`Recent activity`} pane={props.pane} />;
 });
+
+/** The frame thread rows draw on a phone, for other rows that sit on the same grid. */
+export function useThreadListCardFrame(
+  cardGroupPosition: ThreadListCardGroupPosition,
+  needsUser: boolean,
+) {
+  const theme = useUniwindTheme();
+  const appearance = getThreadListRowAppearance(theme, false, false, { cardGroupPosition });
+  return {
+    containerStyle: appearance.swipeContainerStyle,
+    className: appearance.className,
+    style:
+      needsUser && appearance.cardStyle
+        ? { ...appearance.cardStyle, borderColor: theme["--color-warning-border"] }
+        : appearance.cardStyle,
+    divider: appearance.showsGroupDivider ? (
+      <View className="mx-3 h-px bg-border-subtle" />
+    ) : THREAD_LIST_ROW_DIVIDERS ? (
+      <View className="ml-5 h-px bg-border-subtle" />
+    ) : null,
+  };
+}
 
 const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   attention: "bg-warning-foreground",
@@ -700,27 +728,34 @@ export const ThreadListHybridFolderRow = memo(function ThreadListHybridFolderRow
         ) : null}
       </View>
       <View className="flex-row items-center gap-2">
-        {dotClassName ? <View className={cn("h-2 w-2 rounded-full", dotClassName)} /> : null}
-        {folder.activeCount > 0 ? (
-          <Text className={cn("text-xs tabular-nums", rowAppearance.mutedForegroundClassName)}>
-            {folder.activeCount}
-          </Text>
-        ) : null}
         {folder.roomSeatCount > 0 ? (
-          <View className="flex-row items-center gap-0.5 opacity-70">
+          <View className="flex-row items-center gap-1">
             <SymbolView
               name="person.2"
-              size={11}
+              size={13}
               tintColorClassName={rowAppearance.tertiaryIconTintClassName}
               type="monochrome"
             />
-            <Text
-              className={cn("text-3xs tabular-nums", rowAppearance.tertiaryForegroundClassName)}
-            >
+            <Text className={cn("text-xs tabular-nums", rowAppearance.tertiaryForegroundClassName)}>
               {folder.roomSeatCount}
             </Text>
           </View>
         ) : null}
+        {dotClassName ? <View className={cn("h-2 w-2 rounded-full", dotClassName)} /> : null}
+        {folder.activeCount > 0 ? (
+          <Text
+            className={cn(
+              "text-xs tabular-nums",
+              // A fixed column on the phone keeps the counts in one line down the list.
+              !sidebarPane && "min-w-4 text-right font-t3-medium",
+              rowAppearance.mutedForegroundClassName,
+            )}
+          >
+            {folder.activeCount}
+          </Text>
+        ) : sidebarPane ? null : (
+          <View className="min-w-4" />
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`New thread in ${{ project: folder.project.title }}`}
@@ -1745,6 +1780,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
   const grouped = props.outline !== undefined;
+  const inOpenFolder =
+    !sidebarPane && (props.cardGroupPosition === "middle" || props.cardGroupPosition === "last");
   const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected, {
     cardGroupPosition: props.cardGroupPosition,
   });
@@ -2790,7 +2827,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           selectableCardContent
         ) : (
           <View>
-            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
+            <View
+              className={cn(
+                THREAD_LIST_ROW_CONTENT_CLASS_NAME,
+                inOpenFolder && THREAD_LIST_FOLDER_CHILD_INDENT_CLASS_NAME,
+              )}
+            >
+              {selectableCardContent}
+            </View>
             {rowAppearance.showsGroupDivider ? (
               <View className="ml-4 mr-3 h-px bg-border-subtle" />
             ) : THREAD_LIST_ROW_DIVIDERS &&
@@ -2839,7 +2883,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                     ? THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
                     : THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME,
                 )
-              : cn("min-h-[44px] py-2", THREAD_LIST_ROW_CONTENT_CLASS_NAME, sidebarPane && "px-3"),
+              : cn(
+                  "min-h-[44px] py-2",
+                  THREAD_LIST_ROW_CONTENT_CLASS_NAME,
+                  sidebarPane && "px-3",
+                  inOpenFolder && THREAD_LIST_FOLDER_CHILD_INDENT_CLASS_NAME,
+                ),
           )}
         >
           {selectionMode && !inFolder && props.project ? (

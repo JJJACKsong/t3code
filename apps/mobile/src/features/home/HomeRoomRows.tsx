@@ -1,20 +1,39 @@
-import type {
-  RoomCard,
-  RoomCardSeat,
-  RoomCardStatus,
-  RoomSeatTone,
+import {
+  roomCardSeats,
+  type RoomCard,
+  type RoomCardSeat,
+  type RoomCardStatus,
+  type RoomSeatTone,
 } from "@t3tools/client-runtime/room-inbox";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import { msg, part, plural, useGT, useMessages, type Msg } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 
+import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { cn } from "../../lib/cn";
-import { ThreadListSection } from "../threads/thread-list-items";
+import { scopedProjectKey } from "../../lib/scopedEntities";
+import {
+  ThreadRowStatus,
+  threadRowStatusLabel,
+  useThreadListCardFrame,
+  useThreadRowMetrics,
+  type ThreadRowStatusValue,
+} from "../threads/thread-list-items";
+import {
+  THREAD_LIST_ROW_CONTENT_CLASS_NAME,
+  type ThreadListCardGroupPosition,
+} from "../threads/thread-list-row-appearance";
+import { resolveThreadListRowStatus, threadHasUnseenCompletion } from "../threads/threadList";
 import type { HomeSection } from "./homeGroupFirstList";
 
 const MAX_PROJECT_BADGES = 3;
+const BADGE_SIZE = 16;
+const TOGGLE_TOUCH_SLOP = { top: 4, bottom: 4, left: 4 };
 
 const SECTION_LABELS: Readonly<Record<HomeSection, string | Msg>> = {
   rooms: msg({ context: "home section, multi-agent project rooms" })`Rooms`,
@@ -24,60 +43,54 @@ const SECTION_LABELS: Readonly<Record<HomeSection, string | Msg>> = {
   })`Room member threads`,
 };
 
-interface StatusLook {
-  readonly label: string | Msg;
-  readonly icon: AppSymbolName | null;
-  readonly textClassName: string;
-  readonly tintClassName: string;
-}
+type StatusLook = Extract<ThreadRowStatusValue, { kind: "run" }>["label"];
 
 const WORKING_LOOK: StatusLook = {
   label: msg({ context: "thread status" })`Working`,
   icon: "circle.dashed",
-  textClassName: "text-adaptive-sky-600-400",
-  tintClassName: "accent-adaptive-sky-600-400",
+  className: "text-adaptive-sky-600-400",
+  iconTintClassName: "accent-adaptive-sky-600-400",
 };
 const FAILED_LOOK: StatusLook = {
   label: msg({ context: "thread status" })`Failed`,
   icon: "exclamationmark.circle.fill",
-  textClassName: "text-danger-foreground",
-  tintClassName: "accent-danger-foreground",
-};
-const IDLE_LOOK: StatusLook = {
-  label: msg({ context: "room status, nothing running" })`Idle`,
-  icon: null,
-  textClassName: "text-foreground-muted",
-  tintClassName: "accent-foreground-muted",
+  className: "text-danger-foreground",
+  iconTintClassName: "accent-danger-foreground",
 };
 const ATTENTION_LOOK: StatusLook = {
   label: msg({ context: "room status, waiting for the user to confirm" })`Needs you`,
   icon: "exclamationmark.shield.fill",
-  textClassName: "text-warning-foreground",
-  tintClassName: "accent-warning-foreground",
+  className: "text-warning-foreground",
+  iconTintClassName: "accent-warning-foreground",
 };
+const DONE_LOOK: StatusLook = {
+  label: msg({ context: "thread status, turn finished" })`Done`,
+  icon: "checkmark.circle.fill",
+  className: "text-adaptive-emerald-700-300",
+  iconTintClassName: "accent-adaptive-emerald-700-300",
+};
+const IDLE_LABEL = msg({ context: "room status, nothing running" })`Idle`;
 
-const CARD_LOOKS: Readonly<Record<RoomCardStatus, StatusLook>> = {
+/** An idle room or seat shows when it was last active instead of a status. */
+const CARD_LOOKS: Readonly<Record<RoomCardStatus, StatusLook | null>> = {
   attention: ATTENTION_LOOK,
   working: WORKING_LOOK,
   failed: FAILED_LOOK,
   paused: {
-    ...IDLE_LOOK,
     label: msg({ context: "room status" })`Paused`,
+    icon: "pause.fill",
+    className: "text-foreground-muted",
+    iconTintClassName: "accent-foreground-muted",
   },
-  idle: IDLE_LOOK,
+  idle: null,
 };
 
-const SEAT_LOOKS: Readonly<Record<RoomSeatTone, StatusLook>> = {
+const SEAT_LOOKS: Readonly<Record<RoomSeatTone, StatusLook | null>> = {
   attention: ATTENTION_LOOK,
   working: WORKING_LOOK,
   failed: FAILED_LOOK,
-  done: {
-    label: msg({ context: "thread status, turn finished" })`Done`,
-    icon: "checkmark.circle.fill",
-    textClassName: "text-adaptive-emerald-700-300",
-    tintClassName: "accent-adaptive-emerald-700-300",
-  },
-  idle: IDLE_LOOK,
+  done: DONE_LOOK,
+  idle: null,
 };
 
 const TONE_COUNT_LABELS: Readonly<Record<RoomSeatTone, (count: number) => string | Msg>> = {
@@ -94,143 +107,211 @@ const TONE_COUNT_LABELS: Readonly<Record<RoomSeatTone, (count: number) => string
 };
 const TONE_ORDER = ["attention", "failed", "working", "done", "idle"] as const;
 
-function StatusTag(props: { readonly look: StatusLook }) {
-  const m = useMessages();
-  const { look } = props;
+function TimeText(props: { readonly label: string }) {
+  if (props.label.length === 0) return null;
   return (
-    <View className="shrink-0 flex-row items-center gap-1">
-      {look.icon ? (
+    <AppText className="shrink-0 text-xs tabular-nums text-foreground-tertiary">
+      {props.label}
+    </AppText>
+  );
+}
+
+/** A thread row's status, down to its live timer; a completion already seen keeps a quiet check. */
+function SeatStatus(props: { readonly seat: RoomCardSeat; readonly timeLabel: string }) {
+  const { seat, timeLabel } = props;
+  const { thread } = seat;
+  const status = thread === null ? null : resolveThreadListRowStatus(thread);
+  const look =
+    thread === null || status === null
+      ? SEAT_LOOKS[seat.tone]
+      : threadRowStatusLabel(status, {
+          goalActive: thread.goal?.status === "active",
+          unread: status === "ready" && threadHasUnseenCompletion(thread),
+        });
+  if (look) {
+    return (
+      <ThreadRowStatus
+        environmentId={seat.environmentId}
+        selected={false}
+        value={{
+          kind: "run",
+          label: look,
+          timerStartedAt:
+            thread !== null && (status === "working" || status === "preparing")
+              ? resolveThreadWorkingStartedAt(thread)
+              : null,
+        }}
+      />
+    );
+  }
+  return (
+    <View className="flex-row items-center gap-1">
+      {seat.tone === "done" ? (
         <SymbolView
-          name={look.icon}
-          size={13}
-          tintColorClassName={look.tintClassName}
+          name="checkmark"
+          size={12}
           type="monochrome"
-          weight="semibold"
+          tintColorClassName="accent-foreground-tertiary"
         />
       ) : null}
-      <AppText className={cn("text-xs font-t3-bold", look.textClassName)}>{m(look.label)}</AppText>
+      <TimeText label={timeLabel} />
     </View>
   );
 }
 
 export const HomeSectionHeader = memo(function HomeSectionHeader(props: {
   readonly section: HomeSection;
+  readonly count: number | null;
 }) {
   const m = useMessages();
-  return <ThreadListSection label={m(SECTION_LABELS[props.section])} />;
+  return (
+    <View
+      accessible
+      accessibilityRole="header"
+      className="mb-2 mt-3 flex-row items-center gap-1.5 px-5 android:px-6"
+    >
+      <AppText className="text-xs font-t3-medium text-foreground-secondary">
+        {m(SECTION_LABELS[props.section])}
+      </AppText>
+      {props.count === null ? null : <TimeText label={String(props.count)} />}
+    </View>
+  );
 });
+
+function RoomProjectBadges(props: {
+  readonly card: RoomCard;
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
+}) {
+  // The same repository on two machines is two projects with one name; one badge says it.
+  const byTitle = new Map<string, EnvironmentProject>();
+  for (const { thread } of roomCardSeats(props.card)) {
+    const project =
+      thread && props.projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
+    if (project && !byTitle.has(project.title)) byTitle.set(project.title, project);
+  }
+  const projects = [...byTitle.values()];
+  if (projects.length === 0) return null;
+  const hiddenCount = projects.length - MAX_PROJECT_BADGES;
+  return (
+    <View className="shrink-0 flex-row items-center gap-1">
+      {projects.slice(0, MAX_PROJECT_BADGES).map((project) => (
+        <ProjectFavicon
+          key={scopedProjectKey(project.environmentId, project.id)}
+          environmentId={project.environmentId}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+          size={BADGE_SIZE}
+        />
+      ))}
+      {hiddenCount > 0 ? (
+        <AppText className="text-3xs tabular-nums text-foreground-tertiary">
+          {`+${hiddenCount}`}
+        </AppText>
+      ) : null}
+    </View>
+  );
+}
 
 export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
   readonly card: RoomCard;
   readonly expanded: boolean;
+  readonly timeLabel: string;
+  readonly cardGroupPosition: ThreadListCardGroupPosition;
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
   readonly onOpenSeat: (seat: RoomCardSeat) => void;
   readonly onToggle: (roomKey: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { card, expanded } = props;
+  const { card, expanded, timeLabel } = props;
+  const frame = useThreadListCardFrame(props.cardGroupPosition, card.status === "attention");
   const look = CARD_LOOKS[card.status];
   const summary = TONE_ORDER.flatMap((tone) =>
     card.toneCounts[tone] > 0 ? [m(TONE_COUNT_LABELS[tone](card.toneCounts[tone]))] : [],
-  ).join(" · ");
-  const badges = card.projectTitles.slice(0, MAX_PROJECT_BADGES);
-  const hiddenBadges = card.projectTitles.length - badges.length;
-  const memberCount = card.members.length;
-  const open = () => props.onOpenSeat(card.lead);
+  );
+  const seatCount = card.members.length + 1;
+  const toggleLabel = expanded
+    ? gt({ context: "verb, hides a room's member threads" })`Collapse`
+    : gt`${plural(
+        { count: seatCount },
+        {
+          one: part`Show ${{ count: seatCount }} seat`,
+          other: part`Show ${{ count: seatCount }} seats`,
+        },
+      )}`;
+  const toggle = () => props.onToggle(card.key);
   return (
-    <View
-      testID={`home-room-card-${card.key}`}
-      className={cn(
-        "mx-4 my-1 rounded-2xl border",
-        card.status === "attention"
-          ? "border-warning-border bg-warning-surface"
-          : "border-border-subtle bg-card",
-      )}
-    >
-      <Pressable
+    <View testID={`home-room-card-${card.key}`} style={frame.containerStyle}>
+      <RowPressable
         accessibilityRole="button"
-        accessibilityLabel={[card.title, m(look.label), summary].join(", ")}
-        onPress={open}
-        className="gap-2 px-3.5 pt-3 active:opacity-70"
+        accessibilityLabel={[card.title, m(look?.label ?? IDLE_LABEL), ...summary, timeLabel]
+          .filter(Boolean)
+          .join(", ")}
+        // VoiceOver cannot focus the toggle inside the accessible row.
+        accessibilityActions={seatCount > 1 ? [{ name: "toggleSeats", label: toggleLabel }] : []}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "toggleSeats") toggle();
+        }}
+        onPress={() => props.onOpenSeat(card.lead)}
+        className={cn(frame.className, "active:opacity-70")}
+        style={frame.style}
       >
-        <View className="flex-row items-center gap-2">
-          <SymbolView
-            name="person.2"
-            size={16}
-            type="monochrome"
-            tintColorClassName={
-              card.status === "attention" ? "accent-warning-foreground" : "accent-foreground-muted"
-            }
-          />
-          <AppText
-            numberOfLines={1}
-            className="min-w-0 flex-1 text-base font-t3-medium text-foreground"
-          >
-            {card.title}
-          </AppText>
-          <StatusTag look={look} />
-        </View>
-        {badges.length > 0 ? (
-          <View className="flex-row items-center gap-1.5">
-            {badges.map((title) => (
-              <View key={title} className="shrink rounded-md bg-subtle px-1.5 py-0.5">
-                <AppText
-                  numberOfLines={1}
-                  className="max-w-[104px] text-3xs text-foreground-secondary"
-                >
-                  {title}
+        <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>
+          <View className="flex-row items-center gap-2">
+            <AppText
+              numberOfLines={1}
+              className="min-w-0 shrink text-base font-t3-medium text-foreground"
+            >
+              {card.title}
+            </AppText>
+            <RoomProjectBadges card={card} projectByKey={props.projectByKey} />
+            <View className="ml-auto shrink-0">
+              {look ? (
+                <ThreadRowStatus
+                  environmentId={card.environmentId}
+                  selected={false}
+                  value={{ kind: "run", label: look, timerStartedAt: null }}
+                />
+              ) : (
+                <TimeText label={timeLabel} />
+              )}
+            </View>
+          </View>
+          <View className="mt-1 flex-row items-center">
+            <AppText
+              numberOfLines={1}
+              className="min-w-0 flex-1 text-xs tabular-nums text-foreground-muted"
+            >
+              {[...summary, look ? timeLabel : ""].filter(Boolean).join(" · ")}
+            </AppText>
+            {seatCount > 1 ? (
+              <Pressable
+                testID={`home-room-toggle-${card.key}`}
+                accessibilityRole="button"
+                accessibilityState={{ expanded }}
+                onPress={toggle}
+                // Reaches into the row's padding for a full touch target without adding height.
+                className="-my-2.5 -mr-3 shrink-0 flex-row items-center gap-1 py-2.5 pl-4 pr-3 active:opacity-60"
+                hitSlop={TOGGLE_TOUCH_SLOP}
+              >
+                <AppText className="text-xs font-t3-medium text-foreground-secondary">
+                  {toggleLabel}
                 </AppText>
-              </View>
-            ))}
-            {hiddenBadges > 0 ? (
-              <AppText className="shrink-0 text-3xs tabular-nums text-foreground-muted">
-                {`+${hiddenBadges}`}
-              </AppText>
+                <SymbolView
+                  name="chevron.down"
+                  size={12}
+                  type="monochrome"
+                  tintColorClassName="accent-foreground-muted"
+                  style={{ transform: [{ rotate: expanded ? "180deg" : "0deg" }] }}
+                />
+              </Pressable>
             ) : null}
           </View>
-        ) : null}
-      </Pressable>
-      {/* Beside the open button, not inside it, so screen readers reach both. */}
-      <View className="min-h-11 flex-row items-center">
-        <Pressable
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          onPress={open}
-          className="min-w-0 flex-1 justify-center self-stretch pl-3.5 active:opacity-70"
-        >
-          <AppText numberOfLines={1} className="text-xs text-foreground-muted">
-            {summary}
-          </AppText>
-        </Pressable>
-        {memberCount > 0 ? (
-          <Pressable
-            testID={`home-room-toggle-${card.key}`}
-            accessibilityRole="button"
-            accessibilityState={{ expanded }}
-            onPress={() => props.onToggle(card.key)}
-            className="shrink-0 flex-row items-center gap-1 self-stretch pl-3 pr-3.5 active:opacity-60"
-          >
-            <AppText className="text-xs font-t3-medium text-foreground-secondary">
-              {expanded
-                ? gt({ context: "verb, hides a room's member threads" })`Collapse`
-                : gt`${plural(
-                    { count: memberCount },
-                    {
-                      one: part`Show ${{ count: memberCount }} seat`,
-                      other: part`Show ${{ count: memberCount }} seats`,
-                    },
-                  )}`}
-            </AppText>
-            <SymbolView
-              name="chevron.down"
-              size={11}
-              type="monochrome"
-              tintColorClassName="accent-foreground-muted"
-              style={{ transform: [{ rotate: expanded ? "180deg" : "0deg" }] }}
-            />
-          </Pressable>
-        ) : null}
-      </View>
+        </View>
+        {frame.divider}
+      </RowPressable>
     </View>
   );
 });
@@ -238,36 +319,90 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
 export const HomeRoomSeatRow = memo(function HomeRoomSeatRow(props: {
   readonly seat: RoomCardSeat;
   readonly roomTitle: string | null;
+  readonly roomNeedsUser: boolean;
+  readonly timeLabel: string;
+  readonly cardGroupPosition: ThreadListCardGroupPosition;
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
   readonly onOpenSeat: (seat: RoomCardSeat) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { seat } = props;
+  const { seat, timeLabel } = props;
+  const { projectIconSize } = useThreadRowMetrics();
+  const frame = useThreadListCardFrame(props.cardGroupPosition, props.roomNeedsUser);
+  const project =
+    seat.thread &&
+    props.projectByKey.get(scopedProjectKey(seat.thread.environmentId, seat.thread.projectId));
   const name = seat.name || gt`Room member`;
-  const look = SEAT_LOOKS[seat.tone];
   const detail = [props.roomTitle, seat.projectTitle].filter(Boolean).join(" · ");
+  const leadLabel = seat.isLead ? gt`Lead` : null;
   return (
-    <Pressable
-      testID={`home-room-seat-${seat.key}`}
-      accessibilityRole="button"
-      accessibilityLabel={[name, m(look.label), detail].filter(Boolean).join(", ")}
-      onPress={() => props.onOpenSeat(seat)}
-      className={cn(
-        "min-h-11 flex-row items-center gap-2 py-1.5 pr-5 active:opacity-70",
-        props.roomTitle === null ? "ml-7 border-l border-border pl-3" : "pl-5",
-      )}
-    >
-      <View className="min-w-0 flex-1">
-        <AppText numberOfLines={1} className="text-sm font-t3-medium text-foreground">
-          {name}
-        </AppText>
-        {detail ? (
-          <AppText numberOfLines={1} className="text-xs text-foreground-muted">
-            {detail}
-          </AppText>
-        ) : null}
-      </View>
-      <StatusTag look={look} />
-    </Pressable>
+    <View testID={`home-room-seat-${seat.key}`} style={frame.containerStyle}>
+      <RowPressable
+        accessibilityRole="button"
+        accessibilityLabel={[
+          name,
+          leadLabel,
+          m(SEAT_LOOKS[seat.tone]?.label ?? IDLE_LABEL),
+          detail,
+          timeLabel,
+        ]
+          .filter(Boolean)
+          .join(", ")}
+        onPress={() => props.onOpenSeat(seat)}
+        className={cn(frame.className, "active:opacity-70")}
+        style={frame.style}
+      >
+        <View
+          className={cn(
+            "min-h-13 flex-row items-center gap-2",
+            THREAD_LIST_ROW_CONTENT_CLASS_NAME,
+            "py-2",
+            // iOS rows have no card around them, so the indent alone shows whose seats these are.
+            props.roomTitle === null && "ios:pl-9",
+          )}
+        >
+          {project ? (
+            <ProjectFavicon
+              environmentId={project.environmentId}
+              faviconPath={project.faviconPath}
+              projectIcon={project.projectIcon}
+              projectTitle={project.title}
+              workspaceRoot={project.workspaceRoot}
+              size={projectIconSize}
+            />
+          ) : (
+            <SymbolView
+              name="person.crop.circle"
+              size={projectIconSize}
+              type="monochrome"
+              tintColorClassName="accent-foreground-tertiary"
+            />
+          )}
+          <View className="min-w-0 flex-1">
+            <View className="flex-row items-center gap-1.5">
+              <AppText
+                numberOfLines={1}
+                className="min-w-0 shrink text-sm font-t3-medium text-foreground"
+              >
+                {name}
+              </AppText>
+              {leadLabel ? (
+                <View className="shrink-0 rounded bg-grouped-card px-1 py-px">
+                  <AppText className="text-3xs text-foreground-muted">{leadLabel}</AppText>
+                </View>
+              ) : null}
+            </View>
+            {detail ? (
+              <AppText numberOfLines={1} className="text-xs text-foreground-tertiary">
+                {detail}
+              </AppText>
+            ) : null}
+          </View>
+          <SeatStatus seat={seat} timeLabel={timeLabel} />
+        </View>
+        {frame.divider}
+      </RowPressable>
+    </View>
   );
 });

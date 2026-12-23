@@ -163,9 +163,8 @@ import {
 } from "../../state/use-composer-drafts";
 import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
-import { RoomHeaderPill } from "../rooms/RoomHeaderPill";
+import { RoomComposerBar } from "../rooms/RoomComposerBar";
 import { RoomInboxSheet } from "../rooms/RoomInboxSheet";
-import { RoomRecipientBar } from "../rooms/RoomRecipientBar";
 import { resolveRoomDirectSendTarget } from "../rooms/roomInboxModel";
 import type { RoomSeatId } from "@t3tools/contracts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
@@ -2365,25 +2364,19 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {!props.draftMode && (roomDetail !== null || archivedRoom !== null) ? (
-                        <View className="px-4 pb-1.5">
-                          <RoomHeaderPill
-                            environmentId={props.environmentId}
-                            detail={roomDetail}
-                            archivedRoom={archivedRoom}
-                            onPress={() => {
-                              Keyboard.dismiss();
-                              setRoomInboxOpen(true);
-                            }}
-                          />
-                        </View>
-                      ) : null}
-                      {!props.draftMode && roomDetail !== null && roomSeats.length > 1 ? (
-                        <RoomRecipientBar
+                      {!props.draftMode ? (
+                        <RoomComposerBar
+                          environmentId={props.environmentId}
                           activeThreadId={props.selectedThread.id}
+                          detail={roomDetail}
+                          archivedRoom={archivedRoom}
                           seats={roomSeats}
                           selectedSeatId={selectedRoomSeatId}
                           onSelectSeatId={setSelectedRoomSeatId}
+                          onOpenInbox={() => {
+                            Keyboard.dismiss();
+                            setRoomInboxOpen(true);
+                          }}
                         />
                       ) : null}
                       {!props.draftMode ? (

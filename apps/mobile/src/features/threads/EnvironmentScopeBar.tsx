@@ -39,6 +39,8 @@ export function EnvironmentScopeBar(props: {
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   /** List padding the scroller bleeds through so pills align with row content. */
   readonly gutter?: number;
+  /** Where the first pill starts, to line up with the rows below. */
+  readonly inset?: number;
   readonly pane?: "screen" | "sidebar";
 }) {
   const gt = useGT();
@@ -67,6 +69,8 @@ export function EnvironmentScopeBar(props: {
 
   const gutter = props.gutter ?? 0;
   const sidebarPane = props.pane === "sidebar";
+  const selectedTextClassName = sidebarPane ? "text-primary-foreground" : "text-primary-text";
+  const selectedTintClassName = sidebarPane ? "accent-primary-foreground" : "accent-primary-text";
   const allSelected = props.selectedEnvironmentId === null;
 
   const renderPill = (input: {
@@ -86,7 +90,7 @@ export function EnvironmentScopeBar(props: {
         accessibilityRole="button"
         accessibilityLabel={input.accessibilityLabel}
         accessibilityState={{ selected: input.selected }}
-        hitSlop={4}
+        hitSlop={{ top: 6, bottom: 4, left: 4, right: 4 }}
         onLayout={(event) => {
           chipLayoutsRef.current[input.layoutKey] = event.nativeEvent.layout;
           if (input.selected) {
@@ -95,9 +99,12 @@ export function EnvironmentScopeBar(props: {
         }}
         onPress={input.onPress}
         className={cn(
-          "flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5 active:opacity-75",
+          "flex-row items-center gap-1.5 rounded-full border active:opacity-75",
+          sidebarPane ? "px-3.5 py-1.5" : "px-3 py-1",
           input.selected
-            ? "border-primary bg-primary"
+            ? sidebarPane
+              ? "border-primary bg-primary"
+              : "border-primary/30 bg-primary/10"
             : sidebarPane
               ? "border-border-subtle bg-grouped-card"
               : "border-border-subtle bg-card",
@@ -109,7 +116,7 @@ export function EnvironmentScopeBar(props: {
             size={13}
             type="monochrome"
             tintColorClassName={
-              input.selected ? "accent-primary-foreground" : "accent-foreground-secondary"
+              input.selected ? selectedTintClassName : "accent-foreground-secondary"
             }
           />
         ) : null}
@@ -118,7 +125,7 @@ export function EnvironmentScopeBar(props: {
           numberOfLines={1}
           className={cn(
             "max-w-[180px] font-t3-medium",
-            input.selected ? "text-primary-foreground" : "text-foreground-secondary",
+            input.selected ? selectedTextClassName : "text-foreground-secondary",
           )}
         >
           {input.label}
@@ -137,10 +144,7 @@ export function EnvironmentScopeBar(props: {
   return (
     <View
       testID="environment-scope-bar"
-      className={cn(
-        "border-b border-border-subtle",
-        sidebarPane ? "mb-1 pb-2 pt-1" : "mb-2 bg-screen pb-2.5 pt-1.5",
-      )}
+      className={sidebarPane ? "mb-1 border-b border-border-subtle pb-2 pt-1" : undefined}
       style={gutter > 0 ? { marginHorizontal: -gutter } : undefined}
     >
       <ScrollView
@@ -153,7 +157,7 @@ export function EnvironmentScopeBar(props: {
         }}
         contentContainerStyle={{
           gap: 8,
-          paddingHorizontal: sidebarPane ? 12 : 16,
+          paddingHorizontal: props.inset ?? (sidebarPane ? 12 : 16),
           alignItems: "center",
         }}
       >

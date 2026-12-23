@@ -165,13 +165,26 @@ describe("buildHomeConversationItems", () => {
     expect(outline(conversations())).toEqual(["# rooms", "Room one", "# standalone", "solo"]);
   });
 
-  it("expands a room's members in place, those that need the user first", () => {
+  it("expands every seat the card counts, the lead first, then those that need the user", () => {
     const items = conversations({ expandedRoomKeys: new Set([`${ENV}:one`]) });
-    expect(outline(items).slice(0, 4)).toEqual([
+    expect(outline(items).slice(0, 5)).toEqual([
       "# rooms",
       "Room one",
+      `> ${ENV}:lead`,
       `> ${ENV}:reviewer`,
       `> ${ENV}:writer`,
+    ]);
+  });
+
+  it("frames idle threads like in-progress ones, so a run starting never restyles the list", () => {
+    const frames = (threads: EnvironmentThreadShell[]) =>
+      conversations({}, threads).flatMap((item) =>
+        item.type === "list-thread" ? [item.cardGroupPosition] : [],
+      );
+    expect(frames(THREADS)).toEqual(["solo"]);
+    expect(frames([...THREADS, thread("urgent", "docs", { hasPendingApprovals: true })])).toEqual([
+      "solo",
+      "solo",
     ]);
   });
 

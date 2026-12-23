@@ -88,7 +88,7 @@ function PendingRoomRequestItem(props: {
       : null;
 
   return (
-    <View className="gap-2 rounded-xl border border-warning-border bg-warning-surface/60 p-3">
+    <View className="gap-2 rounded-xl border border-warning-border bg-warning/60 p-3">
       <View className="flex-row items-center justify-between gap-2">
         <AppText numberOfLines={1} className="flex-1 text-xs font-t3-semibold text-foreground">
           {`@${props.request.name || props.request.handle} · ${
@@ -186,7 +186,7 @@ function SeatRow(props: {
                 <AppText className="text-3xs font-t3-medium text-primary">{gt`Lead`}</AppText>
               </View>
             ) : null}
-            <View className="rounded-full border border-border-subtle bg-muted px-1.5 py-0.5">
+            <View className="rounded-full border border-border-subtle bg-grouped-card px-1.5 py-0.5">
               <AppText className="text-3xs text-foreground-muted">
                 {props.seat.workspaceMode === "worktree"
                   ? gt`Worktree`
@@ -196,20 +196,20 @@ function SeatRow(props: {
               </AppText>
             </View>
             {props.seat.isRemote && props.seat.environmentLabel ? (
-              <View className="rounded-full border border-border-subtle bg-muted px-1.5 py-0.5">
+              <View className="rounded-full border border-border-subtle bg-grouped-card px-1.5 py-0.5">
                 <AppText className="text-3xs text-foreground-muted">
                   {props.seat.environmentLabel}
                 </AppText>
               </View>
             ) : null}
             {isOffline ? (
-              <View className="rounded-full border border-danger-border bg-danger-surface px-1.5 py-0.5">
+              <View className="rounded-full border border-danger-border bg-danger px-1.5 py-0.5">
                 <AppText className="text-3xs font-t3-medium text-danger-foreground">
                   {gt`Offline`}
                 </AppText>
               </View>
             ) : isConnecting ? (
-              <View className="rounded-full border border-warning-border bg-warning-surface px-1.5 py-0.5">
+              <View className="rounded-full border border-warning-border bg-warning px-1.5 py-0.5">
                 <AppText className="text-3xs font-t3-medium text-warning-foreground">
                   {gt`Connecting`}
                 </AppText>
@@ -220,10 +220,10 @@ function SeatRow(props: {
                 className={cn(
                   "rounded-full border px-1.5 py-0.5",
                   watermarkLevel === "urgent"
-                    ? "border-danger-border bg-danger-surface"
+                    ? "border-danger-border bg-danger"
                     : watermarkLevel === "warn"
-                      ? "border-warning-border bg-warning-surface"
-                      : "border-border-subtle bg-muted",
+                      ? "border-warning-border bg-warning"
+                      : "border-border-subtle bg-grouped-card",
                 )}
               >
                 <AppText
@@ -255,9 +255,9 @@ function SeatRow(props: {
           className={cn(
             "shrink-0 rounded-full border px-2.5 py-1 active:opacity-75",
             props.isBusy || isOffline
-              ? "border-border-subtle bg-muted opacity-50"
+              ? "border-border-subtle bg-grouped-card opacity-50"
               : watermarkLevel === "warn" || watermarkLevel === "urgent"
-                ? "border-warning-border bg-warning-surface"
+                ? "border-warning-border bg-warning"
                 : "border-border-subtle bg-card",
           )}
         >
@@ -453,7 +453,7 @@ export function RoomInboxSheet(props: {
                 keyboardShouldPersistTaps="handled"
               >
                 {isArchived && activeRoom !== null ? (
-                  <View className="gap-2 rounded-xl border border-border-subtle bg-muted p-3">
+                  <View className="gap-2 rounded-xl border border-border-subtle bg-grouped-card p-3">
                     <AppText className="text-sm font-t3-semibold text-foreground">
                       {gt`This project room is archived`}
                     </AppText>
@@ -477,7 +477,7 @@ export function RoomInboxSheet(props: {
                 {!isArchived && isPaused && detail !== null ? (
                   <View
                     testID="mobile-room-paused-banner"
-                    className="gap-2 rounded-xl border border-warning-border bg-warning-surface p-3"
+                    className="gap-2 rounded-xl border border-warning-border bg-warning p-3"
                   >
                     <AppText className="text-sm font-t3-semibold text-foreground">
                       {gt`Room paused`}
@@ -501,7 +501,7 @@ export function RoomInboxSheet(props: {
                 ) : null}
 
                 {detail !== null && handoffTarget !== null ? (
-                  <View className="gap-2 rounded-xl border border-warning-border bg-warning-surface p-3">
+                  <View className="gap-2 rounded-xl border border-warning-border bg-warning p-3">
                     <AppText className="text-sm font-t3-semibold text-foreground">
                       {`${gt`Hand off`} @${handoffTarget.name || handoffTarget.handle}`}
                     </AppText>
@@ -672,7 +672,7 @@ export function RoomInboxSheet(props: {
                             className={cn(
                               "gap-1.5 rounded-xl border p-3 active:opacity-80",
                               isWatermark
-                                ? "border-warning-border bg-warning-surface/50"
+                                ? "border-warning-border bg-warning/50"
                                 : "border-border-subtle bg-card",
                             )}
                           >
@@ -705,7 +705,7 @@ export function RoomInboxSheet(props: {
                       accessibilityRole="button"
                       disabled={busyAction !== null}
                       onPress={() => void handleStopRoom()}
-                      className="flex-1 items-center rounded-xl border border-danger-border bg-danger-surface px-3 py-2.5 active:opacity-80"
+                      className="flex-1 items-center rounded-xl border border-danger-border bg-danger px-3 py-2.5 active:opacity-80"
                     >
                       <AppText className="text-xs font-t3-semibold text-danger-foreground">
                         {gt`Stop room`}

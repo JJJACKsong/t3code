@@ -268,7 +268,9 @@ interface ListScrollTarget {
   readonly viewOffset: number;
 }
 
-const ANDROID_LIST_TOP_SPACER_HEIGHT = 16;
+const ANDROID_LIST_TOP_SPACER_HEIGHT = 8;
+/** Where Home's controls start: on Android the edge the row cards share, on iOS the filters'. */
+const HOME_CONTROLS_INSET = Platform.OS === "android" ? 12 : 16;
 
 /** The row at the top of the list and how far it sits from the viewport's top edge. */
 function createListScrollAnchor() {
@@ -1027,13 +1029,16 @@ export function HomeScreen(props: HomeScreenProps) {
       return <ThreadListShelfSpacer store={shelfAnchor.store} />;
     }
     if (item.type === "home-section") {
-      return <HomeSectionHeader section={item.section} />;
+      return <HomeSectionHeader section={item.section} count={item.count} />;
     }
     if (item.type === "home-room") {
       return (
         <HomeRoomCardRow
           card={item.card}
           expanded={item.expanded}
+          timeLabel={item.timeLabel}
+          cardGroupPosition={item.cardGroupPosition}
+          projectByKey={projectByKey}
           onOpenSeat={openRoomSeat}
           onToggle={toggleRoom}
         />
@@ -1041,7 +1046,15 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     if (item.type === "home-room-seat") {
       return (
-        <HomeRoomSeatRow seat={item.seat} roomTitle={item.roomTitle} onOpenSeat={openRoomSeat} />
+        <HomeRoomSeatRow
+          seat={item.seat}
+          roomTitle={item.roomTitle}
+          roomNeedsUser={item.roomNeedsUser}
+          timeLabel={item.timeLabel}
+          cardGroupPosition={item.cardGroupPosition}
+          projectByKey={projectByKey}
+          onOpenSeat={openRoomSeat}
+        />
       );
     }
     if (item.type === "hybrid-folder") {
@@ -1143,6 +1156,7 @@ export function HomeScreen(props: HomeScreenProps) {
       return (
         <ThreadListWorkingShelfHeader
           count={item.count}
+          alignToCards={isGroupFirst && !boringSidebarEnabled}
           disabled={item.disabled}
           expanded={item.expanded}
           onToggle={toggleWorkingShelf}
@@ -1154,6 +1168,7 @@ export function HomeScreen(props: HomeScreenProps) {
       return (
         <ThreadListSnoozedShelfHeader
           count={item.count}
+          alignToCards={isGroupFirst && !boringSidebarEnabled}
           disabled={item.disabled}
           expanded={item.expanded}
           onToggle={toggleSnoozedShelf}
@@ -1165,6 +1180,7 @@ export function HomeScreen(props: HomeScreenProps) {
       return (
         <ThreadListSettledShelfHeader
           count={item.count}
+          alignToCards={isGroupFirst && !boringSidebarEnabled}
           disabled={item.disabled}
           expanded={item.expanded}
           onToggle={toggleSettledShelf}
@@ -1416,39 +1432,57 @@ export function HomeScreen(props: HomeScreenProps) {
     );
   }
 
-  const topSpacer =
-    Platform.OS === "ios" || props.environments.length >= 2 ? undefined : <HomeTopContentSpacer />;
-
-  const viewTabs = groupFirst ? (
-    <HomeViewTabs
-      view={homeView}
-      attentionCount={homeAttentionCount}
-      workspaceCount={workspaceFolders.length}
-      onViewChange={(view) => {
-        if (view === homeView) return;
-        openSwipeableRef.current?.close();
-        void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: false });
-        groupFirst.onViewChange(view);
-      }}
-    />
-  ) : null;
   const environmentScopeBar = (
     <EnvironmentScopeBar
       environments={props.environments}
       selectedEnvironmentId={props.selectedEnvironmentId}
       onEnvironmentChange={props.onEnvironmentChange}
-      gutter={Platform.OS === "android" ? 0 : sidebarSurface ? 8 : 0}
+      gutter={sidebarSurface ? 8 : 0}
+      inset={sidebarSurface ? undefined : HOME_CONTROLS_INSET}
       pane={sidebarSurface ? "sidebar" : "screen"}
     />
   );
+  // The environment scopes both views, so it sits above the control that switches between them.
+  const homeControls = groupFirst ? (
+    <View
+      className={cn(
+        "gap-2 pb-2",
+        Platform.OS === "android" ? "border-b border-border-subtle bg-screen pt-2.5" : "pt-1",
+      )}
+    >
+      {environmentScopeBar}
+      <View
+        className="flex-row items-center gap-2"
+        style={{ paddingHorizontal: HOME_CONTROLS_INSET }}
+      >
+        <HomeViewTabs
+          view={homeView}
+          attentionCount={homeAttentionCount}
+          workspaceCount={workspaceFolders.length}
+          onViewChange={(view) => {
+            if (view === homeView) return;
+            openSwipeableRef.current?.close();
+            void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: false });
+            groupFirst.onViewChange(view);
+          }}
+        />
+        {props.onOpenTaskboard ? (
+          <TaskboardEntryButton
+            compact
+            count={props.activeTaskboardCount ?? 0}
+            onPress={props.onOpenTaskboard}
+          />
+        ) : null}
+      </View>
+    </View>
+  ) : null;
 
-  // Android draws its bar in flow, so the tabs can stay pinned under it. On iOS the list scrolls
-  // under a translucent bar, and the tabs scroll with it like the filters below them.
-  const pinnedViewTabs = Platform.OS === "android" ? viewTabs : null;
+  // Android draws its bar in flow, so the controls can stay pinned under it. On iOS the list
+  // scrolls under a translucent bar, and the controls scroll with it like the filters above them.
+  const pinnedControls = Platform.OS === "android" ? homeControls : null;
   const listHeader = (
     <>
-      {topSpacer}
-      {Platform.OS === "ios" ? viewTabs : null}
+      {Platform.OS === "android" ? <HomeTopContentSpacer /> : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
@@ -1478,14 +1512,20 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
-      {environmentScopeBar}
-      {props.onOpenTaskboard ? (
-        <TaskboardEntryButton
-          count={props.activeTaskboardCount ?? 0}
-          onPress={props.onOpenTaskboard}
-          gutter={Platform.OS === "android" ? 0 : sidebarSurface ? 8 : 0}
-          pane={sidebarSurface ? "sidebar" : "screen"}
-        />
+      {homeControls === null ? (
+        <>
+          {environmentScopeBar}
+          {props.onOpenTaskboard ? (
+            <TaskboardEntryButton
+              count={props.activeTaskboardCount ?? 0}
+              onPress={props.onOpenTaskboard}
+              gutter={sidebarSurface ? 8 : 0}
+              pane={sidebarSurface ? "sidebar" : "screen"}
+            />
+          ) : null}
+        </>
+      ) : Platform.OS === "ios" ? (
+        homeControls
       ) : null}
     </>
   );
@@ -1543,19 +1583,19 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
-          <GestureDetector gesture={environmentSwipeGesture}>
-            <View className="flex-1">
-              {pinnedViewTabs}
-              {environmentScopeBar}
+          {/* Same shape as the list below, so the controls stay mounted when a view empties. */}
+          <View className="flex-1">
+            {pinnedControls}
+            <GestureDetector gesture={environmentSwipeGesture}>
               <Animated.View
                 className="flex-1 items-center justify-center px-4"
                 style={[{ paddingBottom: insets.bottom }, environmentSwipeStyle]}
               >
                 {listEmpty}
               </Animated.View>
-              {recentSearchesOverlay}
-            </View>
-          </GestureDetector>
+            </GestureDetector>
+            {recentSearchesOverlay}
+          </View>
         </ScreenContent>
         {bottomNotice}
       </View>
@@ -1569,7 +1609,7 @@ export function HomeScreen(props: HomeScreenProps) {
           ref={bindContainer}
           className={cn("flex-1", Platform.OS !== "android" && contentBackground)}
         >
-          {pinnedViewTabs}
+          {pinnedControls}
           <GestureDetector gesture={environmentSwipeGesture}>
             <Animated.View style={[{ flex: 1 }, environmentSwipeStyle]}>
               <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
