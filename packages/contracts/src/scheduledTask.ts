@@ -18,6 +18,7 @@ import {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
+import { RoomDispatchContextMode, RoomId } from "./room.ts";
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
@@ -276,6 +277,9 @@ export function scheduledTaskEffectiveSendMode(
   return scheduledTaskThreadMode(task) === "continue" ? task.sendMode : "queue";
 }
 
+export const ScheduledTaskRoomContextMode = RoomDispatchContextMode;
+export type ScheduledTaskRoomContextMode = typeof ScheduledTaskRoomContextMode.Type;
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -285,6 +289,8 @@ export const ScheduledTask = Schema.Struct({
   projectId: ProjectId,
   threadId: Schema.NullOr(ThreadId),
   threadMode: Schema.optional(ScheduledTaskThreadMode),
+  roomId: Schema.optional(Schema.NullOr(RoomId)),
+  roomContextMode: Schema.optional(ScheduledTaskRoomContextMode),
   // Older servers omit it; they always queue.
   sendMode: ScheduledTaskSendMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("queue" as const)),
@@ -354,6 +360,10 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   unbindThread: Schema.optional(Schema.Boolean),
   /** Omitted: keep the stored mode, or derive it from `threadId` for a new or rebound task. */
   threadMode: Schema.optional(ScheduledTaskThreadMode),
+  /** Optional target project room. When set, scheduled runs trigger `RoomService.triggerScheduledRun`. */
+  roomId: Schema.optional(Schema.NullOr(RoomId)),
+  /** Context mode when waking a project room lead (default `clean`). */
+  roomContextMode: Schema.optional(ScheduledTaskRoomContextMode),
   sendMode: Schema.optional(ScheduledTaskSendMode),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,

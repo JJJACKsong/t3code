@@ -49,6 +49,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectRoomResume]: "projectRoom",
   [WS_METHODS.projectRoomSendSeat]: "projectRoom",
   [WS_METHODS.projectRoomHandoffSeat]: "projectRoom",
+  [WS_METHODS.projectRoomListWorkflows]: "projectRoom",
 
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "orchestration",

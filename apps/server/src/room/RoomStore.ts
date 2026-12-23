@@ -45,12 +45,15 @@ CREATE TABLE IF NOT EXISTS project_rooms (
   lead_seat_id TEXT NOT NULL,
   lead_thread_id TEXT NOT NULL,
   directory_version INTEGER NOT NULL DEFAULT 1,
+  whiteboard_version INTEGER NOT NULL DEFAULT 1,
+  current_round INTEGER NOT NULL DEFAULT 0,
   owner_last_read_seq INTEGER NOT NULL DEFAULT 0,
   whiteboard TEXT NOT NULL DEFAULT '',
   rules TEXT NOT NULL DEFAULT '',
   wake_policy TEXT NOT NULL DEFAULT 'bench_only',
   hop_budget INTEGER NOT NULL DEFAULT 0,
   hops_used INTEGER NOT NULL DEFAULT 0,
+  last_block_reason TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   archived_at TEXT,
@@ -73,6 +76,7 @@ CREATE TABLE IF NOT EXISTS project_room_seats (
   environment_id TEXT NOT NULL,
   thread_id TEXT NOT NULL,
   workspace_mode TEXT NOT NULL DEFAULT 'read_only',
+  write_scope_path TEXT,
   let_cook INTEGER NOT NULL DEFAULT 0,
   last_seen_seq INTEGER NOT NULL DEFAULT 0,
   directory_version_seen INTEGER NOT NULL DEFAULT 1,
@@ -180,6 +184,29 @@ CREATE TABLE IF NOT EXISTS project_room_workflows (
   PRIMARY KEY (room_id, workflow_run_id),
   UNIQUE (room_id, workflow_name, idempotency_key)
 );
+
+CREATE TABLE IF NOT EXISTS project_room_dispatches (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES project_rooms(id) ON DELETE CASCADE,
+  round INTEGER NOT NULL DEFAULT 0,
+  seat_id TEXT NOT NULL,
+  seat_handle TEXT NOT NULL,
+  from_seat_id TEXT,
+  from_handle TEXT NOT NULL,
+  run_id TEXT,
+  client_request_id TEXT,
+  reported INTEGER NOT NULL DEFAULT 0,
+  fallback_sent INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  completed_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_dispatches_run_id
+  ON project_room_dispatches(room_id, run_id)
+  WHERE run_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_project_room_dispatches_seat
+  ON project_room_dispatches(room_id, seat_id, reported, fallback_sent);
 `;
 
 interface RoomRow {
@@ -189,12 +216,15 @@ interface RoomRow {
   readonly lead_seat_id: string;
   readonly lead_thread_id: string;
   readonly directory_version: number;
+  readonly whiteboard_version?: number | null;
+  readonly current_round?: number | null;
   readonly owner_last_read_seq: number;
   readonly whiteboard: string;
   readonly rules: string;
   readonly wake_policy: string;
   readonly hop_budget: number;
   readonly hops_used: number;
+  readonly last_block_reason?: string | null;
   readonly created_at: string;
   readonly updated_at: string;
   readonly archived_at: string | null;
@@ -214,6 +244,7 @@ interface SeatRow {
   readonly environment_id: string;
   readonly thread_id: string;
   readonly workspace_mode: string;
+  readonly write_scope_path?: string | null;
   readonly let_cook: number;
   readonly last_seen_seq: number;
   readonly directory_version_seen: number;
@@ -364,6 +395,56 @@ function parseStringArray(raw: string): string[] {
   }
 }
 
+interface RoomDispatchRow {
+  readonly id: string;
+  readonly room_id: string;
+  readonly round: number;
+  readonly seat_id: string;
+  readonly seat_handle: string;
+  readonly from_seat_id: string | null;
+  readonly from_handle: string;
+  readonly run_id: string | null;
+  readonly client_request_id: string | null;
+  readonly reported: number;
+  readonly fallback_sent: number;
+  readonly created_at: string;
+  readonly completed_at: string | null;
+}
+
+export interface RoomDispatchRecord {
+  readonly id: string;
+  readonly roomId: RoomId;
+  readonly round: number;
+  readonly seatId: RoomSeatId;
+  readonly seatHandle: string;
+  readonly fromSeatId: RoomSeatId | null;
+  readonly fromHandle: string;
+  readonly runId: RunId | null;
+  readonly clientRequestId: string | null;
+  readonly reported: boolean;
+  readonly fallbackSent: boolean;
+  readonly createdAt: IsoDateTime;
+  readonly completedAt: IsoDateTime | null;
+}
+
+function mapRoomDispatch(row: RoomDispatchRow): RoomDispatchRecord {
+  return {
+    id: row.id,
+    roomId: row.room_id as RoomId,
+    round: row.round,
+    seatId: row.seat_id as RoomSeatId,
+    seatHandle: row.seat_handle,
+    fromSeatId: row.from_seat_id === null ? null : (row.from_seat_id as RoomSeatId),
+    fromHandle: row.from_handle,
+    runId: row.run_id === null ? null : (row.run_id as RunId),
+    clientRequestId: row.client_request_id ?? null,
+    reported: row.reported !== 0,
+    fallbackSent: row.fallback_sent !== 0,
+    createdAt: row.created_at as IsoDateTime,
+    completedAt: row.completed_at === null ? null : (row.completed_at as IsoDateTime),
+  };
+}
+
 function mapRoom(row: RoomRow): ProjectRoom {
   return {
     id: row.id as RoomId,
@@ -372,12 +453,15 @@ function mapRoom(row: RoomRow): ProjectRoom {
     leadSeatId: row.lead_seat_id as RoomSeatId,
     leadThreadId: row.lead_thread_id as ThreadId,
     directoryVersion: row.directory_version,
+    whiteboardVersion: Math.max(1, row.whiteboard_version ?? 1),
+    currentRound: Math.max(0, row.current_round ?? 0),
     ownerLastReadSeq: row.owner_last_read_seq,
     whiteboard: row.whiteboard,
     rules: row.rules,
     wakePolicy: row.wake_policy as RoomWakePolicy,
     hopBudgetPerHumanTurn: row.hop_budget,
     hopsUsedSinceHuman: row.hops_used,
+    lastBlockReason: row.last_block_reason ?? null,
     createdAt: row.created_at as IsoDateTime,
     updatedAt: row.updated_at as IsoDateTime,
     archivedAt: row.archived_at === null ? null : (row.archived_at as IsoDateTime),
@@ -403,6 +487,7 @@ function mapSeat(row: SeatRow): ProjectRoomSeat {
     environmentId: row.environment_id as EnvironmentId,
     threadId: row.thread_id as ThreadId,
     workspaceMode: row.workspace_mode as RoomWorkspaceMode,
+    writeScopePath: row.write_scope_path ?? null,
     letCook: row.let_cook !== 0,
     lastSeenSeq: row.last_seen_seq,
     directoryVersionSeen: row.directory_version_seen,
@@ -495,6 +580,7 @@ export interface CreateRoomRecordInput {
   readonly rules: string;
   readonly wakePolicy: RoomWakePolicy;
   readonly hopBudgetPerHumanTurn: number;
+  readonly contextPolicy?: RoomContextPolicy | null | undefined;
   readonly leadSeat: {
     readonly seatId?: RoomSeatId;
     readonly handle: RoomHandle;
@@ -520,6 +606,7 @@ export interface AddSeatRecordInput {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly workspaceMode: RoomWorkspaceMode;
+  readonly writeScopePath?: string | null | undefined;
   readonly letCook: boolean;
   readonly lastSeenSeq: number;
   readonly joinedEventSequence?: number | undefined;
@@ -637,6 +724,7 @@ export interface RoomStoreShape {
     readonly handle?: RoomHandle | undefined;
     readonly name?: string | undefined;
     readonly responsibility?: string | undefined;
+    readonly writeScopePath?: string | null | undefined;
     readonly letCook?: boolean | undefined;
     readonly contextPolicy?: RoomContextPolicy | null | undefined;
     readonly handoffCard?: SeatHandoffCard | null | undefined;
@@ -651,14 +739,27 @@ export interface RoomStoreShape {
     readonly roomId: RoomId;
     readonly title?: string | undefined;
     readonly whiteboard?: string | undefined;
+    readonly expectedWhiteboardVersion?: number | undefined;
     readonly rules?: string | undefined;
     readonly wakePolicy?: RoomWakePolicy | undefined;
     readonly hopBudgetPerHumanTurn?: number | undefined;
     readonly hopsUsedSinceHuman?: number | undefined;
+    readonly currentRound?: number | undefined;
+    readonly lastBlockReason?: string | null | undefined;
     readonly contextPolicy?: RoomContextPolicy | null | undefined;
     readonly pausedAt?: IsoDateTime | null | undefined;
     readonly pauseReason?: string | null | undefined;
     readonly archivedAt?: IsoDateTime | null | undefined;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<ProjectRoom, ProjectRoomError>;
+  readonly appendWhiteboardPin: (input: {
+    readonly roomId: RoomId;
+    readonly entryText: string;
+    readonly maxChars: number;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<ProjectRoom, ProjectRoomError>;
+  readonly startNewScheduledRound: (input: {
+    readonly roomId: RoomId;
     readonly now: IsoDateTime;
   }) => Effect.Effect<ProjectRoom, ProjectRoomError>;
   readonly appendEntry: (
@@ -692,6 +793,7 @@ export interface RoomStoreShape {
     readonly afterSeq?: number | undefined;
     readonly limit?: number | undefined;
     readonly latest?: boolean | undefined;
+    readonly fromSeatId?: RoomSeatId | undefined;
   }) => Effect.Effect<ReadonlyArray<ProjectRoomEntry>, ProjectRoomError>;
   /** Returns the latest visible unread entries (chronological) plus the exact total visible unread count. */
   readonly getUnreadWindowForSeat: (input: {
@@ -921,6 +1023,34 @@ export interface RoomStoreShape {
     readonly lastProjectedSteps?: Readonly<Record<string, string>> | undefined;
     readonly now: IsoDateTime;
   }) => Effect.Effect<RoomWorkflowLinkRecord | null, ProjectRoomError>;
+  readonly recordDispatch: (input: {
+    readonly id?: string;
+    readonly roomId: RoomId;
+    readonly round: number;
+    readonly seatId: RoomSeatId;
+    readonly seatHandle: string;
+    readonly fromSeatId?: RoomSeatId | null;
+    readonly fromHandle: string;
+    readonly runId?: string | null;
+    readonly clientRequestId?: string | null;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<RoomDispatchRecord, ProjectRoomError>;
+  readonly bindDispatchRunId: (input: {
+    readonly id: string;
+    readonly runId: string;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly markSeatDispatchesReported: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly runId?: string | null | undefined;
+  }) => Effect.Effect<number, ProjectRoomError>;
+  readonly claimFallbackDispatch: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+    readonly runId: string;
+    readonly completedAt: IsoDateTime;
+  }) => Effect.Effect<RoomDispatchRecord | null, ProjectRoomError>;
+  readonly releaseFallbackDispatchClaim: (id: string) => Effect.Effect<void, ProjectRoomError>;
 }
 
 export class RoomStore extends Context.Service<RoomStore, RoomStoreShape>()("t3/room/RoomStore") {}
@@ -1042,6 +1172,9 @@ export function makeRoomStoreFromDatabase(
   if (!seatColumns.has("handoff_card_json")) {
     db.exec("ALTER TABLE project_room_seats ADD COLUMN handoff_card_json TEXT;");
   }
+  if (!seatColumns.has("write_scope_path")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN write_scope_path TEXT;");
+  }
   const roomColumns = new Set(
     (
       db.prepare("PRAGMA table_info(project_rooms)").all() as unknown as Array<{
@@ -1057,6 +1190,15 @@ export function makeRoomStoreFromDatabase(
   }
   if (!roomColumns.has("context_policy_json")) {
     db.exec("ALTER TABLE project_rooms ADD COLUMN context_policy_json TEXT;");
+  }
+  if (!roomColumns.has("whiteboard_version")) {
+    db.exec("ALTER TABLE project_rooms ADD COLUMN whiteboard_version INTEGER NOT NULL DEFAULT 1;");
+  }
+  if (!roomColumns.has("current_round")) {
+    db.exec("ALTER TABLE project_rooms ADD COLUMN current_round INTEGER NOT NULL DEFAULT 0;");
+  }
+  if (!roomColumns.has("last_block_reason")) {
+    db.exec("ALTER TABLE project_rooms ADD COLUMN last_block_reason TEXT;");
   }
   const entryColumns = new Set(
     (
@@ -1191,9 +1333,10 @@ export function makeRoomStoreFromDatabase(
           db.prepare(
             `INSERT INTO project_rooms (
                 id, project_id, title, lead_seat_id, lead_thread_id, directory_version,
+                whiteboard_version, current_round,
                 owner_last_read_seq, whiteboard, rules, wake_policy, hop_budget, hops_used,
-                created_at, updated_at, archived_at
-              ) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, 0, ?, ?, NULL)`,
+                context_policy_json, created_at, updated_at, archived_at
+              ) VALUES (?, ?, ?, ?, ?, 1, 1, 0, 0, ?, ?, ?, ?, 0, ?, ?, ?, NULL)`,
           ).run(
             roomId,
             input.projectId,
@@ -1204,6 +1347,7 @@ export function makeRoomStoreFromDatabase(
             input.rules,
             input.wakePolicy,
             input.hopBudgetPerHumanTurn,
+            input.contextPolicy == null ? null : JSON.stringify(input.contextPolicy),
             input.now,
             input.now,
           );
@@ -1484,9 +1628,9 @@ export function makeRoomStoreFromDatabase(
           db.prepare(
             `INSERT INTO project_room_seats (
                 seat_id, room_id, handle, name, responsibility, role, target_project_id,
-                environment_id, thread_id, workspace_mode, let_cook, last_seen_seq,
+                environment_id, thread_id, workspace_mode, write_scope_path, let_cook, last_seen_seq,
                 directory_version_seen, joined_event_sequence, is_active_room, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
           ).run(
             seatId,
             input.roomId,
@@ -1498,6 +1642,7 @@ export function makeRoomStoreFromDatabase(
             input.environmentId,
             input.threadId,
             input.workspaceMode,
+            input.writeScopePath ?? null,
             input.letCook ? 1 : 0,
             input.lastSeenSeq,
             directoryVersion,
@@ -1539,6 +1684,10 @@ export function makeRoomStoreFromDatabase(
           sets.push("responsibility = ?");
           params.push(input.responsibility);
           rosterChanged = true;
+        }
+        if (input.writeScopePath !== undefined) {
+          sets.push("write_scope_path = ?");
+          params.push(input.writeScopePath);
         }
         if (input.letCook !== undefined) {
           sets.push("let_cook = ?");
@@ -1621,6 +1770,7 @@ export function makeRoomStoreFromDatabase(
         if (input.whiteboard !== undefined) {
           sets.push("whiteboard = ?");
           params.push(input.whiteboard);
+          sets.push("whiteboard_version = whiteboard_version + 1");
         }
         if (input.rules !== undefined) {
           sets.push("rules = ?");
@@ -1637,6 +1787,14 @@ export function makeRoomStoreFromDatabase(
         if (input.hopsUsedSinceHuman !== undefined) {
           sets.push("hops_used = ?");
           params.push(input.hopsUsedSinceHuman);
+        }
+        if (input.currentRound !== undefined) {
+          sets.push("current_round = ?");
+          params.push(input.currentRound);
+        }
+        if (input.lastBlockReason !== undefined) {
+          sets.push("last_block_reason = ?");
+          params.push(input.lastBlockReason);
         }
         if (input.contextPolicy !== undefined) {
           sets.push("context_policy_json = ?");
@@ -1679,10 +1837,35 @@ export function makeRoomStoreFromDatabase(
               });
             }
           }
-          db.prepare(`UPDATE project_rooms SET ${sets.join(", ")} WHERE id = ?`).run(
-            ...params,
-            input.roomId,
-          );
+          if (input.whiteboard !== undefined && input.expectedWhiteboardVersion !== undefined) {
+            const currentVer = existing.whiteboardVersion ?? 1;
+            if (currentVer !== input.expectedWhiteboardVersion) {
+              throw new ProjectRoomError({
+                code: "conflict",
+                message: `Whiteboard version mismatch (expected v${input.expectedWhiteboardVersion}, current v${currentVer}). Refresh and retry.`,
+              });
+            }
+          }
+          const result =
+            input.whiteboard !== undefined && input.expectedWhiteboardVersion !== undefined
+              ? db
+                  .prepare(
+                    `UPDATE project_rooms SET ${sets.join(", ")} WHERE id = ? AND whiteboard_version = ?`,
+                  )
+                  .run(...params, input.roomId, input.expectedWhiteboardVersion)
+              : db
+                  .prepare(`UPDATE project_rooms SET ${sets.join(", ")} WHERE id = ?`)
+                  .run(...params, input.roomId);
+          if (
+            input.whiteboard !== undefined &&
+            input.expectedWhiteboardVersion !== undefined &&
+            Number(result.changes) === 0
+          ) {
+            throw new ProjectRoomError({
+              code: "conflict",
+              message: "Whiteboard was modified concurrently. Refresh and retry.",
+            });
+          }
           if (input.archivedAt !== undefined) {
             db.prepare("UPDATE project_room_seats SET is_active_room = ? WHERE room_id = ?").run(
               input.archivedAt === null ? 1 : 0,
@@ -1695,6 +1878,88 @@ export function makeRoomStoreFromDatabase(
           throw error;
         }
         return readRoom(input.roomId)!;
+      }),
+
+    appendWhiteboardPin: (input) =>
+      runSync("appendWhiteboardPin", () => {
+        db.exec("BEGIN");
+        try {
+          const existing = readRoom(input.roomId);
+          if (!existing) {
+            throw new ProjectRoomError({
+              code: "not_found",
+              message: `Room ${input.roomId} not found.`,
+            });
+          }
+          const separator = "\n\n---\n";
+          const current = existing.whiteboard.trim();
+          const addition = input.entryText.trim();
+          let nextBoard: string;
+          if (!current) {
+            nextBoard = addition.slice(0, input.maxChars);
+          } else {
+            const firstSep = current.indexOf(separator);
+            const pinnedHeader = firstSep >= 0 ? current.slice(0, firstSep) : current;
+            const pinBody = firstSep >= 0 ? current.slice(firstSep + separator.length) : "";
+            const pins = pinBody
+              .split(separator)
+              .map((p) => p.trim())
+              .filter((p) => p.length > 0);
+            pins.push(addition);
+            let combined = `${pinnedHeader}${separator}${pins.join(separator)}`;
+            while (combined.length > input.maxChars && pins.length > 1) {
+              pins.shift();
+              combined = `${pinnedHeader}${separator}${pins.join(separator)}`;
+            }
+            if (combined.length > input.maxChars) {
+              const reserve = Math.min(pinnedHeader.length, Math.floor(input.maxChars * 0.5));
+              const keptHeader = pinnedHeader.slice(0, reserve);
+              const remaining = Math.max(0, input.maxChars - keptHeader.length - separator.length);
+              nextBoard =
+                remaining > 0
+                  ? `${keptHeader}${separator}${addition.slice(0, remaining)}`
+                  : addition.slice(0, input.maxChars);
+            } else {
+              nextBoard = combined;
+            }
+          }
+          db.prepare(
+            `UPDATE project_rooms
+             SET whiteboard = ?, whiteboard_version = whiteboard_version + 1, updated_at = ?
+             WHERE id = ?`,
+          ).run(nextBoard, input.now, input.roomId);
+          const updated = readRoom(input.roomId)!;
+          db.exec("COMMIT");
+          return updated;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      }),
+
+    startNewScheduledRound: (input) =>
+      runSync("startNewScheduledRound", () => {
+        db.exec("BEGIN");
+        try {
+          const existing = readRoom(input.roomId);
+          if (!existing) {
+            throw new ProjectRoomError({
+              code: "not_found",
+              message: `Room ${input.roomId} not found.`,
+            });
+          }
+          db.prepare(
+            `UPDATE project_rooms
+             SET hops_used = 0, current_round = current_round + 1, updated_at = ?
+             WHERE id = ?`,
+          ).run(input.now, input.roomId);
+          const updated = readRoom(input.roomId)!;
+          db.exec("COMMIT");
+          return updated;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
       }),
 
     appendEntry: Effect.fn("RoomStore.appendEntry")(function* (input) {
@@ -1852,19 +2117,25 @@ export function makeRoomStoreFromDatabase(
 
     listEntries: (input) =>
       runSync("listEntries", () => {
+        const fromSeatClause = input.fromSeatId !== undefined ? "AND from_seat_id = ?" : "";
+        const params: (string | number)[] = [input.roomId, input.afterSeq ?? 0];
+        if (input.fromSeatId !== undefined) {
+          params.push(input.fromSeatId);
+        }
+        params.push(input.limit ?? 100);
         if (input.latest === true) {
           const rows = db
             .prepare(
-              "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ORDER BY seq DESC LIMIT ?",
+              `SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ${fromSeatClause} ORDER BY seq DESC LIMIT ?`,
             )
-            .all(input.roomId, input.afterSeq ?? 0, input.limit ?? 100) as unknown as EntryRow[];
+            .all(...params) as unknown as EntryRow[];
           return rows.reverse().map(mapEntry);
         }
         const rows = db
           .prepare(
-            "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+            `SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ${fromSeatClause} ORDER BY seq ASC LIMIT ?`,
           )
-          .all(input.roomId, input.afterSeq ?? 0, input.limit ?? 100) as unknown as EntryRow[];
+          .all(...params) as unknown as EntryRow[];
         return rows.map(mapEntry);
       }),
 
@@ -2813,6 +3084,120 @@ export function makeRoomStoreFromDatabase(
           .prepare("SELECT * FROM project_room_workflows WHERE room_id = ? AND workflow_run_id = ?")
           .get(input.roomId, input.workflowRunId) as unknown as RoomWorkflowRow;
         return mapRoomWorkflow(row);
+      }),
+
+    recordDispatch: Effect.fn("RoomStore.recordDispatch")(function* (input) {
+      const id = input.id ?? `rdisp_${yield* resolveUuid()}`;
+      return yield* runSync("recordDispatch", () => {
+        const row = db
+          .prepare(
+            `INSERT INTO project_room_dispatches (
+               id, room_id, round, seat_id, seat_handle, from_seat_id, from_handle,
+               run_id, client_request_id, reported, fallback_sent, created_at, completed_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, NULL)
+             RETURNING *`,
+          )
+          .get(
+            id,
+            input.roomId,
+            input.round,
+            input.seatId,
+            input.seatHandle,
+            input.fromSeatId ?? null,
+            input.fromHandle,
+            input.runId ?? null,
+            input.clientRequestId ?? null,
+            input.now,
+          ) as unknown as RoomDispatchRow;
+        return mapRoomDispatch(row);
+      });
+    }),
+
+    bindDispatchRunId: (input) =>
+      runSync("bindDispatchRunId", () => {
+        db.prepare("UPDATE OR IGNORE project_room_dispatches SET run_id = ? WHERE id = ?").run(
+          input.runId,
+          input.id,
+        );
+      }),
+
+    markSeatDispatchesReported: (input) =>
+      runSync("markSeatDispatchesReported", () => {
+        if (input.runId != null) {
+          const byRun = db
+            .prepare(
+              `UPDATE project_room_dispatches
+               SET reported = 1
+               WHERE room_id = ? AND seat_id = ? AND run_id = ? AND reported = 0`,
+            )
+            .run(input.roomId, input.seatId, input.runId);
+          if (Number(byRun.changes) > 0) return Number(byRun.changes);
+        }
+        const latest = db
+          .prepare(
+            `SELECT id FROM project_room_dispatches
+             WHERE room_id = ? AND seat_id = ? AND reported = 0
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT 1`,
+          )
+          .get(input.roomId, input.seatId) as { readonly id: string } | undefined;
+        if (!latest) return 0;
+        const res = db
+          .prepare("UPDATE project_room_dispatches SET reported = 1 WHERE id = ?")
+          .run(latest.id);
+        return Number(res.changes);
+      }),
+
+    claimFallbackDispatch: (input) =>
+      runSync("claimFallbackDispatch", () => {
+        db.exec("BEGIN");
+        try {
+          let row = db
+            .prepare(
+              `SELECT * FROM project_room_dispatches
+               WHERE room_id = ? AND run_id = ?
+               LIMIT 1`,
+            )
+            .get(input.roomId, input.runId) as RoomDispatchRow | undefined;
+          if (!row) {
+            row = db
+              .prepare(
+                `SELECT * FROM project_room_dispatches
+                 WHERE room_id = ? AND seat_id = ? AND run_id IS NULL AND reported = 0 AND fallback_sent = 0
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT 1`,
+              )
+              .get(input.roomId, input.seatId) as RoomDispatchRow | undefined;
+            if (!row) {
+              db.exec("COMMIT");
+              return null;
+            }
+            db.prepare("UPDATE OR IGNORE project_room_dispatches SET run_id = ? WHERE id = ?").run(
+              input.runId,
+              row.id,
+            );
+          }
+          const updated = db
+            .prepare(
+              `UPDATE project_room_dispatches
+               SET fallback_sent = 1, completed_at = ?
+               WHERE id = ? AND reported = 0 AND fallback_sent = 0
+               RETURNING *`,
+            )
+            .get(input.completedAt, row.id) as unknown as RoomDispatchRow | undefined;
+          db.exec("COMMIT");
+          return updated ? mapRoomDispatch(updated) : null;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      }),
+
+    releaseFallbackDispatchClaim: (id) =>
+      runSync("releaseFallbackDispatchClaim", () => {
+        db.prepare(
+          "UPDATE project_room_dispatches SET fallback_sent = 0, completed_at = NULL WHERE id = ?",
+        ).run(id);
       }),
   };
 }

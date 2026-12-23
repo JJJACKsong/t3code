@@ -18,6 +18,7 @@ import {
   type SeatHandoffCard,
   type SeatHandoffCardInput,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 function compactText(text: string, maxChars: number): string {
   const collapsed = text.replace(/\s+/g, " ").trim();
@@ -363,69 +364,94 @@ export function buildHandoffCapsule(input: {
   }).text;
 }
 
-function cardCharLength(card: {
+function utf8ByteLength(text: string): number {
+  return utf8Encoder.encode(text).byteLength;
+}
+
+function cardByteLength(card: {
   readonly completedAndDecisions: string;
   readonly inProgressAndBlockers: string;
   readonly artifactRefs: ReadonlyArray<string>;
   readonly constraints: string;
+  readonly rotationReason?: string | null | undefined;
 }): number {
   return (
-    card.completedAndDecisions.length +
-    card.inProgressAndBlockers.length +
-    card.constraints.length +
-    card.artifactRefs.reduce((sum, ref) => sum + ref.length, 0)
+    utf8ByteLength(card.completedAndDecisions) +
+    utf8ByteLength(card.inProgressAndBlockers) +
+    utf8ByteLength(card.constraints) +
+    utf8ByteLength(card.rotationReason ?? "") +
+    card.artifactRefs.reduce((sum, ref) => sum + utf8ByteLength(ref), 0)
   );
 }
 
 /**
- * Builds a strictly bounded structured handoff card (`<= ROOM_HANDOFF_CARD_MAX_CHARS`).
- * Never calls an LLM; callers supply structured fields or deterministic extraction fallback.
+ * Builds a strictly bounded structured handoff card using UTF-8 byte accounting.
+ * Hard-protects `constraints`, `inProgressAndBlockers`, and `artifactRefs` by compressing
+ * `completedAndDecisions` first.
  */
 export function buildBoundedSeatHandoffCard(input: {
   readonly card: SeatHandoffCardInput;
   readonly generation: number;
   readonly now: IsoDateTime;
   readonly maxChars?: number | undefined;
+  readonly maxBytes?: number | undefined;
 }): SeatHandoffCard {
-  const maxChars = input.maxChars ?? ROOM_HANDOFF_CARD_MAX_CHARS;
+  const maxBytes = input.maxBytes ?? input.maxChars ?? ROOM_HANDOFF_CARD_MAX_CHARS;
   const dedupedRefs = Array.from(
     new Set((input.card.artifactRefs ?? []).map((r) => r.trim()).filter((r) => r.length > 0)),
   ).slice(0, 12);
 
-  let completedAndDecisions = compactText(input.card.completedAndDecisions ?? "", 500);
-  let inProgressAndBlockers = compactText(input.card.inProgressAndBlockers ?? "", 400);
-  let constraints = compactText(input.card.constraints ?? "", 300);
-  let artifactRefs = dedupedRefs.map((r) => compactText(r, 120));
+  let constraints = (input.card.constraints ?? "").replace(/\s+/g, " ").trim();
+  let inProgressAndBlockers = (input.card.inProgressAndBlockers ?? "").replace(/\s+/g, " ").trim();
+  let completedAndDecisions = (input.card.completedAndDecisions ?? "").replace(/\s+/g, " ").trim();
+  const rotationReason =
+    input.card.rotationReason == null
+      ? null
+      : truncateUtf8Bytes(input.card.rotationReason.replace(/\s+/g, " ").trim(), 160) || null;
+  let artifactRefs = dedupedRefs.map((r) => truncateUtf8Bytes(r, 180));
 
-  while (
-    cardCharLength({ completedAndDecisions, inProgressAndBlockers, artifactRefs, constraints }) >
-    maxChars
-  ) {
-    const excess =
-      cardCharLength({ completedAndDecisions, inProgressAndBlockers, artifactRefs, constraints }) -
-      maxChars;
-    if (
-      completedAndDecisions.length >= 80 &&
-      completedAndDecisions.length >= inProgressAndBlockers.length
-    ) {
-      completedAndDecisions = compactText(
+  const protectedBytes =
+    utf8ByteLength(constraints) +
+    utf8ByteLength(inProgressAndBlockers) +
+    artifactRefs.reduce((sum, ref) => sum + utf8ByteLength(ref), 0) +
+    utf8ByteLength(rotationReason ?? "");
+
+  if (protectedBytes < maxBytes) {
+    completedAndDecisions = truncateUtf8Bytes(completedAndDecisions, maxBytes - protectedBytes);
+  } else {
+    completedAndDecisions = "";
+    while (
+      cardByteLength({
         completedAndDecisions,
-        Math.max(40, completedAndDecisions.length - Math.max(16, excess)),
-      );
-    } else if (inProgressAndBlockers.length >= 60) {
-      inProgressAndBlockers = compactText(
         inProgressAndBlockers,
-        Math.max(32, inProgressAndBlockers.length - Math.max(16, excess)),
-      );
-    } else if (constraints.length >= 40) {
-      constraints = compactText(
+        artifactRefs,
         constraints,
-        Math.max(24, constraints.length - Math.max(12, excess)),
-      );
-    } else if (artifactRefs.length > 0) {
-      artifactRefs = artifactRefs.slice(0, -1);
-    } else {
-      break;
+        rotationReason,
+      }) > maxBytes
+    ) {
+      const excess =
+        cardByteLength({
+          completedAndDecisions,
+          inProgressAndBlockers,
+          artifactRefs,
+          constraints,
+          rotationReason,
+        }) - maxBytes;
+      if (utf8ByteLength(inProgressAndBlockers) > 120) {
+        inProgressAndBlockers = truncateUtf8Bytes(
+          inProgressAndBlockers,
+          Math.max(120, utf8ByteLength(inProgressAndBlockers) - excess),
+        );
+      } else if (utf8ByteLength(constraints) > 120) {
+        constraints = truncateUtf8Bytes(
+          constraints,
+          Math.max(120, utf8ByteLength(constraints) - excess),
+        );
+      } else if (artifactRefs.length > 0) {
+        artifactRefs = artifactRefs.slice(0, -1);
+      } else {
+        break;
+      }
     }
   }
 
@@ -434,6 +460,7 @@ export function buildBoundedSeatHandoffCard(input: {
     inProgressAndBlockers,
     artifactRefs,
     constraints,
+    ...(rotationReason === null ? {} : { rotationReason }),
     updatedAt: input.now,
     generation: Math.max(1, input.generation),
     sourceRunId: input.card.sourceRunId ?? null,
@@ -442,12 +469,16 @@ export function buildBoundedSeatHandoffCard(input: {
 
 /**
  * Pure deterministic fallback that builds a `SeatHandoffCard` strictly from THIS seat's own
- * recent explicit entries and optional note — zero cross-seat history scraping and zero LLM calls.
+ * recent explicit entries, merging and preserving existing `constraints`, `artifactRefs`, and
+ * `inProgressAndBlockers`. Auto-rotation reasons live in `rotationReason` and NEVER overwrite
+ * `inProgressAndBlockers`.
  */
 export function deriveFallbackSeatHandoffCard(input: {
   readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle" | "handoffCard" | "contextGeneration">;
   readonly entries: ReadonlyArray<ProjectRoomEntry>;
   readonly note?: string | undefined;
+  readonly rotationReason?: string | undefined;
+  readonly isAutoRotation?: boolean | undefined;
   readonly generation: number;
   readonly now: IsoDateTime;
   readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | undefined;
@@ -473,11 +504,20 @@ export function deriveFallbackSeatHandoffCard(input: {
 
   const completedAndDecisions =
     latestOwn !== undefined ? latestOwn.text : (previous?.completedAndDecisions ?? "");
+  const previousBlockers = previous?.inProgressAndBlockers ?? "";
   const inProgressAndBlockers =
-    input.note && input.note.trim().length > 0
-      ? input.note.trim()
-      : (previous?.inProgressAndBlockers ?? "");
+    input.isAutoRotation === true
+      ? previousBlockers
+      : input.note && input.note.trim().length > 0
+        ? input.note.trim()
+        : previousBlockers;
   const constraints = previous?.constraints ?? "";
+  const rotationReason =
+    input.rotationReason !== undefined
+      ? input.rotationReason
+      : input.isAutoRotation === true && input.note && input.note.trim().length > 0
+        ? input.note.trim()
+        : (previous?.rotationReason ?? null);
 
   return buildBoundedSeatHandoffCard({
     card: {
@@ -485,16 +525,19 @@ export function deriveFallbackSeatHandoffCard(input: {
       inProgressAndBlockers,
       artifactRefs: collectedRefs,
       constraints,
+      rotationReason,
       sourceRunId: latestOwn?.sourceRunId ?? previous?.sourceRunId ?? null,
     },
     generation: input.generation,
     now: input.now,
+    maxBytes: ROOM_HANDOFF_CAPSULE_MAX_CHARS,
   });
 }
 
 /**
  * V2 `handoff` capsule: strictly role + compact whiteboard + structured `SeatHandoffCard` + optional note.
- * NEVER scrapes recent chat entries from room history.
+ * Allocates UTF-8 byte budgets with hard priority for `constraints`, `inProgressAndBlockers`, and
+ * `artifactRefs` so large CJK whiteboards or summaries NEVER truncate critical boundaries.
  */
 export function buildHandoffCapsuleV2(input: {
   readonly room: Pick<ProjectRoom, "id" | "title" | "whiteboard">;
@@ -504,34 +547,100 @@ export function buildHandoffCapsuleV2(input: {
   readonly maxBytes?: number | undefined;
 }): string {
   const maxBytes = input.maxBytes ?? ROOM_HANDOFF_CAPSULE_MAX_CHARS;
-  const lines: string[] = [
-    `[项目群换班接棒] 群：${compactText(input.room.title, 120)}`,
+  const headerLines: string[] = [
+    `[项目群换班接棒] 群：${compactText(input.room.title, 80)}`,
     `你的身份：@${input.seat.name || input.seat.handle}（${input.seat.role === "lead" ? "群主" : "席位"}）`,
   ];
   if (input.seat.responsibility.trim().length > 0) {
-    lines.push(`职责：${compactText(input.seat.responsibility, 240)}`);
+    headerLines.push(`职责：${compactText(input.seat.responsibility, 160)}`);
   }
-  if (input.room.whiteboard.trim().length > 0) {
-    lines.push(`精简白板：${compactText(input.room.whiteboard, 320)}`);
-  }
-  lines.push(`交接卡（G${input.card.generation}）：`);
-  if (input.card.completedAndDecisions.trim().length > 0) {
-    lines.push(`- 已完成与决策：${input.card.completedAndDecisions.trim()}`);
+
+  const protectedLines: string[] = [];
+  if (input.card.constraints.trim().length > 0) {
+    protectedLines.push(`- 约束条件：${input.card.constraints.trim()}`);
   }
   if (input.card.inProgressAndBlockers.trim().length > 0) {
-    lines.push(`- 进行中与阻塞：${input.card.inProgressAndBlockers.trim()}`);
+    protectedLines.push(`- 进行中与阻塞：${input.card.inProgressAndBlockers.trim()}`);
   }
   if (input.card.artifactRefs.length > 0) {
-    lines.push(`- 工件引用：${input.card.artifactRefs.join("；")}`);
+    protectedLines.push(`- 工件引用：${input.card.artifactRefs.join("；")}`);
   }
-  if (input.card.constraints.trim().length > 0) {
-    lines.push(`- 约束条件：${input.card.constraints.trim()}`);
+  if (input.card.rotationReason && input.card.rotationReason.trim().length > 0) {
+    protectedLines.push(`- 换班原因：${input.card.rotationReason.trim()}`);
   }
-  if (input.note && input.note.trim().length > 0) {
-    lines.push(`交接备注：${compactText(input.note, 260)}`);
+
+  const cardHeader = `交接卡（G${input.card.generation}）：`;
+  const footer = "请在新会话中基于以上结构化交接卡继续推进；如需更多上下文可调用 t3_room_read。";
+
+  const fixedText = [...headerLines, cardHeader, ...protectedLines, footer].join("\n");
+  const remainingBytes = Math.max(0, maxBytes - utf8ByteLength(fixedText) - 4);
+
+  const rawWhiteboard = input.room.whiteboard.replace(/\s+/g, " ").trim();
+  const rawCompleted = input.card.completedAndDecisions.replace(/\s+/g, " ").trim();
+  const rawNote = (input.note ?? "").replace(/\s+/g, " ").trim();
+
+  const wbPrefix = "精简白板：";
+  const compPrefix = "- 已完成与决策：";
+  const notePrefix = "交接备注：";
+
+  const wbNeeded = rawWhiteboard.length > 0 ? utf8ByteLength(wbPrefix + rawWhiteboard) + 1 : 0;
+  const compNeeded = rawCompleted.length > 0 ? utf8ByteLength(compPrefix + rawCompleted) + 1 : 0;
+  const noteNeeded = rawNote.length > 0 ? utf8ByteLength(notePrefix + rawNote) + 1 : 0;
+
+  let wbBudget = 0;
+  let compBudget = 0;
+  let noteBudget = 0;
+
+  if (wbNeeded + compNeeded + noteNeeded <= remainingBytes) {
+    wbBudget = wbNeeded;
+    compBudget = compNeeded;
+    noteBudget = noteNeeded;
+  } else {
+    // Share remaining bytes proportionally between whiteboard and completed summary, reserving a sliver for note if present.
+    const activeNote = noteNeeded > 0 ? Math.min(noteNeeded, Math.floor(remainingBytes * 0.2)) : 0;
+    const flexPool = Math.max(0, remainingBytes - activeNote);
+    if (wbNeeded > 0 && compNeeded > 0) {
+      const half = Math.floor(flexPool * 0.45);
+      wbBudget = Math.min(wbNeeded, half);
+      compBudget = Math.min(compNeeded, flexPool - wbBudget);
+      const leftover = flexPool - wbBudget - compBudget;
+      if (leftover > 0 && wbBudget < wbNeeded) {
+        wbBudget = Math.min(wbNeeded, wbBudget + leftover);
+      }
+    } else if (wbNeeded > 0) {
+      wbBudget = Math.min(wbNeeded, flexPool);
+    } else if (compNeeded > 0) {
+      compBudget = Math.min(compNeeded, flexPool);
+    }
+    noteBudget = Math.min(noteNeeded, Math.max(0, remainingBytes - wbBudget - compBudget));
   }
-  lines.push("请在新会话中基于以上结构化交接卡继续推进；如需更多上下文可调用 t3_room_read。");
-  return truncateUtf8Bytes(lines.join("\n"), maxBytes);
+
+  const lines: string[] = [...headerLines];
+  if (rawWhiteboard.length > 0 && wbBudget > utf8ByteLength(wbPrefix) + 8) {
+    lines.push(
+      `${wbPrefix}${truncateUtf8Bytes(rawWhiteboard, wbBudget - utf8ByteLength(wbPrefix) - 1)}`,
+    );
+  }
+  lines.push(cardHeader);
+  if (rawCompleted.length > 0 && compBudget > utf8ByteLength(compPrefix) + 8) {
+    lines.push(
+      `${compPrefix}${truncateUtf8Bytes(rawCompleted, compBudget - utf8ByteLength(compPrefix) - 1)}`,
+    );
+  }
+  lines.push(...protectedLines);
+  if (rawNote.length > 0 && noteBudget > utf8ByteLength(notePrefix) + 8) {
+    lines.push(
+      `${notePrefix}${truncateUtf8Bytes(rawNote, noteBudget - utf8ByteLength(notePrefix) - 1)}`,
+    );
+  }
+  lines.push(footer);
+
+  const assembled = lines.join("\n");
+  if (utf8ByteLength(assembled) <= maxBytes) {
+    return assembled;
+  }
+  // Only reached if protected fields themselves exceed maxBytes.
+  return truncateUtf8Bytes(assembled, maxBytes);
 }
 
 /**
@@ -570,7 +679,14 @@ export interface EffectiveRoomContextPolicy {
   readonly hardContextRatio: number;
   readonly warnContextRatio: number;
   readonly idleRotateAfterMs: number | null;
+  readonly rotateOnNewLocalDay: boolean;
   readonly defaultDispatchContext: "continue" | "handoff" | "clean";
+}
+
+function localDayKey(ms: number): string {
+  const local = DateTime.setZone(DateTime.makeUnsafe(ms), DateTime.zoneMakeLocal());
+  const parts = DateTime.toParts(local);
+  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
 }
 
 export function resolveEffectiveRoomContextPolicy(
@@ -593,6 +709,12 @@ export function resolveEffectiveRoomContextPolicy(
       : roomPolicy?.idleRotateAfterMs !== undefined
         ? roomPolicy.idleRotateAfterMs
         : null;
+  const rotateOnNewLocalDay =
+    seatPolicy?.rotateOnNewLocalDay !== undefined
+      ? seatPolicy.rotateOnNewLocalDay
+      : roomPolicy?.rotateOnNewLocalDay !== undefined
+        ? roomPolicy.rotateOnNewLocalDay
+        : false;
   const defaultDispatchContext =
     seatPolicy?.defaultDispatchContext ?? roomPolicy?.defaultDispatchContext ?? "continue";
 
@@ -602,6 +724,7 @@ export function resolveEffectiveRoomContextPolicy(
     hardContextRatio,
     warnContextRatio,
     idleRotateAfterMs,
+    rotateOnNewLocalDay,
     defaultDispatchContext,
   };
 }
@@ -621,17 +744,12 @@ export type SeatLifecycleTrigger =
     }
   | {
       readonly action: "rotate";
-      readonly reason: "hard_tokens" | "idle_rotate";
+      readonly reason: "hard_tokens" | "idle_rotate" | "new_local_day";
       readonly hardLimitTokens: number;
       readonly warnLimitTokens: number;
     };
 
-/**
- * Evaluates seat context lifecycle thresholds:
- * - hard limit = min(maxContextTokens=400_000, modelWindow * 0.70)
- * - warn limit = min(warnContextTokens=350_000, modelWindow * 0.60)
- * - optional idleRotateAfterMs (cross-day / idle rotation)
- */
+/** Evaluates token caps, idle timeout, and lazy cross-local-day rotation (when enabled). */
 export function evaluateSeatContextLifecycle(input: {
   readonly roomPolicy?: RoomContextPolicy | null | undefined;
   readonly seatPolicy?: RoomContextPolicy | null | undefined;
@@ -639,6 +757,7 @@ export function evaluateSeatContextLifecycle(input: {
   readonly modelMaxTokens: number | null;
   readonly lastActiveAt: string | null | undefined;
   readonly nowMs: number;
+  readonly includeNewLocalDay?: boolean | undefined;
 }): SeatLifecycleTrigger {
   const policy = resolveEffectiveRoomContextPolicy(input.roomPolicy, input.seatPolicy);
   const hardLimitTokens =
@@ -658,6 +777,16 @@ export function evaluateSeatContextLifecycle(input: {
 
   if (input.usedTokens !== null && input.usedTokens >= hardLimitTokens) {
     return { action: "rotate", reason: "hard_tokens", hardLimitTokens, warnLimitTokens };
+  }
+  if (
+    input.includeNewLocalDay !== false &&
+    policy.rotateOnNewLocalDay &&
+    input.lastActiveAt != null
+  ) {
+    const lastMs = Date.parse(input.lastActiveAt);
+    if (Number.isFinite(lastMs) && localDayKey(lastMs) !== localDayKey(input.nowMs)) {
+      return { action: "rotate", reason: "new_local_day", hardLimitTokens, warnLimitTokens };
+    }
   }
   if (policy.idleRotateAfterMs !== null && input.lastActiveAt != null) {
     const lastMs = Date.parse(input.lastActiveAt);

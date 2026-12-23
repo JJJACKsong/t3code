@@ -3,9 +3,11 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
+  type RoomId,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
+  type ScheduledTaskRoomContextMode,
   ThreadId,
   ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskDeleteInput,
@@ -59,6 +61,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as RoomService from "../room/RoomService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   OrchestratorDispatchError,
@@ -253,6 +256,8 @@ interface ScheduledTaskRow {
   readonly project_id: string;
   readonly thread_id: string | null;
   readonly thread_mode: string;
+  readonly room_id?: string | null;
+  readonly room_context_mode?: string | null;
   readonly send_mode: string;
   readonly workspace_strategy_json: string;
   readonly model_selection_json: string;
@@ -478,6 +483,10 @@ const decodeRow = Effect.fnUntraced(
       projectId: row.project_id,
       threadId: row.thread_id,
       threadMode: row.thread_mode,
+      ...(row.room_id == null ? {} : { roomId: row.room_id as RoomId }),
+      ...(row.room_context_mode == null
+        ? {}
+        : { roomContextMode: row.room_context_mode as ScheduledTaskRoomContextMode }),
       sendMode: row.send_mode,
       workspaceStrategy,
       modelSelection,
@@ -554,6 +563,7 @@ export const layer = Layer.effect(
     const mac = yield* Mac.Mac;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const roomServiceOpt = yield* Effect.serviceOption(RoomService.RoomService);
     const serviceScope = yield* Effect.scope;
     // Every outcome write names its own run, so a newer run's watch replaces the task's last one.
     // A steering task would otherwise leave one watch per occurrence on a turn that never ends.
@@ -628,6 +638,8 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        room_id,
+        room_context_mode,
         send_mode,
         workspace_strategy_json,
         model_selection_json,
@@ -674,6 +686,8 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        room_id,
+        room_context_mode,
         send_mode,
         workspace_strategy_json,
         model_selection_json,
@@ -783,6 +797,8 @@ export const layer = Layer.effect(
           project_id,
           thread_id,
           thread_mode,
+          room_id,
+          room_context_mode,
           send_mode,
           workspace_strategy_json,
           model_selection_json,
@@ -810,6 +826,8 @@ export const layer = Layer.effect(
           ${task.projectId},
           ${task.threadId},
           ${scheduledTaskThreadMode(task)},
+          ${task.roomId ?? null},
+          ${task.roomContextMode ?? null},
           ${task.sendMode},
           ${JSON.stringify(task.workspaceStrategy)},
           ${JSON.stringify(task.modelSelection)},
@@ -844,6 +862,8 @@ export const layer = Layer.effect(
             ELSE COALESCE(excluded.thread_id, NULLIF(scheduled_tasks.thread_id, ${unboundThreadId}))
           END,
           thread_mode = excluded.thread_mode,
+          room_id = excluded.room_id,
+          room_context_mode = excluded.room_context_mode,
           send_mode = COALESCE(${sendMode ?? null}, scheduled_tasks.send_mode),
           workspace_strategy_json = excluded.workspace_strategy_json,
           model_selection_json = excluded.model_selection_json,
@@ -1419,7 +1439,10 @@ export const layer = Layer.effect(
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
-          trigger === "scheduled" && active.schedule.type !== "once" && active.threadId !== null;
+          trigger === "scheduled" &&
+          active.schedule.type !== "once" &&
+          active.threadId !== null &&
+          active.roomId == null;
         if (checksQueuedRun && active.threadId !== null) {
           const threadId = ThreadId.make(active.threadId);
           // A promoted message has left the queue. Check delivery first so a declined steer
@@ -1521,6 +1544,93 @@ export const layer = Layer.effect(
                     ? "The task was paused before this delivery ran."
                     : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
+        }
+
+        if (active.roomId != null) {
+          if (Option.isNone(roomServiceOpt)) {
+            return yield* taskError("Project room service is unavailable in this runtime.", {
+              taskId: active.id,
+            });
+          }
+          const roomStartedAt = yield* localNow;
+          const roomFireKey =
+            webhook === undefined
+              ? directRunFireKey(active.id, startedAt, trigger)
+              : `${active.id}:webhook:${webhook.deliveryId}`;
+          const roomCommandId = CommandId.make(`scheduled-task:${roomFireKey}`);
+          const roomMessageId = MessageId.make(`scheduled-task-message:${roomFireKey}`);
+          const roomContextMode = active.roomContextMode ?? "clean";
+          const roomPrompt = webhook?.prompt ?? active.prompt;
+          const roomOutcome = yield* Effect.exit(
+            roomServiceOpt.value.triggerScheduledRun({
+              roomId: active.roomId,
+              scheduledTaskId: active.id,
+              title: active.title,
+              prompt: roomPrompt,
+              contextMode: roomContextMode,
+              commandId: roomCommandId,
+              messageId: roomMessageId,
+            }),
+          );
+          if (roomOutcome._tag === "Success" && roomOutcome.value.status === "skipped") {
+            const skipReason = roomOutcome.value.reason ?? "skipped";
+            const skipLabel =
+              skipReason === "room_paused"
+                ? "Skipped: room is paused"
+                : skipReason === "room_archived"
+                  ? "Skipped: room is archived"
+                  : skipReason === "previous_round_active"
+                    ? "Skipped: previous room round is still active"
+                    : "Skipped: room lead seat is missing";
+            yield* rescheduleMissedRun(
+              active,
+              DateTime.max(startedAt, roomStartedAt),
+              skipReason,
+              undefined,
+              skipLabel,
+            );
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+          const completedAt = yield* localNow;
+          const runSucceeded = roomOutcome._tag === "Success";
+          const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
+          const lastRunError = runSucceeded ? null : dispatchErrorMessage(roomOutcome.cause);
+          const leadThreadId =
+            runSucceeded && roomOutcome.value.leadThreadId != null
+              ? roomOutcome.value.leadThreadId
+              : null;
+          const origin = yield* readWebhookOrigin;
+          const nextRun = nextRunAfterRun(
+            { ...active, lastRunAt: startedAtIso },
+            completedAt,
+            trigger === "scheduled" ? active.nextRunAt : null,
+          );
+          yield* sql`
+            UPDATE scheduled_tasks
+            SET updated_at = ${iso(completedAt)},
+                last_run_at = ${startedAtIso},
+                next_run_at = ${nextRun},
+                last_run_status = ${lastRunStatus},
+                last_run_error = ${lastRunError},
+                last_run_queued = 0,
+                run_count = run_count + 1
+            WHERE task_id = ${active.id}
+          `.pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not record scheduled room run.", { taskId: active.id, cause }),
+            ),
+          );
+          yield* notifyChanged;
+          const refreshed = (yield* findTask(active.id, origin)) ?? {
+            ...active,
+            updatedAt: iso(completedAt),
+            lastRunAt: startedAtIso,
+            nextRunAt: nextRun,
+            lastRunStatus,
+            lastRunError,
+            runCount: active.runCount + 1,
+          };
+          return { task: refreshed, threadId: leadThreadId, dispatchFailed: !runSucceeded };
         }
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
@@ -1797,6 +1907,7 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
       reason = "missed",
       runError?: string,
+      skipNote?: string,
     ) {
       const next = nextRunAt(task, now, task.nextRunAt);
       yield* Effect.logInfo("Skipping schedule task run", {
@@ -1811,14 +1922,18 @@ export const layer = Layer.effect(
         SET next_run_at = ${next},
             updated_at = ${iso(now)}
             ${
-              runError === undefined
-                ? sql``
-                : sql`, last_run_status = CASE
+              runError !== undefined
+                ? sql`, last_run_status = CASE
                     WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
                     THEN 'failed' ELSE last_run_status END,
                   last_run_error = CASE
                     WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
                     THEN ${runError} ELSE last_run_error END`
+                : skipNote !== undefined
+                  ? sql`, last_run_error = CASE
+                      WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
+                      THEN ${skipNote} ELSE last_run_error END`
+                  : sql``
             }
         WHERE task_id = ${task.id}
           AND next_run_at IS ${task.nextRunAt}
@@ -2258,6 +2373,11 @@ export const layer = Layer.effect(
       }
       const gateScript =
         input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+      const roomId = input.roomId === undefined ? (existingTask?.roomId ?? null) : input.roomId;
+      const roomContextMode =
+        roomId === null
+          ? undefined
+          : (input.roomContextMode ?? existingTask?.roomContextMode ?? "clean");
       const task: ScheduledTask = {
         id,
         title: input.title,
@@ -2267,6 +2387,8 @@ export const layer = Layer.effect(
         projectId: input.projectId,
         threadId,
         threadMode,
+        ...(roomId === null ? {} : { roomId }),
+        ...(roomContextMode === undefined ? {} : { roomContextMode }),
         // Omitted keeps the stored mode, so clients and tools that predate it keep it on re-save.
         sendMode: input.sendMode ?? existingTask?.sendMode ?? "queue",
         workspaceStrategy: input.workspaceStrategy,

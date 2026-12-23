@@ -329,6 +329,18 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerRoomServiceProvided = RoomService.layer.pipe(
+  Layer.provideMerge(RoomStore.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      layerEventSink,
+      layerCommandReceiptStoreProvided,
+      layerThreadManagementProvided,
+      layerThreadLaunchProvided,
+      PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
+    ).pipe(Layer.provideMerge(Layer.merge(layerProjectService, GitVcsDriver.layer))),
+  ),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -449,23 +461,13 @@ export const layerProduction = Layer.mergeAll(
   Taskboard.layerLive,
   Canvas.layerLive,
   layerCommandReceiptStoreProvided,
-  RoomService.layer.pipe(
-    Layer.provideMerge(RoomStore.layer),
-    Layer.provide(
-      Layer.mergeAll(
-        layerEventSink,
-        layerThreadManagementProvided,
-        layerThreadLaunchProvided,
-        PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
-      ).pipe(Layer.provideMerge(Layer.merge(layerProjectService, GitVcsDriver.layer))),
-    ),
-  ),
+  layerRoomServiceProvided,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,
-  layerScheduledTaskProvided,
+  layerScheduledTaskProvided.pipe(Layer.provide(layerRoomServiceProvided)),
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,

@@ -204,3 +204,206 @@ it.effect("restricts t3_room_handoff_seat to the room lead", () =>
     }
   }),
 );
+
+it.effect(
+  "blocks non-lead t3_room_manage mutations except self handoffCard and exposes handoffCard/hopBudget in t3_room_read",
+  () =>
+    Effect.gen(function* () {
+      const db = new NodeSqlite.DatabaseSync(":memory:");
+      let seq = 0;
+      const roomStore = makeRoomStoreFromDatabase(db, {
+        uuidV4: Effect.sync(() => `mg-${++seq}`),
+      });
+
+      try {
+        const { room } = yield* roomStore.createRoomWithLead({
+          projectId: PROJECT_ID,
+          title: "Role Lock Room",
+          whiteboard: "目标：验证权限锁",
+          rules: "",
+          wakePolicy: "assisted",
+          hopBudgetPerHumanTurn: 24,
+          leadSeat: {
+            handle: RoomHandle.make("lead"),
+            name: "Lead",
+            responsibility: "",
+            environmentId: ENV_ID,
+            threadId: LEAD_THREAD,
+            letCook: true,
+          },
+          now: NOW,
+        });
+        yield* roomStore.updateRoom({
+          roomId: room.id,
+          hopsUsedSinceHuman: 5,
+          lastBlockReason: "let_cook:@editor",
+          now: NOW,
+        });
+
+        const { seat: workerSeat } = yield* roomStore.addSeat({
+          roomId: room.id,
+          handle: RoomHandle.make("worker"),
+          name: "Worker",
+          responsibility: "Write",
+          role: "seat",
+          targetProjectId: PROJECT_ID,
+          environmentId: ENV_ID,
+          threadId: SEAT_THREAD,
+          workspaceMode: "local",
+          letCook: false,
+          lastSeenSeq: 0,
+          now: NOW,
+        });
+
+        const savedCard = {
+          completedAndDecisions: "已完成初稿",
+          inProgressAndBlockers: "等待审稿意见",
+          artifactRefs: ["/tmp/draft.md"],
+          constraints: "禁止直接发布",
+          updatedAt: NOW,
+          generation: 1,
+          sourceRunId: null,
+        };
+        yield* roomStore.saveSeatHandoffCard({
+          roomId: room.id,
+          seatId: workerSeat.seatId,
+          card: savedCard,
+        });
+
+        const updateRoomCalls: unknown[] = [];
+        const updateSeatCalls: unknown[] = [];
+        const mockDeps = Layer.mergeAll(
+          Layer.succeed(RoomStore, roomStore),
+          Layer.succeed(ThreadManagementService, {
+            getThreadShell: (id: ThreadId) =>
+              Effect.succeed({
+                ...liveThreadShell(id),
+                projectId: PROJECT_ID,
+                title: String(id),
+                delegatedFrom: null,
+              }),
+            getThreadRecords: () => Effect.succeed(null),
+          } as never),
+          Layer.succeed(RoomService, {
+            getRoom: (input: { readonly roomId: typeof room.id }) =>
+              Effect.gen(function* () {
+                const current = yield* roomStore.getRoom(input.roomId);
+                const seats = yield* roomStore.listSeats(input.roomId);
+                return {
+                  room: current!,
+                  seats: seats.map((seat) => ({
+                    ...seat,
+                    threadTitle: seat.name,
+                    projectTitle: "repo-a",
+                    modelSelection: null,
+                    state: "idle" as const,
+                    activeRunSummary: null,
+                    unreadCount: 0,
+                    worktreePath: null,
+                    branch: "main",
+                    latestTurnSummary: null,
+                    pendingRequestCount: 0,
+                  })),
+                  entries: [],
+                  pendingRequests: [],
+                  latestSeq: 0,
+                  ownerUnreadCount: 0,
+                  leadUnreadCount: 0,
+                };
+              }),
+            updateRoom: (input: unknown) => {
+              updateRoomCalls.push(input);
+              return Effect.succeed({} as never);
+            },
+            updateSeat: (input: unknown) => {
+              updateSeatCalls.push(input);
+              return Effect.succeed({} as never);
+            },
+          } as never),
+        );
+
+        const testLayer = McpToolAccess.HandlersLayer.layer(roomHandlersLayer).pipe(
+          Layer.provide(mockDeps),
+        );
+        const toolkit = yield* RoomToolkit.pipe(Effect.provide(testLayer));
+
+        const scopeFor = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
+          environmentId: ENV_ID,
+          requestNamespace: `provider:${threadId}`,
+          thread: {
+            threadId,
+            providerSessionId: `session:${threadId}`,
+            providerInstanceId: "codex" as never,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          roomId: room.id,
+          issuedAt: 0,
+        });
+
+        const callTool = <T extends "t3_room_manage" | "t3_room_read">(
+          tool: T,
+          threadId: ThreadId,
+          args: Record<string, unknown>,
+        ) =>
+          toolkit
+            .handle(tool, args as never)
+            .pipe(
+              Stream.unwrap,
+              Stream.run(Sink.last()),
+              Effect.flatMap(Effect.fromOption),
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scopeFor(threadId)),
+              Effect.provide(mockDeps),
+            );
+
+        const deniedPolicy = yield* callTool("t3_room_manage", SEAT_THREAD, {
+          wakePolicy: "human_only",
+        });
+        expect(deniedPolicy.result).toMatchObject({ code: "capability_denied" });
+        expect(updateRoomCalls).toHaveLength(0);
+
+        const deniedOtherSeat = yield* callTool("t3_room_manage", SEAT_THREAD, {
+          updateSeat: {
+            handle: "lead",
+            letCook: false,
+          },
+        });
+        expect(deniedOtherSeat.result).toMatchObject({ code: "capability_denied" });
+        expect(updateSeatCalls).toHaveLength(0);
+
+        const deniedSelfRole = yield* callTool("t3_room_manage", SEAT_THREAD, {
+          updateSeat: {
+            handle: "worker",
+            responsibility: "escalate",
+            handoffCard: { constraints: "保留边界" },
+          },
+        });
+        expect(deniedSelfRole.result).toMatchObject({ code: "capability_denied" });
+        expect(updateSeatCalls).toHaveLength(0);
+
+        const allowedSelfCard = yield* callTool("t3_room_manage", SEAT_THREAD, {
+          updateSeat: {
+            handle: "worker",
+            handoffCard: { constraints: "保留禁发边界" },
+          },
+        });
+        expect(allowedSelfCard.isFailure).toBe(false);
+        expect(updateSeatCalls).toHaveLength(1);
+
+        const readRes = yield* callTool("t3_room_read", SEAT_THREAD, {});
+        expect(readRes.result).toMatchObject({
+          roomId: room.id,
+          yourHandle: "worker",
+          hopBudget: { limit: 24, used: 5, remaining: 19 },
+          lastBlockReason: "let_cook:@editor",
+          handoffCard: {
+            constraints: "禁止直接发布",
+            inProgressAndBlockers: "等待审稿意见",
+            artifactRefs: ["/tmp/draft.md"],
+          },
+        });
+      } finally {
+        db.close();
+      }
+    }),
+);

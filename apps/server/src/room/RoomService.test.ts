@@ -49,6 +49,7 @@ import {
   buildHandoffCapsuleV2,
   buildHandoffCapsuleWithSeqs,
   dedupeRoomEntriesBySourceRunId,
+  deriveFallbackSeatHandoffCard,
   evaluateSeatContextLifecycle,
   formatTurnCompleteSummary,
   visibleDeltaEntriesForSeat,
@@ -60,6 +61,7 @@ import {
   prepareRoomDeltaForProviderTurn,
 } from "./RoomTurnContext.ts";
 import { makeRoomWorkflowBridge } from "./RoomWorkflowBridge.ts";
+import { sharedLocalWriteLockArbitrator } from "./RoomWriteLock.ts";
 
 const NOW = IsoDateTime.make("2026-12-21T16:00:00.000Z");
 const ENV_ID = EnvironmentId.make("env:local");
@@ -2864,6 +2866,842 @@ it.effect(
           expect(r1Summary.seatThreadRefs?.every((r) => r.environmentId === ENV_ID)).toBe(true);
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       } finally {
+        db.close();
+      }
+    }),
+);
+
+it("Stage 1 handoff fidelity & cross-day lifecycle: 320-hanzi whiteboard + 500-hanzi summary preserve protected boundaries verbatim without overwriting blockers", () => {
+  const encoder = new TextEncoder();
+  const seatId = "seat:writer-1" as RoomSeatId;
+  const roomId = "room:fidelity" as any;
+  const whiteboard320 = "目标白板规划方案".repeat(40); // 320 hanzi
+  const completed500 = "已完成脚本撰写与素材校对记录".repeat(42); // 546 hanzi
+  const constraints = "禁止未经审批发布；禁止删除源素材";
+  const blockers = "等待后期配音校对完成并确认封面标题";
+  const artifactRefs = ["/workspace/out/final-v3.mp4", "/workspace/script/main.md"];
+
+  const card = deriveFallbackSeatHandoffCard({
+    seat: {
+      seatId,
+      handle: RoomHandle.make("writer"),
+      contextGeneration: 2,
+      handoffCard: {
+        completedAndDecisions: "旧完成记录",
+        inProgressAndBlockers: blockers,
+        artifactRefs,
+        constraints,
+        updatedAt: NOW,
+        generation: 1,
+        sourceRunId: null,
+      },
+    },
+    entries: [
+      {
+        seq: 1,
+        id: "rent:own-1" as any,
+        roomId,
+        kind: "agent_post",
+        fromSeatId: seatId,
+        fromHandle: "writer",
+        toHandles: [],
+        wokenHandles: [],
+        proposedWakeHandles: [],
+        proposalApprovedAt: null,
+        visibility: "room",
+        sourceThreadId: null,
+        sourceRunId: null,
+        runStatus: null,
+        text: completed500,
+        createdAt: NOW,
+      },
+    ],
+    rotationReason: "上下文触达硬上限（380000/400000 tokens）自动换班",
+    isAutoRotation: true,
+    generation: 2,
+    now: NOW,
+  });
+
+  expect(card.inProgressAndBlockers).toBe(blockers);
+  expect(card.constraints).toBe(constraints);
+  expect(card.artifactRefs).toEqual(artifactRefs);
+  expect(card.rotationReason).toContain("自动换班");
+
+  const capsule = buildHandoffCapsuleV2({
+    room: { id: roomId, title: "自动产线群", whiteboard: whiteboard320 },
+    seat: {
+      handle: RoomHandle.make("writer"),
+      name: "主笔",
+      role: "seat",
+      responsibility: "负责文案与脚本撰写",
+    },
+    card,
+    maxBytes: ROOM_HANDOFF_CAPSULE_MAX_CHARS,
+  });
+
+  expect(encoder.encode(capsule).byteLength).toBeLessThanOrEqual(ROOM_HANDOFF_CAPSULE_MAX_CHARS);
+  expect(capsule).toContain(constraints);
+  expect(capsule).toContain(blockers);
+  expect(capsule).toContain("/workspace/out/final-v3.mp4");
+  expect(capsule).toContain("/workspace/script/main.md");
+  expect(capsule).toContain("换班原因：");
+
+  // Cross-local-day policy: skipped in background sweep, triggered lazily on dispatch.
+  const localZone = DateTime.zoneMakeLocal();
+  const yesterdayDt = DateTime.makeUnsafe({
+    year: 2026,
+    month: 12,
+    day: 22,
+    hours: 23,
+    minutes: 30,
+    seconds: 0,
+    timeZone: localZone,
+  });
+  const todayDt = DateTime.makeUnsafe({
+    year: 2026,
+    month: 12,
+    day: 23,
+    hours: 0,
+    minutes: 10,
+    seconds: 0,
+    timeZone: localZone,
+  });
+  const yesterday = DateTime.formatIso(yesterdayDt);
+  const todayMs = DateTime.toEpochMillis(todayDt);
+  const sweepDecision = evaluateSeatContextLifecycle({
+    roomPolicy: { rotateOnNewLocalDay: true },
+    usedTokens: 1_000,
+    modelMaxTokens: 400_000,
+    lastActiveAt: yesterday,
+    nowMs: todayMs,
+    includeNewLocalDay: false,
+  });
+  expect(sweepDecision.action).toBe("none");
+
+  const dispatchDecision = evaluateSeatContextLifecycle({
+    roomPolicy: { rotateOnNewLocalDay: true },
+    usedTokens: 1_000,
+    modelMaxTokens: 400_000,
+    lastActiveAt: yesterday,
+    nowMs: todayMs,
+    includeNewLocalDay: true,
+  });
+  expect(dispatchDecision).toMatchObject({ action: "rotate", reason: "new_local_day" });
+});
+
+it.effect(
+  "Stage 1 end-to-end: scheduled clean trigger, auto_production 20-hop relay, letCook queue_on_finish, fallback dedupe, deliveryMode=queue, 400K activeProviderThreadId, write lock arbitration, emergency stopRoom, whiteboard pin/CAS, and attachments",
+  () =>
+    Effect.gen(function* () {
+      sharedLocalWriteLockArbitrator.clear();
+      const db = new NodeSqlite.DatabaseSync(":memory:");
+      let seq = 0;
+      const store = makeRoomStoreFromDatabase(db, {
+        uuidV4: Effect.sync(() => `s1-${++seq}`),
+      });
+      const observerSubscribed = yield* Deferred.make<void>();
+      let observerMilestone: { target: number; done: Deferred.Deferred<void> } | null = null;
+      const wrappedStore: typeof store = {
+        ...store,
+        setObserverSequence: (s) =>
+          store
+            .setObserverSequence(s)
+            .pipe(
+              Effect.tap(() =>
+                observerMilestone !== null && s >= observerMilestone.target
+                  ? Deferred.succeed(observerMilestone.done, undefined)
+                  : Effect.void,
+              ),
+            ),
+      };
+      const eventPubSub = yield* PubSub.unbounded<any>();
+      const threadRecords = new Map<ThreadId, any>();
+      const sentCalls: Array<{
+        threadId: ThreadId;
+        commandId: string;
+        messageId: string;
+        text: string;
+        mode: "auto" | "queue" | "steer";
+        freshContext?: boolean;
+      }> = [];
+      const interruptCalls: Array<{ threadId: ThreadId; runId?: string }> = [];
+      let nextRunNum = 0;
+      const PROJECT_MAIN = ProjectId.make("proj:s1-main");
+
+      const makeThread = (
+        id: ThreadId,
+        opts?: {
+          runtimeMode?: "full-access" | "approval-required";
+          interactionMode?: "default" | "plan";
+          activeProviderThreadId?: string | null;
+        },
+      ) => ({
+        id,
+        projectId: PROJECT_MAIN,
+        title: `Thread ${id}`,
+        modelSelection: { instanceId: "codex" as any, model: "gpt-5" },
+        runtimeMode: opts?.runtimeMode ?? "full-access",
+        interactionMode: opts?.interactionMode ?? "default",
+        worktreePath: null,
+        branch: "main",
+        activeProviderThreadId: opts?.activeProviderThreadId ?? `pt:${id}:active`,
+        deletedAt: null,
+        delegatedFrom: null,
+        lineage: { parentThreadId: null, relationshipToParent: "root" },
+        parentThreadId: null,
+        pullRequests: [],
+      });
+
+      const leadThread = ThreadId.make("thread:s1-lead");
+      const writerAThread = ThreadId.make("thread:s1-writer-a");
+      const writerBThread = ThreadId.make("thread:s1-writer-b");
+      const editorThread = ThreadId.make("thread:s1-editor");
+      const roThread = ThreadId.make("thread:s1-ro");
+
+      threadRecords.set(leadThread, {
+        thread: makeThread(leadThread, { activeProviderThreadId: "pt:lead:new" }),
+        runs: [],
+        messages: [],
+        providerThreads: [
+          {
+            id: "pt:lead:old",
+            status: "idle",
+            contextUsage: { usedTokens: 405_000, maxTokens: 400_000 },
+          },
+          {
+            id: "pt:lead:new",
+            status: "open",
+            contextUsage: { usedTokens: 2_000, maxTokens: 400_000 },
+          },
+        ],
+        providerTurns: [
+          {
+            providerThreadId: "pt:lead:old",
+            ordinal: 1,
+            tokenUsage: { usedTokens: 405_000, maxTokens: 400_000 },
+          },
+          {
+            providerThreadId: "pt:lead:new",
+            ordinal: 1,
+            tokenUsage: { usedTokens: 2_000, maxTokens: 400_000 },
+          },
+        ],
+        turnItems: [],
+        runtimeRequests: [],
+      });
+      for (const id of [writerAThread, writerBThread, editorThread]) {
+        threadRecords.set(id, {
+          thread: makeThread(id, { activeProviderThreadId: `pt:${id}` }),
+          runs: [],
+          messages: [],
+          providerThreads: [{ id: `pt:${id}`, status: "open", contextUsage: null }],
+          providerTurns: [],
+          turnItems: [],
+          runtimeRequests: [],
+        });
+      }
+      threadRecords.set(roThread, {
+        thread: makeThread(roThread, {
+          runtimeMode: "approval-required",
+          interactionMode: "plan",
+          activeProviderThreadId: `pt:${roThread}`,
+        }),
+        runs: [],
+        messages: [],
+        providerThreads: [{ id: `pt:${roThread}`, status: "open", contextUsage: null }],
+        providerTurns: [],
+        turnItems: [],
+        runtimeRequests: [],
+      });
+
+      const testLayer = RoomService.layer.pipe(
+        Layer.provideMerge(Layer.succeed(RoomStore, wrappedStore)),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(EventSink.EventSinkV2, {
+              latestSequence: () => Effect.succeed(1),
+              stream: () =>
+                Stream.unwrap(
+                  Effect.gen(function* () {
+                    const sub = yield* PubSub.subscribe(eventPubSub);
+                    yield* Deferred.succeed(observerSubscribed, undefined);
+                    return Stream.fromSubscription(sub);
+                  }),
+                ),
+            } as never),
+            Layer.succeed(ThreadManagement.ThreadManagementService, {
+              getThreadRecords: (id: ThreadId) =>
+                threadRecords.has(id)
+                  ? Effect.succeed(threadRecords.get(id))
+                  : Effect.fail(
+                      new ProjectRoomError({ code: "not_found", message: `Missing ${id}` }),
+                    ),
+              getThreadShell: (id: ThreadId) =>
+                Effect.succeed(threadRecords.get(id)?.thread ?? null),
+              sendToThread: (input: any) =>
+                Effect.sync(() => {
+                  const runId = RunId.make(`run:s1-${++nextRunNum}`);
+                  sentCalls.push({
+                    threadId: input.threadId,
+                    commandId: input.commandId,
+                    messageId: input.messageId,
+                    text: input.text,
+                    mode: input.mode,
+                    freshContext: input.freshContext,
+                  });
+                  const rec = threadRecords.get(input.threadId)!;
+                  rec.runs.push({
+                    id: runId,
+                    ordinal: rec.runs.length + 1,
+                    status: input.mode === "queue" ? "queued" : "running",
+                    userMessageId: input.messageId,
+                    completedAt: null,
+                  });
+                  return { delivery: input.mode === "queue" ? "queued" : "started", runId };
+                }),
+              interruptThread: (input: any) =>
+                Effect.sync(() => {
+                  interruptCalls.push({ threadId: input.threadId, runId: input.runId });
+                  const rec = threadRecords.get(input.threadId);
+                  if (!rec) return { type: "no_active_run" as const };
+                  const target =
+                    input.runId !== undefined
+                      ? rec.runs.find((r: any) => r.id === input.runId)
+                      : rec.runs.find((r: any) => r.status === "running" || r.status === "queued");
+                  if (!target || target.status === "completed" || target.status === "failed") {
+                    return { type: "no_active_run" as const };
+                  }
+                  target.status = "interrupted";
+                  return { type: "interrupt_requested" as const, run: target, dispatch: {} };
+                }),
+            } as never),
+            Layer.succeed(ThreadLaunchService, {} as never),
+            Layer.succeed(ProjectService.ProjectService, {
+              getById: () =>
+                Effect.succeed({
+                  _tag: "Some",
+                  value: {
+                    id: PROJECT_MAIN,
+                    title: "MainRepo",
+                    workspaceRoot: "/tmp/s1-shared-repo",
+                  },
+                }),
+            } as never),
+            Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(ENV_ID),
+            } as never),
+            Layer.succeed(PeerLinks.PeerLinks, {
+              get: () => Effect.succeed({ _tag: "None" }),
+              resolve: () =>
+                Effect.fail(
+                  new ProjectRoomError({ code: "orchestration_error", message: "offline" }),
+                ),
+            } as never),
+            Layer.succeed(PeerMcpClient.PeerMcpClient, {
+              call: () =>
+                Effect.fail(
+                  new ProjectRoomError({ code: "orchestration_error", message: "no remote" }),
+                ),
+            } as never),
+            Layer.succeed(SecureRandom.SecureRandom, {
+              uuidV4: () => Effect.sync(() => `u-${++seq}`),
+              randomBytes: () => Effect.succeed(new Uint8Array(16)),
+              next: () => Effect.succeed(0.5),
+            } as never),
+          ),
+        ),
+      );
+
+      try {
+        yield* Effect.gen(function* () {
+          const service = yield* RoomService.RoomService;
+          yield* service.startObserver();
+          yield* Deferred.await(observerSubscribed);
+
+          // 1. Create room with auto_production preset.
+          const created = yield* service.createRoom({
+            threadId: leadThread,
+            title: "Auto Production Room",
+            whiteboard: "目标：每日自动产出视频稿件\n\n---\n历史记录：初始化",
+            preset: "auto_production",
+          });
+          const roomId = created.room.id;
+          expect(created.room.wakePolicy).toBe("assisted");
+          expect(created.room.hopBudgetPerHumanTurn).toBe(24);
+
+          // 2. Watermark strictly picks activeProviderThreadId (2,000), NOT old idle 405,000.
+          const leadView = created.seats.find((s) => s.seatId === created.room.leadSeatId)!;
+          expect(leadView.contextWatermark?.usedTokens).toBe(2_000);
+          expect(leadView.contextWatermark?.level).toBe("ok");
+          expect(leadView.contextWatermark?.usageUnknown).toBe(false);
+
+          // Add 2 local writable seats + 1 editor + 1 read_only seat.
+          yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("writer-a"),
+            workspaceMode: "local",
+            writeScopePath: "content/a",
+            threadId: writerAThread,
+          });
+          yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("writer-b"),
+            workspaceMode: "local",
+            writeScopePath: "content/b",
+            threadId: writerBThread,
+          });
+          const snapAfterAdd = yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("editor"),
+            workspaceMode: "local",
+            threadId: editorThread,
+          });
+          const snapWithRo = yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("reviewer"),
+            workspaceMode: "read_only",
+            threadId: roThread,
+          });
+          const writerASeat = snapAfterAdd.seats.find((s) => s.handle === "writer-a")!;
+          const writerBSeat = snapAfterAdd.seats.find((s) => s.handle === "writer-b")!;
+          const editorSeat = snapAfterAdd.seats.find((s) => s.handle === "editor")!;
+          const roSeat = snapWithRo.seats.find((s) => s.handle === "reviewer")!;
+
+          // Missing token usage on writer-a MUST return usageUnknown=true and usedTokens=null.
+          expect(writerASeat.contextWatermark?.usedTokens).toBeNull();
+          expect(writerASeat.contextWatermark?.usageUnknown).toBe(true);
+
+          // Summary exposes compact seatSummaries for sidebar rows.
+          const summaryRes = yield* service.listRooms({});
+          const roomSummary = summaryRes.rooms.find((r) => r.room.id === roomId)!;
+          expect(roomSummary.seatSummaries?.length).toBe(5);
+          expect(
+            roomSummary.seatSummaries?.find((s) => s.handle === "lead")?.contextRatio,
+          ).toBeCloseTo(2_000 / 400_000);
+
+          // 3. Scheduled clean trigger resets hopBudget, increments currentRound, suppresses delta.
+          yield* store.incrementHopsUsed({ roomId, delta: 10, now: NOW });
+          const schedRes = yield* service.triggerScheduledRun({
+            roomId,
+            scheduledTaskId: "scheduled-task:daily-1" as any,
+            title: "每日产线",
+            prompt: "生成今日三篇稿件并发布",
+            contextMode: "clean",
+            commandId: "cmd:sched-round-1" as any,
+            messageId: "msg:sched-round-1" as any,
+          });
+          expect(schedRes.status).toBe("triggered");
+          expect(schedRes.round).toBe(1);
+          const roomAfterSched = (yield* store.getRoom(roomId))!;
+          expect(roomAfterSched.hopsUsedSinceHuman).toBe(0);
+          expect(roomAfterSched.currentRound).toBe(1);
+          const schedSent = sentCalls.at(-1)!;
+          expect(schedSent.freshContext).toBe(true);
+          expect(schedSent.text).toContain("生成今日三篇稿件并发布");
+          // Suppress delta check for clean scheduled message.
+          const suppressedDelta = yield* prepareRoomDeltaForProviderTurn({
+            roomStore: store,
+            environmentId: ENV_ID,
+            threadId: leadThread,
+            messageId: "cmd:sched-round-1:msg" as any,
+          });
+          expect(suppressedDelta).toBeNull();
+
+          // While lead's run is still live, second scheduled trigger skips without stacking!
+          const skippedActive = yield* service.triggerScheduledRun({
+            roomId,
+            scheduledTaskId: "scheduled-task:daily-1" as any,
+            title: "每日产线",
+            prompt: "重复触发",
+            contextMode: "clean",
+            commandId: "cmd:sched-round-dup" as any,
+            messageId: "msg:sched-round-dup" as any,
+          });
+          expect(skippedActive).toEqual({ status: "skipped", reason: "previous_round_active" });
+
+          // Clear lead run and test paused room skips trigger.
+          threadRecords.get(leadThread)!.runs.at(-1)!.status = "completed";
+          yield* service.pauseRoom({ roomId, reason: "人工维护" });
+          const skippedPaused = yield* service.triggerScheduledRun({
+            roomId,
+            scheduledTaskId: "scheduled-task:daily-1" as any,
+            title: "每日产线",
+            prompt: "暂停期不应触发",
+            contextMode: "clean",
+            commandId: "cmd:sched-round-paused" as any,
+            messageId: "msg:sched-round-paused" as any,
+          });
+          expect(skippedPaused).toEqual({ status: "skipped", reason: "room_paused" });
+          yield* service.resumeRoom({ roomId });
+
+          // 4. Write lock arbitration: non-overlapping scopes run in parallel (`auto`); overlapping (`editor` with no scope) queues (`queue`); `read_only` never takes lock.
+          sharedLocalWriteLockArbitrator.clear();
+          threadRecords.get(writerAThread)!.runs = [];
+          threadRecords.get(writerBThread)!.runs = [];
+          threadRecords.get(editorThread)!.runs = [];
+          yield* service.agentSendSeat({
+            roomId,
+            callerThreadId: leadThread,
+            targetHandle: "writer-a",
+            text: "写稿 A",
+          });
+          expect(sentCalls.at(-1)!.mode).toBe("auto");
+
+          // Non-overlapping scope `content/b` runs in parallel (`auto`)!
+          yield* service.agentSendSeat({
+            roomId,
+            callerThreadId: leadThread,
+            targetHandle: "writer-b",
+            text: "写稿 B",
+          });
+          expect(sentCalls.at(-1)!.mode).toBe("auto");
+
+          // `editor` has no scopePath -> overlaps `content/a` and `content/b` -> MUST queue!
+          yield* service.agentSendSeat({
+            roomId,
+            callerThreadId: leadThread,
+            targetHandle: "editor",
+            text: "后期合成",
+          });
+          expect(sentCalls.at(-1)!.mode).toBe("queue");
+
+          // Explicit `deliveryMode: "queue"` strictly queues even when no conflict.
+          sharedLocalWriteLockArbitrator.clear();
+          yield* service.agentSendSeat({
+            roomId,
+            callerThreadId: leadThread,
+            targetHandle: "editor",
+            text: "排队指令",
+            deliveryMode: "queue",
+          });
+          expect(sentCalls.at(-1)!.mode).toBe("queue");
+
+          // 5. `letCook=true` lead accepts `queue_on_finish` (and downgrades `steer` -> `queue_on_finish`) without interrupting.
+          const feed1 = yield* service.agentFeedLead({
+            roomId,
+            callerThreadId: writerAThread,
+            summary: "稿件 A 初稿完成",
+            mode: "queue_on_finish",
+          });
+          expect(feed1.appliedMode).toBe("queue_on_finish");
+          expect(feed1.entry.wokenHandles).toEqual(["lead"]);
+          expect(sentCalls.at(-1)!.mode).toBe("queue");
+
+          const feed2 = yield* service.agentFeedLead({
+            roomId,
+            callerThreadId: writerBThread,
+            summary: "稿件 B 初稿完成",
+            mode: "steer",
+          });
+          expect(feed2.appliedMode).toBe("queue_on_finish");
+          expect(sentCalls.at(-1)!.mode).toBe("queue");
+
+          // 6. Auto-production 20-hop relay stays well inside budget (24) and tests fallback auto-report dedupe!
+          // Finish writer-a's prior run, then dispatch a fresh unreported run that fails -> triggers ONE deduplicated fallback.
+          for (const prev of threadRecords.get(writerAThread)!.runs) {
+            prev.status = "completed";
+          }
+          yield* service.agentSendSeat({
+            roomId,
+            callerThreadId: leadThread,
+            targetHandle: "writer-a",
+            text: "补写一段开头（未显式回报测试）",
+            deliveryMode: "queue",
+          });
+          const wARun = threadRecords.get(writerAThread)!.runs.at(-1)!;
+          wARun.status = "failed";
+          threadRecords.get(writerAThread)!.turnItems.push({
+            id: "ti:err-1",
+            runId: wARun.id,
+            type: "error",
+            failure: { message: "生成失败：超时" },
+          });
+          const beforeFallbackCount = sentCalls.filter((c) => c.threadId === leadThread).length;
+          const fallbackDone = yield* Deferred.make<void>();
+          observerMilestone = { target: 11, done: fallbackDone };
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 10,
+            event: {
+              type: "run.updated",
+              threadId: writerAThread,
+              payload: { id: wARun.id, status: "failed" },
+            },
+          });
+          // Second duplicate terminal event MUST be deduplicated.
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 11,
+            event: {
+              type: "run.updated",
+              threadId: writerAThread,
+              payload: { id: wARun.id, status: "failed" },
+            },
+          });
+          yield* Deferred.await(fallbackDone);
+          observerMilestone = null;
+          const fallbackEntries = (yield* store.listEntries({ roomId, limit: 100 })).filter((e) =>
+            e.text.includes("[自动兜底回报 · @writer-a"),
+          );
+          expect(fallbackEntries.length).toBe(1);
+          expect(sentCalls.filter((c) => c.threadId === leadThread).length).toBe(
+            beforeFallbackCount + 1,
+          );
+
+          // Simulate full 20-hop auto_production relay (2 writers + 1 editor + 2 rework rounds + publish).
+          yield* service.postUserMessage({ roomId, text: "开启整轮自动产线模拟" });
+          const relaySteps: ReadonlyArray<Effect.Effect<unknown, ProjectRoomError>> = [
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "writer-a",
+              text: "写稿 A",
+            }),
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "writer-b",
+              text: "写稿 B",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: writerAThread,
+              summary: "A 初稿完成",
+              mode: "queue_on_finish",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: writerBThread,
+              summary: "B 初稿完成",
+              mode: "queue_on_finish",
+            }),
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "editor",
+              text: "合成 v1",
+              deliveryMode: "queue",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: editorThread,
+              summary: "v1 渲染完成",
+              mode: "queue_on_finish",
+            }),
+            // Rework round 1
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "writer-a",
+              text: "返工 1: 改 A",
+            }),
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "writer-b",
+              text: "返工 1: 改 B",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: writerAThread,
+              summary: "A v2 完成",
+              mode: "queue_on_finish",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: writerBThread,
+              summary: "B v2 完成",
+              mode: "queue_on_finish",
+            }),
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "editor",
+              text: "合成 v2",
+              deliveryMode: "queue",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: editorThread,
+              summary: "v2 渲染完成",
+              mode: "queue_on_finish",
+            }),
+            // Rework round 2
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "writer-a",
+              text: "返工 2: 微调 A",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: writerAThread,
+              summary: "A 终稿完成",
+              mode: "queue_on_finish",
+            }),
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "editor",
+              text: "终版合成",
+              deliveryMode: "queue",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: editorThread,
+              summary: "终版渲染完成",
+              mode: "queue_on_finish",
+            }),
+            // Final QA & publish
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "reviewer",
+              text: "终审",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: roThread,
+              summary: "终审通过",
+              mode: "queue_on_finish",
+            }),
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "editor",
+              text: "发布归档",
+              deliveryMode: "queue",
+            }),
+            service.agentFeedLead({
+              roomId,
+              callerThreadId: editorThread,
+              summary: "已发布完成",
+              mode: "queue_on_finish",
+            }),
+          ];
+          for (const step of relaySteps) {
+            yield* step;
+          }
+          const afterRelay = (yield* store.getRoom(roomId))!;
+          expect(afterRelay.hopsUsedSinceHuman).toBe(20);
+          expect(afterRelay.hopsUsedSinceHuman).toBeLessThanOrEqual(
+            afterRelay.hopBudgetPerHumanTurn,
+          );
+
+          // 7. Read-only mode drift is blocked on dispatch.
+          threadRecords.get(roThread)!.thread.runtimeMode = "full-access";
+          const driftedExit = yield* Effect.exit(
+            service.agentSendSeat({
+              roomId,
+              callerThreadId: leadThread,
+              targetHandle: "reviewer",
+              text: "检查权限漂移",
+            }),
+          );
+          expect(Exit.isFailure(driftedExit)).toBe(true);
+          expect((yield* store.getRoom(roomId))!.lastBlockReason).toContain("drifted");
+          // Restore read_only mode.
+          threadRecords.get(roThread)!.thread.runtimeMode = "approval-required";
+          threadRecords.get(roThread)!.thread.interactionMode = "plan";
+
+          // 8. Whiteboard atomic pin preserves pinned header + optimistic lock rejects stale version.
+          const beforePinVer = (yield* store.getRoom(roomId))!.whiteboardVersion ?? 1;
+          yield* service.feedLead({
+            roomId,
+            summary: "新固定进度 A",
+            mode: "passive_pin",
+            pinToWhiteboard: true,
+          });
+          const afterPin = (yield* store.getRoom(roomId))!;
+          expect(afterPin.whiteboard).toContain("目标：每日自动产出视频稿件");
+          expect(afterPin.whiteboard).toContain("新固定进度 A");
+          expect(afterPin.whiteboardVersion).toBe(beforePinVer + 1);
+
+          const staleWbExit = yield* Effect.exit(
+            service.updateRoom({
+              roomId,
+              whiteboard: "覆盖尝试",
+              expectedWhiteboardVersion: beforePinVer,
+            }),
+          );
+          expect(Exit.isFailure(staleWbExit)).toBe(true);
+
+          // 9. Attachments in sendSeat and postUserMessage persist into entry.artifactRefs.
+          const sendWithAtt = yield* service.sendSeat({
+            roomId,
+            seatId: editorSeat.seatId,
+            text: "请看这张参考图",
+            attachments: [
+              {
+                type: "image",
+                id: "att_img_1" as any,
+                name: "cover.png",
+                mimeType: "image/png",
+                sizeBytes: 1234,
+              },
+            ],
+          });
+          expect(sendWithAtt.entry?.artifactRefs).toMatchObject([
+            {
+              label: "cover.png",
+              type: "image",
+              attachmentId: "att_img_1",
+              mimeType: "image/png",
+              sizeBytes: 1234,
+            },
+          ]);
+
+          const postWithAtt = yield* service.postUserMessage({
+            roomId,
+            text: "补充文档",
+            toHandles: [RoomHandle.make("writer-b")],
+            attachments: [
+              {
+                type: "file",
+                id: "att_file_1" as any,
+                name: "brief.pdf",
+                mimeType: "application/pdf",
+                sizeBytes: 4096,
+              },
+            ],
+          });
+          expect(postWithAtt.entry.artifactRefs).toMatchObject([
+            {
+              label: "brief.pdf",
+              type: "file",
+              attachmentId: "att_file_1",
+              mimeType: "application/pdf",
+              sizeBytes: 4096,
+            },
+          ]);
+
+          // 10. Emergency stopRoom persists pausedAt, cancels queued runs, accurately distinguishes idle vs stopped.
+          // Mark reviewer's run already completed so reviewer has zero active/queued runs (`idle`).
+          for (const prev of threadRecords.get(roThread)!.runs) {
+            prev.status = "completed";
+          }
+          const stopRes = yield* service.stopRoom({ roomId });
+          expect(stopRes.snapshot.room.pausedAt).not.toBeNull();
+          expect(stopRes.allStopped).toBe(true);
+          const roStop = stopRes.results?.find((r) => r.seatId === roSeat.seatId);
+          expect(roStop?.outcome).toBe("idle");
+          expect(stopRes.interruptedHandles).not.toContain("reviewer");
+          const editorStop = stopRes.results?.find((r) => r.seatId === editorSeat.seatId);
+          expect(editorStop?.outcome).toBe("stopped");
+          expect(editorStop?.cancelledQueuedCount ?? 0).toBeGreaterThanOrEqual(1);
+
+          // 11. listWorkflows RPC method returns cleanly even when Workflows service is unmounted.
+          const wfList = yield* service.listWorkflows({ roomId });
+          expect(wfList).toEqual({ roomId, workflows: [], available: false });
+          expect(PROJECT_ROOM_WS_METHODS.projectRoomListWorkflows).toBe(
+            "projectRoom.listWorkflows",
+          );
+          expect(
+            CLIENT_GUARDED_RPC_SCOPES[PROJECT_ROOM_WS_METHODS.projectRoomUpdateSeat],
+          ).toBeDefined();
+          void writerBSeat;
+        }).pipe(Effect.provide(testLayer), Effect.scoped);
+      } finally {
+        sharedLocalWriteLockArbitrator.clear();
         db.close();
       }
     }),

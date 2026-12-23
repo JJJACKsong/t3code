@@ -340,6 +340,8 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     enabled: task.enabled,
     projectId: task.projectId,
     boundThreadId: task.threadId,
+    ...(task.roomId == null ? {} : { roomId: task.roomId }),
+    ...(task.roomContextMode === undefined ? {} : { roomContextMode: task.roomContextMode }),
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
     // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
     sendMode: scheduledTaskEffectiveSendMode(task),
@@ -2784,8 +2786,10 @@ const make = Effect.gen(function* () {
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
       const bindToCurrentThread =
-        input.bindToCurrentThread ??
-        (parent !== undefined && parent.thread.projectId === projectId);
+        input.roomId != null
+          ? false
+          : (input.bindToCurrentThread ??
+            (parent !== undefined && parent.thread.projectId === projectId));
       if (bindToCurrentThread && (parent === undefined || parent.thread.projectId !== projectId)) {
         return yield* failure(
           "invalid_request",
@@ -2816,6 +2820,12 @@ const make = Effect.gen(function* () {
         schedule: input.schedule,
         projectId,
         threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
+        ...(input.roomId === undefined ? {} : { roomId: input.roomId }),
+        ...(input.roomId != null
+          ? { roomContextMode: input.roomContextMode ?? "clean" }
+          : input.roomContextMode === undefined
+            ? {}
+            : { roomContextMode: input.roomContextMode }),
         threadMode: input.freshSession
           ? "fresh_session"
           : bindToCurrentThread
@@ -2928,6 +2938,16 @@ const make = Effect.gen(function* () {
           schedule: input.schedule ?? existing.schedule,
           projectId: existing.projectId,
           threadId,
+          ...(input.roomId === undefined
+            ? existing.roomId == null
+              ? {}
+              : { roomId: existing.roomId }
+            : { roomId: input.roomId }),
+          ...(input.roomContextMode === undefined
+            ? existing.roomContextMode === undefined
+              ? {}
+              : { roomContextMode: existing.roomContextMode }
+            : { roomContextMode: input.roomContextMode }),
           threadMode:
             input.freshSession === undefined && input.bindToCurrentThread === undefined
               ? scheduledTaskThreadMode(existing)

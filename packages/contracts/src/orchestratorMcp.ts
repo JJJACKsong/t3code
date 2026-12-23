@@ -23,10 +23,12 @@ import {
 } from "./baseSchemas.ts";
 import {
   ScheduledTask,
+  ScheduledTaskRoomContextMode,
   ScheduledTaskRunStatus,
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
+import { RoomId } from "./room.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestState } from "./pullRequest.ts";
 import {
@@ -959,6 +961,18 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
       description: "Use `auto` when the bound thread's agent waits in one long turn.",
     }),
   ),
+  roomId: Schema.optional(
+    Schema.NullOr(RoomId).annotate({
+      description:
+        "Target project room ID. Runs trigger the room lifecycle instead of a standalone thread.",
+    }),
+  ),
+  roomContextMode: Schema.optional(
+    ScheduledTaskRoomContextMode.annotate({
+      description:
+        "Context mode for room-targeted runs (`clean`, `handoff`, or `continue`). Default: `clean`.",
+    }),
+  ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
@@ -982,6 +996,8 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   enabled: Schema.Boolean,
   projectId: ProjectId,
   boundThreadId: Schema.NullOr(ThreadId),
+  roomId: Schema.optional(Schema.NullOr(RoomId)),
+  roomContextMode: Schema.optional(ScheduledTaskRoomContextMode),
   freshSession: Schema.Boolean,
   sendMode: ScheduledTask.fields.sendMode,
   schedule: ScheduledTaskSchedule,
@@ -1030,6 +1046,8 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
   sendMode: OrchestratorMcpScheduleTaskInput.fields.sendMode,
+  roomId: OrchestratorMcpScheduleTaskInput.fields.roomId,
+  roomContextMode: OrchestratorMcpScheduleTaskInput.fields.roomContextMode,
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =
   typeof OrchestratorMcpUpdateScheduledTaskInput.Type;

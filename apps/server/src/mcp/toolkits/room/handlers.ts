@@ -85,6 +85,39 @@ const handlers = {
 
       let roomId: RoomId;
       if (existing !== null) {
+        if (existing.seat.role !== "lead") {
+          const hasRoomMutation =
+            input.title !== undefined ||
+            input.whiteboard !== undefined ||
+            input.rules !== undefined ||
+            input.preset !== undefined ||
+            input.wakePolicy !== undefined ||
+            input.hopBudgetPerHumanTurn !== undefined ||
+            input.leadLetCook !== undefined ||
+            input.contextPolicy !== undefined ||
+            input.paused !== undefined ||
+            input.pauseReason !== undefined ||
+            (input.addSeats !== undefined && input.addSeats.length > 0) ||
+            input.removeHandle !== undefined ||
+            input.stopRoom === true ||
+            input.archived !== undefined;
+          const isSelfHandoffCardOnly =
+            input.updateSeat !== undefined &&
+            input.updateSeat.handle.toLowerCase() === existing.seat.handle.toLowerCase() &&
+            input.updateSeat.name === undefined &&
+            input.updateSeat.responsibility === undefined &&
+            input.updateSeat.writeScopePath === undefined &&
+            input.updateSeat.letCook === undefined &&
+            input.updateSeat.contextPolicy === undefined &&
+            input.updateSeat.handoffCard !== undefined;
+          if (hasRoomMutation || (input.updateSeat !== undefined && !isSelfHandoffCardOnly)) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message:
+                "Only the room lead can modify room policy, manage seats, or pause/stop/archive the room. Non-lead seats may only update their own handoffCard.",
+            });
+          }
+        }
         roomId = existing.room.id;
       } else {
         const created = yield* rooms
@@ -93,10 +126,12 @@ const handlers = {
             ...(input.title === undefined ? {} : { title: input.title }),
             ...(input.whiteboard === undefined ? {} : { whiteboard: input.whiteboard }),
             ...(input.rules === undefined ? {} : { rules: input.rules }),
+            ...(input.preset === undefined ? {} : { preset: input.preset }),
             ...(input.wakePolicy === undefined ? {} : { wakePolicy: input.wakePolicy }),
             ...(input.hopBudgetPerHumanTurn === undefined
               ? {}
               : { hopBudgetPerHumanTurn: input.hopBudgetPerHumanTurn }),
+            ...(input.contextPolicy === undefined ? {} : { contextPolicy: input.contextPolicy }),
           })
           .pipe(Effect.mapError(toMcpFailure));
         roomId = created.room.id;
@@ -112,6 +147,7 @@ const handlers = {
         input.title !== undefined ||
         input.whiteboard !== undefined ||
         input.rules !== undefined ||
+        input.preset !== undefined ||
         input.wakePolicy !== undefined ||
         input.hopBudgetPerHumanTurn !== undefined ||
         input.contextPolicy !== undefined ||
@@ -130,6 +166,7 @@ const handlers = {
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.whiteboard === undefined ? {} : { whiteboard: input.whiteboard }),
               ...(input.rules === undefined ? {} : { rules: input.rules }),
+              ...(input.preset === undefined ? {} : { preset: input.preset }),
               ...(input.wakePolicy === undefined ? {} : { wakePolicy: input.wakePolicy }),
               ...(input.hopBudgetPerHumanTurn === undefined
                 ? {}
@@ -172,6 +209,9 @@ const handlers = {
             ...(input.updateSeat.responsibility === undefined
               ? {}
               : { responsibility: input.updateSeat.responsibility }),
+            ...(input.updateSeat.writeScopePath === undefined
+              ? {}
+              : { writeScopePath: input.updateSeat.writeScopePath }),
             ...(input.updateSeat.letCook === undefined
               ? {}
               : { letCook: input.updateSeat.letCook }),
@@ -233,6 +273,7 @@ const handlers = {
                 ? {}
                 : { targetProjectId: spec.targetProjectId }),
               workspaceMode: spec.workspaceMode ?? "read_only",
+              ...(spec.writeScopePath === undefined ? {} : { writeScopePath: spec.writeScopePath }),
               ...(modelSelection === undefined ? {} : { modelSelection }),
               ...(spec.threadId === undefined ? {} : { threadId: spec.threadId }),
               ...(spec.initialPrompt === undefined ? {} : { initialPrompt: spec.initialPrompt }),
@@ -308,6 +349,9 @@ const handlers = {
           entry.toHandles.some((h) => h.toLowerCase() === handleLower),
       );
 
+      const callerSeatView = snapshot.seats.find((s) => s.seatId === seat.seatId);
+      const hopLimit = snapshot.room.hopBudgetPerHumanTurn;
+      const hopUsed = snapshot.room.hopsUsedSinceHuman;
       return {
         roomId: snapshot.room.id,
         title: snapshot.room.title,
@@ -315,6 +359,13 @@ const handlers = {
         directoryVersion: snapshot.room.directoryVersion,
         ownerLastReadSeq: snapshot.room.ownerLastReadSeq,
         wakePolicy: snapshot.room.wakePolicy,
+        hopBudget: {
+          limit: hopLimit,
+          used: hopUsed,
+          remaining: Math.max(0, hopLimit - hopUsed),
+        },
+        lastBlockReason: snapshot.room.lastBlockReason ?? null,
+        handoffCard: callerSeatView?.handoffCard ?? seat.handoffCard ?? null,
         whiteboard: snapshot.room.whiteboard,
         seats: snapshot.seats.map((s) => ({
           handle: s.handle,
@@ -399,6 +450,7 @@ const handlers = {
           targetHandle: input.targetHandle,
           text: input.text,
           visibility: input.visibility,
+          deliveryMode: input.deliveryMode,
         })
         .pipe(Effect.mapError(toMcpFailure));
       return {
@@ -726,9 +778,15 @@ const handlers = {
       }
 
       const activePt =
-        records.providerThreads.find((pt) => pt.status !== "closed") ??
-        records.providerThreads.at(-1) ??
-        null;
+        records.thread.activeProviderThreadId !== undefined
+          ? records.thread.activeProviderThreadId === null
+            ? null
+            : (records.providerThreads.find(
+                (pt) => pt.id === records.thread.activeProviderThreadId,
+              ) ?? null)
+          : (records.providerThreads.find((pt) => pt.status !== "closed") ??
+            records.providerThreads.at(-1) ??
+            null);
       const activeProviderThreadId = activePt?.id ?? null;
 
       const pendingRequests = records.runtimeRequests
