@@ -12,12 +12,12 @@ import {
   type RoomWakePolicy,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { PauseIcon, PlayIcon, RefreshCwIcon, RotateCcwIcon } from "lucide-react";
 import { useState } from "react";
 
 import { roomsEnvironment } from "../../state/rooms";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -28,9 +28,11 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { useRoomSeatActions } from "./useRoomSeatActions";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { dispatchContextOptions, RoomSelect } from "./RoomSelect";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -58,9 +60,6 @@ function RoomSettingsForm(props: {
   const gt = useGT();
   const updateRoom = useAtomCommand(roomsEnvironment.updateRoom, { reportFailure: true });
   const updateSeat = useAtomCommand(roomsEnvironment.updateSeat, { reportFailure: true });
-  const pauseRoom = useAtomCommand(roomsEnvironment.pauseRoom, { reportFailure: true });
-  const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: true });
-  const seatActions = useRoomSeatActions(environmentId, detail.room.id);
 
   const leadSeat = detail.seats.find((seat) => seat.seatId === detail.room.leadSeatId) ?? null;
   const currentPolicy = detail.room.contextPolicy ?? null;
@@ -94,10 +93,7 @@ function RoomSettingsForm(props: {
   const [rotateOnNewLocalDay, setRotateOnNewLocalDay] = useState(
     currentPolicy?.rotateOnNewLocalDay === true,
   );
-  const [pauseReason, setPauseReason] = useState(detail.room.pauseReason ?? "");
   const [busy, setBusy] = useState(false);
-
-  const isPaused = detail.room.pausedAt != null;
 
   const handleApplyPreset = (nextPreset: RoomPreset) => {
     setPreset(nextPreset);
@@ -193,35 +189,6 @@ function RoomSettingsForm(props: {
     });
   };
 
-  const handleTogglePause = () => {
-    setBusy(true);
-    if (isPaused) {
-      void resumeRoom({ environmentId, input: { roomId: detail.room.id } }).then((result) => {
-        setBusy(false);
-        if (result._tag === "Failure") {
-          toastManager.add({ type: "error", title: gt`Failed to resume room` });
-          return;
-        }
-        toastManager.add({ type: "info", title: gt`Room resumed` });
-      });
-    } else {
-      void pauseRoom({
-        environmentId,
-        input: {
-          roomId: detail.room.id,
-          ...(pauseReason.trim().length > 0 ? { reason: pauseReason.trim() } : {}),
-        },
-      }).then((result) => {
-        setBusy(false);
-        if (result._tag === "Failure") {
-          toastManager.add({ type: "error", title: gt`Failed to pause room` });
-          return;
-        }
-        toastManager.add({ type: "info", title: gt`Room paused` });
-      });
-    }
-  };
-
   return (
     <DialogPopup className="max-w-xl">
       <DialogHeader>
@@ -229,47 +196,11 @@ function RoomSettingsForm(props: {
           <T>Room settings</T>
         </DialogTitle>
         <DialogDescription>
-          <T>Configure room rules, presets, context rotation limits, pause state, and handoffs.</T>
+          <T>How this room wakes agents and when a seat starts over with a fresh context.</T>
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
         <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">
-                {isPaused ? <T>Room is paused</T> : <T>Pause room</T>}
-              </span>
-              <Button
-                type="button"
-                size="xs"
-                variant={isPaused ? "default" : "outline"}
-                disabled={disabled || busy}
-                onClick={handleTogglePause}
-              >
-                {isPaused ? (
-                  <>
-                    <PlayIcon aria-hidden className="size-3" />
-                    <T>Resume</T>
-                  </>
-                ) : (
-                  <>
-                    <PauseIcon aria-hidden className="size-3" />
-                    <T>Pause</T>
-                  </>
-                )}
-              </Button>
-            </div>
-            {!isPaused ? (
-              <Input
-                value={pauseReason}
-                onChange={(event) => setPauseReason(event.target.value)}
-                placeholder={gt`Optional pause reason`}
-              />
-            ) : detail.room.pauseReason ? (
-              <p className="text-xs text-muted-foreground">{detail.room.pauseReason}</p>
-            ) : null}
-          </div>
-
           <div className="flex flex-col gap-3">
             <label className="flex flex-col gap-1 text-xs">
               <span className="font-medium text-foreground">
@@ -299,48 +230,48 @@ function RoomSettingsForm(props: {
             <span className="text-xs font-medium text-foreground">
               <T>Workflow preset</T>
             </span>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="xs"
-                variant={preset === "standard" ? "secondary" : "outline"}
-                disabled={disabled || busy}
-                onClick={() => handleApplyPreset("standard")}
-              >
+            <ToggleGroup
+              aria-label={gt`Workflow preset`}
+              variant="segmented"
+              value={[preset]}
+              disabled={disabled || busy}
+              onValueChange={(next) => {
+                const selected = next[0];
+                if (selected === "standard" || selected === "auto_production") {
+                  handleApplyPreset(selected);
+                }
+              }}
+            >
+              <Toggle value="standard">
                 <T>Standard</T>
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant={preset === "auto_production" ? "secondary" : "outline"}
-                disabled={disabled || busy}
-                onClick={() => handleApplyPreset("auto_production")}
-              >
+              </Toggle>
+              <Toggle value="auto_production">
                 <T>Auto production</T>
-              </Button>
-            </div>
+              </Toggle>
+            </ToggleGroup>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <label className="flex flex-col gap-1 text-xs">
+          <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
+            <div className="flex flex-col gap-1 text-xs">
               <span className="font-medium text-foreground">
                 <T>Wake policy</T>
               </span>
-              <select
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+              <RoomSelect<RoomWakePolicy>
+                label={gt`Wake policy`}
                 value={wakePolicy}
                 disabled={disabled || busy}
-                onChange={(event) => setWakePolicy(event.target.value as RoomWakePolicy)}
-              >
-                <option value="human_only">{gt`Human only`}</option>
-                <option value="bench_only">{gt`Bench seats only`}</option>
-                <option value="assisted">{gt`Assisted`}</option>
-              </select>
-            </label>
+                options={[
+                  { value: "human_only", label: gt`Human only` },
+                  { value: "bench_only", label: gt`Bench seats only` },
+                  { value: "assisted", label: gt`Assisted` },
+                ]}
+                onValueChange={setWakePolicy}
+              />
+            </div>
 
             <label className="flex flex-col gap-1 text-xs">
               <span className="font-medium text-foreground">
-                <T>Relay hop limit</T>
+                <T>Agent handoffs per message</T>
               </span>
               <Input
                 type="number"
@@ -352,53 +283,51 @@ function RoomSettingsForm(props: {
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-xs">
+            <div className="flex flex-col gap-1 text-xs">
               <span className="font-medium text-foreground">
-                <T>Default dispatch context</T>
+                <T>New tasks start with</T>
               </span>
-              <select
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+              <RoomSelect<RoomDispatchContextMode>
+                label={gt`New tasks start with`}
                 value={defaultDispatchContext}
                 disabled={disabled || busy}
-                onChange={(event) =>
-                  setDefaultDispatchContext(event.target.value as RoomDispatchContextMode)
-                }
-              >
-                <option value="continue">{gt`Continue`}</option>
-                <option value="handoff">{gt`Handoff`}</option>
-                <option value="clean">{gt`Clean`}</option>
-              </select>
-            </label>
+                options={dispatchContextOptions(gt)}
+                onValueChange={setDefaultDispatchContext}
+              />
+            </div>
           </div>
 
           <div className="flex flex-col gap-2">
-            <label className="flex items-center gap-2 text-xs text-foreground">
-              <input
-                type="checkbox"
+            <label className="flex items-center justify-between gap-3 text-xs text-foreground">
+              <span className="flex min-w-0 flex-col">
+                <span>
+                  <T>Don’t interrupt the lead while it works</T>
+                </span>
+                <span className="text-2xs text-muted-foreground">
+                  <T>Messages wait until the lead finishes its current run.</T>
+                </span>
+              </span>
+              <Switch
+                size="sm"
                 checked={leadLetCook}
                 disabled={disabled || busy}
-                onChange={(event) => setLeadLetCook(event.target.checked)}
-                className="size-3.5 rounded border border-input"
+                onCheckedChange={setLeadLetCook}
+                aria-label={gt`Don’t interrupt the lead while it works`}
               />
-              <span>
-                <T>Do not disturb room lead (letCook)</T>
-              </span>
             </label>
             <label className="flex items-center gap-2 text-xs text-foreground">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={rotateOnNewLocalDay}
                 disabled={disabled || busy}
-                onChange={(event) => setRotateOnNewLocalDay(event.target.checked)}
-                className="size-3.5 rounded border border-input"
+                onCheckedChange={setRotateOnNewLocalDay}
               />
               <span>
-                <T>Rotate context on first task of a new local day</T>
+                <T>Start fresh on the first task of each day</T>
               </span>
             </label>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-5">
             <label className="flex flex-col gap-1 text-xs">
               <span className="font-medium text-foreground">
                 <T>Warn tokens</T>
@@ -453,7 +382,7 @@ function RoomSettingsForm(props: {
             </label>
             <label className="flex flex-col gap-1 text-xs">
               <span className="font-medium text-foreground">
-                <T>Idle rotate (h)</T>
+                <T>Fresh start after idle (hours)</T>
               </span>
               <Input
                 type="number"
@@ -464,49 +393,6 @@ function RoomSettingsForm(props: {
                 onChange={(event) => setIdleRotateHours(event.target.value)}
               />
             </label>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">
-              <T>Manual seat handoff</T>
-            </span>
-            <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto">
-              {detail.seats.map((seat) => (
-                <div
-                  key={seat.seatId}
-                  className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1 truncate">
-                    <span className="font-medium">@{seat.name || seat.handle}</span>
-                    <span className="ml-1.5 text-2xs text-muted-foreground">
-                      G{seat.contextGeneration ?? 1}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={disabled || busy || seatActions.busySeatId !== null}
-                      onClick={() => void seatActions.handoff(seat, "handoff")}
-                    >
-                      <RefreshCwIcon aria-hidden className="size-3" />
-                      <T>Handoff with card…</T>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      disabled={disabled || busy || seatActions.busySeatId !== null}
-                      onClick={() => void seatActions.handoff(seat, "clean")}
-                    >
-                      <RotateCcwIcon aria-hidden className="size-3" />
-                      <T>Clean start…</T>
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
           </div>
         </div>
       </DialogPanel>

@@ -3,20 +3,20 @@
 }
 
 .nodeTitle {
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.45;
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 
 .nodeBody {
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
 .inspectorBody {
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }

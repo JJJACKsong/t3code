@@ -10,20 +10,16 @@ import type {
   ProjectRoomSnapshot,
   ThreadId,
 } from "@t3tools/contracts";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { T, useGT } from "gt-react";
 import {
   ArrowDownIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   EllipsisIcon,
   ExternalLinkIcon,
   FileTextIcon,
   ImageIcon,
   PauseIcon,
   PlayIcon,
-  SearchIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type Ref } from "react";
 import { useRoomFind, useRoomHistory } from "./RoomHistory";
@@ -40,8 +36,6 @@ import type { ExpandedImageItem, ExpandedImagePreview } from "../chat/ExpandedIm
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { Textarea } from "../ui/textarea";
-import { toastManager } from "../ui/toast";
 import {
   isImageArtifactRef,
   projectRoomTimeline,
@@ -51,28 +45,11 @@ import {
 import { RoomLiveStatus } from "./RoomLiveStatus";
 import { PendingRequestItem } from "./RoomPendingRequest";
 
-const AVATAR_COLOR_CLASSES = [
-  "bg-blue-500",
-  "bg-emerald-500",
-  "bg-amber-500",
-  "bg-violet-500",
-  "bg-rose-500",
-  "bg-cyan-500",
-] as const;
-
 const pendingRequestKey = (request: ProjectRoomPendingRequestRef) =>
   `${request.environmentId}:${request.threadId}:${request.requestId}`;
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 80;
 const AUTO_READ_DEBOUNCE_MS = 300;
-
-function avatarColorClass(handle: string): string {
-  let hash = 0;
-  for (let i = 0; i < handle.length; i += 1) {
-    hash = (hash * 31 + handle.charCodeAt(i)) >>> 0;
-  }
-  return AVATAR_COLOR_CLASSES[hash % AVATAR_COLOR_CLASSES.length]!;
-}
 
 function formatBubbleTime(iso: string): string {
   const date = new Date(iso);
@@ -210,6 +187,7 @@ function TimelineBubble(props: {
 
   // A removed member's old thread id is not a reference into the lead's environment.
   const missingSeat = item.fromSeatId !== null && !seat;
+  const isLead = seat?.role === "lead";
   const targetEnvironmentId = seat?.environmentId ?? fallbackEnvironmentId;
   const source =
     item.sourceThreadId === null || missingSeat
@@ -238,8 +216,12 @@ function TimelineBubble(props: {
         <span
           aria-hidden
           className={cn(
-            "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-2xs font-semibold text-white",
-            item.isWorkflow ? "bg-muted-foreground" : avatarColorClass(item.fromHandle),
+            "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border text-2xs font-semibold",
+            item.isWorkflow
+              ? "border-dashed border-border bg-transparent text-muted-foreground"
+              : isLead
+                ? "border-primary/30 bg-primary/10 text-primary"
+                : "border-border bg-muted text-foreground/80",
           )}
         >
           {displayName.slice(0, 1).toUpperCase()}
@@ -428,25 +410,12 @@ export function RoomGroupChatView(props: RoomGroupChatProps) {
 function RoomConversation(props: RoomGroupChatProps) {
   const { environmentId, detail, canOperate, bottomInset = 0, onOpenThread, onOpenFile } = props;
   const gt = useGT();
-  const updateRoom = useAtomCommand(roomsEnvironment.updateRoom, { reportFailure: false });
   const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: true });
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: false });
 
-  const [boardEdit, setBoardEdit] = useState<{
-    readonly roomId: string;
-    readonly expanded: boolean;
-    readonly draft: string;
-    readonly baseVersion: number | undefined;
-  } | null>(null);
-  const [savingBoard, setSavingBoard] = useState(false);
   const [lightboxPreview, setLightboxPreview] = useState<ExpandedImagePreview | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [hasNewBelow, setHasNewBelow] = useState(false);
-
-  const activeBoardEdit = boardEdit?.roomId === detail.room.id ? boardEdit : null;
-  const boardExpanded = activeBoardEdit?.expanded ?? false;
-  const boardDraft = activeBoardEdit?.draft ?? detail.room.whiteboard;
-  const boardBaseVersion = activeBoardEdit?.baseVersion ?? detail.room.whiteboardVersion;
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
@@ -497,7 +466,6 @@ function RoomConversation(props: RoomGroupChatProps) {
   const pendingRequests = detail.pendingRequests.filter(
     (request) => request.threadId !== detail.room.leadThreadId,
   );
-  const whiteboardPreview = detail.room.whiteboard.trim().split("\n")[0] ?? "";
 
   const scrollToBottom = () => {
     const el = scrollContainerRef.current;
@@ -620,39 +588,6 @@ function RoomConversation(props: RoomGroupChatProps) {
     if (near) setHasNewBelow(false);
   };
 
-  const handleSaveBoard = () => {
-    setSavingBoard(true);
-    const frozenRoomId = detail.room.id;
-    const frozenVersion = boardBaseVersion;
-    const frozenDraft = boardDraft;
-    void updateRoom({
-      environmentId,
-      input: {
-        roomId: frozenRoomId,
-        whiteboard: frozenDraft,
-        ...(frozenVersion !== undefined ? { expectedWhiteboardVersion: frozenVersion } : {}),
-      },
-    }).then((result) => {
-      setSavingBoard(false);
-      if (result._tag === "Success") {
-        setBoardEdit((prev) =>
-          prev?.roomId === frozenRoomId ? { ...prev, expanded: false } : prev,
-        );
-        return;
-      }
-      const failure = squashAtomCommandFailure(result);
-      const message = failure instanceof Error ? failure.message : String(failure ?? "");
-      const isConflict = /conflict|version|白板已被|版本/i.test(message);
-      toastManager.add({
-        type: "error",
-        title: isConflict ? gt`Whiteboard was updated elsewhere` : gt`Failed to save whiteboard`,
-        description: isConflict
-          ? gt`Reload the latest whiteboard before saving again. Your draft is preserved.`
-          : message || undefined,
-      });
-    });
-  };
-
   return (
     <div
       data-testid="room-group-chat-view"
@@ -660,109 +595,6 @@ function RoomConversation(props: RoomGroupChatProps) {
     >
       {find.bar}
       {find.open ? history.loadButton : null}
-      <div className="shrink-0 border-b border-border bg-muted/20 px-4 py-2">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              if (!boardExpanded) {
-                setBoardEdit({
-                  roomId: detail.room.id,
-                  expanded: true,
-                  draft: detail.room.whiteboard,
-                  baseVersion: detail.room.whiteboardVersion,
-                });
-              } else {
-                setBoardEdit((prev) =>
-                  prev?.roomId === detail.room.id ? { ...prev, expanded: false } : null,
-                );
-              }
-            }}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground"
-          >
-            {boardExpanded ? (
-              <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
-            ) : (
-              <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
-            )}
-            <span className="shrink-0 font-medium text-foreground/85">
-              <T>Whiteboard</T>
-            </span>
-            <span className="min-w-0 flex-1 truncate">
-              {whiteboardPreview.length > 0 ? whiteboardPreview : gt`No whiteboard notes yet`}
-            </span>
-          </button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={gt`Search loaded room messages`}
-            onClick={find.start}
-          >
-            <SearchIcon aria-hidden className="size-3.5" />
-          </Button>
-        </div>
-
-        {boardExpanded ? (
-          <div className="mt-2 flex flex-col gap-2">
-            <Textarea
-              value={boardDraft}
-              onChange={(event) => {
-                const nextDraft = event.target.value;
-                setBoardEdit({
-                  roomId: detail.room.id,
-                  expanded: true,
-                  draft: nextDraft,
-                  baseVersion: boardBaseVersion,
-                });
-              }}
-              rows={3}
-              readOnly={!canOperate}
-              placeholder={gt`Shared room goals, decisions, and handoff guidelines`}
-            />
-            {canOperate ? (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-3xs text-muted-foreground tabular-nums">
-                  {boardDraft.length}/8000
-                </span>
-                <div className="flex justify-end gap-1.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() =>
-                      setBoardEdit({
-                        roomId: detail.room.id,
-                        expanded: true,
-                        draft: detail.room.whiteboard,
-                        baseVersion: detail.room.whiteboardVersion,
-                      })
-                    }
-                  >
-                    <T>Reload latest</T>
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() =>
-                      setBoardEdit((prev) =>
-                        prev?.roomId === detail.room.id ? { ...prev, expanded: false } : null,
-                      )
-                    }
-                  >
-                    <T>Cancel</T>
-                  </Button>
-                  <Button type="button" size="xs" disabled={savingBoard} onClick={handleSaveBoard}>
-                    <T>Save whiteboard</T>
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
       {isPaused ? (
         <div
           data-testid="room-paused-banner"

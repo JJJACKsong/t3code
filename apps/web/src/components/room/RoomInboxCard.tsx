@@ -51,15 +51,18 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { PendingRequestItem } from "./RoomPendingRequest";
+import { dispatchContextOptions, RoomSelect } from "./RoomSelect";
+import { RoomWhiteboard } from "./RoomWhiteboard";
 import {
   countOwnerUnreadSummaries,
-  formatWatermarkBadge,
   selectFailedSeats,
   selectTurnSummaryCards,
   selectStoppedSeats,
@@ -68,6 +71,16 @@ import {
 import { useRoomSeatActions } from "./useRoomSeatActions";
 
 const HOUR_MS = 60 * 60 * 1000;
+
+function contextUsageLabel(
+  usage: ProjectRoomSeatView["contextWatermark"],
+  gt: ReturnType<typeof useGT>,
+): string | null {
+  if (!usage) return null;
+  if (usage.usageUnknown === true) return gt`Context size unknown`;
+  if (usage.ratio === null || !Number.isFinite(usage.ratio)) return null;
+  return gt`Context ${{ percent: Math.max(0, Math.round(usage.ratio * 100)) }}% full`;
+}
 
 function stateBadgeText(state: ProjectRoomSeatView["state"], gt: ReturnType<typeof useGT>): string {
   switch (state) {
@@ -458,28 +471,31 @@ function EditSeatForm(props: {
               />
             </label>
           ) : null}
-          <label className="flex items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
+          <label className="flex items-center justify-between gap-3 text-xs text-foreground">
+            <span className="flex min-w-0 flex-col">
+              <span>
+                <T>Don’t interrupt while working</T>
+              </span>
+              <span className="text-2xs text-muted-foreground">
+                <T>Messages wait until this seat finishes its current run.</T>
+              </span>
+            </span>
+            <Switch
+              size="sm"
               checked={letCook}
               disabled={saving}
-              onChange={(event) => setLetCook(event.target.checked)}
-              className="size-3.5 rounded border border-input"
+              onCheckedChange={setLetCook}
+              aria-label={gt`Don’t interrupt while working`}
             />
-            <span>
-              <T>Do not disturb (letCook)</T>
-            </span>
           </label>
           <label className="flex items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={useCustomPolicy}
               disabled={saving}
-              onChange={(event) => setUseCustomPolicy(event.target.checked)}
-              className="size-3.5 rounded border border-input"
+              onCheckedChange={setUseCustomPolicy}
             />
             <span>
-              <T>Override room context rotation policy</T>
+              <T>Use its own fresh-context limits instead of the room’s</T>
             </span>
           </label>
           {useCustomPolicy ? (
@@ -541,7 +557,7 @@ function EditSeatForm(props: {
               <div className="grid grid-cols-2 gap-2">
                 <label className="flex flex-col gap-1 text-xs">
                   <span className="font-medium text-foreground">
-                    <T>Idle rotate (h)</T>
+                    <T>Fresh start after idle (hours)</T>
                   </span>
                   <Input
                     type="number"
@@ -552,34 +568,27 @@ function EditSeatForm(props: {
                     onChange={(event) => setIdleRotateHours(event.target.value)}
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs">
+                <div className="flex flex-col gap-1 text-xs">
                   <span className="font-medium text-foreground">
-                    <T>Default context</T>
+                    <T>New tasks start with</T>
                   </span>
-                  <select
-                    className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  <RoomSelect<RoomDispatchContextMode>
+                    label={gt`New tasks start with`}
                     value={defaultDispatchContext}
                     disabled={saving}
-                    onChange={(event) =>
-                      setDefaultDispatchContext(event.target.value as RoomDispatchContextMode)
-                    }
-                  >
-                    <option value="continue">{gt`Continue`}</option>
-                    <option value="handoff">{gt`Handoff`}</option>
-                    <option value="clean">{gt`Clean`}</option>
-                  </select>
-                </label>
+                    options={dispatchContextOptions(gt)}
+                    onValueChange={setDefaultDispatchContext}
+                  />
+                </div>
               </div>
               <label className="flex items-center gap-2 text-xs text-foreground">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={rotateOnNewLocalDay}
                   disabled={saving}
-                  onChange={(event) => setRotateOnNewLocalDay(event.target.checked)}
-                  className="size-3.5 rounded border border-input"
+                  onCheckedChange={setRotateOnNewLocalDay}
                 />
                 <span>
-                  <T>Rotate on new local day</T>
+                  <T>Start fresh on the first task of each day</T>
                 </span>
               </label>
             </div>
@@ -852,6 +861,12 @@ export function RoomInboxCard(props: {
             </div>
           ) : null}
 
+          <RoomWhiteboard
+            environmentId={props.environmentId}
+            room={detail.room}
+            canOperate={!operateDenied}
+          />
+
           <div className="flex flex-col gap-0.5">
             <div className="px-1 text-3xs font-medium text-muted-foreground">
               <T>
@@ -871,7 +886,7 @@ export function RoomInboxCard(props: {
                     }),
                 });
               });
-              const watermarkLabel = formatWatermarkBadge(seat.contextWatermark);
+              const watermarkLabel = contextUsageLabel(seat.contextWatermark, gt);
               const watermarkLevel = seat.contextWatermark?.level ?? "ok";
               const isOffline = seat.environmentStatus === "offline";
               const isConnecting = seat.environmentStatus === "connecting";
@@ -922,14 +937,18 @@ export function RoomInboxCard(props: {
                             <span>{seat.branch ?? gt`worktree`}</span>
                           </span>
                         ) : seat.workspaceMode === "local" ? (
-                          <span>{gt`local`}</span>
+                          <span>
+                            {gt({
+                              context: "room seat that edits the project folder",
+                            })`project folder`}
+                          </span>
                         ) : (
                           <span>{gt`read-only`}</span>
                         )}
                         {watermarkLabel ? (
                           <span
                             className={cn(
-                              "rounded px-1 py-px font-mono tabular-nums",
+                              "rounded px-1 py-px tabular-nums",
                               seat.contextWatermark?.usageUnknown
                                 ? "bg-muted/70 text-muted-foreground"
                                 : watermarkLevel === "urgent"

@@ -9,7 +9,7 @@ import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../test/render";
@@ -114,6 +114,14 @@ async function renderCanvas() {
   return {
     screen,
     batchMutate,
+    /** Leaves the next save unanswered until the returned function is called. */
+    holdNextSave: () => {
+      const gate = Promise.withResolvers<void>();
+      batchMutate.mockImplementationOnce((_registry, { input }) =>
+        Effect.promise(() => gate.promise).pipe(Effect.map(() => write(input, "user"))),
+      );
+      return gate.resolve;
+    },
     agent: (input: Omit<CanvasBatchMutateInput, "id">) => act(() => void write(input, "agent")),
     nodeIds: () => AsyncResult.getOrThrow(registry.get(detailAtom)).nodes.map(({ id }) => id),
     async [Symbol.asyncDispose]() {
@@ -143,7 +151,7 @@ it("leaves Enter, Tab and Delete to a focused control", async () => {
   await using canvas = await renderCanvas();
   const { screen } = canvas;
   await userEvent.click(screen.getByText("First idea"));
-  const control = screen.getByRole("button", { name: "Markdown" });
+  const control = screen.getByRole("button", { name: "Send to Agent" });
   (control.element() as HTMLElement).focus();
   await userEvent.keyboard("{Delete}{Backspace}{Tab}");
   await expect.element(control).not.toHaveFocus();
@@ -153,4 +161,81 @@ it("leaves Enter, Tab and Delete to a focused control", async () => {
   await userEvent.keyboard("{Tab}");
   await expect.element(screen.getByRole("textbox", { name: "Node title" })).toHaveFocus();
   expect(canvas.nodeIds()).toHaveLength(2);
+});
+
+it("locks only the pressed action, never the toolbar, while a save is in flight", async () => {
+  await using canvas = await renderCanvas();
+  const { screen } = canvas;
+  const idea = screen.getByRole("button", { name: "Idea" });
+  const group = screen.getByRole("button", { name: "Group" });
+  const send = screen.getByRole("button", { name: "Send to Agent" });
+
+  // A background save: branching from a node with Tab.
+  const finishBranch = canvas.holdNextSave();
+  await userEvent.click(screen.getByText("First idea"));
+  await userEvent.keyboard("{Tab}");
+  await expect.poll(() => canvas.batchMutate.mock.calls.length).toBe(1);
+  await expect.element(idea).toBeEnabled();
+  await expect.element(group).toBeEnabled();
+  await expect.element(send).toBeEnabled();
+  finishBranch();
+  await expect.poll(() => canvas.nodeIds().length).toBe(2);
+
+  const finishIdea = canvas.holdNextSave();
+  await userEvent.click(idea);
+  await expect.element(idea).toBeDisabled();
+  await expect.element(send).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "More canvas actions" })).toBeEnabled();
+  finishIdea();
+  await expect.element(idea).toBeEnabled();
+  expect(canvas.nodeIds()).toHaveLength(3);
+});
+
+it("keeps rare actions under More and asks before deleting a canvas", async () => {
+  await using canvas = await renderCanvas();
+  const { screen } = canvas;
+  const toolbar = screen.getByTestId("canvas-toolbar");
+  expect(
+    [...toolbar.element().querySelectorAll("button")].map(
+      (button) => button.getAttribute("aria-label") ?? button.textContent,
+    ),
+  ).toEqual([
+    "Active canvas",
+    "Idea",
+    "Group",
+    "Image",
+    "Undo",
+    "Redo",
+    "Send to Agent",
+    "Details and outline",
+    "More canvas actions",
+  ]);
+
+  await userEvent.click(screen.getByRole("button", { name: "More canvas actions" }));
+  expect(
+    page
+      .getByRole("menuitem")
+      .elements()
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Tidy up left to right",
+    "Tidy up top to bottom",
+    "Copy as Markdown",
+    "New canvas",
+    "Delete canvas…",
+  ]);
+  await userEvent.click(page.getByRole("menuitem", { name: "Delete canvas…" }));
+  await expect.element(screen.getByRole("button", { name: "Delete canvas" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Delete canvas" }))
+    .not.toBeInTheDocument();
+
+  // One switch opens the panel; its own tabs choose between details and outline.
+  await userEvent.click(screen.getByRole("button", { name: "Details and outline" }));
+  await expect.element(page.getByRole("group", { name: "Canvas side panel tabs" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Outline" }));
+  await expect
+    .element(page.getByRole("button", { name: "Outline" }))
+    .toHaveAttribute("aria-pressed", "true");
 });

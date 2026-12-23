@@ -165,11 +165,15 @@ export function RoomRecipientSwitcher(props: {
           </span>
         ) : target.state === "working" || target.state === "cooking" ? (
           <span className="text-3xs text-warning-foreground">
-            {target.letCook ? <T>queue</T> : <T>busy</T>}
+            {target.letCook ? (
+              <T context="the message waits until the busy room seat finishes">will wait</T>
+            ) : (
+              <T context="room seat is working right now">busy</T>
+            )}
           </span>
         ) : target.workspaceMode === "read_only" ? (
           <span className="text-3xs text-muted-foreground">
-            <T>RO</T>
+            <T context="room seat that cannot edit files">read-only</T>
           </span>
         ) : null}
       </MenuTrigger>

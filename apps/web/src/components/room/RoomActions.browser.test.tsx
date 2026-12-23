@@ -67,6 +67,12 @@ const snapshot = (roomId: string, fields: Partial<ProjectRoomSnapshot> = {}) =>
     ...fields,
   }) as unknown as ProjectRoomSnapshot;
 
+const pausedRoom = (roomId: string) =>
+  ({
+    ...snapshot(roomId).room,
+    pausedAt: "2026-12-23T06:00:00.000Z",
+  }) as ProjectRoomSnapshot["room"];
+
 const subscribeTo = (detail: ProjectRoomSnapshot | null) =>
   vi
     .spyOn(roomsEnvironment, "subscribe")
@@ -123,13 +129,11 @@ it("hands a seat off, starts it clean or removes it only after one Enter-confirm
   expect(handoff).toHaveBeenCalledOnce();
 });
 
-it("confirms a handoff from room settings above the settings dialog", async () => {
-  using handoff = vi
-    .spyOn(roomsEnvironment.handoffSeat, "run")
-    .mockReturnValue(succeed({ status: "completed" }));
+it("keeps room settings to configuration, drawn with the app's own controls", async () => {
+  using update = vi.spyOn(roomsEnvironment.updateRoom, "run").mockReturnValue(succeed());
+  using _seat = vi.spyOn(roomsEnvironment.updateSeat, "run").mockReturnValue(succeed());
   await using _screen = await render(
     <ToastProvider timeout={0}>
-      <ConfirmDialogHost />
       <RoomSettingsDialog
         open
         onOpenChange={() => {}}
@@ -138,11 +142,108 @@ it("confirms a handoff from room settings above the settings dialog", async () =
       />
     </ToastProvider>,
   );
-  await userEvent.click(page.getByRole("button", { name: "Handoff with card…" }).last());
-  await expect.element(page.getByRole("alertdialog").getByText(/Hand off @api/)).toBeVisible();
-  expect(handoff).not.toHaveBeenCalled();
-  await userEvent.click(page.getByRole("button", { name: "Confirm" }));
-  await expect.poll(() => handoff.mock.calls.length).toBe(1);
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog).toBeVisible();
+  // Pausing and handing a seat off are actions; they live where the room is run.
+  for (const action of ["Pause", "Resume", "Handoff with card…", "Clean start…"]) {
+    expect(dialog.getByRole("button", { name: action, exact: true }).elements()).toHaveLength(0);
+  }
+  expect(dialog.element().querySelectorAll("select")).toHaveLength(0);
+  expect(dialog.getByRole("combobox").elements()).toHaveLength(2);
+  expect(dialog.element().textContent).not.toMatch(/letCook|hop limit|G1/);
+
+  await userEvent.click(dialog.getByRole("combobox", { name: "New tasks start with" }));
+  await userEvent.click(page.getByRole("option", { name: "A fresh context with a handoff card" }));
+  await userEvent.click(
+    dialog.getByRole("switch", { name: "Don’t interrupt the lead while it works" }),
+  );
+  await userEvent.click(dialog.getByRole("button", { name: "Save settings" }));
+  await expect.poll(() => update.mock.calls.length).toBe(1);
+  expect(update.mock.calls[0]![1]).toMatchObject({
+    input: { contextPolicy: { defaultDispatchContext: "handoff" } },
+  });
+});
+
+function LeadHeader(props: { readonly onOpenRoomChat?: (target: unknown) => void }) {
+  const [mode, setMode] = useState<"chat" | "details">("chat");
+  return (
+    <ToastProvider timeout={0}>
+      <ConfirmDialogHost />
+      <output aria-label="view">{mode}</output>
+      <RoomHeaderButton
+        threadRef={threadRef}
+        threadTitle="Launch plan"
+        view={{ mode, onModeChange: setMode }}
+        onOpenRoomChat={props.onOpenRoomChat}
+      />
+    </ToastProvider>
+  );
+}
+
+it("switches the lead's view from the header and pauses the room in one click with Undo", async () => {
+  using _room = subscribeTo(snapshot("room:header"));
+  using pause = vi.spyOn(roomsEnvironment.pauseRoom, "run").mockReturnValue(succeed());
+  using resume = vi.spyOn(roomsEnvironment.resumeRoom, "run").mockReturnValue(succeed());
+  await using screen = await render(<LeadHeader />);
+
+  await userEvent.click(screen.getByRole("button", { name: "Execution details" }));
+  await expect.element(screen.getByLabelText("view")).toHaveTextContent("details");
+  await userEvent.click(screen.getByRole("button", { name: "Group chat" }));
+  await expect.element(screen.getByLabelText("view")).toHaveTextContent("chat");
+
+  // Nothing is running, so no stop control asks for attention.
+  expect(screen.getByTestId("room-stop-all-button").elements()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Back to room chat" }).elements()).toHaveLength(0);
+
+  await userEvent.click(screen.getByRole("button", { name: /Room · 2/ }));
+  const apiSeat = page.getByRole("menuitem", { name: /@api/ });
+  await expect.element(apiSeat).toBeVisible();
+  expect(apiSeat.element().textContent).toBe("@apiproject folder");
+  await userEvent.click(page.getByRole("menuitem", { name: "Pause room" }));
+  await expect.poll(() => pause.mock.calls.length).toBe(1);
+  expect(pause.mock.calls[0]![1]).toEqual({ environmentId, input: { roomId: "room:header" } });
+  await userEvent.click(page.getByRole("button", { name: "Undo" }));
+  await expect.poll(() => resume.mock.calls.length).toBe(1);
+});
+
+it("offers stop in the header only while a seat is running, behind one confirmation", async () => {
+  using _room = subscribeTo(
+    snapshot("room:running", {
+      seats: [seat("lead"), seat("api", { state: "working", workspaceMode: "read_only" })],
+    }),
+  );
+  using stop = vi
+    .spyOn(roomsEnvironment.stopRoom, "run")
+    .mockReturnValue(succeed({ interruptedHandles: ["api"], allStopped: true }));
+  await using screen = await render(<LeadHeader />);
+
+  await userEvent.click(screen.getByRole("button", { name: "Stop all work in this room" }));
+  expect(stop).not.toHaveBeenCalled();
+  await userEvent.click(page.getByRole("button", { name: "Confirm", exact: true }));
+  await expect.poll(() => stop.mock.calls.length).toBe(1);
+
+  await userEvent.click(screen.getByRole("button", { name: /Room · 2/ }));
+  const apiSeat = page.getByRole("menuitem", { name: /@api/ });
+  await expect.element(apiSeat).toBeVisible();
+  expect(apiSeat.element().textContent).toBe("@apiread-only");
+});
+
+it("takes a seat's thread back to the room chat from the header", async () => {
+  using _room = subscribeTo(snapshot("room:seat", { room: pausedRoom("room:seat") }));
+  const open = vi.fn();
+  await using screen = await render(
+    <RoomHeaderButton
+      threadRef={{ environmentId, threadId: apiThreadId }}
+      threadTitle="API"
+      onOpenRoomChat={open}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Back to room chat" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith({ environmentId, threadId: leadThreadId });
+  // A seat's thread has one view, and a paused room says so on its own control.
+  expect(screen.getByRole("button", { name: "Group chat" }).elements()).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: /Room paused · 2/ }));
+  await expect.element(page.getByRole("menuitem", { name: "Resume room" })).toBeVisible();
 });
 
 it("starts a room with its prefilled title and Enter, never on the first click", async () => {

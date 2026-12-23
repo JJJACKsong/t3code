@@ -54,7 +54,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
-import { RoomHeaderButton } from "../room/RoomHeaderButton";
+import { RoomHeaderButton, type RoomLeadViewMode } from "../room/RoomHeaderButton";
 import { ThreadTaskboardCapsule } from "../../taskboard/ThreadTaskboardCapsule";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -72,6 +72,9 @@ interface ChatHeaderProps {
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  roomViewMode?: RoomLeadViewMode | undefined;
+  onRoomViewModeChange?: ((mode: RoomLeadViewMode) => void) | undefined;
+  onOpenRoomChat?: ((leadThread: ScopedThreadRef) => void) | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -97,6 +100,9 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  roomViewMode,
+  onRoomViewModeChange,
+  onOpenRoomChat,
 }: ChatHeaderProps) {
   const gt = useGT();
   const m = useMessages();
@@ -458,7 +464,16 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? (
-        <RoomHeaderButton threadRef={activeThreadRef} threadTitle={activeThreadTitle} />
+        <RoomHeaderButton
+          threadRef={activeThreadRef}
+          threadTitle={activeThreadTitle}
+          view={
+            roomViewMode && onRoomViewModeChange
+              ? { mode: roomViewMode, onModeChange: onRoomViewModeChange }
+              : undefined
+          }
+          onOpenRoomChat={onOpenRoomChat}
+        />
       ) : null}
       {isServerThread ? (
         <ThreadTaskboardCapsule

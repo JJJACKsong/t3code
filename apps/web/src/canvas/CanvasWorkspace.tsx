@@ -39,15 +39,14 @@ import {
   Undo2Icon,
   Redo2Icon,
   BotIcon,
-  CheckIcon,
   CopyIcon,
   CrosshairIcon,
+  EllipsisIcon,
   FolderPlusIcon,
   ImagePlusIcon,
-  ListTreeIcon,
   NetworkIcon,
+  PanelRightIcon,
   PlusIcon,
-  SlidersHorizontalIcon,
   Trash2Icon,
 } from "lucide-react";
 import {
@@ -62,6 +61,7 @@ import {
 } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import {
   Select,
   SelectItem,
@@ -125,6 +125,9 @@ const EMPTY_CANVAS_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<CanvasSnapshot>
 );
 
 const MAX_HISTORY = 30;
+
+type CanvasToolbarAction = "insert" | "layout" | "canvas";
+const NO_PENDING_ACTIONS: ReadonlySet<CanvasToolbarAction> = new Set();
 
 const NODE_TYPES = {
   canvasCard: CanvasNodeCard,
@@ -243,8 +246,12 @@ function CanvasBoardEditor({
   const [createFormOpen, setCreateFormOpen] = useState(false);
   const [newCanvasTitle, setNewCanvasTitle] = useState("");
   const [confirmDeleteCanvas, setConfirmDeleteCanvas] = useState(false);
-  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
-  const [busyAction, setBusyAction] = useState(false);
+  // Each toolbar action locks only itself. A background save (a drag, a title edit) is counted
+  // apart, so it never greys out the controls the user is about to reach for.
+  const [pendingActions, setPendingActions] =
+    useState<ReadonlySet<CanvasToolbarAction>>(NO_PENDING_ACTIONS);
+  const [commandsInFlight, setCommandsInFlight] = useState(0);
+  const saving = commandsInFlight > 0;
   const [creatingTaskForNodeId, setCreatingTaskForNodeId] = useState<string | null>(null);
   const [uploadingImagesCount, setUploadingImagesCount] = useState(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -310,12 +317,12 @@ function CanvasBoardEditor({
     input: W["input"],
     fallbackError: string,
   ): Promise<CanvasDetail | null> => {
-    setBusyAction(true);
+    setCommandsInFlight((count) => count + 1);
     const result = await runAtomCommand(registry, command, { environmentId, input } as W, {
       label: command.label,
       reportFailure: false,
       reportDefect: true,
-    }).finally(() => setBusyAction(false));
+    }).finally(() => setCommandsInFlight((count) => count - 1));
 
     if (result._tag === "Failure") {
       reportCommandError(result, fallbackError);
@@ -323,6 +330,17 @@ function CanvasBoardEditor({
     }
     lastAnswerRef.current = result.value;
     return result.value;
+  };
+
+  const runToolbarAction = async <A,>(action: CanvasToolbarAction, run: () => Promise<A>) => {
+    setPendingActions((current) => new Set(current).add(action));
+    return run().finally(() =>
+      setPendingActions((current) => {
+        const next = new Set(current);
+        next.delete(action);
+        return next;
+      }),
+    );
   };
 
   const recordEdit = (before: CanvasGraph | null, after: CanvasGraph, patch: CanvasPatch) => {
@@ -349,7 +367,7 @@ function CanvasBoardEditor({
   const restoreHistory = async (redo: boolean) => {
     const entry = (redo ? redoStack : undoStack).at(-1);
     const before = currentDetail();
-    if (!entry || !before || busyAction) return;
+    if (!entry || !before || saving) return;
     const { patch, conflicts, lostImages } = planCanvasUndo(before, entry);
     const after = patch
       ? await runCanvasCommand(
@@ -1564,11 +1582,7 @@ function CanvasBoardEditor({
   const handleCopyMarkdown = async () => {
     if (!detail) return;
     const ok = await writeTextToClipboard(detail.markdown, namedClipboardTarget("canvas markdown"));
-    if (ok) {
-      setCopiedMarkdown(true);
-      toastManager.add({ type: "success", title: m(msg`Copied semantic Markdown`) });
-      setTimeout(() => setCopiedMarkdown(false), 1500);
-    }
+    if (ok) toastManager.add({ type: "success", title: m(msg`Copied canvas as Markdown`) });
   };
 
   const handlePromoteNodeToTask = async (node: CanvasNode): Promise<boolean> => {
@@ -1623,22 +1637,16 @@ function CanvasBoardEditor({
 
   const handleCreateFromToolbar = async (event: FormEvent) => {
     event.preventDefault();
-    const ok = await onCreateCanvas(newCanvasTitle.trim() || gt`Untitled Thinking Canvas`);
+    const ok = await runToolbarAction("canvas", () =>
+      onCreateCanvas(newCanvasTitle.trim() || gt`Untitled Thinking Canvas`),
+    );
     if (ok) {
       setNewCanvasTitle("");
       setCreateFormOpen(false);
     }
   };
 
-  const handleToggleSidePanel = (targetTab: CanvasSidePanelTab) => {
-    if (sidePanelOpen && sidePanelTab === targetTab) {
-      setSidePanelOpen(false);
-    } else {
-      setSidePanelTab(targetTab);
-      setSidePanelOpen(true);
-    }
-  };
-
+  const canTidy = detail !== null && detail !== undefined && detail.nodes.length > 0;
   const activeCanvasTitle =
     canvases.find((candidate) => candidate.id === canvasId)?.title ??
     detail?.canvas.title ??
@@ -1646,8 +1654,10 @@ function CanvasBoardEditor({
 
   return (
     <div ref={workspaceRef} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {/* Canvas Sub-Toolbar (wraps cleanly at 390px mobile width) */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2">
+      <div
+        data-testid="canvas-toolbar"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2"
+      >
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <Select
             value={String(canvasId)}
@@ -1689,7 +1699,7 @@ function CanvasBoardEditor({
                 aria-label={gt`New canvas title`}
                 className="w-40"
               />
-              <Button type="submit" size="compact" disabled={busyAction}>
+              <Button type="submit" size="compact" disabled={pendingActions.has("canvas")}>
                 <T>Create</T>
               </Button>
               <Button
@@ -1704,32 +1714,16 @@ function CanvasBoardEditor({
                 <T>Cancel</T>
               </Button>
             </form>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="outline"
-                    aria-label={gt`New canvas`}
-                    onClick={() => setCreateFormOpen(true)}
-                  />
-                }
-              >
-                <PlusIcon />
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">{gt`New canvas`}</TooltipPopup>
-            </Tooltip>
-          )}
+          ) : null}
 
           {confirmDeleteCanvas ? (
             <div className="flex items-center gap-1">
               <Button
                 size="compact"
                 variant="destructive"
-                disabled={busyAction}
+                disabled={pendingActions.has("canvas")}
                 onClick={() => {
-                  void onDeleteCanvas(canvasId).then((ok) => {
+                  void runToolbarAction("canvas", () => onDeleteCanvas(canvasId)).then((ok) => {
                     if (ok) setConfirmDeleteCanvas(false);
                   });
                 }}
@@ -1744,31 +1738,15 @@ function CanvasBoardEditor({
                 <T>Cancel</T>
               </Button>
             </div>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-destructive"
-                    aria-label={gt`Delete canvas`}
-                    onClick={() => setConfirmDeleteCanvas(true)}
-                  />
-                }
-              >
-                <Trash2Icon />
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">{gt`Delete canvas`}</TooltipPopup>
-            </Tooltip>
-          )}
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="compact"
             variant="outline"
-            disabled={!detail || busyAction}
-            onClick={() => void handleAddCenterNode()}
+            disabled={!detail || pendingActions.has("insert")}
+            onClick={() => void runToolbarAction("insert", handleAddCenterNode)}
           >
             <PlusIcon />
             <span>
@@ -1779,8 +1757,8 @@ function CanvasBoardEditor({
           <Button
             size="compact"
             variant="outline"
-            disabled={!detail || busyAction}
-            onClick={() => void handleAddGroup()}
+            disabled={!detail || pendingActions.has("insert")}
+            onClick={() => void runToolbarAction("insert", handleAddGroup)}
           >
             <FolderPlusIcon />
             <span>
@@ -1791,7 +1769,7 @@ function CanvasBoardEditor({
           <Button
             size="compact"
             variant="outline"
-            disabled={!detail || busyAction || uploadingImagesCount > 0}
+            disabled={!detail || uploadingImagesCount > 0}
             onClick={() => insertImageInputRef.current?.click()}
           >
             {uploadingImagesCount > 0 ? <Spinner className="size-3.5" /> : <ImagePlusIcon />}
@@ -1823,7 +1801,7 @@ function CanvasBoardEditor({
                   size="compact"
                   variant="outline"
                   aria-label={gt`Undo`}
-                  disabled={!detail || busyAction || undoStack.length === 0}
+                  disabled={!detail || saving || undoStack.length === 0}
                   onClick={() => void restoreHistory(false)}
                 />
               }
@@ -1839,7 +1817,7 @@ function CanvasBoardEditor({
                   size="compact"
                   variant="outline"
                   aria-label={gt`Redo`}
-                  disabled={!detail || busyAction || redoStack.length === 0}
+                  disabled={!detail || saving || redoStack.length === 0}
                   onClick={() => void restoreHistory(true)}
                 />
               }
@@ -1848,51 +1826,6 @@ function CanvasBoardEditor({
             </TooltipTrigger>
             <TooltipPopup side="bottom">{gt`Redo`}</TooltipPopup>
           </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="compact"
-                  variant="outline"
-                  disabled={!detail || busyAction || detail.nodes.length === 0}
-                  onClick={() => void handleLayout("LR")}
-                />
-              }
-            >
-              <ArrowLeftRightIcon />
-              <span>LR</span>
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">{gt`Auto-layout left to right`}</TooltipPopup>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="compact"
-                  variant="outline"
-                  disabled={!detail || busyAction || detail.nodes.length === 0}
-                  onClick={() => void handleLayout("TB")}
-                />
-              }
-            >
-              <ArrowDownUpIcon />
-              <span>TB</span>
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">{gt`Auto-layout top to bottom`}</TooltipPopup>
-          </Tooltip>
-
-          <Button
-            size="compact"
-            variant="outline"
-            disabled={!detail}
-            onClick={() => void handleCopyMarkdown()}
-          >
-            {copiedMarkdown ? <CheckIcon className="text-success-foreground" /> : <CopyIcon />}
-            <span>
-              <T>Markdown</T>
-            </span>
-          </Button>
 
           <Button
             size="compact"
@@ -1906,27 +1839,71 @@ function CanvasBoardEditor({
             </span>
           </Button>
 
-          <Button
-            size="compact"
-            variant={sidePanelOpen && sidePanelTab === "inspector" ? "secondary" : "outline"}
-            onClick={() => handleToggleSidePanel("inspector")}
-          >
-            <SlidersHorizontalIcon />
-            <span>
-              <T>Inspector</T>
-            </span>
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="compact"
+                  variant={sidePanelOpen ? "secondary" : "outline"}
+                  aria-label={gt`Details and outline`}
+                  aria-pressed={sidePanelOpen}
+                  onClick={() => setSidePanelOpen((open) => !open)}
+                />
+              }
+            >
+              <PanelRightIcon />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">{gt`Details and outline`}</TooltipPopup>
+          </Tooltip>
 
-          <Button
-            size="compact"
-            variant={sidePanelOpen && sidePanelTab === "outline" ? "secondary" : "outline"}
-            onClick={() => handleToggleSidePanel("outline")}
-          >
-            <ListTreeIcon />
-            <span>
-              <T>Outline</T>
-            </span>
-          </Button>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button size="compact" variant="outline" aria-label={gt`More canvas actions`} />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem
+                disabled={!canTidy || pendingActions.has("layout")}
+                onClick={() => void runToolbarAction("layout", () => handleLayout("LR"))}
+              >
+                <ArrowLeftRightIcon aria-hidden />
+                <span>
+                  <T>Tidy up left to right</T>
+                </span>
+              </MenuItem>
+              <MenuItem
+                disabled={!canTidy || pendingActions.has("layout")}
+                onClick={() => void runToolbarAction("layout", () => handleLayout("TB"))}
+              >
+                <ArrowDownUpIcon aria-hidden />
+                <span>
+                  <T>Tidy up top to bottom</T>
+                </span>
+              </MenuItem>
+              <MenuItem disabled={!detail} onClick={() => void handleCopyMarkdown()}>
+                <CopyIcon aria-hidden />
+                <span>
+                  <T>Copy as Markdown</T>
+                </span>
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem onClick={() => setCreateFormOpen(true)}>
+                <PlusIcon aria-hidden />
+                <span>
+                  <T>New canvas</T>
+                </span>
+              </MenuItem>
+              <MenuItem variant="destructive" onClick={() => setConfirmDeleteCanvas(true)}>
+                <Trash2Icon aria-hidden />
+                <span>
+                  <T>Delete canvas…</T>
+                </span>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
         </div>
       </div>
 
@@ -2113,7 +2090,7 @@ function CanvasBoardEditor({
               detail={detail}
               selectedNode={primarySelectedNode}
               selectedEdge={primarySelectedEdge}
-              busyAction={busyAction}
+              busyAction={saving}
               creatingTaskForNodeId={creatingTaskForNodeId}
               onTabChange={setSidePanelTab}
               onClose={() => setSidePanelOpen(false)}
@@ -2166,7 +2143,7 @@ function CanvasBoardEditor({
           environmentId={environmentId}
           node={annotatingNode}
           initialAnnotationId={annotatingTarget?.annotationId ?? null}
-          saving={busyAction}
+          saving={saving}
           onClose={() => setAnnotatingTarget(null)}
           onSave={(annotations) => handleSaveAnnotations(annotatingNode, annotations)}
           onBranchAnnotationToNode={(annotation, index) =>
