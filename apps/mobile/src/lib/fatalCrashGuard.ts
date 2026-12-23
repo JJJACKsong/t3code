@@ -17,6 +17,14 @@ export function recordCrashBreadcrumb(
   if (Platform.OS !== "android") return;
   if (trail.length === 8) trail.shift();
   trail.push(`${new Date().toISOString()} ${tag}`);
+  try {
+    const { requireOptionalNativeModule } = require("expo") as typeof import("expo");
+    requireOptionalNativeModule<{ recordCrashBreadcrumb?: (value: string) => void }>(
+      "T3NativeControls",
+    )?.recordCrashBreadcrumb?.(tag);
+  } catch {
+    // An older native build can still collect the JS trail.
+  }
 }
 
 function redact(value: string) {

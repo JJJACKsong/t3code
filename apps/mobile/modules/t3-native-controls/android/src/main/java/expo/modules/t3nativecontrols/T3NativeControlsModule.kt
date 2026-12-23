@@ -28,6 +28,8 @@ class T3NativeControlsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
+    Function("recordCrashBreadcrumb") { tag: String -> NativeCrashTrail.record(tag) }
+
     // React Native sets this once, at launch, from the system theme rather than the app's.
     AsyncFunction("setNavigationBarStyle") { light: Boolean ->
       // Below Android 10, React Native paints the navigation bar color itself.
@@ -118,10 +120,7 @@ class T3NativeControlsModule : Module() {
     }
 
     Function("markShowcaseReady") { scene: String ->
-      appContext.reactContext
-        ?.filesDir
-        ?.resolve("t3-showcase-ready")
-        ?.writeText(scene)
+      appContext.reactContext?.filesDir?.resolve("t3-showcase-ready")?.writeText(scene)
     }
   }
 
