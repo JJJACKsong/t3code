@@ -38,6 +38,12 @@ export class CanvasService extends Context.Service<
     ) => Effect.Effect<C.CanvasDetail, C.CanvasError>;
   }
 >()("t3/canvas/CanvasService") {}
+// RPC clients need the failure category, not the rejected input or full schema.
+const invalidInput = (cause: Schema.SchemaError) =>
+  new C.CanvasError({
+    reason: "invalid_input",
+    cause: { _tag: cause._tag, issue: cause.issue._tag },
+  });
 const decodeCreateInput = Schema.decodeEffect(C.CanvasCreateInput);
 const decodeUpdateInput = Schema.decodeEffect(C.CanvasUpdateInput);
 const decodeRef = Schema.decodeEffect(C.CanvasRef);
@@ -66,25 +72,25 @@ const make = Effect.gen(function* () {
     get: store.get,
     create: Effect.fn("CanvasService.create")((input) =>
       decodeCreateInput(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap((input) => publish(store.create(input))),
       ),
     ),
     update: Effect.fn("CanvasService.update")((input) =>
       decodeUpdateInput(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap((input) => publish(store.update(input))),
       ),
     ),
     delete: Effect.fn("CanvasService.delete")((input) =>
       decodeRef(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap((input) => publish(store.delete(input))),
       ),
     ),
     upsertNode: Effect.fn("CanvasService.upsertNode")((input) =>
       decodeUpsertNodeInput(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap(() =>
           publish(
             store.batchMutate({ id: input.canvasId, nodes: [input.node], actor: input.actor }),
@@ -94,13 +100,13 @@ const make = Effect.gen(function* () {
     ),
     moveNodes: Effect.fn("CanvasService.moveNodes")((input) =>
       decodeMoveNodesInput(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap((input) => publish(store.moveNodes(input))),
       ),
     ),
     deleteNodes: Effect.fn("CanvasService.deleteNodes")((input) =>
       decodeDeleteElementsInput(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap(() =>
           publish(store.batchMutate({ id: input.id, deleteNodeIds: input.ids })),
         ),
@@ -108,7 +114,7 @@ const make = Effect.gen(function* () {
     ),
     upsertEdge: Effect.fn("CanvasService.upsertEdge")((input) =>
       decodeUpsertEdgeInput(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap(() =>
           publish(
             store.batchMutate({ id: input.canvasId, edges: [input.edge], actor: input.actor }),
@@ -118,7 +124,7 @@ const make = Effect.gen(function* () {
     ),
     deleteEdges: Effect.fn("CanvasService.deleteEdges")((input) =>
       decodeDeleteElementsInput(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap(() =>
           publish(store.batchMutate({ id: input.id, deleteEdgeIds: input.ids })),
         ),
@@ -126,13 +132,13 @@ const make = Effect.gen(function* () {
     ),
     layout: Effect.fn("CanvasService.layout")((input) =>
       decodeLayoutInput(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap((input) => publish(store.batchMutate({ ...input, autoLayout: true }))),
       ),
     ),
     batchMutate: Effect.fn("CanvasService.batchMutate")((input) =>
       decodeBatchMutateInput(input).pipe(
-        Effect.mapError(() => new C.CanvasError({ reason: "invalid_input" })),
+        Effect.mapError(invalidInput),
         Effect.flatMap((input) => publish(store.batchMutate(input))),
       ),
     ),

@@ -1398,8 +1398,10 @@ describe("sidebar thread card layout", () => {
         </div>
       </SidebarProvider>,
     );
-    const working = screen.getByRole("button", { name: "Working 1" });
-    if (working.element().getAttribute("aria-expanded") !== "true") await userEvent.click(working);
+    await expect.element(screen.getByTestId("sidebar-hybrid-in-progress-header")).toBeVisible();
+    expect(
+      screen.container.querySelectorAll('[data-thread-item][data-sidebar-section="working"]'),
+    ).toHaveLength(1);
     for (const state of states) {
       await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
     }
@@ -1565,11 +1567,10 @@ describe("sidebar thread card layout", () => {
       </SidebarProvider>,
     );
 
-    const workingToggle = screen.getByRole("button", { name: /^Working\s*2$/ });
-    if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
-      await userEvent.click(workingToggle);
-    }
-
+    await expect.element(screen.getByTestId("sidebar-hybrid-in-progress-header")).toBeVisible();
+    expect(
+      screen.container.querySelectorAll('[data-thread-item][data-sidebar-section="working"]'),
+    ).toHaveLength(2);
     await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
     await expect.element(screen.getByText(workingWithoutSubagents.title)).toBeVisible();
 

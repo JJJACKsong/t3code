@@ -499,7 +499,36 @@ export interface ThreadTaskTreeCardProps {
   readonly gitStatusCwd: string | null;
 }
 
-export function ThreadTaskTreeCard({
+export function ThreadTaskTreeCard(props: ThreadTaskTreeCardProps) {
+  const providersByEnvironment = useEnvironmentProviders();
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const operateDenied = useEnvironmentScopeDenied(
+    props.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
+  const derivedEntries = deriveProviderInstanceEntries(
+    providersByEnvironment.get(props.environmentId) ?? [],
+  );
+  const providerEntries = settings
+    ? applyProviderInstanceSettings(derivedEntries, settings, props.parentThread?.projectId ?? null)
+    : derivedEntries;
+  return (
+    <ThreadTaskTreeCardContent
+      {...props}
+      providersByEnvironment={providersByEnvironment}
+      operateDenied={operateDenied}
+      interruptTurn={interruptTurn}
+      providerEntries={providerEntries}
+    />
+  );
+}
+
+export function ThreadTaskTreeCardContent({
+  providersByEnvironment,
+  operateDenied,
+  interruptTurn,
+  providerEntries,
   environmentId,
   threadId,
   threadTitle,
@@ -511,13 +540,16 @@ export function ThreadTaskTreeCard({
   projects,
   visiblePullRequests,
   gitStatusCwd,
-}: ThreadTaskTreeCardProps) {
+}: ThreadTaskTreeCardProps & {
+  readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
+  readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly operateDenied: boolean;
+  readonly interruptTurn: (
+    target: Parameters<typeof threadEnvironment.interruptTurn.run>[1],
+  ) => Promise<{ readonly _tag: "Success" | "Failure" }>;
+}) {
   const gt = useGT();
   const navigate = useNavigate();
-  const providersByEnvironment = useEnvironmentProviders();
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
-  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const contextDensity = useThreadDetailsDensity();
   const density = densityProp ?? contextDensity;
   const [completedExpanded, setCompletedExpanded] = useState(false);
@@ -531,10 +563,6 @@ export function ThreadTaskTreeCard({
   const liveTasks = allTasks ?? taskTree.sessionTasks;
   const parentRef = scopeThreadRef(environmentId, threadId);
   const localProviders = providersByEnvironment.get(environmentId);
-  const derivedEntries = deriveProviderInstanceEntries(localProviders ?? []);
-  const providerEntries = settings
-    ? applyProviderInstanceSettings(derivedEntries, settings, parentThread?.projectId ?? null)
-    : derivedEntries;
   const anyInstanceBadge = hasInstanceBadge(providerEntries);
 
   const openBoardTask = (envId: EnvironmentId, taskId: number) => {

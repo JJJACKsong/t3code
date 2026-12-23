@@ -225,8 +225,8 @@ const layerIdentityAndStores = Layer.mergeAll(
   IssueTrackerBindings.layer,
   ProjectFaviconResolver.layer,
   RepositoryIdentityResolver.layer,
-  Layer.mock(Taskboard.TaskboardService)({}),
-  Layer.mock(Canvas.CanvasService)({}),
+  Taskboard.layerLive,
+  Canvas.layerLive,
 ).pipe(Layer.provideMerge(layerSecrets));
 
 const layerVcs = Layer.mergeAll(

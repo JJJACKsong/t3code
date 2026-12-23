@@ -178,6 +178,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectRoomGet]: AuthOrchestrationReadScope,
   [WS_METHODS.projectRoomForThread]: AuthOrchestrationReadScope,
   [WS_METHODS.projectRoomSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectRoomListWorkflows]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesList]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesSummaries]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesDetail]: AuthOrchestrationReadScope,

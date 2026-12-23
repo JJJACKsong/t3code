@@ -16,50 +16,29 @@ import {
   type OrchestrationV2ThreadShell,
   type TaskboardTask,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { ToastProvider } from "~/components/ui/toast";
 import { render } from "../../test/render";
 
-const stopCalls = vi.hoisted(() => ({
-  calls: [] as unknown[],
-  succeeds: true,
-}));
+import { ThreadTaskTreeCardContent, type ThreadTaskTreeCardProps } from "./ThreadTaskTreeCard";
 
-vi.mock(import("@effect/atom-react"), async (original) => ({
-  ...(await original()),
-  useAtomValue: (() => null) as never,
-}));
-
-vi.mock(import("~/state/environments"), () => ({
-  useEnvironments: (() => []) as never,
-  usePrimaryEnvironment: (() => null) as never,
-  useEnvironment: (() => null) as never,
-  useEnvironmentProviders: (() => new Map()) as never,
-}));
-
-vi.mock(import("~/state/linkedThreadView"), () => ({
-  useLinkedThreadOpener: (() => null) as never,
-}));
-
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
-  useEnvironmentScopeDenied: (() => false) as never,
-}));
-
-vi.mock(import("~/state/use-atom-command"), () => ({
-  useAtomCommand: (() => async (payload: unknown) => {
-    stopCalls.calls.push(payload);
-    return stopCalls.succeeds
-      ? AsyncResult.success(undefined)
-      : AsyncResult.failure(Cause.fail(new Error("Stop failed")));
-  }) as never,
-}));
-
-import { ThreadTaskTreeCard } from "./ThreadTaskTreeCard";
+const stopCalls: unknown[] = [];
+function ThreadTaskTreeCard(props: ThreadTaskTreeCardProps) {
+  return (
+    <ThreadTaskTreeCardContent
+      {...props}
+      providersByEnvironment={new Map()}
+      providerEntries={[]}
+      operateDenied={false}
+      interruptTurn={async (payload) => {
+        stopCalls.push(payload);
+        return { _tag: "Success" };
+      }}
+    />
+  );
+}
 
 const environmentId = EnvironmentId.make("env-local");
 const threadId = ThreadId.make("thread-main");
@@ -177,7 +156,7 @@ function makeChildShell(
 }
 
 it("renders main tasks, real branch badges, recoveryCount, unbound dispatches, and collapsed completed section", async () => {
-  stopCalls.calls = [];
+  stopCalls.length = 0;
   const childMain = ThreadId.make("child-main");
   const childAdhoc = ThreadId.make("child-adhoc");
   const childDone = ThreadId.make("child-done");
@@ -283,8 +262,7 @@ it("renders main tasks, real branch badges, recoveryCount, unbound dispatches, a
 });
 
 it("allows stopping a running app_owned subagent directly from the task tree", async () => {
-  stopCalls.calls = [];
-  stopCalls.succeeds = true;
+  stopCalls.length = 0;
   const childMain = ThreadId.make("child-main");
   const tree = buildSessionTaskTree({
     environmentId,
@@ -323,7 +301,7 @@ it("allows stopping a running app_owned subagent directly from the task tree", a
   await screen.getByRole("button", { name: "Stop subagent Running worker" }).click({ force: true });
 
   await vi.waitFor(() => {
-    expect(stopCalls.calls).toEqual([
+    expect(stopCalls).toEqual([
       {
         environmentId,
         input: { threadId, subagentId: NodeId.make("sub-main") },

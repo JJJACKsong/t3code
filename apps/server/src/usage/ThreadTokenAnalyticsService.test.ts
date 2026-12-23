@@ -14,15 +14,9 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import {
-  ProjectionStoreV2,
-  ProjectionStoreThreadNotFoundError,
-} from "../orchestration-v2/ProjectionStore.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
-import { UsageService } from "./UsageService.ts";
-import { ThreadTokenAnalyticsService, layer } from "./ThreadTokenAnalyticsService.ts";
+import { ProjectionStoreThreadNotFoundError } from "../orchestration-v2/ProjectionStore.ts";
+import { makeThreadTokenAnalytics } from "./ThreadTokenAnalyticsService.ts";
 import { createOverrideRateTable, parseRateTable } from "./usagePricing.ts";
 
 const start = DateTime.makeUnsafe("2026-10-01T10:00:00Z");
@@ -150,47 +144,35 @@ function query(
     "gemini-3-flash-preview": { input_cost_per_token: 0.001, output_cost_per_token: 0.002 },
   });
   return Effect.gen(function* () {
-    const service = yield* ThreadTokenAnalyticsService;
+    const service = makeThreadTokenAnalytics(
+      {
+        getThreadRecords: (threadId) => {
+          const row = rows.find((r) => r.thread.id === threadId);
+          return row
+            ? Effect.succeed(row)
+            : Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId }));
+        },
+        getShellSnapshot: () =>
+          Effect.succeed({
+            threads: rows.filter((r) => r.thread.archivedAt === null).map((r) => r.thread),
+            archivedThreads: rows.filter((r) => r.thread.archivedAt !== null).map((r) => r.thread),
+            snapshotSequence: 0,
+            schemaVersion: 1,
+          } as unknown as OrchestrationV2ThreadShellSnapshot),
+      },
+      {
+        getRateContext: Effect.succeed({
+          rates,
+          overrides: createOverrideRateTable(settings.usagePriceOverrides),
+          pricing: { status: "cached", source: "test", fetchedAt: null, knownModels: 2 },
+        }),
+      },
+      yield* FileSystem.FileSystem,
+      { getSettings: Effect.succeed(settings) },
+    );
     const result = yield* service.getThreadTokenAnalytics({ threadId: rootId, includeSubagents });
     return yield* decodeAnalytics(result);
-  }).pipe(
-    Effect.provide(
-      layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            Layer.mock(ProjectionStoreV2)({
-              getThreadRecords: (threadId) => {
-                const row = rows.find((r) => r.thread.id === threadId);
-                return row
-                  ? Effect.succeed(row)
-                  : Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId }));
-              },
-              getShellSnapshot: () =>
-                Effect.succeed({
-                  threads: rows.filter((r) => r.thread.archivedAt === null).map((r) => r.thread),
-                  archivedThreads: rows
-                    .filter((r) => r.thread.archivedAt !== null)
-                    .map((r) => r.thread),
-                  snapshotSequence: 0,
-                  schemaVersion: 1,
-                } as unknown as OrchestrationV2ThreadShellSnapshot),
-            }),
-            Layer.mock(UsageService)({
-              getRateContext: Effect.succeed({
-                rates,
-                overrides: createOverrideRateTable(settings.usagePriceOverrides),
-                pricing: { status: "cached", source: "test", fetchedAt: null, knownModels: 2 },
-              }),
-            }),
-            Layer.mock(ServerSettingsService)({
-              getSettings: Effect.succeed(settings),
-            }),
-          ),
-        ),
-      ),
-    ),
-  );
+  }).pipe(Effect.provide(NodeServices.layer));
 }
 
 it.effect("prices Codex and Claude totals without double-counting reasoning", () =>

@@ -1,6 +1,5 @@
 export {
   countOwnerUnreadSummaries,
-  dedupeRoomEntriesBySourceRunId,
   formatSeatSummaryWatermark,
   formatWatermarkBadge,
   isImageArtifactRef,

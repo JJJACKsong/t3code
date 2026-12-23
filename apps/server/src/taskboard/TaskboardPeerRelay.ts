@@ -18,6 +18,25 @@ export const make = Effect.fn("TaskboardPeerRelay.make")(function* (
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const engine = yield* Orchestrator.OrchestratorV2;
 
+  return relayFor(scopes, { local, environment, links, peers, engine });
+});
+
+export function relayFor(
+  scopes: ReadonlyArray<C.AuthEnvironmentScope>,
+  {
+    local,
+    environment,
+    links,
+    peers,
+    engine,
+  }: {
+    local: Taskboard.TaskboardService["Service"];
+    environment: Pick<ServerEnvironment.ServerEnvironment["Service"], "getEnvironmentId">;
+    links: Pick<PeerLinks.PeerLinks["Service"], "get">;
+    peers: PeerMcpClient.PeerMcpClient["Service"];
+    engine: Pick<Orchestrator.OrchestratorV2Shape, "getThreadShell">;
+  },
+) {
   const route = <I extends { readonly targetEnvironmentId?: C.EnvironmentId | undefined }, A>(
     operation: string,
     tool: string | undefined,
@@ -106,4 +125,4 @@ export const make = Effect.fn("TaskboardPeerRelay.make")(function* (
     linkAdd: route("linkAdd", undefined, true, C.TaskboardDetail, local.linkAdd),
     linkRemove: route("linkRemove", undefined, true, C.TaskboardDetail, local.linkRemove),
   });
-});
+}

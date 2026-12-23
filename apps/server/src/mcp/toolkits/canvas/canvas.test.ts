@@ -17,7 +17,6 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
 import * as Testkit from "../../McpToolAccess.testkit.ts";
-import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as Service from "../../../canvas/CanvasService.ts";
 import * as Store from "../../../canvas/CanvasStore.ts";
 import { CanvasToolkit } from "./tools.ts";
@@ -50,12 +49,6 @@ const client = McpSchema.McpServerClient.of({
 const layer = McpHttpServer.layerCanvasToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(Service.layer.pipe(Layer.provide(Store.layerFromPath(":memory:")))),
-  Layer.provideMerge(
-    Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadShell: (id) =>
-        Effect.succeed({ ...Testkit.liveThreadShell(id), title: "Automatic title" }),
-    }),
-  ),
   Layer.provideMerge(Testkit.liveThreadsLayer),
 );
 const decodeDetail = Schema.decodeUnknownEffect(CanvasDetail);

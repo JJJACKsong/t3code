@@ -13,26 +13,27 @@ import {
   type TaskboardTask,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import { buildSessionTaskTree } from "@t3tools/client-runtime/taskboard";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { render } from "../../test/render";
 import { ToastProvider } from "~/components/ui/toast";
-import { makeThreadProjectionFixture } from "~/test-fixtures";
+import { QuickCloseCommandsContext } from "./TaskboardQuickCloseDialog";
+import { ThreadTaskboardCapsuleContent } from "./ThreadTaskboardCapsule";
+import type { ComponentProps, ContextType } from "react";
 
 const envId = EnvironmentId.make("env-local");
 const threadId = ThreadId.make("thread-main");
 const teamProjectId = ProjectId.make("proj-team");
 const t3ProjectId = ProjectId.make("proj-t3code");
 
-const state = vi.hoisted(() => ({
+const state = {
   tasks: [] as TaskboardTask[],
   subagents: [] as OrchestrationV2Subagent[],
   childThreads: [] as OrchestrationV2ThreadShell[],
-  activeProject: null as EnvironmentProject | null,
   headCalls: 0,
   closeCalls: [] as unknown[],
   cleanupCalls: [] as unknown[],
@@ -41,86 +42,58 @@ const state = vi.hoisted(() => ({
     cleaned: [] as ThreadId[],
     retained: [] as Array<{ threadId: ThreadId; branch: string | null; reason: string }>,
   },
-}));
+};
 
-vi.mock(import("~/taskboard/taskboardAtoms"), async (original) => {
-  const actual = await original();
-  const { Atom, AsyncResult } = await import("effect/reactivity");
-  return {
-    ...actual,
-    taskboardEnvironment: {
-      ...actual.taskboardEnvironment,
-      snapshot: () =>
-        Atom.make(
-          AsyncResult.success({
-            revision: 1,
-            tasks: state.tasks,
-            repos: [],
-            counts: {
-              todo: 0,
-              doing: state.tasks.length,
-              parked: 0,
-              done: 0,
-              active: state.tasks.length,
-              all: state.tasks.length,
-            },
-          }),
-        ) as never,
-    },
-  };
-});
-
-vi.mock(import("~/state/entities"), () => ({
-  useQuietThreadShell: (() => null) as never,
-  useQuietThreadProjection: (() => {
-    const base = makeThreadProjectionFixture();
-    return {
-      projection: {
-        ...base,
-        thread: { ...base.thread, id: threadId },
-        subagents: state.subagents,
-      },
-    };
-  }) as never,
-  useThreadRelationshipShells: (() => state.childThreads) as never,
-  useProjects: (() => [teamProject, t3Project]) as never,
-}));
-
-vi.mock(import("~/lib/archivedThreadsState"), () => ({
-  useArchivedThreadSnapshots: (() => ({ snapshots: [] })) as never,
-}));
-
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    runAtomCommand: (async (
-      _registry: unknown,
-      _command: unknown,
-      payload: unknown,
-      opts?: { label?: string },
-    ) => {
-      if (opts?.label === "taskboard:capsule-head") {
+const commands: ContextType<typeof QuickCloseCommandsContext> = {
+  head: {
+    label: "head",
+    run: () =>
+      Effect.sync(() => {
         state.headCalls += 1;
-        return AsyncResult.success({ commitSha: "abc1234deadbeef" });
-      }
-      if (opts?.label === "taskboard:capsule-close") {
+        return { commitSha: "abc1234deadbeef" };
+      }),
+  },
+  close: {
+    label: "close",
+    run: (_, payload) =>
+      Effect.sync(() => {
         state.closeCalls.push(payload);
-        return AsyncResult.success({});
-      }
-      if (opts?.label === "taskboard:cleanup-task-worktrees") {
+      }),
+  },
+  cleanup: {
+    label: "cleanup",
+    run: (_, payload) =>
+      Effect.suspend(() => {
         state.cleanupCalls.push(payload);
-        if (state.cleanupFails) {
-          return AsyncResult.failure(Cause.fail(new Error("Cleanup RPC failed")));
-        }
-        return AsyncResult.success(state.cleanupResult);
-      }
-      return AsyncResult.success({});
-    }) as never,
-  };
-});
+        return state.cleanupFails
+          ? Effect.fail({ _tag: "CleanupRpcError", message: "Cleanup RPC failed" })
+          : Effect.succeed(state.cleanupResult);
+      }),
+  },
+};
 
-import { ThreadTaskboardCapsule } from "./ThreadTaskboardCapsule";
+function ThreadTaskboardCapsule(
+  props: Omit<ComponentProps<typeof ThreadTaskboardCapsuleContent>, "taskTree" | "projects">,
+) {
+  const projects = [teamProject, t3Project];
+  const tree = buildSessionTaskTree({
+    environmentId: props.activeThreadEnvironmentId,
+    threadId: props.activeThreadId,
+    tasks: state.tasks,
+    subagents: state.subagents,
+    childThreads: state.childThreads,
+    projects,
+  });
+  return (
+    <QuickCloseCommandsContext value={commands}>
+      <ThreadTaskboardCapsuleContent
+        {...props}
+        projects={projects}
+        taskTree={{ ...tree, allTasks: state.tasks }}
+      />
+    </QuickCloseCommandsContext>
+  );
+}
 
 const teamProject: EnvironmentProject = {
   id: teamProjectId,
@@ -272,7 +245,6 @@ function resetState() {
   state.tasks = [];
   state.subagents = [];
   state.childThreads = [];
-  state.activeProject = teamProject;
   state.headCalls = 0;
   state.closeCalls = [];
   state.cleanupCalls = [];

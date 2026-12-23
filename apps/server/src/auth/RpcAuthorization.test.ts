@@ -23,6 +23,7 @@ import {
   mcpClientScopes,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
+  RoomId,
   RunId,
   WS_METHODS,
   CANVAS_READ_RPC_SCOPES,
@@ -207,6 +208,39 @@ describe("RPC scope middleware", () => {
     }),
   );
 });
+
+it.effect("authorizes room workflow reads only with orchestration read access", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.projectRoomListWorkflows;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const handled: RoomId[] = [];
+    const handler = group.toLayerHandler(method, ({ roomId }) =>
+      Effect.sync(() => {
+        handled.push(roomId);
+        return { roomId, available: true, workflows: [] };
+      }),
+    );
+    const input = { roomId: RoomId.make("room:production") };
+    const outsider = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthSettingsWriteScope]))),
+    );
+    expect(yield* outsider[method](input).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    expect(handled).toEqual([]);
+
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    expect(yield* reader[method](input)).toEqual({ ...input, available: true, workflows: [] });
+    expect(handled).toEqual([input.roomId]);
+  }).pipe(Effect.scoped),
+);
 
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {

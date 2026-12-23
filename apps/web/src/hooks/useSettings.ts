@@ -26,7 +26,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { ensureLocalApi } from "~/localApi";
-import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
+import { isElectron } from "~/env";
+import {
+  hasBrowserChineseDefaultMigrated,
+  markBrowserChineseDefaultMigrated,
+  subscribeBrowserClientSettingsWrites,
+} from "~/clientPersistenceStorage";
 import {
   getThemeDefinition,
   getThemePreviewSidebarArtwork,
@@ -60,7 +65,8 @@ type UnifiedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 const clientSettingsListeners = new Set<() => void>();
 const clientSettingsHydrationListeners = new Set<() => void>();
 type ClientSettingsHydrationStatus = "pending" | "ready" | "failed" | "retrying";
-let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+const initialClientSettings: ClientSettings = { ...DEFAULT_CLIENT_SETTINGS, language: "zh" };
+let clientSettingsSnapshot = initialClientSettings;
 let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
@@ -142,7 +148,24 @@ async function hydrateClientSettings(): Promise<void> {
         return;
       }
       if (persistedSettings) {
-        replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+        let settings = { ...initialClientSettings, ...persistedSettings };
+        // Browser writes already mark explicit preferences, including English. The
+        // desktop bridge owns its own migration and must not be rewritten here.
+        if (!isElectron && !hasBrowserChineseDefaultMigrated()) {
+          if (settings.language === "en") {
+            settings = { ...settings, language: "zh" };
+            try {
+              await ensureLocalApi().persistence.setClientSettings(settings);
+              markBrowserChineseDefaultMigrated();
+            } catch {
+              // Retry on the next launch without failing settings hydration.
+            }
+          } else {
+            markBrowserChineseDefaultMigrated();
+          }
+        }
+        if (hydrationGeneration !== clientSettingsHydrationGeneration) return;
+        replaceClientSettingsSnapshot(settings);
       }
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,
@@ -174,7 +197,7 @@ function refreshClientSettingsFromOtherTab(): void {
   void enqueueClientSettingsPersistence(async () => {
     const persistedSettings = await ensureLocalApi().persistence.getClientSettings();
     if (persistedSettings) {
-      replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+      replaceClientSettingsSnapshot({ ...initialClientSettings, ...persistedSettings });
     }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} refresh failed`, {
@@ -305,7 +328,7 @@ export function useClientSettingsHydrationStatus(): ClientSettingsHydrationStatu
   );
 }
 
-const getDefaultClientSettings = () => DEFAULT_CLIENT_SETTINGS;
+const getDefaultClientSettings = () => initialClientSettings;
 const selectWholeClientSettings = (settings: ClientSettings) => settings;
 
 /** Structurally equal selections retain their reference and skip rendering. */
@@ -683,7 +706,7 @@ export function updateClientSettings(patch: ClientSettingsPatch): Promise<void> 
 
 export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationGeneration += 1;
-  clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+  clientSettingsSnapshot = initialClientSettings;
   clientSettingsHydrationStatus = "pending";
   clientSettingsHydrationPromise = null;
   clientSettingsPersistenceQueue = Promise.resolve();

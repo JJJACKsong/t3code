@@ -38,7 +38,7 @@ export function useActiveRoomContext(
   };
 }
 
-export function formatRoomSeatRoutingStatus(
+function formatRoomSeatRoutingStatus(
   seat: {
     readonly state: RoomSeatState;
     readonly workspaceMode: ProjectRoomSeatView["workspaceMode"];

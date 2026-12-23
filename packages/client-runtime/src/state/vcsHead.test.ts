@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { createEnvironmentSessionAtoms } from "./session.ts";
 import {
   EnvironmentId,
   AuthOrchestrationReadScope,
@@ -14,17 +14,8 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import * as Supervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import * as Persistence from "../platform/persistence.ts";
-import { createVcsEnvironmentAtoms } from "./vcs.ts";
-import * as VcsStatuses from "./vcsStatuses.ts";
+import { createVcsHeadCommand } from "./vcs.ts";
 import { runAtomCommand } from "./runtime.ts";
-
-vi.mock("./session.ts", () => ({
-  createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
-}));
-const sessions = Atom.family((_id: EnvironmentId) =>
-  Atom.make<AsyncResult.AsyncResult<AuthSessionState>>(AsyncResult.initial()),
-);
 
 it.effect("reads the current head only when invoked and checks the host read grant", () =>
   Effect.gen(function* () {
@@ -53,16 +44,9 @@ it.effect("reads the current head only when invoked and checks the host read gra
       run: (_id, effect) =>
         Effect.provideService(effect, Supervisor.EnvironmentSupervisor, supervisor),
     } as EnvironmentRegistry.EnvironmentRegistry["Service"];
-    const runtime = Atom.runtime(
-      Layer.mergeAll(
-        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, service),
-        Layer.mock(Persistence.EnvironmentCacheStore)({}),
-        Layer.mock(VcsStatuses.VcsStatuses)({}),
-      ),
-    );
-    const vcs = createVcsEnvironmentAtoms(runtime);
-    const registry = AtomRegistry.make();
-    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, service));
+    const head = createVcsHeadCommand(runtime);
+    const sessions = createEnvironmentSessionAtoms(runtime).sessionStateAtom;
     const grant = (allowed: boolean): AuthSessionState => ({
       authenticated: true,
       auth: {
@@ -74,19 +58,32 @@ it.effect("reads the current head only when invoked and checks the host read gra
       scopes: allowed ? [AuthOrchestrationReadScope] : [],
       permissions: allowed ? [AuthOrchestrationReadScope] : [],
     });
-    registry.mount(sessions(environmentId));
-    registry.set(sessions(environmentId), AsyncResult.success(grant(true)));
+    const createRegistry = (allowed: boolean) =>
+      AtomRegistry.make({
+        initialValues: [
+          Atom.initialValue(sessions(environmentId), AsyncResult.success(grant(allowed)), {
+            skipInitialRun: true,
+          }),
+        ],
+      });
+    const registry = createRegistry(true);
+    const denied = createRegistry(false);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        registry.dispose();
+        denied.dispose();
+      }),
+    );
     expect(calls).toEqual([]);
-    expect(vcs.head.requiredScopes()).toEqual([AuthOrchestrationReadScope]);
+    expect(head.requiredScopes()).toEqual([AuthOrchestrationReadScope]);
     const target = { environmentId, input: { cwd: "/repo" } };
-    const first = yield* vcs.head.run(registry, target);
+    const first = yield* head.run(registry, target);
     expect(first).toEqual({ commitSha: "first" });
     commitSha = "second";
-    expect(yield* vcs.head.run(registry, target)).toEqual({ commitSha: "second" });
-    registry.set(sessions(environmentId), AsyncResult.success(grant(false)));
+    expect(yield* head.run(registry, target)).toEqual({ commitSha: "second" });
     expect(
       (yield* Effect.promise(() =>
-        runAtomCommand(registry, vcs.head, target, { reportFailure: false, reportDefect: false }),
+        runAtomCommand(denied, head, target, { reportFailure: false, reportDefect: false }),
       ))._tag,
     ).toBe("Failure");
     expect(calls).toEqual(["/repo", "/repo"]);

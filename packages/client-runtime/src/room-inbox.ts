@@ -233,8 +233,8 @@ export function resolveRoomDirectSendTarget(input: {
   };
 }
 
-export const ROOM_TIMELINE_COLLAPSE_MAX_CHARS = 240;
-export const ROOM_TIMELINE_COLLAPSE_MAX_LINES = 5;
+const ROOM_TIMELINE_COLLAPSE_MAX_CHARS = 240;
+const ROOM_TIMELINE_COLLAPSE_MAX_LINES = 5;
 
 export interface RoomTimelineBubbleItem {
   readonly type: "owner_bubble" | "member_bubble";

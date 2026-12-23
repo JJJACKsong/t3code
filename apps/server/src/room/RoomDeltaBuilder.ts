@@ -82,7 +82,7 @@ export function formatTurnCompleteSummary(input: {
 }
 
 /** Determines whether an entry kind is injected into seat `<t3_room_delta>` by default. */
-export function defaultInjectToDeltaForKind(kind: ProjectRoomEntry["kind"]): boolean {
+function defaultInjectToDeltaForKind(kind: ProjectRoomEntry["kind"]): boolean {
   return kind !== "system" && kind !== "owner_message";
 }
 
@@ -692,7 +692,7 @@ function localDayKey(ms: number): string {
   return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
 }
 
-export function resolveEffectiveRoomContextPolicy(
+function resolveEffectiveRoomContextPolicy(
   roomPolicy?: RoomContextPolicy | null | undefined,
   seatPolicy?: RoomContextPolicy | null | undefined,
 ): EffectiveRoomContextPolicy {

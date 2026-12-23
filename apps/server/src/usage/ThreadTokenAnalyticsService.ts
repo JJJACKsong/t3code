@@ -140,12 +140,12 @@ export class ThreadTokenAnalyticsService extends Context.Service<
   }
 >()("t3/usage/ThreadTokenAnalyticsService") {}
 
-const make = Effect.gen(function* () {
-  const store = yield* ProjectionStoreV2;
-  const usage = yield* UsageService;
-  const fs = yield* FileSystem.FileSystem;
-  const settingsService = yield* ServerSettingsService;
-
+export function makeThreadTokenAnalytics(
+  store: Pick<ProjectionStoreV2["Service"], "getThreadRecords" | "getShellSnapshot">,
+  usage: Pick<UsageService["Service"], "getRateContext">,
+  fs: FileSystem.FileSystem,
+  settingsService: Pick<ServerSettingsService["Service"], "getSettings">,
+) {
   const readPi = Effect.fn("ThreadTokenAnalyticsService.readPi")(
     function* (file: string | null | undefined) {
       if (!file?.endsWith(".jsonl") || !(yield* fs.exists(file))) return [];
@@ -808,5 +808,14 @@ const make = Effect.gen(function* () {
       ),
   );
   return ThreadTokenAnalyticsService.of({ getThreadTokenAnalytics });
+}
+
+const make = Effect.gen(function* () {
+  const store = yield* ProjectionStoreV2;
+  const usage = yield* UsageService;
+  const fs = yield* FileSystem.FileSystem;
+  const settingsService = yield* ServerSettingsService;
+
+  return makeThreadTokenAnalytics(store, usage, fs, settingsService);
 });
 export const layer = Layer.effect(ThreadTokenAnalyticsService, make);

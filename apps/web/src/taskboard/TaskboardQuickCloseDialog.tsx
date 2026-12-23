@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
+  type AtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -12,13 +13,14 @@ import {
 } from "@t3tools/client-runtime/taskboard";
 import type {
   EnvironmentId,
+  CleanupTaskWorktreesResult,
   TaskboardTask,
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { msg, T, useGT, Var, useMessages } from "gt-react";
 import { GitCommitHorizontalIcon, TriangleAlertIcon, XIcon } from "lucide-react";
-import { useContext, useEffect, useState, type FormEvent } from "react";
+import { createContext, useContext, useEffect, useState, type FormEvent } from "react";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -44,6 +46,30 @@ import { serverEnvironment } from "~/state/server";
 import { vcsEnvironment } from "~/state/vcs";
 import { resolveCloseCommitDefault, resolveClosePrUrlDefaults } from "./taskboard.logic";
 import { taskboardEnvironment } from "./taskboardAtoms";
+
+interface QuickCloseCommands {
+  readonly head: AtomCommand<
+    Parameters<typeof vcsEnvironment.head.run>[1],
+    { readonly commitSha?: string | null | undefined },
+    unknown
+  >;
+  readonly close: AtomCommand<
+    Parameters<typeof taskboardEnvironment.close.run>[1],
+    unknown,
+    unknown
+  >;
+  readonly cleanup: AtomCommand<
+    Parameters<typeof serverEnvironment.cleanupTaskWorktrees.run>[1],
+    CleanupTaskWorktreesResult,
+    unknown
+  >;
+}
+
+export const QuickCloseCommandsContext = createContext<QuickCloseCommands>({
+  head: vcsEnvironment.head,
+  close: taskboardEnvironment.close,
+  cleanup: serverEnvironment.cleanupTaskWorktrees,
+});
 
 const NO_PR_SELECTED_VALUE = "__none__";
 
@@ -199,6 +225,7 @@ function TaskboardQuickCloseForm({
   const gt = useGT();
   const m = useMessages();
   const registry = useContext(RegistryContext);
+  const commands = useContext(QuickCloseCommandsContext);
 
   const staleState =
     task === null
@@ -244,7 +271,7 @@ function TaskboardQuickCloseForm({
     let cancelled = false;
     void runAtomCommand(
       registry,
-      vcsEnvironment.head,
+      commands.head,
       {
         environmentId,
         input: { cwd },
@@ -260,7 +287,7 @@ function TaskboardQuickCloseForm({
     return () => {
       cancelled = true;
     };
-  }, [canAutoFillFromThread, environmentId, gitStatusCwd, registry]);
+  }, [canAutoFillFromThread, environmentId, gitStatusCwd, registry, commands.head]);
 
   const effectiveHeadLoading = canAutoFillFromThread && headLoading;
   const effectiveHeadSha = canAutoFillFromThread ? headSha : null;
@@ -285,7 +312,7 @@ function TaskboardQuickCloseForm({
 
     void runAtomCommand(
       registry,
-      serverEnvironment.cleanupTaskWorktrees,
+      commands.cleanup,
       {
         environmentId,
         input: {
@@ -344,7 +371,7 @@ function TaskboardQuickCloseForm({
     setSubmitting(true);
     const result = await runAtomCommand(
       registry,
-      taskboardEnvironment.close,
+      commands.close,
       {
         environmentId,
         input: {
@@ -509,9 +536,7 @@ function TaskboardQuickCloseForm({
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                <SelectItem value={NO_PR_SELECTED_VALUE}>
-                  {gt`No pull request selected`}
-                </SelectItem>
+                <SelectItem value={NO_PR_SELECTED_VALUE}>{gt`No pull request selected`}</SelectItem>
                 {prDefaults.prOptions.map((option) => (
                   <SelectItem key={option.url} value={option.url}>
                     #{option.number} · {option.title ?? option.repository}

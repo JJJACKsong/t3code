@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- atomic attachment claim renames and cleanup operate directly on attachmentsDir.
+// oxlint-disable effecttsgo/node-builtin-import -- atomic attachment claim renames and cleanup operate directly on attachmentsDir.
 import * as NodeFS from "node:fs";
 import * as C from "@t3tools/contracts";
 import * as Context from "effect/Context";

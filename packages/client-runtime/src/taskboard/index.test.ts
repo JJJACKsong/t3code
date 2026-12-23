@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { createEnvironmentSessionAtoms } from "../state/session.ts";
 import {
   EnvironmentId,
   AuthOrchestrationOperateScope,
@@ -28,12 +28,6 @@ import {
   matchTasksForThread,
 } from "./index.ts";
 
-vi.mock("../state/session.ts", () => ({
-  createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
-}));
-const sessions = Atom.family((_id: EnvironmentId) =>
-  Atom.make<AsyncResult.AsyncResult<AuthSessionState>>(AsyncResult.initial()),
-);
 const envA = EnvironmentId.make("a");
 const envB = EnvironmentId.make("b");
 const empty = (revision: number): TaskboardSnapshot => ({
@@ -87,12 +81,6 @@ it.effect(
         Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registryService),
       );
       const board = createTaskboardEnvironmentAtoms(runtime);
-      const registry = AtomRegistry.make();
-      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-      registry.mount(board.snapshot(envA));
-      registry.mount(board.snapshot(envB));
-      registry.mount(sessions(envA));
-      registry.mount(sessions(envB));
       const grant = (allowed: boolean): AuthSessionState => ({
         authenticated: true,
         auth: {
@@ -104,8 +92,22 @@ it.effect(
         scopes: allowed ? [AuthOrchestrationOperateScope] : [],
         permissions: allowed ? [AuthOrchestrationOperateScope] : [],
       });
-      registry.set(sessions(envA), AsyncResult.success(grant(true)));
-      registry.set(sessions(envB), AsyncResult.success(grant(false)));
+      const sessions = createEnvironmentSessionAtoms(runtime).sessionStateAtom;
+      const registry = AtomRegistry.make({
+        initialValues: [
+          Atom.initialValue(sessions(envA), AsyncResult.success(grant(true)), {
+            skipInitialRun: true,
+          }),
+          Atom.initialValue(sessions(envB), AsyncResult.success(grant(false)), {
+            skipInitialRun: true,
+          }),
+        ],
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      registry.mount(board.snapshot(envA));
+      registry.mount(board.snapshot(envB));
+      registry.mount(sessions(envA));
+      registry.mount(sessions(envB));
       expect(board.snapshot(envA)).toBe(board.snapshot(envA));
       expect((yield* AtomRegistry.getResult(registry, board.snapshot(envA))).revision).toBe(1);
       expect((yield* AtomRegistry.getResult(registry, board.snapshot(envB))).revision).toBe(20);
@@ -205,26 +207,30 @@ it.effect(
         Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registryService),
       );
       const board = createTaskboardEnvironmentAtoms(runtime);
-      const registry = AtomRegistry.make();
+      const registry = AtomRegistry.make({
+        initialValues: [
+          Atom.initialValue(
+            createEnvironmentSessionAtoms(runtime).sessionStateAtom(envA),
+            AsyncResult.success({
+              authenticated: true,
+              auth: {
+                policy: "remote-reachable",
+                bootstrapMethods: [],
+                sessionMethods: [],
+                sessionCookieName: "test",
+              },
+              scopes: [AuthOrchestrationOperateScope],
+              permissions: [AuthOrchestrationOperateScope],
+            }),
+            { skipInitialRun: true },
+          ),
+        ],
+      });
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
       const list = board.list({ environmentId: envA, input: { targetEnvironmentId } });
       const get = board.get({ environmentId: envA, input: { id: 1, targetEnvironmentId } });
       registry.mount(list);
       registry.mount(get);
-      registry.set(
-        sessions(envA),
-        AsyncResult.success({
-          authenticated: true,
-          auth: {
-            policy: "remote-reachable",
-            bootstrapMethods: [],
-            sessionMethods: [],
-            sessionCookieName: "test",
-          },
-          scopes: [AuthOrchestrationOperateScope],
-          permissions: [AuthOrchestrationOperateScope],
-        }),
-      );
       expect((yield* AtomRegistry.getResult(registry, list)).revision).toBe(0);
       yield* AtomRegistry.getResult(registry, get);
       const result = yield* Effect.promise(() =>

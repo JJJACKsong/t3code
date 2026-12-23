@@ -5,10 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as Environment from "../environment/ServerEnvironment.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as Testkit from "../mcp/McpToolAccess.testkit.ts";
-import * as Links from "../peer/PeerLinks.ts";
 import * as Peers from "../peer/PeerMcpClient.ts";
 import * as Relay from "./TaskboardPeerRelay.ts";
 import * as Service from "./TaskboardService.ts";
@@ -33,14 +30,13 @@ const run = (
     limits: Peers.PeerCallLimits;
     sender?: C.OrchestrationV2LinkedSender;
   }> = [];
-  const layer = Layer.mergeAll(
-    localLayer,
-    Layer.mock(Environment.ServerEnvironment)({ getEnvironmentId: Effect.succeed(host) }),
-    Layer.mock(Orchestrator.OrchestratorV2)({
+  const dependencies: Omit<Parameters<typeof Relay.relayFor>[1], "local"> = {
+    environment: { getEnvironmentId: Effect.succeed(host) },
+    engine: {
       getThreadShell: (id) =>
         Effect.succeed({ ...Testkit.liveThreadShell(id), title: "Verified title" }),
-    }),
-    Layer.mock(Links.PeerLinks)({
+    },
+    links: {
       get: () =>
         Effect.succeed(
           options.missing
@@ -50,16 +46,19 @@ const run = (
                 access: options.access ?? "auto-accept-edits",
               } as C.PeerLink),
         ),
-    }),
-    Layer.mock(Peers.PeerMcpClient)({
-      call: (input) =>
-        Effect.gen(function* () {
-          calls.push(input);
-          if (options.unreachable)
-            return yield* new C.OrchestratorMcpFailure({
+    },
+    peers: {
+      call: (input) => {
+        calls.push(input);
+        if (options.unreachable) {
+          return Effect.fail(
+            new C.OrchestratorMcpFailure({
               code: "orchestration_error",
               message: "offline",
-            });
+            }),
+          );
+        }
+        return Effect.gen(function* () {
           const local = yield* Service.TaskboardService;
           const result =
             input.tool === "taskboard_list"
@@ -71,34 +70,40 @@ const run = (
         }).pipe(
           Effect.provide(localLayer),
           Effect.flatMap(Schema.decodeEffect(input.success)),
-          Effect.mapError(
-            () => new C.OrchestratorMcpFailure({ code: "orchestration_error", message: "offline" }),
-          ),
-        ),
-    }),
-  );
-  return { calls, layer };
+          // An unexpected fixture or decoding failure must fail the test, not simulate an offline peer.
+          Effect.orDie,
+        );
+      },
+    },
+  };
+  return { calls, dependencies };
 };
 
 it.effect("passes local and explicit-host operations through without using a peer", () => {
-  const { layer, calls } = run();
+  const { dependencies, calls } = run();
   return Effect.gen(function* () {
-    const relay = yield* Relay.make(grants);
+    const relay = Relay.relayFor(grants, {
+      ...dependencies,
+      local: yield* Service.TaskboardService,
+    });
     const detail = yield* relay.create({ title: "local", targetEnvironmentId: host });
     expect((yield* relay.get({ id: detail.task.id })).task.title).toBe("local");
     expect((yield* relay.list({ targetEnvironmentId: host })).tasks).toHaveLength(1);
     expect((yield* relay.subscribe().pipe(Stream.take(1), Stream.runCollect))[0]?.revision).toBe(1);
     yield* relay.delete({ id: detail.task.id, targetEnvironmentId: host });
     expect(calls).toEqual([]);
-  }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(localLayer));
 });
 
 it.effect(
   "forwards typed reads and all supported writes with link limits and verified sender",
   () => {
-    const { layer, calls } = run();
+    const { dependencies, calls } = run();
     return Effect.gen(function* () {
-      const relay = yield* Relay.make(grants);
+      const relay = Relay.relayFor(grants, {
+        ...dependencies,
+        local: yield* Service.TaskboardService,
+      });
       const detail = yield* relay.create({ title: "remote", targetEnvironmentId: target });
       expect((yield* relay.list({ targetEnvironmentId: target })).tasks).toHaveLength(1);
       expect(
@@ -141,14 +146,17 @@ it.effect(
         expect(call.arguments).not.toHaveProperty("actor");
         expect(call.arguments).not.toHaveProperty("envId");
       }
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(localLayer));
   },
 );
 
 it.effect("allows reads over read-only links but rejects writes before any remote call", () => {
-  const { layer, calls } = run({ access: "read-only" });
+  const { dependencies, calls } = run({ access: "read-only" });
   return Effect.gen(function* () {
-    const relay = yield* Relay.make(grants);
+    const relay = Relay.relayFor(grants, {
+      ...dependencies,
+      local: yield* Service.TaskboardService,
+    });
     yield* relay.list({ targetEnvironmentId: target });
     expect(calls[0]?.limits.runtimeMode).toBe("approval-required");
     expect(
@@ -158,22 +166,28 @@ it.effect("allows reads over read-only links but rejects writes before any remot
       "forbidden",
     );
     expect(calls).toHaveLength(1);
-  }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(localLayer));
 });
 
 it.effect("intersects WS scopes with link access and rejects unsupported remote mutations", () => {
-  const { layer, calls } = run({ access: "full-access" });
+  const { dependencies, calls } = run({ access: "full-access" });
   return Effect.gen(function* () {
-    const readOnly = yield* Relay.make([C.AuthOrchestrationReadScope]);
+    const readOnly = Relay.relayFor([C.AuthOrchestrationReadScope], {
+      ...dependencies,
+      local: yield* Service.TaskboardService,
+    });
     expect(
       (yield* Effect.flip(readOnly.note({ id: 1, message: "no", targetEnvironmentId: target })))
         .reason,
     ).toBe("forbidden");
-    const denied = yield* Relay.make([]);
+    const denied = Relay.relayFor([], { ...dependencies, local: yield* Service.TaskboardService });
     expect((yield* Effect.flip(denied.list({ targetEnvironmentId: target }))).reason).toBe(
       "forbidden",
     );
-    const relay = yield* Relay.make(grants);
+    const relay = Relay.relayFor(grants, {
+      ...dependencies,
+      local: yield* Service.TaskboardService,
+    });
     const ref = { id: 1, targetEnvironmentId: target };
     for (const mutation of [
       relay.update(ref),
@@ -184,7 +198,7 @@ it.effect("intersects WS scopes with link access and rejects unsupported remote 
     ])
       expect((yield* Effect.flip(mutation)).reason).toBe("unsupported_remote_operation");
     expect(calls).toEqual([]);
-  }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(localLayer));
 });
 
 it.effect("decodes legacy peer taskboard payloads missing linkSummary and links", () => {
@@ -213,20 +227,19 @@ it.effect("decodes legacy peer taskboard payloads missing linkSummary and links"
     relayCount: 0,
     commitCount: 0,
   };
-  const legacyLayer = Layer.mergeAll(
-    localLayer,
-    Layer.mock(Environment.ServerEnvironment)({ getEnvironmentId: Effect.succeed(hostEnv) }),
-    Layer.mock(Orchestrator.OrchestratorV2)({
+  const dependencies: Omit<Parameters<typeof Relay.relayFor>[1], "local"> = {
+    environment: { getEnvironmentId: Effect.succeed(hostEnv) },
+    engine: {
       getThreadShell: (id) => Effect.succeed(Testkit.liveThreadShell(id)),
-    }),
-    Layer.mock(Links.PeerLinks)({
+    },
+    links: {
       get: () =>
         Effect.succeedSome({
           environmentId: peerEnv,
           access: "read-only",
         } as C.PeerLink),
-    }),
-    Layer.mock(Peers.PeerMcpClient)({
+    },
+    peers: {
       call: (input) => {
         if (input.tool === "taskboard_list") {
           return decodeLegacySnapshot({
@@ -240,27 +253,33 @@ it.effect("decodes legacy peer taskboard payloads missing linkSummary and links"
           Effect.orDie,
         ) as Effect.Effect<never>;
       },
-    }),
-  );
+    },
+  };
   return Effect.gen(function* () {
-    const relay = yield* Relay.make(grants);
+    const relay = Relay.relayFor(grants, {
+      ...dependencies,
+      local: yield* Service.TaskboardService,
+    });
     const snap = yield* relay.list({ targetEnvironmentId: peerEnv });
     expect(snap.tasks[0]?.linkSummary).toEqual(C.emptyTaskboardLinkSummary());
     const detail = yield* relay.get({ id: 1, targetEnvironmentId: peerEnv });
     expect(detail.task.linkSummary).toEqual(C.emptyTaskboardLinkSummary());
     expect(detail.links).toEqual([]);
-  }).pipe(Effect.provide(legacyLayer));
+  }).pipe(Effect.provide(localLayer));
 });
 
 it.effect.each([{ unreachable: true }, { missing: true }])(
   "reports unavailable peers safely (%j)",
   (options) => {
-    const { layer } = run(options);
+    const { dependencies } = run(options);
     return Effect.gen(function* () {
-      const relay = yield* Relay.make(grants);
+      const relay = Relay.relayFor(grants, {
+        ...dependencies,
+        local: yield* Service.TaskboardService,
+      });
       expect((yield* Effect.flip(relay.list({ targetEnvironmentId: target }))).reason).toBe(
         "unreachable",
       );
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(localLayer));
   },
 );

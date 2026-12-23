@@ -283,6 +283,13 @@ const reloadRefsWhenRevisionMoves =
       }),
     );
 
+export function createVcsHeadCommand<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>) {
+  return createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:vcs:head",
+    tag: WS_METHODS.vcsHead,
+  });
+}
+
 export function createVcsEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     EnvironmentRegistry | Persistence.EnvironmentCacheStore | VcsStatuses.VcsStatuses | R,
@@ -386,10 +393,7 @@ export function createVcsEnvironmentAtoms<R, E>(
   };
 
   return {
-    head: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:vcs:head",
-      tag: WS_METHODS.vcsHead,
-    }),
+    head: createVcsHeadCommand(runtime),
     listRefs,
     // An uncached read for decisions that must match the repository now, not
     // the persisted list a picker renders from.

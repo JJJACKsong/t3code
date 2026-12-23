@@ -96,7 +96,7 @@ export function ThreadTaskboardCapsule({
   );
 }
 
-function ThreadTaskboardCapsuleContent({
+export function ThreadTaskboardCapsuleContent({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,

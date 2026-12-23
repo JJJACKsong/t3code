@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
+import * as NodeFS from "node:fs";
+import * as NodeUtil from "node:util";
 
-const defaults = parseEnv(readFileSync(".env.example", "utf8"));
-const archive = readFileSync(process.argv[2]);
+const defaults = NodeUtil.parseEnv(NodeFS.readFileSync(".env.example", "utf8"));
+const archive = NodeFS.readFileSync(process.argv[2]);
 for (const name of [
   "T3CODE_CLERK_PUBLISHABLE_KEY",
   "T3CODE_CLERK_JWT_TEMPLATE",

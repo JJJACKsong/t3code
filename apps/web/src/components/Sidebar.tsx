@@ -1774,6 +1774,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
+  const sectionByThreadKeyRef = useRef(sectionByThreadKey);
   const threadByKeyRef = useRef(threadByKey);
   const roomsByEnvironment = useAtomValue(sidebarRoomSummariesAtom);
   const [storedExpandedRoomIds, setStoredExpandedRoomIds] = useLocalStorage(
@@ -2363,16 +2364,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.
-  const pointerSensorOptions = {
+  const onAttach = useStableCallback(attachDragSensor);
+  const onFinish = useStableCallback(finishThreadDrag);
+  const onMove = useStableCallback(moveThreadContextDrag);
+  const onDrop = useStableCallback(dropThreadContextDrag);
+  const [pointerSensorOptions] = useState(() => ({
     distance: SIDEBAR_DRAG_DISTANCE,
-    onAttach: attachDragSensor,
-    onFinish: finishThreadDrag,
-    onMove: moveThreadContextDrag,
-    onDrop: dropThreadContextDrag,
+    onAttach,
+    onFinish,
+    onMove,
+    onDrop,
     commitReleasePosition: true,
-  };
+  }));
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
-  const sectionByThreadKeyRef = useRef(sectionByThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;

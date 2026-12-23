@@ -64,6 +64,12 @@ const selectTask = `SELECT ${Object.entries(taskColumns)
 const isTaskboardError = Schema.is(C.TaskboardError);
 const storageError = (cause: unknown) =>
   isTaskboardError(cause) ? cause : new C.TaskboardError({ reason: "storage", cause });
+// RPC clients need the failure category, not the rejected input or full schema.
+const invalidInput = (cause: Schema.SchemaError) =>
+  new C.TaskboardError({
+    reason: "invalid_input",
+    cause: { _tag: cause._tag, issue: cause.issue._tag },
+  });
 const decodeRef = Schema.decodeEffect(C.TaskboardRef);
 const decodeList = Schema.decodeEffect(C.TaskboardListInput);
 const summarizeTaskLinks = (
@@ -183,9 +189,7 @@ const make = Effect.gen(function* () {
   });
   const get = Effect.fn("TaskboardStore.get")(
     function* (input: C.TaskboardRef) {
-      yield* decodeRef(input).pipe(
-        Effect.mapError(() => new C.TaskboardError({ reason: "invalid_input" })),
-      );
+      yield* decodeRef(input).pipe(Effect.mapError(invalidInput));
       const rawTask = yield* getTask(input.id);
       const links = yield* getTaskLinks(input.id);
       const task: C.TaskboardTask = { ...rawTask, linkSummary: summarizeTaskLinks(links) };
@@ -200,9 +204,7 @@ const make = Effect.gen(function* () {
   );
   const list = Effect.fn("TaskboardStore.list")(
     function* (input: C.TaskboardListInput) {
-      yield* decodeList(input).pipe(
-        Effect.mapError(() => new C.TaskboardError({ reason: "invalid_input" })),
-      );
+      yield* decodeList(input).pipe(Effect.mapError(invalidInput));
       const rawTasks = yield* sql.unsafe<RawTaskRow>(`${selectTask} ORDER BY t.sort_order, t.id`);
       const linkRows = yield* sql<{
         fromId: number;
@@ -349,9 +351,7 @@ const make = Effect.gen(function* () {
   });
   const mutate = Effect.fn("TaskboardStore.mutate")(
     function* (mutation: Mutation) {
-      yield* decodeMutation(mutation).pipe(
-        Effect.mapError(() => new C.TaskboardError({ reason: "invalid_input" })),
-      );
+      yield* decodeMutation(mutation).pipe(Effect.mapError(invalidInput));
       const at = DateTime.formatIso(yield* DateTime.now);
       let id: number;
       if (mutation.kind === "linkAdd" || mutation.kind === "linkRemove") {

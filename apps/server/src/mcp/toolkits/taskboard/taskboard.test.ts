@@ -9,7 +9,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
-import * as PeerLinks from "../../../peer/PeerLinks.ts";
+import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,14 +51,22 @@ const client = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
+const base = McpToolkitSupport.makeMcpTestBaseLayer({ name: "taskboard-toolkit" });
+const threadShellLayer = (getThreadShell: Orchestrator.OrchestratorV2Shape["getThreadShell"]) =>
+  Layer.effect(
+    Orchestrator.OrchestratorV2,
+    Effect.map(Orchestrator.OrchestratorV2, (engine) =>
+      Orchestrator.OrchestratorV2.of({ ...engine, getThreadShell }),
+    ),
+  ).pipe(Layer.provide(base));
+
 const layer = McpHttpServer.layerTaskboardToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(Service.layer.pipe(Layer.provide(Store.layerFromPath(":memory:")))),
   Layer.provideMerge(
-    Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadShell: (id) =>
-        Effect.succeed({ ...Testkit.liveThreadShell(id), title: "Automatic title" }),
-    }),
+    threadShellLayer((id) =>
+      Effect.succeed({ ...Testkit.liveThreadShell(id), title: "Automatic title" }),
+    ),
   ),
   Layer.provideMerge(Testkit.liveThreadsLayer),
 );
@@ -263,9 +271,8 @@ it.effect(
     }> = [];
     let remoteDetail: TaskboardDetail | undefined;
     const forwarding = PeerForwarding.layer.pipe(
-      Layer.provide(Layer.mock(PeerLinks.PeerLinks)({ disabled: undefined })),
       Layer.provide(
-        Layer.mock(PeerMcpClient.PeerMcpClient)({
+        Layer.succeed(PeerMcpClient.PeerMcpClient, {
           call: (input) =>
             Effect.gen(function* () {
               calls.push(input);
@@ -285,6 +292,7 @@ it.effect(
       ),
       Layer.provide(Testkit.liveThreadsLayer),
       Layer.provide(NodeCrypto.layer),
+      Layer.provide(base),
     );
     return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
@@ -454,28 +462,26 @@ it.effect(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(Service.layer.pipe(Layer.provide(Store.layerFromPath(":memory:")))),
         Layer.provideMerge(
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            getThreadShell: (id) => {
-              if (id === "missing-thread") return Effect.succeed(null);
-              if (id === "local-subagent") {
-                return Effect.succeed({
-                  ...Testkit.liveThreadShell(id),
-                  lineage: {
-                    rootThreadId: threadId,
-                    parentThreadId: threadId,
-                    relationshipToParent: "subagent",
-                  },
-                });
-              }
+          threadShellLayer((id) => {
+            if (id === "missing-thread") return Effect.succeed(null);
+            if (id === "local-subagent") {
               return Effect.succeed({
                 ...Testkit.liveThreadShell(id),
-                delegatedFrom: {
-                  environmentId: EnvironmentId.make("parent-env"),
-                  threadId: ThreadId.make("parent-thread"),
-                  title: "Parent",
+                lineage: {
+                  rootThreadId: threadId,
+                  parentThreadId: threadId,
+                  relationshipToParent: "subagent",
                 },
               });
-            },
+            }
+            return Effect.succeed({
+              ...Testkit.liveThreadShell(id),
+              delegatedFrom: {
+                environmentId: EnvironmentId.make("parent-env"),
+                threadId: ThreadId.make("parent-thread"),
+                title: "Parent",
+              },
+            });
           }),
         ),
         Layer.provideMerge(Testkit.liveThreadsLayer),

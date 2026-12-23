@@ -7,11 +7,24 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Store from "./CanvasStore.ts";
 import * as Service from "./CanvasService.ts";
 
+const encodeCanvasError = Schema.encodeEffect(C.CanvasError);
 const layer = Service.layer.pipe(Layer.provide(Store.layerFromPath(":memory:")));
+it.effect("keeps validation diagnostics without sending canvas content back in errors", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.CanvasService;
+    const description = "private-canvas-content";
+    const error = yield* Effect.flip(service.create({ title: " ", description }));
+    expect(error.reason).toBe("invalid_input");
+    expect(error.cause).toEqual({ _tag: "SchemaError", issue: expect.any(String) });
+    expect(JSON.stringify(yield* encodeCanvasError(error))).not.toContain(description);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("replays a full initial snapshot and every write to independent subscribers", () =>
   Effect.gen(function* () {
     const service = yield* Service.CanvasService;

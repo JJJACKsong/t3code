@@ -1,67 +1,17 @@
 import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
+import { AsyncResult } from "effect/reactivity";
+import { describe, expect, it } from "vite-plus/test";
 
-const harness = vi.hoisted(() => ({
-  environments: [] as Array<{
-    readonly environmentId: EnvironmentId;
-    readonly label: string;
-    readonly connection: { readonly phase: string };
-    readonly serverConfig: { readonly offersLinks?: boolean } | null;
-  }>,
-  readableHosts: new Set<EnvironmentId>(),
-}));
-
-vi.mock("@effect/atom-react", async () => {
-  const { appAtomRegistry } = await import("./atom-registry");
-  return {
-    useAtomValue: <A, B>(atom: Atom.Atom<A>, select?: (value: A) => B) => {
-      const value = appAtomRegistry.get(atom);
-      return select === undefined ? value : select(value);
-    },
-  };
-});
-
-vi.mock("@t3tools/client-runtime/link-request", () => ({
-  offersLinkedEnvironments: (config: { readonly offersLinks?: boolean } | null) =>
-    Boolean(config?.offersLinks),
-}));
-
-vi.mock("@t3tools/client-runtime/taskboard", () => ({
-  createTaskboardEnvironmentAtoms: () => ({
-    snapshot: Atom.family((_id: EnvironmentId) =>
-      Atom.make(AsyncResult.initial()).pipe(Atom.keepAlive),
-    ),
-  }),
-}));
-
-vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-
-vi.mock("./environments", () => ({
-  useEnvironments: () => ({ environments: harness.environments }),
-}));
-
-vi.mock("./session", () => ({
-  useEnvironmentsWithScope: () => harness.readableHosts,
-}));
-
-const peerListAtoms = Atom.family((_id: EnvironmentId) =>
-  Atom.make<AsyncResult.AsyncResult<{ readonly links: ReadonlyArray<PeerLinkSummary> }, Error>>(
-    AsyncResult.initial(),
-  ).pipe(Atom.keepAlive),
-);
-
-vi.mock("./peerLinks", () => ({
-  peerLinkEnvironment: {
-    list: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
-      peerListAtoms(environmentId),
-  },
-}));
-
-import { appAtomRegistry } from "./atom-registry";
-import { useDefaultTaskboardEnvironmentId, useTaskboardPeerHosts } from "./taskboard";
+import { mergeTaskboardEnvironmentOptions } from "../features/taskboard/taskboard-mobile";
+import {
+  activeTaskboardHosts,
+  defaultTaskboardEnvironmentId,
+  taskboardPeerHosts,
+  type PeerLinkListAtomResult,
+} from "./taskboard.logic";
 
 const hostA = EnvironmentId.make("host-a");
 const hostB = EnvironmentId.make("host-b");
@@ -74,47 +24,41 @@ function sampleLink(environmentId: EnvironmentId, label: string): PeerLinkSummar
     access: "auto",
     status: "reachable",
     urls: [],
-    expiresAt: "2027-01-01T00:00:00.000Z",
+    linkedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+    expiresAt: DateTime.makeUnsafe("2027-01-01T00:00:00Z"),
+    lastReachedAt: null,
     lastError: null,
-  } as unknown as PeerLinkSummary;
+  };
 }
 
-describe("mobile taskboard state hooks", () => {
-  beforeEach(() => {
-    harness.environments = [];
-    harness.readableHosts = new Set([hostA, hostB]);
-    appAtomRegistry.set(peerListAtoms(hostA), AsyncResult.initial());
-    appAtomRegistry.set(peerListAtoms(hostB), AsyncResult.initial());
-  });
-
+describe("mobile taskboard environment selection", () => {
   it("retains cached peer links on transient failure and ignores reconnecting hosts for peerListsLoading", () => {
-    harness.environments = [
+    const environments = [
       {
         environmentId: hostA,
         label: "Studio",
         connection: { phase: "connected" },
-        serverConfig: { offersLinks: true },
       },
       {
         environmentId: hostB,
         label: "MacBook Air",
         connection: { phase: "reconnecting" },
-        serverConfig: { offersLinks: true },
       },
     ];
 
     const previousSuccess = AsyncResult.success({
       links: [sampleLink(peer1, "DESKTOP-M1U8AC")],
     });
-    appAtomRegistry.set(
-      peerListAtoms(hostA),
+    const results = new Map<EnvironmentId, PeerLinkListAtomResult>();
+    results.set(
+      hostA,
       AsyncResult.failureWithPrevious(Cause.fail(new Error("transient timeout")), {
         previous: Option.some(previousSuccess),
       }),
     );
-    appAtomRegistry.set(peerListAtoms(hostB), AsyncResult.initial());
+    results.set(hostB, AsyncResult.initial());
 
-    const result = useTaskboardPeerHosts();
+    const result = taskboardPeerHosts(environments, environments, results);
     expect(result.directEnvironments).toEqual([{ environmentId: hostA, label: "Studio" }]);
     expect(result.reconnectingDirectEnvironments).toEqual([
       { environmentId: hostB, label: "MacBook Air" },
@@ -125,43 +69,66 @@ describe("mobile taskboard state hooks", () => {
     ]);
   });
 
+  it.each(["connecting", "reconnecting"])(
+    "prefers a connected host when a %s host appears first with an equally ranked cached link",
+    (phase) => {
+      const environments = [
+        { environmentId: hostA, label: "Cached", connection: { phase } },
+        { environmentId: hostB, label: "Online", connection: { phase: "connected" } },
+      ];
+      const snapshot = AsyncResult.success({ links: [sampleLink(peer1, "Shared peer")] });
+      const results = new Map<EnvironmentId, PeerLinkListAtomResult>([
+        [
+          hostA,
+          AsyncResult.failureWithPrevious(Cause.fail(new Error("offline")), {
+            previous: Option.some(snapshot),
+          }),
+        ],
+        [hostB, snapshot],
+      ]);
+      const hosts = taskboardPeerHosts(environments, activeTaskboardHosts(environments), results);
+      expect(hosts.peerHosts.map((host) => host.hostEnvironmentId)).toEqual([hostB, hostA]);
+      expect(hosts.peerHosts[1]?.links).toEqual(snapshot.value.links);
+      const peer = mergeTaskboardEnvironmentOptions(hosts).find(
+        (entry) => entry.environmentId === peer1,
+      );
+      expect(peer?.hostEnvironmentId).toBe(hostB);
+    },
+  );
+
   it("prefers connected environments for default id and falls back to reconnecting before null", () => {
-    harness.environments = [
+    let environments = [
       {
         environmentId: hostA,
         label: "Studio",
         connection: { phase: "reconnecting" },
-        serverConfig: null,
       },
       {
         environmentId: hostB,
         label: "MacBook Air",
         connection: { phase: "connected" },
-        serverConfig: null,
       },
     ];
 
-    expect(useDefaultTaskboardEnvironmentId()).toBe(hostB);
-    expect(useDefaultTaskboardEnvironmentId(hostA)).toBe(hostA);
+    expect(defaultTaskboardEnvironmentId(environments)).toBe(hostB);
+    expect(defaultTaskboardEnvironmentId(environments, hostA)).toBe(hostA);
 
-    harness.environments = [
+    environments = [
       {
         environmentId: hostA,
         label: "Studio",
         connection: { phase: "reconnecting" },
-        serverConfig: null,
       },
     ];
-    expect(useDefaultTaskboardEnvironmentId()).toBe(hostA);
+    expect(defaultTaskboardEnvironmentId(environments)).toBe(hostA);
 
-    harness.environments = [
+    environments = [
       {
         environmentId: hostA,
         label: "Studio",
         connection: { phase: "offline" },
-        serverConfig: null,
       },
     ];
-    expect(useDefaultTaskboardEnvironmentId()).toBeNull();
+    expect(defaultTaskboardEnvironmentId(environments)).toBeNull();
   });
 });

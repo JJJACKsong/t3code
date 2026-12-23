@@ -7,7 +7,7 @@ import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorag
 
 const CLIENT_SETTINGS_STORAGE_KEY = "t3code:client-settings:v1";
 
-export const ZH_DEFAULT_MIGRATION_KEY = "t3code:zh-default-migrated:v1";
+const ZH_DEFAULT_MIGRATION_KEY = "t3code:zh-default-migrated:v1";
 const BrowserClientSettingsSchema = ClientSettingsSchema.mapFields((fields) => ({
   ...fields,
   language: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("zh"))),

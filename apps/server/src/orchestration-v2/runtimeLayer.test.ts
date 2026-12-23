@@ -508,6 +508,13 @@ const layerBaseRuntime = Layer.mergeAll(
 const layerScheduledTasksForCleanup = RuntimeLayer.layerScheduledTask.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerServerEnvironmentTest,
+      Layer.effect(
+        ServerEnvironment.ServerEnvironmentIdentity,
+        Effect.map(ServerEnvironment.ServerEnvironment, ({ getEnvironmentId }) => ({
+          getEnvironmentId,
+        })),
+      ).pipe(Layer.provide(layerServerEnvironmentTest)),
       ManagedPolicy.layerTest(),
       ServerSecretStore.layer,
       SecretResolver.layer,

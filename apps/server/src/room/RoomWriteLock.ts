@@ -28,7 +28,7 @@ export interface LocalWriteLockWaiter<T = unknown> {
   readonly payload: T;
 }
 
-export function canonicalizeWorkspacePath(rawPath: string): string {
+function canonicalizeWorkspacePath(rawPath: string): string {
   const resolved = NodePath.resolve(rawPath);
   let canonical = resolved;
   try {
@@ -75,7 +75,7 @@ export function canonicalizeWriteScopePath(
   return normalized;
 }
 
-export function normalizeWriteScopePath(rawScope: string | null | undefined): string | null {
+function normalizeWriteScopePath(rawScope: string | null | undefined): string | null {
   if (rawScope == null) return null;
   const trimmed = rawScope.trim().replace(/\\/g, "/");
   if (trimmed.length === 0 || trimmed === "." || trimmed === "./") return null;
@@ -162,7 +162,7 @@ export interface LocalWriteLockArbitrator {
   readonly clear: () => void;
 }
 
-export function makeLocalWriteLockArbitrator(): LocalWriteLockArbitrator {
+function makeLocalWriteLockArbitrator(): LocalWriteLockArbitrator {
   const holdersBySeat = new Map<RoomSeatId, LocalWriteLockHolder>();
   const waiters: LocalWriteLockWaiter[] = [];
 
