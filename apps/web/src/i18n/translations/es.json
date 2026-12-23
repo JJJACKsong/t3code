@@ -16503,6 +16503,7 @@
   ],
   "d7acad5dde4c1d1b": "Buscando una clave de API…",
   "8257030da7a4ad4e": "Modelo",
+  "8bb22b65fac5ef25": "No enabled models found on the selected environment.",
   "e3202f9db28aaf1c": [
     "Pide a un administrador de ",
     {
@@ -24029,6 +24030,12 @@
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
+  "f42836495b14c8be": "Inline context cannot be sent through room routing",
+  "27705be9e2856096": [
+    "Remove terminal, review, annotation, thread, or environment context, or open @",
+    ["name"],
+    " directly."
+  ],
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
   "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
   "1774ab1bf4f8947d": "Ancho de panel compartido",

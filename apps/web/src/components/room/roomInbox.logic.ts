@@ -6,6 +6,7 @@ export {
   isImageArtifactRef,
   projectRoomTimeline,
   projectSidebarRoomGrouping,
+  promptContainsRoomMention,
   resolveRoomDirectSendTarget,
   selectAttentionSeats,
   selectTurnSummaryCards,

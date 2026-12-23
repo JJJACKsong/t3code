@@ -302,7 +302,7 @@ import {
 import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
 import { roomsEnvironment } from "../../state/rooms";
-import { resolveRoomDirectSendTarget } from "../room/roomInbox.logic";
+import { promptContainsRoomMention, resolveRoomDirectSendTarget } from "../room/roomInbox.logic";
 import type { RoomSeatId } from "@t3tools/contracts";
 import {
   getComposerPromptLengthValidationMessage,
@@ -1399,11 +1399,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [selectedRoomSeatSelection, setSelectedRoomSeatSelection] = useState<{
     readonly threadId: ThreadId | null;
     readonly seatId: RoomSeatId | null;
-  }>({ threadId: activeThreadId, seatId: null });
-  const selectedRoomSeatId =
-    selectedRoomSeatSelection.threadId === activeThreadId ? selectedRoomSeatSelection.seatId : null;
+    readonly source: "manual" | "mention";
+    readonly handle: string | null;
+  }>({ threadId: activeThreadId, seatId: null, source: "manual", handle: null });
+  const selectedRoomSeatId = (() => {
+    if (selectedRoomSeatSelection.threadId !== activeThreadId) return null;
+    if (
+      selectedRoomSeatSelection.source === "mention" &&
+      selectedRoomSeatSelection.handle !== null &&
+      !promptContainsRoomMention(prompt, selectedRoomSeatSelection.handle)
+    ) {
+      return null;
+    }
+    return selectedRoomSeatSelection.seatId;
+  })();
   const setSelectedRoomSeatId = (seatId: RoomSeatId | null) => {
-    setSelectedRoomSeatSelection({ threadId: activeThreadId, seatId });
+    setSelectedRoomSeatSelection({
+      threadId: activeThreadId,
+      seatId,
+      source: "manual",
+      handle: null,
+    });
+  };
+  const setMentionRoomSeatId = (seatId: RoomSeatId | null, handle: string | null) => {
+    setSelectedRoomSeatSelection({
+      threadId: activeThreadId,
+      seatId,
+      source: seatId === null ? "manual" : "mention",
+      handle: seatId === null ? null : handle,
+    });
   };
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const activeRoomTarget =
@@ -2690,7 +2714,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
     if (item.type === "room-seat") {
-      setSelectedRoomSeatId(item.threadId === activeThreadId ? null : item.seatId);
+      if (item.threadId === activeThreadId) {
+        setSelectedRoomSeatId(null);
+      } else {
+        setMentionRoomSeatId(item.seatId, item.handle);
+      }
       const replacement = `@${item.handle} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
@@ -3152,6 +3180,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeThreadId !== null &&
       !activePendingProgress &&
       !isEditingQueuedMessage &&
+      hasInlineDraftContext &&
+      (promptRef.current.trim().length > 0 ||
+        composerImagesRef.current.length > 0 ||
+        composerFilesRef.current.length > 0)
+    ) {
+      event?.preventDefault();
+      toastManager.add({
+        type: "warning",
+        title: gt`Inline context cannot be sent through room routing`,
+        description: gt`Remove terminal, review, annotation, thread, or environment context, or open @${{ name: activeRoomTarget.name || activeRoomTarget.handle }} directly.`,
+      });
+      return false;
+    }
+    if (
+      activeRoomTarget !== null &&
+      activeRoom.roomId !== null &&
+      (activeRoomTarget.isRedirected || roomGroupChatActive) &&
+      activeThreadId !== null &&
+      !activePendingProgress &&
+      !isEditingQueuedMessage &&
       !hasInlineDraftContext &&
       (promptRef.current.trim().length > 0 ||
         composerImagesRef.current.length > 0 ||
@@ -3160,6 +3208,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const targetSeat = roomSeats.find((seat) => seat.seatId === activeRoomTarget.seatId);
       if (targetSeat) {
         event?.preventDefault();
+        const wasMentionRoute = selectedRoomSeatSelection.source === "mention";
         const draftImages = [...composerImagesRef.current];
         const draftFiles = [...composerFilesRef.current];
         const directAttachments =
@@ -3184,6 +3233,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             setComposerDraftPrompt(composerDraftTarget, "");
             promptRef.current = "";
             setComposerCursor(0);
+          }
+          if (wasMentionRoute) {
+            setSelectedRoomSeatSelection({
+              threadId: activeThreadId,
+              seatId: null,
+              source: "manual",
+              handle: null,
+            });
           }
           for (const img of draftImages) {
             removeComposerDraftImage(attachmentDraftTarget, img.id);

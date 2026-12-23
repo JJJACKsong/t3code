@@ -218,6 +218,8 @@ export const ProjectRoomSeat = Schema.Struct({
   handoffPendingSeq: Schema.optional(Schema.NullOr(NonNegativeInt)),
   pendingHandoffMode: Schema.optional(Schema.NullOr(Schema.Literals(["handoff", "clean"]))),
   pendingHandoffNote: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingHandoffIsAuto: Schema.optional(Schema.Boolean),
+  pendingHandoffRotationReason: Schema.optional(Schema.NullOr(Schema.String)),
   pendingHandoffCard: Schema.optional(Schema.NullOr(SeatHandoffCardInput)),
   pendingHandoffArtifactRefs: Schema.optional(Schema.NullOr(Schema.Array(ProjectRoomArtifactRef))),
   suppressNextDelta: Schema.optional(Schema.Boolean),

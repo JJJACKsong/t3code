@@ -732,6 +732,7 @@ export const OrchestratorMcpThreadInterruptResult = Schema.Struct({
     Schema.Literal("no_active_run"),
     Schema.Literals(["completed", "failed", "cancelled", "interrupted", "rolled_back"]),
   ]),
+  cancelledQueuedCount: Schema.optional(NonNegativeInt),
 });
 export type OrchestratorMcpThreadInterruptResult = typeof OrchestratorMcpThreadInterruptResult.Type;
 

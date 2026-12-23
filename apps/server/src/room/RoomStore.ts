@@ -95,6 +95,8 @@ CREATE TABLE IF NOT EXISTS project_room_seats (
   handoff_pending_seq INTEGER,
   pending_handoff_mode TEXT,
   pending_handoff_note TEXT,
+  pending_handoff_is_auto INTEGER NOT NULL DEFAULT 0,
+  pending_handoff_rotation_reason TEXT,
   pending_handoff_card_json TEXT,
   pending_handoff_artifact_refs_json TEXT,
   suppress_next_delta INTEGER NOT NULL DEFAULT 0,
@@ -197,9 +199,24 @@ CREATE TABLE IF NOT EXISTS project_room_dispatches (
   client_request_id TEXT,
   reported INTEGER NOT NULL DEFAULT 0,
   fallback_sent INTEGER NOT NULL DEFAULT 0,
+  fallback_delivered INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   completed_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS project_room_scheduled_triggers (
+  room_id TEXT NOT NULL REFERENCES project_rooms(id) ON DELETE CASCADE,
+  command_id TEXT NOT NULL,
+  round INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  run_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (room_id, command_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_room_scheduled_triggers_status
+  ON project_room_scheduled_triggers(room_id, status, updated_at);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_dispatches_run_id
   ON project_room_dispatches(room_id, run_id)
@@ -263,6 +280,8 @@ interface SeatRow {
   readonly handoff_pending_seq?: number | null;
   readonly pending_handoff_mode?: string | null;
   readonly pending_handoff_note?: string | null;
+  readonly pending_handoff_is_auto?: number | null;
+  readonly pending_handoff_rotation_reason?: string | null;
   readonly pending_handoff_card_json?: string | null;
   readonly pending_handoff_artifact_refs_json?: string | null;
   readonly suppress_next_delta?: number | null;
@@ -407,6 +426,7 @@ interface RoomDispatchRow {
   readonly client_request_id: string | null;
   readonly reported: number;
   readonly fallback_sent: number;
+  readonly fallback_delivered?: number;
   readonly created_at: string;
   readonly completed_at: string | null;
 }
@@ -423,6 +443,7 @@ export interface RoomDispatchRecord {
   readonly clientRequestId: string | null;
   readonly reported: boolean;
   readonly fallbackSent: boolean;
+  readonly fallbackDelivered: boolean;
   readonly createdAt: IsoDateTime;
   readonly completedAt: IsoDateTime | null;
 }
@@ -440,6 +461,7 @@ function mapRoomDispatch(row: RoomDispatchRow): RoomDispatchRecord {
     clientRequestId: row.client_request_id ?? null,
     reported: row.reported !== 0,
     fallbackSent: row.fallback_sent !== 0,
+    fallbackDelivered: (row.fallback_delivered ?? 0) !== 0,
     createdAt: row.created_at as IsoDateTime,
     completedAt: row.completed_at === null ? null : (row.completed_at as IsoDateTime),
   };
@@ -506,6 +528,8 @@ function mapSeat(row: SeatRow): ProjectRoomSeat {
     handoffPendingSeq: row.handoff_pending_seq ?? null,
     pendingHandoffMode: pendingMode,
     pendingHandoffNote: row.pending_handoff_note ?? null,
+    pendingHandoffIsAuto: (row.pending_handoff_is_auto ?? 0) !== 0,
+    pendingHandoffRotationReason: row.pending_handoff_rotation_reason ?? null,
     pendingHandoffCard: parseJsonOrNull<SeatHandoffCardInput>(row.pending_handoff_card_json),
     pendingHandoffArtifactRefs: parseJsonOrNull<ProjectRoomArtifactRef[]>(
       row.pending_handoff_artifact_refs_json,
@@ -762,6 +786,37 @@ export interface RoomStoreShape {
     readonly roomId: RoomId;
     readonly now: IsoDateTime;
   }) => Effect.Effect<ProjectRoom, ProjectRoomError>;
+  readonly reserveScheduledRound: (input: {
+    readonly roomId: RoomId;
+    readonly commandId: string;
+    readonly now: IsoDateTime;
+    readonly staleBeforeIso: IsoDateTime;
+  }) => Effect.Effect<
+    | { readonly status: "reserved"; readonly room: ProjectRoom; readonly round: number }
+    | {
+        readonly status: "already_triggered";
+        readonly round: number;
+        readonly runId: string | null;
+      }
+    | { readonly status: "already_reserved"; readonly round: number }
+    | { readonly status: "busy" },
+    ProjectRoomError
+  >;
+  readonly finalizeScheduledRound: (input: {
+    readonly roomId: RoomId;
+    readonly commandId: string;
+    readonly runId: string | null;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly releaseScheduledRound: (input: {
+    readonly roomId: RoomId;
+    readonly commandId: string;
+    readonly now: IsoDateTime;
+  }) => Effect.Effect<void, ProjectRoomError>;
+  readonly findEntryById: (
+    roomId: RoomId,
+    entryId: RoomEntryId,
+  ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
   readonly appendEntry: (
     input: AppendRoomEntryInput,
   ) => Effect.Effect<ProjectRoomEntry, ProjectRoomError>;
@@ -880,6 +935,8 @@ export interface RoomStoreShape {
     readonly seatId: RoomSeatId;
     readonly mode: "handoff" | "clean" | null;
     readonly note?: string | null | undefined;
+    readonly isAuto?: boolean | undefined;
+    readonly rotationReason?: string | null | undefined;
     readonly handoffCard?: SeatHandoffCardInput | null | undefined;
     readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | null | undefined;
   }) => Effect.Effect<void, ProjectRoomError>;
@@ -888,6 +945,8 @@ export interface RoomStoreShape {
     readonly seatId: RoomSeatId;
     readonly mode: "handoff" | "clean";
     readonly note?: string | null | undefined;
+    readonly isAuto?: boolean | undefined;
+    readonly rotationReason?: string | null | undefined;
     readonly handoffCard?: SeatHandoffCard | null | undefined;
     readonly pendingCardInput?: SeatHandoffCardInput | null | undefined;
     readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | null | undefined;
@@ -1050,7 +1109,18 @@ export interface RoomStoreShape {
     readonly runId: string;
     readonly completedAt: IsoDateTime;
   }) => Effect.Effect<RoomDispatchRecord | null, ProjectRoomError>;
+  readonly markFallbackDispatchDelivered: (input: {
+    readonly id: string;
+    readonly completedAt: IsoDateTime;
+  }) => Effect.Effect<void, ProjectRoomError>;
   readonly releaseFallbackDispatchClaim: (id: string) => Effect.Effect<void, ProjectRoomError>;
+  readonly listUnsettledDispatchesForSeat: (input: {
+    readonly roomId: RoomId;
+    readonly seatId: RoomSeatId;
+  }) => Effect.Effect<ReadonlyArray<RoomDispatchRecord>, ProjectRoomError>;
+  readonly listUnsettledDispatches: (
+    roomId: RoomId,
+  ) => Effect.Effect<ReadonlyArray<RoomDispatchRecord>, ProjectRoomError>;
 }
 
 export class RoomStore extends Context.Service<RoomStore, RoomStoreShape>()("t3/room/RoomStore") {}
@@ -1148,6 +1218,27 @@ export function makeRoomStoreFromDatabase(
   }
   if (!seatColumns.has("pending_handoff_note")) {
     db.exec("ALTER TABLE project_room_seats ADD COLUMN pending_handoff_note TEXT;");
+  }
+  if (!seatColumns.has("pending_handoff_is_auto")) {
+    db.exec(
+      "ALTER TABLE project_room_seats ADD COLUMN pending_handoff_is_auto INTEGER NOT NULL DEFAULT 0;",
+    );
+  }
+  if (!seatColumns.has("pending_handoff_rotation_reason")) {
+    db.exec("ALTER TABLE project_room_seats ADD COLUMN pending_handoff_rotation_reason TEXT;");
+  }
+  const dispatchColumns = new Set(
+    (
+      db.prepare("PRAGMA table_info(project_room_dispatches)").all() as unknown as Array<{
+        readonly name: string;
+      }>
+    ).map((col) => col.name),
+  );
+  if (!dispatchColumns.has("fallback_delivered")) {
+    db.exec(
+      "ALTER TABLE project_room_dispatches ADD COLUMN fallback_delivered INTEGER NOT NULL DEFAULT 0;",
+    );
+    db.exec("UPDATE project_room_dispatches SET fallback_delivered = 1 WHERE fallback_sent = 1;");
   }
   if (!seatColumns.has("suppress_next_delta")) {
     db.exec(
@@ -1892,36 +1983,48 @@ export function makeRoomStoreFromDatabase(
             });
           }
           const separator = "\n\n---\n";
+          const pinMarker = "[自动进度] ";
+          const rawAddition = input.entryText.trim();
+          const addition = rawAddition.startsWith(pinMarker)
+            ? rawAddition
+            : `${pinMarker}${rawAddition}`;
           const current = existing.whiteboard.trim();
-          const addition = input.entryText.trim();
           let nextBoard: string;
           if (!current) {
-            nextBoard = addition.slice(0, input.maxChars);
+            if (addition.length > input.maxChars) {
+              throw new ProjectRoomError({
+                code: "invalid_input",
+                message: `白板空间不足：单条进度超出 ${input.maxChars} 字符上限，已拒绝追加。`,
+              });
+            }
+            nextBoard = addition;
           } else {
-            const firstSep = current.indexOf(separator);
-            const pinnedHeader = firstSep >= 0 ? current.slice(0, firstSep) : current;
-            const pinBody = firstSep >= 0 ? current.slice(firstSep + separator.length) : "";
-            const pins = pinBody
+            const sections = current
               .split(separator)
-              .map((p) => p.trim())
-              .filter((p) => p.length > 0);
-            pins.push(addition);
-            let combined = `${pinnedHeader}${separator}${pins.join(separator)}`;
-            while (combined.length > input.maxChars && pins.length > 1) {
-              pins.shift();
-              combined = `${pinnedHeader}${separator}${pins.join(separator)}`;
+              .map((s) => s.trim())
+              .filter((s) => s.length > 0);
+            const manualSections: string[] = [];
+            const autoSections: string[] = [];
+            for (const section of sections) {
+              if (section.startsWith(pinMarker)) {
+                autoSections.push(section);
+              } else {
+                manualSections.push(section);
+              }
+            }
+            autoSections.push(addition);
+            let combined = [...manualSections, ...autoSections].join(separator);
+            while (combined.length > input.maxChars && autoSections.length > 1) {
+              autoSections.shift();
+              combined = [...manualSections, ...autoSections].join(separator);
             }
             if (combined.length > input.maxChars) {
-              const reserve = Math.min(pinnedHeader.length, Math.floor(input.maxChars * 0.5));
-              const keptHeader = pinnedHeader.slice(0, reserve);
-              const remaining = Math.max(0, input.maxChars - keptHeader.length - separator.length);
-              nextBoard =
-                remaining > 0
-                  ? `${keptHeader}${separator}${addition.slice(0, remaining)}`
-                  : addition.slice(0, input.maxChars);
-            } else {
-              nextBoard = combined;
+              throw new ProjectRoomError({
+                code: "invalid_input",
+                message: `白板空间不足：保留人工正文后无法追加新进度（超过 ${input.maxChars} 字符上限），请先手动精简白板。`,
+              });
             }
+            nextBoard = combined;
           }
           db.prepare(
             `UPDATE project_rooms
@@ -1960,6 +2063,103 @@ export function makeRoomStoreFromDatabase(
           db.exec("ROLLBACK");
           throw error;
         }
+      }),
+
+    reserveScheduledRound: (input) =>
+      runSync("reserveScheduledRound", () => {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const existing = readRoom(input.roomId);
+          if (!existing) {
+            throw new ProjectRoomError({
+              code: "not_found",
+              message: `Room ${input.roomId} not found.`,
+            });
+          }
+          const sameTrigger = db
+            .prepare(
+              `SELECT round, status, run_id
+               FROM project_room_scheduled_triggers
+               WHERE room_id = ? AND command_id = ?`,
+            )
+            .get(input.roomId, input.commandId) as
+            | { readonly round: number; readonly status: string; readonly run_id: string | null }
+            | undefined;
+          if (sameTrigger !== undefined) {
+            if (sameTrigger.status === "triggered") {
+              db.exec("COMMIT");
+              return {
+                status: "already_triggered" as const,
+                round: sameTrigger.round,
+                runId: sameTrigger.run_id ?? null,
+              };
+            }
+            if (sameTrigger.status === "reserved") {
+              db.exec("COMMIT");
+              return {
+                status: "already_reserved" as const,
+                round: sameTrigger.round,
+              };
+            }
+          }
+          const activeReservation = db
+            .prepare(
+              `SELECT command_id
+               FROM project_room_scheduled_triggers
+               WHERE room_id = ? AND status = 'reserved' AND updated_at >= ?
+               LIMIT 1`,
+            )
+            .get(input.roomId, input.staleBeforeIso) as { readonly command_id: string } | undefined;
+          if (activeReservation !== undefined) {
+            db.exec("COMMIT");
+            return { status: "busy" as const };
+          }
+          db.prepare(
+            `UPDATE project_rooms
+             SET hops_used = 0, current_round = current_round + 1, updated_at = ?
+             WHERE id = ?`,
+          ).run(input.now, input.roomId);
+          const updated = readRoom(input.roomId)!;
+          const nextRound = updated.currentRound ?? 1;
+          db.prepare(
+            `INSERT INTO project_room_scheduled_triggers
+               (room_id, command_id, round, status, run_id, created_at, updated_at)
+             VALUES (?, ?, ?, 'reserved', NULL, ?, ?)
+             ON CONFLICT(room_id, command_id)
+             DO UPDATE SET round = excluded.round, status = 'reserved', run_id = NULL, updated_at = excluded.updated_at`,
+          ).run(input.roomId, input.commandId, nextRound, input.now, input.now);
+          db.exec("COMMIT");
+          return { status: "reserved" as const, room: updated, round: nextRound };
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      }),
+
+    finalizeScheduledRound: (input) =>
+      runSync("finalizeScheduledRound", () => {
+        db.prepare(
+          `UPDATE project_room_scheduled_triggers
+           SET status = 'triggered', run_id = ?, updated_at = ?
+           WHERE room_id = ? AND command_id = ?`,
+        ).run(input.runId, input.now, input.roomId, input.commandId);
+      }),
+
+    releaseScheduledRound: (input) =>
+      runSync("releaseScheduledRound", () => {
+        db.prepare(
+          `UPDATE project_room_scheduled_triggers
+           SET status = 'failed', updated_at = ?
+           WHERE room_id = ? AND command_id = ? AND status = 'reserved'`,
+        ).run(input.now, input.roomId, input.commandId);
+      }),
+
+    findEntryById: (roomId, entryId) =>
+      runSync("findEntryById", () => {
+        const row = db
+          .prepare("SELECT * FROM project_room_entries WHERE room_id = ? AND id = ? LIMIT 1")
+          .get(roomId, entryId) as EntryRow | undefined;
+        return row ? mapEntry(row) : null;
       }),
 
     appendEntry: Effect.fn("RoomStore.appendEntry")(function* (input) {
@@ -2471,8 +2671,18 @@ export function makeRoomStoreFromDatabase(
 
     setSeatPendingHandoff: (input) =>
       runSync("setSeatPendingHandoff", () => {
-        const sets: string[] = ["pending_handoff_mode = ?", "pending_handoff_note = ?"];
-        const params: (string | null)[] = [input.mode, input.note ?? null];
+        const sets: string[] = [
+          "pending_handoff_mode = ?",
+          "pending_handoff_note = ?",
+          "pending_handoff_is_auto = ?",
+          "pending_handoff_rotation_reason = ?",
+        ];
+        const params: (string | number | null)[] = [
+          input.mode,
+          input.mode === null ? null : (input.note ?? null),
+          input.mode === null ? 0 : input.isAuto === true ? 1 : 0,
+          input.mode === null ? null : (input.rotationReason ?? null),
+        ];
         if (input.mode === null) {
           sets.push(
             "pending_handoff_card_json = NULL",
@@ -2513,12 +2723,16 @@ export function makeRoomStoreFromDatabase(
           const sets: string[] = [
             "pending_handoff_mode = ?",
             "pending_handoff_note = ?",
+            "pending_handoff_is_auto = ?",
+            "pending_handoff_rotation_reason = ?",
             "pending_handoff_card_json = ?",
             "pending_handoff_artifact_refs_json = ?",
           ];
-          const params: (string | null)[] = [
+          const params: (string | number | null)[] = [
             input.mode,
             input.note ?? null,
+            input.isAuto === true ? 1 : 0,
+            input.rotationReason ?? null,
             input.pendingCardInput == null ? null : JSON.stringify(input.pendingCardInput),
             input.artifactRefs == null ? null : JSON.stringify(input.artifactRefs),
           ];
@@ -2742,6 +2956,8 @@ export function makeRoomStoreFromDatabase(
           sets.push(
             "pending_handoff_mode = NULL",
             "pending_handoff_note = NULL",
+            "pending_handoff_is_auto = 0",
+            "pending_handoff_rotation_reason = NULL",
             "pending_handoff_card_json = NULL",
             "pending_handoff_artifact_refs_json = NULL",
           );
@@ -2819,6 +3035,8 @@ export function makeRoomStoreFromDatabase(
                      handoff_pending_seq = NULL,
                      pending_handoff_mode = NULL,
                      pending_handoff_note = NULL,
+                     pending_handoff_is_auto = 0,
+                     pending_handoff_rotation_reason = NULL,
                      pending_handoff_card_json = NULL,
                      pending_handoff_artifact_refs_json = NULL,
                      handoff_card_json = ?,
@@ -2854,6 +3072,8 @@ export function makeRoomStoreFromDatabase(
                      handoff_pending_seq = NULL,
                      pending_handoff_mode = NULL,
                      pending_handoff_note = NULL,
+                     pending_handoff_is_auto = 0,
+                     pending_handoff_rotation_reason = NULL,
                      pending_handoff_card_json = NULL,
                      pending_handoff_artifact_refs_json = NULL,
                      last_active_at = ?,
@@ -3124,6 +3344,7 @@ export function makeRoomStoreFromDatabase(
     markSeatDispatchesReported: (input) =>
       runSync("markSeatDispatchesReported", () => {
         if (input.runId != null) {
+          // Strict runId match: 0 changes means duplicate/already-reported; NEVER spill onto another dispatch.
           const byRun = db
             .prepare(
               `UPDATE project_room_dispatches
@@ -3131,12 +3352,12 @@ export function makeRoomStoreFromDatabase(
                WHERE room_id = ? AND seat_id = ? AND run_id = ? AND reported = 0`,
             )
             .run(input.roomId, input.seatId, input.runId);
-          if (Number(byRun.changes) > 0) return Number(byRun.changes);
+          return Number(byRun.changes);
         }
         const latest = db
           .prepare(
             `SELECT id FROM project_room_dispatches
-             WHERE room_id = ? AND seat_id = ? AND reported = 0
+             WHERE room_id = ? AND seat_id = ? AND run_id IS NULL AND reported = 0
              ORDER BY created_at DESC, rowid DESC
              LIMIT 1`,
           )
@@ -3163,7 +3384,7 @@ export function makeRoomStoreFromDatabase(
             row = db
               .prepare(
                 `SELECT * FROM project_room_dispatches
-                 WHERE room_id = ? AND seat_id = ? AND run_id IS NULL AND reported = 0 AND fallback_sent = 0
+                 WHERE room_id = ? AND seat_id = ? AND run_id IS NULL AND reported = 0 AND fallback_sent = 0 AND fallback_delivered = 0
                  ORDER BY created_at DESC, rowid DESC
                  LIMIT 1`,
               )
@@ -3181,7 +3402,7 @@ export function makeRoomStoreFromDatabase(
             .prepare(
               `UPDATE project_room_dispatches
                SET fallback_sent = 1, completed_at = ?
-               WHERE id = ? AND reported = 0 AND fallback_sent = 0
+               WHERE id = ? AND reported = 0 AND fallback_sent = 0 AND fallback_delivered = 0
                RETURNING *`,
             )
             .get(input.completedAt, row.id) as unknown as RoomDispatchRow | undefined;
@@ -3193,11 +3414,46 @@ export function makeRoomStoreFromDatabase(
         }
       }),
 
+    markFallbackDispatchDelivered: (input) =>
+      runSync("markFallbackDispatchDelivered", () => {
+        db.prepare(
+          `UPDATE project_room_dispatches
+           SET fallback_sent = 1, fallback_delivered = 1, completed_at = COALESCE(completed_at, ?)
+           WHERE id = ?`,
+        ).run(input.completedAt, input.id);
+      }),
+
     releaseFallbackDispatchClaim: (id) =>
       runSync("releaseFallbackDispatchClaim", () => {
         db.prepare(
-          "UPDATE project_room_dispatches SET fallback_sent = 0, completed_at = NULL WHERE id = ?",
+          `UPDATE project_room_dispatches
+           SET fallback_sent = 0, completed_at = NULL
+           WHERE id = ? AND fallback_delivered = 0`,
         ).run(id);
+      }),
+
+    listUnsettledDispatchesForSeat: (input) =>
+      runSync("listUnsettledDispatchesForSeat", () => {
+        const rows = db
+          .prepare(
+            `SELECT * FROM project_room_dispatches
+             WHERE room_id = ? AND seat_id = ? AND run_id IS NOT NULL AND reported = 0 AND fallback_delivered = 0
+             ORDER BY created_at ASC, rowid ASC`,
+          )
+          .all(input.roomId, input.seatId) as unknown as RoomDispatchRow[];
+        return rows.map(mapRoomDispatch);
+      }),
+
+    listUnsettledDispatches: (roomId) =>
+      runSync("listUnsettledDispatches", () => {
+        const rows = db
+          .prepare(
+            `SELECT * FROM project_room_dispatches
+             WHERE room_id = ? AND run_id IS NOT NULL AND reported = 0 AND fallback_delivered = 0
+             ORDER BY created_at ASC, rowid ASC`,
+          )
+          .all(roomId) as unknown as RoomDispatchRow[];
+        return rows.map(mapRoomDispatch);
       }),
   };
 }

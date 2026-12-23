@@ -16543,6 +16543,7 @@
   ],
   "d7acad5dde4c1d1b": "Verificando se há uma chave de API…",
   "8257030da7a4ad4e": "Modelo",
+  "8bb22b65fac5ef25": "No enabled models found on the selected environment.",
   "e3202f9db28aaf1c": [
     "Peça a um administrador de ",
     {
@@ -24038,6 +24039,12 @@
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
+  "f42836495b14c8be": "Inline context cannot be sent through room routing",
+  "27705be9e2856096": [
+    "Remove terminal, review, annotation, thread, or environment context, or open @",
+    ["name"],
+    " directly."
+  ],
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
   "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
   "1774ab1bf4f8947d": "Largura de painel compartilhada",

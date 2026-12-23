@@ -31,6 +31,8 @@ const LEAD_SEAT_ID = RoomSeatId.make("seat:lead");
 
 function makeSnapshot(overrides?: {
   readonly title?: string;
+  readonly whiteboard?: string;
+  readonly whiteboardVersion?: number;
   readonly entries?: ReadonlyArray<ProjectRoomEntry>;
   readonly ownerLastReadSeq?: number;
   readonly latestSeq?: number;
@@ -70,9 +72,9 @@ function makeSnapshot(overrides?: {
       leadSeatId: LEAD_SEAT_ID,
       leadThreadId: LEAD_THREAD_ID,
       directoryVersion: 1,
-      whiteboardVersion: 1,
+      whiteboardVersion: overrides?.whiteboardVersion ?? 1,
       ownerLastReadSeq: overrides?.ownerLastReadSeq ?? 0,
-      whiteboard: "Goals",
+      whiteboard: overrides?.whiteboard ?? "Goals",
       rules: "",
       wakePolicy: "bench_only",
       hopBudgetPerHumanTurn: overrides?.hopBudgetPerHumanTurn ?? 4,
@@ -273,4 +275,32 @@ it("renders sidebar member permission badge, watermark percent, and unknown usag
   await expect.element(screen.getByText("@coder")).toBeVisible();
   await expect.element(screen.getByText("Worktree")).toBeVisible();
   await expect.element(screen.getByText("? · G1")).toBeVisible();
+});
+
+it("keeps frozen whiteboard draft when remote whiteboard updates until Reload latest is clicked", async () => {
+  await using screen = await render(
+    <RoomGroupChatView
+      environmentId={ENV_ID}
+      detail={makeSnapshot({ whiteboard: "Manual V1", whiteboardVersion: 1 })}
+      canOperate
+      onOpenThread={() => {}}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: /Whiteboard/i }));
+  const textarea = screen.getByRole("textbox");
+  await expect.element(textarea).toHaveValue("Manual V1");
+
+  await screen.rerender(
+    <RoomGroupChatView
+      environmentId={ENV_ID}
+      detail={makeSnapshot({ whiteboard: "Member V2", whiteboardVersion: 2 })}
+      canOperate
+      onOpenThread={() => {}}
+    />,
+  );
+  await expect.element(textarea).toHaveValue("Manual V1");
+
+  await userEvent.click(screen.getByRole("button", { name: /Reload latest/i }));
+  await expect.element(textarea).toHaveValue("Member V2");
 });

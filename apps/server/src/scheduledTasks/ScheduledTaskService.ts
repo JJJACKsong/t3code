@@ -1555,7 +1555,9 @@ export const layer = Layer.effect(
           const roomStartedAt = yield* localNow;
           const roomFireKey =
             webhook === undefined
-              ? directRunFireKey(active.id, startedAt, trigger)
+              ? trigger === "scheduled" && active.nextRunAt != null
+                ? `${active.id}:planned:${active.nextRunAt}`
+                : directRunFireKey(active.id, startedAt, trigger)
               : `${active.id}:webhook:${webhook.deliveryId}`;
           const roomCommandId = CommandId.make(`scheduled-task:${roomFireKey}`);
           const roomMessageId = MessageId.make(`scheduled-task-message:${roomFireKey}`);

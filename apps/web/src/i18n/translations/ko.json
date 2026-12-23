@@ -15591,6 +15591,7 @@
   ],
   "d7acad5dde4c1d1b": "API 키를 확인하는 중…",
   "8257030da7a4ad4e": "모델",
+  "8bb22b65fac5ef25": "No enabled models found on the selected environment.",
   "e3202f9db28aaf1c": [
     {
       "i": 1,
@@ -22804,6 +22805,12 @@
   ],
   "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",
   "c626556267b04869": "받아쓰기 내용이 전송되지 않았습니다. 원래 초안에서 키를 안전하게 저장하거나 삭제한 후 다시 보내세요.",
+  "f42836495b14c8be": "Inline context cannot be sent through room routing",
+  "27705be9e2856096": [
+    "Remove terminal, review, annotation, thread, or environment context, or open @",
+    ["name"],
+    " directly."
+  ],
   "215ec8bfe5df602c": "스킬 지침을 아직 이 메시지에 삽입하는 중입니다.",
   "3f03e263cdc77407": "초안에 표시되면 다시 보내세요.",
   "1774ab1bf4f8947d": "공유 패널 너비",

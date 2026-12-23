@@ -16588,6 +16588,7 @@
   ],
   "d7acad5dde4c1d1b": "Recherche d’une clé API…",
   "8257030da7a4ad4e": "Modèle",
+  "8bb22b65fac5ef25": "No enabled models found on the selected environment.",
   "e3202f9db28aaf1c": [
     "Demandez à un administrateur de ",
     {
@@ -24137,6 +24138,12 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
+  "f42836495b14c8be": "Inline context cannot be sent through room routing",
+  "27705be9e2856096": [
+    "Remove terminal, review, annotation, thread, or environment context, or open @",
+    ["name"],
+    " directly."
+  ],
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
   "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
   "1774ab1bf4f8947d": "Largeur de panneau partagée",

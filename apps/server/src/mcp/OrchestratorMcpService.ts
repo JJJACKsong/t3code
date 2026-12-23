@@ -4507,10 +4507,20 @@ const make = Effect.gen(function* () {
               event.payload.type === "run_interrupt_request" &&
               event.payload.providerTurnId !== null),
         )?.event.runId;
+        const cancelledQueuedCount = stopped.storedEvents.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.status === "interrupted" &&
+            event.runId !== interrupted,
+        ).length;
         return {
           threadId: input.threadId,
           runId: interrupted ?? null,
-          status: interrupted === undefined ? "no_active_run" : "interrupt_requested",
+          status:
+            interrupted === undefined && cancelledQueuedCount === 0
+              ? "no_active_run"
+              : "interrupt_requested",
+          ...(cancelledQueuedCount > 0 ? { cancelledQueuedCount } : {}),
         } satisfies OrchestratorMcpThreadInterruptResult;
       }
       const result = yield* threadManagement

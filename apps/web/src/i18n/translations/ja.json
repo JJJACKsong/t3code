@@ -15675,6 +15675,7 @@
   ],
   "d7acad5dde4c1d1b": "API キーを確認しています…",
   "8257030da7a4ad4e": "モデル",
+  "8bb22b65fac5ef25": "No enabled models found on the selected environment.",
   "e3202f9db28aaf1c": [
     {
       "i": 1,
@@ -22968,6 +22969,12 @@
   ],
   "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
   "c626556267b04869": "音声入力は送信されませんでした。元の下書きのキーを安全に保存するか削除してから、もう一度送信してください。",
+  "f42836495b14c8be": "Inline context cannot be sent through room routing",
+  "27705be9e2856096": [
+    "Remove terminal, review, annotation, thread, or environment context, or open @",
+    ["name"],
+    " directly."
+  ],
   "215ec8bfe5df602c": "スキルの指示をまだこのメッセージに挿入しています。",
   "3f03e263cdc77407": "下書きに表示されたら、もう一度送信してください。",
   "1774ab1bf4f8947d": "パネル幅の共有",

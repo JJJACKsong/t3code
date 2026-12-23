@@ -160,6 +160,16 @@ export interface DirectSendTarget {
  * Defaults to the active thread so ordinary sends never jump; selecting another seat
  * redirects directly to that seat's native thread without waking the lead.
  */
+export function promptContainsRoomMention(prompt: string, handle: string): boolean {
+  if (!handle) return false;
+  const escaped = handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(
+    `(?:^|[\\s(\\[{"'，,。：:;、])@${escaped}(?=$|[\\s),.;:!?，。：；、])`,
+    "i",
+  );
+  return pattern.test(prompt);
+}
+
 export function resolveRoomDirectSendTarget(input: {
   readonly activeThreadId: ThreadId;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;

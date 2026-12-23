@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -319,21 +320,33 @@ export function makeRoomWorkflowBridge(deps: {
     readonly roomId: RoomId;
     readonly status?: WorkflowRun["status"] | undefined;
     readonly limit?: number | undefined;
+    readonly includeAll?: boolean | undefined;
+    readonly throwOnLookupError?: boolean | undefined;
   }) {
     yield* requireRoom(input.roomId);
     const links = yield* deps.roomStore.listRoomWorkflowLinks(input.roomId);
-    const limit = Math.max(1, Math.min(100, input.limit ?? 20));
+    const targetLinks = input.includeAll
+      ? links
+      : links.slice(0, Math.max(1, Math.min(100, input.limit ?? 20)));
     const results: Array<{
       readonly link: RoomStore.RoomWorkflowLinkRecord;
       readonly run: WorkflowRun | null;
+      readonly lookupFailed?: boolean;
     }> = [];
-    for (const link of links.slice(0, limit)) {
+    for (const link of targetLinks) {
       if (link.workflowRunId.startsWith("pending:")) continue;
-      const detail = yield* deps.workflows
-        .get(link.workflowRunId)
-        .pipe(Effect.orElseSucceed(() => null));
-      const run = detail?.run ?? null;
-      if (input.status !== undefined && run?.status !== input.status) continue;
+      const detailExit = yield* Effect.exit(deps.workflows.get(link.workflowRunId));
+      if (Exit.isFailure(detailExit)) {
+        if (input.throwOnLookupError) {
+          results.push({ link, run: null, lookupFailed: true });
+          continue;
+        }
+        if (input.status !== undefined) continue;
+        results.push({ link, run: null });
+        continue;
+      }
+      const run = detailExit.value.run;
+      if (input.status !== undefined && run.status !== input.status) continue;
       results.push({ link, run });
     }
     return results;

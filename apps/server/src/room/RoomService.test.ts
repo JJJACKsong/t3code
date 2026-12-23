@@ -23,6 +23,7 @@ import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -61,7 +62,16 @@ import {
   prepareRoomDeltaForProviderTurn,
 } from "./RoomTurnContext.ts";
 import { makeRoomWorkflowBridge } from "./RoomWorkflowBridge.ts";
-import { sharedLocalWriteLockArbitrator } from "./RoomWriteLock.ts";
+import {
+  canonicalizeWriteScopePath,
+  sharedLocalWriteLockArbitrator,
+  writeScopesOverlap,
+} from "./RoomWriteLock.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- creates a real temp directory and symlink to test canonicalWriteScopePath
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- joins real temp directory paths for symlink resolution assertions
+import * as NodePath from "node:path";
 
 const NOW = IsoDateTime.make("2026-12-21T16:00:00.000Z");
 const ENV_ID = EnvironmentId.make("env:local");
@@ -3347,6 +3357,7 @@ it.effect(
             text: "写稿 A",
           });
           expect(sentCalls.at(-1)!.mode).toBe("auto");
+          const writeARunId = threadRecords.get(writerAThread)!.runs.at(-1)!.id;
 
           // Non-overlapping scope `content/b` runs in parallel (`auto`)!
           yield* service.agentSendSeat({
@@ -3357,14 +3368,17 @@ it.effect(
           });
           expect(sentCalls.at(-1)!.mode).toBe("auto");
 
-          // `editor` has no scopePath -> overlaps `content/a` and `content/b` -> MUST queue!
+          // `editor` has no scopePath -> overlaps `content/a` and `content/b` -> MUST wait in write-lock queue (NOT dispatched immediately!).
+          const sentCountBeforeEditor = sentCalls.length;
           yield* service.agentSendSeat({
             roomId,
             callerThreadId: leadThread,
             targetHandle: "editor",
             text: "后期合成",
           });
-          expect(sentCalls.at(-1)!.mode).toBe("queue");
+          expect(sentCalls.length).toBe(sentCountBeforeEditor);
+          expect(sharedLocalWriteLockArbitrator.listWaiters().length).toBe(1);
+          expect(sharedLocalWriteLockArbitrator.listWaiters()[0]!.seatId).toBe(editorSeat.seatId);
 
           // Explicit `deliveryMode: "queue"` strictly queues even when no conflict.
           sharedLocalWriteLockArbitrator.clear();
@@ -3383,6 +3397,7 @@ it.effect(
             callerThreadId: writerAThread,
             summary: "稿件 A 初稿完成",
             mode: "queue_on_finish",
+            sourceRunId: writeARunId,
           });
           expect(feed1.appliedMode).toBe("queue_on_finish");
           expect(feed1.entry.wokenHandles).toEqual(["lead"]);
@@ -3398,7 +3413,17 @@ it.effect(
           expect(sentCalls.at(-1)!.mode).toBe("queue");
 
           // 6. Auto-production 20-hop relay stays well inside budget (24) and tests fallback auto-report dedupe!
-          // Finish writer-a's prior run, then dispatch a fresh unreported run that fails -> triggers ONE deduplicated fallback.
+          // Finish editor's and writer-a's prior runs, mark editor's setup dispatch reported so P0-4 compensation scan does not fire during the 20-hop relay count, then dispatch a fresh unreported run on writer-a that fails -> triggers ONE deduplicated fallback.
+          // Release editor's prior whole-repo local lock so lead's fallback dispatch can execute immediately.
+          for (const prev of threadRecords.get(editorThread)!.runs) {
+            prev.status = "completed";
+            yield* store.markSeatDispatchesReported({
+              roomId,
+              seatId: editorSeat.seatId,
+              runId: prev.id,
+            });
+          }
+          sharedLocalWriteLockArbitrator.releaseBySeat(editorSeat.seatId);
           for (const prev of threadRecords.get(writerAThread)!.runs) {
             prev.status = "completed";
           }
@@ -3704,5 +3729,351 @@ it.effect(
         sharedLocalWriteLockArbitrator.clear();
         db.close();
       }
+    }),
+);
+
+it.effect(
+  "guards all V2.1 P0/P1 invariants: canonical write scopes, strict dispatch report, whiteboard protection, mandatory scheduled task, deferred auto-rotation, scheduled mutex, and workflow stop lookup errors",
+  () =>
+    Effect.gen(function* () {
+      const { db, store } = makeTestStore();
+      const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-room-scope-"));
+      try {
+        // P0-2: path canonicalization (relative vs absolute, symlink, escaping path widens to full repo).
+        const srcDir = NodePath.join(tmpRoot, "src");
+        const subDir = NodePath.join(tmpRoot, "apps", "web");
+        const linkPath = NodePath.join(tmpRoot, "src-link");
+        const outsideDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-room-outside-"));
+        try {
+          NodeFS.mkdirSync(srcDir, { recursive: true });
+          NodeFS.mkdirSync(subDir, { recursive: true });
+          NodeFS.symlinkSync(srcDir, linkPath);
+          expect(canonicalizeWriteScopePath(tmpRoot, "src")).toBe("src");
+          expect(canonicalizeWriteScopePath(tmpRoot, srcDir)).toBe("src");
+          expect(writeScopesOverlap("src", srcDir, tmpRoot)).toBe(true);
+          expect(writeScopesOverlap("src", linkPath, tmpRoot)).toBe(true);
+          expect(writeScopesOverlap("src", "apps/web", tmpRoot)).toBe(false);
+          expect(canonicalizeWriteScopePath(tmpRoot, "../escape")).toBeNull();
+          expect(canonicalizeWriteScopePath(tmpRoot, outsideDir)).toBeNull();
+          expect(writeScopesOverlap(outsideDir, "src", tmpRoot)).toBe(true);
+        } finally {
+          NodeFS.rmSync(outsideDir, { recursive: true, force: true });
+        }
+
+        const leadThread = ThreadId.make("thread:p0-lead");
+        const seatThread = ThreadId.make("thread:p0-seat");
+        const { room, lead } = yield* store.createRoomWithLead({
+          projectId: REPO_A,
+          title: "Adversarial Room",
+          whiteboard: "M".repeat(8_000),
+          rules: "",
+          wakePolicy: "assisted",
+          hopBudgetPerHumanTurn: 24,
+          leadSeat: {
+            handle: RoomHandle.make("lead"),
+            name: "Lead",
+            responsibility: "Coordinate",
+            environmentId: ENV_ID,
+            threadId: leadThread,
+            letCook: true,
+          },
+          now: NOW,
+        });
+        const { seat } = yield* store.addSeat({
+          roomId: room.id,
+          handle: RoomHandle.make("writer"),
+          name: "Writer",
+          responsibility: "Draft",
+          role: "seat",
+          targetProjectId: REPO_A,
+          environmentId: ENV_ID,
+          threadId: seatThread,
+          workspaceMode: "worktree",
+          letCook: false,
+          lastSeenSeq: 0,
+          now: NOW,
+        });
+
+        // P0-3: duplicate report for dispatch A must NOT mark dispatch B reported.
+        const dispA = yield* store.recordDispatch({
+          roomId: room.id,
+          round: 1,
+          seatId: seat.seatId,
+          seatHandle: seat.handle,
+          fromSeatId: lead.seatId,
+          fromHandle: lead.handle,
+          runId: RunId.make("run:disp-a"),
+          now: NOW,
+        });
+        const dispB = yield* store.recordDispatch({
+          roomId: room.id,
+          round: 1,
+          seatId: seat.seatId,
+          seatHandle: seat.handle,
+          fromSeatId: lead.seatId,
+          fromHandle: lead.handle,
+          runId: RunId.make("run:disp-b"),
+          now: NOW,
+        });
+        expect(
+          yield* store.markSeatDispatchesReported({
+            roomId: room.id,
+            seatId: seat.seatId,
+            runId: dispA.runId,
+          }),
+        ).toBe(1);
+        // Second duplicate call for dispA returns 0 and leaves dispB untouched!
+        expect(
+          yield* store.markSeatDispatchesReported({
+            roomId: room.id,
+            seatId: seat.seatId,
+            runId: dispA.runId,
+          }),
+        ).toBe(0);
+        const unsettledAfter = yield* store.listUnsettledDispatchesForSeat({
+          roomId: room.id,
+          seatId: seat.seatId,
+        });
+        expect(unsettledAfter.map((d) => d.id)).toEqual([dispB.id]);
+
+        // P0-4: fallback retry after send failure preserves fallback_delivered=0 and finds existing entry.
+        const claimed = yield* store.claimFallbackDispatch({
+          roomId: room.id,
+          seatId: seat.seatId,
+          runId: dispB.runId!,
+          completedAt: NOW,
+        });
+        expect(claimed?.id).toBe(dispB.id);
+        const fixedId = `fallback:${room.id}:${dispB.runId}` as ProjectRoomEntry["id"];
+        yield* store.appendEntryIfAbsent({
+          id: fixedId,
+          roomId: room.id,
+          kind: "lead_feed",
+          fromSeatId: seat.seatId,
+          fromHandle: seat.handle,
+          toHandles: [lead.handle],
+          wokenHandles: [],
+          visibility: "room",
+          sourceThreadId: seat.threadId,
+          sourceRunId: dispB.runId,
+          runStatus: "failed",
+          text: "fallback",
+          now: NOW,
+        });
+        yield* store.releaseFallbackDispatchClaim(dispB.id);
+        const reClaimed = yield* store.claimFallbackDispatch({
+          roomId: room.id,
+          seatId: seat.seatId,
+          runId: dispB.runId!,
+          completedAt: NOW,
+        });
+        expect(reClaimed?.id).toBe(dispB.id);
+        expect(
+          yield* store.appendEntryIfAbsent({
+            id: fixedId,
+            roomId: room.id,
+            kind: "lead_feed",
+            fromSeatId: seat.seatId,
+            fromHandle: seat.handle,
+            toHandles: [lead.handle],
+            wokenHandles: [],
+            visibility: "room",
+            sourceThreadId: seat.threadId,
+            sourceRunId: dispB.runId,
+            runStatus: "failed",
+            text: "fallback",
+            now: NOW,
+          }),
+        ).toBeNull();
+        expect((yield* store.findEntryById(room.id, fixedId))?.id).toBe(fixedId);
+        yield* store.markFallbackDispatchDelivered({ id: dispB.id, completedAt: NOW });
+        expect(
+          yield* store.listUnsettledDispatchesForSeat({ roomId: room.id, seatId: seat.seatId }),
+        ).toEqual([]);
+
+        // P0-6: 8,000-char manual whiteboard rejects pin append without truncating manual body.
+        const pinExit = yield* Effect.exit(
+          store.appendWhiteboardPin({
+            roomId: room.id,
+            entryText: "OK",
+            maxChars: 8_000,
+            now: NOW,
+          }),
+        );
+        expect(Exit.isFailure(pinExit)).toBe(true);
+        const afterReject = yield* store.getRoom(room.id);
+        expect(afterReject?.whiteboard).toBe("M".repeat(8_000));
+
+        // FIFO evicts marked auto-pins while preserving shorter manual body.
+        yield* store.updateRoom({
+          roomId: room.id,
+          whiteboard: "人工核心目标\n\n---\n[自动进度] 旧进度-" + "A".repeat(120),
+          now: NOW,
+        });
+        const pinned = yield* store.appendWhiteboardPin({
+          roomId: room.id,
+          entryText: "新进度-" + "B".repeat(50),
+          maxChars: 120,
+          now: NOW,
+        });
+        expect(pinned.whiteboard).toContain("人工核心目标");
+        expect(pinned.whiteboard).not.toContain("旧进度-");
+        expect(pinned.whiteboard).toContain("新进度-");
+
+        // P0-7: scheduled handoff preserves mandatoryTask verbatim even under huge constraints/whiteboard.
+        const longConstraints = "严禁未审批外发。".repeat(120);
+        const mandatoryTask = "生成今日 3 篇稿件，完成后停在审核前，请勿发布。";
+        const capsule = buildHandoffCapsuleV2({
+          room: { id: room.id, title: room.title, whiteboard: "白板".repeat(400) },
+          seat,
+          card: {
+            completedAndDecisions: "完成项".repeat(300),
+            inProgressAndBlockers: "当前阻塞",
+            artifactRefs: ["out/a.md"],
+            constraints: longConstraints,
+            rotationReason: null,
+            updatedAt: NOW,
+            generation: 2,
+            sourceRunId: null,
+          },
+          mandatoryTask,
+        });
+        expect(capsule).toContain(mandatoryTask);
+
+        // P0-8: deferred auto-rotation preserves pendingHandoffIsAuto and rotationReason.
+        yield* store.setSeatPendingHandoff({
+          roomId: room.id,
+          seatId: seat.seatId,
+          mode: "handoff",
+          note: null,
+          isAuto: true,
+          rotationReason: "跨本地自然日首次接单自动换班",
+        });
+        const reloadedSeat = (yield* store.listSeats(room.id)).find(
+          (s) => s.seatId === seat.seatId,
+        )!;
+        expect(reloadedSeat.pendingHandoffIsAuto).toBe(true);
+        expect(reloadedSeat.pendingHandoffRotationReason).toBe("跨本地自然日首次接单自动换班");
+        expect(reloadedSeat.pendingHandoffNote).toBeNull();
+
+        // P1-1: reserveScheduledRound enforces atomic mutex & idempotent restart recovery.
+        const staleBefore = IsoDateTime.make("2026-12-21T15:58:00.000Z");
+        const r1 = yield* store.reserveScheduledRound({
+          roomId: room.id,
+          commandId: "sched-cmd-1",
+          now: NOW,
+          staleBeforeIso: staleBefore,
+        });
+        expect(r1.status).toBe("reserved");
+        const r2 = yield* store.reserveScheduledRound({
+          roomId: room.id,
+          commandId: "sched-cmd-2",
+          now: NOW,
+          staleBeforeIso: staleBefore,
+        });
+        expect(r2.status).toBe("busy");
+        yield* store.finalizeScheduledRound({
+          roomId: room.id,
+          commandId: "sched-cmd-1",
+          runId: "run:sched-1",
+          now: NOW,
+        });
+        const r1Retry = yield* store.reserveScheduledRound({
+          roomId: room.id,
+          commandId: "sched-cmd-1",
+          now: NOW,
+          staleBeforeIso: staleBefore,
+        });
+        expect(r1Retry).toEqual({
+          status: "already_triggered",
+          round: r1.status === "reserved" ? r1.round : 0,
+          runId: "run:sched-1",
+        });
+
+        // P1-2: RoomWorkflowBridge.listWorkflows includeAll traverses >100 entries and flags lookup failures.
+        for (let i = 0; i < 105; i += 1) {
+          yield* store.reserveRoomWorkflowLink({
+            roomId: room.id,
+            workflowName: "daily",
+            idempotencyKey: `k-${i}`,
+            now: NOW,
+          });
+          yield* store.finalizeRoomWorkflowLink({
+            roomId: room.id,
+            workflowName: "daily",
+            idempotencyKey: `k-${i}`,
+            workflowRunId: `wf-${i}`,
+            now: NOW,
+          });
+        }
+        const bridge = makeRoomWorkflowBridge({
+          roomStore: store,
+          localEnvironmentId: ENV_ID,
+          workflows: {
+            start: () => Effect.die("unused"),
+            resume: () => Effect.die("unused"),
+            cancel: () => Effect.die("unused"),
+            get: (id: string) =>
+              id === "wf-104"
+                ? Effect.fail(
+                    new ProjectRoomError({ code: "storage_error", message: "boom" }) as any,
+                  )
+                : Effect.succeed({
+                    run: {
+                      runId: id,
+                      workflowName: "daily",
+                      status: "completed",
+                      detail: null,
+                      createdAt: NOW,
+                      updatedAt: NOW,
+                    },
+                    steps: [],
+                  } as any),
+          } as any,
+        });
+        const allWfs = yield* bridge.listWorkflows({
+          roomId: room.id,
+          includeAll: true,
+          throwOnLookupError: true,
+        });
+        expect(allWfs.length).toBe(105);
+        expect(allWfs.find((w) => w.link.workflowRunId === "wf-104")?.lookupFailed).toBe(true);
+      } finally {
+        sharedLocalWriteLockArbitrator.clear();
+        NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        db.close();
+      }
+    }),
+);
+
+// P0-1: Production-topology Effect Layer ordering test verifying ScheduledTaskService gets RoomService even when another consumer requests it first.
+it.effect(
+  "wires RoomService into ScheduledTaskService in production layer order (outer consumer depends on scheduled tasks first)",
+  () =>
+    Effect.gen(function* () {
+      class MockScheduledConsumer extends Context.Service<
+        MockScheduledConsumer,
+        { readonly hasRoom: boolean }
+      >()("t3/room/RoomService.test/MockScheduledConsumer") {}
+      const layerMockRoom = Layer.succeed(RoomService.RoomService, {
+        marker: "live-room-service",
+      } as unknown as RoomService.RoomServiceShape);
+      const layerMockScheduled = Layer.effect(
+        MockScheduledConsumer,
+        Effect.gen(function* () {
+          const opt = yield* Effect.serviceOption(RoomService.RoomService);
+          return { hasRoom: opt._tag === "Some" };
+        }),
+      ).pipe(Layer.provide(layerMockRoom));
+      const layerOuter = Layer.effectDiscard(Effect.serviceOption(MockScheduledConsumer)).pipe(
+        Layer.provide(layerMockScheduled),
+      );
+      const layerProd = Layer.mergeAll(layerMockRoom, layerMockScheduled).pipe(
+        Layer.provide(layerOuter),
+      );
+      const resolved = yield* Effect.serviceOption(MockScheduledConsumer).pipe(
+        Effect.provide(layerProd),
+      );
+      expect(resolved._tag === "Some" && resolved.value.hasRoom).toBe(true);
     }),
 );

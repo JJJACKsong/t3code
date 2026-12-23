@@ -544,6 +544,7 @@ export function buildHandoffCapsuleV2(input: {
   readonly seat: Pick<ProjectRoomSeat, "handle" | "name" | "role" | "responsibility">;
   readonly card: SeatHandoffCard;
   readonly note?: string | undefined;
+  readonly mandatoryTask?: string | undefined;
   readonly maxBytes?: number | undefined;
 }): string {
   const maxBytes = input.maxBytes ?? ROOM_HANDOFF_CAPSULE_MAX_CHARS;
@@ -636,11 +637,13 @@ export function buildHandoffCapsuleV2(input: {
   lines.push(footer);
 
   const assembled = lines.join("\n");
-  if (utf8ByteLength(assembled) <= maxBytes) {
-    return assembled;
+  const boundedCapsule =
+    utf8ByteLength(assembled) <= maxBytes ? assembled : truncateUtf8Bytes(assembled, maxBytes);
+  const mandatoryTask = (input.mandatoryTask ?? "").trim();
+  if (mandatoryTask.length === 0) {
+    return boundedCapsule;
   }
-  // Only reached if protected fields themselves exceed maxBytes.
-  return truncateUtf8Bytes(assembled, maxBytes);
+  return `${boundedCapsule}\n\n本次任务：\n${mandatoryTask}`;
 }
 
 /**

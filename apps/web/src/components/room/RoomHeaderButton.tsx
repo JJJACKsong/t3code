@@ -86,9 +86,7 @@ export function RoomHeaderButton(props: {
   const projects = allProjects.filter(
     (project) => project.environmentId === threadRef.environmentId && !project.isScratch,
   );
-  const providers = (useEnvironmentProviders().get(threadRef.environmentId) ?? []).filter(
-    (provider) => provider.enabled && provider.models.length > 0,
-  );
+  const providersByEnvironment = useEnvironmentProviders();
   const linkedEnvironments = [...useLinkedEnvironments(threadRef.environmentId).entries()].map(
     ([environmentId, label]) => ({ environmentId, label }),
   );
@@ -118,6 +116,9 @@ export function RoomHeaderButton(props: {
   const effectiveEnvId = (
     isRemoteSelected ? targetEnvironmentId : threadRef.environmentId
   ) as EnvironmentId;
+  const providers = (providersByEnvironment.get(effectiveEnvId) ?? []).filter(
+    (provider) => provider.enabled && provider.models.length > 0,
+  );
   const remoteProjects = isRemoteSelected
     ? allProjects.filter(
         (project) => project.environmentId === effectiveEnvId && !project.isScratch,
@@ -187,6 +188,7 @@ export function RoomHeaderButton(props: {
     setTargetEnvironmentId("");
     setTargetProjectId("");
     setRemoteProjectIdInput("");
+    setProviderKey("");
     setInitialPrompt("");
     setWorkspaceMode("read_only");
   };
@@ -593,6 +595,7 @@ export function RoomHeaderButton(props: {
                       setTargetEnvironmentId(next === threadRef.environmentId ? "" : next);
                       setTargetProjectId("");
                       setExistingThreadId("");
+                      setProviderKey("");
                     }}
                   >
                     <option value={threadRef.environmentId}>{gt`This machine`}</option>
@@ -666,17 +669,23 @@ export function RoomHeaderButton(props: {
                     <span className="font-medium text-foreground">
                       <T>Model</T>
                     </span>
-                    <select
-                      className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                      value={selectedModelChoice?.key ?? ""}
-                      onChange={(event) => setProviderKey(event.target.value)}
-                    >
-                      {modelChoices.map((choice) => (
-                        <option key={choice.key} value={choice.key}>
-                          {choice.label}
-                        </option>
-                      ))}
-                    </select>
+                    {modelChoices.length > 0 ? (
+                      <select
+                        className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                        value={selectedModelChoice?.key ?? ""}
+                        onChange={(event) => setProviderKey(event.target.value)}
+                      >
+                        {modelChoices.map((choice) => (
+                          <option key={choice.key} value={choice.key}>
+                            {choice.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="rounded-md border border-border bg-muted/40 px-2.5 py-2 text-2xs text-muted-foreground">
+                        <T>No enabled models found on the selected environment.</T>
+                      </div>
+                    )}
                   </label>
                 </>
               )}

@@ -19,6 +19,7 @@ import {
   isImageArtifactRef,
   projectRoomTimeline,
   projectSidebarRoomGrouping,
+  promptContainsRoomMention,
 } from "./room-inbox.ts";
 
 const NOW = IsoDateTime.make("2026-12-22T06:00:00.000Z");
@@ -446,6 +447,13 @@ describe("room watermark and attachment helpers", () => {
       expect(items[0].text).toBe("");
       expect(items[0].artifactRefs).toHaveLength(1);
     }
+  });
+
+  it("matches temporary @handle mentions accurately without partial prefix collisions", () => {
+    expect(promptContainsRoomMention("@writer please check", "writer")).toBe(true);
+    expect(promptContainsRoomMention("请看，@导演 帮忙审稿", "导演")).toBe(true);
+    expect(promptContainsRoomMention("@writer-2 please check", "writer")).toBe(false);
+    expect(promptContainsRoomMention("removed mention text", "writer")).toBe(false);
   });
 });
 

@@ -364,12 +364,21 @@ export function RoomGroupChatView(props: {
   const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: true });
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: false });
 
-  const [boardExpanded, setBoardExpanded] = useState(false);
-  const [boardDraft, setBoardDraft] = useState(detail.room.whiteboard);
+  const [boardEdit, setBoardEdit] = useState<{
+    readonly roomId: string;
+    readonly expanded: boolean;
+    readonly draft: string;
+    readonly baseVersion: number | undefined;
+  } | null>(null);
   const [savingBoard, setSavingBoard] = useState(false);
   const [lightboxPreview, setLightboxPreview] = useState<ExpandedImagePreview | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [hasNewBelow, setHasNewBelow] = useState(false);
+
+  const activeBoardEdit = boardEdit?.roomId === detail.room.id ? boardEdit : null;
+  const boardExpanded = activeBoardEdit?.expanded ?? false;
+  const boardDraft = activeBoardEdit?.draft ?? detail.room.whiteboard;
+  const boardBaseVersion = activeBoardEdit?.baseVersion ?? detail.room.whiteboardVersion;
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
@@ -459,19 +468,22 @@ export function RoomGroupChatView(props: {
 
   const handleSaveBoard = () => {
     setSavingBoard(true);
+    const frozenRoomId = detail.room.id;
+    const frozenVersion = boardBaseVersion;
+    const frozenDraft = boardDraft;
     void updateRoom({
       environmentId,
       input: {
-        roomId: detail.room.id,
-        whiteboard: boardDraft,
-        ...(detail.room.whiteboardVersion !== undefined
-          ? { expectedWhiteboardVersion: detail.room.whiteboardVersion }
-          : {}),
+        roomId: frozenRoomId,
+        whiteboard: frozenDraft,
+        ...(frozenVersion !== undefined ? { expectedWhiteboardVersion: frozenVersion } : {}),
       },
     }).then((result) => {
       setSavingBoard(false);
       if (result._tag === "Success") {
-        setBoardExpanded(false);
+        setBoardEdit((prev) =>
+          prev?.roomId === frozenRoomId ? { ...prev, expanded: false } : prev,
+        );
         return;
       }
       const failure = squashAtomCommandFailure(result);
@@ -496,8 +508,18 @@ export function RoomGroupChatView(props: {
         <button
           type="button"
           onClick={() => {
-            if (!boardExpanded) setBoardDraft(detail.room.whiteboard);
-            setBoardExpanded((prev) => !prev);
+            if (!boardExpanded) {
+              setBoardEdit({
+                roomId: detail.room.id,
+                expanded: true,
+                draft: detail.room.whiteboard,
+                baseVersion: detail.room.whiteboardVersion,
+              });
+            } else {
+              setBoardEdit((prev) =>
+                prev?.roomId === detail.room.id ? { ...prev, expanded: false } : null,
+              );
+            }
           }}
           className="flex w-full items-center gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground"
         >
@@ -518,7 +540,15 @@ export function RoomGroupChatView(props: {
           <div className="mt-2 flex flex-col gap-2">
             <Textarea
               value={boardDraft}
-              onChange={(event) => setBoardDraft(event.target.value)}
+              onChange={(event) => {
+                const nextDraft = event.target.value;
+                setBoardEdit({
+                  roomId: detail.room.id,
+                  expanded: true,
+                  draft: nextDraft,
+                  baseVersion: boardBaseVersion,
+                });
+              }}
               rows={3}
               readOnly={!canOperate}
               placeholder={gt`Shared room goals, decisions, and handoff guidelines`}
@@ -533,7 +563,14 @@ export function RoomGroupChatView(props: {
                     type="button"
                     size="xs"
                     variant="ghost"
-                    onClick={() => setBoardDraft(detail.room.whiteboard)}
+                    onClick={() =>
+                      setBoardEdit({
+                        roomId: detail.room.id,
+                        expanded: true,
+                        draft: detail.room.whiteboard,
+                        baseVersion: detail.room.whiteboardVersion,
+                      })
+                    }
                   >
                     <T>Reload latest</T>
                   </Button>
@@ -541,7 +578,11 @@ export function RoomGroupChatView(props: {
                     type="button"
                     size="xs"
                     variant="ghost"
-                    onClick={() => setBoardExpanded(false)}
+                    onClick={() =>
+                      setBoardEdit((prev) =>
+                        prev?.roomId === detail.room.id ? { ...prev, expanded: false } : null,
+                      )
+                    }
                   >
                     <T>Cancel</T>
                   </Button>
