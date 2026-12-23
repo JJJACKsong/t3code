@@ -1,10 +1,16 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { isElectron } from "../../env";
+
 /** A machine id, `"local"` for this app's machine, or `"all"` for no environment filter. */
 export const SIDEBAR_ENVIRONMENT_SCOPE_STORAGE_KEY = "desktop.sidebar.environment-id";
 export const SIDEBAR_ENVIRONMENT_SCOPE_ALL = "all";
 export const SIDEBAR_ENVIRONMENT_SCOPE_LOCAL = "local";
+/** The desktop app starts on its own machine; a browser starts on every machine. */
+export const SIDEBAR_ENVIRONMENT_SCOPE_DEFAULT = isElectron
+  ? SIDEBAR_ENVIRONMENT_SCOPE_LOCAL
+  : SIDEBAR_ENVIRONMENT_SCOPE_ALL;
 
 export const sidebarThreadOriginSchema = Schema.Literals(["all", "user", "agent"]);
 export type SidebarThreadOrigin = typeof sidebarThreadOriginSchema.Type;
@@ -73,6 +79,20 @@ export function resolveSidebarEnvironmentScope(input: {
     environmentId: localId,
     isLoading: input.environments.length === 0 && localId === null,
   };
+}
+
+/** Every machine the scope leaves out. */
+export function sidebarScopeExcludedEnvironmentIds(
+  scopeId: EnvironmentId | null,
+  environments: ReadonlyArray<SidebarEnvironmentIdentity>,
+): ReadonlySet<EnvironmentId> {
+  return new Set(
+    scopeId === null
+      ? []
+      : environments.flatMap(({ environmentId }) =>
+          environmentId === scopeId ? [] : [environmentId],
+        ),
+  );
 }
 
 /** Empty while loading so the menu neither checks "All environments" nor swallows a click on it. */

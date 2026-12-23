@@ -7972,13 +7972,22 @@
   "58be89b53188dea6": "Isso apaga permanentemente o histórico de conversa desta thread.",
   "2713f967f437f01d": "Falha ao excluir a thread",
   "2a75a0477e58f02c": ["Projetos: ", ["projects"]],
-  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Pesquisar projetos",
   "c5411f9b4e5753a8": "Pesquisar projetos...",
   "a39800db88f2d5c6": ["Configurações do projeto ", ["project"]],
   "67869bdb794465ef": "Resultados da pesquisa de threads",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
   "783b07af89f80cc1": "Nenhuma thread encontrada",
+  "a501e62477ab43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread oculta pelos filtros"],
+        "other": [["count"], " threads ocultas pelos filtros"]
+      }
+    ]
+  ],
   "ca631f58b4dc43da": "Nenhuma thread ativa nestes projetos",
   "90ed733a01d81862": ["Nenhuma thread ativa em ", ["project"]],
   "88ebc386a522f422": "Ainda não há threads nestes projetos",
@@ -8003,10 +8012,10 @@
   "663f4b255cfd45d7": "Concluídas",
   "3fa8f2db539948b2": "Carregando",
   "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
+  "6b1f0eab259c5c49": "Mostrar tudo",
   "08ff4b5e32bc46b8": "Nenhum projeto correspondente.",
   "6392f9e0f61ae70c": "Nenhum projeto ainda",
   "19df05d390e2c3ae": "Mostrar todos os projetos",
-  "2c9a9539e606d4fd": "Nenhuma thread nos ambientes selecionados",
   "84fa7d3765db7e84": "Nenhuma thread ainda",
   "5a1318ba39deca58": [
     {
@@ -21757,6 +21766,28 @@
   "ed6d7d499e49f776": ", trabalhando",
   "e2d530b6975f1016": "Dispensar aviso de atualização do provedor",
   "3cef7762c22f5fb1": "Dispensar até o status do provedor mudar",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ]
+  ],
+  "13540218591f694b": [["count"], " unread"],
+  "7e8f63893c2f0553": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seat"],
+        "other": [["count"], " seats"]
+      }
+    ]
+  ],
+  "9e4eb0ed634da576": "Room",
   "0d3c18666db35887": ["Ações do grupo ", ["name"]],
   "e63f39d2dec63ede": "Desafixar grupo",
   "9f574222c0dc9b59": "Fixar grupo",
@@ -21833,6 +21864,7 @@
       }
     ]
   ],
+  "51e8d503ea4689e2": ["Context ", ["percent"], "% full"],
   "2e39e8c8279662d7": "Despertar thread agora",
   "a8f30f631e2b010e": "Aguardando sincronização com o ambiente",
   "374dac09151d4578": "Pendente",
@@ -22557,8 +22589,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "Filtrar ambientes",
-  "191edde303b26f63": "Workspace environment",
   "05df841368f3c7ec": "Alguns ambientes não conseguiram informar o uso",
   "d66fb5526257009b": "Verificando…",
   "9e0cde6ba449c59f": "Pronto",
@@ -24835,7 +24865,6 @@
   "36afd0e422a83e7a": "Read-only shared directory",
   "68cc5d7fa6bde5c8": "Isolated git worktree",
   "8e5742d81815762c": "Sent only to this seat without waking the lead",
-  "b5b1d99fca6198ca": "Start room",
   "963c6482cde11799": "Start a room with this thread as the lead",
   "25c9801061a8c747": "Start",
   "9b1554fbc19e1e83": "This run is no longer in the thread’s history",
@@ -24999,7 +25028,8 @@
   "32f748edcdc72e23": "Clean start…",
   "ab2a5c7c890ab767": "Remove seat…",
   "d1401da889332862": "Save settings",
-  "e14136bb79a7a787": "Create a project room with this thread as the lead",
+  "aab1a22df655fb5b": "Start room",
+  "9e40b4603f82a36a": "Start a room with this thread as the lead",
   "4fb3e3ca0ffa5636": "Room title",
   "01ceb8034bb814c5": ["Parar todas as atividades em “", ["title"], "”?"],
   "e8f7e9290a9cd226": [
@@ -25007,12 +25037,6 @@
     ["count"],
     " postos serão interrompidas e as tarefas na fila e execuções de fluxos vinculadas serão canceladas."
   ],
-  "554a9bf286e6da40": "Room attention items",
-  "76a9043ea48cf2d6": "Working room seats",
-  "9c86ba61e6e02019": "RO",
-  "15d7021631ed9a38": "Local",
-  "b865c91e6da957d0": "Worktree",
-  "6e1cf7870eb5af9c": "Paused",
   "71ca7490d8842f48": "No room messages yet. Send a message below to @lead or any seat.",
   "7402f47b61f17a5d": "Back to bottom",
   "2ddb6c9532aa470e": "Room stopped",

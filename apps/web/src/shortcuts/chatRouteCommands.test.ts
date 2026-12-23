@@ -3,6 +3,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as commandPalette from "../commandPaletteBus";
+import * as sidebarScope from "../components/sidebar/sidebarEnvironmentScope";
 import * as newThread from "../hooks/useHandleNewThread";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
@@ -115,10 +116,10 @@ describe("new thread commands", () => {
 
     const remote = { ...project("remote"), environmentId: EnvironmentId.make("studio") };
     _projects.mockReturnValue([project("idle"), remote]);
-    useUiStateStore.setState({
-      sidebarProjectScopeKeys: [],
-      sidebarExcludedEnvironmentIds: [EnvironmentId.make("local")],
-    });
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
+    using _hidden = vi
+      .spyOn(sidebarScope, "readSidebarExcludedEnvironmentIds")
+      .mockReturnValue(new Set([EnvironmentId.make("local")]));
     start();
     expect(handleNewThread).toHaveBeenLastCalledWith({
       environmentId: "studio",

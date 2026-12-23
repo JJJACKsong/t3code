@@ -48,18 +48,15 @@ export function StartRoomButton(props: {
         render={
           <Button
             type="button"
-            size="xs"
-            variant="ghost"
+            size="icon-xs"
+            variant="ghost-muted"
             disabled={props.disabled}
-            title={gt`Create a project room with this thread as the lead`}
-            className="shrink-0"
+            aria-label={gt`Start room`}
+            title={gt`Start a room with this thread as the lead`}
           />
         }
       >
         <UsersIcon aria-hidden className="size-3.5" />
-        <span className="text-xs">
-          <T>Start room</T>
-        </span>
       </PopoverTrigger>
       <PopoverPopup align="end" className="w-72">
         <form

@@ -8034,13 +8034,22 @@
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
   "2713f967f437f01d": "Thread konnte nicht gelöscht werden",
   "2a75a0477e58f02c": ["Projekte: ", ["projects"]],
-  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Projekte durchsuchen",
   "c5411f9b4e5753a8": "Projekte durchsuchen...",
   "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
   "67869bdb794465ef": "Suchergebnisse für Threads",
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
   "783b07af89f80cc1": "Keine Threads gefunden",
+  "a501e62477ab43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread ist durch Filter ausgeblendet"],
+        "other": [["count"], " Threads sind durch Filter ausgeblendet"]
+      }
+    ]
+  ],
   "ca631f58b4dc43da": "Keine aktiven Threads in diesen Projekten",
   "90ed733a01d81862": ["Keine aktiven Threads in ", ["project"]],
   "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
@@ -8065,10 +8074,10 @@
   "663f4b255cfd45d7": "Erledigt",
   "3fa8f2db539948b2": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
+  "6b1f0eab259c5c49": "Alle anzeigen",
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
-  "2c9a9539e606d4fd": "Keine Threads in den ausgewählten Umgebungen",
   "84fa7d3765db7e84": "Noch keine Threads",
   "5a1318ba39deca58": [
     {
@@ -21813,6 +21822,28 @@
   "ed6d7d499e49f776": ", arbeitet",
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ]
+  ],
+  "13540218591f694b": [["count"], " unread"],
+  "7e8f63893c2f0553": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seat"],
+        "other": [["count"], " seats"]
+      }
+    ]
+  ],
+  "9e4eb0ed634da576": "Room",
   "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
   "e63f39d2dec63ede": "Gruppe loslösen",
   "9f574222c0dc9b59": "Gruppe anheften",
@@ -21889,6 +21920,7 @@
       }
     ]
   ],
+  "51e8d503ea4689e2": ["Context ", ["percent"], "% full"],
   "2e39e8c8279662d7": "Thread jetzt aufwecken",
   "a8f30f631e2b010e": "Wartet auf die Synchronisierung mit seiner Umgebung",
   "374dac09151d4578": "Ausstehend",
@@ -22617,8 +22649,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "Umgebungen filtern",
-  "191edde303b26f63": "Workspace environment",
   "05df841368f3c7ec": "Einige Umgebungen konnten keine Nutzung melden",
   "d66fb5526257009b": "Wird gescannt…",
   "9e0cde6ba449c59f": "Bereit",
@@ -24889,7 +24919,6 @@
   "36afd0e422a83e7a": "Read-only shared directory",
   "68cc5d7fa6bde5c8": "Isolated git worktree",
   "8e5742d81815762c": "Sent only to this seat without waking the lead",
-  "b5b1d99fca6198ca": "Start room",
   "963c6482cde11799": "Start a room with this thread as the lead",
   "25c9801061a8c747": "Start",
   "9b1554fbc19e1e83": "This run is no longer in the thread’s history",
@@ -25053,7 +25082,8 @@
   "32f748edcdc72e23": "Clean start…",
   "ab2a5c7c890ab767": "Remove seat…",
   "d1401da889332862": "Save settings",
-  "e14136bb79a7a787": "Create a project room with this thread as the lead",
+  "aab1a22df655fb5b": "Start room",
+  "9e40b4603f82a36a": "Start a room with this thread as the lead",
   "4fb3e3ca0ffa5636": "Room title",
   "01ceb8034bb814c5": ["Alle Aktivitäten in „", ["title"], "“ stoppen?"],
   "e8f7e9290a9cd226": [
@@ -25061,12 +25091,6 @@
     ["count"],
     " Plätze werden unterbrochen, wartende Aufgaben und verknüpfte Workflow-Ausführungen abgebrochen."
   ],
-  "554a9bf286e6da40": "Room attention items",
-  "76a9043ea48cf2d6": "Working room seats",
-  "9c86ba61e6e02019": "RO",
-  "15d7021631ed9a38": "Local",
-  "b865c91e6da957d0": "Worktree",
-  "6e1cf7870eb5af9c": "Paused",
   "71ca7490d8842f48": "No room messages yet. Send a message below to @lead or any seat.",
   "7402f47b61f17a5d": "Back to bottom",
   "2ddb6c9532aa470e": "Room stopped",

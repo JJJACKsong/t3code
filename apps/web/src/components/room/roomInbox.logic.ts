@@ -2,7 +2,6 @@ import type { ProjectRoomSeatView } from "@t3tools/contracts";
 
 export {
   countOwnerUnreadSummaries,
-  formatSeatSummaryWatermark,
   formatWatermarkBadge,
   isImageArtifactRef,
   projectRoomTimeline,

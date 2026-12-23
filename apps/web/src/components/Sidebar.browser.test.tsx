@@ -29,6 +29,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -39,6 +40,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { removeLocalStorageItem, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -51,7 +53,8 @@ import {
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import { useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -59,8 +62,11 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
+import { THREAD_CONTEXT_DROP_EVENT } from "./chat/threadContextDrag";
 import { projectSidebarRoomGrouping } from "./room/roomInbox.logic";
 import { projectSidebarRoomGrouping as groupThreads } from "@t3tools/client-runtime/room-inbox";
+import { hybridProjectFolderExpansionKey } from "./sidebar/SidebarHybrid.logic";
+import { SIDEBAR_ENVIRONMENT_SCOPE_STORAGE_KEY as SCOPE_KEY } from "./sidebar/sidebarFilters.logic";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
@@ -166,7 +172,7 @@ describe("sidebar header new thread", () => {
   });
 });
 
-it("hides and restores an environment's threads and drafts from the project picker", async () => {
+it("hides and restores an environment's threads and drafts from the environment bar", async () => {
   using stack = new DisposableStack();
   const style = document.createElement("style");
   style.textContent = appCss;
@@ -176,7 +182,7 @@ it("hides and restores an environment's threads and drafts from the project pick
   const drafts = useComposerDraftStore.getState();
   stack.defer(() => useUiStateStore.setState(ui, true));
   stack.defer(() => useComposerDraftStore.setState(drafts, true));
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   const local = project("web");
   const remote = { ...project("api"), environmentId: EnvironmentId.make("remote") };
   vi.mocked(useEnvironmentIdentities).mockReturnValue([
@@ -191,11 +197,11 @@ it("hides and restores an environment's threads and drafts from the project pick
   stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
   stack.defer(() => vi.mocked(useProjects).mockRestore());
   stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
-  const draftId = DraftId.make("studio-draft");
-  drafts.setProjectDraftThreadId(scopeProjectRef(remote.environmentId, remote.id), draftId, {
-    threadId: ThreadId.make("studio-thread"),
+  const draftId = DraftId.make("laptop-draft");
+  drafts.setProjectDraftThreadId(scopeProjectRef(local.environmentId, local.id), draftId, {
+    threadId: ThreadId.make("laptop-thread"),
   });
-  drafts.setPrompt(draftId, "Unsent on Studio");
+  drafts.setPrompt(draftId, "Unsent on Laptop");
 
   await using screen = await render(
     <SidebarProvider>
@@ -203,36 +209,37 @@ it("hides and restores an environment's threads and drafts from the project pick
     </SidebarProvider>,
   );
   const draft = screen.getByTestId("sidebar-draft-row");
-  const remoteThread = screen.getByText("Thread 1").first();
+  const localThread = screen.getByText("Thread 0").first();
   await expect.element(draft).toBeInTheDocument();
-  await expect.element(remoteThread).toBeInTheDocument();
-  await screen.getByRole("combobox", { name: "Projects", exact: true }).click();
-  await page.getByRole("button", { name: "All environments" }).click();
-  await page.getByRole("checkbox", { name: "Studio" }).click();
-  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
-  await expect.element(remoteThread).not.toBeInTheDocument();
+  await expect.element(localThread).toBeInTheDocument();
+  const machines = screen.getByRole("group", { name: "Workspace environments" });
+  await machines.getByRole("button", { name: /^Studio/ }).click();
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  await expect.element(localThread).not.toBeInTheDocument();
   await expect.element(draft).not.toBeInTheDocument();
-  await page.getByRole("checkbox", { name: "All environments" }).click();
-  await expect.element(remoteThread).toBeInTheDocument();
+  await machines.getByRole("button", { name: "All" }).click();
+  await expect.element(localThread).toBeInTheDocument();
   await expect.element(draft).toBeInTheDocument();
 });
 
-it("offers a way back when the environment filter hides every thread", async () => {
+it("says how many threads the filters hide and shows them all in one click", async () => {
   using stack = new DisposableStack();
   const ui = useUiStateStore.getState();
   stack.defer(() => useUiStateStore.setState(ui, true));
   const local = project("web");
   const remote = { ...project("api"), environmentId: EnvironmentId.make("remote") };
-  useUiStateStore.setState({
-    sidebarProjectScopeKeys: [],
-    sidebarExcludedEnvironmentIds: [local.environmentId],
-  });
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
+  writeLocalStorageValue(SCOPE_KEY, "remote", "all", Schema.String);
+  stack.defer(() => removeLocalStorageItem(SCOPE_KEY));
   vi.mocked(useEnvironmentIdentities).mockReturnValue([
     { environmentId: local.environmentId, label: "Laptop" },
     { environmentId: remote.environmentId, label: "Studio" },
   ]);
   vi.mocked(useProjects).mockReturnValue([local, remote]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(local.id, 0)]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    threadShell(local.id, 0),
+    threadShell(local.id, 1),
+  ]);
   stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
   stack.defer(() => vi.mocked(useProjects).mockRestore());
   stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
@@ -242,12 +249,12 @@ it("offers a way back when the environment filter hides every thread", async () 
       <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
     </SidebarProvider>,
   );
-  await expect
-    .element(screen.getByText("No threads in the selected environments"))
-    .toBeInTheDocument();
-  await screen.getByRole("button", { name: "Show all environments" }).click();
+  await expect.element(screen.getByText("2 threads are hidden by filters")).toBeVisible();
+  await screen.getByRole("button", { name: "Show all", exact: true }).click();
   await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
-  expect(useUiStateStore.getState().sidebarExcludedEnvironmentIds).toEqual([]);
+  await expect
+    .element(screen.getByRole("button", { name: "All", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
@@ -311,6 +318,12 @@ describe("sidebar numbered jumps", () => {
     );
   });
 });
+
+function clientSettings(settings: ReturnType<typeof getClientSettings>): Disposable {
+  const previous = getClientSettings();
+  __setClientSettingsForTests(settings);
+  return { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
+}
 
 function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShell {
   return makeThreadFixture({
@@ -780,14 +793,15 @@ describe("sidebar settle sweep", () => {
 });
 
 describe("sidebar thread click", () => {
-  it("expands and collapses the lead seat in a one-seat project room", async () => {
+  it("keeps the open seat inside its closed room and never lists the lead twice", async () => {
     const activeProject = project("active");
-    const lead = threadShell(activeProject.id, 0);
-    const routeThreadRef = { environmentId: lead.environmentId, threadId: lead.id };
-    const roomId = RoomId.make("room:solo");
-    const key = `${lead.environmentId}:${lead.id}`;
+    const [lead, reviewer, coder] = [0, 1, 2].map((index) => threadShell(activeProject.id, index));
+    const keyOf = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
+    const routeThreadRef = { environmentId: reviewer!.environmentId, threadId: reviewer!.id };
+    const roomId = RoomId.make("room:three");
+    using _settings = clientSettings(DEFAULT_CLIENT_SETTINGS);
     vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([lead]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([lead!, reviewer!, coder!]);
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
@@ -802,16 +816,17 @@ describe("sidebar thread click", () => {
     cleanup.defer(() => vi.mocked(projectSidebarRoomGrouping).mockReset());
     vi.mocked(projectSidebarRoomGrouping).mockImplementation((input) => ({
       ...groupThreads(input),
+      memberKeysByLeadKey: new Map([[keyOf(lead!), [keyOf(reviewer!), keyOf(coder!)]]]),
       leadBadgeByKey: new Map([
         [
-          key,
+          keyOf(lead!),
           {
             roomId,
-            title: "Solo",
-            seatCount: 1,
-            workingCount: 0,
-            attentionCount: 0,
-            ownerUnreadCount: 0,
+            title: "Three",
+            seatCount: 3,
+            workingCount: 1,
+            attentionCount: 2,
+            ownerUnreadCount: 7,
             paused: false,
             expanded: input.expandedRoomIds.has(roomId),
           },
@@ -822,15 +837,113 @@ describe("sidebar thread click", () => {
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
-      { router: "/local/thread-0" },
+      { router: "/local/thread-1" },
     );
     const strip = screen.getByTestId(`sidebar-room-lead-strip-${roomId}`);
-    const seat = screen.getByTestId(`sidebar-room-member-${lead.id}`);
-    await expect.element(seat).not.toBeInTheDocument();
+    const drawn = () =>
+      [...screen.container.querySelectorAll<HTMLElement>("[data-thread-item]")].map(
+        (row) => row.dataset.threadItem,
+      );
+    // One number: what needs the owner outranks unread and running counts.
+    await expect.element(strip).toHaveTextContent("Room2 need you");
+    expect(drawn()).toEqual([keyOf(lead!), keyOf(reviewer!)]);
+    await expect
+      .element(screen.getByRole("button", { name: /Thread 1/ }))
+      .toHaveAttribute("aria-current", "page");
     await userEvent.click(strip);
-    await expect.element(seat).toBeVisible();
-    await userEvent.click(strip);
-    await expect.element(seat).not.toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(drawn()).toEqual([keyOf(lead!), keyOf(reviewer!), keyOf(coder!)]),
+    );
+    // Seats are ordinary rows of the tree: arrows reach them, and Left returns to the room.
+    strip.element().focus();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    expect(document.activeElement?.getAttribute("data-sidebar-row")).toBe(keyOf(coder!));
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(strip.element());
+    await userEvent.keyboard("{ArrowLeft}");
+    await vi.waitFor(() => expect(drawn()).toEqual([keyOf(lead!), keyOf(reviewer!)]));
+  });
+
+  it("numbers rows in the order they are drawn when a project folder is open", async () => {
+    using _settings = clientSettings(DEFAULT_CLIENT_SETTINGS);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    using stack = new DisposableStack();
+    const ui = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(ui, true));
+    const [web, api] = [project("web"), project("api")];
+    useUiStateStore.setState({
+      projectExpandedById: { [hybridProjectFolderExpansionKey(web.environmentId, web.id)]: true },
+    });
+    vi.mocked(useProjects).mockReturnValue([web, api]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      threadShell(api.id, 0),
+      threadShell(web.id, 1),
+      threadShell(api.id, 2),
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([web.environmentId]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([web.environmentId]));
+    stack.defer(() => vi.mocked(useConnectedEnvironmentIds).mockReset());
+    stack.defer(() => vi.mocked(useServerConfigEnvironmentIds).mockReset());
+    stack.defer(() => vi.mocked(useEnvironmentScope).mockReset());
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <div style={{ width: 256 }}>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Thread 1").first()).toBeVisible();
+    const drawn = [...screen.container.querySelectorAll<HTMLElement>("[data-thread-item]")].map(
+      (row) => row.dataset.threadItem,
+    );
+    // The open folder owns its thread, so "Recent activity" does not list it again.
+    expect(drawn[0]).toBe("local:thread-1");
+    expect(drawn.toSorted()).toEqual(["local:thread-0", "local:thread-1", "local:thread-2"]);
+    // Its row keeps its place in the list and still drags out to the composer.
+    const row = screen.container.querySelector<HTMLElement>('[data-sidebar-row="local:thread-1"]')!;
+    const from = row.getBoundingClientRect();
+    const composer = document.createElement("div");
+    Object.assign(composer.style, { position: "fixed", inset: "0 0 0 auto", width: "40px" });
+    composer.setAttribute("data-thread-context-drop", "true");
+    document.body.append(composer);
+    stack.defer(() => composer.remove());
+    const dropped = vi.fn();
+    composer.addEventListener(THREAD_CONTEXT_DROP_EVENT, (event) =>
+      dropped((event as CustomEvent).detail),
+    );
+    const move = (type: string, x: number, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        button: 0,
+        buttons,
+        clientX: x,
+        clientY: from.y + 10,
+      });
+    await act(() => void row.dispatchEvent(move("pointerdown", from.x + 60, 1)));
+    await act(() => void document.dispatchEvent(move("pointermove", from.x + 80, 1)));
+    await act(() => void document.dispatchEvent(move("pointermove", window.innerWidth - 10, 1)));
+    await act(() => void document.dispatchEvent(move("pointerup", window.innerWidth - 10, 0)));
+    expect(dropped).toHaveBeenCalledWith([{ environmentId: "local", threadId: "thread-1" }]);
+    await userEvent.keyboard("{Control>}1{/Control}");
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-1"));
+    await userEvent.keyboard("{Control>}2{/Control}");
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe(`/${drawn[1]!.replace(":", "/")}`),
+    );
   });
 
   // regression: #40715 macOS counts quick clicks on different rows, so the next row got detail 2 and was ignored

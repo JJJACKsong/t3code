@@ -7485,13 +7485,22 @@
   "58be89b53188dea6": "이 스레드의 대화 기록이 영구적으로 삭제됩니다.",
   "2713f967f437f01d": "스레드를 삭제하지 못했습니다",
   "2a75a0477e58f02c": ["프로젝트: ", ["projects"]],
-  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "프로젝트 검색",
   "c5411f9b4e5753a8": "프로젝트 검색...",
   "a39800db88f2d5c6": [["project"], " 프로젝트 설정"],
   "67869bdb794465ef": "스레드 검색 결과",
   "234faf7d865dd9e7": "스레드 메시지를 검색할 수 없습니다",
   "783b07af89f80cc1": "스레드를 찾을 수 없음",
+  "a501e62477ab43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["필터로 스레드 ", ["count"], "개가 숨겨져 있습니다"],
+        "other": ["필터로 스레드 ", ["count"], "개가 숨겨져 있습니다"]
+      }
+    ]
+  ],
   "ca631f58b4dc43da": "이 프로젝트들에 활성 스레드가 없습니다",
   "90ed733a01d81862": [["project"], "에 활성 스레드가 없습니다"],
   "88ebc386a522f422": "이 프로젝트들에 아직 스레드가 없습니다",
@@ -7515,10 +7524,10 @@
   "663f4b255cfd45d7": "정리됨",
   "3fa8f2db539948b2": "불러오는 중",
   "b655b62eded46c1a": "이전 스레드를 불러올 수 없습니다. 다시 시도",
+  "6b1f0eab259c5c49": "모두 표시",
   "08ff4b5e32bc46b8": "일치하는 프로젝트가 없습니다.",
   "6392f9e0f61ae70c": "아직 프로젝트가 없습니다",
   "19df05d390e2c3ae": "모든 프로젝트 표시",
-  "2c9a9539e606d4fd": "선택한 환경에 스레드가 없습니다",
   "84fa7d3765db7e84": "아직 스레드가 없습니다",
   "5a1318ba39deca58": [
     {
@@ -20660,6 +20669,28 @@
   "ed6d7d499e49f776": ", 작업 중",
   "e2d530b6975f1016": "제공자 업데이트 알림 닫기",
   "3cef7762c22f5fb1": "제공자 상태가 바뀔 때까지 닫기",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ]
+  ],
+  "13540218591f694b": [["count"], " unread"],
+  "7e8f63893c2f0553": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seat"],
+        "other": [["count"], " seats"]
+      }
+    ]
+  ],
+  "9e4eb0ed634da576": "Room",
   "0d3c18666db35887": [["name"], " 그룹 작업"],
   "e63f39d2dec63ede": "그룹 고정 해제",
   "9f574222c0dc9b59": "그룹 고정",
@@ -20733,6 +20764,7 @@
       }
     ]
   ],
+  "51e8d503ea4689e2": ["Context ", ["percent"], "% full"],
   "2e39e8c8279662d7": "지금 스레드 깨우기",
   "a8f30f631e2b010e": "환경과의 동기화를 기다리는 중",
   "374dac09151d4578": "대기 중",
@@ -21399,8 +21431,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "환경 필터링",
-  "191edde303b26f63": "Workspace environment",
   "05df841368f3c7ec": "일부 환경에서 사용량을 보고할 수 없습니다",
   "d66fb5526257009b": "스캔 중…",
   "9e0cde6ba449c59f": "준비됨",
@@ -23595,7 +23625,6 @@
   "36afd0e422a83e7a": "Read-only shared directory",
   "68cc5d7fa6bde5c8": "Isolated git worktree",
   "8e5742d81815762c": "Sent only to this seat without waking the lead",
-  "b5b1d99fca6198ca": "Start room",
   "963c6482cde11799": "Start a room with this thread as the lead",
   "25c9801061a8c747": "Start",
   "9b1554fbc19e1e83": "This run is no longer in the thread’s history",
@@ -23759,7 +23788,8 @@
   "32f748edcdc72e23": "Clean start…",
   "ab2a5c7c890ab767": "Remove seat…",
   "d1401da889332862": "Save settings",
-  "e14136bb79a7a787": "Create a project room with this thread as the lead",
+  "aab1a22df655fb5b": "Start room",
+  "9e40b4603f82a36a": "Start a room with this thread as the lead",
   "4fb3e3ca0ffa5636": "Room title",
   "01ceb8034bb814c5": ["‘", ["title"], "’의 모든 활동을 중지할까요?"],
   "e8f7e9290a9cd226": [
@@ -23767,12 +23797,6 @@
     ["count"],
     "개 좌석에서 진행 중인 작업을 중단하며 대기 중인 작업과 연결된 워크플로 실행을 취소합니다."
   ],
-  "554a9bf286e6da40": "Room attention items",
-  "76a9043ea48cf2d6": "Working room seats",
-  "9c86ba61e6e02019": "RO",
-  "15d7021631ed9a38": "Local",
-  "b865c91e6da957d0": "Worktree",
-  "6e1cf7870eb5af9c": "Paused",
   "71ca7490d8842f48": "No room messages yet. Send a message below to @lead or any seat.",
   "7402f47b61f17a5d": "Back to bottom",
   "2ddb6c9532aa470e": "Room stopped",

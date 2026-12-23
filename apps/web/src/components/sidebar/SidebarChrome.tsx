@@ -235,11 +235,7 @@ function SidebarUtilityItem({
   );
 }
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
-  environmentScope,
-}: {
-  environmentScope?: ReactNode;
-}) {
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -336,7 +332,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
           ) : null}
         </>
       )}
-      {environmentScope}
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
       <SidebarHostPressureWarning />
@@ -346,10 +341,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   isElectron,
-  environmentScope,
 }: {
   isElectron: boolean;
-  environmentScope?: ReactNode;
 }) {
   return (
     <SidebarFooter className="@container">
@@ -359,7 +352,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <SidebarUpdateArchitectureWarning />
       </div>
       <div className={cn(isElectron && "drag-region")}>
-        <SidebarUtilityMenu environmentScope={environmentScope} />
+        <SidebarUtilityMenu />
       </div>
     </SidebarFooter>
   );
