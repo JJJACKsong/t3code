@@ -13,10 +13,14 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.ts";
+import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
+  filterRoomCards,
   formatSeatSummaryWatermark,
   formatWatermarkBadge,
   isImageArtifactRef,
+  projectRoomCards,
   projectRoomTimeline,
   projectSidebarRoomGrouping,
   promptContainsRoomMention,
@@ -495,6 +499,117 @@ describe("room watermark and attachment helpers", () => {
       expect(promptContainsRoomMention(prompt, "writer")).toBe(false);
     }
     expect(promptContainsRoomMention("removed mention text", "writer")).toBe(false);
+  });
+});
+
+describe("projectRoomCards", () => {
+  const seat = (
+    id: string,
+    overrides: Partial<EnvironmentThreadShell> = {},
+    raw: Partial<typeof v2ThreadShell> = {},
+  ): EnvironmentThreadShell => ({
+    ...presentThreadShell(ENV_ID, {
+      ...v2ThreadShell,
+      id: ThreadId.make(id),
+      projectId: ProjectId.make("proj:1"),
+      status: "idle",
+      activeRunId: null,
+      latestRunId: null,
+      ...raw,
+    }),
+    ...overrides,
+  });
+  const cardsFor = (
+    summaries: ReadonlyArray<ProjectRoomSummary>,
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+  ) =>
+    projectRoomCards({
+      roomsByEnvironment: new Map([[ENV_ID, summaries]]),
+      threads,
+      projectTitleByKey: new Map([[`${ENV_ID}:proj:1`, "Site"]]),
+    });
+  const room = (id: string) =>
+    makeRoomSummary({
+      roomId: RoomId.make(id),
+      leadThreadId: ThreadId.make(`${id}-lead`),
+      seatThreadIds: [ThreadId.make(`${id}-lead`), ThreadId.make(`${id}-member`)],
+    });
+
+  it("orders attention, then working, then the rest by latest activity", () => {
+    const cards = cardsFor(["quiet-old", "busy", "quiet-new", "blocked"].map(room), [
+      seat("quiet-new-lead", { updatedAt: "2026-12-22T09:00:00.000Z" }),
+      seat(
+        "busy-member",
+        {},
+        { status: "running", activeRunId: RunId.make("run:1"), latestRunId: RunId.make("run:1") },
+      ),
+      seat("blocked-member", { hasPendingApprovals: true }),
+    ]);
+    expect(cards.map((card) => [card.key, card.status])).toEqual([
+      [`${ENV_ID}:blocked`, "attention"],
+      [`${ENV_ID}:busy`, "working"],
+      [`${ENV_ID}:quiet-new`, "idle"],
+      [`${ENV_ID}:quiet-old`, "idle"],
+    ]);
+  });
+
+  it("counts every seat once and skips archived rooms", () => {
+    const [card, ...rest] = cardsFor(
+      [
+        room("one"),
+        makeRoomSummary({
+          roomId: ARCHIVED_ROOM_ID,
+          leadThreadId: ThreadId.make("gone"),
+          seatThreadIds: [ThreadId.make("gone")],
+          archivedAt: NOW,
+        }),
+      ],
+      [seat("one-member", { hasPendingUserInput: true })],
+    );
+    expect(rest).toEqual([]);
+    expect(card?.toneCounts).toEqual({ attention: 1, failed: 0, working: 0, done: 0, idle: 1 });
+    expect(card?.lead.threadId).toBe("one-lead");
+    expect(card?.members.map((member) => member.threadId)).toEqual(["one-member"]);
+    expect(card?.projectTitles).toEqual(["Site"]);
+  });
+
+  it("trusts a live thread over the seat state the server cached", () => {
+    const base = room("one");
+    const seatSummary = (id: string) => ({
+      seatId: RoomSeatId.make(id),
+      handle: RoomHandle.make(id),
+      name: id,
+      role: "seat" as const,
+      workspaceMode: "local" as const,
+      state: "waiting_owner" as const,
+      contextGeneration: 1,
+      contextRatio: null,
+      contextLevel: "ok" as const,
+    });
+    const summary = { ...base, seatSummaries: [seatSummary("lead"), seatSummary("member")] };
+    expect(cardsFor([summary], [])[0]?.status).toBe("attention");
+    expect(cardsFor([summary], [seat("one-lead"), seat("one-member")])[0]?.status).toBe("idle");
+  });
+
+  it("filters by machine, project and search", () => {
+    const cards = cardsFor([room("one")], [seat("one-member")]);
+    const all = {
+      environmentId: null,
+      projectKeys: null,
+      searchQuery: "",
+      searchHitKeys: new Set<string>(),
+    };
+    const count = (scope: Partial<typeof all> | Parameters<typeof filterRoomCards>[1]) =>
+      filterRoomCards(cards, { ...all, ...scope }).length;
+    expect(count({})).toBe(1);
+    expect(count({ ...all, environmentId: EnvironmentId.make("env:other") })).toBe(0);
+    expect(count({ ...all, projectKeys: new Set([`${ENV_ID}:proj:1`]) })).toBe(1);
+    expect(count({ ...all, projectKeys: new Set([`${ENV_ID}:proj:2`]) })).toBe(0);
+    expect(count({ searchQuery: "demo" })).toBe(1);
+    expect(count({ searchQuery: "missing" })).toBe(0);
+    expect(
+      count({ searchQuery: "missing", searchHitKeys: new Set([`${ENV_ID}:one-member`]) }),
+    ).toBe(1);
   });
 });
 

@@ -377,6 +377,8 @@ export interface ThreadListThreadRow {
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
   readonly hideProjectAndEnvironment?: boolean;
+  /** The room this thread holds a seat in, shown as a tag. */
+  readonly roomTitle?: string;
   readonly cardGroupPosition?: ThreadListCardGroupPosition;
 }
 
@@ -464,6 +466,7 @@ export function threadListRowsAreEqual(
         previous.canMoveUp === item.canMoveUp &&
         previous.canMoveDown === item.canMoveDown &&
         previous.hideProjectAndEnvironment === item.hideProjectAndEnvironment &&
+        previous.roomTitle === item.roomTitle &&
         previous.cardGroupPosition === item.cardGroupPosition
       );
     case "list-group":

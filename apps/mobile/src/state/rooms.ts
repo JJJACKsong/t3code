@@ -1,11 +1,14 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS, type EnvironmentId, type ProjectRoomSummary } from "@t3tools/contracts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { environmentServerConfigsAtom } from "./server";
 
 export const roomsEnvironment = {
   list: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
@@ -74,3 +77,22 @@ export const roomsEnvironment = {
     tag: WS_METHODS.projectRoomHandoffSeat,
   }),
 };
+
+/**
+ * Rooms on every known machine, one subscription each. A dropped connection keeps the last rooms,
+ * so their seats do not spill into the thread list until it returns.
+ */
+export const roomSummariesByEnvironmentAtom = Atom.make((get) => {
+  const byEnvironment = new Map<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>();
+  for (const environmentId of get(environmentServerConfigsAtom).keys()) {
+    const event = AsyncResult.value(get(roomsEnvironment.subscribe({ environmentId, input: {} })));
+    if (Option.isSome(event) && event.value.rooms.length > 0) {
+      byEnvironment.set(environmentId, event.value.rooms);
+    }
+  }
+  return byEnvironment as ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>;
+}).pipe(Atom.withLabel("mobile-rooms:summaries-by-environment"));
+
+export const NO_ROOM_SUMMARIES_ATOM = Atom.make<
+  ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>
+>(new Map()).pipe(Atom.withLabel("mobile-rooms:none"));

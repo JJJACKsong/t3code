@@ -1,4 +1,20 @@
 import { useActiveRoomThreadKeys } from "../rooms/useProjectRoomThreadKeys";
+import { projectRoomCards, type RoomCardSeat } from "@t3tools/client-runtime/room-inbox";
+import { NO_ROOM_SUMMARIES_ATOM, roomSummariesByEnvironmentAtom } from "../../state/rooms";
+import { useAtomValueWhileVisible } from "./home-route-visibility";
+import {
+  buildHomeConversationItems,
+  buildHomeWorkspaceFolders,
+  buildHomeWorkspaceItems,
+  countHomeAttention,
+  homeListRowsAreEqual,
+  partitionRoomThreads,
+  searchRoomSeats,
+  type HomeListRowItem,
+  type HomeView,
+} from "./homeGroupFirstList";
+import { HomeRoomCardRow, HomeRoomSeatRow, HomeSectionHeader } from "./HomeRoomRows";
+import { HomeViewTabs } from "./HomeViewTabs";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { threadGroupHeadingPermissions } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
@@ -110,10 +126,8 @@ import {
 import { EnvironmentScopeBar } from "../threads/EnvironmentScopeBar";
 import { resolveEnvironmentSwipeDirection, stepEnvironmentScopeFromRef } from "./environment-swipe";
 import {
-  hybridThreadListRowsAreEqual,
   prependHybridFoldersToThreadListItems,
   shouldShowMobileThreadEnvironmentLabel,
-  type HybridThreadListRowItem,
 } from "../threads/mobileHybridFolders";
 import { useServerConfigs } from "../../state/entities";
 import type { ThreadOrigin } from "./home-list-options";
@@ -160,7 +174,17 @@ import {
   type BulkThreadListHandlers,
 } from "../threads/ThreadListSelectionBar";
 
+interface HomeGroupFirst {
+  readonly view: HomeView;
+  readonly onViewChange: (view: HomeView) => void;
+  /** Every thread, whatever its origin: rooms seat threads that agents started. */
+  readonly allThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly roomSeats: { readonly shown: boolean; readonly toggle: () => void };
+}
+
 interface HomeScreenProps {
+  /** Splits Home into Conversations and Workspaces, with rooms first. Unset beside a page. */
+  readonly groupFirst?: HomeGroupFirst | undefined;
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
   readonly visible: boolean;
   readonly selection: ThreadSelectionState;
@@ -231,7 +255,9 @@ interface HomeScreenProps {
 
 const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
 
-type HomeListItem = HybridThreadListRowItem | ThreadListShelfSpacerItem;
+const NO_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
+
+type HomeListItem = HomeListRowItem | ThreadListShelfSpacerItem;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -353,7 +379,7 @@ export function HomeScreen(props: HomeScreenProps) {
         ? [props.selectedEnvironmentId]
         : [];
   const activeRoomThreadKeys = useActiveRoomThreadKeys(
-    props.selectedEnvironmentId ?? searchEnvironmentIds[0] ?? null,
+    props.groupFirst ? null : (props.selectedEnvironmentId ?? searchEnvironmentIds[0] ?? null),
   );
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
@@ -535,13 +561,42 @@ export function HomeScreen(props: HomeScreenProps) {
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   } = useThreadListSearchMatches({
-    threads: props.threads,
+    threads: props.groupFirst?.allThreads ?? props.threads,
     projects: props.projects,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
     projectRefs: scopedProjectGroup?.projectRefs ?? null,
     query: props.searchQuery,
   });
+  const groupFirst = props.groupFirst;
+  const isGroupFirst = groupFirst !== undefined;
+  const homeView = groupFirst?.view ?? "conversations";
+  const showRoomSeats = groupFirst?.roomSeats.shown ?? false;
+  const allThreads = groupFirst?.allThreads ?? NO_THREADS;
+  const roomSummaries = useAtomValueWhileVisible(
+    groupFirst ? roomSummariesByEnvironmentAtom : NO_ROOM_SUMMARIES_ATOM,
+    props.visible,
+  );
+  const roomCards = useMemo(
+    () =>
+      projectRoomCards({
+        roomsByEnvironment: roomSummaries,
+        threads: allThreads,
+        projectTitleByKey: searchProjectTitleByKey,
+      }),
+    [roomSummaries, allThreads, searchProjectTitleByKey],
+  );
+  const { standaloneThreads, roomTitleByThreadKey } = useMemo(
+    () => partitionRoomThreads(roomCards, props.threads),
+    [roomCards, props.threads],
+  );
+  const [expandedRoomKeys, setExpandedRoomKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleRoom = (roomKey: string) =>
+    setExpandedRoomKeys((current) => {
+      const next = new Set(current);
+      if (!next.delete(roomKey)) next.add(roomKey);
+      return next;
+    });
   const handleSettleThread = props.onSettleThread;
   const handleSnoozeThread = props.onSnoozeThread;
   const handleUnsnoozeThread = props.onUnsnoozeThread;
@@ -592,7 +647,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
     projectScopes,
-    threads: props.threads,
+    threads: standaloneThreads,
     filterScope: scopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
@@ -619,11 +674,12 @@ export function HomeScreen(props: HomeScreenProps) {
   const {
     layout: threadListLayout,
     items: baseThreadListItems,
-    contentOnlyThreadKeys,
+    contentOnlyThreadKeys: listContentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
-    threads: props.threads,
+    threads: standaloneThreads,
+    loadedThreads: props.threads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
@@ -654,11 +710,146 @@ export function HomeScreen(props: HomeScreenProps) {
     props.selectedEnvironmentId,
     props.environments.length,
   );
-  const threadListItems = useMemo(
+  const scopedProjectKeys = useMemo(
+    () =>
+      scopedProjectGroup === null
+        ? null
+        : new Set(
+            scopedProjectGroup.projectRefs.map((ref) =>
+              scopedProjectKey(ref.environmentId, ref.projectId),
+            ),
+          ),
+    [scopedProjectGroup],
+  );
+  const seatSearch = useMemo(
+    () =>
+      searchRoomSeats({
+        cards: roomCards,
+        searchQuery: props.searchQuery,
+        messageMatchKeys: new Set(threadSearchMatchByKey.keys()),
+        projectTitleByKey: searchProjectTitleByKey,
+        now,
+      }),
+    [roomCards, props.searchQuery, threadSearchMatchByKey, searchProjectTitleByKey, now],
+  );
+  const contentOnlyThreadKeys = useMemo(
+    () =>
+      seatSearch.messageOnlyKeys.size === 0
+        ? listContentOnlyThreadKeys
+        : new Set([...listContentOnlyThreadKeys, ...seatSearch.messageOnlyKeys]),
+    [listContentOnlyThreadKeys, seatSearch],
+  );
+  const homeAttentionCount = useMemo(
+    () =>
+      isGroupFirst
+        ? countHomeAttention({
+            cards: roomCards,
+            standaloneThreads,
+            environmentId: props.selectedEnvironmentId,
+            projectKeys: scopedProjectKeys,
+          })
+        : 0,
+    [isGroupFirst, roomCards, standaloneThreads, props.selectedEnvironmentId, scopedProjectKeys],
+  );
+  const workspaceFolders = useMemo(
+    () =>
+      isGroupFirst
+        ? buildHomeWorkspaceFolders({
+            cards: roomCards,
+            standaloneThreads,
+            projects: props.projects,
+            projectKeys: scopedProjectKeys,
+            environmentId: props.selectedEnvironmentId,
+            environmentsCount: props.environments.length,
+            environmentLabelsById,
+            scratchWorkspaceRootsByEnvironmentId: new Map(
+              [...serverConfigs].map(([id, config]) => [id, config.scratchWorkspaceRoot]),
+            ),
+            expandedByKey: hybridFolderExpandedByKey,
+            now,
+            settlementEnvironmentIds,
+            snoozeEnvironmentIds,
+            queuedThreadKeys,
+          })
+        : [],
+    [
+      isGroupFirst,
+      roomCards,
+      standaloneThreads,
+      props.projects,
+      scopedProjectKeys,
+      props.selectedEnvironmentId,
+      props.environments.length,
+      environmentLabelsById,
+      serverConfigs,
+      hybridFolderExpandedByKey,
+      now,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      queuedThreadKeys,
+    ],
+  );
+  const groupFirstItems = useMemo(() => {
+    if (!isGroupFirst) return null;
+    const shared = {
+      searchQuery: props.searchQuery,
+      seatHitKeys: seatSearch.hitKeys,
+      now,
+      queuedThreadKeys,
+      baseItems: baseThreadListItems,
+    };
+    return homeView === "workspaces"
+      ? buildHomeWorkspaceItems(
+          {
+            ...shared,
+            folders: workspaceFolders,
+            roomTitleByThreadKey,
+            disabled: !shelfPreferencesLoaded,
+          },
+          m,
+        )
+      : buildHomeConversationItems(
+          {
+            ...shared,
+            cards: roomCards,
+            expandedRoomKeys,
+            showRoomSeats,
+            standaloneThreads,
+            projectFoldersEnabled: boringSidebarEnabled,
+            environmentId: props.selectedEnvironmentId,
+            projectKeys: scopedProjectKeys,
+            settlementEnvironmentIds,
+            snoozeEnvironmentIds,
+          },
+          m,
+        );
+  }, [
+    homeView,
+    isGroupFirst,
+    showRoomSeats,
+    props.searchQuery,
+    seatSearch,
+    now,
+    queuedThreadKeys,
+    baseThreadListItems,
+    workspaceFolders,
+    roomTitleByThreadKey,
+    shelfPreferencesLoaded,
+    m,
+    roomCards,
+    expandedRoomKeys,
+    standaloneThreads,
+    boringSidebarEnabled,
+    props.selectedEnvironmentId,
+    scopedProjectKeys,
+    settlementEnvironmentIds,
+    snoozeEnvironmentIds,
+  ]);
+  const hybridItems = useMemo(
     () =>
       prependHybridFoldersToThreadListItems(
         {
-          enabled: !boringSidebarEnabled,
+          enabled: !boringSidebarEnabled && !isGroupFirst,
           baseItems: baseThreadListItems,
           projects: props.projects,
           threads: props.threads,
@@ -681,6 +872,7 @@ export function HomeScreen(props: HomeScreenProps) {
       baseThreadListItems,
       boringSidebarEnabled,
       environmentLabelsById,
+      isGroupFirst,
       hybridFolderExpandedByKey,
       m,
       now,
@@ -697,6 +889,7 @@ export function HomeScreen(props: HomeScreenProps) {
       snoozeEnvironmentIds,
     ],
   );
+  const threadListItems: ReadonlyArray<HomeListRowItem> = groupFirstItems ?? hybridItems;
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread, onNewThreadInProject } = props;
@@ -711,6 +904,14 @@ export function HomeScreen(props: HomeScreenProps) {
       requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
     }
     onSelectThread(thread);
+  };
+  const openRoomSeat = (seat: RoomCardSeat) => {
+    if (seat.thread !== null) selectThread(seat.thread);
+    else
+      props.onOpenThread({
+        environmentId: String(seat.environmentId),
+        threadId: String(seat.threadId),
+      });
   };
   const visibleThreads = (() => {
     const seen = new Set<string>();
@@ -754,6 +955,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
+    roomCards.length > 0 ||
+    workspaceFolders.length > 0 ||
     threadListLayout.settledCount > 0 ||
     props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
     (boringSidebarEnabled &&
@@ -796,7 +999,7 @@ export function HomeScreen(props: HomeScreenProps) {
       activeNewTask === null &&
       shelfPreferencesLoaded,
     props.selectedEnvironmentId,
-    scopedProjectGroup?.key ?? null,
+    `${homeView}:${scopedProjectGroup?.key ?? ""}`,
     () => listRef.current?.getState(),
   );
   useThreadJumpShortcuts(
@@ -814,7 +1017,7 @@ export function HomeScreen(props: HomeScreenProps) {
       return true;
     }
     if (previous.type !== "list-shelf-spacer" && item.type !== "list-shelf-spacer") {
-      return hybridThreadListRowsAreEqual(previous, item);
+      return homeListRowsAreEqual(previous, item);
     }
     return false;
   };
@@ -822,6 +1025,24 @@ export function HomeScreen(props: HomeScreenProps) {
   const renderItem = ({ item }: { readonly item: HomeListItem }) => {
     if (item.type === "list-shelf-spacer") {
       return <ThreadListShelfSpacer store={shelfAnchor.store} />;
+    }
+    if (item.type === "home-section") {
+      return <HomeSectionHeader section={item.section} />;
+    }
+    if (item.type === "home-room") {
+      return (
+        <HomeRoomCardRow
+          card={item.card}
+          expanded={item.expanded}
+          onOpenSeat={openRoomSeat}
+          onToggle={toggleRoom}
+        />
+      );
+    }
+    if (item.type === "home-room-seat") {
+      return (
+        <HomeRoomSeatRow seat={item.seat} roomTitle={item.roomTitle} onOpenSeat={openRoomSeat} />
+      );
     }
     if (item.type === "hybrid-folder") {
       return (
@@ -975,9 +1196,11 @@ export function HomeScreen(props: HomeScreenProps) {
         canGroupThreads={rowPermissions.canGroupThreads}
         threadGroups={listedThreadGroups}
         hasQueuedMessages={item.hasQueuedMessages}
-        inProjectRoom={activeRoomThreadKeys.has(
-          `${item.item.thread.environmentId}:${item.item.thread.id}`,
-        )}
+        inProjectRoom={
+          item.roomTitle !== undefined ||
+          activeRoomThreadKeys.has(`${item.item.thread.environmentId}:${item.item.thread.id}`)
+        }
+        roomTitle={item.roomTitle}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
         wokeAt={item.item.wokeAt}
@@ -1196,6 +1419,19 @@ export function HomeScreen(props: HomeScreenProps) {
   const topSpacer =
     Platform.OS === "ios" || props.environments.length >= 2 ? undefined : <HomeTopContentSpacer />;
 
+  const viewTabs = groupFirst ? (
+    <HomeViewTabs
+      view={homeView}
+      attentionCount={homeAttentionCount}
+      workspaceCount={workspaceFolders.length}
+      onViewChange={(view) => {
+        if (view === homeView) return;
+        openSwipeableRef.current?.close();
+        void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: false });
+        groupFirst.onViewChange(view);
+      }}
+    />
+  ) : null;
   const environmentScopeBar = (
     <EnvironmentScopeBar
       environments={props.environments}
@@ -1206,9 +1442,13 @@ export function HomeScreen(props: HomeScreenProps) {
     />
   );
 
+  // Android draws its bar in flow, so the tabs can stay pinned under it. On iOS the list scrolls
+  // under a translucent bar, and the tabs scroll with it like the filters below them.
+  const pinnedViewTabs = Platform.OS === "android" ? viewTabs : null;
   const listHeader = (
     <>
       {topSpacer}
+      {Platform.OS === "ios" ? viewTabs : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
@@ -1229,6 +1469,7 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          roomSeats={groupFirst?.roomSeats}
           selectionActive={selectionMode}
           onToggleSelectionMode={
             visibleThreads.length > 0 || selectionMode
@@ -1265,7 +1506,17 @@ export function HomeScreen(props: HomeScreenProps) {
     ) : hasSearchQuery ? (
       <EmptyState
         title={gt`No results`}
-        detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
+        detail={
+          homeView === "workspaces"
+            ? gt`No workspaces matching "${{ query: props.searchQuery }}".`
+            : gt`No threads matching "${{ query: props.searchQuery }}".`
+        }
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : homeView === "workspaces" ? (
+      <EmptyState
+        title={gt`No workspaces yet`}
+        detail={gt`Projects you open in T3 Code show up here.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : scopedProjectGroup !== null ? (
@@ -1294,6 +1545,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <ScreenContent surface="screen">
           <GestureDetector gesture={environmentSwipeGesture}>
             <View className="flex-1">
+              {pinnedViewTabs}
               {environmentScopeBar}
               <Animated.View
                 className="flex-1 items-center justify-center px-4"
@@ -1317,6 +1569,7 @@ export function HomeScreen(props: HomeScreenProps) {
           ref={bindContainer}
           className={cn("flex-1", Platform.OS !== "android" && contentBackground)}
         >
+          {pinnedViewTabs}
           <GestureDetector gesture={environmentSwipeGesture}>
             <Animated.View style={[{ flex: 1 }, environmentSwipeStyle]}>
               <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
@@ -1350,7 +1603,9 @@ export function HomeScreen(props: HomeScreenProps) {
                     // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                     ListHeaderComponentStyle={{ zIndex: 1 }}
                     ListFooterComponent={
-                      settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
+                      homeView === "conversations" &&
+                      settledShelfExpanded &&
+                      threadListLayout.hiddenSettledCount > 0 ? (
                         <ThreadListShowMoreRow
                           pane={sidebarSurface ? "sidebar" : "screen"}
                           hiddenCount={threadListLayout.hiddenSettledCount}

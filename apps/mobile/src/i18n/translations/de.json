@@ -11699,9 +11699,84 @@
       ]
     }
   ],
+  "f56409b0db3ffa2b": "Räume",
+  "4099819b7aaf6bf4": "Einzelne Threads",
+  "d5ed56888ddc7632": "Threads der Raummitglieder",
+  "3a0fad4cbd9ee8aa": "Inaktiv",
+  "11537728664ce109": "Wartet auf dich",
+  "28321dee8692f018": "Pausiert",
+  "a22d03720255174b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Platz wartet auf dich"],
+        "other": [["count"], " Plätze warten auf dich"]
+      }
+    ]
+  ],
+  "4f1d9fab0e7f3c42": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Platz fehlgeschlagen"],
+        "other": [["count"], " Plätze fehlgeschlagen"]
+      }
+    ]
+  ],
+  "8499cc1540c65567": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Platz arbeitet"],
+        "other": [["count"], " Plätze arbeiten"]
+      }
+    ]
+  ],
+  "603191e4bf59ab52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Platz fertig"],
+        "other": [["count"], " Plätze fertig"]
+      }
+    ]
+  ],
+  "9521a1bc52df0797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Platz inaktiv"],
+        "other": [["count"], " Plätze inaktiv"]
+      }
+    ]
+  ],
+  "c296e1a3b2546f52": "Einklappen",
+  "d3651ca11f23015d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Platz anzeigen"],
+        "other": [["count"], " Plätze anzeigen"]
+      }
+    ]
+  ],
+  "8c6bf22b368d3301": "Raummitglied",
+  "7cded7c1bed0dc77": ["Keine Arbeitsbereiche passen zu „", ["query"], "“."],
+  "a2530dd7a58a8165": "Noch keine Arbeitsbereiche",
+  "56d8c468cf03ac6c": "Projekte, die du in T3 Code öffnest, erscheinen hier.",
+  "4d5a03a168476a8f": "Unterhaltungen",
+  "dd3198962e8ccc14": ["Arbeitsbereiche (", ["count"], ")"],
+  "54adff005a2397ef": ["Unterhaltungen, ", ["count"], " warten auf dich"],
   "da26d922c7e1895b": ["Stopp für ", ["name"], " erzwingen"],
   "c4664e872a13bbbb": "Threads nach Umgebung filtern",
   "52df2c66071357de": "Threads nach Projekt filtern",
+  "b15937f86737ccbb": "Threads der Raummitglieder anzeigen",
   "e0b74d6b4e32d3af": "Thread-Filter zurücksetzen",
   "f046283284b14165": "Öffnet die Umgebungseinstellungen",
   "c9490daa2b447b64": "Entwurf verwerfen?",
@@ -13155,6 +13230,7 @@
   "9f8dd2a1ed8088ef": [["title"], " neu anordnen"],
   "dc00611d101531f3": "„Nach oben“ und „Nach unten“ ordnen innerhalb dieses Bereichs neu. Andere Aktionen verschieben zwischen Bereichen.",
   "667bf02685203ecc": "Threads anordnen schließen",
+  "5441d0f885751d32": "Alle Threads eines Raums auflisten, nicht nur den Raum selbst.",
   "7f26d39b2e4645a9": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
   "aa485acaeb072b16": "Ziehen zum Neuanordnen, Anheften oder Erledigen. Änderungen werden beim Loslassen gespeichert.",
@@ -13495,6 +13571,26 @@
   "4eee0e126aaba815": "Aufgeweckt-Hinweis schließen",
   "d7bae592e451f1b9": "In progress",
   "05fac5d02583f029": "Recent activity",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ]
+  ],
+  "746e5992c7917a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Raumplatz"],
+        "other": [["count"], " Raumplätze"]
+      }
+    ]
+  ],
   "2901319785f41e37": [["title"], " verwerfen"],
   "6ca37631ec036fbf": "Öffnet den Entwurf im Eingabefeld für neue Aufgaben. Nach links wischen zum Verwerfen.",
   "2e185af8a72e4ed3": "Wird gesendet, sobald die Umgebung wieder verbunden ist. Öffnet die Aufgabe zum Bearbeiten. Nach links wischen zum Löschen.",

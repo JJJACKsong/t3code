@@ -12,6 +12,11 @@ import type {
   RoomSeatState,
   ThreadId,
 } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
+
+import type { EnvironmentThreadShell } from "./state/models.ts";
+import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./state/threadSort.ts";
+import { resolveThreadListRowStatus } from "./state/threadStatus.ts";
 
 const SEAT_STATE_PRIORITY: Readonly<Record<RoomSeatState, number>> = {
   waiting_owner: 0,
@@ -453,4 +458,240 @@ export function projectSidebarRoomGrouping(input: {
     seatSummaryByThreadKey,
     leadBadgeByKey,
   };
+}
+
+export type RoomSeatTone = "attention" | "failed" | "working" | "done" | "idle";
+export type RoomCardStatus = "attention" | "working" | "failed" | "paused" | "idle";
+
+export interface RoomCardSeat {
+  /** `${environmentId}:${threadId}` */
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly name: string;
+  readonly isLead: boolean;
+  readonly tone: RoomSeatTone;
+  /** Null while this client does not hold the seat's thread, such as on an unconnected machine. */
+  readonly thread: EnvironmentThreadShell | null;
+  readonly projectTitle: string | null;
+}
+
+export interface RoomCard {
+  /** `${environmentId}:${roomId}`; room ids are only unique within the machine that hosts them. */
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly status: RoomCardStatus;
+  readonly lead: RoomCardSeat;
+  /** Every seat but the lead, those that need the user first. */
+  readonly members: ReadonlyArray<RoomCardSeat>;
+  /** Seats per tone, the lead included. */
+  readonly toneCounts: Readonly<Record<RoomSeatTone, number>>;
+  readonly projectTitles: ReadonlyArray<string>;
+  readonly projectKeys: ReadonlySet<string>;
+  readonly latestActivityMs: number;
+}
+
+const SEAT_TONE_BY_STATE: Readonly<Record<RoomSeatState, RoomSeatTone>> = {
+  waiting_owner: "attention",
+  error: "failed",
+  cooking: "working",
+  working: "working",
+  paused: "idle",
+  idle: "idle",
+};
+
+const SEAT_TONE_PRIORITY: Readonly<Record<RoomSeatTone, number>> = {
+  attention: 0,
+  failed: 1,
+  working: 2,
+  done: 3,
+  idle: 4,
+};
+
+// Paused and failed rooms wait like idle ones; their label tells them apart.
+const ROOM_CARD_STATUS_PRIORITY: Readonly<Record<RoomCardStatus, number>> = {
+  attention: 0,
+  working: 1,
+  failed: 2,
+  paused: 2,
+  idle: 2,
+};
+
+function resolveSeatTone(
+  thread: EnvironmentThreadShell | null,
+  state: RoomSeatState | undefined,
+): RoomSeatTone {
+  // The shell is live; the server caches a summary's seat states until the room itself changes.
+  if (thread === null) return SEAT_TONE_BY_STATE[state ?? "idle"];
+  switch (resolveThreadListRowStatus(thread)) {
+    case "approval":
+    case "input":
+    case "action":
+    case "request":
+      return "attention";
+    case "failed":
+    case "limited":
+      return "failed";
+    case "preparing":
+    case "working":
+      return "working";
+    case "ready":
+      return thread.latestRun?.status === "completed" ? "done" : "idle";
+    default:
+      return "idle";
+  }
+}
+
+function resolveRoomCardStatus(
+  counts: Readonly<Record<RoomSeatTone, number>>,
+  paused: boolean,
+): RoomCardStatus {
+  if (counts.attention > 0) return "attention";
+  if (counts.working > 0) return "working";
+  if (counts.failed > 0) return "failed";
+  return paused ? "paused" : "idle";
+}
+
+/**
+ * Projects every active room into a card, ordered attention > working > everything else and then
+ * by latest activity.
+ */
+export function projectRoomCards(input: {
+  readonly roomsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  /** Titles keyed by `${environmentId}:${projectId}`. */
+  readonly projectTitleByKey: ReadonlyMap<string, string>;
+}): ReadonlyArray<RoomCard> {
+  if (input.roomsByEnvironment.size === 0) return [];
+  const threadByKey = new Map(
+    input.threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread] as const),
+  );
+  const cards: RoomCard[] = [];
+  for (const [environmentId, summaries] of input.roomsByEnvironment) {
+    for (const summary of summaries) {
+      if (summary.room.archivedAt !== null) continue;
+      const refs =
+        summary.seatThreadRefs ??
+        summary.seatThreadIds.map((threadId) => ({ environmentId, threadId }));
+      const projectKeys = new Set([`${environmentId}:${summary.room.projectId}`]);
+      const projectTitles = new Set<string>();
+      const toneCounts = { attention: 0, failed: 0, working: 0, done: 0, idle: 0 };
+      let latestActivityMs =
+        toSortableTimestamp(summary.room.updatedAt) ?? Number.NEGATIVE_INFINITY;
+
+      const toSeat = (
+        ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+        seatSummary: ProjectRoomSeatSummary | undefined,
+      ): RoomCardSeat => {
+        const key = `${ref.environmentId}:${ref.threadId}` as const;
+        const thread = threadByKey.get(key) ?? null;
+        const tone = resolveSeatTone(thread, seatSummary?.state);
+        toneCounts[tone] += 1;
+        const projectKey = thread === null ? null : `${thread.environmentId}:${thread.projectId}`;
+        const projectTitle =
+          projectKey === null ? null : (input.projectTitleByKey.get(projectKey) ?? null);
+        if (projectKey !== null) projectKeys.add(projectKey);
+        if (projectTitle !== null) projectTitles.add(projectTitle);
+        if (thread !== null) {
+          latestActivityMs = Math.max(
+            latestActivityMs,
+            toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? undefined) ??
+              Number.NEGATIVE_INFINITY,
+          );
+        }
+        return {
+          key,
+          environmentId: ref.environmentId,
+          threadId: ref.threadId,
+          name: seatSummary?.name || seatSummary?.handle || thread?.title || "",
+          isLead: ref.environmentId === environmentId && ref.threadId === summary.leadThreadId,
+          tone,
+          thread,
+          projectTitle,
+        };
+      };
+
+      const seats = refs.map((ref, index) => toSeat(ref, summary.seatSummaries?.[index]));
+      const lead =
+        seats.find((seat) => seat.isLead) ??
+        toSeat({ environmentId, threadId: summary.leadThreadId }, undefined);
+      cards.push({
+        key: `${environmentId}:${summary.room.id}`,
+        environmentId,
+        title: summary.room.title,
+        status: resolveRoomCardStatus(toneCounts, summary.room.pausedAt != null),
+        lead,
+        members: seats
+          .filter((seat) => !seat.isLead)
+          .sort((a, b) => SEAT_TONE_PRIORITY[a.tone] - SEAT_TONE_PRIORITY[b.tone]),
+        toneCounts,
+        projectTitles: [...projectTitles],
+        projectKeys,
+        latestActivityMs,
+      });
+    }
+  }
+  return cards.sort(
+    (a, b) =>
+      ROOM_CARD_STATUS_PRIORITY[a.status] - ROOM_CARD_STATUS_PRIORITY[b.status] ||
+      b.latestActivityMs - a.latestActivityMs ||
+      a.key.localeCompare(b.key),
+  );
+}
+
+export function roomCardSeats(card: RoomCard): ReadonlyArray<RoomCardSeat> {
+  return [card.lead, ...card.members];
+}
+
+/** Rooms with a seat in scope, so hiding a member from the list never leaves it without a card. */
+export function filterRoomCards(
+  cards: ReadonlyArray<RoomCard>,
+  scope: {
+    readonly environmentId: EnvironmentId | null;
+    readonly projectKeys: ReadonlySet<string> | null;
+    readonly searchQuery: string;
+    /** Seat threads the thread search matched by title or message. */
+    readonly searchHitKeys: ReadonlySet<string>;
+  },
+): ReadonlyArray<RoomCard> {
+  const query = foldSearchText(scope.searchQuery.trim());
+  return cards.filter((card) => {
+    const seats = roomCardSeats(card);
+    if (
+      scope.environmentId !== null &&
+      card.environmentId !== scope.environmentId &&
+      !seats.some((seat) => seat.environmentId === scope.environmentId)
+    ) {
+      return false;
+    }
+    if (scope.projectKeys !== null) {
+      const scoped = scope.projectKeys;
+      if (![...card.projectKeys].some((key) => scoped.has(key))) return false;
+    }
+    return (
+      query.length === 0 ||
+      foldSearchText(card.title).includes(query) ||
+      seats.some(
+        (seat) => scope.searchHitKeys.has(seat.key) || foldSearchText(seat.name).includes(query),
+      )
+    );
+  });
+}
+
+export function roomCardsAreEqual(previous: RoomCard, next: RoomCard): boolean {
+  const seatsEqual = (a: RoomCardSeat, b: RoomCardSeat) =>
+    a.key === b.key &&
+    a.name === b.name &&
+    a.tone === b.tone &&
+    a.thread === b.thread &&
+    a.projectTitle === b.projectTitle;
+  return (
+    previous.key === next.key &&
+    previous.title === next.title &&
+    previous.status === next.status &&
+    seatsEqual(previous.lead, next.lead) &&
+    previous.members.length === next.members.length &&
+    previous.members.every((seat, index) => seatsEqual(seat, next.members[index]!))
+  );
 }

@@ -20,6 +20,7 @@ export function useThreadListShelfPreferences() {
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
+  const showRoomSeats = loaded && preferencesResult.value.threadListShowRoomSeats === true;
   const boringSidebarEnabled = loaded && preferencesResult.value.boringSidebarEnabled === true;
   const hybridFolderExpandedByKey = loaded
     ? (preferencesResult.value.hybridFolderExpandedByKey ?? EMPTY_HYBRID_FOLDER_EXPANSION)
@@ -56,6 +57,14 @@ export function useThreadListShelfPreferences() {
     void savePreferences({
       transform: (current) => ({
         threadListWorkingShelfExpanded: current.threadListWorkingShelfExpanded !== true,
+      }),
+    });
+  };
+  const toggleShowRoomSeats = () => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListShowRoomSeats: current.threadListShowRoomSeats !== true,
       }),
     });
   };
@@ -101,6 +110,7 @@ export function useThreadListShelfPreferences() {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    showRoomSeats,
     hybridFolderExpandedByKey,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
@@ -108,6 +118,7 @@ export function useThreadListShelfPreferences() {
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleShowRoomSeats,
     toggleHybridFolder,
     toggleProjectFolder,
   } as const;

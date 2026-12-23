@@ -442,7 +442,7 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
 ];
 
-function ThreadListSection(props: {
+export function ThreadListSection(props: {
   readonly label: string;
   readonly pane?: "screen" | "sidebar";
 }) {
@@ -613,6 +613,7 @@ export interface ThreadListHybridFolderRowFolder {
   readonly project: EnvironmentProject;
   readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly activeCount: number;
+  readonly roomSeatCount: number;
   readonly expanded: boolean;
   readonly statusDot: ProjectFolderDot | null;
   readonly environmentLabel: string | null;
@@ -641,7 +642,28 @@ export const ThreadListHybridFolderRow = memo(function ThreadListHybridFolderRow
   const titleTypography = useScaledTextRole("body");
   const projectIconSize = titleTypography.fontSize * 1.2 * fontScale;
   const dotClassName = folder.statusDot ? FOLDER_DOT_CLASS_NAME[folder.statusDot] : null;
-  const environmentText = folder.environmentLabel ? `, ${folder.environmentLabel}` : "";
+  const countLabel = gt`${plural(
+    { count: folder.activeCount },
+    {
+      one: part`${{ count: folder.activeCount }} thread`,
+      other: part`${{ count: folder.activeCount }} threads`,
+    },
+  )}`;
+  const seatLabel = gt`${plural(
+    { count: folder.roomSeatCount },
+    {
+      one: part`${{ count: folder.roomSeatCount }} room seat`,
+      other: part`${{ count: folder.roomSeatCount }} room seats`,
+    },
+  )}`;
+  const rowLabel = [
+    folder.project.title,
+    folder.environmentLabel,
+    folder.activeCount > 0 ? countLabel : null,
+    folder.roomSeatCount > 0 ? seatLabel : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   const rowBody = (
     <View className="flex-row items-center gap-2">
@@ -684,6 +706,21 @@ export const ThreadListHybridFolderRow = memo(function ThreadListHybridFolderRow
             {folder.activeCount}
           </Text>
         ) : null}
+        {folder.roomSeatCount > 0 ? (
+          <View className="flex-row items-center gap-0.5 opacity-70">
+            <SymbolView
+              name="person.2"
+              size={11}
+              tintColorClassName={rowAppearance.tertiaryIconTintClassName}
+              type="monochrome"
+            />
+            <Text
+              className={cn("text-3xs tabular-nums", rowAppearance.tertiaryForegroundClassName)}
+            >
+              {folder.roomSeatCount}
+            </Text>
+          </View>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`New thread in ${{ project: folder.project.title }}`}
@@ -707,7 +744,7 @@ export const ThreadListHybridFolderRow = memo(function ThreadListHybridFolderRow
   const pressable = (
     <RowPressable
       accessibilityRole="button"
-      accessibilityLabel={`${folder.project.title}${environmentText}`}
+      accessibilityLabel={rowLabel}
       accessibilityState={{ expanded: folder.expanded, disabled: disabled === true }}
       disabled={disabled}
       onPress={() => props.onToggle(folder.key)}
@@ -1569,6 +1606,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly variant: ThreadListVariant;
   readonly hasQueuedMessages?: boolean;
   readonly inProjectRoom?: boolean;
+  /** Names the room in the row's Room tag. */
+  readonly roomTitle?: string | undefined;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
   readonly wokeAt: string | null;
@@ -2574,8 +2613,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         hasTopTrailing ? (
           <>
             {props.inProjectRoom ? (
-              <Text className="rounded bg-primary/10 px-1 py-px text-3xs font-t3-medium text-primary">
-                {gt`Room`}
+              <Text
+                className="max-w-[120px] rounded bg-primary/10 px-1 py-px text-3xs font-t3-medium text-primary"
+                numberOfLines={1}
+              >
+                {props.roomTitle ?? gt`Room`}
               </Text>
             ) : null}
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}

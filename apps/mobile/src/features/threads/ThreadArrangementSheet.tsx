@@ -18,8 +18,9 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { deriveThreadArrangementSizing } from "../../lib/layout";
+import { deriveLayout, deriveThreadArrangementSizing } from "../../lib/layout";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
@@ -187,7 +188,9 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const gt = useGT();
   const m = useMessages();
   const { appearance } = useAppearancePreferences();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width, height } = useWindowDimensions();
+  // Wider windows keep the sidebar list, which never folds room seats away.
+  const listsRooms = !deriveLayout({ width, height }).usesSplitView;
   const { rowHeight, headerHeight } = deriveThreadArrangementSizing({
     baseFontSize: appearance.baseFontSize,
     fontScale,
@@ -202,7 +205,13 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   useLiveThreadRows();
   const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread } = useThreadListActions();
-  const { workingShelfEnabled, boringSidebarEnabled } = useThreadListShelfPreferences();
+  const {
+    loaded: preferencesLoaded,
+    workingShelfEnabled,
+    boringSidebarEnabled,
+    showRoomSeats,
+    toggleShowRoomSeats,
+  } = useThreadListShelfPreferences();
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
@@ -432,6 +441,15 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
               <Text className="px-5 pb-3 text-sm text-foreground-muted">
                 <T>Drag to reorder, pin, or settle. Changes save when you drop.</T>
               </Text>
+              {listsRooms ? (
+                <ListToggleRow
+                  label={gt`Show room member threads`}
+                  description={gt`List every thread that belongs to a room, not only the room itself.`}
+                  disabled={!preferencesLoaded}
+                  value={showRoomSeats}
+                  onValueChange={toggleShowRoomSeats}
+                />
+              ) : null}
               <View
                 onLayout={(event) => {
                   geometry.current.height = event.nativeEvent.layout.height;

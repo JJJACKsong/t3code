@@ -12657,9 +12657,96 @@
       ]
     }
   ],
+  "f56409b0db3ffa2b": "Pokoje",
+  "4099819b7aaf6bf4": "Samodzielne wątki",
+  "d5ed56888ddc7632": "Wątki członków pokojów",
+  "3a0fad4cbd9ee8aa": "Bezczynny",
+  "11537728664ce109": "Czeka na Ciebie",
+  "28321dee8692f018": "Wstrzymany",
+  "a22d03720255174b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Czeka na Ciebie: ", ["count"]],
+        "few": ["Czeka na Ciebie: ", ["count"]],
+        "many": ["Czeka na Ciebie: ", ["count"]],
+        "other": ["Czeka na Ciebie: ", ["count"]]
+      }
+    ]
+  ],
+  "4f1d9fab0e7f3c42": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nieudane: ", ["count"]],
+        "few": ["Nieudane: ", ["count"]],
+        "many": ["Nieudane: ", ["count"]],
+        "other": ["Nieudane: ", ["count"]]
+      }
+    ]
+  ],
+  "8499cc1540c65567": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pracuje: ", ["count"]],
+        "few": ["Pracuje: ", ["count"]],
+        "many": ["Pracuje: ", ["count"]],
+        "other": ["Pracuje: ", ["count"]]
+      }
+    ]
+  ],
+  "603191e4bf59ab52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gotowe: ", ["count"]],
+        "few": ["Gotowe: ", ["count"]],
+        "many": ["Gotowe: ", ["count"]],
+        "other": ["Gotowe: ", ["count"]]
+      }
+    ]
+  ],
+  "9521a1bc52df0797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bezczynne: ", ["count"]],
+        "few": ["Bezczynne: ", ["count"]],
+        "many": ["Bezczynne: ", ["count"]],
+        "other": ["Bezczynne: ", ["count"]]
+      }
+    ]
+  ],
+  "c296e1a3b2546f52": "Zwiń",
+  "d3651ca11f23015d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż ", ["count"], " miejsce"],
+        "few": ["Pokaż ", ["count"], " miejsca"],
+        "many": ["Pokaż ", ["count"], " miejsc"],
+        "other": ["Pokaż ", ["count"], " miejsca"]
+      }
+    ]
+  ],
+  "8c6bf22b368d3301": "Członek pokoju",
+  "7cded7c1bed0dc77": ["Brak obszarów roboczych pasujących do „", ["query"], "”."],
+  "a2530dd7a58a8165": "Nie ma jeszcze obszarów roboczych",
+  "56d8c468cf03ac6c": "Tutaj pojawią się projekty otwarte w T3 Code.",
+  "4d5a03a168476a8f": "Rozmowy",
+  "dd3198962e8ccc14": ["Obszary robocze (", ["count"], ")"],
+  "54adff005a2397ef": ["Rozmowy, oczekujące na Ciebie: ", ["count"]],
   "da26d922c7e1895b": ["Wymuś zatrzymanie ", ["name"]],
   "c4664e872a13bbbb": "Filtruj wątki według środowiska",
   "52df2c66071357de": "Filtruj wątki według projektu",
+  "b15937f86737ccbb": "Pokaż wątki członków pokojów",
   "e0b74d6b4e32d3af": "Resetuj filtry wątków",
   "f046283284b14165": "Otwiera ustawienia środowiska",
   "c9490daa2b447b64": "Odrzucić szkic?",
@@ -14147,6 +14234,7 @@
   "9f8dd2a1ed8088ef": ["Zmień kolejność ", ["title"]],
   "dc00611d101531f3": "Przenieś w górę i Przenieś w dół zmieniają kolejność w tej sekcji. Pozostałe działania przenoszą między sekcjami.",
   "667bf02685203ecc": "Zamknij uporządkowanie wątków",
+  "5441d0f885751d32": "Wyświetla wszystkie wątki należące do pokoju, a nie tylko sam pokój.",
   "7f26d39b2e4645a9": "Ładowanie",
   "b655b62eded46c1a": "Nie udało się załadować starszych wątków. Ponów",
   "aa485acaeb072b16": "Przeciągnij, aby zmienić kolejność, przypiąć lub dokończyć. Zmiany zapisują się po upuszczeniu.",
@@ -14508,6 +14596,30 @@
   "4eee0e126aaba815": "Odrzuć powiadomienie o obudzeniu",
   "d7bae592e451f1b9": "In progress",
   "05fac5d02583f029": "Recent activity",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek"],
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "other": [["count"], " wątku"]
+      }
+    ]
+  ],
+  "746e5992c7917a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " miejsce w pokojach"],
+        "few": [["count"], " miejsca w pokojach"],
+        "many": [["count"], " miejsc w pokojach"],
+        "other": [["count"], " miejsca w pokojach"]
+      }
+    ]
+  ],
   "2901319785f41e37": ["Porzuć ", ["title"]],
   "6ca37631ec036fbf": "Otwiera szkic w composerze nowego zadania. Przesuń w lewo, aby porzucić.",
   "2e185af8a72e4ed3": "Wyśle po ponownym połączeniu środowiska. Otwiera zadanie do edycji. Przesuń w lewo, aby usunąć.",

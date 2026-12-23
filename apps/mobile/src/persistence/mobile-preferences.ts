@@ -210,6 +210,8 @@ export interface Preferences {
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
+  /** Unset means off; on, the Conversations list also lists every room seat. */
+  readonly threadListShowRoomSeats?: boolean;
   readonly hybridFolderExpandedByKey?: Readonly<Record<string, boolean>>;
   readonly threadListCollapsedProjectFolders?: readonly string[];
   /** Thread groups collapsed or expanded away from how their section starts. */
@@ -338,6 +340,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
+    threadListShowRoomSeats?: boolean;
     hybridFolderExpandedByKey?: Readonly<Record<string, boolean>>;
     threadListCollapsedProjectFolders?: readonly string[];
     threadListToggledGroups?: readonly string[];
@@ -575,6 +578,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
+  }
+  if (typeof parsed.threadListShowRoomSeats === "boolean") {
+    preferences.threadListShowRoomSeats = parsed.threadListShowRoomSeats;
   }
   const hybridFolderExpandedByKey = sanitizeBooleanRecord(parsed.hybridFolderExpandedByKey);
   if (hybridFolderExpandedByKey !== undefined) {

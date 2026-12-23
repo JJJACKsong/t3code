@@ -11720,9 +11720,84 @@
       ]
     }
   ],
+  "f56409b0db3ffa2b": "Salons",
+  "4099819b7aaf6bf4": "Fils indépendants",
+  "d5ed56888ddc7632": "Fils des membres de salons",
+  "3a0fad4cbd9ee8aa": "Inactif",
+  "11537728664ce109": "Vous attend",
+  "28321dee8692f018": "En pause",
+  "a22d03720255174b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " place vous attend"],
+        "other": [["count"], " places vous attendent"]
+      }
+    ]
+  ],
+  "4f1d9fab0e7f3c42": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " place en échec"],
+        "other": [["count"], " places en échec"]
+      }
+    ]
+  ],
+  "8499cc1540c65567": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " place en cours"],
+        "other": [["count"], " places en cours"]
+      }
+    ]
+  ],
+  "603191e4bf59ab52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " place terminée"],
+        "other": [["count"], " places terminées"]
+      }
+    ]
+  ],
+  "9521a1bc52df0797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " place inactive"],
+        "other": [["count"], " places inactives"]
+      }
+    ]
+  ],
+  "c296e1a3b2546f52": "Réduire",
+  "d3651ca11f23015d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher ", ["count"], " place"],
+        "other": ["Afficher ", ["count"], " places"]
+      }
+    ]
+  ],
+  "8c6bf22b368d3301": "Membre du salon",
+  "7cded7c1bed0dc77": ["Aucun espace de travail ne correspond à « ", ["query"], " »."],
+  "a2530dd7a58a8165": "Aucun espace de travail pour l’instant",
+  "56d8c468cf03ac6c": "Les projets que vous ouvrez dans T3 Code apparaissent ici.",
+  "4d5a03a168476a8f": "Conversations",
+  "dd3198962e8ccc14": ["Espaces (", ["count"], ")"],
+  "54adff005a2397ef": ["Conversations, ", ["count"], " en attente de votre réponse"],
   "da26d922c7e1895b": ["Forcer l’arrêt de ", ["name"]],
   "c4664e872a13bbbb": "Filtrer les fils par environnement",
   "52df2c66071357de": "Filtrer les fils par projet",
+  "b15937f86737ccbb": "Afficher les fils des membres de salons",
   "e0b74d6b4e32d3af": "Réinitialiser les filtres de fils",
   "f046283284b14165": "Ouvre les paramètres de l’environnement",
   "c9490daa2b447b64": "Supprimer le brouillon ?",
@@ -13178,6 +13253,7 @@
   "9f8dd2a1ed8088ef": ["Réordonner ", ["title"]],
   "dc00611d101531f3": "Monter et Descendre réordonnent dans cette section. Les autres actions déplacent entre les sections.",
   "667bf02685203ecc": "Fermer l’organisation des fils",
+  "5441d0f885751d32": "Affiche tous les fils d’un salon, pas seulement le salon lui-même.",
   "7f26d39b2e4645a9": "Chargement",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
   "aa485acaeb072b16": "Faites glisser pour réordonner, épingler ou clore. Les modifications sont enregistrées au dépôt.",
@@ -13502,6 +13578,26 @@
   "4eee0e126aaba815": "Ignorer la notification Réveillé",
   "d7bae592e451f1b9": "In progress",
   "05fac5d02583f029": "Recent activity",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil"],
+        "other": [["count"], " fils"]
+      }
+    ]
+  ],
+  "746e5992c7917a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " place dans des salons"],
+        "other": [["count"], " places dans des salons"]
+      }
+    ]
+  ],
   "2901319785f41e37": ["Supprimer ", ["title"]],
   "6ca37631ec036fbf": "Ouvre le brouillon dans la zone de saisie de nouvelle tâche. Balayez vers la gauche pour le supprimer.",
   "2e185af8a72e4ed3": "Envoyée dès que l’environnement se reconnecte. Ouvre la tâche pour la modifier. Balayez vers la gauche pour la supprimer.",

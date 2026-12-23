@@ -11670,9 +11670,84 @@
       ]
     }
   ],
+  "f56409b0db3ffa2b": "Salas",
+  "4099819b7aaf6bf4": "Hilos independientes",
+  "d5ed56888ddc7632": "Hilos de miembros de salas",
+  "3a0fad4cbd9ee8aa": "Inactiva",
+  "11537728664ce109": "Te necesita",
+  "28321dee8692f018": "En pausa",
+  "a22d03720255174b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " puesto te necesita"],
+        "other": [["count"], " puestos te necesitan"]
+      }
+    ]
+  ],
+  "4f1d9fab0e7f3c42": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " puesto con errores"],
+        "other": [["count"], " puestos con errores"]
+      }
+    ]
+  ],
+  "8499cc1540c65567": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " puesto trabajando"],
+        "other": [["count"], " puestos trabajando"]
+      }
+    ]
+  ],
+  "603191e4bf59ab52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " puesto terminado"],
+        "other": [["count"], " puestos terminados"]
+      }
+    ]
+  ],
+  "9521a1bc52df0797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " puesto inactivo"],
+        "other": [["count"], " puestos inactivos"]
+      }
+    ]
+  ],
+  "c296e1a3b2546f52": "Contraer",
+  "d3651ca11f23015d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " puesto"],
+        "other": ["Mostrar ", ["count"], " puestos"]
+      }
+    ]
+  ],
+  "8c6bf22b368d3301": "Miembro de la sala",
+  "7cded7c1bed0dc77": ["Ningún espacio de trabajo coincide con «", ["query"], "»."],
+  "a2530dd7a58a8165": "Aún no hay espacios de trabajo",
+  "56d8c468cf03ac6c": "Los proyectos que abras en T3 Code aparecerán aquí.",
+  "4d5a03a168476a8f": "Conversaciones",
+  "dd3198962e8ccc14": ["Espacios (", ["count"], ")"],
+  "54adff005a2397ef": ["Conversaciones, ", ["count"], " a la espera de tu respuesta"],
   "da26d922c7e1895b": ["Forzar detención de ", ["name"]],
   "c4664e872a13bbbb": "Filtrar hilos por entorno",
   "52df2c66071357de": "Filtrar hilos por proyecto",
+  "b15937f86737ccbb": "Mostrar hilos de miembros de salas",
   "e0b74d6b4e32d3af": "Restablecer filtros de hilos",
   "f046283284b14165": "Abre los ajustes del entorno",
   "c9490daa2b447b64": "¿Descartar borrador?",
@@ -13131,6 +13206,7 @@
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Subir y Bajar reordenan dentro de esta sección. Las demás acciones mueven entre secciones.",
   "667bf02685203ecc": "Cerrar Organizar hilos",
+  "5441d0f885751d32": "Muestra todos los hilos de una sala, no solo la sala.",
   "7f26d39b2e4645a9": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
   "aa485acaeb072b16": "Arrastra para reordenar, fijar o resolver. Los cambios se guardan al soltar.",
@@ -13452,6 +13528,26 @@
   "4eee0e126aaba815": "Descartar notificación de reactivación",
   "d7bae592e451f1b9": "In progress",
   "05fac5d02583f029": "Recent activity",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo"],
+        "other": [["count"], " hilos"]
+      }
+    ]
+  ],
+  "746e5992c7917a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " puesto en salas"],
+        "other": [["count"], " puestos en salas"]
+      }
+    ]
+  ],
   "2901319785f41e37": ["Descartar ", ["title"]],
   "6ca37631ec036fbf": "Abre el borrador en el cuadro de mensaje de la tarea nueva. Desliza a la izquierda para descartarlo.",
   "2e185af8a72e4ed3": "Se envía cuando el entorno se vuelve a conectar. Abre la tarea para editarla. Desliza a la izquierda para eliminarla.",

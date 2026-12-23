@@ -11424,9 +11424,84 @@
       ]
     }
   ],
+  "f56409b0db3ffa2b": "Rooms",
+  "4099819b7aaf6bf4": "Standalone threads",
+  "d5ed56888ddc7632": "Room member threads",
+  "3a0fad4cbd9ee8aa": "Idle",
+  "11537728664ce109": "Needs you",
+  "28321dee8692f018": "Paused",
+  "a22d03720255174b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seat needs you"],
+        "other": [["count"], " seats need you"]
+      }
+    ]
+  ],
+  "4f1d9fab0e7f3c42": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seat failed"],
+        "other": [["count"], " seats failed"]
+      }
+    ]
+  ],
+  "8499cc1540c65567": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seat working"],
+        "other": [["count"], " seats working"]
+      }
+    ]
+  ],
+  "603191e4bf59ab52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seat done"],
+        "other": [["count"], " seats done"]
+      }
+    ]
+  ],
+  "9521a1bc52df0797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seat idle"],
+        "other": [["count"], " seats idle"]
+      }
+    ]
+  ],
+  "c296e1a3b2546f52": "Collapse",
+  "d3651ca11f23015d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " seat"],
+        "other": ["Show ", ["count"], " seats"]
+      }
+    ]
+  ],
+  "8c6bf22b368d3301": "Room member",
+  "7cded7c1bed0dc77": ["No workspaces matching \"", ["query"], "\"."],
+  "a2530dd7a58a8165": "No workspaces yet",
+  "56d8c468cf03ac6c": "Projects you open in T3 Code show up here.",
+  "4d5a03a168476a8f": "Conversations",
+  "dd3198962e8ccc14": ["Workspaces (", ["count"], ")"],
+  "54adff005a2397ef": ["Conversations, ", ["count"], " waiting for you"],
   "da26d922c7e1895b": ["Force stop ", ["name"]],
   "c4664e872a13bbbb": "Filter threads by environment",
   "52df2c66071357de": "Filter threads by project",
+  "b15937f86737ccbb": "Show room member threads",
   "e0b74d6b4e32d3af": "Reset thread filters",
   "f046283284b14165": "Opens environment settings",
   "c9490daa2b447b64": "Discard draft?",
@@ -12864,6 +12939,7 @@
   "9f8dd2a1ed8088ef": ["Reorder ", ["title"]],
   "dc00611d101531f3": "Move up and Move down reorder within this section. Other actions move between sections.",
   "667bf02685203ecc": "Close arrange threads",
+  "5441d0f885751d32": "List every thread that belongs to a room, not only the room itself.",
   "7f26d39b2e4645a9": "Loading",
   "b655b62eded46c1a": "Could not load older threads. Retry",
   "aa485acaeb072b16": "Drag to reorder, pin, or settle. Changes save when you drop.",
@@ -14694,6 +14770,26 @@
   "20bdc9acb3ac2c1f": "All",
   "d7bae592e451f1b9": "In progress",
   "05fac5d02583f029": "Recent activity",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "746e5992c7917a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " room seat"],
+        "other": [["count"], " room seats"]
+      }
+    ]
+  ],
   "65e68e65ae300eea": "Archived project room",
   "d231c0e1c3414c41": "Open project room inbox",
   "34dc93a9d6038ff4": "Archived room",

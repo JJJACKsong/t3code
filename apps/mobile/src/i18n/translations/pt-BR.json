@@ -11657,9 +11657,84 @@
       ]
     }
   ],
+  "f56409b0db3ffa2b": "Salas",
+  "4099819b7aaf6bf4": "Threads independentes",
+  "d5ed56888ddc7632": "Threads de membros das salas",
+  "3a0fad4cbd9ee8aa": "Ociosa",
+  "11537728664ce109": "Aguarda você",
+  "28321dee8692f018": "Pausada",
+  "a22d03720255174b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " lugar aguarda você"],
+        "other": [["count"], " lugares aguardam você"]
+      }
+    ]
+  ],
+  "4f1d9fab0e7f3c42": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " lugar falhou"],
+        "other": [["count"], " lugares falharam"]
+      }
+    ]
+  ],
+  "8499cc1540c65567": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " lugar trabalhando"],
+        "other": [["count"], " lugares trabalhando"]
+      }
+    ]
+  ],
+  "603191e4bf59ab52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " lugar concluído"],
+        "other": [["count"], " lugares concluídos"]
+      }
+    ]
+  ],
+  "9521a1bc52df0797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " lugar ocioso"],
+        "other": [["count"], " lugares ociosos"]
+      }
+    ]
+  ],
+  "c296e1a3b2546f52": "Recolher",
+  "d3651ca11f23015d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " lugar"],
+        "other": ["Mostrar ", ["count"], " lugares"]
+      }
+    ]
+  ],
+  "8c6bf22b368d3301": "Membro da sala",
+  "7cded7c1bed0dc77": ["Nenhum espaço de trabalho corresponde a \"", ["query"], "\"."],
+  "a2530dd7a58a8165": "Nenhum espaço de trabalho ainda",
+  "56d8c468cf03ac6c": "Os projetos que você abrir no T3 Code aparecem aqui.",
+  "4d5a03a168476a8f": "Conversas",
+  "dd3198962e8ccc14": ["Espaços (", ["count"], ")"],
+  "54adff005a2397ef": ["Conversas, ", ["count"], " aguardando você"],
   "da26d922c7e1895b": ["Forçar parada de ", ["name"]],
   "c4664e872a13bbbb": "Filtrar threads por ambiente",
   "52df2c66071357de": "Filtrar threads por projeto",
+  "b15937f86737ccbb": "Mostrar threads de membros das salas",
   "e0b74d6b4e32d3af": "Redefinir filtros de threads",
   "f046283284b14165": "Abre as configurações do ambiente",
   "c9490daa2b447b64": "Descartar rascunho?",
@@ -13118,6 +13193,7 @@
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Mover para cima e Mover para baixo reordenam dentro desta seção. As outras ações movem entre seções.",
   "667bf02685203ecc": "Fechar organização de threads",
+  "5441d0f885751d32": "Lista todas as threads de uma sala, não apenas a sala.",
   "7f26d39b2e4645a9": "Carregando",
   "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
   "aa485acaeb072b16": "Arraste para reordenar, fixar ou concluir. As alterações são salvas quando você solta.",
@@ -13445,6 +13521,26 @@
   "4eee0e126aaba815": "Dispensar notificação de despertar",
   "d7bae592e451f1b9": "In progress",
   "05fac5d02583f029": "Recent activity",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "746e5992c7917a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " lugar em salas"],
+        "other": [["count"], " lugares em salas"]
+      }
+    ]
+  ],
   "2901319785f41e37": ["Descartar ", ["title"]],
   "6ca37631ec036fbf": "Abre o rascunho no editor de nova tarefa. Deslize para a esquerda para descartar.",
   "2e185af8a72e4ed3": "Envia quando o ambiente se reconectar. Abre a tarefa para edição. Deslize para a esquerda para excluir.",

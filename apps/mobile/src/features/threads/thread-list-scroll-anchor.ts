@@ -1,9 +1,9 @@
 import { useRef } from "react";
-import type { HybridThreadListRowItem } from "./mobileHybridFolders";
+import type { HomeListRowItem } from "../home/homeGroupFirstList";
 import type { ThreadListShelfSpacerItem } from "./thread-list-shelf-anchor";
 
 type ScrollAnchorItem =
-  | HybridThreadListRowItem
+  | HomeListRowItem
   | ThreadListShelfSpacerItem
   | { readonly type: "list-show-more"; readonly key: string };
 
@@ -72,7 +72,10 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
         item.type !== "list-project-folder-more" &&
         item.type !== "hybrid-folder" &&
         item.type !== "hybrid-in-progress-header" &&
-        item.type !== "hybrid-activity-header"
+        item.type !== "hybrid-activity-header" &&
+        item.type !== "home-section" &&
+        item.type !== "home-room" &&
+        item.type !== "home-room-seat"
       ) {
         seenShelf = true;
       }

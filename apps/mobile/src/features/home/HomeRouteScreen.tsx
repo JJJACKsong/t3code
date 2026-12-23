@@ -31,6 +31,8 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { HomeScreen } from "./HomeScreen";
+import type { HomeView } from "./homeGroupFirstList";
+import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
 import { filterThreadOrigin, useHomeListOptions } from "./home-list-options";
 import {
   runWhenHomeCovered,
@@ -90,6 +92,8 @@ export function HomeRouteScreen() {
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabControls();
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
+  const [homeView, setHomeView] = useState<HomeView>("conversations");
+  const { showRoomSeats, toggleShowRoomSeats } = useThreadListShelfPreferences();
   const [hasSelectableThreads, setHasSelectableThreads] = useState(false);
   const setSearchQuery = (query: string) => {
     if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
@@ -193,7 +197,7 @@ export function HomeRouteScreen() {
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-  const selectionResetKey = `${listOptions.origin}:${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
+  const selectionResetKey = `${homeView}:${listOptions.origin}:${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
   if (resetSelection) {
@@ -215,6 +219,16 @@ export function HomeRouteScreen() {
     );
   }
 
+  // Beside a page the list stays the sidebar it was; only the phone's Home splits into views.
+  const groupFirst = layout.usesSplitView
+    ? undefined
+    : {
+        view: homeView,
+        onViewChange: setHomeView,
+        allThreads: launches,
+        roomSeats: { shown: showRoomSeats, toggle: toggleShowRoomSeats },
+      };
+
   return (
     <>
       <WorkspaceListHeader
@@ -231,7 +245,8 @@ export function HomeRouteScreen() {
           customized:
             (Platform.OS === "android" && listOptions.origin !== "user") ||
             selectedEnvironmentId !== null ||
-            selectedProjectKey !== null,
+            selectedProjectKey !== null ||
+            (groupFirst !== undefined && showRoomSeats),
           items: buildHomeListFilterMenuItems(
             {
               environments,
@@ -241,6 +256,7 @@ export function HomeRouteScreen() {
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
               onProjectChange: setSelectedProjectKey,
+              roomSeats: groupFirst?.roomSeats,
               ...(hasSelectableThreads && !effectiveSelection.active
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),
@@ -254,6 +270,7 @@ export function HomeRouteScreen() {
         bulkActions={threadListActions}
         catalogState={catalogState}
         environments={environments}
+        groupFirst={groupFirst}
         onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
         onArchiveThread={archiveThread}
         onDeleteThread={confirmDeleteThread}

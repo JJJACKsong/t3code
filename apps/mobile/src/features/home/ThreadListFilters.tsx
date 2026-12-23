@@ -25,6 +25,7 @@ export function ThreadListFilters(props: {
   readonly selectedProjectKey: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly roomSeats?: { readonly shown: boolean; readonly toggle: () => void } | undefined;
   readonly selectionActive?: boolean;
   readonly onToggleSelectionMode?: () => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
@@ -130,6 +131,16 @@ export function ThreadListFilters(props: {
           }
         }}
       />
+      {props.roomSeats ? (
+        <Chip
+          label={gt`Show room member threads`}
+          icon="person.2"
+          selected={props.roomSeats.shown}
+          glass
+          colorScheme={themeAppearance}
+          onPress={props.roomSeats.toggle}
+        />
+      ) : null}
       {hasActiveFilters ? (
         <Pressable
           accessibilityRole="button"

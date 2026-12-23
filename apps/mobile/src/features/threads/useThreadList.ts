@@ -181,6 +181,8 @@ export function useThreadList(input: {
   readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys: ReadonlySet<string>;
   readonly settledLimit: number;
+  /** Threads counted as loaded when `threads` leaves some out, such as room seats. */
+  readonly loadedThreads?: LayoutInput["threads"];
   readonly now: string;
   readonly pendingOrder: LayoutInput["pendingOrder"];
   readonly shelfPreferencesLoaded: boolean;
@@ -195,6 +197,7 @@ export function useThreadList(input: {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
   const { threads, workingShelfEnabled, projectFolders = null } = input;
+  const loadedThreads = input.loadedThreads ?? threads;
   const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
   const layoutTime = useMemo(
     () => threadListLayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
@@ -318,7 +321,7 @@ export function useThreadList(input: {
         toggledGroupKeys: input.toggledGroupKeys,
         isListedSettled: isListed,
         unloadedSettledCount: unloadedCount(
-          threads.filter(
+          loadedThreads.filter(
             (thread) =>
               thread.archivedAt === null &&
               scopes.some(
@@ -352,6 +355,7 @@ export function useThreadList(input: {
       input.toggledGroupKeys,
       isListed,
       unloadedCount,
+      loadedThreads,
       scopes,
     ],
   );

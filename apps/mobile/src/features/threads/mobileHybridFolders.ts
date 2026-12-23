@@ -31,6 +31,7 @@ import {
   threadListRowsAreEqual,
   type ThreadListItem,
   type ThreadListRowItem,
+  type ThreadListThreadRow,
 } from "./threadList";
 
 export type MobileHybridFolderStatusDot = "attention" | "failed" | "unread" | "working" | null;
@@ -39,7 +40,10 @@ export interface MobileHybridProjectFolder {
   readonly key: string;
   readonly project: EnvironmentProject;
   readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
+  /** Threads of its own; room seats are in `roomSeatCount`. */
   readonly activeCount: number;
+  /** Room seats working in this project, listed after its own threads. */
+  readonly roomSeatCount: number;
   readonly expanded: boolean;
   readonly statusDot: MobileHybridFolderStatusDot;
   readonly environmentLabel: string | null;
@@ -92,6 +96,7 @@ export function hybridThreadListRowsAreEqual(
       previous.cardGroupPosition === item.cardGroupPosition &&
       previous.folder.project === item.folder.project &&
       previous.folder.activeCount === item.folder.activeCount &&
+      previous.folder.roomSeatCount === item.folder.roomSeatCount &&
       previous.folder.expanded === item.folder.expanded &&
       previous.folder.statusDot === item.folder.statusDot &&
       previous.folder.environmentLabel === item.folder.environmentLabel &&
@@ -239,6 +244,10 @@ export function buildMobileHybridProjectFolders(input: {
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly includeNestedThreads?: boolean;
+  /** Threads seated in a room: counted apart, and they never light the folder's dot. */
+  readonly roomThreadKeys?: ReadonlySet<string>;
+  readonly includeIdleProjects?: boolean;
+  readonly projectKeys?: ReadonlySet<string> | null;
 }): ReadonlyArray<MobileHybridProjectFolder> {
   const showEnvironmentLabel = shouldShowMobileThreadEnvironmentLabel(
     input.environmentId,
@@ -250,20 +259,30 @@ export function buildMobileHybridProjectFolders(input: {
     if (project.archivedAt != null) continue;
     const scratchRoot = input.scratchWorkspaceRootsByEnvironmentId?.get(project.environmentId);
     if (isScratchProject(project, scratchRoot)) continue;
-    projectByKey.set(hybridProjectFolderExpansionKey(project.environmentId, project.id), project);
+    const key = hybridProjectFolderExpansionKey(project.environmentId, project.id);
+    if (input.projectKeys != null && !input.projectKeys.has(key)) continue;
+    projectByKey.set(key, project);
   }
   if (projectByKey.size === 0) return [];
 
   const threadsByProjectKey = new Map<string, EnvironmentThreadShell[]>();
+  const seatsByProjectKey = new Map<string, EnvironmentThreadShell[]>();
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
 
   for (const thread of input.threads) {
     if (thread.archivedAt !== null) continue;
-    if (input.includeNestedThreads !== true && !isListedThreadLineage(thread.lineage)) continue;
     if (input.environmentId !== null && thread.environmentId !== input.environmentId) continue;
 
     const projectKey = hybridProjectFolderExpansionKey(thread.environmentId, thread.projectId);
     if (!projectByKey.has(projectKey)) continue;
+    // A seat stays part of its room while settled, snoozed or nested, so it stays counted.
+    if (input.roomThreadKeys?.has(`${thread.environmentId}:${thread.id}`)) {
+      const seats = seatsByProjectKey.get(projectKey);
+      if (seats) seats.push(thread);
+      else seatsByProjectKey.set(projectKey, [thread]);
+      continue;
+    }
+    if (input.includeNestedThreads !== true && !isListedThreadLineage(thread.lineage)) continue;
 
     const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
     const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
@@ -283,14 +302,18 @@ export function buildMobileHybridProjectFolders(input: {
   }> = [];
 
   for (const [key, project] of projectByKey) {
-    const activeThreads = sortFolderThreadsByActivity(threadsByProjectKey.get(key) ?? []);
+    const ownThreads = sortFolderThreadsByActivity(threadsByProjectKey.get(key) ?? []);
+    const roomSeats = sortFolderThreadsByActivity(seatsByProjectKey.get(key) ?? []);
+    const activeThreads = [...ownThreads, ...roomSeats];
     const isPinned = project.pinnedAt != null;
-    if (!isPinned && activeThreads.length === 0) continue;
+    if (input.includeIdleProjects !== true && !isPinned && activeThreads.length === 0) continue;
 
-    const latestActivityMs =
-      activeThreads.length > 0
-        ? activitySortTimestamp(activeThreads[0]!)
-        : Number.NEGATIVE_INFINITY;
+    const latestActivityMs = Math.max(
+      Number.NEGATIVE_INFINITY,
+      ...[ownThreads[0], roomSeats[0]].flatMap((thread) =>
+        thread === undefined ? [] : [activitySortTimestamp(thread)],
+      ),
+    );
 
     folders.push({
       latestActivityMs,
@@ -298,9 +321,10 @@ export function buildMobileHybridProjectFolders(input: {
         key,
         project,
         activeThreads,
-        activeCount: activeThreads.length,
+        activeCount: ownThreads.length,
+        roomSeatCount: roomSeats.length,
         expanded: input.expandedByKey[key] === true,
-        statusDot: resolveMobileFolderStatusDot(activeThreads),
+        statusDot: resolveMobileFolderStatusDot(ownThreads),
         environmentLabel: showEnvironmentLabel
           ? (input.environmentLabelsById.get(project.environmentId) ?? null)
           : null,
@@ -321,6 +345,160 @@ export function buildMobileHybridProjectFolders(input: {
   });
 
   return folders.map((entry) => entry.folder);
+}
+
+interface HybridRowContext {
+  readonly now: string;
+  readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
+  readonly timeLabel: ReturnType<typeof createThreadListTimeLabelResolver>;
+}
+
+export function hybridThreadRow(
+  context: HybridRowContext,
+  row: {
+    readonly key: string;
+    readonly thread: EnvironmentThreadShell;
+    readonly isLast: boolean;
+    readonly cardGroupPosition: ThreadListCardGroupPosition;
+    readonly hideProjectAndEnvironment?: boolean;
+    readonly roomTitle?: string | undefined;
+  },
+): ThreadListThreadRow {
+  const { thread } = row;
+  const hasQueuedMessages =
+    context.queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
+  // Only room seats are listed while snoozed or settled; a slim row offers the way back.
+  const snoozed = effectiveSnoozed(thread, { now: context.now });
+  const settled = thread.settledOverride === "settled" && !hasQueuedMessages;
+  const item: ThreadListItem = {
+    thread,
+    variant: snoozed || settled ? "slim" : "card",
+    snoozed,
+    pinned: thread.pinnedAt != null,
+    wokeAt: resolveThreadListWokeAt(thread, { now: context.now }),
+    isLast: row.isLast,
+  };
+  return {
+    type: "list-thread",
+    key: row.key,
+    item,
+    snoozeWakeLabelText: undefined,
+    timeLabel: context.timeLabel(item, false),
+    snoozePresetMinute: undefined,
+    showTrailingDivider: !row.isLast,
+    hasQueuedMessages,
+    reorderSupported: false,
+    canMoveUp: false,
+    canMoveDown: false,
+    cardGroupPosition: row.cardGroupPosition,
+    ...(row.hideProjectAndEnvironment ? { hideProjectAndEnvironment: true } : {}),
+    ...(row.roomTitle === undefined ? {} : { roomTitle: row.roomTitle }),
+  };
+}
+
+export function buildHybridFolderRows(
+  folders: ReadonlyArray<MobileHybridProjectFolder>,
+  context: HybridRowContext & {
+    readonly disabled: boolean;
+    readonly roomTitleByThreadKey?: ReadonlyMap<string, string>;
+  },
+): HybridThreadListRowItem[] {
+  return folders.flatMap((folder, folderIndex): HybridThreadListRowItem[] => {
+    const hasExpandedChildren = folder.expanded && folder.activeThreads.length > 0;
+    return [
+      {
+        type: "hybrid-folder",
+        key: `hybrid-folder:${folder.key}`,
+        folder,
+        disabled: context.disabled,
+        showTrailingDivider: hasExpandedChildren || folderIndex < folders.length - 1,
+        cardGroupPosition: hasExpandedChildren ? "first" : "solo",
+      },
+      ...(hasExpandedChildren ? folder.activeThreads : []).map((thread, index, children) => {
+        const isLast = index === children.length - 1;
+        return hybridThreadRow(context, {
+          key: `hybrid-thread:${folder.key}:${thread.environmentId}:${thread.id}`,
+          thread,
+          isLast,
+          cardGroupPosition: isLast ? "last" : "middle",
+          hideProjectAndEnvironment: true,
+          roomTitle: context.roomTitleByThreadKey?.get(`${thread.environmentId}:${thread.id}`),
+        });
+      }),
+    ];
+  });
+}
+
+export function buildHybridInProgressRows(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  context: HybridRowContext,
+): ThreadListThreadRow[] {
+  return threads.map((thread, index) =>
+    hybridThreadRow(context, {
+      key: `hybrid-in-progress:${thread.environmentId}:${thread.id}`,
+      thread,
+      isLast: index === threads.length - 1,
+      cardGroupPosition: "solo",
+    }),
+  );
+}
+
+/** Base rows without the threads already listed as in progress. */
+export function withoutInProgressRows(
+  baseItems: ReadonlyArray<ThreadListRowItem>,
+  inProgressThreadKeys: ReadonlySet<string>,
+): ReadonlyArray<ThreadListRowItem> {
+  const rawDeduplicatedBaseItems: ThreadListRowItem[] = [];
+  let insideWorkingShelf = false;
+  for (const entry of baseItems) {
+    if (entry.type === "list-working-shelf") {
+      insideWorkingShelf = true;
+      continue;
+    }
+    if (entry.type === "list-snoozed-shelf" || entry.type === "list-settled-shelf") {
+      insideWorkingShelf = false;
+    }
+    if (insideWorkingShelf) continue;
+    if (entry.type === "list-thread") {
+      if (
+        entry.item.variant === "card" &&
+        !entry.item.pinned &&
+        inProgressThreadKeys.has(`${entry.item.thread.environmentId}:${entry.item.thread.id}`)
+      ) {
+        continue;
+      }
+      rawDeduplicatedBaseItems.push({ ...entry, cardGroupPosition: "solo" });
+      continue;
+    }
+    if (entry.type === "list-pending") {
+      rawDeduplicatedBaseItems.push({ ...entry, cardGroupPosition: "solo" });
+      continue;
+    }
+    rawDeduplicatedBaseItems.push(entry);
+  }
+
+  // Drop group headings whose member rows were all moved into the In progress section.
+  const deduplicatedBaseItems = rawDeduplicatedBaseItems.filter((entry, index) => {
+    if (entry.type !== "list-group") return true;
+    const next = rawDeduplicatedBaseItems[index + 1];
+    return next?.type === "list-thread" && next.item.outline?.heading === entry.heading.key;
+  });
+
+  let seenPending = false;
+  return deduplicatedBaseItems.map((entry, index) => {
+    const next = deduplicatedBaseItems[index + 1];
+    if (entry.type === "list-pending") {
+      const showPendingDivider = !seenPending;
+      seenPending = true;
+      const showTrailingDivider = next?.type === "list-thread" || next?.type === "list-pending";
+      return { ...entry, showPendingDivider, showTrailingDivider };
+    }
+    if (entry.type === "list-thread") {
+      const showTrailingDivider = next?.type === "list-thread" || next?.type === "list-pending";
+      return { ...entry, showTrailingDivider };
+    }
+    return entry;
+  });
 }
 
 export function prependHybridFoldersToThreadListItems(
@@ -385,142 +563,25 @@ export function prependHybridFoldersToThreadListItems(
     return input.baseItems;
   }
 
-  const timeLabel = createThreadListTimeLabelResolver(resolve);
-  const disabled = input.shelfPreferencesLoading === true;
-  const result: HybridThreadListRowItem[] = [];
-
-  for (let folderIndex = 0; folderIndex < folders.length; folderIndex += 1) {
-    const folder = folders[folderIndex]!;
-    const hasExpandedChildren = folder.expanded && folder.activeThreads.length > 0;
-    const isLastFolder = folderIndex === folders.length - 1;
-
-    result.push({
-      type: "hybrid-folder",
-      key: `hybrid-folder:${folder.key}`,
-      folder,
-      disabled,
-      showTrailingDivider: hasExpandedChildren || !isLastFolder,
-      cardGroupPosition: hasExpandedChildren ? "first" : "solo",
-    });
-
-    if (hasExpandedChildren) {
-      for (let childIndex = 0; childIndex < folder.activeThreads.length; childIndex += 1) {
-        const thread = folder.activeThreads[childIndex]!;
-        const isLastChild = childIndex === folder.activeThreads.length - 1;
-        const cardGroupPosition: ThreadListCardGroupPosition = isLastChild ? "last" : "middle";
-        const listItem: ThreadListItem = {
-          thread,
-          variant: "card",
-          snoozed: false,
-          pinned: thread.pinnedAt != null,
-          wokeAt: resolveThreadListWokeAt(thread, { now: input.now }),
-          isLast: isLastChild,
-        };
-        result.push({
-          type: "list-thread",
-          key: `hybrid-thread:${folder.key}:${thread.environmentId}:${thread.id}`,
-          item: listItem,
-          snoozeWakeLabelText: undefined,
-          timeLabel: timeLabel(listItem, false),
-          snoozePresetMinute: undefined,
-          showTrailingDivider: !isLastChild,
-          hasQueuedMessages:
-            input.queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true,
-          reorderSupported: false,
-          canMoveUp: false,
-          canMoveDown: false,
-          hideProjectAndEnvironment: true,
-          cardGroupPosition,
-        });
-      }
-    }
-  }
+  const context = {
+    now: input.now,
+    queuedThreadKeys: input.queuedThreadKeys,
+    timeLabel: createThreadListTimeLabelResolver(resolve),
+  };
+  const result: HybridThreadListRowItem[] = buildHybridFolderRows(folders, {
+    ...context,
+    disabled: input.shelfPreferencesLoading === true,
+  });
 
   if (inProgressThreads.length > 0) {
     result.push({
       type: "hybrid-in-progress-header",
       key: "hybrid-in-progress-header",
     });
-    for (let index = 0; index < inProgressThreads.length; index += 1) {
-      const thread = inProgressThreads[index]!;
-      const isLast = index === inProgressThreads.length - 1;
-      const listItem: ThreadListItem = {
-        thread,
-        variant: "card",
-        snoozed: false,
-        pinned: false,
-        wokeAt: resolveThreadListWokeAt(thread, { now: input.now }),
-        isLast,
-      };
-      result.push({
-        type: "list-thread",
-        key: `hybrid-in-progress:${thread.environmentId}:${thread.id}`,
-        item: listItem,
-        snoozeWakeLabelText: undefined,
-        timeLabel: timeLabel(listItem, false),
-        snoozePresetMinute: undefined,
-        showTrailingDivider: !isLast,
-        hasQueuedMessages:
-          input.queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true,
-        reorderSupported: false,
-        canMoveUp: false,
-        canMoveDown: false,
-        cardGroupPosition: "solo",
-      });
-    }
+    result.push(...buildHybridInProgressRows(inProgressThreads, context));
   }
 
-  const rawDeduplicatedBaseItems: ThreadListRowItem[] = [];
-  let insideWorkingShelf = false;
-  for (const entry of input.baseItems) {
-    if (entry.type === "list-working-shelf") {
-      insideWorkingShelf = true;
-      continue;
-    }
-    if (entry.type === "list-snoozed-shelf" || entry.type === "list-settled-shelf") {
-      insideWorkingShelf = false;
-    }
-    if (insideWorkingShelf) continue;
-    if (entry.type === "list-thread") {
-      if (
-        entry.item.variant === "card" &&
-        !entry.item.pinned &&
-        inProgressThreadKeys.has(`${entry.item.thread.environmentId}:${entry.item.thread.id}`)
-      ) {
-        continue;
-      }
-      rawDeduplicatedBaseItems.push({ ...entry, cardGroupPosition: "solo" });
-      continue;
-    }
-    if (entry.type === "list-pending") {
-      rawDeduplicatedBaseItems.push({ ...entry, cardGroupPosition: "solo" });
-      continue;
-    }
-    rawDeduplicatedBaseItems.push(entry);
-  }
-
-  // Drop group headings whose member rows were all moved into the In progress section.
-  const deduplicatedBaseItems = rawDeduplicatedBaseItems.filter((entry, index) => {
-    if (entry.type !== "list-group") return true;
-    const next = rawDeduplicatedBaseItems[index + 1];
-    return next?.type === "list-thread" && next.item.outline?.heading === entry.heading.key;
-  });
-
-  let seenPending = false;
-  const remainingBaseItems = deduplicatedBaseItems.map((entry, index) => {
-    const next = deduplicatedBaseItems[index + 1];
-    if (entry.type === "list-pending") {
-      const showPendingDivider = !seenPending;
-      seenPending = true;
-      const showTrailingDivider = next?.type === "list-thread" || next?.type === "list-pending";
-      return { ...entry, showPendingDivider, showTrailingDivider };
-    }
-    if (entry.type === "list-thread") {
-      const showTrailingDivider = next?.type === "list-thread" || next?.type === "list-pending";
-      return { ...entry, showTrailingDivider };
-    }
-    return entry;
-  });
+  const remainingBaseItems = withoutInProgressRows(input.baseItems, inProgressThreadKeys);
 
   if (remainingBaseItems.length > 0) {
     const firstRemaining = remainingBaseItems[0]!;

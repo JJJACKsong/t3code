@@ -11575,9 +11575,84 @@
       ]
     }
   ],
+  "f56409b0db3ffa2b": "Rum",
+  "4099819b7aaf6bf4": "Fristående trådar",
+  "d5ed56888ddc7632": "Rumsmedlemmars trådar",
+  "3a0fad4cbd9ee8aa": "Inaktivt",
+  "11537728664ce109": "Väntar på dig",
+  "28321dee8692f018": "Pausat",
+  "a22d03720255174b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plats väntar på dig"],
+        "other": [["count"], " platser väntar på dig"]
+      }
+    ]
+  ],
+  "4f1d9fab0e7f3c42": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plats misslyckades"],
+        "other": [["count"], " platser misslyckades"]
+      }
+    ]
+  ],
+  "8499cc1540c65567": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plats arbetar"],
+        "other": [["count"], " platser arbetar"]
+      }
+    ]
+  ],
+  "603191e4bf59ab52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plats klar"],
+        "other": [["count"], " platser klara"]
+      }
+    ]
+  ],
+  "9521a1bc52df0797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plats inaktiv"],
+        "other": [["count"], " platser inaktiva"]
+      }
+    ]
+  ],
+  "c296e1a3b2546f52": "Fäll ihop",
+  "d3651ca11f23015d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " plats"],
+        "other": ["Visa ", ["count"], " platser"]
+      }
+    ]
+  ],
+  "8c6bf22b368d3301": "Rumsmedlem",
+  "7cded7c1bed0dc77": ["Inga arbetsytor matchar ”", ["query"], "”."],
+  "a2530dd7a58a8165": "Inga arbetsytor än",
+  "56d8c468cf03ac6c": "Projekt som du öppnar i T3 Code visas här.",
+  "4d5a03a168476a8f": "Konversationer",
+  "dd3198962e8ccc14": ["Arbetsytor (", ["count"], ")"],
+  "54adff005a2397ef": ["Konversationer, ", ["count"], " väntar på dig"],
   "da26d922c7e1895b": ["Tvångsstoppa ", ["name"]],
   "c4664e872a13bbbb": "Filtrera trådar efter miljö",
   "52df2c66071357de": "Filtrera trådar efter projekt",
+  "b15937f86737ccbb": "Visa rumsmedlemmars trådar",
   "e0b74d6b4e32d3af": "Återställ trådfilter",
   "f046283284b14165": "Öppnar miljöinställningar",
   "c9490daa2b447b64": "Kasta utkastet?",
@@ -13012,6 +13087,7 @@
   "9f8dd2a1ed8088ef": ["Ändra ordning på ", ["title"]],
   "dc00611d101531f3": "Flytta upp och Flytta ned ändrar ordning inom avsnittet. Andra åtgärder flyttar mellan avsnitt.",
   "667bf02685203ecc": "Stäng ordna trådar",
+  "5441d0f885751d32": "Visa alla trådar som hör till ett rum, inte bara själva rummet.",
   "7f26d39b2e4645a9": "Läser in",
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
   "aa485acaeb072b16": "Dra för att ändra ordning, fästa eller markera som klar. Ändringarna sparas när du släpper.",
@@ -13328,6 +13404,26 @@
   "4eee0e126aaba815": "Stäng aviseringen Väckt",
   "d7bae592e451f1b9": "In progress",
   "05fac5d02583f029": "Recent activity",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
+      }
+    ]
+  ],
+  "746e5992c7917a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rumsplats"],
+        "other": [["count"], " rumsplatser"]
+      }
+    ]
+  ],
   "2901319785f41e37": ["Kasta ", ["title"]],
   "6ca37631ec036fbf": "Öppnar utkastet i inmatningsfältet för ny uppgift. Svep åt vänster för att kasta.",
   "2e185af8a72e4ed3": "Skickas när miljön återansluter. Öppnar uppgiften för redigering. Svep åt vänster för att ta bort.",
