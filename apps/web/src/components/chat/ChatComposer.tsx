@@ -301,10 +301,8 @@ import {
 } from "./ExpandedImagePreview";
 import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
+import { useRoomRecipient } from "../room/useRoomRecipient";
 import { roomsEnvironment } from "../../state/rooms";
-import { roomDraftNeedsRecipient } from "@t3tools/client-runtime/room-inbox";
-import { promptContainsRoomMention, resolveRoomDirectSendTarget } from "../room/roomInbox.logic";
-import type { RoomSeatId } from "@t3tools/contracts";
 import {
   getComposerPromptLengthValidationMessage,
   getComposerSubmissionValidationMessage,
@@ -675,10 +673,6 @@ const LazyComposerAddProviderDialog = lazy(() =>
 
 // The same draft can outlive the mounted editor or be visible in a second pane.
 const pendingRoomSends = new Set<string>();
-type RoomSelection = {
-  readonly seatId: RoomSeatId;
-  readonly mention: string | null;
-};
 
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
@@ -1406,41 +1400,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const activeRoom = useActiveRoomContext(environmentId, activeThreadId);
   const roomSeats = activeRoom.seats;
-  const [roomSelections, setRoomSelections] = useState<ReadonlyMap<string, RoomSelection>>(
-    new Map(),
-  );
-  const selection = roomSelections.get(composerDraftTargetKey);
-  const selectedRoomSeatId =
-    selection &&
-    (selection.mention === null || promptContainsRoomMention(prompt, selection.mention))
-      ? selection.seatId
-      : null;
-  const setSelectedRoomSeatId = (seatId: RoomSeatId | null, mention: string | null = null) => {
-    setRoomSelections((prev) => {
-      const next = new Map(prev);
-      if (seatId === null) next.delete(composerDraftTargetKey);
-      else next.set(composerDraftTargetKey, { seatId, mention });
-      return next;
-    });
-  };
-  const currentSelection = useStableCallback(() => selection);
-  const activeSeat = roomSeats.find(
-    (seat) => seat.threadId === activeThreadId && seat.environmentId === environmentId,
-  );
-  const needsRecipient = (text: string) =>
-    selectedRoomSeatId === null &&
-    roomDraftNeedsRecipient(text, roomSeats, activeSeat?.seatId ?? null);
-  const recipientUnconfirmed = needsRecipient(prompt);
+  const roomRecipient = useRoomRecipient({
+    environmentId,
+    room: activeRoom,
+    activeThreadId,
+    groupChat: roomGroupChatActive,
+    draftKey: composerDraftTargetKey,
+    prompt,
+  });
+  const { target: activeRoomTarget, selectedSeatId: selectedRoomSeatId } = roomRecipient;
+  const recipientUnconfirmed = roomRecipient.needsRecipient(prompt);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
-  const activeRoomTarget =
-    activeThreadId !== null && (roomGroupChatActive || selectedRoomSeatId !== null)
-      ? resolveRoomDirectSendTarget({
-          activeThreadId,
-          activeEnvironmentId: environmentId,
-          seats: roomSeats,
-          selectedSeatId: selectedRoomSeatId,
-        })
-      : null;
   const roomSendTargetKey =
     activeRoomTarget !== null
       ? JSON.stringify([
@@ -2737,7 +2707,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
       });
       if (applied) {
-        setSelectedRoomSeatId(item.seatId, item.handle);
+        roomRecipient.select(item.seatId, item.handle);
         setComposerHighlightedItemId(null);
       }
       return;
@@ -3049,7 +3019,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         type: "warning",
         title: gt`Room recipient unavailable. Select a recipient before sending.`,
       });
-    if (!activePendingProgress && !isEditingQueuedMessage && needsRecipient(promptRef.current)) {
+    if (
+      !activePendingProgress &&
+      !isEditingQueuedMessage &&
+      roomRecipient.needsRecipient(promptRef.current)
+    ) {
       event?.preventDefault();
       toastManager.add({ type: "warning", title: gt`Choose a recipient` });
       return false;
@@ -3280,6 +3254,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const directText = promptRef.current;
         const explicitMode = dispatchMode === "queue" ? "queue" : undefined;
         const clientRequestId = `web_room_send:${activeRoom.roomId}:${targetSeat.seatId}:${randomUUID()}`;
+        const recipientChoice = roomRecipient.beginSend();
         const onDirectSendSuccess = () => {
           // An acknowledgement may arrive after navigation, an edit or a different @selection.
           const stillOwnsDraft =
@@ -3287,21 +3262,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             composerDraftTargetKeyRef.current === composerDraftTargetKey &&
             attachmentTargetKeyRef.current === attachmentTargetKey &&
             currentRoomSendTargetKey() === roomSendTargetKey &&
-            currentSelection() === selection;
+            recipientChoice.isCurrent();
           if (stillOwnsDraft && getComposerDraft(composerDraftTarget)?.prompt === directText) {
             setComposerDraftPrompt(composerDraftTarget, "");
             if (promptRef.current === directText) {
               promptRef.current = "";
               setComposerCursor(0);
             }
-            if (selection?.mention) {
-              setRoomSelections((prev) => {
-                if (prev.get(composerDraftTargetKey) !== selection) return prev;
-                const next = new Map(prev);
-                next.delete(composerDraftTargetKey);
-                return next;
-              });
-            }
+            recipientChoice.settle();
           }
           if (stillOwnsDraft) {
             for (const img of draftImages) {
@@ -3536,7 +3504,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !isComposerApprovalState &&
     !activePendingProgress &&
     !projectSelectionRequired &&
-    !showProviderUnavailable
+    !showProviderUnavailable &&
+    roomRecipient.redirectedTo === null
       ? promptSuggestion
       : null;
 
@@ -5614,7 +5583,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : roomRecipient.redirectedTo !== null
+                                ? gt`Message @${{ name: roomRecipient.redirectedTo }}`
+                                : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
@@ -5750,7 +5721,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       needsConfirmation={recipientUnconfirmed}
                       roomPaused={activeRoom.paused}
                       selectedSeatId={selectedRoomSeatId}
-                      onSelectSeatId={setSelectedRoomSeatId}
+                      onSelectSeatId={(seatId) => roomRecipient.select(seatId)}
                     />
                   </div>
                   <ComposerFooterPrimaryActions
@@ -5831,7 +5802,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       needsConfirmation={recipientUnconfirmed}
                       roomPaused={activeRoom.paused}
                       selectedSeatId={selectedRoomSeatId}
-                      onSelectSeatId={setSelectedRoomSeatId}
+                      onSelectSeatId={(seatId) => roomRecipient.select(seatId)}
                     />
                   </div>
                 </div>

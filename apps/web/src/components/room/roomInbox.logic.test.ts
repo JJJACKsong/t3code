@@ -15,7 +15,7 @@ import {
 import {
   countOwnerUnreadSummaries,
   resolveRoomDirectSendTarget,
-  selectAttentionSeats,
+  selectFailedSeats,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
 } from "./roomInbox.logic";
@@ -86,7 +86,7 @@ describe("roomInbox.logic", () => {
       "worker",
       "idle",
     ]);
-    expect(selectAttentionSeats(seats).map((s) => s.handle)).toEqual(["broken"]);
+    expect(selectFailedSeats(seats).map((s) => s.handle)).toEqual(["broken"]);
   });
 
   it("counts unread turn summaries strictly against ownerLastReadSeq", () => {

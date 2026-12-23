@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ProviderInstanceId,
+  type RoomId,
   type RoomWorkspaceMode,
   type ScopedThreadRef,
   type ThreadId,
@@ -14,6 +15,7 @@ import { ArchiveIcon, PlusIcon, SquareIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 
 import { openSideThread } from "~/lib/sideChatPane";
+import { showUndoToast } from "~/lib/undoToast";
 import { cn } from "~/lib/utils";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
@@ -46,7 +48,7 @@ import {
 } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { StartRoomButton } from "./StartRoomButton";
 import { useRoomStop } from "./useRoomStop";
 
 function seatDotClass(state: string): string {
@@ -92,7 +94,6 @@ export function RoomHeaderButton(props: {
     ([environmentId, label]) => ({ environmentId, label }),
   );
 
-  const createRoom = useAtomCommand(roomsEnvironment.createRoom, { reportFailure: true });
   const addSeat = useAtomCommand(roomsEnvironment.addSeat, { reportFailure: true });
   const archiveRoom = useAtomCommand(roomsEnvironment.archiveRoom, { reportFailure: true });
 
@@ -172,18 +173,6 @@ export function RoomHeaderButton(props: {
   ) as ProjectId;
   const selectedModelChoice =
     modelChoices.find((choice) => choice.key === providerKey) ?? modelChoices[0] ?? null;
-
-  const handleCreateRoom = () => {
-    setBusy(true);
-    void createRoom({
-      environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        title: threadTitle,
-        wakePolicy: "bench_only",
-      },
-    }).then(() => setBusy(false));
-  };
 
   const resetAddForm = () => {
     setSeatSourceMode("new");
@@ -294,89 +283,56 @@ export function RoomHeaderButton(props: {
     });
   };
 
-  const handleArchiveRoom = () => {
-    if (detail === null) return;
+  const setRoomArchived = async (roomId: RoomId, archived: boolean) => {
     setBusy(true);
-    void archiveRoom({
+    const result = await archiveRoom({
       environmentId: threadRef.environmentId,
-      input: { roomId: detail.room.id, archived: detail.room.archivedAt === null },
-    }).then(() => setBusy(false));
+      input: { roomId, archived },
+    });
+    setBusy(false);
+    return result._tag === "Success";
   };
 
-  const handleRestoreArchivedRoom = () => {
-    if (archivedRoom === null) return;
-    setBusy(true);
-    void archiveRoom({
-      environmentId: threadRef.environmentId,
-      input: { roomId: archivedRoom.room.id, archived: false },
-    }).then(() => setBusy(false));
+  const handleArchiveRoom = async () => {
+    if (detail === null) return;
+    const { id, title, archivedAt } = detail.room;
+    const archived = await setRoomArchived(id, archivedAt === null);
+    if (!archived || archivedAt !== null) return;
+    showUndoToast({
+      title: gt`Archived “${{ title }}”`,
+      undoLabel: gt`Undo`,
+      onUndo: () => void setRoomArchived(id, false),
+    });
   };
 
   if (detail === null) {
-    if (archivedRoom !== null) {
-      return (
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            size="xs"
-            variant="secondary"
-            disabled={busy || operateDenied}
-            onClick={handleRestoreArchivedRoom}
-            className="shrink-0"
-          >
-            <ArchiveIcon aria-hidden className="size-3.5" />
-            <span className="text-xs">
-              <T>Restore room</T>
-            </span>
-          </Button>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={busy || operateDenied}
-                  onClick={handleCreateRoom}
-                  className="shrink-0"
-                />
-              }
-            >
-              <UsersIcon aria-hidden className="size-3.5" />
-              <span className="text-xs">
-                <T>Start room</T>
-              </span>
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">
-              <T>Create a project room with this thread as the lead</T>
-            </TooltipPopup>
-          </Tooltip>
-        </div>
-      );
-    }
+    const startRoom = (
+      <StartRoomButton
+        // The title belongs to one thread; the header stays mounted across threads.
+        key={`${threadRef.environmentId}:${threadRef.threadId}`}
+        threadRef={threadRef}
+        threadTitle={threadTitle}
+        disabled={busy || operateDenied}
+      />
+    );
+    if (archivedRoom === null) return startRoom;
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={busy || operateDenied}
-              onClick={handleCreateRoom}
-              className="shrink-0"
-            />
-          }
+      <div className="flex shrink-0 items-center gap-1">
+        <Button
+          type="button"
+          size="xs"
+          variant="secondary"
+          disabled={busy || operateDenied}
+          onClick={() => void setRoomArchived(archivedRoom.room.id, false)}
+          className="shrink-0"
         >
-          <UsersIcon aria-hidden className="size-3.5" />
+          <ArchiveIcon aria-hidden className="size-3.5" />
           <span className="text-xs">
-            <T>Start room</T>
+            <T>Restore room</T>
           </span>
-        </TooltipTrigger>
-        <TooltipPopup side="bottom">
-          <T>Create a project room with this thread as the lead</T>
-        </TooltipPopup>
-      </Tooltip>
+        </Button>
+        {startRoom}
+      </div>
     );
   }
 
@@ -490,7 +446,7 @@ export function RoomHeaderButton(props: {
 
           <MenuSeparator />
 
-          <MenuItem disabled={operateDenied} onClick={handleArchiveRoom}>
+          <MenuItem disabled={operateDenied} onClick={() => void handleArchiveRoom()}>
             <ArchiveIcon aria-hidden className="size-3.5" />
             <span>
               {detail.room.archivedAt === null ? <T>Archive room</T> : <T>Restore room</T>}

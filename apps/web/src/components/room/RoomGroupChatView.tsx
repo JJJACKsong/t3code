@@ -5,6 +5,7 @@ import type {
   OrchestrationV2ConversationMessage,
   RunId,
   ProjectRoomArtifactRef,
+  ProjectRoomPendingRequestRef,
   ProjectRoomSeatView,
   ProjectRoomSnapshot,
   ThreadId,
@@ -16,6 +17,7 @@ import {
   ArrowDownIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   FileTextIcon,
   ImageIcon,
@@ -27,6 +29,7 @@ import { useEffect, useEffectEvent, useRef, useState, type Ref } from "react";
 import { useRoomFind, useRoomHistory } from "./RoomHistory";
 
 import { useAssetUrlState, useShownImageAssetUrlState } from "~/assets/assetUrls";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { roomsEnvironment } from "../../state/rooms";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -36,13 +39,17 @@ import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import type { ExpandedImageItem, ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import {
   isImageArtifactRef,
   projectRoomTimeline,
+  selectRunningSeats,
   type RoomTimelineBubbleItem,
 } from "./roomInbox.logic";
+import { RoomLiveStatus } from "./RoomLiveStatus";
+import { PendingRequestItem } from "./RoomPendingRequest";
 
 const AVATAR_COLOR_CLASSES = [
   "bg-blue-500",
@@ -52,6 +59,9 @@ const AVATAR_COLOR_CLASSES = [
   "bg-rose-500",
   "bg-cyan-500",
 ] as const;
+
+const pendingRequestKey = (request: ProjectRoomPendingRequestRef) =>
+  `${request.environmentId}:${request.threadId}:${request.requestId}`;
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 80;
 const AUTO_READ_DEBOUNCE_MS = 300;
@@ -148,7 +158,7 @@ function RoomImageArtifactCard(props: {
           const preview = roomImagePreview(gallery.current, index);
           if (preview) onPreviewImage(preview);
         }}
-        className="group/img relative max-w-64 overflow-hidden rounded-xl border border-border bg-muted/30 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="group/img relative max-w-64 overflow-hidden rounded-xl border border-border bg-muted/30 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-inset"
       >
         <AttachmentImage
           src={state.url}
@@ -180,10 +190,8 @@ function TimelineBubble(props: {
   readonly selected: boolean;
   readonly seat: ProjectRoomSeatView | undefined;
   readonly fallbackEnvironmentId: EnvironmentId;
-  readonly onOpenThread: (target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-  }) => void;
+  /** Opens the thread, at one of its runs if given. */
+  readonly onOpenThread: (target: ScopedThreadRef, runId?: RunId | null) => void;
   readonly onOpenFile?:
     | ((file: ProjectRoomArtifactRef, source: ScopedThreadRef | null) => void)
     | undefined;
@@ -221,7 +229,7 @@ function TimelineBubble(props: {
       data-testid={isOwner ? "room-chat-owner-bubble" : "room-chat-member-bubble"}
       data-room-seq={item.seq}
       className={cn(
-        "flex w-full gap-2.5",
+        "group/bubble flex w-full gap-2.5",
         props.selected && "rounded-md bg-primary/10 ring-2 ring-primary/60",
         isOwner ? "justify-end" : "justify-start",
       )}
@@ -260,6 +268,9 @@ function TimelineBubble(props: {
             </span>
           ) : null}
           <span className="shrink-0 tabular-nums">{formatBubbleTime(item.createdAt)}</span>
+          {canInspectProcess ? (
+            <ViewRunAction onViewRun={() => onOpenThread(source, item.sourceRunId)} />
+          ) : null}
         </div>
 
         {hasText && missingSeat ? (
@@ -299,7 +310,7 @@ function TimelineBubble(props: {
           </div>
         ) : null}
 
-        {fileRefs.length > 0 || canInspectProcess ? (
+        {fileRefs.length > 0 ? (
           <div
             className={cn(
               "flex flex-wrap items-center gap-1.5",
@@ -338,16 +349,45 @@ function TimelineBubble(props: {
                 </span>
               );
             })}
-            {canInspectProcess ? (
-              <Button type="button" size="xs" variant="ghost" onClick={() => onOpenThread(source)}>
-                <ExternalLinkIcon aria-hidden className="size-3" />
-                <T>View process</T>
-              </Button>
-            ) : null}
           </div>
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** Appears with the pointer or focus on its message; touch, which has neither, gets a menu. */
+function ViewRunAction(props: { readonly onViewRun: () => void }) {
+  const gt = useGT();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={props.onViewRun}
+        className="shrink-0 cursor-pointer rounded-sm opacity-0 outline-none group-hover/bubble:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(hover:none)]:hidden"
+      >
+        <T>View process</T>
+      </button>
+      <Menu>
+        <MenuTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt`Message actions`}
+              className="relative hidden shrink-0 cursor-pointer rounded-sm outline-none after:absolute after:-inset-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(hover:none)]:inline-flex"
+            />
+          }
+        >
+          <EllipsisIcon aria-hidden className="size-3.5" />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <MenuItem onClick={props.onViewRun}>
+            <ExternalLinkIcon aria-hidden className="size-3.5" />
+            <T>View process</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+    </>
   );
 }
 
@@ -367,10 +407,8 @@ type RoomGroupChatProps = {
   readonly detail: ProjectRoomSnapshot;
   readonly canOperate: boolean;
   readonly bottomInset?: number | undefined;
-  readonly onOpenThread: (target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-  }) => void;
+  /** Opens the thread, at one of its runs if given. */
+  readonly onOpenThread: (target: ScopedThreadRef, runId?: RunId | null) => void;
   readonly onOpenFile?:
     | ((file: ProjectRoomArtifactRef, source: ScopedThreadRef | null) => void)
     | undefined;
@@ -414,6 +452,7 @@ function RoomConversation(props: RoomGroupChatProps) {
   const isNearBottomRef = useRef(true);
   const lastRoomIdRef = useRef<string | null>(null);
   const lastSeenSeqRef = useRef(0);
+  const tailRef = useRef<HTMLDivElement | null>(null);
   const lastMarkedReadSeqRef = useRef(detail.room.ownerLastReadSeq);
 
   // Only reuse replies already visible in this lead thread. Never fetch other seats' private history.
@@ -453,6 +492,11 @@ function RoomConversation(props: RoomGroupChatProps) {
   });
   const seatById = new Map(detail.seats.map((seat) => [seat.seatId, seat]));
   const isPaused = detail.room.pausedAt != null;
+  const runningSeats = selectRunningSeats(detail.seats);
+  // The composer below already asks for the lead's own approvals.
+  const pendingRequests = detail.pendingRequests.filter(
+    (request) => request.threadId !== detail.room.leadThreadId,
+  );
   const whiteboardPreview = detail.room.whiteboard.trim().split("\n")[0] ?? "";
 
   const scrollToBottom = () => {
@@ -488,6 +532,24 @@ function RoomConversation(props: RoomGroupChatProps) {
       }
     }
   }, [detail.room.id, detail.latestSeq, detail.room.ownerLastReadSeq, find.open]);
+
+  const followTail = useEffectEvent((grew: boolean) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (isNearBottomRef.current && !find.open) el.scrollTop = el.scrollHeight;
+    else if (grew && pendingRequests.length > 0) setHasNewBelow(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the DOM scroll position at the end while approvals and live status come, load and go below the messages
+  useEffect(() => {
+    const tail = tailRef.current;
+    if (!tail) return;
+    let height = tail.offsetHeight;
+    return observeResize([tail], () => {
+      const previous = height;
+      height = tail.offsetHeight;
+      if (height !== previous) followTail(height > previous);
+    });
+  }, []);
 
   const acknowledge = useEffectEvent((seq: number) => {
     if (seq <= lastMarkedReadSeqRef.current) return;
@@ -783,6 +845,28 @@ function RoomConversation(props: RoomGroupChatProps) {
             );
           })
         )}
+        <div ref={tailRef} className="flex flex-col gap-3 empty:hidden">
+          {pendingRequests.length > 0 ? (
+            <div
+              role="group"
+              aria-label={gt`Waiting for me`}
+              data-testid="room-chat-pending-requests"
+              className="flex flex-col gap-1.5"
+            >
+              {pendingRequests.map((request) => (
+                <PendingRequestItem
+                  key={pendingRequestKey(request)}
+                  requestRef={request}
+                  panelRef={{ environmentId, threadId: detail.room.leadThreadId }}
+                  operateDenied={!canOperate}
+                />
+              ))}
+            </div>
+          ) : null}
+          {runningSeats.length > 0 ? (
+            <RoomLiveStatus seats={runningSeats} onOpenThread={onOpenThread} />
+          ) : null}
+        </div>
       </div>
 
       {!isNearBottom ? (

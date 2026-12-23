@@ -180,15 +180,16 @@ interface CitedHistoryKey {
   readonly messageId: AssistantCitationRequest["citation"]["messageId"];
 }
 
-function waitForSettledThread(
+/** The atom's first value that is not null, or null when the signal aborts. */
+export function waitForSettledValue<A>(
   registry: AtomRegistry.AtomRegistry,
-  atom: Atom.Atom<CitedThreadSnapshot | null>,
+  atom: Atom.Atom<A | null>,
   signal: AbortSignal,
-): Promise<CitedThreadSnapshot | null> {
+): Promise<A | null> {
   return new Promise((resolve) => {
     let unsubscribe: (() => void) | null = null;
     let settled = false;
-    const finish = (value: CitedThreadSnapshot | null) => {
+    const finish = (value: A | null) => {
       if (settled) return;
       settled = true;
       unsubscribe?.();
@@ -196,7 +197,7 @@ function waitForSettledThread(
       resolve(value);
     };
     const onAbort = () => finish(null);
-    const check = (value: CitedThreadSnapshot | null) => {
+    const check = (value: A | null) => {
       if (value !== null) finish(value);
     };
     signal.addEventListener("abort", onAbort);
@@ -232,7 +233,7 @@ const citedHistoryAtom = Atom.family(
       get.addFinalizer(() => controller.abort());
       void loadCitedHistory({
         signal: controller.signal,
-        readThread: () => waitForSettledThread(get.registry, settledThreadAtom, controller.signal),
+        readThread: () => waitForSettledValue(get.registry, settledThreadAtom, controller.signal),
         loadThrough: async () => {
           const result = await runAtomCommand(
             get.registry,

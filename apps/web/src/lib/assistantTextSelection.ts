@@ -207,13 +207,19 @@ function rawTextOffset(text: string, normalizedOffset: number): number {
   return text.length;
 }
 
+/** Stands for a whole response in a citation's text, where there is no quote to find. */
+export const WHOLE_RESPONSE_TEXT = "\uFFFC";
+
 export function resolveAssistantCitationRange(
   root: HTMLElement,
   selector: AssistantTextSelector,
 ): Range | null {
   if (excludedAncestor(root) !== null) return null;
   const stream = readAssistantText(root);
-  const match = findAssistantCitationText(stream.text, selector);
+  const match =
+    selector.text === WHOLE_RESPONSE_TEXT
+      ? { start: 0, end: stream.text.length }
+      : findAssistantCitationText(stream.text, selector);
   if (match === null) return null;
 
   const start = rawTextOffset(stream.text, match.start);

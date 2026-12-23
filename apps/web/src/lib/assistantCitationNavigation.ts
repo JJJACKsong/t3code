@@ -5,6 +5,7 @@ import { pipe } from "effect/Function";
 import { Atom } from "effect/reactivity";
 import type {
   AssistantCitation,
+  MessageId,
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   ThreadId,
@@ -31,6 +32,7 @@ import {
   showThreadPopoutCitation,
 } from "../threadPopoutStore";
 import { environmentThreadShells } from "~/state/threads";
+import { WHOLE_RESPONSE_TEXT } from "./assistantTextSelection";
 import { randomUUID } from "./utils";
 
 declare module "@tanstack/react-router" {
@@ -162,6 +164,29 @@ export function openAssistantCitation(
     return;
   }
   void navigate(assistantCitationNavigation(citation, parentThreadId));
+}
+
+/** Scrolls the already open thread to one of its responses and highlights all of it. */
+export function revealAssistantResponse(
+  navigate: ReturnType<typeof useNavigate>,
+  threadRef: ScopedThreadRef,
+  messageId: MessageId,
+) {
+  const citation: AssistantCitation = {
+    version: 1,
+    ...threadRef,
+    messageId,
+    text: WHOLE_RESPONSE_TEXT,
+    start: 0,
+    end: 1,
+    prefix: "",
+    suffix: "",
+  };
+  if (isThreadPoppedOut(threadRef)) {
+    showThreadPopoutCitation(threadRef, { citation, activation: randomUUID() });
+    return;
+  }
+  void navigate({ ...assistantCitationNavigation(citation, null), replace: true });
 }
 
 /**

@@ -1,0 +1,375 @@
+import {
+  EnvironmentId,
+  RoomId,
+  RoomSeatId,
+  ThreadId,
+  type ProjectRoomSeatView,
+  type ProjectRoomSnapshot,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useState } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { ToastProvider } from "~/components/ui/toast";
+import { render } from "../../../test/render";
+import { roomsEnvironment } from "../../state/rooms";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { RoomGroupChatView } from "./RoomGroupChatView";
+import { RoomHeaderButton } from "./RoomHeaderButton";
+import { RoomInboxCard } from "./RoomInboxCard";
+import { RoomRecipientSwitcher } from "./RoomRecipientSwitcher";
+import { RoomSettingsDialog } from "./RoomSettingsDialog";
+import { useRoomRecipient } from "./useRoomRecipient";
+
+const environmentId = EnvironmentId.make("env:room-actions");
+const leadThreadId = ThreadId.make("thread:lead");
+const apiThreadId = ThreadId.make("thread:api");
+const threadRef = { environmentId, threadId: leadThreadId };
+
+const seat = (handle: string, fields: Partial<ProjectRoomSeatView> = {}) =>
+  ({
+    seatId: RoomSeatId.make(`seat:${handle}`),
+    handle,
+    name: handle,
+    role: handle === "lead" ? "lead" : "seat",
+    environmentId,
+    threadId: ThreadId.make(`thread:${handle}`),
+    projectTitle: "app",
+    workspaceMode: "local",
+    state: "idle",
+    letCook: false,
+    ...fields,
+  }) as unknown as ProjectRoomSeatView;
+
+const snapshot = (roomId: string, fields: Partial<ProjectRoomSnapshot> = {}) =>
+  ({
+    room: {
+      id: RoomId.make(roomId),
+      title: "Launch",
+      leadSeatId: "seat:lead",
+      leadThreadId,
+      whiteboard: "",
+      rules: "",
+      wakePolicy: "bench_only",
+      hopBudgetPerHumanTurn: 4,
+      ownerLastReadSeq: 0,
+      archivedAt: null,
+      pausedAt: null,
+    },
+    seats: [seat("lead"), seat("api")],
+    entries: [],
+    pendingRequests: [],
+    latestSeq: 0,
+    ...fields,
+  }) as unknown as ProjectRoomSnapshot;
+
+const subscribeTo = (detail: ProjectRoomSnapshot | null) =>
+  vi
+    .spyOn(roomsEnvironment, "subscribe")
+    .mockReturnValue(Atom.make(AsyncResult.success({ detail, archivedRoom: null })) as never);
+
+const succeed = (value: unknown = {}) => Effect.succeed(value as never);
+
+it("hands a seat off, starts it clean or removes it only after one Enter-confirmed question", async () => {
+  using _room = subscribeTo(snapshot("room:confirm"));
+  using _history = vi.spyOn(roomsEnvironment.history, "run").mockReturnValue(succeed());
+  using handoff = vi
+    .spyOn(roomsEnvironment.handoffSeat, "run")
+    .mockReturnValue(succeed({ status: "started" }));
+  using remove = vi.spyOn(roomsEnvironment.removeSeat, "run").mockReturnValue(succeed());
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ConfirmDialogHost />
+      <RoomInboxCard environmentId={environmentId} threadId={leadThreadId} />
+    </ToastProvider>,
+  );
+  const dialog = page.getByRole("alertdialog");
+  const choose = async (item: string) => {
+    await userEvent.click(screen.getByRole("button", { name: "Seat actions for api" }));
+    await userEvent.click(page.getByRole("menuitem", { name: item }));
+    await expect.element(dialog).toBeVisible();
+  };
+
+  await choose("Clean start…");
+  await expect.element(dialog.getByText("Start @api clean?")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(handoff).not.toHaveBeenCalled();
+
+  await choose("Handoff with card…");
+  await expect.element(dialog.getByText("Hand off @api with its card?")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Confirm" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Handoff started for @api")).toBeVisible();
+  expect(handoff.mock.calls.map((call) => call[1])).toEqual([
+    {
+      environmentId,
+      input: { roomId: "room:confirm", seatId: "seat:api", contextMode: "handoff" },
+    },
+  ]);
+
+  await choose("Remove seat…");
+  expect(remove).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => remove.mock.calls.length).toBe(1);
+
+  await userEvent.click(screen.getByRole("button", { name: "Seat actions for api" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit handoff card" }));
+  await expect.element(page.getByRole("heading", { name: /handoff card/i })).toBeVisible();
+  expect(handoff).toHaveBeenCalledOnce();
+});
+
+it("confirms a handoff from room settings above the settings dialog", async () => {
+  using handoff = vi
+    .spyOn(roomsEnvironment.handoffSeat, "run")
+    .mockReturnValue(succeed({ status: "completed" }));
+  await using _screen = await render(
+    <ToastProvider timeout={0}>
+      <ConfirmDialogHost />
+      <RoomSettingsDialog
+        open
+        onOpenChange={() => {}}
+        environmentId={environmentId}
+        detail={snapshot("room:settings")}
+      />
+    </ToastProvider>,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Handoff with card…" }).last());
+  await expect.element(page.getByRole("alertdialog").getByText(/Hand off @api/)).toBeVisible();
+  expect(handoff).not.toHaveBeenCalled();
+  await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+  await expect.poll(() => handoff.mock.calls.length).toBe(1);
+});
+
+it("starts a room with its prefilled title and Enter, never on the first click", async () => {
+  using _room = subscribeTo(null);
+  using create = vi.spyOn(roomsEnvironment.createRoom, "run").mockReturnValue(succeed());
+  await using screen = await render(
+    <RoomHeaderButton threadRef={threadRef} threadTitle="Launch plan" />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Start room" }));
+  const title = page.getByRole("textbox", { name: "Room title" });
+  await expect.element(title).toHaveFocus();
+  await expect.element(title).toHaveValue("Launch plan");
+  expect(create).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => create.mock.calls.length).toBe(1);
+  expect(create.mock.calls[0]![1]).toMatchObject({ input: { title: "Launch plan" } });
+  await expect.element(title).not.toBeInTheDocument();
+});
+
+it("archives a room in one click and restores it with Undo", async () => {
+  using _room = subscribeTo(snapshot("room:archive"));
+  using archive = vi.spyOn(roomsEnvironment.archiveRoom, "run").mockReturnValue(succeed());
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RoomHeaderButton threadRef={threadRef} threadTitle="Launch plan" />
+    </ToastProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Room/ }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Archive room" }));
+  await userEvent.click(page.getByRole("button", { name: "Undo" }));
+  await expect.poll(() => archive.mock.calls.length).toBe(2);
+  expect(archive.mock.calls.map(([, { input }]) => input.archived)).toEqual([true, false]);
+});
+
+it("lists a seat the user stopped apart from the ones that failed", async () => {
+  using _room = subscribeTo(
+    snapshot("room:stopped", {
+      seats: [seat("lead"), seat("api", { state: "paused" })],
+    }),
+  );
+  await using screen = await render(
+    <RoomInboxCard environmentId={environmentId} threadId={leadThreadId} />,
+  );
+  await expect.element(screen.getByText("Stopped").first()).toBeVisible();
+  await expect.element(screen.getByText("Blocked or failed")).not.toBeInTheDocument();
+});
+
+it("shows who is running and approves a seat's request inside the group chat", async () => {
+  const request = {
+    environmentId,
+    threadId: apiThreadId,
+    requestId: "request:1",
+    handle: "api",
+    name: "api",
+    title: "Run tests",
+  };
+  const detail = snapshot("room:live", {
+    seats: [seat("lead"), seat("api", { state: "working" })],
+    pendingRequests: [
+      request,
+      { ...request, threadId: leadThreadId, requestId: "lead:1" },
+    ] as never,
+  });
+  using _pending = vi.spyOn(environmentThreadDetails, "pendingRequestsAtom").mockReturnValue(
+    Atom.make({
+      approvals: [
+        {
+          requestId: "request:1",
+          requestKind: "command",
+          detail: "pnpm test",
+          responseCapability: "live",
+        },
+      ],
+      userInputs: [],
+    }) as never,
+  );
+  using respond = vi.spyOn(threadEnvironment.respondToApproval, "run").mockReturnValue(succeed());
+  const openThread = vi.fn();
+  const chat = (current: ProjectRoomSnapshot) => (
+    <RoomGroupChatView
+      environmentId={environmentId}
+      detail={current}
+      canOperate
+      onOpenThread={openThread}
+    />
+  );
+  await using screen = await render(chat(detail));
+
+  // The composer asks for the lead's own approval.
+  await expect.element(screen.getByText("pnpm test")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve" }).elements()).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await expect.poll(() => respond.mock.calls.length).toBe(1);
+  expect(respond.mock.calls[0]![1]).toMatchObject({
+    environmentId,
+    input: { threadId: apiThreadId, requestId: "request:1", decision: "accept" },
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: /@api is running/ }));
+  expect(openThread).toHaveBeenCalledWith({ environmentId, threadId: apiThreadId });
+
+  await screen.rerender(chat(snapshot("room:live")));
+  await expect.element(screen.getByTestId("room-live-status")).not.toBeInTheDocument();
+  await expect.element(screen.getByTestId("room-chat-pending-requests")).not.toBeInTheDocument();
+});
+
+it("opens the run behind a message and only shows the action with the pointer or focus", async () => {
+  const detail = snapshot("room:run", {
+    entries: [
+      {
+        id: "entry",
+        seq: 1,
+        kind: "turn_summary",
+        visibility: "room",
+        fromSeatId: "seat:api",
+        fromHandle: "api",
+        toHandles: [],
+        text: "Endpoints are ready",
+        sourceThreadId: apiThreadId,
+        sourceRunId: "run:7",
+        runStatus: "completed",
+        createdAt: "2026-12-23T01:00:00Z",
+      },
+    ] as never,
+  });
+  const openThread = vi.fn();
+  await using screen = await render(
+    <RoomGroupChatView
+      environmentId={environmentId}
+      detail={detail}
+      canOperate={false}
+      onOpenThread={openThread}
+    />,
+  );
+  const view = screen.getByRole("button", { name: "View process" });
+  const opacity = () => getComputedStyle(view.element()).opacity;
+  expect(opacity()).toBe("0");
+  await userEvent.hover(screen.getByText("Endpoints are ready"));
+  await expect.poll(opacity).toBe("1");
+  await userEvent.click(view);
+  expect(openThread).toHaveBeenCalledWith({ environmentId, threadId: apiThreadId }, "run:7");
+});
+
+function Composer(props: { readonly roomId: string; readonly groupChat?: boolean }) {
+  const [prompt, setPrompt] = useState("");
+  const seats = [seat("lead"), seat("api"), seat("db")];
+  const recipient = useRoomRecipient({
+    environmentId,
+    room: { roomId: RoomId.make(props.roomId), paused: false, seats },
+    activeThreadId: leadThreadId,
+    groupChat: props.groupChat ?? true,
+    draftKey: "draft",
+    prompt,
+  });
+  return (
+    <>
+      <input
+        aria-label="Message"
+        value={prompt}
+        onChange={(event) => setPrompt(event.target.value)}
+      />
+      <button
+        type="button"
+        onClick={() => {
+          setPrompt("@db check this");
+          recipient.select(RoomSeatId.make("seat:db"), "db");
+        }}
+      >
+        Mention db
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const choice = recipient.beginSend();
+          setPrompt("");
+          choice.settle();
+        }}
+      >
+        Send
+      </button>
+      <RoomRecipientSwitcher
+        environmentId={environmentId}
+        activeThreadId={leadThreadId}
+        seats={seats}
+        groupChat={props.groupChat ?? true}
+        needsConfirmation={recipient.needsRecipient(prompt)}
+        selectedSeatId={recipient.selectedSeatId}
+        onSelectSeatId={(seatId) => recipient.select(seatId)}
+      />
+    </>
+  );
+}
+
+it("keeps the recipient after sending, from the menu or a mention, and across a remount", async () => {
+  const room = "room:sticky";
+  const shown = () => page.getByTestId("room-recipient-switcher");
+  {
+    await using screen = await render(<Composer roomId={room} />);
+    await expect.element(shown()).toHaveTextContent("lead");
+    await userEvent.click(shown());
+    await userEvent.click(page.getByRole("menuitem", { name: /@api/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await expect.element(shown()).toHaveTextContent("To @api");
+
+    // Another seat's handle that was only typed is a question, not a redirect.
+    await userEvent.fill(screen.getByRole("textbox"), "@db look here");
+    await expect.element(shown()).toHaveTextContent("Choose a recipient");
+
+    await userEvent.click(screen.getByRole("button", { name: "Mention db" }));
+    await expect.element(shown()).toHaveTextContent("To @db");
+    await userEvent.fill(screen.getByRole("textbox"), "never mind");
+    await expect.element(shown()).toHaveTextContent("To @api");
+    await userEvent.click(screen.getByRole("button", { name: "Mention db" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await expect.element(shown()).toHaveTextContent("To @db");
+  }
+  await using _screen = await render(<Composer roomId={room} />);
+  await expect.element(shown()).toHaveTextContent("To @db");
+});
+
+it("does not carry the group chat's recipient into the lead's own thread view", async () => {
+  const room = "room:lead-view";
+  {
+    await using _screen = await render(<Composer roomId={room} />);
+    await userEvent.click(page.getByTestId("room-recipient-switcher"));
+    await userEvent.click(page.getByRole("menuitem", { name: /@api/ }));
+  }
+  await using _screen = await render(<Composer roomId={room} groupChat={false} />);
+  await expect.element(page.getByTestId("room-recipient-switcher")).toHaveTextContent("lead");
+});

@@ -30,6 +30,7 @@ import {
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { useRoomSeatActions } from "./useRoomSeatActions";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -59,7 +60,7 @@ function RoomSettingsForm(props: {
   const updateSeat = useAtomCommand(roomsEnvironment.updateSeat, { reportFailure: true });
   const pauseRoom = useAtomCommand(roomsEnvironment.pauseRoom, { reportFailure: true });
   const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: true });
-  const handoffSeat = useAtomCommand(roomsEnvironment.handoffSeat, { reportFailure: true });
+  const seatActions = useRoomSeatActions(environmentId, detail.room.id);
 
   const leadSeat = detail.seats.find((seat) => seat.seatId === detail.room.leadSeatId) ?? null;
   const currentPolicy = detail.room.contextPolicy ?? null;
@@ -219,37 +220,6 @@ function RoomSettingsForm(props: {
         toastManager.add({ type: "info", title: gt`Room paused` });
       });
     }
-  };
-
-  const handleManualHandoff = (seat: ProjectRoomSeatView, contextMode: "handoff" | "clean") => {
-    setBusy(true);
-    void handoffSeat({
-      environmentId,
-      input: {
-        roomId: detail.room.id,
-        seatId: seat.seatId,
-        contextMode,
-      },
-    }).then((result) => {
-      setBusy(false);
-      if (result._tag === "Failure") {
-        toastManager.add({ type: "error", title: gt`Failed to hand off seat` });
-        return;
-      }
-      const status = result.value.status;
-      const seatLabel = seat.name || seat.handle;
-      toastManager.add({
-        type: "info",
-        title:
-          status === "completed"
-            ? contextMode === "clean"
-              ? gt`Clean session started for @${{ name: seatLabel }}`
-              : gt`Handoff completed for @${{ name: seatLabel }}`
-            : status === "started"
-              ? gt`Handoff started for @${{ name: seatLabel }}`
-              : gt`Handoff queued for @${{ name: seatLabel }}`,
-      });
-    });
   };
 
   return (
@@ -517,21 +487,21 @@ function RoomSettingsForm(props: {
                       type="button"
                       size="xs"
                       variant="outline"
-                      disabled={disabled || busy}
-                      onClick={() => handleManualHandoff(seat, "handoff")}
+                      disabled={disabled || busy || seatActions.busySeatId !== null}
+                      onClick={() => void seatActions.handoff(seat, "handoff")}
                     >
                       <RefreshCwIcon aria-hidden className="size-3" />
-                      <T>Handoff card</T>
+                      <T>Handoff with card…</T>
                     </Button>
                     <Button
                       type="button"
                       size="xs"
                       variant="ghost"
-                      disabled={disabled || busy}
-                      onClick={() => handleManualHandoff(seat, "clean")}
+                      disabled={disabled || busy || seatActions.busySeatId !== null}
+                      onClick={() => void seatActions.handoff(seat, "clean")}
                     >
                       <RotateCcwIcon aria-hidden className="size-3" />
-                      <T>Clean start</T>
+                      <T>Clean start…</T>
                     </Button>
                   </div>
                 </div>
