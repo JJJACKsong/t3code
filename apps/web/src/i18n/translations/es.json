@@ -9289,8 +9289,9 @@
   "516ba3b741c07f77": "Datos de inicio de terminal no válidos",
   "49413c094f376c9d": "Este entorno no pudo informar del uso.",
   "78a3c5c5e2ef4710": "Esta conexión no puede cambiar hilos ni proyectos.",
-  "249f8f61261f517d": ["Taskboard (", ["count"], ")"],
   "1c83f660ea16b833": "Taskboard",
+  "daded43d74da3897": "Taskboard, 1 task is waiting for you",
+  "8b275a3630d25ab8": ["Taskboard, ", ["count"], " tasks are waiting for you"],
   "2a94c8df80a86eda": "Linked canvas",
   "6299380f954608f7": "No se pudo acceder a este entorno. Vuelve a intentarlo.",
   "697606d455431465": "Este enlace de inicio de sesión está incompleto",
@@ -10981,6 +10982,7 @@
     }
   ],
   "3237699bd13dd4bb": "Detener subagente",
+  "d37d6cafcb648eaf": "Open in Taskboard",
   "8d7fc7b15ec5b0e2": "Complete task…",
   "075398ac562d74b0": "Desconectar la sesión del agente",
   "dc702d4d869058ac": ["No se pudo añadir ", ["name"]],
@@ -24468,7 +24470,7 @@
   "a87212dee280b4c9": "None",
   "6915f0376a883d26": "Copied task prompt for AI",
   "67f7c53b276b5837": "Failed to copy task prompt",
-  "4ca2baf7556ee2af": "Waiting for input",
+  "a069b8e067b76254": "Waiting for you",
   "619cbb610ee26f64": "Start",
   "6bc19991cf88d121": "Continue",
   "91c0f6fc47be4f68": [
@@ -24506,13 +24508,6 @@
     " +",
     {
       "i": 2,
-      "v": "v"
-    }
-  ],
-  "b96664b301d1cdff": [
-    "Related ",
-    {
-      "i": 1,
       "v": "v"
     }
   ],
@@ -24626,34 +24621,6 @@
     },
     "% done"
   ],
-  "e4da5b135313dd2d": [
-    "In progress ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "0156a366f36aae27": [
-    "To do ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b5cfafc908e2efb1": [
-    "Parked ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "baff50e5e4121a66": [
-    "Done ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "1a90fed3726dece6": "Task title cannot be empty",
   "77b57dacd3388f5e": "Drag-and-drop reordering is only available on directly connected environments.",
   "c28a22c514770abc": "Failed to reorder task",
@@ -24696,7 +24663,6 @@
   "977a7424a438ffab": ["Task #", ["id"], " closed"],
   "f39ea6857e9eb3be": "Failed to close task",
   "9f58bacc120bfead": "Removed task",
-  "afca6ab1ef203ce0": "Select task to close",
   "a6cfc17accdf5040": "Summarize what was completed…",
   "8ebd5b38adf4fb15": "Select pull request",
   "80b1c77364c8594f": "Choose linked pull request…",
@@ -24728,7 +24694,6 @@
     },
     " is no longer claimed by this thread."
   ],
-  "fd7ec0819b7570e9": "Task",
   "f4e34975f7988bff": "Completion summary",
   "647f10cb52cda205": "Pull request URL",
   "2b54eec70022af5b": "Auto-filled from thread PR",
@@ -24816,12 +24781,13 @@
     },
     ")"
   ],
+  "46a069a13ce8ec1f": "1 agent needs you",
+  "bce5568c869f048c": [["count"], " agents need you"],
+  "5319481ac9c3c0d6": "1 agent running",
+  "60e26a9ce8164bae": [["count"], " agents running"],
   "ca95bc966ba1f68f": ["Task #", ["id"], " and 1 more task"],
   "cf573db808415994": ["Task #", ["id"], " and ", ["count"], " more tasks"],
   "1fcb1ea53f98f30c": [["count"], " tasks in this thread"],
-  "a36ec228768c6403": ["Open task #", ["id"], " in Taskboard"],
-  "9d89fdfa2bce5c15": "Open in Taskboard",
-  "f94b63209ce67b80": "Session tasks",
   "c5e2574879c83ce0": "Could not start task thread",
   "01bd847c3c37cd37": "Thread started, but task claim failed",
   "f6391f1bf4ee29e2": ["Task #", ["id"], " has changed since, so it was left as it is"],
@@ -24952,17 +24918,10 @@
   "852a9205474164cf": "Local project root",
   "45205940c116662b": "local",
   "201d23b39a70d0df": "Resume",
-  "a27342835970a36d": "Copy prompt for AI",
+  "ca8f891ac99fc33d": ["Actions for task #", ["id"]],
   "8f2d2ae2bd5e7b33": "Direct connection required to start a thread",
   "b5f0713a9e982fd8": [
     "Parked: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "51bdb9fcdadfd1b1": [
-    "Next: ",
     {
       "i": 1,
       "v": "v"
@@ -24989,6 +24948,11 @@
     },
     " · Needs push"
   ],
+  "b6b4949c6cc52372": "Move to",
+  "8f67507960c9b865": "Move up",
+  "8340275eab223fd1": "Move down",
+  "d196bbded33998b4": "Mark done",
+  "bbe05ac64fc69461": "Copy prompt for AI",
   "51ab1bcf5e233ee0": "No whiteboard notes yet",
   "232dc147b8b105ff": "Buscar en los mensajes cargados de la sala",
   "dbba8cb5e71cc4bf": "Shared room goals, decisions, and handoff guidelines",

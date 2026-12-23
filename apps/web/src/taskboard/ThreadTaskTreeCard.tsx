@@ -25,6 +25,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
+  ArrowUpRightIcon,
   BotIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -63,6 +64,12 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { TaskboardQuickCloseDialog } from "./TaskboardQuickCloseDialog";
+import {
+  clearTaskTreeReveal,
+  scrollLocatedTaskRowIntoView,
+  taskTreeRowId,
+  useLocatedTaskId,
+} from "./taskTreeReveal";
 
 function taskDotClassName(
   status: TaskboardStatus | null,
@@ -329,6 +336,7 @@ function TaskTreeSubagentRow({
 function TaskGroupBlock({
   group,
   compact,
+  located,
   parentRef,
   parentThread,
   parentProject,
@@ -344,6 +352,8 @@ function TaskGroupBlock({
 }: {
   readonly group: SessionTaskTreeTaskGroup;
   readonly compact: boolean;
+  /** The header capsule pointed here. */
+  readonly located: boolean;
   readonly parentRef: ScopedThreadRef;
   readonly parentThread: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath"> | null;
   readonly parentProject: SessionTaskTreeProject | null;
@@ -370,34 +380,60 @@ function TaskGroupBlock({
 
   return (
     <div className="flex flex-col gap-0.5">
-      <div className="group/task flex min-h-7 items-center gap-1 rounded-lg px-2 py-1 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]">
-        <button
-          type="button"
-          disabled={!canNavigate}
-          onClick={() => {
-            if (canNavigate) onOpenBoard(group.taskEnvironmentId, group.taskId);
-          }}
-          className={cn(
-            "flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none",
-            canNavigate
-              ? "cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              : "cursor-default",
-          )}
-        >
-          <span
-            aria-hidden
-            className={cn(
-              "size-2 shrink-0 rounded-full",
-              taskDotClassName(task?.status ?? null, group.availability),
-            )}
-          />
-          <span className="shrink-0 font-mono text-2xs font-medium text-muted-foreground tabular-nums">
-            #{group.taskId}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground/90">
-            {task?.title ?? gt`Task #${{ id: group.taskId }}`}
-          </span>
-        </button>
+      <div
+        id={taskTreeRowId(group.taskId)}
+        ref={located ? scrollLocatedTaskRowIntoView : undefined}
+        aria-current={located ? "true" : undefined}
+        className={cn(
+          "group/task flex min-h-7 items-center gap-1 rounded-lg px-2 py-1 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]",
+          located && "bg-black/[0.045] dark:bg-white/[0.06]",
+        )}
+      >
+        <Tooltip>
+          <TooltipTrigger
+            delay={400}
+            render={
+              <button
+                type="button"
+                disabled={!canNavigate}
+                onClick={() => {
+                  if (canNavigate) onOpenBoard(group.taskEnvironmentId, group.taskId);
+                }}
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none",
+                  canNavigate
+                    ? "cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    : "cursor-default",
+                )}
+              />
+            }
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "size-2 shrink-0 rounded-full",
+                taskDotClassName(task?.status ?? null, group.availability),
+              )}
+            />
+            <span className="shrink-0 font-mono text-2xs font-medium text-muted-foreground tabular-nums">
+              #{group.taskId}
+            </span>
+            <span className="min-w-0 truncate text-xs font-medium text-foreground/90">
+              {task?.title ?? gt`Task #${{ id: group.taskId }}`}
+            </span>
+            {canNavigate ? (
+              <>
+                <ArrowUpRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                <span className="sr-only">
+                  <T>Open in Taskboard</T>
+                </span>
+              </>
+            ) : null}
+          </TooltipTrigger>
+          <TooltipPopup side="left">
+            <T>Open in Taskboard</T>
+          </TooltipPopup>
+        </Tooltip>
 
         {badge ? (
           <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
@@ -555,13 +591,14 @@ export function ThreadTaskTreeCardContent({
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [closingTaskId, setClosingTaskId] = useState<number | null>(null);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const parentRef = scopeThreadRef(environmentId, threadId);
+  const locatedTaskId = useLocatedTaskId(parentRef);
 
   if (taskTree.isEmpty && closingTaskId === null) {
     return null;
   }
 
   const liveTasks = allTasks ?? taskTree.sessionTasks;
-  const parentRef = scopeThreadRef(environmentId, threadId);
   const localProviders = providersByEnvironment.get(environmentId);
   const anyInstanceBadge = hasInstanceBadge(providerEntries);
 
@@ -600,7 +637,7 @@ export function ThreadTaskTreeCardContent({
   const compactMainTasks = taskTree.mainTasks.filter(
     (group) => group.availability === "active" || group.agents.length > 0,
   );
-  const shownMainTasks = density === "compact" ? compactMainTasks : taskTree.mainTasks;
+  const shownMainTasks = density === "full" ? taskTree.mainTasks : compactMainTasks;
 
   return (
     <>
@@ -631,19 +668,21 @@ export function ThreadTaskTreeCardContent({
             </div>
           </div>
 
-          {density === "essential" ? null : (
+          {density === "essential" && locatedTaskId === null ? null : (
             <div
               data-thread-task-tree-list
+              onPointerDown={() => clearTaskTreeReveal(parentRef)}
               className={cn(
                 "mt-1 flex flex-col gap-1.5 overflow-y-auto",
-                density === "compact" ? "max-h-36" : "max-h-64",
+                density === "full" ? "max-h-64" : "max-h-36",
               )}
             >
               {shownMainTasks.map((group) => (
                 <TaskGroupBlock
                   key={`${group.taskEnvironmentId}:${group.taskId}`}
                   group={group}
-                  compact={density === "compact"}
+                  compact={density !== "full"}
+                  located={group.taskId === locatedTaskId}
                   parentRef={parentRef}
                   parentThread={parentThread}
                   parentProject={parentProject}

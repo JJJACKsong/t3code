@@ -3,7 +3,6 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
-  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -67,8 +66,6 @@ interface ChatHeaderProps {
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
-  visiblePullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
-  gitStatusCwd?: string | null | undefined;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
@@ -95,8 +92,6 @@ export const ChatHeader = memo(function ChatHeader({
   isServerThread,
   activeProject,
   parentThreadLink,
-  visiblePullRequests,
-  gitStatusCwd,
   onOpenThread,
   rightPanelOpen,
   onNewThreadInProject,
@@ -469,10 +464,6 @@ export const ChatHeader = memo(function ChatHeader({
         <ThreadTaskboardCapsule
           activeThreadEnvironmentId={activeThreadEnvironmentId}
           activeThreadId={activeThreadId}
-          activeThreadTitle={activeThreadTitle}
-          activeProject={activeProject}
-          visiblePullRequests={visiblePullRequests}
-          gitStatusCwd={gitStatusCwd}
         />
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}

@@ -16,7 +16,8 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { resolveDefaultTaskboardEnvironmentId } from "./taskboard.logic";
+import { useQuietThreadShells } from "../state/entities";
+import { countTasksWaitingOnUser, resolveDefaultTaskboardEnvironmentId } from "./taskboard.logic";
 
 export const taskboardEnvironment = createTaskboardEnvironmentAtoms(connectionAtomRuntime);
 
@@ -48,11 +49,17 @@ export function useDefaultTaskboardEnvironmentId(): EnvironmentId | null {
   });
 }
 
-export function useActiveTaskboardCount(environmentId: EnvironmentId | null): number {
+/** How many of the environment's in-progress tasks have stopped to wait for the user. */
+export function useTaskboardWaitingOnUserCount(environmentId: EnvironmentId | null): number {
   const result = useAtomValue(
     environmentId === null
       ? EMPTY_TASKBOARD_SNAPSHOT_ATOM
       : taskboardEnvironment.snapshot(environmentId),
   );
-  return AsyncResult.getOrElse(result, () => null)?.counts.active ?? 0;
+  const threads = useQuietThreadShells();
+  const tasks = AsyncResult.getOrElse(result, () => null)?.tasks ?? [];
+  return countTasksWaitingOnUser(
+    tasks,
+    threads.filter((thread) => thread.environmentId === environmentId),
+  );
 }

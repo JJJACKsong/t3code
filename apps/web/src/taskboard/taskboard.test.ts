@@ -10,7 +10,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-import { boardSearchFromUrl } from "./boardSearch";
+import { boardSearchForView, boardSearchFromUrl } from "./boardSearch";
 import {
   matchesTaskboardSearch,
   toggleMarkdownChecklistLine,
@@ -18,8 +18,10 @@ import {
   buildTaskThreadTitle,
   clearSubmittedTaskDraftOverrides,
   clearTaskDraftOverrides,
+  applyOptimisticColumnMove,
   computeColumnReorder,
   computeTaskboardSummary,
+  countTasksWaitingOnUser,
   isSafeHttpUrl,
   isStaleDoingTask,
   matchTaskForThread,
@@ -32,6 +34,7 @@ import {
   resolveCloseCommitDefault,
   resolveClosePrUrlDefaults,
   resolveDefaultTaskboardEnvironmentId,
+  resolveShiftBeforeTaskId,
   resolveTargetProjectForTask,
   resolveTaskDraftFields,
   updateTaskDraftOverride,
@@ -236,6 +239,65 @@ describe("computeColumnReorder", () => {
   });
 });
 
+describe("moving a card without waiting for the server", () => {
+  const tasks = [
+    makeTask({ id: 1, status: "todo", sortOrder: 0 }),
+    makeTask({ id: 2, status: "todo", sortOrder: 10 }),
+    makeTask({ id: 3, status: "doing", sortOrder: 0 }),
+    makeTask({ id: 4, status: "doing", sortOrder: 10 }),
+  ];
+  const column = (list: ReadonlyArray<TaskboardTask>, status: TaskboardTask["status"]) =>
+    list
+      .filter((task) => task.status === status)
+      .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+      .map((task) => task.id);
+
+  it("shows the card where it was dropped and leaves other columns alone", () => {
+    const moved = applyOptimisticColumnMove(tasks, {
+      taskId: 1,
+      status: "doing",
+      orderedIds: [3, 1, 4],
+    });
+    expect(column(moved, "doing")).toEqual([3, 1, 4]);
+    expect(column(moved, "todo")).toEqual([2]);
+    expect(moved.find((task) => task.id === 2)).toBe(tasks[1]);
+  });
+
+  it("steps a card past its neighbour, and nowhere at the ends of the column", () => {
+    expect(resolveShiftBeforeTaskId([1, 2, 3], 2, -1)).toEqual({ beforeTaskId: 1 });
+    expect(resolveShiftBeforeTaskId([1, 2, 3], 2, 1)).toEqual({ beforeTaskId: null });
+    expect(resolveShiftBeforeTaskId([1, 2, 3], 1, 1)).toEqual({ beforeTaskId: 3 });
+    expect(resolveShiftBeforeTaskId([1, 2, 3], 1, -1)).toBeNull();
+    expect(resolveShiftBeforeTaskId([1, 2, 3], 3, 1)).toBeNull();
+  });
+});
+
+describe("countTasksWaitingOnUser", () => {
+  const thread = (id: string, waiting: boolean) => ({
+    id,
+    hasPendingApprovals: waiting,
+    hasPendingUserInput: false,
+  });
+
+  it("counts only in-progress tasks whose thread stopped to ask", () => {
+    const tasks = [
+      makeTask({ id: 1, status: "doing", currentThreadId: "t-asks" }),
+      makeTask({ id: 2, status: "doing", currentThreadId: "t-runs" }),
+      makeTask({ id: 3, status: "parked", currentThreadId: "t-parked-asks" }),
+      makeTask({ id: 4, status: "todo", currentThreadId: "" }),
+    ];
+    expect(
+      countTasksWaitingOnUser(tasks, [
+        thread("t-asks", true),
+        thread("t-runs", false),
+        thread("t-parked-asks", true),
+        thread("t-unrelated", true),
+      ]),
+    ).toBe(1);
+    expect(countTasksWaitingOnUser(tasks, [])).toBe(0);
+  });
+});
+
 describe("buildTaskThreadTitle & buildTaskRelayPrompt", () => {
   it("builds stable thread title and structured prompt", () => {
     const task = makeTask({
@@ -378,7 +440,7 @@ describe("taskboard draft preservation & summary metrics", () => {
     expect(resolveTaskDraftFields(serverWithB, afterDescBCompletes).description).toBe("A");
   });
 
-  it("computes overview distribution counts, completion rate, and totals", () => {
+  it("computes overview distribution counts and completion rate", () => {
     const summary = computeTaskboardSummary([
       makeTask({ id: 1, status: "done", relayCount: 2, commitCount: 3 }),
       makeTask({ id: 2, status: "doing", relayCount: 1, commitCount: 2 }),
@@ -394,8 +456,6 @@ describe("taskboard draft preservation & summary metrics", () => {
       done: 1,
       active: 3,
       completionRate: 25,
-      totalRelays: 4,
-      totalCommits: 6,
       donePct: 25,
       doingPct: 25,
       todoPct: 25,
@@ -453,6 +513,19 @@ describe("boardSearchFromUrl", () => {
     });
 
     expect(boardSearchFromUrl({ env: "   ", via: 123, taskId: "0" })).toEqual({});
+  });
+
+  it("switches between the board and the canvas, keeping the environment and closing the task", () => {
+    const onBoard = { view: "board", taskId: 42, env: "env-remote", via: "env-host" } as const;
+    expect(boardSearchForView(onBoard, "canvas")).toEqual({
+      view: "canvas",
+      env: "env-remote",
+      via: "env-host",
+    });
+    expect(boardSearchForView({ view: "canvas", canvasId: 7 }, "board")).toEqual({
+      view: "board",
+      canvasId: 7,
+    });
   });
 });
 

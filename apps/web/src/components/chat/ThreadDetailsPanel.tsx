@@ -51,6 +51,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
 import { ThreadTaskTreeCard } from "../../taskboard/ThreadTaskTreeCard";
 import { useSessionTaskTree } from "../../taskboard/useSessionTaskTree";
+import { useLocatedTaskId } from "../../taskboard/taskTreeReveal";
 import { RoomInboxCard } from "../room/RoomInboxCard";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -130,7 +131,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const scratchWorkspaceRoot = useAtomValue(scratchWorkspaceRootAtomFamily(props.environmentId));
   const allProjects = useProjects();
   const threadShell = useQuietThreadShell(!props.draftId ? activeThreadRef : null);
-  const taskTreeEnabled = !props.draftId && props.isServerThread && visible.taskTree;
+  // The header capsule opens this card to show a task, so its tree shows even when switched off.
+  const locatedTaskId = useLocatedTaskId(activeThreadRef);
+  const taskTreeEnabled =
+    !props.draftId && props.isServerThread && (visible.taskTree || locatedTaskId !== null);
   const taskTree = useSessionTaskTree({
     environmentId: props.environmentId,
     threadId: props.threadId,

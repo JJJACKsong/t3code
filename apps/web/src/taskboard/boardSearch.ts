@@ -39,3 +39,9 @@ export function boardSearchFromUrl(raw: Record<string, unknown>): BoardSearch {
     ...(via === undefined ? {} : { via }),
   };
 }
+
+/** Switching between the board and the canvas closes the task drawer, which only the board has. */
+export function boardSearchForView(search: BoardSearch, view: BoardViewMode): BoardSearch {
+  const { taskId: _taskId, ...rest } = search;
+  return { ...rest, view };
+}

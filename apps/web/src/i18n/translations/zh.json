@@ -8482,9 +8482,10 @@
   "516ba3b741c07f77": "无效的终端启动参数",
   "49413c094f376c9d": "此环境无法报告用量。",
   "78a3c5c5e2ef4710": "此连接无法更改会话或项目。",
-  "249f8f61261f517d": ["Taskboard (", ["count"], ")"],
-  "1c83f660ea16b833": "Taskboard",
-  "2a94c8df80a86eda": "Linked canvas",
+  "1c83f660ea16b833": "看板",
+  "daded43d74da3897": "看板，有 1 个任务在等你处理",
+  "8b275a3630d25ab8": ["看板，有 ", ["count"], " 个任务在等你处理"],
+  "2a94c8df80a86eda": "关联画板",
   "6299380f954608f7": "无法访问此环境。请重试。",
   "697606d455431465": "此登录链接不完整",
   "f3232d0fa98c4014": "请关闭此页面，然后从你的智能体重新发起登录。",
@@ -8825,13 +8826,13 @@
   "51f9a3f5a1c7cb26": "Flow",
   "d018016efa59ce5b": "Conflict",
   "6e35f9ef9bf19209": "Reference",
-  "dbb12b51e8800496": "Copied agent prompt",
-  "5f8418efc354c60b": "Please select a target thread.",
-  "c977e5593298fef2": "No project is available in this environment.",
-  "e9c5aa5e3da315fe": ["Could not attach ", ["count"], " canvas image(s)"],
-  "2b3d8501bd0d32b4": "Filter threads...",
-  "f90f0350d232b28f": "Filter threads",
-  "7da59d1b3b337744": "e.g. Implement these UI changes directly and run tests...",
+  "dbb12b51e8800496": "已复制给 Agent 的提示词",
+  "5f8418efc354c60b": "请选择目标会话。",
+  "c977e5593298fef2": "此环境中没有可用的项目。",
+  "e9c5aa5e3da315fe": ["有 ", ["count"], " 张画板图片未能附上"],
+  "2b3d8501bd0d32b4": "筛选会话…",
+  "f90f0350d232b28f": "筛选会话",
+  "7da59d1b3b337744": "例如：直接实现这些界面改动并跑测试…",
   "8ad0c5cca6bc8209": "正在加载图片",
   "b0869ddd3f0cf8c2": "此连接无法读取主机文件。请使用新链接重新配对后查看。",
   "1651eb07eccaf7ce": [
@@ -9963,8 +9964,8 @@
   "1cbc8b5db51b4c77": "合并",
   "9f6da3c4955bdd3a": "未开始",
   "8e87a705b94895b2": "进行中",
-  "a881f20ee1d07f09": "Mark done",
-  "c91d2d65854a0683": "Park",
+  "a881f20ee1d07f09": "标记完成",
+  "c91d2d65854a0683": "搁置",
   "923f23c203c37117": "任务",
   "4cfac1a091aae90a": "全部完成",
   "89ff0ce41685e2e8": ["折叠任务，已完成 ", ["done"], " 项，共 ", ["total"], " 项"],
@@ -10089,10 +10090,10 @@
   "a5e8accd9ab1ecdd": "无法合并回去",
   "23d9cb78e50a71b5": "无法断开智能体会话",
   "4366cec76d6e7174": "无法停止子智能体",
-  "13cef6d5da3ffd4b": "AgentTeam task tree",
-  "9b03381fdba8a0b5": "Closed",
-  "d09aeace35e18bda": "Reassigned",
-  "5a3726ae1f86ae20": "Removed",
+  "13cef6d5da3ffd4b": "AgentTeam 任务树",
+  "9b03381fdba8a0b5": "已关闭",
+  "d09aeace35e18bda": "已转交",
+  "5a3726ae1f86ae20": "已移除",
   "82da957e7e4f0b27": "无法停止工作流",
   "7816664d19416de2": ["合并回 ", ["parentTitle"]],
   "4573882893fc6858": "合并回原对话",
@@ -10122,6 +10123,7 @@
     }
   ],
   "3237699bd13dd4bb": "停止子智能体",
+  "d37d6cafcb648eaf": "在看板中打开",
   "8d7fc7b15ec5b0e2": "完成任务…",
   "075398ac562d74b0": "断开智能体会话",
   "dc702d4d869058ac": ["无法添加 ", ["name"]],
@@ -10762,10 +10764,10 @@
   "9c010b165435c01c": "无法将发送失败的消息复制到剪贴板。",
   "ae723392915714b5": "后台任务失败",
   "170a65c89426fe11": "无法开始会话",
-  "239e84f6933e57da": "Opened pre-filled draft",
-  "3092a1ec9d014f42": "No default model is configured in this environment. Pick a model to send.",
-  "c81876f4307169aa": "Switched to pre-filled draft",
-  "627278c5a95eb516": "Could not launch directly; opened a pre-filled draft instead.",
+  "239e84f6933e57da": "已打开预填好的草稿",
+  "3092a1ec9d014f42": "此环境没有配置默认模型，请先选一个模型再发送。",
+  "c81876f4307169aa": "已切换到预填好的草稿",
+  "627278c5a95eb516": "无法直接启动，已改为打开预填好的草稿。",
   "c88afa0588d3f7a7": "打开草稿",
   "5df7a0256a6d139b": "请回答智能体的问题后再恢复此提示词。",
   "5608ecc50b01947d": "暂存的机器无法加入回答",
@@ -11356,7 +11358,7 @@
   "a7f7db481296601d": "已安装",
   "010a240f0d18e933": "尚未检查版本。",
   "ba30007427030d21": "无",
-  "da2c47db1e4dca11": "Open canvas",
+  "da2c47db1e4dca11": "打开画板",
   "4c34950054e6bfaf": "灰度",
   "4616108b82f69568": "红 / 绿（红色盲）",
   "1d1ad81fc523bcc6": "绿 / 红（绿色盲）",
@@ -16928,18 +16930,18 @@
   "111a44209dc6e701": "移除",
   "daafb41c2b3c066f": "在工作区文件中",
   "2c5c798252f91fdc": "添加",
-  "b180dbe54efbe06c": "Failed to reopen task",
-  "ed010a262633ca96": "Done tasks",
-  "0cf54fdb1350193f": "Close done drawer",
-  "422227b8b91d8059": "Filter completed tasks…",
-  "51637acecfea708d": "Filter completed tasks",
+  "b180dbe54efbe06c": "重新打开任务失败",
+  "ed010a262633ca96": "已完成的任务",
+  "0cf54fdb1350193f": "关闭已完成列表",
+  "422227b8b91d8059": "筛选已完成的任务…",
+  "51637acecfea708d": "筛选已完成的任务",
   "31f1104a4b2015d4": [
-    "Done (",
+    "已完成（",
     {
       "i": 1,
       "v": "v"
     },
-    ")"
+    "）"
   ],
   "7e4d1ce9725c2327": "跟踪此项目所在机器上任意位置的仓库或文件夹。",
   "477d4252dc7c3df4": "文件夹路径",
@@ -22274,7 +22276,7 @@
   "7fb7ec3e37bcad13": "无法保存，请重试。",
   "a1cf50ddc345b7f3": "搜索已归档的会话",
   "7396d44bd1e6a2d7": "清除搜索",
-  "583183e214a1dc61": "Taskboard columns",
+  "583183e214a1dc61": "看板列",
   "17465962a6b31078": "没有匹配的已归档会话",
   "bf48d23c0e9359d6": "请尝试其他标题、项目或环境。",
   "50423d47fe8e463f": "此副本无法安装更新。请直接运行 AppImage，或在 Ubuntu 或 Debian 上安装 .deb 软件包。",
@@ -22708,7 +22710,7 @@
   "2863c016a30c6a9e": "正文（Markdown）",
   "48683d19ae2e33f0": "看板关联",
   "5c6afe5a3571c01c": [
-    "Open task #",
+    "打开任务 #",
     {
       "i": 1,
       "v": "v"
@@ -22840,20 +22842,20 @@
   "4845c401fdf5a1cd": "Could not read this image file.",
   "452847dd8889801b": "Failed to prepare image upload.",
   "a87212dee280b4c9": "无",
-  "6915f0376a883d26": "Copied task prompt for AI",
-  "67f7c53b276b5837": "Failed to copy task prompt",
-  "4ca2baf7556ee2af": "Waiting for input",
+  "6915f0376a883d26": "已复制给 AI 的任务提示词",
+  "67f7c53b276b5837": "复制任务提示词失败",
+  "a069b8e067b76254": "等你处理",
   "619cbb610ee26f64": "开始做",
   "6bc19991cf88d121": "继续推进",
   "91c0f6fc47be4f68": [
-    "Waiting on #",
+    "等待 #",
     {
       "i": 1,
       "v": "v"
     }
   ],
   "8425cf4e8c4fe93f": [
-    "Waiting on #",
+    "等待 #",
     {
       "i": 1,
       "v": "v"
@@ -22865,14 +22867,14 @@
     }
   ],
   "e38159df1180fc0d": [
-    "Mutual #",
+    "互相关联 #",
     {
       "i": 1,
       "v": "v"
     }
   ],
   "8960aedd8553ccd0": [
-    "Mutual #",
+    "互相关联 #",
     {
       "i": 1,
       "v": "v"
@@ -22883,75 +22885,68 @@
       "v": "v"
     }
   ],
-  "b96664b301d1cdff": [
-    "Related ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "ef7488cb40d22f93": "Quick add to-do (supports @repo title)…",
-  "1b7b261aa345d0b0": "Quick add to-do",
-  "4b913c7d6bac5048": "Add task",
+  "ef7488cb40d22f93": "快速添加待做（支持 @仓库 标题）…",
+  "1b7b261aa345d0b0": "快速添加待做",
+  "4b913c7d6bac5048": "添加任务",
   "b2cb7f3819e8b980": "待做",
   "d253c334a4c485bf": "进行中",
   "2b1a9376c6d7c750": "搁置",
   "1a6c01e351d94fa2": "暂无待做任务。在上方快录，或拖入卡片。",
   "c81a802dbe2d411c": "暂无进行中任务。点击待做卡片「开始做」。",
   "96d2cc36f43db2b7": "暂无搁置任务。",
-  "e28620d739dabd57": "To do",
-  "9f6c523d5c8281ea": "In progress",
-  "ac3e7940398962e8": "Parked",
-  "c46f3514848529c3": "Task update failed",
-  "43e4d69ab8c63e7e": "Switching between To do and In progress is only available on direct connections.",
-  "2f7b6b246175e840": "Deleting tasks is only available on directly connected environments.",
-  "980412fa12c55cb2": "Copied commit SHA",
-  "b70f86dda50f8f24": "Auto match by repo or Scratch",
-  "a7c4adbccd99b157": "Delete task",
-  "298a902fb2d65eaf": "This paired environment is read-only",
-  "f97be7b0ecb23413": "Deleting tasks is only available on directly connected environments",
-  "733ec3a2a07db977": "Close drawer",
-  "8b050c111e864441": "Task title",
-  "7c52df02ecb3e0a8": "Task status",
-  "58d96f858d4450b5": "Completion summary (required)…",
-  "eba17f6f256a39d0": "Completion summary",
-  "993a5260ffbaa4a1": "PR URL (optional)",
-  "de16c784b97678eb": "PR URL",
-  "b71de2eca5071af6": "Commit SHA (optional)",
-  "f6948c84154cd3fb": "Commit SHA",
-  "24893d653e3f12f3": "Reason for parking (optional)…",
-  "5a1795110ad7f479": "Reason for parking",
-  "191133a667ec3ca7": "e.g. t3code",
-  "a846f23c2ade44dd": "Concrete next action…",
-  "9c71758d51ddf284": "Why is this paused?",
-  "a97d537e662f830b": "Describe context, constraints, or acceptance criteria…",
-  "d422df81ad981462": "Remove linked task",
-  "401cdce9d70ce727": "Link relationship",
-  "f3a47f83516118ad": "Blocked by",
-  "4ab4047025055865": "Mutual",
-  "563ee2f692cce6c1": "Related",
-  "274b7db72fa4172d": "Target task",
-  "4ff44af91cbedf91": "No other tasks available",
-  "0abfbd9faa06e3b7": "Select task…",
+  "e28620d739dabd57": "待做",
+  "9f6c523d5c8281ea": "进行中",
+  "ac3e7940398962e8": "搁置",
+  "c46f3514848529c3": "任务更新失败",
+  "43e4d69ab8c63e7e": "只有直连的环境才能在「待做」和「进行中」之间切换。",
+  "2f7b6b246175e840": "只有直连的环境才能删除任务。",
+  "980412fa12c55cb2": "已复制提交 SHA",
+  "b70f86dda50f8f24": "按仓库自动匹配，否则用临时项目",
+  "a7c4adbccd99b157": "删除任务",
+  "298a902fb2d65eaf": "这个配对环境是只读的",
+  "f97be7b0ecb23413": "只有直连的环境才能删除任务",
+  "733ec3a2a07db977": "关闭抽屉",
+  "8b050c111e864441": "任务标题",
+  "7c52df02ecb3e0a8": "任务状态",
+  "58d96f858d4450b5": "完成总结（必填）…",
+  "eba17f6f256a39d0": "完成总结",
+  "993a5260ffbaa4a1": "PR 链接（可选）",
+  "de16c784b97678eb": "PR 链接",
+  "b71de2eca5071af6": "提交 SHA（可选）",
+  "f6948c84154cd3fb": "提交 SHA",
+  "24893d653e3f12f3": "搁置原因（可选）…",
+  "5a1795110ad7f479": "搁置原因",
+  "191133a667ec3ca7": "例如 t3code",
+  "a846f23c2ade44dd": "具体的下一步…",
+  "9c71758d51ddf284": "为什么暂停？",
+  "a97d537e662f830b": "描述背景、约束或验收标准…",
+  "d422df81ad981462": "移除关联任务",
+  "401cdce9d70ce727": "关联关系",
+  "f3a47f83516118ad": "被阻塞于",
+  "4ab4047025055865": "互相关联",
+  "563ee2f692cce6c1": "相关",
+  "274b7db72fa4172d": "目标任务",
+  "4ff44af91cbedf91": "没有其他任务可选",
+  "0abfbd9faa06e3b7": "选择任务…",
   "aad4a7da2f38b817": "SHA",
-  "8e2dafe2eb276081": "Commit message or summary…",
-  "a7d1a8b15194abb9": "Add progress note…",
-  "a53cde5f13fb8166": "Activity message",
-  "003808e1ba6b0160": "Blocks",
+  "8e2dafe2eb276081": "提交信息或摘要…",
+  "a7d1a8b15194abb9": "添加进展备注…",
+  "a53cde5f13fb8166": "动态内容",
+  "003808e1ba6b0160": "阻塞",
   "0e270996b7e73d3f": "未找到该任务。",
   "4f8394b3ac059796": "已配对",
   "48c2b82db3c1303b": "复制给 AI",
   "6d9005cd66f9fbf1": "确认删除",
   "7aec7ea34ae65b4e": "收尾回执",
-  "ecb840de2fc249ba": "Pull request",
+  "ecb840de2fc249ba": "PR",
   "dc159074d8b809e7": "收尾归档",
   "30e728e95ce679a9": [
-    "Note: mutually linked tasks are still open (",
+    "注意：互相关联的任务还没关闭（",
     {
       "i": 1,
       "v": "v"
     },
-    ")."
+    "）。"
   ],
   "8cfe2880f5a567f1": "确认归档",
   "403115f9b777cf48": "搁置任务",
@@ -22964,81 +22959,54 @@
   "2cd865c76bcf6a99": "背景与说明",
   "39785bcdc315a7c9": "点击补充背景与验收标准…",
   "5ea5e610fc8bc31f": [
-    "Linked tasks (",
+    "关联任务（",
     {
       "i": 1,
       "v": "v"
     },
-    ")"
+    "）"
   ],
-  "8b9686a3d5f3aae3": "No linked tasks yet.",
-  "23a899df3d776ed6": "Link",
+  "8b9686a3d5f3aae3": "还没有关联任务。",
+  "23a899df3d776ed6": "关联",
   "18a3c061d387eb82": [
-    "Timeline (",
+    "时间线（",
     {
       "i": 1,
       "v": "v"
     },
-    ")"
+    "）"
   ],
   "16062ac4bcd9ab9e": "备注",
   "55eca92da063a28b": "记录 Commit",
   "c18fc739749b5a07": "还没有已收尾的任务。",
   "d120e06612b46b4f": "没有匹配筛选条件的已完成任务。",
   "182049c015041be2": "重新打开",
-  "e71c2a2cff53ddaf": "Checklist item",
-  "10075200cd33f3b6": ["Done: ", ["count"], " (", ["pct"], "%)"],
-  "ff42d002772659db": ["In progress: ", ["count"], " (", ["pct"], "%)"],
-  "bc75a00e77064fd5": ["To do: ", ["count"], " (", ["pct"], "%)"],
-  "d9d68fc8f5eaa9ec": ["Parked: ", ["count"], " (", ["pct"], "%)"],
-  "ec0c36f942211140": "Taskboard overview",
-  "a657da459413e304": "Status distribution",
+  "e71c2a2cff53ddaf": "清单项",
+  "10075200cd33f3b6": ["已完成：", ["count"], "（", ["pct"], "%）"],
+  "ff42d002772659db": ["进行中：", ["count"], "（", ["pct"], "%）"],
+  "bc75a00e77064fd5": ["待做：", ["count"], "（", ["pct"], "%）"],
+  "d9d68fc8f5eaa9ec": ["搁置：", ["count"], "（", ["pct"], "%）"],
+  "ec0c36f942211140": "看板概览",
+  "a657da459413e304": "状态分布",
   "b6ab4c3c0ec4bbdc": [
+    "已完成 ",
     {
       "i": 1,
       "v": "v"
     },
-    "% done"
+    "%"
   ],
-  "e4da5b135313dd2d": [
-    "In progress ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "0156a366f36aae27": [
-    "To do ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b5cfafc908e2efb1": [
-    "Parked ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "baff50e5e4121a66": [
-    "Done ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1a90fed3726dece6": "Task title cannot be empty",
-  "77b57dacd3388f5e": "Drag-and-drop reordering is only available on directly connected environments.",
-  "c28a22c514770abc": "Failed to reorder task",
+  "1a90fed3726dece6": "任务标题不能为空",
+  "77b57dacd3388f5e": "只有直连的环境才能拖拽排序。",
+  "c28a22c514770abc": "移动任务失败",
   "6b88239955730c95": "任务已完成",
-  "28080befe3c7be78": "Task parked",
-  "8f0f6d341ce6dc77": "Task resumed",
-  "a14cd05459c6a7aa": "Board breadcrumb",
-  "bc69f30b1720f2d4": "Board workspace mode",
-  "3688801fe00570e4": "Refresh remote taskboard",
-  "73f09a69bf1746a1": "Search tasks (/ to focus)…",
-  "5ab64f8f5ef464a3": "Search tasks",
+  "28080befe3c7be78": "任务已搁置",
+  "8f0f6d341ce6dc77": "任务已恢复",
+  "a14cd05459c6a7aa": "看板导航",
+  "bc69f30b1720f2d4": "看板 / 画板切换",
+  "3688801fe00570e4": "刷新远端看板",
+  "73f09a69bf1746a1": "搜索任务（按 / 聚焦）…",
+  "5ab64f8f5ef464a3": "搜索任务",
   "451fd016ffe92bd5": "思维画板",
   "6de58af58e4245cd": "看板",
   "a3c5fbbc8ec69dd9": "看板",
@@ -23046,87 +23014,85 @@
   "6776a167eb738369": "思维画板需要直连此环境。",
   "71b9193b58446f0f": "全部仓库",
   "5278f385fd9f8bf7": "连接一个环境以查看其任务看板。",
-  "f07860413b4f70bd": "Task closed, but worktree cleanup check failed",
-  "004879109ad12f62": "Cleaned up 1 merged worktree",
-  "3b14691b6dc0f1d7": ["Cleaned up ", ["count"], " merged worktrees"],
-  "38a13ad94d6268f0": ["Kept 1 worktree (", ["reasons"], ")"],
-  "d39e44cd6038890a": ["Kept ", ["count"], " worktrees (", ["reasons"], ")"],
+  "f07860413b4f70bd": "任务已关闭，但检查工作树清理时失败",
+  "004879109ad12f62": "已清理 1 个已合并的工作树",
+  "3b14691b6dc0f1d7": ["已清理 ", ["count"], " 个已合并的工作树"],
+  "38a13ad94d6268f0": ["保留了 1 个工作树（", ["reasons"], "）"],
+  "d39e44cd6038890a": ["保留了 ", ["count"], " 个工作树（", ["reasons"], "）"],
   "85bb6141e53652a2": [
-    "Cleaned up 1 merged worktree, kept ",
+    "已清理 1 个已合并的工作树，保留 ",
     ["retainedCount"],
-    " (",
+    " 个（",
     ["reasons"],
-    ")"
+    "）"
   ],
   "ab6de5adf9df235d": [
-    "Cleaned up ",
+    "已清理 ",
     ["cleanedCount"],
-    " merged worktrees, kept ",
+    " 个已合并的工作树，保留 ",
     ["retainedCount"],
-    " (",
+    " 个（",
     ["reasons"],
-    ")"
+    "）"
   ],
-  "977a7424a438ffab": ["Task #", ["id"], " closed"],
-  "f39ea6857e9eb3be": "Failed to close task",
-  "9f58bacc120bfead": "Removed task",
-  "afca6ab1ef203ce0": "Select task to close",
-  "a6cfc17accdf5040": "Summarize what was completed…",
-  "8ebd5b38adf4fb15": "Select pull request",
-  "80b1c77364c8594f": "Choose linked pull request…",
-  "a9bd8e90ee4ec0ca": "No pull request selected",
-  "e03058a700437810": "Clear PR URL",
-  "d2acde34337d0001": "Clear commit SHA",
+  "977a7424a438ffab": ["任务 #", ["id"], " 已关闭"],
+  "f39ea6857e9eb3be": "关闭任务失败",
+  "9f58bacc120bfead": "已移除的任务",
+  "a6cfc17accdf5040": "总结一下完成了什么…",
+  "8ebd5b38adf4fb15": "选择 PR",
+  "80b1c77364c8594f": "选择关联的 PR…",
+  "a9bd8e90ee4ec0ca": "未选择 PR",
+  "e03058a700437810": "清空 PR 链接",
+  "d2acde34337d0001": "清空提交 SHA",
   "56c83ffff6787cf4": "收尾归档",
   "c99f1e300782eeda": [
-    "Task #",
+    "任务 #",
     {
       "i": 1,
       "v": "v"
     },
-    " was deleted or is no longer available."
+    " 已被删除或不可用。"
   ],
   "dcca60fd55610476": [
-    "Task #",
+    "任务 #",
     {
       "i": 1,
       "v": "v"
     },
-    " is already closed."
+    " 已经关闭。"
   ],
   "4785f6bed0ca05a3": [
-    "Task #",
+    "任务 #",
     {
       "i": 1,
       "v": "v"
     },
-    " is no longer claimed by this thread."
+    " 已不归这个会话认领。"
   ],
-  "fd7ec0819b7570e9": "任务",
   "f4e34975f7988bff": "完成总结",
   "647f10cb52cda205": "PR 链接",
   "2b54eec70022af5b": "已从当前会话 PR 自动回填",
   "1682981a896ef684": "提交 SHA",
   "8ed7dc988ddb9e3a": "正在读取 HEAD…",
   "0b207dbf1cf9f59a": [
-    "Auto-filled HEAD (",
+    "已自动填入 HEAD（",
     {
       "i": 1,
       "v": "v"
     },
-    ")"
+    "）"
   ],
   "30b38bbcc2dabb3d": [
-    "Use HEAD (",
+    "使用 HEAD（",
     {
       "i": 1,
       "v": "v"
     },
-    ")"
+    "）"
   ],
-  "f175470b41ca8385": "Could not send task to Agent",
-  "00947c8c1f9ddb45": "Canvas image unavailable",
-  "ef3974591454c5af": "Could not attach canvas image",
+  "f175470b41ca8385": "无法把任务发给 Agent",
+  "00947c8c1f9ddb45": "画板图片不可用",
+  "ef3974591454c5af": "无法附上画板图片",
   "4c2c1063bdbccd98": "将任务发送给智能体",
   "fddf6dbe180c5b09": "无法加载任务详情。",
   "d79813fc3e7dc9bb": "已认领",
@@ -23136,16 +23102,16 @@
   "b5f2da281db3b2cd": "填入对话草稿会一并附带画板图片；立即发送仅携带画板文本内容。",
   "12e0b338ef1584df": "立即发送并认领",
   "e34a8e9a52e7bec2": ["Copied ", ["target"]],
-  "90b4f7b247511d54": "Copy thread ID",
+  "90b4f7b247511d54": "复制会话 ID",
   "a7403abe6217ec70": "暂无动态记录。",
   "f5b66663a0e197b9": "第 1 棒 · 主会话领取",
   "054791d134664730": [
-    "Relay #",
+    "第 ",
     {
       "i": 1,
       "v": "v"
     },
-    " · Session handoff"
+    " 棒 · 会话交接"
   ],
   "bb895c97fc995820": "提交记录",
   "7dc1100421bb79e2": "推进备注",
@@ -23155,16 +23121,16 @@
   "fe5d2ae7fa3700c3": "创建任务",
   "066217798e6896ad": "Agent",
   "f66773e8f8474143": "用户",
-  "e95bcb4a25bf8de5": "Auto-recovered 1 time",
-  "a3e2dfe21e934aee": ["Auto-recovered ", ["count"], " times"],
-  "c4469e6960767f0e": "worktree",
+  "e95bcb4a25bf8de5": "已自动恢复 1 次",
+  "a3e2dfe21e934aee": ["已自动恢复 ", ["count"], " 次"],
+  "c4469e6960767f0e": "工作树",
   "d60b822a84ede718": [
-    "Recovered ",
+    "已恢复 ",
     {
       "i": 1,
       "v": "v"
     },
-    "x"
+    " 次"
   ],
   "d11979e04bbfa8c0": "AgentTeam 任务树",
   "75f16d657263dc00": [
@@ -23172,32 +23138,33 @@
       "i": 1,
       "v": "v"
     },
-    " running"
+    " 个运行中"
   ],
   "a5a74273af6f0b72": [
     {
       "i": 1,
       "v": "v"
     },
-    " attention"
+    " 个需处理"
   ],
   "ebec9d2abd9b4e3b": "临时派单",
   "375dc5ddfc390786": [
-    "Completed (",
+    "已完成（",
     {
       "i": 1,
       "v": "v"
     },
-    ")"
+    "）"
   ],
-  "ca95bc966ba1f68f": ["Task #", ["id"], " and 1 more task"],
-  "cf573db808415994": ["Task #", ["id"], " and ", ["count"], " more tasks"],
-  "1fcb1ea53f98f30c": [["count"], " tasks in this thread"],
-  "a36ec228768c6403": ["Open task #", ["id"], " in Taskboard"],
-  "9d89fdfa2bce5c15": "Open in Taskboard",
-  "f94b63209ce67b80": "本会话任务",
-  "c5e2574879c83ce0": "Could not start task thread",
-  "01bd847c3c37cd37": "Thread started, but task claim failed",
+  "46a069a13ce8ec1f": "1 个 Agent 等你处理",
+  "bce5568c869f048c": [["count"], " 个 Agent 等你处理"],
+  "5319481ac9c3c0d6": "1 个 Agent 运行中",
+  "60e26a9ce8164bae": [["count"], " 个 Agent 运行中"],
+  "ca95bc966ba1f68f": ["任务 #", ["id"], "，另有 1 个任务"],
+  "cf573db808415994": ["任务 #", ["id"], "，另有 ", ["count"], " 个任务"],
+  "1fcb1ea53f98f30c": ["本会话共 ", ["count"], " 个任务"],
+  "c5e2574879c83ce0": "无法启动任务会话",
+  "01bd847c3c37cd37": "会话已启动，但认领任务失败",
   "f6391f1bf4ee29e2": ["任务 #", ["id"], " 之后又有改动，已保持原样"],
   "81fdc6d37e82eb5d": "项目群收件箱",
   "2156c6c0b5cce2ed": "请输入身份名",
@@ -23221,7 +23188,7 @@
   "69c8e2bda99d6ccc": "异常",
   "3c1b6875924fb1ce": "只读",
   "6aa4d14dd7fc78c5": "群席位",
-  "fcf5f5998d4ffebb": "worktree",
+  "fcf5f5998d4ffebb": "工作树",
   "e99eeaa9f583de41": "只读",
   "de87bc7f852428d6": "例如：导演、评审-1",
   "ae016c3af649426b": "用一句话描述该席位职责",
@@ -23272,7 +23239,7 @@
   "99cedc36bfd84168": ["已更新席位 @", ["name"]],
   "3ce4e0c99831d221": "e.g. apps/web",
   "16935ae891cb6831": "标记群摘要已读",
-  "d1bd69a5bfa7946a": "worktree",
+  "d1bd69a5bfa7946a": "工作树",
   "c2c5f08db72d615a": "只读",
   "baf652a1cd65b2aa": ["@", ["name"], " 的席位操作"],
   "d99bb97504b3abd1": "待拍板",
@@ -23334,17 +23301,10 @@
   "852a9205474164cf": "本地项目根目录",
   "45205940c116662b": "本地",
   "201d23b39a70d0df": "恢复",
-  "a27342835970a36d": "Copy prompt for AI",
-  "8f2d2ae2bd5e7b33": "Direct connection required to start a thread",
+  "ca8f891ac99fc33d": ["任务 #", ["id"], " 的操作"],
+  "8f2d2ae2bd5e7b33": "需要直连才能启动会话",
   "b5f0713a9e982fd8": [
-    "Parked: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "51bdb9fcdadfd1b1": [
-    "Next: ",
+    "搁置：",
     {
       "i": 1,
       "v": "v"
@@ -23355,22 +23315,27 @@
       "i": 1,
       "v": "v"
     },
-    " relays"
+    " 次交棒"
   ],
   "fa6a8d517b3e3e18": [
     {
       "i": 1,
       "v": "v"
     },
-    " commits"
+    " 个提交"
   ],
   "04e057e3023c7127": [
     {
       "i": 1,
       "v": "v"
     },
-    " · Needs push"
+    " · 需要推进"
   ],
+  "b6b4949c6cc52372": "移动到",
+  "8f67507960c9b865": "上移",
+  "8340275eab223fd1": "下移",
+  "d196bbded33998b4": "标记完成",
+  "bbe05ac64fc69461": "复制给 AI 的提示词",
   "51ab1bcf5e233ee0": "暂无白板内容",
   "232dc147b8b105ff": "搜索已加载的群消息",
   "dbba8cb5e71cc4bf": "共享的群目标、决策与交棒说明",

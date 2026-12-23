@@ -23,7 +23,9 @@ import { render } from "../../test/render";
 import { ToastProvider } from "~/components/ui/toast";
 import { QuickCloseCommandsContext } from "./TaskboardQuickCloseDialog";
 import { ThreadTaskboardCapsuleContent } from "./ThreadTaskboardCapsule";
-import type { ComponentProps, ContextType } from "react";
+import { ThreadTaskTreeCardContent } from "./ThreadTaskTreeCard";
+import { selectThreadPanelOpen, useRightPanelStore } from "~/rightPanelStore";
+import type { ContextType } from "react";
 
 const envId = EnvironmentId.make("env-local");
 const threadId = ThreadId.make("thread-main");
@@ -72,9 +74,15 @@ const commands: ContextType<typeof QuickCloseCommandsContext> = {
   },
 };
 
-function ThreadTaskboardCapsule(
-  props: Omit<ComponentProps<typeof ThreadTaskboardCapsuleContent>, "taskTree" | "projects">,
-) {
+/** The header capsule beside the task tree it points at, as a thread shows them. */
+function ThreadTaskboardCapsule(props: {
+  readonly activeThreadEnvironmentId: EnvironmentId;
+  readonly activeThreadId: ThreadId;
+  readonly activeThreadTitle: string;
+  readonly activeProject: EnvironmentProject;
+  readonly visiblePullRequests: ReadonlyArray<ThreadPullRequestLink>;
+  readonly gitStatusCwd: string;
+}) {
   const projects = [teamProject, t3Project];
   const tree = buildSessionTaskTree({
     environmentId: props.activeThreadEnvironmentId,
@@ -87,9 +95,26 @@ function ThreadTaskboardCapsule(
   return (
     <QuickCloseCommandsContext value={commands}>
       <ThreadTaskboardCapsuleContent
-        {...props}
+        activeThreadEnvironmentId={props.activeThreadEnvironmentId}
+        activeThreadId={props.activeThreadId}
+        taskTree={tree}
+      />
+      <ThreadTaskTreeCardContent
+        environmentId={props.activeThreadEnvironmentId}
+        threadId={props.activeThreadId}
+        threadTitle={props.activeThreadTitle}
+        density="full"
+        taskTree={tree}
+        allTasks={state.tasks}
+        parentThread={{ projectId: props.activeProject.id, worktreePath: null }}
+        parentProject={props.activeProject}
         projects={projects}
-        taskTree={{ ...tree, allTasks: state.tasks }}
+        visiblePullRequests={props.visiblePullRequests}
+        gitStatusCwd={props.gitStatusCwd}
+        providersByEnvironment={new Map()}
+        providerEntries={[]}
+        operateDenied={false}
+        interruptTurn={async () => ({ _tag: "Success" })}
       />
     </QuickCloseCommandsContext>
   );
@@ -252,7 +277,116 @@ function resetState() {
   state.cleanupResult = { cleaned: [], retained: [] };
 }
 
-it("shows multi-task capsule with +N and agent count, and avoids cross-repo HEAD/PR prefill", async () => {
+it("shows status only, and every click opens the task tree at its task", async () => {
+  resetState();
+  state.tasks = [
+    makeTask({ id: 67, title: "T3 Code Track C", updatedAt: "2026-12-01T10:05:00.000Z" }),
+    makeTask({ id: 68, title: "Team Docs", updatedAt: "2026-12-01T10:00:00.000Z" }),
+  ];
+  state.subagents = [
+    makeSubagent({
+      id: NodeId.make("s1"),
+      childThreadId: ThreadId.make("child-running"),
+      taskboardTaskId: 67,
+      status: "running",
+    }),
+    makeSubagent({
+      id: NodeId.make("s2"),
+      childThreadId: ThreadId.make("child-running-2"),
+      taskboardTaskId: 68,
+      status: "running",
+    }),
+  ];
+  const threadRef = { environmentId: envId, threadId };
+  const panelOpen = () =>
+    selectThreadPanelOpen(
+      useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+      threadRef,
+      "popover",
+    );
+  using _panel = {
+    [Symbol.dispose]: () =>
+      useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false),
+  };
+
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ThreadTaskboardCapsule
+        activeThreadEnvironmentId={envId}
+        activeThreadId={threadId}
+        activeThreadTitle="Control thread"
+        activeProject={t3Project}
+        visiblePullRequests={[]}
+        gitStatusCwd="/Users/dev/t3code"
+      />
+    </ToastProvider>,
+    { router: "/env-local/thread-main" },
+  );
+
+  const capsule = screen.getByRole("button", { name: "Task #67 and 1 more task" });
+  const badge = capsule.element().querySelector("[data-slot='capsule-agent-badge']");
+  // Nothing waits on the user, so the badge counts running agents in a neutral tone.
+  expect(badge?.getAttribute("data-tone")).toBe("running");
+  expect(badge?.textContent).toBe("2");
+
+  expect(panelOpen()).toBe(false);
+  await capsule.click();
+  expect(panelOpen()).toBe(true);
+  const located = screen.container.querySelector("[aria-current='true']");
+  expect(located?.textContent).toContain("T3 Code Track C");
+
+  // A second click is the same action, not a toggle that hides what it just showed.
+  await capsule.click();
+  expect(panelOpen()).toBe(true);
+});
+
+it("counts agents that need the user ahead of running ones, in the warning tone", async () => {
+  resetState();
+  state.tasks = [makeTask({ id: 67, title: "T3 Code Track C" })];
+  state.subagents = [
+    makeSubagent({
+      id: NodeId.make("s1"),
+      childThreadId: ThreadId.make("child-running"),
+      taskboardTaskId: 67,
+      status: "running",
+    }),
+    makeSubagent({
+      id: NodeId.make("s2"),
+      childThreadId: ThreadId.make("child-running-2"),
+      taskboardTaskId: 67,
+      status: "running",
+    }),
+    makeSubagent({
+      id: NodeId.make("s3"),
+      childThreadId: ThreadId.make("child-waiting"),
+      taskboardTaskId: 67,
+      status: "waiting",
+    }),
+  ];
+
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ThreadTaskboardCapsule
+        activeThreadEnvironmentId={envId}
+        activeThreadId={threadId}
+        activeThreadTitle="Control thread"
+        activeProject={t3Project}
+        visiblePullRequests={[]}
+        gitStatusCwd="/Users/dev/t3code"
+      />
+    </ToastProvider>,
+    { router: "/env-local/thread-main" },
+  );
+
+  const badge = screen
+    .getByRole("button", { name: "Task #67" })
+    .element()
+    .querySelector("[data-slot='capsule-agent-badge']");
+  expect(badge?.getAttribute("data-tone")).toBe("attention");
+  expect(badge?.textContent).toBe("1");
+});
+
+it("completes a task from the tree without cross-repo HEAD/PR prefill", async () => {
   resetState();
   const childWt = ThreadId.make("child-wt-1");
   state.tasks = [
@@ -302,19 +436,10 @@ it("shows multi-task capsule with +N and agent count, and avoids cross-repo HEAD
     { router: "/env-local/thread-main" },
   );
 
-  await expect.element(screen.getByText("#67")).toBeVisible();
   await expect.element(screen.getByText("+1")).toBeVisible();
-  await expect.element(screen.getByText("1")).toBeVisible();
-
-  // Completing a task is never one stray click away on the capsule itself.
-  expect(screen.getByRole("button").elements()).toHaveLength(1);
-
-  // Open multi-task dropdown and verify switching works
-  await screen.getByRole("button", { name: /Task #67 and 1 more task/ }).click();
-  await expect.element(page.getByText("Team Docs")).toBeVisible();
 
   // Close task #67 (t3code) from team thread -> must NOT prefill team's PR or HEAD!
-  await page.getByRole("button", { name: "Complete task #67…" }).click();
+  await screen.getByRole("button", { name: "Complete task #67…" }).click();
 
   await expect.element(page.getByLabelText("Completion summary")).toBeVisible();
   expect(state.headCalls).toBe(0);
@@ -371,8 +496,7 @@ it("auto-fills HEAD and PR when task repository matches PR repository, and clear
     { router: "/env-local/thread-main" },
   );
 
-  await screen.getByRole("button", { name: "Task #67" }).click();
-  await page.getByRole("button", { name: "Complete task…" }).click();
+  await screen.getByRole("button", { name: "Complete task #67…" }).click();
 
   await vi.waitFor(() => expect(state.headCalls).toBe(1));
   await expect
@@ -447,8 +571,7 @@ it("shows warning toast when cleanupTaskWorktrees fails after closing", async ()
     { router: "/env-local/thread-main" },
   );
 
-  await screen.getByRole("button", { name: "Task #67" }).click();
-  await page.getByRole("button", { name: "Complete task…" }).click();
+  await screen.getByRole("button", { name: "Complete task #67…" }).click();
   await userEvent.type(page.getByLabelText("Completion summary"), "Done");
   await page.getByRole("button", { name: "Confirm close" }).click();
 
