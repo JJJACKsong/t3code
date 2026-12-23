@@ -1,4 +1,11 @@
-import type { EnvironmentId, ProjectRoomSummary, RoomId, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectRoomSeatSummary,
+  ProjectRoomSummary,
+  RoomId,
+  RoomWorkspaceMode,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { T, useGT, Var } from "gt-react";
@@ -6,6 +13,7 @@ import { ChevronDownIcon, ChevronRightIcon, PauseIcon, UsersIcon } from "lucide-
 
 import { cn } from "~/lib/utils";
 import { roomsEnvironment } from "../../state/rooms";
+import { formatSeatSummaryWatermark } from "../room/roomInbox.logic";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 /**
@@ -106,9 +114,21 @@ function memberStatusDotClass(thread: EnvironmentThreadShell): string {
   return "bg-muted-foreground/40";
 }
 
+function workspaceBadgeLabel(mode: RoomWorkspaceMode, gt: ReturnType<typeof useGT>): string {
+  switch (mode) {
+    case "read_only":
+      return gt({ context: "sidebar room seat read-only badge" })`RO`;
+    case "local":
+      return gt({ context: "sidebar room seat local badge" })`Local`;
+    case "worktree":
+      return gt({ context: "sidebar room seat worktree badge" })`Worktree`;
+  }
+}
+
 export function SidebarRoomMemberRows(props: {
   readonly roomId: RoomId;
   readonly members: ReadonlyArray<EnvironmentThreadShell>;
+  readonly seatSummaryByThreadKey?: ReadonlyMap<string, ProjectRoomSeatSummary> | undefined;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
   readonly activeThreadKey: string | null;
   readonly onOpenThread: (target: {
@@ -116,6 +136,7 @@ export function SidebarRoomMemberRows(props: {
     readonly threadId: ThreadId;
   }) => void;
 }) {
+  const gt = useGT();
   return (
     <div
       data-testid={`sidebar-room-members-${props.roomId}`}
@@ -124,12 +145,16 @@ export function SidebarRoomMemberRows(props: {
       {props.members.map((member) => {
         const key = `${member.environmentId}:${member.id}`;
         const isActive = props.activeThreadKey === key;
+        const summary = props.seatSummaryByThreadKey?.get(key);
+        const watermarkLabel = summary ? formatSeatSummaryWatermark(summary) : null;
         const projectTitle =
           props.projectTitleByKey.get(`${member.environmentId}:${member.projectId}`) ?? "";
+        const displayName = summary ? `@${summary.handle}` : member.title;
         return (
           <button
             key={key}
             type="button"
+            data-testid={`sidebar-room-member-${member.id}`}
             onClick={() =>
               props.onOpenThread({
                 environmentId: member.environmentId,
@@ -147,8 +172,29 @@ export function SidebarRoomMemberRows(props: {
               aria-hidden
               className={cn("size-1.5 shrink-0 rounded-full", memberStatusDotClass(member))}
             />
-            <span className="min-w-0 flex-1 truncate font-medium">{member.title}</span>
-            {projectTitle ? (
+            <span className="min-w-0 flex-1 truncate font-medium">{displayName}</span>
+            {summary ? (
+              <span className="shrink-0 rounded bg-muted/70 px-1 py-px text-3xs text-muted-foreground">
+                {workspaceBadgeLabel(summary.workspaceMode, gt)}
+              </span>
+            ) : null}
+            {watermarkLabel ? (
+              <span
+                data-testid={`sidebar-room-member-watermark-${member.id}`}
+                className={cn(
+                  "shrink-0 rounded px-1 py-px font-mono text-3xs tabular-nums",
+                  summary?.contextUsageUnknown
+                    ? "bg-muted/70 text-muted-foreground"
+                    : summary?.contextLevel === "urgent"
+                      ? "bg-destructive/15 text-destructive"
+                      : summary?.contextLevel === "warn"
+                        ? "bg-warning/20 text-warning-foreground"
+                        : "bg-muted/70 text-muted-foreground",
+                )}
+              >
+                {watermarkLabel}
+              </span>
+            ) : projectTitle ? (
               <span className="max-w-20 shrink-0 truncate text-3xs opacity-70">{projectTitle}</span>
             ) : null}
           </button>

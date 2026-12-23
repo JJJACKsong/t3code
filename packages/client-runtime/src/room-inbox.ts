@@ -3,6 +3,7 @@ import type {
   ProjectRoomArtifactRef,
   ProjectRoomContextWatermark,
   ProjectRoomEntry,
+  ProjectRoomSeatSummary,
   ProjectRoomSeatView,
   ProjectRoomSummary,
   RoomEnvironmentStatus,
@@ -101,11 +102,41 @@ export function countOwnerUnreadSummaries(
 export function formatWatermarkBadge(
   watermark: ProjectRoomContextWatermark | undefined,
 ): string | null {
-  if (!watermark || watermark.ratio === null || !Number.isFinite(watermark.ratio)) {
+  if (!watermark) return null;
+  if (watermark.usageUnknown === true) {
+    return `? · G${watermark.contextGeneration}`;
+  }
+  if (watermark.ratio === null || !Number.isFinite(watermark.ratio)) {
     return null;
   }
   const percent = Math.max(0, Math.round(watermark.ratio * 100));
   return `${percent}% · G${watermark.contextGeneration}`;
+}
+
+export function formatSeatSummaryWatermark(input: {
+  readonly contextGeneration: number;
+  readonly contextRatio: number | null;
+  readonly contextUsageUnknown?: boolean | undefined;
+}): string | null {
+  if (input.contextUsageUnknown === true) {
+    return `? · G${input.contextGeneration}`;
+  }
+  if (input.contextRatio === null || !Number.isFinite(input.contextRatio)) {
+    return null;
+  }
+  const percent = Math.max(0, Math.round(input.contextRatio * 100));
+  return `${percent}% · G${input.contextGeneration}`;
+}
+
+const IMAGE_EXTENSION_PATTERN = /\.(png|jpe?g|gif|webp|avif|bmp|svg|heic|heif|tiff?)$/i;
+
+export function isImageArtifactRef(ref: ProjectRoomArtifactRef): boolean {
+  if (ref.type === "image") return true;
+  if (ref.mimeType && ref.mimeType.toLowerCase().startsWith("image/")) return true;
+  const candidate = ref.path.split(/[?#]/, 1)[0] ?? ref.path;
+  if (IMAGE_EXTENSION_PATTERN.test(candidate)) return true;
+  if (ref.label && IMAGE_EXTENSION_PATTERN.test(ref.label)) return true;
+  return false;
 }
 
 export interface DirectSendTarget {
@@ -114,6 +145,8 @@ export interface DirectSendTarget {
   readonly threadId: ThreadId;
   readonly handle: string;
   readonly name: string;
+  readonly state: RoomSeatState;
+  readonly workspaceMode: ProjectRoomSeatView["workspaceMode"];
   readonly isLead: boolean;
   readonly letCook: boolean;
   readonly isRedirected: boolean;
@@ -146,6 +179,8 @@ export function resolveRoomDirectSendTarget(input: {
     threadId: chosen.threadId,
     handle: chosen.handle,
     name: chosen.name,
+    state: chosen.state,
+    workspaceMode: chosen.workspaceMode,
     isLead: chosen.role === "lead",
     letCook: chosen.letCook,
     isRedirected: chosen.threadId !== input.activeThreadId,
@@ -267,6 +302,8 @@ export interface SidebarRoomGroupingProjection {
   readonly hiddenMemberKeys: ReadonlySet<string>;
   /** Ordered non-lead member thread keys belonging to each lead row key. */
   readonly memberKeysByLeadKey: ReadonlyMap<string, ReadonlyArray<string>>;
+  /** Compact seat metadata keyed by `${environmentId}:${seatThreadId}` for sidebar rows. */
+  readonly seatSummaryByThreadKey: ReadonlyMap<string, ProjectRoomSeatSummary>;
   /** Aggregated attention / working / unread / paused indicator for each lead row key. */
   readonly leadBadgeByKey: ReadonlyMap<
     string,
@@ -299,6 +336,7 @@ export function projectSidebarRoomGrouping(input: {
   const parentLeadKeyByMemberKey = new Map<string, string>();
   const hiddenMemberKeys = new Set<string>();
   const memberKeysByLeadKey = new Map<string, ReadonlyArray<string>>();
+  const seatSummaryByThreadKey = new Map<string, ProjectRoomSeatSummary>();
   const leadBadgeByKey = new Map<
     string,
     {
@@ -324,6 +362,14 @@ export function projectSidebarRoomGrouping(input: {
         summary.seatThreadRefs !== undefined
           ? summary.seatThreadRefs
           : summary.seatThreadIds.map((threadId) => ({ environmentId: envId, threadId }));
+      const summariesList = summary.seatSummaries ?? [];
+      for (let index = 0; index < memberRefs.length; index += 1) {
+        const ref = memberRefs[index];
+        const seatSummary = summariesList[index];
+        if (ref && seatSummary) {
+          seatSummaryByThreadKey.set(`${ref.environmentId}:${ref.threadId}`, seatSummary);
+        }
+      }
       const memberKeys = memberRefs
         .filter((ref) => !(ref.environmentId === envId && ref.threadId === summary.leadThreadId))
         .map((ref) => `${ref.environmentId}:${ref.threadId}`);
@@ -363,6 +409,7 @@ export function projectSidebarRoomGrouping(input: {
     parentLeadKeyByMemberKey,
     hiddenMemberKeys,
     memberKeysByLeadKey,
+    seatSummaryByThreadKey,
     leadBadgeByKey,
   };
 }

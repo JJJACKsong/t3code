@@ -145,5 +145,26 @@ describe("roomInbox.logic", () => {
     expect(redirected?.threadId).toBe(director.threadId);
     expect(redirected?.handle).toBe("导演");
     expect(redirected?.isRedirected).toBe(true);
+    expect(redirected?.state).toBe("idle");
+    expect(redirected?.workspaceMode).toBe("read_only");
+  });
+
+  it("carries live seat state and workspaceMode for composer status hints", () => {
+    const lead = makeSeat({
+      seatId: RoomSeatId.make("lead"),
+      handle: RoomHandle.make("lead"),
+      role: "lead",
+      workspaceMode: "local",
+      state: "cooking",
+      letCook: true,
+    });
+    const target = resolveRoomDirectSendTarget({
+      activeThreadId: lead.threadId,
+      seats: [lead],
+      selectedSeatId: null,
+    });
+    expect(target?.state).toBe("cooking");
+    expect(target?.workspaceMode).toBe("local");
+    expect(target?.letCook).toBe(true);
   });
 });

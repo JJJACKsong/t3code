@@ -1,7 +1,9 @@
 export {
   countOwnerUnreadSummaries,
   dedupeRoomEntriesBySourceRunId,
+  formatSeatSummaryWatermark,
   formatWatermarkBadge,
+  isImageArtifactRef,
   projectRoomTimeline,
   projectSidebarRoomGrouping,
   resolveRoomDirectSendTarget,

@@ -13,6 +13,7 @@ import { useState } from "react";
 import type {
   EnvironmentId,
   ProjectId,
+  ProjectRoomSeatView,
   ProviderDriverKind,
   ProviderInstanceId,
   PullRequestListInput,
@@ -96,6 +97,8 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  roomSeats = [],
+  roomPaused = false,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -122,6 +125,8 @@ export function useComposerMenuItems({
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
+  readonly roomSeats?: ReadonlyArray<ProjectRoomSeatView> | undefined;
+  readonly roomPaused?: boolean | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -229,7 +234,54 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      const seatQuery = composerTrigger.query.trim().toLowerCase();
+      const matchedRoomSeats: ComposerCommandItem[] =
+        roomSeats.length === 0
+          ? []
+          : roomSeats
+              .filter((seat) => {
+                if (!seatQuery) return true;
+                return (
+                  seat.handle.toLowerCase().includes(seatQuery) ||
+                  seat.name.toLowerCase().includes(seatQuery) ||
+                  seat.responsibility.toLowerCase().includes(seatQuery)
+                );
+              })
+              .map((seat) => {
+                const statusBits: string[] = [];
+                if (seat.role === "lead") statusBits.push(gt({ context: "room lead role" })`lead`);
+                if (seat.environmentStatus === "offline") {
+                  statusBits.push(gt({ context: "room seat status offline" })`offline`);
+                } else if (roomPaused) {
+                  statusBits.push(gt({ context: "room status paused" })`paused`);
+                } else if (seat.state === "working" || seat.state === "cooking") {
+                  statusBits.push(
+                    seat.letCook
+                      ? gt({ context: "room seat busy will queue" })`working · will queue`
+                      : gt({ context: "room seat busy" })`working`,
+                  );
+                } else if (seat.state === "error") {
+                  statusBits.push(gt({ context: "room seat error" })`error`);
+                }
+                if (seat.workspaceMode === "read_only") {
+                  statusBits.push(gt({ context: "room seat read-only badge" })`read-only`);
+                }
+                if (seat.responsibility.trim().length > 0) {
+                  statusBits.push(seat.responsibility.trim());
+                }
+                return {
+                  id: `room-seat:${seat.seatId}`,
+                  type: "room-seat" as const,
+                  seatId: seat.seatId,
+                  threadId: seat.threadId,
+                  handle: seat.handle,
+                  label: `@${seat.name || seat.handle}`,
+                  description:
+                    statusBits.join(" · ") || gt({ context: "room seat mention hint" })`Room seat`,
+                };
+              });
       return [
+        ...matchedRoomSeats,
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,

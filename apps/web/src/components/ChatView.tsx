@@ -4336,6 +4336,7 @@ export default function ChatView(props: ChatViewProps) {
                   onOpenThread={(target) =>
                     void onOpenRelatedThreadStable(target.threadId, target.environmentId)
                   }
+                  onOpenFile={activeProject !== null ? openFileSurfaceStable : undefined}
                 />
               ) : (
                 <WorkspaceMutationIdContext value={workspaceMutationId}>

@@ -451,6 +451,9 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const EXPANDED_ROOMS_KEY = "t3code:sidebar:expanded-rooms";
+const ExpandedRoomIdsSchema = Schema.Array(Schema.String);
+const NO_EXPANDED_ROOMS: ReadonlyArray<string> = [];
 
 const inboxReturns = createInboxReturnTracker();
 const sortSettled = createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
@@ -1773,14 +1776,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
   const roomsByEnvironment = useAtomValue(sidebarRoomSummariesAtom);
-  const [expandedRoomIds, setExpandedRoomIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [storedExpandedRoomIds, setStoredExpandedRoomIds] = useLocalStorage(
+    EXPANDED_ROOMS_KEY,
+    NO_EXPANDED_ROOMS,
+    ExpandedRoomIdsSchema,
+  );
+  const expandedRoomIds = new Set(storedExpandedRoomIds);
   const toggleRoomExpanded = (roomId: string) => {
-    setExpandedRoomIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(roomId)) next.delete(roomId);
-      else next.add(roomId);
-      return next;
-    });
+    setStoredExpandedRoomIds((prev) =>
+      prev.includes(roomId) ? prev.filter((id) => id !== roomId) : [...prev, roomId].slice(-200),
+    );
   };
   const roomGrouping = projectSidebarRoomGrouping({
     roomsByEnvironment,
@@ -4481,6 +4486,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 <SidebarRoomMemberRows
                                   roomId={roomBadge.roomId}
                                   members={memberThreads}
+                                  seatSummaryByThreadKey={roomGrouping.seatSummaryByThreadKey}
                                   projectTitleByKey={projectDisplayNameByKey}
                                   activeThreadKey={routeThreadKey}
                                   onOpenThread={navigateToThread}

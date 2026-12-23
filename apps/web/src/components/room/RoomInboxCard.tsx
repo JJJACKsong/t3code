@@ -6,10 +6,18 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  ROOM_DEFAULT_MAX_CONTEXT_TOKENS,
+  ROOM_DEFAULT_WARN_CONTEXT_TOKENS,
+  ROOM_HARD_CONTEXT_RATIO,
+  ROOM_WARN_CONTEXT_RATIO,
   type EnvironmentId,
   type ProjectRoomEntry,
   type ProjectRoomPendingRequestRef,
   type ProjectRoomSeatView,
+  type ProjectRoomWorkflowSummary,
+  type RoomContextPolicy,
+  type RoomDispatchContextMode,
+  type RoomId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -18,9 +26,14 @@ import {
   AlertTriangleIcon,
   CheckCheckIcon,
   ChevronDownIcon,
+  ClipboardListIcon,
   GitBranchIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   UsersIcon,
+  WorkflowIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -35,6 +48,19 @@ import { useEnvironmentScopeDenied } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
 import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalActions";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import {
@@ -44,6 +70,8 @@ import {
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
 } from "./roomInbox.logic";
+
+const HOUR_MS = 60 * 60 * 1000;
 
 function stateBadgeText(state: ProjectRoomSeatView["state"], gt: ReturnType<typeof useGT>): string {
   switch (state) {
@@ -253,6 +281,494 @@ function TurnSummaryRow(props: {
   );
 }
 
+function SeatHandoffCardForm(props: {
+  readonly environmentId: EnvironmentId;
+  readonly roomId: RoomId;
+  readonly seat: ProjectRoomSeatView;
+  readonly disabled: boolean;
+  readonly onClose: () => void;
+}) {
+  const { environmentId, roomId, seat, disabled, onClose } = props;
+  const gt = useGT();
+  const updateSeat = useAtomCommand(roomsEnvironment.updateSeat, { reportFailure: true });
+  const card = seat.handoffCard ?? null;
+
+  const [completed, setCompleted] = useState(card?.completedAndDecisions ?? "");
+  const [blockers, setBlockers] = useState(card?.inProgressAndBlockers ?? "");
+  const [artifacts, setArtifacts] = useState((card?.artifactRefs ?? []).join("\n"));
+  const [constraints, setConstraints] = useState(card?.constraints ?? "");
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = () => {
+    setSaving(true);
+    const artifactRefs = artifacts
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    void updateSeat({
+      environmentId,
+      input: {
+        roomId,
+        seatId: seat.seatId,
+        handoffCard: {
+          completedAndDecisions: completed,
+          inProgressAndBlockers: blockers,
+          artifactRefs,
+          constraints,
+        },
+      },
+    }).then((result) => {
+      setSaving(false);
+      if (result._tag === "Success") {
+        toastManager.add({
+          type: "info",
+          title: gt`Handoff card saved for @${{ name: seat.name || seat.handle }}`,
+        });
+        onClose();
+      }
+    });
+  };
+
+  return (
+    <DialogPopup className="max-w-lg">
+      <DialogHeader>
+        <DialogTitle>
+          <T>
+            Handoff card · @<Var>{seat.name || seat.handle}</Var>
+          </T>
+        </DialogTitle>
+        <DialogDescription>
+          <T>Structured state preserved across context rotations for this seat.</T>
+        </DialogDescription>
+      </DialogHeader>
+      <DialogPanel>
+        <div className="flex flex-col gap-3">
+          {card?.rotationReason ? (
+            <div className="rounded-md border border-border bg-muted/40 px-2.5 py-2 text-xs">
+              <div className="text-3xs font-medium text-muted-foreground">
+                <T>Last rotation reason (read-only)</T>
+              </div>
+              <p className="mt-0.5 text-foreground/90">{card.rotationReason}</p>
+            </div>
+          ) : null}
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="font-medium text-foreground">
+              <T>Constraints & guardrails</T>
+            </span>
+            <Textarea
+              rows={2}
+              value={constraints}
+              readOnly={disabled}
+              disabled={saving}
+              placeholder={gt`Approval limits, forbidden actions, style rules`}
+              onChange={(event) => setConstraints(event.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="font-medium text-foreground">
+              <T>In progress & blockers</T>
+            </span>
+            <Textarea
+              rows={3}
+              value={blockers}
+              readOnly={disabled}
+              disabled={saving}
+              placeholder={gt`Current step, open issues, next concrete action`}
+              onChange={(event) => setBlockers(event.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="font-medium text-foreground">
+              <T>Completed & decisions</T>
+            </span>
+            <Textarea
+              rows={3}
+              value={completed}
+              readOnly={disabled}
+              disabled={saving}
+              placeholder={gt`Finished milestones and key decisions`}
+              onChange={(event) => setCompleted(event.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="font-medium text-foreground">
+              <T>Artifact paths (one per line)</T>
+            </span>
+            <Textarea
+              rows={2}
+              value={artifacts}
+              readOnly={disabled}
+              disabled={saving}
+              placeholder={gt`path/to/artifact.md`}
+              onChange={(event) => setArtifacts(event.target.value)}
+            />
+          </label>
+        </div>
+      </DialogPanel>
+      <DialogFooter>
+        <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+          <T>Close</T>
+        </Button>
+        {!disabled ? (
+          <Button type="button" size="sm" disabled={saving} onClick={handleSave}>
+            <T>Save handoff card</T>
+          </Button>
+        ) : null}
+      </DialogFooter>
+    </DialogPopup>
+  );
+}
+
+function EditSeatForm(props: {
+  readonly environmentId: EnvironmentId;
+  readonly roomId: RoomId;
+  readonly seat: ProjectRoomSeatView;
+  readonly onClose: () => void;
+}) {
+  const { environmentId, roomId, seat, onClose } = props;
+  const gt = useGT();
+  const updateSeat = useAtomCommand(roomsEnvironment.updateSeat, { reportFailure: true });
+  const currentPolicy = seat.contextPolicy ?? null;
+
+  const [name, setName] = useState(seat.name);
+  const [responsibility, setResponsibility] = useState(seat.responsibility);
+  const [letCook, setLetCook] = useState(seat.letCook);
+  const [writeScopePath, setWriteScopePath] = useState(seat.writeScopePath ?? "");
+  const [useCustomPolicy, setUseCustomPolicy] = useState(currentPolicy !== null);
+  const [maxContextTokens, setMaxContextTokens] = useState(
+    String(currentPolicy?.maxContextTokens ?? ROOM_DEFAULT_MAX_CONTEXT_TOKENS),
+  );
+  const [warnContextTokens, setWarnContextTokens] = useState(
+    String(currentPolicy?.warnContextTokens ?? ROOM_DEFAULT_WARN_CONTEXT_TOKENS),
+  );
+  const [hardRatioPercent, setHardRatioPercent] = useState(
+    String(Math.round((currentPolicy?.hardContextRatio ?? ROOM_HARD_CONTEXT_RATIO) * 100)),
+  );
+  const [warnRatioPercent, setWarnRatioPercent] = useState(
+    String(Math.round((currentPolicy?.warnContextRatio ?? ROOM_WARN_CONTEXT_RATIO) * 100)),
+  );
+  const [idleRotateHours, setIdleRotateHours] = useState(
+    currentPolicy?.idleRotateAfterMs != null
+      ? String(Math.max(1, Math.round(currentPolicy.idleRotateAfterMs / HOUR_MS)))
+      : "",
+  );
+  const [rotateOnNewLocalDay, setRotateOnNewLocalDay] = useState(
+    currentPolicy?.rotateOnNewLocalDay === true,
+  );
+  const [defaultDispatchContext, setDefaultDispatchContext] = useState<RoomDispatchContextMode>(
+    currentPolicy?.defaultDispatchContext ?? "continue",
+  );
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = () => {
+    setSaving(true);
+    let contextPolicy: RoomContextPolicy | null = null;
+    if (useCustomPolicy) {
+      const parsedMax = Math.max(
+        10_000,
+        Number.parseInt(maxContextTokens, 10) || ROOM_DEFAULT_MAX_CONTEXT_TOKENS,
+      );
+      const parsedWarn = Math.min(
+        parsedMax,
+        Math.max(
+          10_000,
+          Number.parseInt(warnContextTokens, 10) || ROOM_DEFAULT_WARN_CONTEXT_TOKENS,
+        ),
+      );
+      const parsedHard = Math.min(
+        0.95,
+        Math.max(0.2, (Number.parseFloat(hardRatioPercent) || 70) / 100),
+      );
+      const parsedWarnRatio = Math.min(
+        parsedHard,
+        Math.max(0.1, (Number.parseFloat(warnRatioPercent) || 60) / 100),
+      );
+      const parsedIdle = idleRotateHours.trim().length > 0 ? Number(idleRotateHours) : NaN;
+      contextPolicy = {
+        maxContextTokens: parsedMax,
+        warnContextTokens: parsedWarn,
+        hardContextRatio: parsedHard,
+        warnContextRatio: parsedWarnRatio,
+        idleRotateAfterMs:
+          Number.isFinite(parsedIdle) && parsedIdle > 0 ? Math.round(parsedIdle * HOUR_MS) : null,
+        rotateOnNewLocalDay,
+        defaultDispatchContext,
+      };
+    }
+
+    void updateSeat({
+      environmentId,
+      input: {
+        roomId,
+        seatId: seat.seatId,
+        name: name.trim(),
+        responsibility: responsibility.trim(),
+        letCook,
+        writeScopePath: writeScopePath.trim().length > 0 ? writeScopePath.trim() : null,
+        contextPolicy,
+      },
+    }).then((result) => {
+      setSaving(false);
+      if (result._tag === "Success") {
+        toastManager.add({
+          type: "info",
+          title: gt`Updated seat @${{ name: name.trim() || seat.handle }}`,
+        });
+        onClose();
+      }
+    });
+  };
+
+  return (
+    <DialogPopup className="max-w-md">
+      <DialogHeader>
+        <DialogTitle>
+          <T>
+            Edit seat · @<Var>{seat.handle}</Var>
+          </T>
+        </DialogTitle>
+        <DialogDescription>
+          <T>Adjust display name, focus, write scope, and seat-level context policy.</T>
+        </DialogDescription>
+      </DialogHeader>
+      <DialogPanel>
+        <div className="flex flex-col gap-3">
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="font-medium text-foreground">
+              <T>Display name</T>
+            </span>
+            <Input
+              value={name}
+              disabled={saving}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="font-medium text-foreground">
+              <T>Responsibility</T>
+            </span>
+            <Textarea
+              rows={2}
+              value={responsibility}
+              disabled={saving}
+              onChange={(event) => setResponsibility(event.target.value)}
+            />
+          </label>
+          {seat.workspaceMode === "local" ? (
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-medium text-foreground">
+                <T>Write scope subpath (optional)</T>
+              </span>
+              <Input
+                value={writeScopePath}
+                disabled={saving}
+                placeholder={gt`e.g. apps/web`}
+                onChange={(event) => setWriteScopePath(event.target.value)}
+              />
+            </label>
+          ) : null}
+          <label className="flex items-center gap-2 text-xs text-foreground">
+            <input
+              type="checkbox"
+              checked={letCook}
+              disabled={saving}
+              onChange={(event) => setLetCook(event.target.checked)}
+              className="size-3.5 rounded border border-input"
+            />
+            <span>
+              <T>Do not disturb (letCook)</T>
+            </span>
+          </label>
+          <label className="flex items-center gap-2 text-xs text-foreground">
+            <input
+              type="checkbox"
+              checked={useCustomPolicy}
+              disabled={saving}
+              onChange={(event) => setUseCustomPolicy(event.target.checked)}
+              className="size-3.5 rounded border border-input"
+            />
+            <span>
+              <T>Override room context rotation policy</T>
+            </span>
+          </label>
+          {useCustomPolicy ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/25 p-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-foreground">
+                    <T>Warn tokens</T>
+                  </span>
+                  <Input
+                    type="number"
+                    min={10000}
+                    step={10000}
+                    value={warnContextTokens}
+                    disabled={saving}
+                    onChange={(event) => setWarnContextTokens(event.target.value)}
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-foreground">
+                    <T>Max tokens</T>
+                  </span>
+                  <Input
+                    type="number"
+                    min={10000}
+                    step={10000}
+                    value={maxContextTokens}
+                    disabled={saving}
+                    onChange={(event) => setMaxContextTokens(event.target.value)}
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-foreground">
+                    <T>Warn (%)</T>
+                  </span>
+                  <Input
+                    type="number"
+                    min={10}
+                    max={95}
+                    value={warnRatioPercent}
+                    disabled={saving}
+                    onChange={(event) => setWarnRatioPercent(event.target.value)}
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-foreground">
+                    <T>Cap (%)</T>
+                  </span>
+                  <Input
+                    type="number"
+                    min={20}
+                    max={95}
+                    value={hardRatioPercent}
+                    disabled={saving}
+                    onChange={(event) => setHardRatioPercent(event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-foreground">
+                    <T>Idle rotate (h)</T>
+                  </span>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={idleRotateHours}
+                    placeholder={gt`Off`}
+                    disabled={saving}
+                    onChange={(event) => setIdleRotateHours(event.target.value)}
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-foreground">
+                    <T>Default context</T>
+                  </span>
+                  <select
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                    value={defaultDispatchContext}
+                    disabled={saving}
+                    onChange={(event) =>
+                      setDefaultDispatchContext(event.target.value as RoomDispatchContextMode)
+                    }
+                  >
+                    <option value="continue">{gt`Continue`}</option>
+                    <option value="handoff">{gt`Handoff`}</option>
+                    <option value="clean">{gt`Clean`}</option>
+                  </select>
+                </label>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={rotateOnNewLocalDay}
+                  disabled={saving}
+                  onChange={(event) => setRotateOnNewLocalDay(event.target.checked)}
+                  className="size-3.5 rounded border border-input"
+                />
+                <span>
+                  <T>Rotate on new local day</T>
+                </span>
+              </label>
+            </div>
+          ) : null}
+        </div>
+      </DialogPanel>
+      <DialogFooter>
+        <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+          <T>Cancel</T>
+        </Button>
+        <Button type="button" size="sm" disabled={saving} onClick={handleSave}>
+          <T>Save seat</T>
+        </Button>
+      </DialogFooter>
+    </DialogPopup>
+  );
+}
+
+function RoomWorkflowsCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly roomId: RoomId;
+}) {
+  const gt = useGT();
+  const workflowsQuery = useEnvironmentQuery(
+    roomsEnvironment.listWorkflows({
+      environmentId: props.environmentId,
+      input: { roomId: props.roomId, limit: 10 },
+    }),
+  );
+  const data = workflowsQuery.data;
+  if (!data || !data.available || data.workflows.length === 0) return null;
+
+  return (
+    <div data-testid="room-workflows-card" className="flex flex-col gap-1">
+      <div className="flex items-center gap-1 px-1 text-3xs font-medium text-muted-foreground">
+        <WorkflowIcon aria-hidden className="size-3" />
+        <T>
+          Linked workflows (<Var>{data.workflows.length}</Var>)
+        </T>
+      </div>
+      <div className="flex flex-col gap-1">
+        {data.workflows.map((wf: ProjectRoomWorkflowSummary) => {
+          const isPaused = wf.pausedAt !== null;
+          return (
+            <div
+              key={wf.workflowRunId}
+              className="rounded-md border border-border/70 bg-muted/25 px-2 py-1.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                  {wf.workflowName}
+                </span>
+                <span
+                  className={cn(
+                    "shrink-0 rounded px-1 py-px text-3xs font-medium",
+                    wf.status === "failed"
+                      ? "bg-destructive/15 text-destructive"
+                      : isPaused
+                        ? "bg-warning/20 text-warning-foreground"
+                        : wf.status === "completed"
+                          ? "bg-success/15 text-success-foreground"
+                          : "bg-primary/15 text-primary",
+                  )}
+                >
+                  {isPaused ? gt`paused` : (wf.status ?? gt`unknown`)}
+                </span>
+              </div>
+              {wf.pauseReason || wf.detail ? (
+                <p className="mt-0.5 line-clamp-2 text-2xs text-muted-foreground">
+                  {wf.pauseReason ?? wf.detail}
+                </p>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function RoomInboxCard(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -275,6 +791,8 @@ export function RoomInboxCard(props: {
   const handoffSeat = useAtomCommand(roomsEnvironment.handoffSeat, { reportFailure: true });
   const [collapsed, setCollapsed] = useState(false);
   const [handingOffSeatId, setHandingOffSeatId] = useState<string | null>(null);
+  const [handoffCardSeatId, setHandoffCardSeatId] = useState<string | null>(null);
+  const [editingSeatId, setEditingSeatId] = useState<string | null>(null);
 
   const detail = sub.data?.detail ?? null;
   if (detail === null) return null;
@@ -289,6 +807,35 @@ export function RoomInboxCard(props: {
   );
   const unreadSummaries = countOwnerUnreadSummaries(summaryCards, detail.room.ownerLastReadSeq);
   const pendingCount = detail.pendingRequests.length;
+
+  const handoffCardSeat =
+    handoffCardSeatId === null
+      ? null
+      : (detail.seats.find((seat) => seat.seatId === handoffCardSeatId) ?? null);
+  const editingSeat =
+    editingSeatId === null
+      ? null
+      : (detail.seats.find((seat) => seat.seatId === editingSeatId) ?? null);
+
+  const triggerSeatHandoff = (seat: ProjectRoomSeatView, contextMode: "handoff" | "clean") => {
+    setHandingOffSeatId(seat.seatId);
+    void handoffSeat({
+      environmentId: props.environmentId,
+      input: { roomId: detail.room.id, seatId: seat.seatId, contextMode },
+    }).then((result) => {
+      setHandingOffSeatId(null);
+      if (result._tag === "Success") {
+        const seatLabel = seat.name || seat.handle;
+        toastManager.add({
+          type: "info",
+          title:
+            contextMode === "clean"
+              ? gt`Clean session started for @${{ name: seatLabel }}`
+              : gt`Handoff requested for @${{ name: seatLabel }}`,
+        });
+      }
+    });
+  };
 
   return (
     <section aria-label={gt`Project room inbox`} className="px-2 pt-2 pb-2">
@@ -339,7 +886,6 @@ export function RoomInboxCard(props: {
 
       {collapsed ? null : (
         <div className="mt-1.5 flex flex-col gap-2.5 px-1">
-          {/* 1. Waiting for Owner (native approval / question refs) */}
           {detail.pendingRequests.length > 0 ? (
             <div className="flex flex-col gap-1">
               <div className="px-1 text-3xs font-medium text-warning-foreground">
@@ -356,7 +902,6 @@ export function RoomInboxCard(props: {
             </div>
           ) : null}
 
-          {/* 2. Errors / Interrupted */}
           {attentionSeats.length > 0 ? (
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-1 px-1 text-3xs font-medium text-destructive">
@@ -393,7 +938,6 @@ export function RoomInboxCard(props: {
             </div>
           ) : null}
 
-          {/* 3. Seat directory & live status */}
           <div className="flex flex-col gap-0.5">
             <div className="px-1 text-3xs font-medium text-muted-foreground">
               <T>
@@ -472,11 +1016,13 @@ export function RoomInboxCard(props: {
                           <span
                             className={cn(
                               "rounded px-1 py-px font-mono tabular-nums",
-                              watermarkLevel === "urgent"
-                                ? "bg-destructive/15 text-destructive"
-                                : watermarkLevel === "warn"
-                                  ? "bg-warning/20 text-warning-foreground"
-                                  : "bg-muted/70 text-muted-foreground",
+                              seat.contextWatermark?.usageUnknown
+                                ? "bg-muted/70 text-muted-foreground"
+                                : watermarkLevel === "urgent"
+                                  ? "bg-destructive/15 text-destructive"
+                                  : watermarkLevel === "warn"
+                                    ? "bg-warning/20 text-warning-foreground"
+                                    : "bg-muted/70 text-muted-foreground",
                             )}
                           >
                             {watermarkLabel}
@@ -488,68 +1034,98 @@ export function RoomInboxCard(props: {
                       {stateBadgeText(seat.state, gt)}
                     </span>
                   </ThreadDetailsControl>
-                  {!operateDenied ? (
-                    <span
-                      className={cn(
-                        "flex shrink-0 items-center gap-0.5 transition-opacity",
-                        watermarkLevel === "warn" || watermarkLevel === "urgent"
-                          ? "opacity-100"
-                          : "opacity-0 group-hover/seat:opacity-100 focus-within:opacity-100",
-                      )}
-                    >
-                      <Button
-                        type="button"
-                        size="icon-xs"
-                        variant={
-                          watermarkLevel === "urgent"
-                            ? "destructive"
-                            : watermarkLevel === "warn"
-                              ? "secondary"
-                              : "ghost"
+                  <span
+                    className={cn(
+                      "flex shrink-0 items-center gap-0.5 transition-opacity",
+                      watermarkLevel === "warn" || watermarkLevel === "urgent"
+                        ? "opacity-100"
+                        : "opacity-0 group-hover/seat:opacity-100 focus-within:opacity-100",
+                    )}
+                  >
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant={
+                              watermarkLevel === "urgent"
+                                ? "destructive"
+                                : watermarkLevel === "warn"
+                                  ? "secondary"
+                                  : "ghost"
+                            }
+                            aria-label={gt`Seat actions for ${{ name: seat.name || seat.handle }}`}
+                          />
                         }
-                        disabled={handingOffSeatId === seat.seatId || isOffline}
-                        aria-label={gt`Hand off seat ${{ name: seat.name || seat.handle }}`}
-                        title={gt`Fresh context handoff`}
-                        onClick={() => {
-                          setHandingOffSeatId(seat.seatId);
-                          void handoffSeat({
-                            environmentId: props.environmentId,
-                            input: { roomId: detail.room.id, seatId: seat.seatId },
-                          }).finally(() => setHandingOffSeatId(null));
-                        }}
                       >
-                        <RefreshCwIcon
-                          aria-hidden
-                          className={cn(
-                            "size-3",
-                            handingOffSeatId === seat.seatId && "animate-spin",
-                          )}
-                        />
-                      </Button>
-                      {seat.role !== "lead" ? (
-                        <Button
-                          type="button"
-                          size="icon-xs"
-                          variant="ghost"
-                          aria-label={gt`Remove seat ${{ name: seat.name || seat.handle }}`}
-                          onClick={() =>
-                            void removeSeat({
-                              environmentId: props.environmentId,
-                              input: { roomId: detail.room.id, seatId: seat.seatId },
-                            })
-                          }
-                        >
-                          <XIcon aria-hidden className="size-3" />
-                        </Button>
-                      ) : null}
-                    </span>
-                  ) : null}
+                        <MoreHorizontalIcon aria-hidden className="size-3" />
+                      </MenuTrigger>
+                      <MenuPopup align="end">
+                        <MenuItem onClick={() => setHandoffCardSeatId(seat.seatId)}>
+                          <ClipboardListIcon aria-hidden className="size-3.5" />
+                          <span>
+                            <T>Handoff card</T>
+                          </span>
+                        </MenuItem>
+                        {!operateDenied ? (
+                          <>
+                            <MenuItem onClick={() => setEditingSeatId(seat.seatId)}>
+                              <PencilIcon aria-hidden className="size-3.5" />
+                              <span>
+                                <T>Edit seat</T>
+                              </span>
+                            </MenuItem>
+                            <MenuSeparator />
+                            <MenuItem
+                              disabled={handingOffSeatId === seat.seatId || isOffline}
+                              onClick={() => triggerSeatHandoff(seat, "handoff")}
+                            >
+                              <RefreshCwIcon aria-hidden className="size-3.5" />
+                              <span>
+                                <T>Hand off with card</T>
+                              </span>
+                            </MenuItem>
+                            <MenuItem
+                              disabled={handingOffSeatId === seat.seatId || isOffline}
+                              onClick={() => triggerSeatHandoff(seat, "clean")}
+                            >
+                              <RotateCcwIcon aria-hidden className="size-3.5" />
+                              <span>
+                                <T>Clean start</T>
+                              </span>
+                            </MenuItem>
+                            {seat.role !== "lead" ? (
+                              <>
+                                <MenuSeparator />
+                                <MenuItem
+                                  variant="destructive"
+                                  onClick={() =>
+                                    void removeSeat({
+                                      environmentId: props.environmentId,
+                                      input: { roomId: detail.room.id, seatId: seat.seatId },
+                                    })
+                                  }
+                                >
+                                  <XIcon aria-hidden className="size-3.5" />
+                                  <span>
+                                    <T>Remove seat</T>
+                                  </span>
+                                </MenuItem>
+                              </>
+                            ) : null}
+                          </>
+                        ) : null}
+                      </MenuPopup>
+                    </Menu>
+                  </span>
                 </div>
               );
             })}
           </div>
 
-          {/* 4. Turn-complete summary cards */}
+          <RoomWorkflowsCard environmentId={props.environmentId} roomId={detail.room.id} />
+
           {summaryCards.length > 0 ? (
             <div className="flex flex-col gap-1">
               <div className="px-1 text-3xs font-medium text-muted-foreground">
@@ -574,6 +1150,41 @@ export function RoomInboxCard(props: {
           ) : null}
         </div>
       )}
+
+      <Dialog
+        open={handoffCardSeat !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setHandoffCardSeatId(null);
+        }}
+      >
+        {handoffCardSeat ? (
+          <SeatHandoffCardForm
+            key={handoffCardSeat.seatId}
+            environmentId={props.environmentId}
+            roomId={detail.room.id}
+            seat={handoffCardSeat}
+            disabled={operateDenied}
+            onClose={() => setHandoffCardSeatId(null)}
+          />
+        ) : null}
+      </Dialog>
+
+      <Dialog
+        open={editingSeat !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setEditingSeatId(null);
+        }}
+      >
+        {editingSeat ? (
+          <EditSeatForm
+            key={editingSeat.seatId}
+            environmentId={props.environmentId}
+            roomId={detail.room.id}
+            seat={editingSeat}
+            onClose={() => setEditingSeatId(null)}
+          />
+        ) : null}
+      </Dialog>
     </section>
   );
 }

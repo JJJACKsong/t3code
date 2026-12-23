@@ -11,11 +11,14 @@ import {
   type ProviderDriverKind,
   type ProviderInstanceId,
   type PullRequestContextMetadata,
+  type RoomSeatId,
   type ScopedThreadRef,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
+  type ThreadId,
 } from "@t3tools/contracts";
 import {
+  AtSignIcon,
   BlocksIcon,
   FolderIcon,
   MessagesSquareIcon,
@@ -111,6 +114,15 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "room-seat";
+      seatId: RoomSeatId;
+      threadId: ThreadId;
+      handle: string;
       label: string;
       description: string;
     };
@@ -370,6 +382,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
+      {props.item.type === "room-seat" ? (
+        <AtSignIcon aria-hidden="true" className="size-4 shrink-0 text-primary" />
       ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon

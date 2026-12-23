@@ -1396,7 +1396,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const activeRoom = useActiveRoomContext(environmentId, activeThreadId);
   const roomSeats = activeRoom.seats;
-  const [selectedRoomSeatId, setSelectedRoomSeatId] = useState<RoomSeatId | null>(null);
+  const [selectedRoomSeatSelection, setSelectedRoomSeatSelection] = useState<{
+    readonly threadId: ThreadId | null;
+    readonly seatId: RoomSeatId | null;
+  }>({ threadId: activeThreadId, seatId: null });
+  const selectedRoomSeatId =
+    selectedRoomSeatSelection.threadId === activeThreadId ? selectedRoomSeatSelection.seatId : null;
+  const setSelectedRoomSeatId = (seatId: RoomSeatId | null) => {
+    setSelectedRoomSeatSelection({ threadId: activeThreadId, seatId });
+  };
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const activeRoomTarget =
     activeThreadId !== null &&
@@ -1611,6 +1619,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     workspaceSkillsScanning,
     questionAttachmentTarget,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
+    roomSeats,
+    roomPaused: activeRoom.paused,
   });
 
   const composerMenuOpen = Boolean(composerTrigger);
@@ -2679,6 +2689,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    if (item.type === "room-seat") {
+      setSelectedRoomSeatId(item.threadId === activeThreadId ? null : item.seatId);
+      const replacement = `@${item.handle} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;
@@ -3170,10 +3196,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
           });
         };
-        const onDirectSendFailure = () => {
+        const onDirectSendFailure = (failureCause: unknown) => {
+          const detailMessage =
+            failureCause instanceof Error
+              ? failureCause.message
+              : typeof failureCause === "string"
+                ? failureCause
+                : "";
           toastManager.add({
             type: "error",
             title: m(msg("Failed to send message.")),
+            ...(detailMessage.trim().length > 0 ? { description: detailMessage.trim() } : {}),
           });
         };
         // Route room direct sends through projectRoom.sendSeat so both local and remote seats
@@ -3190,7 +3223,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           },
         }).then((result) => {
           if (result._tag === "Success") onDirectSendSuccess();
-          else onDirectSendFailure();
+          else onDirectSendFailure(squashAtomCommandFailure(result));
         });
         return true;
       }
@@ -5582,6 +5615,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       environmentId={environmentId}
                       activeThreadId={activeThreadId}
                       seats={roomSeats}
+                      roomPaused={activeRoom.paused}
                       selectedSeatId={selectedRoomSeatId}
                       onSelectSeatId={setSelectedRoomSeatId}
                     />
@@ -5660,6 +5694,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       environmentId={environmentId}
                       activeThreadId={activeThreadId}
                       seats={roomSeats}
+                      roomPaused={activeRoom.paused}
                       selectedSeatId={selectedRoomSeatId}
                       onSelectSeatId={setSelectedRoomSeatId}
                     />

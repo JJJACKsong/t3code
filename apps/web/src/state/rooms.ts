@@ -81,4 +81,10 @@ export const roomsEnvironment = {
     label: "environment-data:project-rooms:handoff-seat",
     tag: WS_METHODS.projectRoomHandoffSeat,
   }),
+  listWorkflows: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:project-rooms:list-workflows",
+    tag: WS_METHODS.projectRoomListWorkflows,
+    staleTimeMs: 5_000,
+    idleTtlMs: 60_000,
+  }),
 };

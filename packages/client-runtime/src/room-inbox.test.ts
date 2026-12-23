@@ -13,7 +13,13 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { projectRoomTimeline, projectSidebarRoomGrouping } from "./room-inbox.ts";
+import {
+  formatSeatSummaryWatermark,
+  formatWatermarkBadge,
+  isImageArtifactRef,
+  projectRoomTimeline,
+  projectSidebarRoomGrouping,
+} from "./room-inbox.ts";
 
 const NOW = IsoDateTime.make("2026-12-22T06:00:00.000Z");
 const ENV_ID = EnvironmentId.make("env:local");
@@ -322,6 +328,31 @@ describe("projectSidebarRoomGrouping", () => {
         { environmentId: ENV_ID, threadId: lead },
         { environmentId: remoteEnv, threadId: remoteSeat },
       ],
+      seatSummaries: [
+        {
+          seatId: RoomSeatId.make("seat:lead"),
+          handle: RoomHandle.make("lead"),
+          name: "Lead",
+          role: "lead",
+          workspaceMode: "local",
+          state: "cooking",
+          contextGeneration: 2,
+          contextRatio: 0.42,
+          contextLevel: "ok",
+        },
+        {
+          seatId: RoomSeatId.make("seat:remote"),
+          handle: RoomHandle.make("worker"),
+          name: "Worker",
+          role: "seat",
+          workspaceMode: "worktree",
+          state: "working",
+          contextGeneration: 3,
+          contextRatio: null,
+          contextLevel: "ok",
+          contextUsageUnknown: true,
+        },
+      ],
     };
     const grouped = projectSidebarRoomGrouping({
       roomsByEnvironment: new Map([[ENV_ID, [summary]]]),
@@ -330,6 +361,91 @@ describe("projectSidebarRoomGrouping", () => {
     });
     expect(grouped.hiddenMemberKeys.has(`${remoteEnv}:${remoteSeat}`)).toBe(true);
     expect(grouped.hiddenMemberKeys.has(`${ENV_ID}:${remoteSeat}`)).toBe(false);
+    expect(grouped.seatSummaryByThreadKey.get(`${remoteEnv}:${remoteSeat}`)).toMatchObject({
+      handle: "worker",
+      workspaceMode: "worktree",
+      contextGeneration: 3,
+      contextUsageUnknown: true,
+    });
+  });
+});
+
+describe("room watermark and attachment helpers", () => {
+  it("reports unknown context usage explicitly instead of fake 0%", () => {
+    expect(
+      formatWatermarkBadge({
+        usedTokens: null,
+        maxTokens: 400_000,
+        ratio: null,
+        level: "ok",
+        contextGeneration: 2,
+        usageUnknown: true,
+      }),
+    ).toBe("? · G2");
+    expect(
+      formatWatermarkBadge({
+        usedTokens: 248_000,
+        maxTokens: 400_000,
+        ratio: 0.62,
+        level: "warn",
+        contextGeneration: 2,
+      }),
+    ).toBe("62% · G2");
+    expect(
+      formatSeatSummaryWatermark({
+        contextGeneration: 1,
+        contextRatio: null,
+        contextUsageUnknown: true,
+      }),
+    ).toBe("? · G1");
+    expect(
+      formatSeatSummaryWatermark({
+        contextGeneration: 3,
+        contextRatio: 0.854,
+      }),
+    ).toBe("85% · G3");
+    expect(
+      formatSeatSummaryWatermark({
+        contextGeneration: 1,
+        contextRatio: null,
+      }),
+    ).toBeNull();
+  });
+
+  it("classifies image vs non-image artifactRefs accurately", () => {
+    expect(isImageArtifactRef({ path: "out/render.png", type: "image" })).toBe(true);
+    expect(isImageArtifactRef({ path: "att:1", mimeType: "image/webp" })).toBe(true);
+    expect(isImageArtifactRef({ path: "assets/cover.JPG" })).toBe(true);
+    expect(isImageArtifactRef({ path: "att:2", label: "shot.heic" })).toBe(true);
+    expect(isImageArtifactRef({ path: "out/report.md", type: "file" })).toBe(false);
+    expect(isImageArtifactRef({ path: "out/data.pdf", mimeType: "application/pdf" })).toBe(false);
+  });
+
+  it("preserves image-only owner entries with empty text", () => {
+    const items = projectRoomTimeline([
+      makeEntry({
+        seq: 1,
+        kind: "owner_message",
+        fromSeatId: null,
+        fromHandle: "owner",
+        text: "",
+        artifactRefs: [
+          {
+            path: "att:img-1",
+            label: "mock.png",
+            type: "image",
+            attachmentId: "att-1",
+            mimeType: "image/png",
+          },
+        ],
+      }),
+    ]);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.type).toBe("owner_bubble");
+    if (items[0]?.type === "owner_bubble") {
+      expect(items[0].text).toBe("");
+      expect(items[0].artifactRefs).toHaveLength(1);
+    }
   });
 });
 

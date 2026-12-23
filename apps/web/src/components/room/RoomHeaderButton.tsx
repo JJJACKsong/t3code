@@ -6,6 +6,7 @@ import {
   type ProviderInstanceId,
   type RoomWorkspaceMode,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
@@ -16,7 +17,7 @@ import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
-import { useProjects } from "../../state/entities";
+import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -81,7 +82,8 @@ export function RoomHeaderButton(props: {
       input: { threadId: threadRef.threadId },
     }),
   );
-  const projects = useProjects().filter(
+  const allProjects = useProjects();
+  const projects = allProjects.filter(
     (project) => project.environmentId === threadRef.environmentId && !project.isScratch,
   );
   const providers = (useEnvironmentProviders().get(threadRef.environmentId) ?? []).filter(
@@ -98,6 +100,8 @@ export function RoomHeaderButton(props: {
 
   const [busy, setBusy] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [seatSourceMode, setSeatSourceMode] = useState<"new" | "existing">("new");
+  const [existingThreadId, setExistingThreadId] = useState<string>("");
   const [handleInput, setHandleInput] = useState("");
   const [responsibilityInput, setResponsibilityInput] = useState("");
   const [targetEnvironmentId, setTargetEnvironmentId] = useState<string>("");
@@ -107,12 +111,32 @@ export function RoomHeaderButton(props: {
   const [providerKey, setProviderKey] = useState<string>("");
   const [initialPrompt, setInitialPrompt] = useState("");
 
+  const visibleThreads = useVisibleThreadShells(addOpen && seatSourceMode === "existing");
+
   const isRemoteSelected =
     targetEnvironmentId.length > 0 && targetEnvironmentId !== threadRef.environmentId;
+  const effectiveEnvId = (
+    isRemoteSelected ? targetEnvironmentId : threadRef.environmentId
+  ) as EnvironmentId;
+  const remoteProjects = isRemoteSelected
+    ? allProjects.filter(
+        (project) => project.environmentId === effectiveEnvId && !project.isScratch,
+      )
+    : [];
 
   const detail = sub.data?.detail ?? null;
   const archivedRoom = sub.data?.archivedRoom ?? null;
   const seats = detail?.seats ?? [];
+  const existingSeatThreadKeys = new Set(
+    seats.map((seat) => `${seat.environmentId}:${seat.threadId}`),
+  );
+  const attachableThreads = visibleThreads.filter(
+    (thread) =>
+      thread.environmentId === effectiveEnvId &&
+      thread.lineage.parentThreadId === null &&
+      !existingSeatThreadKeys.has(`${thread.environmentId}:${thread.id}`),
+  );
+
   const workingCount = seats.filter(
     (seat) => seat.state === "cooking" || seat.state === "working",
   ).length;
@@ -133,68 +157,120 @@ export function RoomHeaderButton(props: {
     detail?.room.projectId ||
     projects[0]?.id ||
     "") as ProjectId;
+  const effectiveRemoteProjectId = (
+    remoteProjects.length > 0
+      ? remoteProjects.some((p) => p.id === targetProjectId)
+        ? targetProjectId
+        : (remoteProjects[0]?.id ?? "")
+      : remoteProjectIdInput.trim()
+  ) as ProjectId;
   const selectedModelChoice =
     modelChoices.find((choice) => choice.key === providerKey) ?? modelChoices[0] ?? null;
 
-  const handleCreateRoom = async () => {
+  const handleCreateRoom = () => {
     setBusy(true);
-    try {
-      await createRoom({
-        environmentId: threadRef.environmentId,
-        input: {
-          threadId: threadRef.threadId,
-          title: threadTitle,
-          wakePolicy: "bench_only",
-        },
-      });
-    } finally {
-      setBusy(false);
-    }
+    void createRoom({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        title: threadTitle,
+        wakePolicy: "bench_only",
+      },
+    }).then(() => setBusy(false));
   };
 
-  const handleSubmitSeat = async () => {
-    if (detail === null || selectedModelChoice === null) return;
+  const resetAddForm = () => {
+    setSeatSourceMode("new");
+    setExistingThreadId("");
+    setHandleInput("");
+    setResponsibilityInput("");
+    setTargetEnvironmentId("");
+    setTargetProjectId("");
+    setRemoteProjectIdInput("");
+    setInitialPrompt("");
+    setWorkspaceMode("read_only");
+  };
+
+  const handleSubmitSeat = () => {
+    if (detail === null) return;
     const rawHandle = handleInput.trim();
     if (!rawHandle) {
       toastManager.add({ type: "warning", title: gt`Enter a role handle` });
       return;
     }
-    const resolvedProjectId = isRemoteSelected
-      ? (remoteProjectIdInput.trim() as ProjectId)
-      : effectiveProjectId;
-    if (isRemoteSelected && !remoteProjectIdInput.trim()) {
-      toastManager.add({ type: "warning", title: gt`Enter target project ID on remote machine` });
-      return;
-    }
-    setBusy(true);
-    try {
+
+    if (seatSourceMode === "existing") {
+      if (!existingThreadId) {
+        toastManager.add({ type: "warning", title: gt`Select an existing thread` });
+        return;
+      }
+      setBusy(true);
       const existingThreadIds = new Set(seats.map((seat) => seat.threadId));
-      const result = await addSeat({
+      void addSeat({
         environmentId: threadRef.environmentId,
         input: {
           roomId: detail.room.id,
           handle: normalizeRoomHandle(rawHandle),
           name: rawHandle,
           ...(responsibilityInput.trim() ? { responsibility: responsibilityInput.trim() } : {}),
-          ...(isRemoteSelected ? { environmentId: targetEnvironmentId as EnvironmentId } : {}),
-          ...(resolvedProjectId ? { targetProjectId: resolvedProjectId } : {}),
+          ...(isRemoteSelected ? { environmentId: effectiveEnvId } : {}),
+          threadId: existingThreadId as ThreadId,
           workspaceMode,
-          modelSelection: {
-            instanceId: selectedModelChoice.instanceId as ProviderInstanceId,
-            model: selectedModelChoice.model,
-          },
           ...(initialPrompt.trim() ? { initialPrompt: initialPrompt.trim() } : {}),
         },
+      }).then((result) => {
+        setBusy(false);
+        if (result._tag === "Success") {
+          const added = result.value.seats.find((seat) => !existingThreadIds.has(seat.threadId));
+          setAddOpen(false);
+          resetAddForm();
+          if (added) {
+            openSideThread({
+              threadRef: { environmentId: added.environmentId, threadId: added.threadId },
+              panelRef: threadRef,
+              intent: "panel",
+              navigate: (targetRef) =>
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(targetRef),
+                }),
+            });
+          }
+        }
       });
+      return;
+    }
+
+    if (selectedModelChoice === null) return;
+    const resolvedProjectId = isRemoteSelected ? effectiveRemoteProjectId : effectiveProjectId;
+    if (isRemoteSelected && !resolvedProjectId) {
+      toastManager.add({ type: "warning", title: gt`Enter target project ID on remote machine` });
+      return;
+    }
+    setBusy(true);
+    const existingThreadIds = new Set(seats.map((seat) => seat.threadId));
+    void addSeat({
+      environmentId: threadRef.environmentId,
+      input: {
+        roomId: detail.room.id,
+        handle: normalizeRoomHandle(rawHandle),
+        name: rawHandle,
+        ...(responsibilityInput.trim() ? { responsibility: responsibilityInput.trim() } : {}),
+        ...(isRemoteSelected ? { environmentId: effectiveEnvId } : {}),
+        ...(resolvedProjectId ? { targetProjectId: resolvedProjectId } : {}),
+        workspaceMode,
+        modelSelection: {
+          instanceId: selectedModelChoice.instanceId as ProviderInstanceId,
+          model: selectedModelChoice.model,
+        },
+        ...(initialPrompt.trim() ? { initialPrompt: initialPrompt.trim() } : {}),
+      },
+    }).then((result) => {
+      setBusy(false);
       if (result._tag === "Success") {
         const added = result.value.seats.find((seat) => !existingThreadIds.has(seat.threadId));
         setAddOpen(false);
-        setHandleInput("");
-        setResponsibilityInput("");
-        setTargetEnvironmentId("");
-        setRemoteProjectIdInput("");
-        setInitialPrompt("");
-        setWorkspaceMode("read_only");
+        resetAddForm();
         if (added) {
           openSideThread({
             threadRef: { environmentId: added.environmentId, threadId: added.threadId },
@@ -208,59 +284,62 @@ export function RoomHeaderButton(props: {
           });
         }
       }
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
-  const handleStopRoom = async () => {
+  const handleStopRoom = () => {
     if (detail === null) return;
     setBusy(true);
-    try {
-      const result = await stopRoom({
-        environmentId: threadRef.environmentId,
-        input: { roomId: detail.room.id },
-      });
-      if (result._tag === "Success" && result.value.allStopped === false) {
-        const failed = (result.value.results ?? [])
+    void stopRoom({
+      environmentId: threadRef.environmentId,
+      input: { roomId: detail.room.id },
+    }).then((result) => {
+      setBusy(false);
+      if (result._tag !== "Success") return;
+      const value = result.value;
+      const interruptedCount = value.interruptedHandles.length;
+      const cancelledQueuedCount = (value.results ?? []).reduce(
+        (sum, row) => sum + (row.cancelledQueuedCount ?? 0),
+        0,
+      );
+      const cancelledWorkflowCount = value.cancelledWorkflowRunIds?.length ?? 0;
+      const summary = gt`Interrupted: ${{ interruptedCount }} · Queued cancelled: ${{ cancelledQueuedCount }} · Workflows cancelled: ${{ cancelledWorkflowCount }}`;
+      if (value.allStopped === false) {
+        const failed = (value.results ?? [])
           .filter((r) => r.outcome === "failed" || r.outcome === "unknown")
           .map((r) => `@${r.handle}`)
           .join(", ");
         toastManager.add({
           type: "error",
           title: gt`Some room seats failed to stop`,
-          description: failed,
+          description: failed ? `${summary} · ${failed}` : summary,
+        });
+      } else {
+        toastManager.add({
+          type: "info",
+          title: gt`Room stopped`,
+          description: summary,
         });
       }
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
-  const handleArchiveRoom = async () => {
+  const handleArchiveRoom = () => {
     if (detail === null) return;
     setBusy(true);
-    try {
-      await archiveRoom({
-        environmentId: threadRef.environmentId,
-        input: { roomId: detail.room.id, archived: detail.room.archivedAt === null },
-      });
-    } finally {
-      setBusy(false);
-    }
+    void archiveRoom({
+      environmentId: threadRef.environmentId,
+      input: { roomId: detail.room.id, archived: detail.room.archivedAt === null },
+    }).then(() => setBusy(false));
   };
 
-  const handleRestoreArchivedRoom = async () => {
+  const handleRestoreArchivedRoom = () => {
     if (archivedRoom === null) return;
     setBusy(true);
-    try {
-      await archiveRoom({
-        environmentId: threadRef.environmentId,
-        input: { roomId: archivedRoom.room.id, archived: false },
-      });
-    } finally {
-      setBusy(false);
-    }
+    void archiveRoom({
+      environmentId: threadRef.environmentId,
+      input: { roomId: archivedRoom.room.id, archived: false },
+    }).then(() => setBusy(false));
   };
 
   if (detail === null) {
@@ -272,7 +351,7 @@ export function RoomHeaderButton(props: {
             size="xs"
             variant="secondary"
             disabled={busy || operateDenied}
-            onClick={() => void handleRestoreArchivedRoom()}
+            onClick={handleRestoreArchivedRoom}
             className="shrink-0"
           >
             <ArchiveIcon aria-hidden className="size-3.5" />
@@ -288,7 +367,7 @@ export function RoomHeaderButton(props: {
                   size="xs"
                   variant="ghost"
                   disabled={busy || operateDenied}
-                  onClick={() => void handleCreateRoom()}
+                  onClick={handleCreateRoom}
                   className="shrink-0"
                 />
               }
@@ -314,7 +393,7 @@ export function RoomHeaderButton(props: {
               size="xs"
               variant="ghost"
               disabled={busy || operateDenied}
-              onClick={() => void handleCreateRoom()}
+              onClick={handleCreateRoom}
               className="shrink-0"
             />
           }
@@ -330,6 +409,11 @@ export function RoomHeaderButton(props: {
       </Tooltip>
     );
   }
+
+  const canSubmit =
+    !busy &&
+    handleInput.trim().length > 0 &&
+    (seatSourceMode === "existing" ? existingThreadId.length > 0 : selectedModelChoice !== null);
 
   return (
     <>
@@ -407,7 +491,7 @@ export function RoomHeaderButton(props: {
           <MenuSeparator />
 
           <MenuItem
-            disabled={operateDenied || modelChoices.length === 0}
+            disabled={operateDenied}
             onClick={() => {
               setTargetProjectId(detail.room.projectId);
               setAddOpen(true);
@@ -420,11 +504,7 @@ export function RoomHeaderButton(props: {
           </MenuItem>
 
           {workingCount > 0 ? (
-            <MenuItem
-              variant="destructive"
-              disabled={operateDenied}
-              onClick={() => void handleStopRoom()}
-            >
+            <MenuItem variant="destructive" disabled={operateDenied} onClick={handleStopRoom}>
               <SquareIcon aria-hidden className="size-3.5" />
               <span>
                 <T>
@@ -436,7 +516,7 @@ export function RoomHeaderButton(props: {
 
           <MenuSeparator />
 
-          <MenuItem disabled={operateDenied} onClick={() => void handleArchiveRoom()}>
+          <MenuItem disabled={operateDenied} onClick={handleArchiveRoom}>
             <ArchiveIcon aria-hidden className="size-3.5" />
             <span>
               {detail.room.archivedAt === null ? <T>Archive room</T> : <T>Restore room</T>}
@@ -453,13 +533,33 @@ export function RoomHeaderButton(props: {
             </DialogTitle>
             <DialogDescription>
               <T>
-                Launch a persistent top-level thread in any registered repository. Multiple seats
-                can share a repo with distinct role names.
+                Launch a new seat thread or attach an existing top-level thread in any registered
+                repository.
               </T>
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <div className="flex flex-col gap-3">
+              <div className="flex items-center gap-1 rounded-md border border-border bg-muted/20 p-0.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={seatSourceMode === "new" ? "secondary" : "ghost"}
+                  onClick={() => setSeatSourceMode("new")}
+                  className="flex-1"
+                >
+                  <T>New thread</T>
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={seatSourceMode === "existing" ? "secondary" : "ghost"}
+                  onClick={() => setSeatSourceMode("existing")}
+                  className="flex-1"
+                >
+                  <T>Existing thread</T>
+                </Button>
+              </div>
               <label className="flex flex-col gap-1 text-xs">
                 <span className="font-medium text-foreground">
                   <T>Role handle</T>
@@ -491,6 +591,8 @@ export function RoomHeaderButton(props: {
                     onChange={(event) => {
                       const next = event.target.value;
                       setTargetEnvironmentId(next === threadRef.environmentId ? "" : next);
+                      setTargetProjectId("");
+                      setExistingThreadId("");
                     }}
                   >
                     <option value={threadRef.environmentId}>{gt`This machine`}</option>
@@ -502,30 +604,82 @@ export function RoomHeaderButton(props: {
                   </select>
                 </label>
               ) : null}
-              <label className="flex flex-col gap-1 text-xs">
-                <span className="font-medium text-foreground">
-                  <T>Repository</T>
-                </span>
-                {isRemoteSelected ? (
-                  <Input
-                    value={remoteProjectIdInput}
-                    onChange={(event) => setRemoteProjectIdInput(event.target.value)}
-                    placeholder={gt`Remote project ID`}
-                  />
-                ) : (
+              {seatSourceMode === "existing" ? (
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="font-medium text-foreground">
+                    <T>Thread</T>
+                  </span>
                   <select
                     className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                    value={effectiveProjectId}
-                    onChange={(event) => setTargetProjectId(event.target.value)}
+                    value={existingThreadId}
+                    onChange={(event) => setExistingThreadId(event.target.value)}
                   >
-                    {projects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.title}
+                    <option value="">{gt`Select an ordinary top-level thread`}</option>
+                    {attachableThreads.map((thread) => (
+                      <option key={thread.id} value={thread.id}>
+                        {thread.title}
                       </option>
                     ))}
                   </select>
-                )}
-              </label>
+                </label>
+              ) : (
+                <>
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="font-medium text-foreground">
+                      <T>Repository</T>
+                    </span>
+                    {isRemoteSelected ? (
+                      remoteProjects.length > 0 ? (
+                        <select
+                          className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                          value={effectiveRemoteProjectId}
+                          onChange={(event) => setTargetProjectId(event.target.value)}
+                        >
+                          {remoteProjects.map((project) => (
+                            <option key={project.id} value={project.id}>
+                              {project.title}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <Input
+                          value={remoteProjectIdInput}
+                          onChange={(event) => setRemoteProjectIdInput(event.target.value)}
+                          placeholder={gt`Remote project ID`}
+                        />
+                      )
+                    ) : (
+                      <select
+                        className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                        value={effectiveProjectId}
+                        onChange={(event) => setTargetProjectId(event.target.value)}
+                      >
+                        {projects.map((project) => (
+                          <option key={project.id} value={project.id}>
+                            {project.title}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="font-medium text-foreground">
+                      <T>Model</T>
+                    </span>
+                    <select
+                      className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                      value={selectedModelChoice?.key ?? ""}
+                      onChange={(event) => setProviderKey(event.target.value)}
+                    >
+                      {modelChoices.map((choice) => (
+                        <option key={choice.key} value={choice.key}>
+                          {choice.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
               <label className="flex flex-col gap-1 text-xs">
                 <span className="font-medium text-foreground">
                   <T>Workspace mode</T>
@@ -538,22 +692,6 @@ export function RoomHeaderButton(props: {
                   <option value="read_only">{gt`Read-only shared directory`}</option>
                   <option value="local">{gt`Local project root`}</option>
                   <option value="worktree">{gt`Isolated git worktree`}</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-1 text-xs">
-                <span className="font-medium text-foreground">
-                  <T>Model</T>
-                </span>
-                <select
-                  className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                  value={selectedModelChoice?.key ?? ""}
-                  onChange={(event) => setProviderKey(event.target.value)}
-                >
-                  {modelChoices.map((choice) => (
-                    <option key={choice.key} value={choice.key}>
-                      {choice.label}
-                    </option>
-                  ))}
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-xs">
@@ -573,12 +711,7 @@ export function RoomHeaderButton(props: {
             <Button type="button" variant="ghost" size="sm" onClick={() => setAddOpen(false)}>
               <T>Cancel</T>
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy || selectedModelChoice === null || !handleInput.trim()}
-              onClick={() => void handleSubmitSeat()}
-            >
+            <Button type="button" size="sm" disabled={!canSubmit} onClick={handleSubmitSeat}>
               <T>Add seat</T>
             </Button>
           </DialogFooter>

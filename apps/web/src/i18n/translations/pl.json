@@ -7041,6 +7041,20 @@
     ["port"],
     " działa na innym komputerze, a przekierowanie portów nie jest dla niego teraz dostępne."
   ],
+  "bdc5baa21f2e4d22": "Relationship...",
+  "b81927f73d1d6ffd": "Edge relationship label",
+  "91bf6215a74b124b": "+ Label",
+  "9c705153a19ca67a": "Group title",
+  "e436cf5f9dd4db21": "Pin",
+  "be472ac4f7387e97": "Box",
+  "2b0e1195319369f1": "Arrow",
+  "0fbf09e0ba691c6c": "Draw",
+  "19bad4b5df83bdf4": "Text",
+  "cbb65f9f5b3c45ca": "Failed to export annotated image",
+  "7ce884a581ebc920": "Exported annotated PNG",
+  "2e62c59865b3cb2c": "Select / Move",
+  "715eb7e9e0ade63f": "Pin note",
+  "effd38f94f9c4f95": "Rectangle",
   "fe1dd442722d35a9": "Nie udało się odczytać stanu linku T3 Connect.",
   "1bd3d2043eeca3bf": "Nie udało się otworzyć magazynu kluczy DPoP.",
   "2921b05cd53a6a10": "Nie udało się odczytać klucza DPoP.",
@@ -7590,6 +7604,11 @@
   "32fc3d65c651252d": "Potwierdź działanie",
   "ba27d9c3929e12cb": "To działanie wymaga Twojego potwierdzenia.",
   "e74139c17fab1fa1": "Potwierdź",
+  "3ac8ed47fe50bd34": "Title",
+  "7d4a55a423dca6c3": "Node type",
+  "cdcf9a00e642c9b3": "Color tone",
+  "43e6d5b948742ed5": "Group",
+  "2863c016a30c6a9e": "Notes (Markdown)",
   "4e1e3ca19a39d805": ["Nowe urządzenie zalogowało się do ", ["environmentLabel"]],
   "eafabd7f251f7a5b": [
     "Nowe urządzenie zalogowało się do ",
@@ -8234,6 +8253,8 @@
   "0d56a11efaf66ce6": ["Nie udało się sklonować ", ["name"]],
   "84d76d3ec5a94203": "Klonowanie nie powiodło się.",
   "6958c12e7c5bf16f": "Ponów",
+  "783ed97f3e64a8c2": "Annotation note",
+  "4d8a2cea6c0edae0": "Add a note...",
   "2722434ea4c58f16": "Nie udało się ponowić klonowania",
   "006696ad3b4cd3fd": "Usuń projekt",
   "f09f5d0ff34c855e": ["Również na ", ["labels"]],
@@ -8611,6 +8632,19 @@
   "5b0640ce2505c260": "Zapisz swoje wyszukiwanie, filtry i kolejność sortowania na tym urządzeniu.",
   "4231c1d78f9753b8": "Nazwa widoku",
   "9eb2dbf6073def42": "Zapisz",
+  "48683d19ae2e33f0": "Taskboard link",
+  "5c6afe5a3571c01c": [
+    "Open task #",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "0873c92c97f73f56": "Unlink",
+  "2d0cd1ba74a2e8e1": "Move to Taskboard (To do)",
+  "cc315b696c28f6db": "Relationship label",
+  "0e2cfa4b5c9e749f": "Connection style",
+  "316309d7ad08ec0e": "Canvas title",
   "bff2cac3aec08574": "Pobieranie…",
   "e0f68c2e11d6a0a1": "Ponowne uruchamianie…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " niezaktualizowany"],
@@ -8741,6 +8775,8 @@
   "90ed733a01d81862": ["Brak aktywnych wątków w ", ["project"]],
   "88ebc386a522f422": "Nie ma jeszcze wątków w tych projektach",
   "cbe7b2d6bc34a814": ["Nie ma jeszcze wątków w ", ["project"]],
+  "d7bae592e451f1b9": "In progress",
+  "2b87c3e61132f437": "Recent activity",
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -9308,7 +9344,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9317,7 +9357,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9326,7 +9370,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9335,7 +9383,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -9343,6 +9395,19 @@
   ],
   "3326a14ee3ac5341": "Dodaj do czatu",
   "54346cbaeca965aa": "Kopiuj",
+  "0f7b0e45428c000a": "Canvas side panel tabs",
+  "40e87b26054f143d": "Close panel",
+  "0084cb0f60dd43b7": "Canvas side panel",
+  "b5d28900b0c962a9": "Image & annotations",
+  "a68fbb25f11e7fce": [
+    "Annotate (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "b7088cd1c566d9c9": "Replace",
   "e210444d674a40d1": "Wklej",
   "c84cb9c747bf311d": "Wybierz wszystko",
   "69ac8e85cf38f12f": "Przejdź do najnowszych",
@@ -9843,6 +9908,8 @@
   ],
   "5c08b15651d839e7": [["shortcut"], ", aby cofnąć"],
   "c9d86f68f5e2e61f": "Cofnij",
+  "beb5e887d05e6b3a": "Redo",
+  "94fc412c2d172650": "Export annotated PNG",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
   "1cb8a5dbdef2d085": ["Clipboard API jest niedostępne podczas kopiowania ", ["target"], "."],
   "7ee89f8b69b18700": ["Nie udało się skopiować ", ["target"], " do schowka."],
@@ -9961,6 +10028,7 @@
     ["target"]
   ],
   "59090cf40cf9148a": ["Przesyłanie odrzucone (", ["status"], ")"],
+  "8c0c607e855ef3a4": "Failed to upload image.",
   "490be4c634be6a14": "Przesyłanie nie powiodło się",
   "7fe7519ff2e6ca4a": "Przesyłanie przekroczyło czas oczekiwania",
   "4cbdf365af1113ef": "Przesyłanie anulowane",
@@ -10228,6 +10296,9 @@
   "516ba3b741c07f77": "Nieprawidłowe dane wejściowe uruchomienia terminala",
   "49413c094f376c9d": "To środowisko nie mogło zgłosić użycia.",
   "78a3c5c5e2ef4710": "To połączenie nie może zmieniać wątków ani projektów.",
+  "249f8f61261f517d": ["Taskboard (", ["count"], ")"],
+  "1c83f660ea16b833": "Taskboard",
+  "2a94c8df80a86eda": "Linked canvas",
   "6299380f954608f7": "Nie udało się dotrzeć do tego środowiska. Spróbuj ponownie.",
   "697606d455431465": "Ten link logowania jest niekompletny",
   "f3232d0fa98c4014": "Zamknij tę stronę i rozpocznij logowanie ponownie ze swojego agenta.",
@@ -10549,6 +10620,84 @@
   "83d23a73a0803165": "Dźwięk niedostępny",
   "7695b309fcb3dad0": "Wideo niedostępne",
   "e97a2d246812a23c": "Obraz niedostępny",
+  "eed40b34eccc92d3": "No note",
+  "0a20da60f4434176": "more",
+  "148d233057f1b536": "Point",
+  "1ae09f2c46be2ae6": "Highlight text to point to an image or node (L)",
+  "bbb646ab4aec078f": "Select text",
+  "355a004dbe5f7ab2": "Drag to highlight a word below to link it to a target",
+  "ca1760f84a234abd": "Node title...",
+  "0b99679d333e6338": "Node title",
+  "314357c3aaa5e6e2": "Remove pointer",
+  "29b30bc91fe8ae36": "Idea",
+  "cd510d9826cff631": "Question",
+  "e6a26e148e451b3e": "Decision",
+  "538fd4721384d6fd": "Note",
+  "5e4ba6ce03a0548c": "Group",
+  "a2abf7c762846f68": "Image",
+  "b32b65fa2a092bf0": "Red",
+  "74a0be10c11e3bb7": "Amber",
+  "1cc0f3ddca490b5f": "Blue",
+  "4765c26f3c0df655": "Green",
+  "5f4606866cf58b5f": "Purple",
+  "4abf97f49abc46b2": "Ink",
+  "d64b34892912ad5c": "Neutral",
+  "4e4973b6396a3008": "Rose",
+  "51f9a3f5a1c7cb26": "Flow",
+  "d018016efa59ce5b": "Conflict",
+  "6e35f9ef9bf19209": "Reference",
+  "dbb12b51e8800496": "Copied agent prompt",
+  "5f8418efc354c60b": "Please select a target thread.",
+  "c977e5593298fef2": "No project is available in this environment.",
+  "e9c5aa5e3da315fe": ["Could not attach ", ["count"], " canvas image(s)"],
+  "2b3d8501bd0d32b4": "Filter threads...",
+  "f90f0350d232b28f": "Filter threads",
+  "7da59d1b3b337744": "e.g. Implement these UI changes directly and run tests...",
+  "b1185db5decceae8": "Send canvas to Agent",
+  "5b8020fde3e8e5ee": "Pre-fills the composer with grounded text pointers and annotated screenshots so you can choose the model or add a note before sending.",
+  "431eab959a9a3c95": "Destination",
+  "35d754499138cb6a": "New thread in project",
+  "017510f7e16622ca": "Existing thread",
+  "fc9bf7499bb981cc": "Target project",
+  "eb9f96eaa89a3fdf": "No projects found in this environment.",
+  "045a205f467fe1ab": "Target thread",
+  "d6bab59aa40ea0f1": "No matching threads.",
+  "37e8aca9f358a91f": "Recent",
+  "8f7ce8a90a2b9c56": "Content scope",
+  "c7cea017a2ff0356": [
+    "Selected (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "fe36778a8f4690cd": [
+    "All (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "033d326aed169060": [
+    "Attach canvas images (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "57e71baedddb65e4": "Extra instruction (optional)",
+  "c3d9de646bcf32af": "Preview prompt",
+  "7943a27613e9c822": "Copy prompt",
+  "a69e0cfa38bd13c8": "Open in composer",
+  "9407414906b71d5c": "Top level (no group)",
+  "0c7711bceabc6621": "Delete node",
+  "5a5ff80756ff4bc1": "Capture context, assumptions, or acceptance criteria...",
+  "1e76eabd177fef58": "Delete connection",
+  "da42de9d92acc5f8": "e.g. leads to, blocks, alternative...",
+  "ebae597c7ee867a5": "What question or system is this canvas exploring?",
   "8ad0c5cca6bc8209": "Wczytywanie obrazu",
   "b0869ddd3f0cf8c2": "To połączenie nie może odczytać plików hosta. Sparuj ponownie z nowym linkiem, aby go wyświetlić.",
   "1651eb07eccaf7ce": [
@@ -10952,6 +11101,23 @@
   "d14a69aabac45068": "Pomniejsz",
   "f4dee37d2c7da429": "Resetuj powiększenie",
   "ed87d2a3b152b0c5": "Powiększ",
+  "f0c2d56181f9bc9f": "Branch annotation as canvas node",
+  "4b6196ebc1fd8dd7": "Delete annotation",
+  "8ac6a4eb00e2b510": "Type label shown on image...",
+  "4d1cd81b7d37d857": "Add note or feedback for this mark...",
+  "e09a36ef3ffd9115": "Unsaved",
+  "5e46c3788a1e6f1e": [
+    "Annotations (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "4f113bb0bc732b3d": "Clear",
+  "7f485d3cbfd284c9": "Clear all",
+  "1180c677139dc8d0": "Click anywhere on the image to drop a numbered pin, or switch to Box, Arrow, Pen, or Text to mark regions.",
+  "93d958c68dada872": "You have unsaved annotations. Discard changes?",
   "5ccfc760cd68a2d6": "Otwórz na pełnym ekranie",
   "2fe2e8bfed08e676": "Strona niedostępna",
   "f66c9318201502e0": "Otwórz na pełnym ekranie",
@@ -10975,6 +11141,7 @@
   "96c3e86b433a1516": "Rysuj",
   "63d4a03aa577bc10": "Narysuj strzałkę (A)",
   "68e178d0ad5e4929": "Strzałka",
+  "cd31b8627ba499b0": "Freehand pen",
   "6d4a636057dee7f2": "Dodaj etykietę tekstową (T)",
   "9af41779502534ed": "Tekst",
   "ab278e51c22e201a": "Usuń linię (E)",
@@ -11039,6 +11206,9 @@
   "d5604fd43cb6d42a": ["Otwórz ten wątek na ", ["label"], ", aby zobaczyć ten element wizualny."],
   "96049c45cbd5f0e5": "Nie udało się wczytać wcześniejszych tur. Spróbuj ponownie.",
   "0014ce0aaf1bd68a": "Tylko do odczytu",
+  "48c2b82db3c1303b": "Copy for AI",
+  "6d9005cd66f9fbf1": "Confirm delete",
+  "7aec7ea34ae65b4e": "Completion receipt",
   "10ca916def8211d4": "Wpisz kod",
   "a446e3bda256c2b3": "Połącz się, aby wejść w interakcję",
   "969a58ef2619f301": [
@@ -11238,6 +11408,120 @@
   "5a0125dd9241cdec": "Wczytywanie…",
   "292cccd1075abd6e": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",
   "893bb44a7b9c9094": "Odśwież",
+  "6776a167eb738369": "Thinking Canvas requires a direct connection to this environment.",
+  "71b9193b58446f0f": "All repos",
+  "5278f385fd9f8bf7": "Connect to an environment to view its taskboard.",
+  "f07860413b4f70bd": "Task closed, but worktree cleanup check failed",
+  "004879109ad12f62": "Cleaned up 1 merged worktree",
+  "3b14691b6dc0f1d7": ["Cleaned up ", ["count"], " merged worktrees"],
+  "38a13ad94d6268f0": ["Kept 1 worktree (", ["reasons"], ")"],
+  "d39e44cd6038890a": ["Kept ", ["count"], " worktrees (", ["reasons"], ")"],
+  "85bb6141e53652a2": [
+    "Cleaned up 1 merged worktree, kept ",
+    ["retainedCount"],
+    " (",
+    ["reasons"],
+    ")"
+  ],
+  "ab6de5adf9df235d": [
+    "Cleaned up ",
+    ["cleanedCount"],
+    " merged worktrees, kept ",
+    ["retainedCount"],
+    " (",
+    ["reasons"],
+    ")"
+  ],
+  "977a7424a438ffab": ["Task #", ["id"], " closed"],
+  "f39ea6857e9eb3be": "Failed to close task",
+  "9f58bacc120bfead": "Removed task",
+  "afca6ab1ef203ce0": "Select task to close",
+  "a6cfc17accdf5040": "Summarize what was completed…",
+  "8ebd5b38adf4fb15": "Select pull request",
+  "80b1c77364c8594f": "Choose linked pull request…",
+  "a9bd8e90ee4ec0ca": "No pull request selected",
+  "e03058a700437810": "Clear PR URL",
+  "d2acde34337d0001": "Clear commit SHA",
+  "56c83ffff6787cf4": "Close & archive task",
+  "c99f1e300782eeda": [
+    "Task #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " was deleted or is no longer available."
+  ],
+  "dcca60fd55610476": [
+    "Task #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is already closed."
+  ],
+  "4785f6bed0ca05a3": [
+    "Task #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is no longer claimed by this thread."
+  ],
+  "fd7ec0819b7570e9": "Task",
+  "f4e34975f7988bff": "Completion summary",
+  "647f10cb52cda205": "Pull request URL",
+  "2b54eec70022af5b": "Auto-filled from thread PR",
+  "1682981a896ef684": "Commit SHA",
+  "8ed7dc988ddb9e3a": "Reading HEAD…",
+  "0b207dbf1cf9f59a": [
+    "Auto-filled HEAD (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "30b38bbcc2dabb3d": [
+    "Use HEAD (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f175470b41ca8385": "Could not send task to Agent",
+  "00947c8c1f9ddb45": "Canvas image unavailable",
+  "ef3974591454c5af": "Could not attach canvas image",
+  "4c2c1063bdbccd98": "Send task to Agent",
+  "fddf6dbe180c5b09": "Could not load task details.",
+  "d79813fc3e7dc9bb": "Claimed",
+  "1aeb83805f59de79": "Claim task for this thread",
+  "50ed63adb24a0a5f": "Attach linked canvas",
+  "1e2669a65f85124a": "Could not load canvas. Choose another canvas or uncheck to continue.",
+  "b5f2da281db3b2cd": "Open in composer to include images. Direct send includes canvas text only.",
+  "12e0b338ef1584df": "Send & claim now",
+  "e34a8e9a52e7bec2": ["Copied ", ["target"]],
+  "90b4f7b247511d54": "Copy thread ID",
+  "a7403abe6217ec70": "No activity recorded yet.",
+  "f5b66663a0e197b9": "Relay #1 · Main thread claimed",
+  "054791d134664730": [
+    "Relay #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Session handoff"
+  ],
+  "bb895c97fc995820": "Commit recorded",
+  "7dc1100421bb79e2": "Progress note",
+  "f6f2ef73168b5f48": "Task parked",
+  "987796c2241442d7": "Closed",
+  "ebae75304c609a49": "Reopened",
+  "fe5d2ae7fa3700c3": "Created",
+  "066217798e6896ad": "Agent",
+  "f66773e8f8474143": "User",
+  "e95bcb4a25bf8de5": "Auto-recovered 1 time",
+  "a3e2dfe21e934aee": ["Auto-recovered ", ["count"], " times"],
   "9c1ae7fa9c9b2d0d": "Wcześniejsze kroki nie są widoczne.",
   "19074843c7d134dc": "Brak transkrypcji.",
   "fa0f26ad5ff3153c": "Otwórz",
@@ -11420,6 +11704,22 @@
   "49414ffb9aed57ab": "Usuń z kolejki",
   "de5c52c3f47ff209": "Wysłane przez T3 Code",
   "ded43a280aed9f20": "Otwórz wątek",
+  "ecb840de2fc249ba": "Pull request",
+  "dc159074d8b809e7": "Close & archive task",
+  "30e728e95ce679a9": [
+    "Note: mutually linked tasks are still open (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "8cfe2880f5a567f1": "Confirm close",
+  "403115f9b777cf48": "Park task",
+  "1a641889dcc8629c": "Confirm park",
+  "38e5d7836b49aa9e": "This paired environment is read-only.",
+  "d40b746d113008f4": "Paired remote: field edits require a direct connection. You can still park, close, reopen, or add notes.",
+  "64deb22882688003": "Linked canvas",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
   "6f0e108a57a89d78": "Pull requesty niedostępne",
   "41a63028636d3638": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać pull requesty.",
@@ -11551,6 +11851,8 @@
       "v": "v"
     }
   ],
+  "c7dafcfc805a46ef": "Token analytics",
+  "5ac1d7a25a54cc75": ["Context window: ", ["label"]],
   "6cfcdea92cfd773f": "Kontrola wersji",
   "913eaa8bec3d6292": "Aby podnieść blok, naciśnij Spację lub Enter. Przesuwaj go strzałkami, upuść Spacją lub Enterem, a anuluj Escape.",
   "aef65e1ba59f67a4": ["Podniesiono: ", ["item"], "."],
@@ -11758,6 +12060,8 @@
   "1cbc8b5db51b4c77": "Scal",
   "9f6da3c4955bdd3a": "Nie rozpoczęto",
   "8e87a705b94895b2": "W toku",
+  "a881f20ee1d07f09": "Mark done",
+  "c91d2d65854a0683": "Park",
   "923f23c203c37117": "Zadania",
   "4cfac1a091aae90a": "Wszystko gotowe",
   "89ff0ce41685e2e8": ["Zwiń zadania, ukończono ", ["done"], " z ", ["total"]],
@@ -11774,6 +12078,11 @@
   "a082cfba804653ff": ["Kontekst: ", ["used"], "% w użyciu"],
   "c881c77ced4aa81e": ["Kontekst: ", ["usedTokens"], " tokenów w użyciu"],
   "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
+  "861d821b6f30ad27": [["used"], " tokens used"],
+  "71f8fddaf46b73eb": [["tokens"], " tokens remaining"],
+  "273155135989a0cb": "1 subagent",
+  "762efad2a58134a8": [["count"], " subagents"],
+  "556e64131c96ebc7": "Click to open token analytics",
   "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
   "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
   "97e259062514b692": ["pozostało ", ["left"], "%"],
@@ -11884,6 +12193,19 @@
   "a5e8accd9ab1ecdd": "Nie udało się scalić z powrotem",
   "23d9cb78e50a71b5": "Nie udało się rozłączyć sesji agenta",
   "4366cec76d6e7174": "Nie udało się zatrzymać subagenta",
+  "13cef6d5da3ffd4b": "AgentTeam task tree",
+  "9b03381fdba8a0b5": "Closed",
+  "d09aeace35e18bda": "Reassigned",
+  "5a3726ae1f86ae20": "Removed",
+  "c4469e6960767f0e": "worktree",
+  "d60b822a84ede718": [
+    "Recovered ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "x"
+  ],
   "82da957e7e4f0b27": "Nie udało się zatrzymać przepływu pracy",
   "7816664d19416de2": ["Scal z powrotem do ", ["parentTitle"]],
   "4573882893fc6858": "Scal z powrotem do rozmowy źródłowej",
@@ -11891,6 +12213,8 @@
   "3e43ba38dc317506": ["Scal tę rozmowę z powrotem z ", ["parentTitle"]],
   "74a75caba8d196d3": "Scal tę rozmowę z powrotem z jej źródłem",
   "70072b424c800470": ["Zatrzymaj subagenta ", ["threadTitle"]],
+  "4d127f720b11958d": ["Task #", ["id"]],
+  "e1a9add9f2a90ffe": ["Close task #", ["id"]],
   "010274c4de338057": ["Pochodzenie · ", ["runningCount"], " w toku"],
   "205aebd39280171b": "Pochodzenie",
   "e9cc11706d0f04d4": "Więcej akcji wątku",
@@ -11911,6 +12235,39 @@
     }
   ],
   "3237699bd13dd4bb": "Zatrzymaj subagenta",
+  "f9ebe576c0d956d0": "Close",
+  "d11979e04bbfa8c0": "AgentTeam task tree",
+  "75f16d657263dc00": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " running"
+  ],
+  "a5a74273af6f0b72": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " attention"
+  ],
+  "ebec9d2abd9b4e3b": "Ad-hoc dispatches",
+  "375dc5ddfc390786": [
+    "Completed (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "ca95bc966ba1f68f": ["Task #", ["id"], " and 1 more task"],
+  "cf573db808415994": ["Task #", ["id"], " and ", ["count"], " more tasks"],
+  "1fcb1ea53f98f30c": [["count"], " tasks in this thread"],
+  "a36ec228768c6403": ["Open task #", ["id"], " in Taskboard"],
+  "9d89fdfa2bce5c15": "Open in Taskboard",
+  "f94b63209ce67b80": "Session tasks",
+  "c5e2574879c83ce0": "Could not start task thread",
+  "01bd847c3c37cd37": "Thread started, but task claim failed",
   "075398ac562d74b0": "Rozłącz sesję agenta",
   "dc702d4d869058ac": ["Nie udało się dodać ", ["name"]],
   "e1aa7836151aae97": ["Repozytorium ", ["name"]],
@@ -12620,6 +12977,10 @@
   "9c010b165435c01c": "Nie udało się skopiować nieudanej wiadomości do schowka.",
   "ae723392915714b5": "Zadanie w tle nie powiodło się",
   "170a65c89426fe11": "Nie udało się uruchomić wątku",
+  "239e84f6933e57da": "Opened pre-filled draft",
+  "3092a1ec9d014f42": "No default model is configured in this environment. Pick a model to send.",
+  "c81876f4307169aa": "Switched to pre-filled draft",
+  "627278c5a95eb516": "Could not launch directly; opened a pre-filled draft instead.",
   "c88afa0588d3f7a7": "Otwórz wersję roboczą",
   "5df7a0256a6d139b": "Przywróć ten prompt po udzieleniu odpowiedzi na pytanie agenta.",
   "5608ecc50b01947d": "Odłożonych komputerów nie można użyć w odpowiedzi",
@@ -13275,6 +13636,11 @@
   "a7f7db481296601d": "Zainstalowane",
   "010a240f0d18e933": "Wersje nie zostały sprawdzone.",
   "ba30007427030d21": "Brak",
+  "da2c47db1e4dca11": "Open canvas",
+  "a87212dee280b4c9": "None",
+  "6915f0376a883d26": "Copied task prompt for AI",
+  "67f7c53b276b5837": "Failed to copy task prompt",
+  "4ca2baf7556ee2af": "Waiting for input",
   "4c34950054e6bfaf": "Skala szarości",
   "4616108b82f69568": "Czerwony / zielony (protanopia)",
   "1d1ad81fc523bcc6": "Zielony / czerwony (deuteranopia)",
@@ -14785,7 +15151,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -15722,6 +16098,121 @@
   ],
   "17d60a07476eb42f": "Recenzenci",
   "ab8222ce9132da09": "Opis",
+  "6715cb4fc222c889": "Quick shortcuts",
+  "1970c01d6096eb5d": "Double-click blank canvas: new idea node",
+  "1fec111d3156a550": "Tab on selected node: branch right",
+  "e59ba014b351b80d": "Shift+Tab on selected node: precede left",
+  "74b12fc88bd83dbb": "Drag handle to blank canvas: branch & connect",
+  "9207a92294a38e24": "Drag & drop or paste (Cmd/Ctrl+V): insert images",
+  "40affb7bf638c03d": "Double-click image node: annotate image",
+  "cc8db40d72c66526": "Press L on selected card: highlight text to point to a target",
+  "e3ffddd750fb1a1a": "Delete / Backspace: remove selected",
+  "718e1a4777e9af80": [
+    "Graph nodes (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "4313449f7f02c7ef": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " edges"
+  ],
+  "bd811548e807ba61": "Double-click the canvas to add your first idea.",
+  "01a6ed939b9ea242": "Semantic Markdown",
+  "860f53fdb9e0a4cd": "Inspector",
+  "26397f57054a529f": "Outline",
+  "02006dea3c7bdfd5": "Failed to redo",
+  "21724f3f76b14c0b": "Failed to undo",
+  "ea3bf0ae9448ed7a": "Failed to update node title",
+  "eacf9958a5c5b74b": "Failed to update node",
+  "7ffecb9fa010981f": "Failed to update edge label",
+  "154015b287553bb6": "Failed to link text pointer",
+  "a9cb35dd0aa585d4": ["Linked “", ["quote"], "” to ", ["target"]],
+  "4434ce297af31f1e": "Failed to delete connection",
+  "1fff08018e527a27": "Failed to insert image",
+  "586df2fd178eb646": ["Pasted image and linked “", ["quote"], "”"],
+  "c77521930b4d2d05": "Inserted image onto canvas",
+  "65294901dccbef4d": ["Inserted ", ["count"], " images onto canvas"],
+  "58a66dc8bb900cb4": "Failed to replace image",
+  "a3ec84bfe27b5125": "Replaced image",
+  "663562bce67e3e85": "Failed to save image annotations",
+  "64bbd16ced02946f": "Saved image annotations",
+  "b48d2dcc626fd3f7": ["Annotation #", ["number"]],
+  "9bf50e639306b797": "Failed to create node from annotation",
+  "b3685cf9aabf1f85": ["Created connected node from annotation #", ["number"]],
+  "1aa8ed6d5ef93be5": "New idea",
+  "8287972b948bfb21": "Failed to create connected idea",
+  "a633b8a34cf2a3f4": "Failed to resize node",
+  "1c7edd01ed6a9a2f": "Failed to save node position",
+  "8d00d410cb4408ae": "Failed to connect nodes",
+  "a8af937aa7e4d6a3": "Failed to branch node",
+  "7d039e28750fb104": "Failed to delete selection",
+  "127a7662d42f7360": "Failed to create idea node",
+  "02858c4771ff0627": "Only image files can be dropped onto the canvas.",
+  "1e8902e64e22c86e": "Failed to create node",
+  "c2cb29128044e0d2": "New group",
+  "9536129cec0551d6": "Failed to create group",
+  "0bb54e791279afe0": "Failed to auto-layout canvas",
+  "fc0200c0fe9c6d33": "Copied semantic Markdown",
+  "fa5012779a5e1854": "Failed to create task",
+  "d3703cfe5fea5fa3": "Task created, but failed to link canvas node",
+  "32aa8a7878b0fa8a": "Added task #{id} to To do",
+  "94b0379fe717eb4f": "Failed to update canvas",
+  "ed9198b163a4fd02": "Failed to delete node",
+  "cdb946e20f13490e": "Failed to update connection",
+  "0fbd6e61237760fb": "Failed to create canvas",
+  "2e9e4eacac5f3a16": "Failed to delete canvas",
+  "f1ec5a277b206376": "Untitled Thinking Canvas",
+  "12e93641f00e9949": "Canvas name (e.g. Architecture notes)...",
+  "7713ef004e5761d4": "Canvas name",
+  "fb5c8f81e8083f72": "Canvas",
+  "c48ffd13f1ca808d": "Active canvas",
+  "edb757163c9aa874": "New canvas title...",
+  "9b4ee87a58e9eded": "New canvas title",
+  "e3d126f80096aa2e": "New canvas",
+  "700ef5e0db386e9b": "Delete canvas",
+  "c88778b6842b4854": "Auto-layout left to right",
+  "af32f9f9645cebfb": "Auto-layout top to bottom",
+  "8feadb8a127bd63e": "Start a thinking canvas",
+  "36068ee1a01443cd": "Map divergent ideas, questions, decisions, and tradeoffs spatially, then share or refine the graph with your agent.",
+  "baaf07d893736ec8": "Create",
+  "828338143547df04": "Delete canvas",
+  "05ef8b9a6213beb9": "Idea",
+  "58c9024be4791706": "Image",
+  "8b91914f78c56c40": "Markdown",
+  "2e886567c709cd94": "Send to Agent",
+  "755f1994c72ff09d": [
+    "Pointing “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”: click an image, mark, or card, or press Cmd/Ctrl+V to paste & link"
+  ],
+  "3caf53717540603a": "Drop images to insert onto canvas",
+  "7fc3a260c776488a": "Double-click to add an idea, drag or paste images (Cmd/Ctrl+V), or press Tab to branch.",
+  "fbd0f82bce20942d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nodes · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " connections"
+  ],
+  "c497f157dd514368": "Double-click: new idea · Drop/Paste (Cmd/Ctrl+V): insert image · Double-click image: annotate",
+  "84350a816ce959a8": "Connect to an environment to view its canvases.",
+  "c80305edc3d3b151": "Image is too large to upload.",
+  "4845c401fdf5a1cd": "Could not read this image file.",
+  "452847dd8889801b": "Failed to prepare image upload.",
   "6c14b6f2efbf820c": "Sprawdź model przewodnika po przeglądzie w Ustawienia → Kontrola wersji i zgłoszenia.",
   "0ca61af04ea4ec60": "Czytanie zmiany...",
   "8ef41b4800721c82": "Pisanie przewodnika po przeglądzie",
@@ -16639,7 +17130,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -16956,6 +17454,10 @@
   "f52752fa2ecef485": "Bieżący",
   "1def7da6605df6de": "Ostatnie wątki",
   "8e36744e6d4d7f62": "Puść, aby otworzyć",
+  "8432a95864cd0d48": ["Preview image ", ["name"]],
+  "b5cd0498b6be92e0": "Whiteboard was updated elsewhere",
+  "3b187c2443897f16": "Failed to save whiteboard",
+  "8278aad54931fae5": "Reload the latest whiteboard before saving again. Your draft is preserved.",
   "8ea93270a64cab1d": "Szukaj w zawartości projektu…",
   "3a69e037cacc240b": ["Szukaj w zawartości plików w ", ["project"]],
   "add8167a1410648f": "Rozróżniaj wielkość liter",
@@ -17418,7 +17920,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -18125,6 +18632,25 @@
   "a3ff891f04a7a07f": "Wybory",
   "0eef76cf8ecee457": "Dodaj wybór",
   "ee21fef822c4f18b": "Nazwa wyświetlana",
+  "74620f8b36866427": "Write scope subpath (optional)",
+  "2675496dc9e26942": "Do not disturb (letCook)",
+  "9bc354e9be3e4a4e": "Override room context rotation policy",
+  "e14341072228aed3": "Warn tokens",
+  "21d89eb5868e3716": "Max tokens",
+  "aa8877460b2770e6": "Warn (%)",
+  "ab225db21ef6edda": "Cap (%)",
+  "5970360ac33bb4a1": "Idle rotate (h)",
+  "5fb1983f11a174fd": "Default context",
+  "7c1a28199d09c85c": "Rotate on new local day",
+  "ddbd679fd36cfbbe": "Save seat",
+  "25f7c87916d5dc5e": [
+    "Linked workflows (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "7ea2b2ddea55aa92": "Opcje pokazywane w composerze",
   "b1137657751dd7f0": "Skopiuj z…",
   "5bcce79726ce6ad8": "Brak niestandardowych opcji. Composer używa domyślnych opcji dostawcy.",
@@ -18248,6 +18774,27 @@
   "d12a179efc5bf053": [["platform"], " niedostępne"],
   "66d57dda38bd60f6": "Nie skonfigurowano na tym komputerze.",
   "f5b66c481aa3e4df": "Edytuj",
+  "39785bcdc315a7c9": "Click to add context and acceptance criteria…",
+  "5ea5e610fc8bc31f": [
+    "Linked tasks (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "8b9686a3d5f3aae3": "No linked tasks yet.",
+  "23a899df3d776ed6": "Link",
+  "18a3c061d387eb82": [
+    "Timeline (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "16062ac4bcd9ab9e": "Note",
+  "55eca92da063a28b": "Log commit",
   "3b20ef0670ae4b0b": "Komputer przez SSH",
   "121ccffacb6b8c6d": "Symulatory Expo",
   "130b55a1410a8030": "Pula Simlock (alfa)",
@@ -19036,6 +19583,10 @@
   "d4345c90894a3220": "Otwórz keybindings.json",
   "e56a8d51219efaa0": "Żaden skrót nie pasuje do Twojego wyszukiwania.",
   "30744965b7824336": "Wyłączone",
+  "d214ea6f26024cf5": "Handoff",
+  "d86d6a01b44b3584": "Clean",
+  "3f225cccb28ff1cd": "paused",
+  "f3af0c5029b7f123": "unknown",
   "67b629d0f2dcabdb": "Kiedy o to poproszę",
   "7649181bd2173f19": "Automatyczne",
   "a0027242afc82925": "Agenci nie wysyłają zespołowi T3 żadnych informacji zwrotnych.",
@@ -19497,6 +20048,75 @@
   "111a44209dc6e701": "Usuń",
   "daafb41c2b3c066f": "W pliku workspace",
   "2c5c798252f91fdc": "Dodaj",
+  "b180dbe54efbe06c": "Failed to reopen task",
+  "ed010a262633ca96": "Done tasks",
+  "0cf54fdb1350193f": "Close done drawer",
+  "422227b8b91d8059": "Filter completed tasks…",
+  "51637acecfea708d": "Filter completed tasks",
+  "31f1104a4b2015d4": [
+    "Done (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "c18fc739749b5a07": "No completed tasks yet.",
+  "d120e06612b46b4f": "No completed tasks match this filter.",
+  "182049c015041be2": "Reopen",
+  "e71c2a2cff53ddaf": "Checklist item",
+  "10075200cd33f3b6": ["Done: ", ["count"], " (", ["pct"], "%)"],
+  "ff42d002772659db": ["In progress: ", ["count"], " (", ["pct"], "%)"],
+  "bc75a00e77064fd5": ["To do: ", ["count"], " (", ["pct"], "%)"],
+  "d9d68fc8f5eaa9ec": ["Parked: ", ["count"], " (", ["pct"], "%)"],
+  "ec0c36f942211140": "Taskboard overview",
+  "a657da459413e304": "Status distribution",
+  "b6ab4c3c0ec4bbdc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% done"
+  ],
+  "e4da5b135313dd2d": [
+    "In progress ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "0156a366f36aae27": [
+    "To do ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b5cfafc908e2efb1": [
+    "Parked ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "baff50e5e4121a66": [
+    "Done ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1a90fed3726dece6": "Task title cannot be empty",
+  "77b57dacd3388f5e": "Drag-and-drop reordering is only available on directly connected environments.",
+  "c28a22c514770abc": "Failed to reorder task",
+  "6b88239955730c95": "Task marked done",
+  "28080befe3c7be78": "Task parked",
+  "8f0f6d341ce6dc77": "Task resumed",
+  "a14cd05459c6a7aa": "Board breadcrumb",
+  "bc69f30b1720f2d4": "Board workspace mode",
+  "3688801fe00570e4": "Refresh remote taskboard",
+  "73f09a69bf1746a1": "Search tasks (/ to focus)…",
+  "5ab64f8f5ef464a3": "Search tasks",
   "7e4d1ce9725c2327": "Śledź repozytorium lub folder w dowolnym miejscu na komputerze tego projektu.",
   "477d4252dc7c3df4": "Ścieżka folderu",
   "d00aa47a947923ee": "Wczytywanie folderów…",
@@ -21829,6 +22449,9 @@
   "2c7c50c2fa083703": "Usuwaj stare rotowane logi",
   "9b4cb2120752a649": "Usuwaj nieaktywne rotowane pliki logów po tylu dniach. Bieżące logi są zachowywane.",
   "80d58a3fd4e4212a": "Projekt",
+  "39bbd757e4977de7": "Next step",
+  "115ed9380b286178": "Park reason",
+  "2cd865c76bcf6a99": "Background & notes",
   "de770505be25f1ff": "Folder",
   "ada7b9a4d96959d2": "Wątek",
   "3c0300c97b7abfeb": [
@@ -21895,6 +22518,13 @@
     }
   ],
   "97585565390197f6": "Odrzuć",
+  "ec46b2ebb9dd61bf": "Save annotations",
+  "1970931ce6a46727": "Shortcuts: V Select · P Pin · R Box · A Arrow · D Pen · T Text · Del Remove",
+  "bc892ce13b5aeea9": "Image title...",
+  "460420ef3af2a9ef": "Image title",
+  "17aa0e6a92feb8db": "Created by agent",
+  "c7a8e1ec3d44e3f0": "Annotate image",
+  "e55e993c46080291": "Annotate",
   "9d751177d2dfe094": "Połącz",
   "1be0173cb31a7f78": "Użyj tego",
   "55691ca2a2110600": "Tytuły wątków i inny generowany tekst",
@@ -22061,6 +22691,8 @@
   "e0b808b15d869b20": "Dopasowania wyszukiwania",
   "4afab85ec995a8cb": "Bieżące dopasowanie",
   "5933fca88a9e6e44": "Kontekst",
+  "391d2c7329e76869": "· 1 subagent",
+  "5f493f2db94227df": ["· ", ["count"], " subagents"],
   "a304b478ac9d5bd6": "Tło paska bocznego",
   "93bcc448d9f131d0": "Kontrolki paska bocznego",
   "5351d8c32e601f49": "Zaznaczenie paska bocznego",
@@ -23071,6 +23703,8 @@
   ],
   "edb38fdc9f7c97fa": "Niewysłany szkic",
   "90a349d827d1dcf5": "Odrzuć szkic",
+  "306c2fb1bfb2b96b": "Workspace environments",
+  "8d156a61d92b997c": "All",
   "849be05c37ee95a4": "Przeciąganie folderów wymaga aplikacji desktopowej",
   "02851d34961b46f1": "Przeglądarki nie współdzielą ścieżek folderów. Użyj Dodaj projekt, aby wybrać folder.",
   "559c03ba240f117f": "Serwer tego komputera nie jest jeszcze połączony",
@@ -23193,6 +23827,10 @@
     ["usage"],
     ", gdy ta maszyna jest przeciążona. Zatrzymanie go pomoże pozostałym."
   ],
+  "3d5dab3f58636fe7": "Started by me",
+  "e948415ac435fa51": "Started by agent",
+  "a5c510be6394cee8": "All threads",
+  "895389ceb397cd21": "Thread origin",
   "1e873c0ae926ec7a": [
     [
       "count",
@@ -23804,6 +24442,7 @@
   "acf04563f65f2f57": ["Jasność ", ["value"], "%"],
   "9c015d3d034316cb": "Użyj klawiszy strzałek, aby dostosować zaznaczoną wartość. Przytrzymaj Shift, aby uzyskać większe kroki. Użyj Home i End dla wartości minimalnej i maksymalnej. Naciśnij Tab, aby przełączać się między nasyceniem a jasnością.",
   "d1e37949be64f38d": "Zamknij",
+  "ec1af48d5e4b8c8b": "Failed to load image",
   "38f796092bf8ccab": "Zamknij",
   "01b207e2441ffb52": "Pokaż panel boczny",
   "5cf7212ba26f2046": "Zmień rozmiar panelu bocznego",
@@ -23820,6 +24459,41 @@
   "4e3651869ea68676": "Postęp konfiguracji",
   "e7bc1ae8c3cc7ad1": [["step"], ", krok ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", krok ", ["number"]],
+  "bbf9f5a5d342a7f1": "Session token analytics",
+  "ba124978d2310929": "Current session",
+  "da1deb2d9e98853b": "View full root thread tree",
+  "eaadd3bf9eebc945": "Token scope",
+  "851248540868a961": "Refresh token analytics",
+  "71fcf6af1db8af7d": "No thread selected",
+  "4bfcc4cb29192952": "Open token analytics from a thread to see its session and subagent usage.",
+  "97879897ea94ee13": "No token usage recorded for this thread yet",
+  "ee0d2df34363731e": "Run a turn in this session, then reopen token analytics.",
+  "939a41683cbf7436": "Session totals",
+  "0899e92869f142b6": "Total tokens",
+  "d107ca52c2c5a5a2": ["Main session ", ["tokens"]],
+  "ebac8a2909a9cac2": ["Subagents ", ["tokens"]],
+  "0e01074cc43f8d7d": "Estimated cost",
+  "fdbf415349bcc3d1": "No cache activity",
+  "cb3f90c001dbbb3d": ["Cache hit rate ", ["rate"]],
+  "4d0faf2563e00c90": ["Cache savings ", ["cost"]],
+  "1979e2914012eaf4": "Pricing unavailable",
+  "5f90da685bbc0cbf": "Some models unpriced",
+  "80ab908ede3f0218": "Cached pricing",
+  "688ec24168ccd3e6": "No context data",
+  "7d4fa40e4976c269": ["Peak ", ["tokens"]],
+  "4d69e4030046dc9d": "Turns and subagents",
+  "80a924c5cb3a9d87": [["measured"], " of ", ["total"], " measured"],
+  "ba55f44d523629c3": [["total"], " subagents, ", ["active"], " active"],
+  "eda926d112e4fc91": "Token types",
+  "c5fb0e36358eab27": "Session vs subagents",
+  "e735c4bbda2368b6": "Session and subagent tree",
+  "625bceee9e46845e": "Filter by origin",
+  "1cb06e1c45990a64": "Sort sessions",
+  "3b876f74b68a8ee2": "No sessions match this filter.",
+  "8b568ebbfed2d6c8": "Turn usage",
+  "a9e71319895611ce": "No turns recorded for this session.",
+  "6c9aa89730dc32f3": "By model",
+  "bb249803dbbef80c": "No model usage recorded.",
   "8d802467f2a7f93b": "Pokazać użycie agentów?",
   "7722abfa18e471c0": "T3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "d0eb90f0a42166b7": "Nie zezwalaj",
@@ -23901,8 +24575,10 @@
   "8bd6f07136317c8f": "Żaden dostawca w wybranych środowiskach nie raportuje limitów subskrypcji.",
   "2bebb2c9c65ced7b": "T3 Code nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj.",
   "d57eef71f53204b9": "Koszt",
+  "0a5c2d1a03876bbb": "Turns",
   "794c799ae95f95cd": "Bez ceny",
   "f22f04439026c7a9": "Tokeny",
+  "1adfdd96198cbffa": "Cache hit rate",
   "ccc3d1ee721610e0": "Za 1M tokenów",
   "d2ab31a194e6bdba": "Trafienie w cache",
   "b8edb943bfbbf168": [["share"], " kosztu"],
@@ -23996,6 +24672,7 @@
     ]
   ],
   "6595ad358d877e28": "Filtruj środowiska",
+  "191edde303b26f63": "Workspace environment",
   "05df841368f3c7ec": "Niektóre środowiska nie mogły raportować użycia",
   "d66fb5526257009b": "Skanowanie…",
   "9e0cde6ba449c59f": "Gotowe",
@@ -24085,9 +24762,28 @@
   "c11edf3b18611877": "Koszt godzinowy według dostawcy",
   "b29c533ced7a7884": "Dziennie przetworzone tokeny według dostawcy",
   "5785fd3d7b2b3e8d": "Koszt dzienny według dostawcy",
+  "b9f60e6d58c15d2b": "Other subagents",
+  "1a25c39c9dcbfb6a": "Some turns report partial usage.",
+  "f3fd5b03511708d2": "Some sessions report no usage.",
+  "ca9156c2f0807edb": "Some context figures come from a snapshot, not turn usage.",
+  "3750c788e9868577": "Some workflow figures come from a summary.",
+  "da0ed85943d90fc4": "Some subagents run on a remote environment.",
+  "cc61c0e08d01bcfe": "All",
+  "1aca617d7bf65114": "Remote",
+  "9af30506fb3e6f7c": "Time",
+  "fdb1f67b1b154fe2": "Root",
+  "958b3266afb45674": "Complete",
+  "19f5400af7eb10ec": "Partial",
+  "547a04026e556bbb": "Transcript",
+  "1a4e3ff2d464577b": "Context snapshot",
+  "3df521cf7a56ac49": "Workflow summary",
   "5012753505e77a68": "Wejście",
   "28b61d66af6934a2": "Odczyt cache",
   "8a51da6d48b38844": "Zapis cache",
+  "180a160f89d51b43": "Source",
+  "e5dadc6333874209": "Usage by model",
+  "e4c6c0eb9e7e0682": "Main session",
+  "e050f4aa371e7fb9": "Total",
   "0d0ebe731397aaf5": "Wyjście",
   "df402692553d8fd4": "Pozostałe wyjście",
   "d1d1a52cef61e4ec": "Standard",
@@ -24366,6 +25062,28 @@
   "b64bad46b0393fcc": "czytaj uruchomienie",
   "8779da9f65deb1b4": "filtruj",
   "115c69de3202f664": "Otwórz",
+  "66803b61e39fa960": [
+    "Handoff card · @",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1c0c2c17d63f03bb": "Structured state preserved across context rotations for this seat.",
+  "7b9c4b3ab27366b3": "Last rotation reason (read-only)",
+  "5feabd9a175cfd1a": "Constraints & guardrails",
+  "d08f17bcabe1bad5": "In progress & blockers",
+  "45703f411669b5df": "Completed & decisions",
+  "0969a5a1c7342c54": "Artifact paths (one per line)",
+  "61555abe3552c82d": "Save handoff card",
+  "178e652f3b89735e": [
+    "Edit seat · @",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9738094ff82720bc": "Adjust display name, focus, write scope, and seat-level context policy.",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -25276,6 +25994,11 @@
   "7fb7ec3e37bcad13": "Nie udało się zapisać. Spróbuj ponownie.",
   "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
   "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
+  "583183e214a1dc61": "Taskboard columns",
+  "451fd016ffe92bd5": "Thinking Canvas",
+  "6de58af58e4245cd": "Taskboard",
+  "a3c5fbbc8ec69dd9": "Taskboard",
+  "d07bd628830aa318": "Canvas",
   "17465962a6b31078": "Brak pasujących zarchiwizowanych wątków",
   "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska.",
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
@@ -25462,8 +26185,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -25487,11 +26223,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",
@@ -25640,33 +26386,74 @@
   "db97f5806fa2df30": "Zgłoszona nazwa",
   "81fdc6d37e82eb5d": "Project room inbox",
   "2156c6c0b5cce2ed": "Enter a role handle",
+  "a213cdd512716efd": "Select an existing thread",
+  "10523024f667a85f": "Enter target project ID on remote machine",
+  "d4c62ea241981188": [
+    "Interrupted: ",
+    ["interruptedCount"],
+    " · Queued cancelled: ",
+    ["cancelledQueuedCount"],
+    " · Workflows cancelled: ",
+    ["cancelledWorkflowCount"]
+  ],
   "e575745f6c24ee8a": "here",
   "ed868a43568dcf79": "lead",
+  "5c85357c91dd5492": "offline",
+  "d5df338e95b554a5": "paused",
+  "4da693f74addcb7e": "working · will queue",
+  "1258e04bd8c31736": "working",
+  "69c8e2bda99d6ccc": "error",
+  "3c1b6875924fb1ce": "read-only",
+  "6aa4d14dd7fc78c5": "Room seat",
   "fcf5f5998d4ffebb": "worktree",
   "e99eeaa9f583de41": "RO",
   "de87bc7f852428d6": "e.g. director, reviewer-1",
   "ae016c3af649426b": "One-line focus for this seat",
+  "db9693fbfcd6ee17": "Select an ordinary top-level thread",
+  "086d4384bb15ab6b": "Remote project ID",
   "36afd0e422a83e7a": "Read-only shared directory",
   "68cc5d7fa6bde5c8": "Isolated git worktree",
   "8e5742d81815762c": "Sent only to this seat without waking the lead",
   "b5b1d99fca6198ca": "Start room",
   "18df81c12438eff4": "Create a project room with this thread as the lead",
-  "b2ef89582ba741f0": ["Room · ", { "i": 1, "v": "v" }],
+  "b2ef89582ba741f0": [
+    "Room · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "645c23ea9d4f55e2": "Room seats",
   "c659e319ca6dcbaa": "Add seat",
-  "0e9db47c783aa8ce": ["Stop room (", { "i": 1, "v": "v" }, ")"],
+  "0e9db47c783aa8ce": [
+    "Stop room (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "67b1605df57e602d": "Archive room",
   "9e4f0878fee6a0e0": "Restore room",
   "8eab6324f1a8d4ba": "Add room seat",
-  "3362fee609532940": "Launch a persistent top-level thread in any registered repository. Multiple seats can share a repo with distinct role names.",
+  "c0a533f6369d6088": "Launch a new seat thread or attach an existing top-level thread in any registered repository.",
+  "aed763efb0a6d555": "New thread",
   "8106e9307ec618de": "Role handle",
   "7ba1b209441c82d9": "Responsibility",
+  "cc5d2f5ce8ee576e": "Environment",
   "73cda1943e40ce5d": "Workspace mode",
   "0b5338e783d1104e": "Initial message (optional)",
+  "d371c120b695a152": ["Handoff card saved for @", ["name"]],
+  "6a0072acec0f4ea5": "Approval limits, forbidden actions, style rules",
+  "1c4e7c0aef9d9f15": "Current step, open issues, next concrete action",
+  "efcebb77d2e86c3d": "Finished milestones and key decisions",
+  "4d6c794fe72227d8": "path/to/artifact.md",
+  "99cedc36bfd84168": ["Updated seat @", ["name"]],
+  "3ce4e0c99831d221": "e.g. apps/web",
   "16935ae891cb6831": "Mark room summaries read",
   "d1bd69a5bfa7946a": "worktree",
   "c2c5f08db72d615a": "read-only",
-  "d737518724c8b198": ["Remove seat ", ["name"]],
+  "baf652a1cd65b2aa": ["Seat actions for ", ["name"]],
   "d99bb97504b3abd1": "Waiting",
   "1aa051c933da3988": "Error",
   "7338616bae7e9dd6": "Stopped",
@@ -25676,57 +26463,249 @@
   "aa961e7018d41e45": "Open seat",
   "df20d45c44c1d604": "Respond",
   "7b0aa21dde485b57": "Open",
+  "532b3a61b0683f2b": "Tokens by turn",
+  "f09456ed62497b5f": ["Turn ", ["turn"], ": ", ["tokens"]],
+  "79be84f09370531d": ["Turn ", ["turn"]],
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
+  "0de2d4bb5d4f4472": ["Context ", ["percent"]],
+  "ded6586001c737e3": "Usage by turn",
+  "17378027b9fb3885": "Turn",
+  "84f46bbfb6d142e3": "Input",
   "09bc1170f7c93445": "Project room inbox",
   "3f306daf0fa1fe75": "Waiting for me",
   "1bdc89d6c442ca1f": "Blocked or failed",
-  "583c999eced6e574": ["Seats (", { "i": 1, "v": "v" }, ")"],
+  "583c999eced6e574": [
+    "Seats (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "08dce8088191fa22": "lead",
+  "de7d61eac62ac0f4": "offline",
+  "d752047e3a45e9ec": "connecting",
   "362d732673147cf3": "Turn summaries",
-  "62f0feebe5e2a385": ["Send directly to @", ["name"]],
   "7483f232124b73b2": "selected",
-  "1ed94f04f9828ddc": "direct",
+  "4aa4dbcc03d85abf": "Room title cannot be empty",
+  "3ef7fcb04ec8612a": "Failed to save room settings",
+  "6dbc157d55ae9077": "Failed to save room lead protection",
   "00acb2b283622243": ["Sent to @", ["name"]],
   "6b3ca897228cbc00": "local",
   "852a9205474164cf": "Local project root",
   "45205940c116662b": "local",
   "201d23b39a70d0df": "Resume",
+  "a27342835970a36d": "Copy prompt for AI",
+  "8f2d2ae2bd5e7b33": "Direct connection required to start a thread",
+  "b5f0713a9e982fd8": [
+    "Parked: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "51bdb9fcdadfd1b1": [
+    "Next: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "afee922a562a9ed1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " relays"
+  ],
+  "fa6a8d517b3e3e18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " commits"
+  ],
+  "04e057e3023c7127": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Needs push"
+  ],
+  "619cbb610ee26f64": "Start",
+  "6bc19991cf88d121": "Continue",
+  "91c0f6fc47be4f68": [
+    "Waiting on #",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8425cf4e8c4fe93f": [
+    "Waiting on #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " +",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "e38159df1180fc0d": [
+    "Mutual #",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8960aedd8553ccd0": [
+    "Mutual #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " +",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "b96664b301d1cdff": [
+    "Related ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ef7488cb40d22f93": "Quick add to-do (supports @repo title)…",
+  "1b7b261aa345d0b0": "Quick add to-do",
+  "4b913c7d6bac5048": "Add task",
+  "b2cb7f3819e8b980": "To do",
+  "d253c334a4c485bf": "In progress",
+  "2b1a9376c6d7c750": "Parked",
+  "1a6c01e351d94fa2": "No queued tasks. Add one above or drag cards here.",
+  "c81a802dbe2d411c": "Nothing in progress yet. Click Start on a to-do card.",
+  "96d2cc36f43db2b7": "No parked tasks right now.",
+  "e28620d739dabd57": "To do",
+  "9f6c523d5c8281ea": "In progress",
+  "ac3e7940398962e8": "Parked",
+  "c46f3514848529c3": "Task update failed",
+  "43e4d69ab8c63e7e": "Switching between To do and In progress is only available on direct connections.",
+  "2f7b6b246175e840": "Deleting tasks is only available on directly connected environments.",
+  "980412fa12c55cb2": "Copied commit SHA",
+  "b70f86dda50f8f24": "Auto match by repo or Scratch",
+  "a7c4adbccd99b157": "Delete task",
+  "298a902fb2d65eaf": "This paired environment is read-only",
+  "f97be7b0ecb23413": "Deleting tasks is only available on directly connected environments",
+  "733ec3a2a07db977": "Close drawer",
+  "8b050c111e864441": "Task title",
+  "7c52df02ecb3e0a8": "Task status",
+  "58d96f858d4450b5": "Completion summary (required)…",
+  "eba17f6f256a39d0": "Completion summary",
+  "993a5260ffbaa4a1": "PR URL (optional)",
+  "de16c784b97678eb": "PR URL",
+  "b71de2eca5071af6": "Commit SHA (optional)",
+  "f6948c84154cd3fb": "Commit SHA",
+  "24893d653e3f12f3": "Reason for parking (optional)…",
+  "5a1795110ad7f479": "Reason for parking",
+  "191133a667ec3ca7": "e.g. t3code",
+  "a846f23c2ade44dd": "Concrete next action…",
+  "9c71758d51ddf284": "Why is this paused?",
+  "a97d537e662f830b": "Describe context, constraints, or acceptance criteria…",
+  "d422df81ad981462": "Remove linked task",
+  "401cdce9d70ce727": "Link relationship",
+  "f3a47f83516118ad": "Blocked by",
+  "4ab4047025055865": "Mutual",
+  "563ee2f692cce6c1": "Related",
+  "274b7db72fa4172d": "Target task",
+  "4ff44af91cbedf91": "No other tasks available",
+  "0abfbd9faa06e3b7": "Select task…",
+  "aad4a7da2f38b817": "SHA",
+  "8e2dafe2eb276081": "Commit message or summary…",
+  "a7d1a8b15194abb9": "Add progress note…",
+  "a53cde5f13fb8166": "Activity message",
+  "003808e1ba6b0160": "Blocks",
+  "0e270996b7e73d3f": "Task not found.",
+  "4f8394b3ac059796": "Paired",
   "51ab1bcf5e233ee0": "No whiteboard notes yet",
   "dbba8cb5e71cc4bf": "Shared room goals, decisions, and handoff guidelines",
   "2418e32afde270c2": "Collapse",
   "9d09a11ff4697af5": "Expand",
   "e2bda821ef66044b": "View process",
   "44f346445cb11ebd": "Whiteboard",
+  "444bf7b568f507b3": "Reload latest",
   "d23c850963e6e347": "Save whiteboard",
   "dbd6f4ac8d826f57": "Room paused",
   "977e5e4940fbc7a7": "Room paused: new agent wakes and workflow starts are blocked",
   "b5d8e704cf09abec": "Room settings",
-  "480a43b2f1936ef1": "Configure wake policies, context rotation limits, pause state, and seat handoffs.",
+  "ca6bafcb42af2479": "Configure room rules, presets, context rotation limits, pause state, and handoffs.",
   "5198cdbdeb323fe7": "Room is paused",
   "a0e01f33472dfbf9": "Pause room",
+  "2974fbe3334b9b09": "Room title",
+  "7788e509a90b5681": "Room rules",
+  "28b7ac035bab5c5c": "Workflow preset",
+  "1cd485b25a8d5909": "Standard",
+  "e2c0aa4d57e936a8": "Auto production",
   "4330f430e2452df1": "Wake policy",
   "ba3b53cfe276153f": "Relay hop limit",
+  "348a02255ffb5eff": "Default dispatch context",
   "4d19ace25972d03f": "Do not disturb room lead (letCook)",
-  "2c306ccd1413b00f": "Max context tokens",
-  "199d8a9b30926c97": "Window cap (%)",
-  "1c0b0073be05cf0f": "Idle rotate (hours)",
+  "61fd9fbf81aaa613": "Rotate context on first task of a new local day",
   "112803386b899e58": "Manual seat handoff",
   "dca849189dd04630": "Handoff card",
+  "47cf20d7f359d4e4": "Edit seat",
+  "214f7f4411da28c3": "Hand off with card",
   "d168915241bb2dc9": "Clean start",
+  "7c2984abca4fbb1e": "Remove seat",
   "d1401da889332862": "Save settings",
   "554a9bf286e6da40": "Room attention items",
   "76a9043ea48cf2d6": "Working room seats",
+  "9c86ba61e6e02019": "RO",
+  "15d7021631ed9a38": "Local",
+  "b865c91e6da957d0": "Worktree",
   "6e1cf7870eb5af9c": "Paused",
   "71ca7490d8842f48": "No room messages yet. Send a message below to @lead or any seat.",
+  "7402f47b61f17a5d": "Back to bottom",
   "be6637f1538ae755": "Some room seats failed to stop",
+  "2ddb6c9532aa470e": "Room stopped",
   "7c20c8e5f0afd25d": "Back to room chat",
   "9a75f9c7c4563673": "Group chat",
   "004854e470af0d8e": "Execution details",
-  "8a589e980961122a": [{ "i": 1, "v": "v" }, " seats"],
+  "8a589e980961122a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " seats"
+  ],
   "6848686ec40ee487": "Pause",
+  "c31d302b734ae98f": "Pause new dispatches",
+  "e15ab9bc93a65bc1": "Blocks new agent wakes while keeping active runs going.",
+  "1e9e92b6b06dcd7a": "Confirm pause",
+  "22846f707d082550": "Stop all",
   "8a135e63b19b5636": "Settings",
+  "56cfc437a30af81c": ["Send directly to ", ["target"]],
+  "9d094d729c7c97e6": "waiting",
+  "2b974757723a51e0": "stopped",
+  "3b2e3b88ae1513d6": "idle",
+  "88426bdc2f51003e": "paused",
+  "bb613f78bfb2c75a": "queue",
+  "bdcfe38f521cd3b8": "busy",
+  "40c8457f109fad29": "RO",
   "099cc66f90ed4da3": "Room settings saved",
+  "82568c94cec8301e": "Failed to resume room",
   "6091999188f0b460": "Room resumed",
+  "79f03b353f927d0f": "Failed to pause room",
+  "0041f897d5a9bf1a": "Failed to hand off seat",
+  "3e3c5b5f4342442a": ["Handoff completed for @", ["name"]],
+  "e3320e4b68c986d2": ["Handoff started for @", ["name"]],
+  "b0da61d5b00db4b6": ["Handoff queued for @", ["name"]],
+  "2addabdc23047df8": "Shared collaboration rules, approval boundaries, and routing norms",
   "16b1573615e31864": "Room paused",
+  "e0f24f154a97afcd": ["Failed: ", ["failed"]],
+  "153f97e7abe45c6b": "Emergency stop completed with issues",
   "bdadbdc581358f71": ["Clean session started for @", ["name"]],
   "bd0e58d479158dac": ["Handoff requested for @", ["name"]],
   "9ba5716869682a6d": "Optional pause reason",
