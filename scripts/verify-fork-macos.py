@@ -5,6 +5,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -82,25 +83,104 @@ def bundles(app, runtime, env):
                 "App and runtime entry points differ")
 
 
+def connect_state(status):
+    if not isinstance(status, dict):
+        return "unknown", "unknown"
+    auth = "ready"
+    for field, expected, label in (("revoked", False, "revoked"), ("desired", True, "disabled"),
+                                   ("authenticated", True, "signed out"), ("linked", True, "unlinked")):
+        if status.get(field) is not expected:
+            auth = label if isinstance(status.get(field), bool) else "unknown"
+            break
+    reach = status.get("reachability")
+    if not isinstance(reach, dict):
+        return auth, "unknown"
+    network = reach.get("status")
+    if network not in ("reachable", "unreachable"):
+        return auth, "unknown"
+    cause = reach.get("cause")
+    if network == "unreachable" and cause in (
+        "no_connector", "connector_not_running", "connector_not_ready", "timeout",
+        "edge_unreachable", "origin_unreachable", "dns_failed", "not_linked",
+    ):
+        network += " (" + cause + ")"
+    return auth, network
+
+
 def authenticated(status):
-    return (status.get("authenticated") is True and status.get("desired") is True
-            and status.get("linked") is True and status.get("revoked") is False
-            and (status.get("reachability") or {}).get("status") == "reachable")
+    return connect_state(status) == ("ready", "reachable")
 
 
-def check_connect(executable):
+def probe(executable, timeout):
     try:
-        result = subprocess.run([executable, "connect", "status", "--json"], timeout=15,
+        result = subprocess.run([executable, "connect", "status", "--json"], timeout=timeout,
                                 capture_output=True, check=True)
-        return authenticated(json.loads(result.stdout))
-    except (subprocess.SubprocessError, ValueError, OSError, AttributeError):
-        return False
+        return connect_state(json.loads(result.stdout))
+    except subprocess.TimeoutExpired:
+        return "unknown", "unknown (status command timed out)"
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return "unknown", "unknown (status command failed)"
+
+
+def verify_connect(seconds, executables):
+    deadline = time.monotonic() + seconds
+    if seconds:
+        print(f"Connect: waiting up to {seconds}s.", flush=True)
+    previous = {}
+    while True:
+        for name, executable in zip(("runtime", "launcher"), executables):
+            remaining = deadline - time.monotonic()
+            if seconds and remaining <= 0:
+                break
+            state = probe(executable, min(15, remaining) if seconds else 15)
+            if previous.get(name) != state:
+                print(f"Connect {name}: account={state[0]}, network={state[1]}", flush=True)
+                previous[name] = state
+            if state != ("ready", "reachable"):
+                break
+        else:
+            return True
+        if not seconds:
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            print(f"Connect: verification timed out after {seconds}s.", flush=True)
+            return False
+        time.sleep(min(3, remaining))
+
+
+def keychain_status(pid):
+    # Read only prompt outcomes for this desktop process. Never query a stored item.
+    if not re.fullmatch(r"[1-9][0-9]*", pid):
+        return "unknown (no desktop PID)"
+    predicate = (f'process == "securityd" AND eventMessage CONTAINS "T3 Code Fork.app({pid})" '
+                 'AND (eventMessage CONTAINS "keychain prompt" OR eventMessage CONTAINS "user approved" '
+                 'OR eventMessage CONTAINS "user denied")')
+    try:
+        events = subprocess.run(["/usr/bin/log", "show", "--last", "10m", "--info", "--style",
+                                 "compact", "--predicate", predicate], capture_output=True,
+                                text=True, check=True, timeout=5).stdout
+    except (subprocess.SubprocessError, OSError, UnicodeError):
+        return "unknown (system log unavailable)"
+    outcome = "unknown (no recent prompt recorded)"
+    for event in events.splitlines():
+        if "displaying keychain prompt" in event:
+            outcome = "prompt shown (outcome unknown)"
+        elif "user approved" in event:
+            outcome = "approved"
+        elif "user denied" in event:
+            outcome = "denied"
+    return outcome
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "bundles":
         bundles(*map(Path, sys.argv[2:]))
     elif sys.argv[1] == "connect":
-        sys.exit(0 if check_connect(sys.argv[2]) else 1)
+        sys.exit(0 if probe(sys.argv[2], 15) == ("ready", "reachable") else 1)
+    elif sys.argv[1] == "connect-pair" and len(sys.argv) == 5:
+        sys.exit(0 if verify_connect(int(sys.argv[2]), sys.argv[3:]) else 1)
+    elif sys.argv[1] == "keychain":
+        print("Keychain:", keychain_status(sys.argv[2]))
     else:
         raise SystemExit("Unknown verification mode")

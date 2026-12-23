@@ -131,7 +131,7 @@ desktop_pid() {
     { pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); if ($0==app) print pid }'
 }
 
-verify_live() {
+verify_desktop() {
   local info pid
   info=$(launchctl print "$SERVICE_TARGET") || return 1
   [[ "$info" == *"state = running"* && "$info" == *"program = $TARGET_DIR/t3"$'\n'* ]] || return 1
@@ -142,6 +142,31 @@ verify_live() {
   # Require a live desktop renderer, not just a healthy daemon.
   tail -n 100 "$T3_HOME/userdata/logs/renderer-history.ndjson" |
     grep -F "\"mainPid\":$pid," | grep -F '"surface":"main"' >/dev/null || return 1
-  /usr/bin/python3 -B "$SCRIPT_DIR/verify-fork-macos.py" connect "$TARGET_DIR/t3" || return 1
-  /usr/bin/python3 -B "$SCRIPT_DIR/verify-fork-macos.py" connect "$T3_HOME/bin/t3" || return 1
+  echo "$pid"
+}
+
+verify_live() {
+  local wait_seconds=${1:-0} pid current deadline=$((SECONDS + 90)) result=0
+  local verifier="$SCRIPT_DIR/verify-fork-macos.py"
+  # Keep desktop startup separate from the Connect budget. --verify-only samples once.
+  until pid=$(verify_desktop); do
+    if [ "$wait_seconds" -eq 0 ] || [ "$SECONDS" -ge "$deadline" ]; then
+      echo "Desktop/service: not ready. Connect: not checked." >&2
+      /usr/bin/python3 -B "$verifier" keychain "$(desktop_pid)" || true
+      return 1
+    fi
+    sleep 3
+  done
+  echo "Desktop/service: ready (PID $pid)."
+  /usr/bin/python3 -B "$verifier" keychain "$pid" || true
+  /usr/bin/python3 -B "$verifier" connect-pair "$wait_seconds" "$TARGET_DIR/t3" "$T3_HOME/bin/t3" || result=$?
+  # A healthy Connect response must not mask a desktop exit during the wait.
+  if [ "$wait_seconds" -gt 0 ]; then
+    /usr/bin/python3 -B "$verifier" keychain "$pid" || true
+    if ! current=$(verify_desktop) || [ "$current" != "$pid" ]; then
+      echo "Desktop/service: stopped or changed during verification." >&2
+      return 1
+    fi
+  fi
+  return "$result"
 }

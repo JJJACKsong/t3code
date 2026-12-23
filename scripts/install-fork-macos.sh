@@ -92,7 +92,7 @@ trap 'exit 143' TERM HUP
 prepare_connect
 if [ "$MODE" = --verify-only ]; then
   verify_pair "$APP_DEST" "$TARGET_DIR"
-  verify_live || { echo "T3 Connect or desktop not ready" >&2; exit 1; }
+  verify_live || exit 1
   echo "Verified installed signature, desktop, Connect authentication and reachability."
   exit 0
 fi
@@ -354,16 +354,13 @@ fi
 trap cleanup EXIT
 verify_pair "$APP_DEST" "$TARGET_DIR"
 open "$APP_DEST"
-for _ in {1..30}; do
-  if verify_live; then
-    [ -z "$APP_BACKUP" ] || rm -rf "$APP_BACKUP"
-    [ -z "$CLI_BACKUP" ] || rm -rf "$CLI_BACKUP"
-    [ -z "$PLIST_BACKUP" ] || rm -f "$PLIST_BACKUP"
-    echo "Installed and verified fixed signature, desktop, Connect authentication and reachability."
-    exit 0
-  fi
-  sleep 3
-done
-echo "Installed, but desktop or Connect not verified. Check Keychain, then run --verify-only." >&2
+if verify_live 300; then
+  [ -z "$APP_BACKUP" ] || rm -rf "$APP_BACKUP"
+  [ -z "$CLI_BACKUP" ] || rm -rf "$CLI_BACKUP"
+  [ -z "$PLIST_BACKUP" ] || rm -f "$PLIST_BACKUP"
+  echo "Installed and verified fixed signature, desktop, Connect authentication and reachability."
+  exit 0
+fi
+echo "Installed, but verification incomplete. Retry with --verify-only." >&2
 echo "Recovery copies retained: $APP_BACKUP $CLI_BACKUP $PLIST_BACKUP" >&2
 exit 1
