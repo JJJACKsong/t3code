@@ -519,6 +519,12 @@ it.effect("defers cursor commit until accepted delivery and selects newest 5 of 
       expect(latestPage.length).toBe(100);
       expect(latestPage[0]!.text).toBe("msg-21");
       expect(latestPage[99]!.text).toBe("msg-120");
+      const previous = yield* store.listEntries({
+        roomId: room.id,
+        beforeSeq: latestPage[0]!.seq,
+        limit: 3,
+      });
+      expect(previous.map((entry) => entry.text)).toEqual(["msg-18", "msg-19", "msg-20"]);
 
       // Prepare does NOT advance cursor (simulating refused/unsent/promptless native resume).
       const prepared = yield* prepareRoomDeltaForProviderTurn({

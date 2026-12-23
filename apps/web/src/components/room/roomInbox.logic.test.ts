@@ -147,6 +147,26 @@ describe("roomInbox.logic", () => {
     expect(redirected?.isRedirected).toBe(true);
     expect(redirected?.state).toBe("idle");
     expect(redirected?.workspaceMode).toBe("read_only");
+    expect(
+      resolveRoomDirectSendTarget({
+        activeThreadId: lead.threadId,
+        seats: [lead],
+        selectedSeatId: director.seatId,
+      }),
+    ).toBeNull();
+    const remote = {
+      ...director,
+      threadId: lead.threadId,
+      environmentId: EnvironmentId.make("remote"),
+    };
+    expect(
+      resolveRoomDirectSendTarget({
+        activeThreadId: lead.threadId,
+        activeEnvironmentId: lead.environmentId,
+        seats: [lead, remote],
+        selectedSeatId: remote.seatId,
+      })?.isRedirected,
+    ).toBe(true);
   });
 
   it("carries live seat state and workspaceMode for composer status hints", () => {

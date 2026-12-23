@@ -18,10 +18,11 @@ import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { RoomSettingsDialog } from "./RoomSettingsDialog";
+import { useRoomStop } from "./useRoomStop";
 
 export type RoomLeadViewMode = "chat" | "details";
 
-export function RoomModeBar(props: {
+type RoomModeBarProps = {
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId;
   readonly detail: ProjectRoomSnapshot;
@@ -32,17 +33,28 @@ export function RoomModeBar(props: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
   }) => void;
-}) {
+};
+
+export function RoomModeBar(props: RoomModeBarProps) {
+  return (
+    <div className="chat-composer-lane shrink-0">
+      <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+        <RoomControls {...props} />
+      </div>
+    </div>
+  );
+}
+
+function RoomControls(props: RoomModeBarProps) {
   const { environmentId, activeThreadId, detail, mode, onModeChange, canOperate, onOpenThread } =
     props;
   const gt = useGT();
   const pauseRoom = useAtomCommand(roomsEnvironment.pauseRoom, { reportFailure: true });
   const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: true });
-  const stopRoom = useAtomCommand(roomsEnvironment.stopRoom, { reportFailure: true });
+  const { stopping, requestStop } = useRoomStop(environmentId, detail, !canOperate);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pausePopoverOpen, setPausePopoverOpen] = useState(false);
   const [pauseReason, setPauseReason] = useState("");
-  const [stoppingAll, setStoppingAll] = useState(false);
   const [pausing, setPausing] = useState(false);
 
   const isLeadThread = detail.room.leadThreadId === activeThreadId;
@@ -65,47 +77,6 @@ export function RoomModeBar(props: {
         setPauseReason("");
         setPausePopoverOpen(false);
         toastManager.add({ type: "info", title: gt`Room paused` });
-      }
-    });
-  };
-
-  const handleStopAll = () => {
-    if (stoppingAll) return;
-    setStoppingAll(true);
-    void stopRoom({
-      environmentId,
-      input: { roomId: detail.room.id },
-    }).then((result) => {
-      setStoppingAll(false);
-      if (result._tag !== "Success") return;
-      const value = result.value;
-      const interruptedCount = value.interruptedHandles.length;
-      const cancelledQueuedCount = (value.results ?? []).reduce(
-        (sum, row) => sum + (row.cancelledQueuedCount ?? 0),
-        0,
-      );
-      const cancelledWorkflowCount = value.cancelledWorkflowRunIds?.length ?? 0;
-      const failedHandles = (value.results ?? [])
-        .filter((row) => row.outcome === "failed" || row.outcome === "unknown")
-        .map((row) => `@${row.handle}`);
-      const failedWorkflowCount = value.failedWorkflowRunIds?.length ?? 0;
-      const summary = gt`Interrupted: ${{ interruptedCount }} · Queued cancelled: ${{ cancelledQueuedCount }} · Workflows cancelled: ${{ cancelledWorkflowCount }}`;
-      if (value.allStopped === false || failedHandles.length > 0 || failedWorkflowCount > 0) {
-        const failedDetail =
-          failedHandles.length > 0
-            ? `${summary} · ${gt`Failed: ${{ failed: failedHandles.join(", ") }}`}`
-            : summary;
-        toastManager.add({
-          type: "error",
-          title: gt`Emergency stop completed with issues`,
-          description: failedDetail,
-        });
-      } else {
-        toastManager.add({
-          type: "info",
-          title: gt`Room stopped`,
-          description: summary,
-        });
       }
     });
   };
@@ -139,7 +110,7 @@ export function RoomModeBar(props: {
     <>
       <div
         data-testid="room-mode-bar"
-        className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/15 px-3 py-1.5"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/15 px-3 py-1.5"
       >
         <div className="flex items-center gap-1 rounded-md border border-border bg-background p-0.5">
           <Button
@@ -162,7 +133,7 @@ export function RoomModeBar(props: {
           </Button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="hidden text-2xs text-muted-foreground sm:inline">
             <T>
               <Var>{detail.seats.length}</Var> seats
@@ -235,9 +206,9 @@ export function RoomModeBar(props: {
             type="button"
             size="xs"
             variant="destructive-outline"
-            disabled={!canOperate || stoppingAll}
+            disabled={!canOperate || stopping}
             data-testid="room-stop-all-button"
-            onClick={handleStopAll}
+            onClick={() => void requestStop()}
           >
             <OctagonXIcon aria-hidden className="size-3" />
             <T>Stop all</T>

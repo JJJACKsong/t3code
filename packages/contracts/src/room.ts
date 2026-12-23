@@ -346,6 +346,8 @@ export type ProjectRoomListResult = typeof ProjectRoomListResult.Type;
 
 export const ProjectRoomGetInput = Schema.Struct({
   roomId: RoomId,
+  /** Exclusive room history cursor. Sequence numbers are shared across rooms. */
+  beforeSeq: Schema.optional(PositiveInt),
   afterSeq: Schema.optional(NonNegativeInt),
   limit: Schema.optional(PositiveInt),
 });

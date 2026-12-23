@@ -83,20 +83,47 @@ export function RoomRecipientSwitcher(props: {
   readonly activeThreadId: ThreadId | null;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
   readonly roomPaused?: boolean | undefined;
+  readonly groupChat?: boolean | undefined;
+  readonly needsConfirmation?: boolean | undefined;
   readonly selectedSeatId: RoomSeatId | null;
   readonly onSelectSeatId: (seatId: RoomSeatId | null) => void;
 }) {
   const gt = useGT();
   const roomPaused = props.roomPaused === true;
-  if (props.activeThreadId === null || props.seats.length <= 1) return null;
-  const target = resolveRoomDirectSendTarget({
-    activeThreadId: props.activeThreadId,
-    seats: props.seats,
-    selectedSeatId: props.selectedSeatId,
-  });
-  if (!target) return null;
-  const targetStatus = formatRoomSeatRoutingStatus(target, roomPaused, gt);
-  const triggerLabel = `@${target.name || target.handle} · ${targetStatus}`;
+  if (props.activeThreadId === null) return null;
+  if (
+    !props.groupChat &&
+    !props.needsConfirmation &&
+    props.seats.length <= 1 &&
+    props.selectedSeatId === null
+  )
+    return null;
+  const target = props.needsConfirmation
+    ? null
+    : resolveRoomDirectSendTarget({
+        activeThreadId: props.activeThreadId,
+        activeEnvironmentId: props.environmentId,
+        seats: props.seats,
+        selectedSeatId: props.selectedSeatId,
+      });
+  const choose = gt`Choose a recipient`;
+  if (!target && props.seats.length === 0) {
+    if (props.selectedSeatId === null) return null;
+    return (
+      <ComposerControl
+        size="xs"
+        className="text-destructive"
+        onClick={() => props.onSelectSeatId(null)}
+      >
+        <T>Clear recipient</T>
+      </ComposerControl>
+    );
+  }
+  const direct = props.groupChat || target?.isRedirected;
+  const triggerLabel = target
+    ? `@${target.handle} · ${formatRoomSeatRoutingStatus(target, roomPaused, gt)}`
+    : choose;
+  const label = target ? gt`Send directly to ${{ target: triggerLabel }}` : choose;
 
   return (
     <Menu>
@@ -105,15 +132,22 @@ export function RoomRecipientSwitcher(props: {
           <ComposerControl
             size="xs"
             data-testid="room-recipient-switcher"
-            aria-label={gt`Send directly to ${{ target: triggerLabel }}`}
-            title={triggerLabel}
+            aria-label={label}
+            title={label}
             className="shrink-0"
           />
         }
       >
         <AtSignIcon aria-hidden className="size-3" />
-        <span className="max-w-24 truncate text-2xs">{target.name || target.handle}</span>
-        {target.environmentStatus === "offline" || roomPaused ? (
+        {target && direct ? (
+          <span className="text-3xs">
+            <T>Direct message</T>
+          </span>
+        ) : null}
+        <span className={target ? "max-w-24 truncate text-2xs" : "text-2xs text-destructive"}>
+          {target ? target.handle : choose}
+        </span>
+        {!target ? null : target.environmentStatus === "offline" || roomPaused ? (
           <span className="text-3xs text-destructive">
             {target.environmentStatus === "offline" ? <T>offline</T> : <T>paused</T>}
           </span>
@@ -129,16 +163,14 @@ export function RoomRecipientSwitcher(props: {
       </MenuTrigger>
       <MenuPopup align="start">
         {props.seats.map((seat) => {
-          const isActive = seat.seatId === target.seatId;
+          const isActive = seat.seatId === target?.seatId;
           const status = formatRoomSeatRoutingStatus(seat, roomPaused, gt);
           return (
-            <MenuItem
-              key={seat.seatId}
-              onClick={() =>
-                props.onSelectSeatId(seat.threadId === props.activeThreadId ? null : seat.seatId)
-              }
-            >
-              <span className="min-w-0 flex-1 truncate">@{seat.name || seat.handle}</span>
+            <MenuItem key={seat.seatId} onClick={() => props.onSelectSeatId(seat.seatId)}>
+              <span className="min-w-0 flex-1 truncate">
+                @{seat.handle}
+                {seat.name && seat.name !== seat.handle ? ` · ${seat.name}` : null}
+              </span>
               <span className="ml-2 shrink-0 text-2xs text-muted-foreground">
                 {seat.role === "lead" ? (
                   <>

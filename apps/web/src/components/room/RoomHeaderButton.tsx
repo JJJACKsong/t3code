@@ -47,6 +47,7 @@ import {
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useRoomStop } from "./useRoomStop";
 
 function seatDotClass(state: string): string {
   switch (state) {
@@ -93,7 +94,6 @@ export function RoomHeaderButton(props: {
 
   const createRoom = useAtomCommand(roomsEnvironment.createRoom, { reportFailure: true });
   const addSeat = useAtomCommand(roomsEnvironment.addSeat, { reportFailure: true });
-  const stopRoom = useAtomCommand(roomsEnvironment.stopRoom, { reportFailure: true });
   const archiveRoom = useAtomCommand(roomsEnvironment.archiveRoom, { reportFailure: true });
 
   const [busy, setBusy] = useState(false);
@@ -126,6 +126,11 @@ export function RoomHeaderButton(props: {
     : [];
 
   const detail = sub.data?.detail ?? null;
+  const { stopping, requestStop } = useRoomStop(
+    threadRef.environmentId,
+    detail,
+    busy || operateDenied,
+  );
   const archivedRoom = sub.data?.archivedRoom ?? null;
   const seats = detail?.seats ?? [];
   const existingSeatThreadKeys = new Set(
@@ -289,43 +294,6 @@ export function RoomHeaderButton(props: {
     });
   };
 
-  const handleStopRoom = () => {
-    if (detail === null) return;
-    setBusy(true);
-    void stopRoom({
-      environmentId: threadRef.environmentId,
-      input: { roomId: detail.room.id },
-    }).then((result) => {
-      setBusy(false);
-      if (result._tag !== "Success") return;
-      const value = result.value;
-      const interruptedCount = value.interruptedHandles.length;
-      const cancelledQueuedCount = (value.results ?? []).reduce(
-        (sum, row) => sum + (row.cancelledQueuedCount ?? 0),
-        0,
-      );
-      const cancelledWorkflowCount = value.cancelledWorkflowRunIds?.length ?? 0;
-      const summary = gt`Interrupted: ${{ interruptedCount }} · Queued cancelled: ${{ cancelledQueuedCount }} · Workflows cancelled: ${{ cancelledWorkflowCount }}`;
-      if (value.allStopped === false) {
-        const failed = (value.results ?? [])
-          .filter((r) => r.outcome === "failed" || r.outcome === "unknown")
-          .map((r) => `@${r.handle}`)
-          .join(", ");
-        toastManager.add({
-          type: "error",
-          title: gt`Some room seats failed to stop`,
-          description: failed ? `${summary} · ${failed}` : summary,
-        });
-      } else {
-        toastManager.add({
-          type: "info",
-          title: gt`Room stopped`,
-          description: summary,
-        });
-      }
-    });
-  };
-
   const handleArchiveRoom = () => {
     if (detail === null) return;
     setBusy(true);
@@ -426,7 +394,7 @@ export function RoomHeaderButton(props: {
               type="button"
               size="xs"
               variant="secondary"
-              disabled={busy}
+              disabled={busy || stopping}
               className="shrink-0"
             />
           }
@@ -506,7 +474,11 @@ export function RoomHeaderButton(props: {
           </MenuItem>
 
           {workingCount > 0 ? (
-            <MenuItem variant="destructive" disabled={operateDenied} onClick={handleStopRoom}>
+            <MenuItem
+              variant="destructive"
+              disabled={operateDenied || stopping}
+              onClick={() => void requestStop()}
+            >
               <SquareIcon aria-hidden className="size-3.5" />
               <span>
                 <T>

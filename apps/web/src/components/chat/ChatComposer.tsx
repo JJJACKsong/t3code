@@ -302,6 +302,7 @@ import {
 import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
 import { roomsEnvironment } from "../../state/rooms";
+import { roomDraftNeedsRecipient } from "@t3tools/client-runtime/room-inbox";
 import { promptContainsRoomMention, resolveRoomDirectSendTarget } from "../room/roomInbox.logic";
 import type { RoomSeatId } from "@t3tools/contracts";
 import {
@@ -672,6 +673,13 @@ const LazyComposerAddProviderDialog = lazy(() =>
   })),
 );
 
+// The same draft can outlive the mounted editor or be visible in a second pane.
+const pendingRoomSends = new Set<string>();
+type RoomSelection = {
+  readonly seatId: RoomSeatId;
+  readonly mention: string | null;
+};
+
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 
@@ -764,7 +772,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectSelectionRequired,
     phase,
     canInterrupt,
-    isSendBusy,
+    isSendBusy: nativeSendBusy,
     canResume,
     isRevertingCheckpoint = false,
     sendDisabledReason: externalSendDisabledReason,
@@ -847,6 +855,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
+  const [sendingRoomDrafts, setSendingRoomDrafts] = useState<ReadonlySet<string>>(new Set());
+  const isSendBusy = nativeSendBusy || sendingRoomDrafts.has(composerDraftTargetKey);
   const {
     heldRequestIds,
     onDraftChange: onTypingGuardDraftChange,
@@ -1396,49 +1406,52 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const activeRoom = useActiveRoomContext(environmentId, activeThreadId);
   const roomSeats = activeRoom.seats;
-  const [selectedRoomSeatSelection, setSelectedRoomSeatSelection] = useState<{
-    readonly threadId: ThreadId | null;
-    readonly seatId: RoomSeatId | null;
-    readonly source: "manual" | "mention";
-    readonly handle: string | null;
-  }>({ threadId: activeThreadId, seatId: null, source: "manual", handle: null });
-  const selectedRoomSeatId = (() => {
-    if (selectedRoomSeatSelection.threadId !== activeThreadId) return null;
-    if (
-      selectedRoomSeatSelection.source === "mention" &&
-      selectedRoomSeatSelection.handle !== null &&
-      !promptContainsRoomMention(prompt, selectedRoomSeatSelection.handle)
-    ) {
-      return null;
-    }
-    return selectedRoomSeatSelection.seatId;
-  })();
-  const setSelectedRoomSeatId = (seatId: RoomSeatId | null) => {
-    setSelectedRoomSeatSelection({
-      threadId: activeThreadId,
-      seatId,
-      source: "manual",
-      handle: null,
+  const [roomSelections, setRoomSelections] = useState<ReadonlyMap<string, RoomSelection>>(
+    new Map(),
+  );
+  const selection = roomSelections.get(composerDraftTargetKey);
+  const selectedRoomSeatId =
+    selection &&
+    (selection.mention === null || promptContainsRoomMention(prompt, selection.mention))
+      ? selection.seatId
+      : null;
+  const setSelectedRoomSeatId = (seatId: RoomSeatId | null, mention: string | null = null) => {
+    setRoomSelections((prev) => {
+      const next = new Map(prev);
+      if (seatId === null) next.delete(composerDraftTargetKey);
+      else next.set(composerDraftTargetKey, { seatId, mention });
+      return next;
     });
   };
-  const setMentionRoomSeatId = (seatId: RoomSeatId | null, handle: string | null) => {
-    setSelectedRoomSeatSelection({
-      threadId: activeThreadId,
-      seatId,
-      source: seatId === null ? "manual" : "mention",
-      handle: seatId === null ? null : handle,
-    });
-  };
+  const currentSelection = useStableCallback(() => selection);
+  const activeSeat = roomSeats.find(
+    (seat) => seat.threadId === activeThreadId && seat.environmentId === environmentId,
+  );
+  const needsRecipient = (text: string) =>
+    selectedRoomSeatId === null &&
+    roomDraftNeedsRecipient(text, roomSeats, activeSeat?.seatId ?? null);
+  const recipientUnconfirmed = needsRecipient(prompt);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const activeRoomTarget =
-    activeThreadId !== null &&
-    (roomSeats.length > 1 || (roomGroupChatActive && roomSeats.length > 0))
+    activeThreadId !== null && (roomGroupChatActive || selectedRoomSeatId !== null)
       ? resolveRoomDirectSendTarget({
           activeThreadId,
+          activeEnvironmentId: environmentId,
           seats: roomSeats,
           selectedSeatId: selectedRoomSeatId,
         })
       : null;
+  const roomSendTargetKey =
+    activeRoomTarget !== null
+      ? JSON.stringify([
+          activeRoom.roomId,
+          activeRoomTarget.seatId,
+          activeRoomTarget.environmentId,
+          activeRoomTarget.threadId,
+          roomGroupChatActive,
+        ])
+      : null;
+  const currentRoomSendTargetKey = useStableCallback(() => roomSendTargetKey);
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
@@ -2714,11 +2727,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
     if (item.type === "room-seat") {
-      if (item.threadId === activeThreadId) {
-        setSelectedRoomSeatId(null);
-      } else {
-        setMentionRoomSeatId(item.seatId, item.handle);
-      }
       const replacement = `@${item.handle} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
@@ -2729,6 +2737,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
       });
       if (applied) {
+        setSelectedRoomSeatId(item.seatId, item.handle);
         setComposerHighlightedItemId(null);
       }
       return;
@@ -3031,6 +3040,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly ctrlEnter?: boolean;
     },
   ) => {
+    const routesToRoom =
+      !activePendingProgress &&
+      !isEditingQueuedMessage &&
+      (roomGroupChatActive || selectedRoomSeatId !== null);
+    const warnRecipientUnavailable = () =>
+      toastManager.add({
+        type: "warning",
+        title: gt`Room recipient unavailable. Select a recipient before sending.`,
+      });
+    if (!activePendingProgress && !isEditingQueuedMessage && needsRecipient(promptRef.current)) {
+      event?.preventDefault();
+      toastManager.add({ type: "warning", title: gt`Choose a recipient` });
+      return false;
+    }
+    if (!activePendingProgress && pendingRoomSends.has(composerDraftTargetKey)) {
+      event?.preventDefault();
+      toastManager.add({ type: "info", title: gt`Sending…` });
+      return false;
+    }
+    if (
+      routesToRoom &&
+      (!activeRoomTarget ||
+        activeRoom.roomId === null ||
+        activeRoomTarget.environmentStatus === "offline")
+    ) {
+      event?.preventDefault();
+      warnRecipientUnavailable();
+      return false;
+    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -3054,7 +3092,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
+          if (roomSendTargetKey !== currentRoomSendTargetKey()) {
+            warnRecipientUnavailable();
+            return;
+          }
           submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
+          return;
+        }
+        // A detached native send cannot preserve the intended room recipient.
+        if (routesToRoom) {
+          warnRecipientUnavailable();
           return;
         }
         if (!capturedDetachedSend || !capturedSendContext) return;
@@ -3122,7 +3169,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeThreadId &&
       questionAttachmentTarget &&
-      submitAfterPreparingImages(() => submitComposerRef.current(dispatchMode, submissionIntent))
+      submitAfterPreparingImages(() => {
+        if (roomSendTargetKey !== currentRoomSendTargetKey()) {
+          warnRecipientUnavailable();
+          return;
+        }
+        submitComposerRef.current(dispatchMode, submissionIntent);
+      })
     ) {
       event?.preventDefault();
       return false;
@@ -3208,7 +3261,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const targetSeat = roomSeats.find((seat) => seat.seatId === activeRoomTarget.seatId);
       if (targetSeat) {
         event?.preventDefault();
-        const wasMentionRoute = selectedRoomSeatSelection.source === "mention";
         const draftImages = [...composerImagesRef.current];
         const draftFiles = [...composerFilesRef.current];
         const directAttachments =
@@ -3227,26 +3279,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         const directText = promptRef.current;
         const explicitMode = dispatchMode === "queue" ? "queue" : undefined;
-        const clientRequestId = `web_room_send:${activeRoom.roomId}:${targetSeat.seatId}:${Date.now()}`;
+        const clientRequestId = `web_room_send:${activeRoom.roomId}:${targetSeat.seatId}:${randomUUID()}`;
         const onDirectSendSuccess = () => {
-          if (promptRef.current === directText) {
+          // An acknowledgement may arrive after navigation, an edit or a different @selection.
+          const stillOwnsDraft =
+            composerMountedRef.current &&
+            composerDraftTargetKeyRef.current === composerDraftTargetKey &&
+            attachmentTargetKeyRef.current === attachmentTargetKey &&
+            currentRoomSendTargetKey() === roomSendTargetKey &&
+            currentSelection() === selection;
+          if (stillOwnsDraft && getComposerDraft(composerDraftTarget)?.prompt === directText) {
             setComposerDraftPrompt(composerDraftTarget, "");
-            promptRef.current = "";
-            setComposerCursor(0);
+            if (promptRef.current === directText) {
+              promptRef.current = "";
+              setComposerCursor(0);
+            }
+            if (selection?.mention) {
+              setRoomSelections((prev) => {
+                if (prev.get(composerDraftTargetKey) !== selection) return prev;
+                const next = new Map(prev);
+                next.delete(composerDraftTargetKey);
+                return next;
+              });
+            }
           }
-          if (wasMentionRoute) {
-            setSelectedRoomSeatSelection({
-              threadId: activeThreadId,
-              seatId: null,
-              source: "manual",
-              handle: null,
-            });
-          }
-          for (const img of draftImages) {
-            removeComposerDraftImage(attachmentDraftTarget, img.id);
-          }
-          for (const file of draftFiles) {
-            removeComposerDraftFile(attachmentDraftTarget, file.id);
+          if (stillOwnsDraft) {
+            for (const img of draftImages) {
+              removeComposerDraftImage(attachmentDraftTarget, img.id);
+            }
+            for (const file of draftFiles) {
+              removeComposerDraftFile(attachmentDraftTarget, file.id);
+            }
           }
           toastManager.add({
             type: "info",
@@ -3268,6 +3331,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         };
         // Route room direct sends through projectRoom.sendSeat so both local and remote seats
         // (and group-chat sends to @lead) record an owner bubble without duplicating into delta.
+        pendingRoomSends.add(composerDraftTargetKey);
+        setSendingRoomDrafts((prev) => new Set(prev).add(composerDraftTargetKey));
         void sendRoomSeat({
           environmentId,
           input: {
@@ -3278,10 +3343,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
             clientRequestId,
           },
-        }).then((result) => {
-          if (result._tag === "Success") onDirectSendSuccess();
-          else onDirectSendFailure(squashAtomCommandFailure(result));
-        });
+        })
+          .then((result) => {
+            if (result._tag === "Success") onDirectSendSuccess();
+            else onDirectSendFailure(squashAtomCommandFailure(result));
+          }, onDirectSendFailure)
+          .finally(() => {
+            pendingRoomSends.delete(composerDraftTargetKey);
+            setSendingRoomDrafts((prev) => {
+              const next = new Set(prev);
+              next.delete(composerDraftTargetKey);
+              return next;
+            });
+          });
         return true;
       }
     }
@@ -5672,6 +5746,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       environmentId={environmentId}
                       activeThreadId={activeThreadId}
                       seats={roomSeats}
+                      groupChat={roomGroupChatActive}
+                      needsConfirmation={recipientUnconfirmed}
                       roomPaused={activeRoom.paused}
                       selectedSeatId={selectedRoomSeatId}
                       onSelectSeatId={setSelectedRoomSeatId}
@@ -5751,6 +5827,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       environmentId={environmentId}
                       activeThreadId={activeThreadId}
                       seats={roomSeats}
+                      groupChat={roomGroupChatActive}
+                      needsConfirmation={recipientUnconfirmed}
                       roomPaused={activeRoom.paused}
                       selectedSeatId={selectedRoomSeatId}
                       onSelectSeatId={setSelectedRoomSeatId}

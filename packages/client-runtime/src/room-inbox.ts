@@ -155,33 +155,64 @@ export interface DirectSendTarget {
   readonly environmentStatus?: RoomEnvironmentStatus | undefined;
 }
 
-/**
- * Resolves the target seat thread for a composer send inside a room.
- * Defaults to the active thread so ordinary sends never jump; selecting another seat
- * redirects directly to that seat's native thread without waking the lead.
+/** Keep an explicitly picked mention when it touches CJK prose or punctuation.
+ * This does not infer a new recipient from arbitrary text, email or code.
  */
 export function promptContainsRoomMention(prompt: string, handle: string): boolean {
   if (!handle) return false;
   const escaped = handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pattern = new RegExp(
-    `(?:^|[\\s(\\[{"'，,。：:;、])@${escaped}(?=$|[\\s),.;:!?，。：；、])`,
-    "i",
+    "(?:^|[\\s\\p{Script=Han}\\p{Ps}\\p{Pi}\"'，,。：:;；、！？!?])@" +
+      escaped +
+      "(?=$|\\p{Script=Han}|[^\\p{L}\\p{M}\\p{N}_\x60.\\-@]|\\.(?![\\w-]))",
+    "iu",
   );
   return pattern.test(prompt);
 }
 
+/** A recovered draft has text, but no proof that its author chose a recipient.
+ * Do not silently redirect pasted text, code examples, or other seats' names.
+ */
+export function roomDraftNeedsRecipient(
+  prompt: string,
+  seats: ReadonlyArray<Pick<ProjectRoomSeatView, "seatId" | "handle">>,
+  activeSeatId: RoomSeatId | null,
+): boolean {
+  const text = prompt.trimStart();
+  if (!text.startsWith("@")) return false;
+  return seats.some(
+    (seat) =>
+      seat.seatId !== activeSeatId &&
+      text.slice(1, seat.handle.length + 1).toLowerCase() === seat.handle.toLowerCase() &&
+      promptContainsRoomMention(text, seat.handle),
+  );
+}
+
+/**
+ * Resolves the target seat thread for a composer send inside a room.
+ * Defaults to the active thread so ordinary sends never jump; selecting another seat
+ * redirects directly to that seat's native thread without waking the lead.
+ */
 export function resolveRoomDirectSendTarget(input: {
   readonly activeThreadId: ThreadId;
+  readonly activeEnvironmentId?: EnvironmentId;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
   readonly selectedSeatId: RoomSeatId | null;
 }): DirectSendTarget | null {
   if (input.seats.length === 0) return null;
-  const activeSeat = input.seats.find((seat) => seat.threadId === input.activeThreadId);
+  const isActive = (seat: ProjectRoomSeatView) =>
+    seat.threadId === input.activeThreadId &&
+    (input.activeEnvironmentId === undefined || seat.environmentId === input.activeEnvironmentId);
+  const activeSeat = input.seats.find(isActive);
   const selectedSeat =
     input.selectedSeatId === null
       ? undefined
       : input.seats.find((seat) => seat.seatId === input.selectedSeatId);
-  const chosen = selectedSeat ?? activeSeat ?? input.seats.find((seat) => seat.role === "lead");
+  // A removed seat is never permission to send the draft to a different recipient.
+  const chosen =
+    input.selectedSeatId === null
+      ? (activeSeat ?? input.seats.find((seat) => seat.role === "lead"))
+      : selectedSeat;
   if (!chosen) return null;
   return {
     seatId: chosen.seatId,
@@ -193,7 +224,7 @@ export function resolveRoomDirectSendTarget(input: {
     workspaceMode: chosen.workspaceMode,
     isLead: chosen.role === "lead",
     letCook: chosen.letCook,
-    isRedirected: chosen.threadId !== input.activeThreadId,
+    isRedirected: !isActive(chosen),
     isRemote: chosen.isRemote === true,
     ...(chosen.environmentLabel === undefined ? {} : { environmentLabel: chosen.environmentLabel }),
     ...(chosen.environmentStatus === undefined

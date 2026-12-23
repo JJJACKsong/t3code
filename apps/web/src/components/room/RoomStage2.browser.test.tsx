@@ -6,6 +6,7 @@ import {
   RoomHandle,
   RoomId,
   RoomSeatId,
+  RunId,
   ThreadId,
   type ProjectRoomEntry,
   type ProjectRoomSeatSummary,
@@ -13,11 +14,19 @@ import {
   type ProjectRoomSnapshot,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { expect, it } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import "~/index.css";
+import { roomsEnvironment } from "../../state/rooms";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { ChatCanvas } from "../chat/ChatCanvas";
+import { createChatCanvasStore } from "../chat/canvasStore";
+import { ThreadDetailsCard } from "../chat/ThreadDetailsCard";
+import { PopoverCreateHandle } from "../ui/popover";
+import { RoomModeBar } from "./RoomModeBar";
 import { SidebarRoomMemberRows } from "../sidebar/SidebarRoomGroupBar";
 import { RoomGroupChatView } from "./RoomGroupChatView";
 import { RoomSettingsDialog } from "./RoomSettingsDialog";
@@ -92,6 +101,111 @@ function makeSnapshot(overrides?: {
     leadUnreadCount: 0,
   };
 }
+
+it("keeps native room replies and controls clear of the inline card and reclaims its space", async () => {
+  const threadRef = { environmentId: ENV_ID, threadId: LEAD_THREAD_ID };
+  const runId = RunId.make("run:lead");
+  const summary: ProjectRoomEntry = {
+    seq: 1,
+    id: RoomEntryId.make("summary"),
+    roomId: ROOM_ID,
+    kind: "turn_summary",
+    fromSeatId: LEAD_SEAT_ID,
+    fromHandle: "lead",
+    toHandles: [],
+    wokenHandles: [],
+    proposedWakeHandles: [],
+    proposalApprovedAt: null,
+    visibility: "room",
+    sourceThreadId: LEAD_THREAD_ID,
+    sourceRunId: runId,
+    runStatus: "completed",
+    text: "Summary…",
+    createdAt: NOW,
+  };
+  const detail = makeSnapshot({
+    entries: [
+      summary,
+      {
+        ...summary,
+        seq: 2,
+        id: RoomEntryId.make("owner"),
+        kind: "owner_message",
+        fromSeatId: null,
+        fromHandle: "owner",
+        runStatus: null,
+        text: "My message",
+      },
+    ],
+  });
+  const text = "### Plan\n\n- First\n- Second\n\n" + "Long reply ".repeat(80) + "Last sentence.";
+  const props = { environmentId: ENV_ID, detail, canOperate: false, onOpenThread: () => {} };
+  await using screen = await render(
+    <div style={{ display: "flex", width: 1600, height: 700 }}>
+      <ChatCanvas
+        store={createChatCanvasStore()}
+        threadRef={threadRef}
+        preview={null}
+        composerOverlayElement={null}
+        rightPanelOpen={false}
+      >
+        <RoomModeBar
+          {...props}
+          activeThreadId={LEAD_THREAD_ID}
+          mode="chat"
+          onModeChange={() => {}}
+        />
+        <RoomGroupChatView
+          {...props}
+          messages={[
+            { threadId: LEAD_THREAD_ID, runId, role: "assistant", streaming: false, text },
+          ]}
+        />
+        <ThreadDetailsCard
+          threadRef={threadRef}
+          anchor={{ current: null }}
+          handle={PopoverCreateHandle()}
+          contentKey="room"
+        >
+          {() => <div style={{ height: 400 }}>Details</div>}
+        </ThreadDetailsCard>
+      </ChatCanvas>
+    </div>,
+  );
+  const canvas = screen.container.querySelector<HTMLElement>("[data-chat-canvas]")!;
+  const chat = canvas.querySelector<HTMLElement>('[data-testid="room-group-chat-view"]')!;
+  const bar = canvas.querySelector<HTMLElement>('[data-testid="room-mode-bar"]')!;
+  const card = () => canvas.querySelector('[data-thread-details-panel="inline"]');
+  await expect.poll(() => card()).not.toBeNull();
+  const edge = card()!.getBoundingClientRect().left;
+  expect(chat.getBoundingClientRect().right).toBeLessThan(edge);
+  expect(bar.getBoundingClientRect().right).toBeLessThan(edge);
+  const owner = chat.querySelector('[data-testid="room-chat-owner-bubble"] .chat-markdown')!;
+  expect(owner.getBoundingClientRect().right).toBeLessThan(edge);
+  expect(owner.textContent).toContain("My message");
+  expect(chat.querySelectorAll("li")).toHaveLength(2);
+  expect(chat.textContent).toContain("Last sentence.");
+  await userEvent.click(screen.getByRole("button", { name: "Search loaded room messages" }));
+  await userEvent.fill(screen.getByRole("searchbox"), "Last sentence");
+  await expect.element(screen.getByText("1/1").first()).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Close find" }));
+  const setOpen = (open: boolean) =>
+    act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", open));
+  canvas.parentElement!.style.width = "1050px";
+  await expect
+    .poll(() => chat.getBoundingClientRect().right)
+    .toBeLessThan(card()!.getBoundingClientRect().left);
+  expect(bar.getBoundingClientRect().right).toBeLessThan(card()!.getBoundingClientRect().left);
+  const withCard = chat.getBoundingClientRect().right;
+  await setOpen(false);
+  expect(chat.getBoundingClientRect().right).toBeGreaterThan(withCard);
+  expect(card()).toBeNull();
+  await setOpen(true);
+  canvas.parentElement!.style.width = "600px";
+  await expect.poll(() => card()).toBeNull();
+  expect(chat.clientWidth).toBeGreaterThan(480);
+  expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+});
 
 it("renders image-only owner message without an empty text bubble and shows back-to-bottom when scrolled up", async () => {
   const imageEntry: ProjectRoomEntry = {
@@ -303,4 +417,106 @@ it("keeps frozen whiteboard draft when remote whiteboard updates until Reload la
 
   await userEvent.click(screen.getByRole("button", { name: /Reload latest/i }));
   await expect.element(textarea).toHaveValue("Member V2");
+});
+
+it("prepends earlier room messages without moving the reader or acknowledging hidden content", async () => {
+  const entry = (seq: number): ProjectRoomEntry => ({
+    seq,
+    id: RoomEntryId.make("entry-" + seq),
+    roomId: ROOM_ID,
+    kind: "system",
+    fromSeatId: null,
+    fromHandle: "system",
+    toHandles: [],
+    wokenHandles: [],
+    proposedWakeHandles: [],
+    proposalApprovedAt: null,
+    visibility: "room",
+    sourceThreadId: null,
+    sourceRunId: null,
+    runStatus: null,
+    text: "Event " + seq,
+    createdAt: NOW,
+  });
+  const detail = makeSnapshot({
+    entries: Array.from({ length: 100 }, (_, index) => entry(index + 25)),
+    latestSeq: 124,
+  });
+  using requestHistory = vi
+    .spyOn(roomsEnvironment.history, "run")
+    .mockReturnValue(Effect.succeed(makeSnapshot({ entries: [entry(2), entry(18)] })));
+  using acknowledge = vi
+    .spyOn(roomsEnvironment.markOwnerRead, "run")
+    .mockReturnValue(Effect.succeed(detail));
+  const room = (background: boolean, snapshot = detail) => (
+    <div style={{ height: "400px", display: "flex", flexDirection: "column" }}>
+      <RoomGroupChatView
+        environmentId={ENV_ID}
+        detail={snapshot}
+        background={background}
+        canOperate
+        onOpenThread={() => {}}
+      />
+    </div>
+  );
+  await using screen = await render(room(true));
+  const scroller = screen.getByTestId("room-chat-scroll-container").element();
+  using _focus = vi.spyOn(scroller.ownerDocument, "hasFocus").mockReturnValue(true);
+  using _timers = fakeTimers();
+  await act(() => {
+    vi.advanceTimersByTime(500);
+  });
+  expect(acknowledge).not.toHaveBeenCalled();
+  await act(() => {
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await screen.rerender(room(false));
+  await act(() => {
+    vi.advanceTimersByTime(500);
+  });
+  expect(acknowledge).not.toHaveBeenCalled();
+  const top = () =>
+    screen.getByText("Event 25", { exact: true }).element().getBoundingClientRect().top;
+  const before = top();
+  await act(async () => {
+    (screen.getByRole("button", { name: "Load earlier turns" }).element() as HTMLElement).click();
+  });
+  expect(requestHistory).toHaveBeenCalledWith(expect.anything(), {
+    environmentId: ENV_ID,
+    input: { roomId: ROOM_ID, beforeSeq: 25, limit: 100 },
+  });
+  expect(scroller.textContent).toContain("Event 18");
+  expect(Math.abs(top() - before)).toBeLessThan(2);
+  const pane = scroller.parentElement!;
+  pane.setAttribute("inert", "");
+  await act(() => {
+    scroller.scrollTop = scroller.scrollHeight;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await act(() => {
+    vi.advanceTimersByTime(500);
+  });
+  expect(acknowledge).not.toHaveBeenCalled();
+  await act(async () => {
+    pane.removeAttribute("inert");
+  });
+  await act(() => {
+    vi.advanceTimersByTime(500);
+  });
+  expect(acknowledge).toHaveBeenCalledWith(expect.anything(), {
+    environmentId: ENV_ID,
+    input: { roomId: ROOM_ID, seq: 124 },
+  });
+  for (const first of [26, 125, 126]) {
+    const entries = Array.from({ length: 100 }, (_, index) => entry(first + index));
+    await screen.rerender(room(true, makeSnapshot({ entries, latestSeq: first + 99 })));
+  }
+  expect(scroller.querySelectorAll("[data-room-seq]")).toHaveLength(203);
+  expect(scroller.querySelector('[data-room-seq="125"]')).not.toBeNull();
+  const nextRoom = makeSnapshot();
+  await screen.rerender(
+    room(true, { ...nextRoom, room: { ...nextRoom.room, id: RoomId.make("other-room") } }),
+  );
+  expect(screen.container.querySelector("[data-room-seq]")).toBeNull();
 });

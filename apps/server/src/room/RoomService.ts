@@ -1913,7 +1913,11 @@ export const layer: Layer.Layer<
 
     const buildSnapshot = Effect.fn("RoomService.buildSnapshot")(function* (
       roomId: RoomId,
-      options?: { readonly afterSeq?: number | undefined; readonly limit?: number | undefined },
+      options?: {
+        readonly afterSeq?: number | undefined;
+        readonly beforeSeq?: number | undefined;
+        readonly limit?: number | undefined;
+      },
     ) {
       const room = yield* store.getRoom(roomId);
       if (room === null) {
@@ -1936,6 +1940,7 @@ export const layer: Layer.Layer<
         store.listEntries({
           roomId,
           afterSeq: options?.afterSeq ?? 0,
+          beforeSeq: options?.beforeSeq,
           limit: options?.limit ?? 100,
           latest: options?.afterSeq === undefined,
         }),
@@ -2113,7 +2118,11 @@ export const layer: Layer.Layer<
     );
 
     const getRoom: RoomServiceShape["getRoom"] = (input) =>
-      buildSnapshot(input.roomId, { afterSeq: input.afterSeq, limit: input.limit });
+      buildSnapshot(input.roomId, {
+        afterSeq: input.afterSeq,
+        beforeSeq: input.beforeSeq,
+        limit: input.limit,
+      });
 
     const findForThread: RoomServiceShape["findForThread"] = Effect.fn("RoomService.findForThread")(
       function* (input) {

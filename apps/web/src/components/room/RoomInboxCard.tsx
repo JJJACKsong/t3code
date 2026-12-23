@@ -20,12 +20,13 @@ import {
   type RoomId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
   AlertTriangleIcon,
   CheckCheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   ClipboardListIcon,
   GitBranchIcon,
   MoreHorizontalIcon,
@@ -711,7 +712,6 @@ function RoomWorkflowsCard(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
 }) {
-  const gt = useGT();
   const workflowsQuery = useEnvironmentQuery(
     roomsEnvironment.listWorkflows({
       environmentId: props.environmentId,
@@ -720,22 +720,37 @@ function RoomWorkflowsCard(props: {
   );
   const data = workflowsQuery.data;
   if (!data || !data.available || data.workflows.length === 0) return null;
+  return <RoomWorkflowLinks environmentId={props.environmentId} workflows={data.workflows} />;
+}
+
+export function RoomWorkflowLinks(props: {
+  readonly environmentId: EnvironmentId;
+  readonly workflows: ReadonlyArray<
+    Pick<
+      ProjectRoomWorkflowSummary,
+      "workflowRunId" | "workflowName" | "status" | "pausedAt" | "detail" | "pauseReason"
+    >
+  >;
+}) {
+  const gt = useGT();
 
   return (
     <div data-testid="room-workflows-card" className="flex flex-col gap-1">
       <div className="flex items-center gap-1 px-1 text-3xs font-medium text-muted-foreground">
         <WorkflowIcon aria-hidden className="size-3" />
         <T>
-          Linked workflows (<Var>{data.workflows.length}</Var>)
+          Linked workflows (<Var>{props.workflows.length}</Var>)
         </T>
       </div>
       <div className="flex flex-col gap-1">
-        {data.workflows.map((wf: ProjectRoomWorkflowSummary) => {
+        {props.workflows.map((wf) => {
           const isPaused = wf.pausedAt !== null;
           return (
-            <div
+            <Link
               key={wf.workflowRunId}
-              className="rounded-md border border-border/70 bg-muted/25 px-2 py-1.5 text-xs"
+              to="/workflows"
+              search={{ env: props.environmentId, run: wf.workflowRunId, detail: "run" }}
+              className="block min-w-0 rounded-md border border-border/70 bg-muted/25 px-2 py-1.5 text-xs hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset focus-visible:outline-none"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="min-w-0 flex-1 truncate font-medium text-foreground">
@@ -755,13 +770,14 @@ function RoomWorkflowsCard(props: {
                 >
                   {isPaused ? gt`paused` : (wf.status ?? gt`unknown`)}
                 </span>
+                <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
               </div>
               {wf.pauseReason || wf.detail ? (
                 <p className="mt-0.5 line-clamp-2 text-2xs text-muted-foreground">
                   {wf.pauseReason ?? wf.detail}
                 </p>
               ) : null}
-            </div>
+            </Link>
           );
         })}
       </div>

@@ -845,6 +845,7 @@ export interface RoomStoreShape {
   }) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
   readonly listEntries: (input: {
     readonly roomId: RoomId;
+    readonly beforeSeq?: number | undefined;
     readonly afterSeq?: number | undefined;
     readonly limit?: number | undefined;
     readonly latest?: boolean | undefined;
@@ -2318,15 +2319,17 @@ export function makeRoomStoreFromDatabase(
     listEntries: (input) =>
       runSync("listEntries", () => {
         const fromSeatClause = input.fromSeatId !== undefined ? "AND from_seat_id = ?" : "";
+        const beforeClause = input.beforeSeq === undefined ? "" : "AND seq < ?";
         const params: (string | number)[] = [input.roomId, input.afterSeq ?? 0];
+        if (input.beforeSeq !== undefined) params.push(input.beforeSeq);
         if (input.fromSeatId !== undefined) {
           params.push(input.fromSeatId);
         }
         params.push(input.limit ?? 100);
-        if (input.latest === true) {
+        if (input.latest === true || input.beforeSeq !== undefined) {
           const rows = db
             .prepare(
-              `SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ${fromSeatClause} ORDER BY seq DESC LIMIT ?`,
+              `SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ${beforeClause} ${fromSeatClause} ORDER BY seq DESC LIMIT ?`,
             )
             .all(...params) as unknown as EntryRow[];
           return rows.reverse().map(mapEntry);

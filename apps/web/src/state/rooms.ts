@@ -8,6 +8,10 @@ import {
 import { connectionAtomRuntime } from "../connection/runtime";
 
 export const roomsEnvironment = {
+  history: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:project-rooms:history",
+    tag: WS_METHODS.projectRoomGet,
+  }),
   list: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:project-rooms:list",
     tag: WS_METHODS.projectRoomList,

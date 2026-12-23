@@ -22,6 +22,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   SourceControlProviderKind,
+  RoomId,
   RunId,
   ThreadId,
   type ScopedThreadRef,
@@ -58,6 +59,8 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
+import { projectSidebarRoomGrouping } from "./room/roomInbox.logic";
+import { projectSidebarRoomGrouping as groupThreads } from "@t3tools/client-runtime/room-inbox";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
@@ -68,6 +71,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
 });
 vi.mock("../state/assets", { spy: true });
+vi.mock("./room/roomInbox.logic", { spy: true });
 vi.mock("@t3tools/client-runtime/state/thread-sort", { spy: true });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
@@ -776,6 +780,59 @@ describe("sidebar settle sweep", () => {
 });
 
 describe("sidebar thread click", () => {
+  it("expands and collapses the lead seat in a one-seat project room", async () => {
+    const activeProject = project("active");
+    const lead = threadShell(activeProject.id, 0);
+    const routeThreadRef = { environmentId: lead.environmentId, threadId: lead.id };
+    const roomId = RoomId.make("room:solo");
+    const key = `${lead.environmentId}:${lead.id}`;
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([lead]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => vi.mocked(projectSidebarRoomGrouping).mockReset());
+    vi.mocked(projectSidebarRoomGrouping).mockImplementation((input) => ({
+      ...groupThreads(input),
+      leadBadgeByKey: new Map([
+        [
+          key,
+          {
+            roomId,
+            title: "Solo",
+            seatCount: 1,
+            workingCount: 0,
+            attentionCount: 0,
+            ownerUnreadCount: 0,
+            paused: false,
+            expanded: input.expandedRoomIds.has(roomId),
+          },
+        ],
+      ]),
+    }));
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/local/thread-0" },
+    );
+    const strip = screen.getByTestId(`sidebar-room-lead-strip-${roomId}`);
+    const seat = screen.getByTestId(`sidebar-room-member-${lead.id}`);
+    await expect.element(seat).not.toBeInTheDocument();
+    await userEvent.click(strip);
+    await expect.element(seat).toBeVisible();
+    await userEvent.click(strip);
+    await expect.element(seat).not.toBeInTheDocument();
+  });
+
   // regression: #40715 macOS counts quick clicks on different rows, so the next row got detail 2 and was ignored
   it("opens another thread when the click arrives with a double-click count", async () => {
     const activeProject = project("active");

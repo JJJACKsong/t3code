@@ -4465,7 +4465,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const roomBadge = roomGrouping.leadBadgeByKey.get(threadKey);
                         if (!roomBadge) return rowElement;
                         const memberKeys = roomGrouping.memberKeysByLeadKey.get(threadKey) ?? [];
-                        const memberThreads = memberKeys
+                        const memberThreads = [threadKey, ...memberKeys]
                           .map((memberKey) => threadByKey.get(memberKey))
                           .filter((t): t is EnvironmentThreadShell => t !== undefined);
                         return (
@@ -4482,7 +4482,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 expanded={roomBadge.expanded}
                                 onToggle={toggleRoomExpanded}
                               />
-                              {roomBadge.expanded && memberThreads.length > 0 ? (
+                              {roomBadge.expanded ? (
                                 <SidebarRoomMemberRows
                                   roomId={roomBadge.roomId}
                                   members={memberThreads}

@@ -20,6 +20,7 @@ import {
   projectRoomTimeline,
   projectSidebarRoomGrouping,
   promptContainsRoomMention,
+  roomDraftNeedsRecipient,
 } from "./room-inbox.ts";
 
 const NOW = IsoDateTime.make("2026-12-22T06:00:00.000Z");
@@ -449,10 +450,50 @@ describe("room watermark and attachment helpers", () => {
     }
   });
 
+  it("requires a recipient for restored, explicitly addressed drafts but not email or code", () => {
+    const lead = { seatId: RoomSeatId.make("lead"), handle: RoomHandle.make("lead") };
+    const writer = { seatId: RoomSeatId.make("writer"), handle: RoomHandle.make("writer") };
+    const seats = [lead, writer];
+    for (const text of ["@writer please review", " @writer/改稿", "@writer👍", "@writer请改稿"]) {
+      expect(roomDraftNeedsRecipient(text, seats, lead.seatId)).toBe(true);
+    }
+    for (const text of [
+      "@lead 正常",
+      "name@writer.com",
+      "`@writer`",
+      "@writer.dev",
+      "@writer-old",
+      "const s = '@writer';",
+    ]) {
+      expect(roomDraftNeedsRecipient(text, seats, lead.seatId)).toBe(false);
+    }
+  });
+
   it("matches temporary @handle mentions accurately without partial prefix collisions", () => {
     expect(promptContainsRoomMention("@writer please check", "writer")).toBe(true);
     expect(promptContainsRoomMention("请看，@导演 帮忙审稿", "导演")).toBe(true);
-    expect(promptContainsRoomMention("@writer-2 please check", "writer")).toBe(false);
+    for (const prompt of [
+      "@writer👍",
+      "@writer/改稿",
+      "@writer！",
+      "请@writer改稿",
+      "@writer？",
+      "（@writer）",
+      "“@writer”",
+    ]) {
+      expect(promptContainsRoomMention(prompt, "writer")).toBe(true);
+    }
+    expect(promptContainsRoomMention("请@导演改稿", "导演")).toBe(true);
+    for (const prompt of [
+      "@writer-2",
+      "@writer_2",
+      "@writers",
+      "name@writer.com",
+      "`@writer`",
+      "@writer.dev",
+    ]) {
+      expect(promptContainsRoomMention(prompt, "writer")).toBe(false);
+    }
     expect(promptContainsRoomMention("removed mention text", "writer")).toBe(false);
   });
 });

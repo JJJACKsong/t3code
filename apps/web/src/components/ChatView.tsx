@@ -3380,7 +3380,8 @@ export default function ChatView(props: ChatViewProps) {
   const timelineSkills = activeProviderStatus
     ? resolveProviderMentionSkillsForCwd(activeProviderStatus, gitCwd, retainedSkillMentions)
     : EMPTY_PROVIDER_SKILLS;
-  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
+  const threadFindEnabled =
+    isServerThread && (showRoomGroupChat || serverConfig?.threadFind === true);
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
@@ -3430,8 +3431,7 @@ export default function ChatView(props: ChatViewProps) {
         event.keyCode !== 229 &&
         turnNavigationRef.current?.step("next") === true,
       "chat.find": () => {
-        if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
-          return false;
+        if (!threadFindEnabled || activeThreadKey === null) return false;
         openThreadFind(activeThreadKey);
       },
       "composer.cycleHost": ({ event }) => {
@@ -4266,13 +4266,15 @@ export default function ChatView(props: ChatViewProps) {
               serverSkills: serverConfig?.threadFindServerSkills === true,
               providerInstanceId: activeProviderInstanceId,
               thread: activeThreadRef,
-              enabled: threadFindEnabled,
+              enabled: threadFindEnabled && !showRoomGroupChat,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
             threadRef={detailsCardThread}
             preview={canvasPreview}
-            detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
+            detailsCardTopInset={
+              isThreadFindActive && !showRoomGroupChat ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0
+            }
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
             data-chat-workspace-drop-target="true"
             onDragEnter={workspaceFileDropHandlers.onDragEnter}
@@ -4280,7 +4282,9 @@ export default function ChatView(props: ChatViewProps) {
             onDragLeave={workspaceFileDropHandlers.onDragLeave}
             onDrop={workspaceFileDropHandlers.onDrop}
           >
-            <ThreadFind stepRef={findStepRef} onClose={focusComposerStable} />
+            {!showRoomGroupChat && (
+              <ThreadFind stepRef={findStepRef} onClose={focusComposerStable} />
+            )}
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}
@@ -4332,11 +4336,39 @@ export default function ChatView(props: ChatViewProps) {
                   environmentId={environmentId}
                   detail={activeRoomDetail}
                   canOperate={canOperateThread}
+                  messages={serverProjection?.messages}
+                  findStepRef={findStepRef}
+                  onFindClose={focusComposerStable}
+                  background={backgroundThread}
                   bottomInset={composerReservedHeight}
-                  onOpenThread={(target) =>
-                    void onOpenRelatedThreadStable(target.threadId, target.environmentId)
-                  }
-                  onOpenFile={activeProject !== null ? openFileSurfaceStable : undefined}
+                  onOpenThread={(target) => {
+                    if (target.threadId === threadId && target.environmentId === environmentId) {
+                      setRoomViewModeByRoomId((prev) => ({
+                        ...prev,
+                        [activeRoomDetail.room.id]: "details",
+                      }));
+                      return;
+                    }
+                    void onOpenRelatedThreadStable(target.threadId, target.environmentId);
+                  }}
+                  onOpenFile={(file, source) => {
+                    const target = source ?? { environmentId, threadId };
+                    const panel = useRightPanelStore.getState();
+                    if (file.attachmentId) {
+                      panel.openAttachment(target, {
+                        type: "file",
+                        id: file.attachmentId,
+                        name: file.label || file.path,
+                        mimeType: file.mimeType || "application/octet-stream",
+                        sizeBytes: file.sizeBytes ?? 0,
+                      });
+                    } else if (source) {
+                      panel.openFile(source, file.path);
+                    }
+                    if (target.environmentId !== environmentId || target.threadId !== threadId) {
+                      void onOpenRelatedThreadStable(target.threadId, target.environmentId);
+                    }
+                  }}
                 />
               ) : (
                 <WorkspaceMutationIdContext value={workspaceMutationId}>
