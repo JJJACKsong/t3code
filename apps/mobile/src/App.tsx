@@ -1,3 +1,4 @@
+import { RootCrashBoundary } from "./components/RootCrashBoundary";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
@@ -399,6 +400,16 @@ function QuickActionsLanguage() {
 }
 
 export default function App() {
+  return Platform.OS === "android" && !__DEV__ ? (
+    <RootCrashBoundary>
+      <AppProviders />
+    </RootCrashBoundary>
+  ) : (
+    <AppProviders />
+  );
+}
+
+function AppProviders() {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
       <CloudAuthProvider>

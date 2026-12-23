@@ -1,5 +1,9 @@
 import Constants from "expo-constants";
 import { Observe } from "expo-observe";
+import { Platform } from "react-native";
+import { crashReport, installCrashGuard, saveCrashReport } from "../../lib/fatalCrashGuard";
+
+if (Platform.OS === "android") installCrashGuard(__DEV__);
 
 // Importing expo-observe installs its global JS error handler; reports leave only through the relay.
 const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
@@ -19,7 +23,10 @@ if (!__DEV__) {
   const hermes: PromiseRejectionTracker | undefined = Reflect.get(globalThis, "HermesInternal");
   hermes?.enablePromiseRejectionTracker?.({
     allRejections: true,
-    onUnhandled: (_id, rejection) => Observe.reportError(rejection),
+    onUnhandled: (_id, rejection) => {
+      if (Platform.OS === "android") saveCrashReport(crashReport("unhandled-rejection", rejection));
+      Observe.reportError(rejection);
+    },
   });
 }
 

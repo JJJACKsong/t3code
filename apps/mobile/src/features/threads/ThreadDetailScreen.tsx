@@ -1,3 +1,4 @@
+import { recordCrashBreadcrumb } from "../../lib/fatalCrashGuard";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -1584,6 +1585,7 @@ function ThreadDetailBody(
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
   ) => {
+    recordCrashBreadcrumb("send:start");
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
     if (
@@ -1714,7 +1716,11 @@ function ThreadDetailBody(
       deliveryDeferred: props.connectionStateLabel !== "connected",
     });
     setAnchorMessageId(nextAnchorMessageId);
-    if (!dismissingKeyboard) composerEditorRef.current?.blur();
+    recordCrashBreadcrumb("send:ok");
+    if (!dismissingKeyboard) {
+      recordCrashBreadcrumb("send:blur");
+      composerEditorRef.current?.blur();
+    }
     const followSubmission =
       contentPresentationKind === "ready" &&
       (dismissingKeyboard || nextAnchorMessageId === messageId);
@@ -1723,9 +1729,11 @@ function ThreadDetailBody(
       requestAnimationFrame(() => {
         if (scope.aborted) return;
         // Scrolling freezes the keyboard inset, so wait until dismissal has removed it.
+        recordCrashBreadcrumb("send:dismiss-kb");
         void KeyboardController.dismiss()
           .then(() => {
             if (!followSubmission || scope.aborted) return;
+            recordCrashBreadcrumb("send:scroll");
             return scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false });
           })
           .catch(() => {
