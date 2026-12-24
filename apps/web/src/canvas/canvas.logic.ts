@@ -1153,30 +1153,6 @@ export function isSameViewport(
 }
 
 /**
- * Filters ReactFlow's deletion set down to explicitly selected nodes and edges,
- * preventing group deletion from silently deleting un-selected child nodes.
- */
-export function filterExplicitDeleteSelection<
-  TNode extends { readonly id: string },
-  TEdge extends { readonly id: string; readonly source: string; readonly target: string },
->(input: {
-  readonly requestedNodes: ReadonlyArray<TNode>;
-  readonly requestedEdges: ReadonlyArray<TEdge>;
-  readonly selectedNodeIds: ReadonlySet<string>;
-  readonly selectedEdgeIds: ReadonlySet<string>;
-}): { readonly nodes: TNode[]; readonly edges: TEdge[] } {
-  const nodes = input.requestedNodes.filter((node) => input.selectedNodeIds.has(node.id));
-  const deletedNodeIds = new Set(nodes.map((node) => node.id));
-  const edges = input.requestedEdges.filter(
-    (edge) =>
-      input.selectedEdgeIds.has(edge.id) ||
-      deletedNodeIds.has(edge.source) ||
-      deletedNodeIds.has(edge.target),
-  );
-  return { nodes, edges };
-}
-
-/**
  * Decides whether a draft field commit should submit an RPC or skip and clear the
  * override. When another mutation is already in flight (`isBusy`), reverting to
  * the previous `serverValue` must still submit so it runs after the in-flight write.
@@ -1277,64 +1253,5 @@ export function clearSettledTransientOverrides(
     nextToken: transient.nextToken,
     positions: posChanged ? nextPositions : transient.positions,
     sizes: sizeChanged ? nextSizes : transient.sizes,
-  };
-}
-
-type CanvasGraph = Pick<CanvasDetail, "nodes" | "edges">;
-
-function graphDiff<T extends { readonly id: string }, U>(
-  before: readonly T[],
-  after: readonly T[],
-  project: (item: T) => U,
-) {
-  const remaining = new Map(before.map((item) => [item.id, item]));
-  const changes: U[] = [];
-  for (const item of after) {
-    const previous = remaining.get(item.id);
-    remaining.delete(item.id);
-    if (previous === item) continue;
-    const next = project(item);
-    if (!previous || JSON.stringify(project(previous)) !== JSON.stringify(next)) changes.push(next);
-  }
-  return { changes, deleted: [...remaining.keys()] };
-}
-
-export function buildCanvasRestorePatch(current: CanvasGraph, target: CanvasGraph) {
-  // Only compare writable fields. Restoring a snapshot changes server timestamps.
-  const nodes = graphDiff(
-    current.nodes,
-    target.nodes,
-    ({ id, kind, title, body, parentId, linkedTaskId, image, color, x, y, width, height }) => ({
-      id,
-      kind,
-      title,
-      body,
-      parentId,
-      linkedTaskId,
-      image,
-      color,
-      x,
-      y,
-      width,
-      height,
-    }),
-  );
-  const edges = graphDiff(
-    current.edges,
-    target.edges,
-    ({ id, sourceId, targetId, label, kind, anchor }) => ({
-      id,
-      sourceId,
-      targetId,
-      label,
-      kind,
-      anchor,
-    }),
-  );
-  return {
-    nodes: nodes.changes,
-    edges: edges.changes,
-    deleteNodeIds: nodes.deleted,
-    deleteEdgeIds: edges.deleted,
   };
 }

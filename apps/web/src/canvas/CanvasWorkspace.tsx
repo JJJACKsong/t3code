@@ -10,7 +10,7 @@ import {
   computeCanvasImageNodeSize,
   type Canvas,
   type CanvasImageAnnotation,
-  type CanvasEdge,
+  type CanvasDetail,
   type CanvasNode,
   type CanvasSnapshot,
   type EnvironmentId,
@@ -27,9 +27,7 @@ import {
   type Connection,
   type EdgeChangeset,
   type NodeChangeset,
-  type OnBeforeDelete,
   type OnConnectEnd,
-  type OnDelete,
   type Viewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -41,15 +39,14 @@ import {
   Undo2Icon,
   Redo2Icon,
   BotIcon,
-  CheckIcon,
   CopyIcon,
   CrosshairIcon,
+  EllipsisIcon,
   FolderPlusIcon,
   ImagePlusIcon,
-  ListTreeIcon,
   NetworkIcon,
+  PanelRightIcon,
   PlusIcon,
-  SlidersHorizontalIcon,
   Trash2Icon,
 } from "lucide-react";
 import {
@@ -64,6 +61,7 @@ import {
 } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import {
   Select,
   SelectItem,
@@ -96,13 +94,11 @@ import {
   GROUP_PADDING_BOTTOM,
   GROUP_PADDING_TOP,
   GROUP_PADDING_X,
-  buildCanvasRestorePatch,
   applyTransientFlowOverrides,
   clearSettledTransientOverrides,
   collectMoveNodesPayload,
   computeDivergentNodePosition,
   computeImageInsertPositions,
-  filterExplicitDeleteSelection,
   isSameViewport,
   nextElementId,
   pickNextPointerColor,
@@ -114,11 +110,24 @@ import {
   type TransientFlowOverrides,
 } from "./canvas.logic";
 import { canvasEnvironment } from "./canvasAtoms";
+import {
+  planCanvasUndo,
+  recordCanvasEdit,
+  type CanvasGraph,
+  type CanvasHistoryEntry,
+  type CanvasPatch,
+} from "./canvasHistory.logic";
+import { canvasOwnsShortcut } from "./canvasShortcutFocus";
 import "./canvas.css";
 
 const EMPTY_CANVAS_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<CanvasSnapshot>()).pipe(
   Atom.withLabel("web-canvas:empty-snapshot"),
 );
+
+const MAX_HISTORY = 30;
+
+type CanvasToolbarAction = "insert" | "layout" | "canvas";
+const NO_PENDING_ACTIONS: ReadonlySet<CanvasToolbarAction> = new Set();
 
 const NODE_TYPES = {
   canvasCard: CanvasNodeCard,
@@ -237,8 +246,12 @@ function CanvasBoardEditor({
   const [createFormOpen, setCreateFormOpen] = useState(false);
   const [newCanvasTitle, setNewCanvasTitle] = useState("");
   const [confirmDeleteCanvas, setConfirmDeleteCanvas] = useState(false);
-  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
-  const [busyAction, setBusyAction] = useState(false);
+  // Each toolbar action locks only itself. A background save (a drag, a title edit) is counted
+  // apart, so it never greys out the controls the user is about to reach for.
+  const [pendingActions, setPendingActions] =
+    useState<ReadonlySet<CanvasToolbarAction>>(NO_PENDING_ACTIONS);
+  const [commandsInFlight, setCommandsInFlight] = useState(0);
+  const saving = commandsInFlight > 0;
   const [creatingTaskForNodeId, setCreatingTaskForNodeId] = useState<string | null>(null);
   const [uploadingImagesCount, setUploadingImagesCount] = useState(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -253,6 +266,7 @@ function CanvasBoardEditor({
   );
   const [hoveredPointerEdgeId, setHoveredPointerEdgeId] = useState<string | null>(null);
 
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const flowContainerRef = useRef<HTMLDivElement | null>(null);
   const pointingBeamSvgRef = useRef<SVGSVGElement | null>(null);
   const pointingBeamPathRef = useRef<SVGPathElement | null>(null);
@@ -286,52 +300,110 @@ function CanvasBoardEditor({
     });
   };
 
-  type Snapshot = { nodes: CanvasNode[]; edges: CanvasEdge[] };
-  const [undoStack, setUndoStack] = useState<Snapshot[]>([]);
-  const [redoStack, setRedoStack] = useState<Snapshot[]>([]);
-  const snapshot = () => (detail ? { nodes: [...detail.nodes], edges: [...detail.edges] } : null);
+  const [undoStack, setUndoStack] = useState<ReadonlyArray<CanvasHistoryEntry>>([]);
+  const [redoStack, setRedoStack] = useState<ReadonlyArray<CanvasHistoryEntry>>([]);
+  // A command's answer arrives before the graph query refreshes, so an undo right after it
+  // would otherwise plan against the graph without that edit.
+  const lastAnswerRef = useRef<CanvasDetail | null>(null);
+  const currentDetail = () => {
+    const answer = lastAnswerRef.current;
+    return answer && detail && answer.revision > detail.revision ? answer : detail;
+  };
+
   const runCanvasCommand = async <
     W extends { readonly environmentId: EnvironmentId; readonly input: unknown },
   >(
-    command: Parameters<typeof runAtomCommand<W, unknown, unknown>>[1],
+    command: Parameters<typeof runAtomCommand<W, CanvasDetail, unknown>>[1],
     input: W["input"],
     fallbackError: string,
-    recordHistory = true,
-  ): Promise<boolean> => {
-    const before = recordHistory ? snapshot() : null;
-    setBusyAction(true);
+  ): Promise<CanvasDetail | null> => {
+    setCommandsInFlight((count) => count + 1);
     const result = await runAtomCommand(registry, command, { environmentId, input } as W, {
       label: command.label,
       reportFailure: false,
       reportDefect: true,
-    }).finally(() => setBusyAction(false));
+    }).finally(() => setCommandsInFlight((count) => count - 1));
 
     if (result._tag === "Failure") {
       reportCommandError(result, fallbackError);
-      return false;
+      return null;
     }
-    if (before) {
-      setUndoStack((stack) => [...stack.slice(-29), before]);
-      setRedoStack([]);
-    }
+    lastAnswerRef.current = result.value;
+    return result.value;
+  };
+
+  const runToolbarAction = async <A,>(action: CanvasToolbarAction, run: () => Promise<A>) => {
+    setPendingActions((current) => new Set(current).add(action));
+    return run().finally(() =>
+      setPendingActions((current) => {
+        const next = new Set(current);
+        next.delete(action);
+        return next;
+      }),
+    );
+  };
+
+  const recordEdit = (before: CanvasGraph | null, after: CanvasGraph, patch: CanvasPatch) => {
+    const entry = before && recordCanvasEdit(before, after, patch);
+    if (!entry) return;
+    setUndoStack((stack) => [...stack.slice(-(MAX_HISTORY - 1)), entry]);
+    setRedoStack([]);
+  };
+
+  /** Every graph edit of the user goes through here, so that undo knows exactly what it was. */
+  const editCanvas = async (patch: CanvasPatch, fallbackError: string): Promise<boolean> => {
+    const before = currentDetail();
+    if (!before) return false;
+    const after = await runCanvasCommand(
+      canvasEnvironment.batchMutate,
+      { id: before.canvas.id, ...patch, actor: "user" },
+      fallbackError,
+    );
+    if (!after) return false;
+    recordEdit(before, after, patch);
     return true;
   };
+
   const restoreHistory = async (redo: boolean) => {
-    const target = (redo ? redoStack : undoStack).at(-1);
-    const before = snapshot();
-    if (!target || !before || !detail || busyAction) return;
-    const ok = await runCanvasCommand(
-      canvasEnvironment.batchMutate,
-      { id: detail.canvas.id, actor: "user", ...buildCanvasRestorePatch(before, target) },
-      redo ? m(msg`Failed to redo`) : m(msg`Failed to undo`),
-      false,
-    );
-    if (!ok) return;
-    (redo ? setRedoStack : setUndoStack)((stack) => stack.slice(0, -1));
-    (redo ? setUndoStack : setRedoStack)((stack) => [...stack.slice(-29), before]);
+    const entry = (redo ? redoStack : undoStack).at(-1);
+    const before = currentDetail();
+    if (!entry || !before || saving) return;
+    const { patch, conflicts, lostImages } = planCanvasUndo(before, entry);
+    const after = patch
+      ? await runCanvasCommand(
+          canvasEnvironment.batchMutate,
+          { id: before.canvas.id, ...patch, actor: "user" },
+          redo ? m(msg`Failed to redo`) : m(msg`Failed to undo`),
+        )
+      : null;
+    if (patch && !after) return;
+    const reverse = patch && after ? recordCanvasEdit(before, after, patch) : null;
+    (redo ? setRedoStack : setUndoStack)((stack) => stack.filter((item) => item !== entry));
+    if (reverse) {
+      (redo ? setUndoStack : setRedoStack)((stack) => [
+        ...stack.slice(-(MAX_HISTORY - 1)),
+        reverse,
+      ]);
+    }
     setActivePointerDraft(null);
     pointingSourceElRef.current = null;
     setPickingTextNodeId(null);
+    if (conflicts > 0) {
+      toastManager.add({
+        type: "info",
+        title: redo ? m(msg`Some changes were not redone`) : m(msg`Some changes were not undone`),
+        description: m(
+          msg`An agent or someone else edited the same items since. Their version was kept.`,
+        ),
+      });
+    }
+    if (lostImages > 0) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg`This image can’t be restored`),
+        description: m(msg`Its file was deleted with it. Insert the image again to bring it back.`),
+      });
+    }
   };
 
   const handleCommitNodeTitle = async (id: string, title: string) => {
@@ -339,11 +411,7 @@ function CanvasBoardEditor({
     if (!detail) return;
     const existing = detail.nodes.find((node) => node.id === id);
     if (!existing || existing.title === title) return;
-    await runCanvasCommand(
-      canvasEnvironment.upsertNode,
-      { canvasId: detail.canvas.id, node: { id, title }, actor: "user" },
-      m(msg`Failed to update node title`),
-    );
+    await editCanvas({ nodes: [{ id, title }] }, m(msg`Failed to update node title`));
   };
 
   const handleCommitNodeContent = async (id: string, title: string, body: string) => {
@@ -351,11 +419,7 @@ function CanvasBoardEditor({
     if (!detail) return;
     const existing = detail.nodes.find((node) => node.id === id);
     if (!existing || (existing.title === title && existing.body === body)) return;
-    await runCanvasCommand(
-      canvasEnvironment.upsertNode,
-      { canvasId: detail.canvas.id, node: { id, title, body }, actor: "user" },
-      m(msg`Failed to update node`),
-    );
+    await editCanvas({ nodes: [{ id, title, body }] }, m(msg`Failed to update node`));
   };
 
   const handleCommitEdgeLabel = async (id: string, label: string) => {
@@ -363,11 +427,7 @@ function CanvasBoardEditor({
     if (!detail) return;
     const existing = detail.edges.find((edge) => edge.id === id);
     if (!existing || existing.label === label) return;
-    await runCanvasCommand(
-      canvasEnvironment.upsertEdge,
-      { canvasId: detail.canvas.id, edge: { id, label }, actor: "user" },
-      m(msg`Failed to update edge label`),
-    );
+    await editCanvas({ edges: [{ id, label }] }, m(msg`Failed to update edge label`));
   };
 
   const handleStartPointerFromSpan = async (
@@ -408,26 +468,25 @@ function CanvasBoardEditor({
     }
     const label = annotationNum !== null ? `${draft.quote} → #${annotationNum}` : draft.quote;
 
-    const ok = await runCanvasCommand(
-      canvasEnvironment.upsertEdge,
+    const ok = await editCanvas(
       {
-        canvasId: detail.canvas.id,
-        edge: {
-          id: edgeId,
-          sourceId: draft.sourceNodeId,
-          targetId: targetNodeId,
-          kind: "ref",
-          label,
-          anchor: {
-            field: draft.field,
-            start: draft.start,
-            end: draft.end,
-            quote: draft.quote,
-            targetAnnotationId,
-            color,
+        edges: [
+          {
+            id: edgeId,
+            sourceId: draft.sourceNodeId,
+            targetId: targetNodeId,
+            kind: "ref",
+            label,
+            anchor: {
+              field: draft.field,
+              start: draft.start,
+              end: draft.end,
+              quote: draft.quote,
+              targetAnnotationId,
+              color,
+            },
           },
-        },
-        actor: "user",
+        ],
       },
       m(msg`Failed to link text pointer`),
     );
@@ -464,11 +523,7 @@ function CanvasBoardEditor({
   const handleDeletePointerEdge = async (edgeId: string) => {
     if (!detail) return;
     setHoveredPointerEdgeId((current) => (current === edgeId ? null : current));
-    await runCanvasCommand(
-      canvasEnvironment.deleteEdges,
-      { id: detail.canvas.id, ids: [edgeId] },
-      m(msg`Failed to delete connection`),
-    );
+    await editCanvas({ deleteEdgeIds: [edgeId] }, m(msg`Failed to delete connection`));
   };
 
   const onStableCommitNodeTitle = useStableCallback((id: string, title: string) => {
@@ -679,13 +734,10 @@ function CanvasBoardEditor({
           ]
         : undefined;
 
-    const ok = await runCanvasCommand(
-      canvasEnvironment.batchMutate,
+    const ok = await editCanvas(
       {
-        id: detail.canvas.id,
         nodes: nodePatches,
         ...(pointerEdges ? { edges: pointerEdges } : {}),
-        actor: "user",
       },
       m(msg`Failed to insert image`),
     );
@@ -734,22 +786,21 @@ function CanvasBoardEditor({
     }
 
     const size = computeCanvasImageNodeSize(result.width, result.height);
-    const ok = await runCanvasCommand(
-      canvasEnvironment.upsertNode,
+    const ok = await editCanvas(
       {
-        canvasId: detail.canvas.id,
-        node: {
-          id: nodeId,
-          width: size.width,
-          height: size.height,
-          image: {
-            attachmentId: result.attachmentId,
-            width: result.width,
-            height: result.height,
-            annotations: [],
+        nodes: [
+          {
+            id: nodeId,
+            width: size.width,
+            height: size.height,
+            image: {
+              attachmentId: result.attachmentId,
+              width: result.width,
+              height: result.height,
+              annotations: [],
+            },
           },
-        },
-        actor: "user",
+        ],
       },
       m(msg`Failed to replace image`),
     );
@@ -770,18 +821,17 @@ function CanvasBoardEditor({
     annotations: ReadonlyArray<CanvasImageAnnotation>,
   ): Promise<boolean> => {
     if (!detail || !node.image) return false;
-    const ok = await runCanvasCommand(
-      canvasEnvironment.upsertNode,
+    const ok = await editCanvas(
       {
-        canvasId: detail.canvas.id,
-        node: {
-          id: node.id,
-          image: {
-            ...node.image,
-            annotations,
+        nodes: [
+          {
+            id: node.id,
+            image: {
+              ...node.image,
+              annotations,
+            },
           },
-        },
-        actor: "user",
+        ],
       },
       m(msg`Failed to save image annotations`),
     );
@@ -821,10 +871,8 @@ function CanvasBoardEditor({
     const restBody = noteLines.slice(1).join("\n").replace(/^\n+/, "").trimEnd();
     const body = firstLine.length > 64 ? noteText : restBody;
 
-    const ok = await runCanvasCommand(
-      canvasEnvironment.batchMutate,
+    const ok = await editCanvas(
       {
-        id: detail.canvas.id,
         nodes: [{ id: nodeId, kind: "idea", title, body, x, y, parentId }],
         edges: [
           {
@@ -835,7 +883,6 @@ function CanvasBoardEditor({
             kind: "ref",
           },
         ],
-        actor: "user",
       },
       m(msg`Failed to create node from annotation`),
     );
@@ -868,13 +915,10 @@ function CanvasBoardEditor({
         ? { id: edgeId, sourceId: anchor.id, targetId: nodeId, kind: "flow" as const }
         : { id: edgeId, sourceId: nodeId, targetId: anchor.id, kind: "flow" as const };
 
-    const ok = await runCanvasCommand(
-      canvasEnvironment.batchMutate,
+    const ok = await editCanvas(
       {
-        id: detail.canvas.id,
         nodes: [{ id: nodeId, kind: "idea", title: m(msg`New idea`), x, y, parentId }],
         edges: [edge],
-        actor: "user",
       },
       m(msg`Failed to create connected idea`),
     );
@@ -885,18 +929,41 @@ function CanvasBoardEditor({
     }
   };
 
+  const deleteSelection = async () => {
+    if (selectedNodes.length === 0 && selectedEdges.length === 0) return;
+    const ok = await editCanvas(
+      {
+        deleteNodeIds: selectedNodes.map((node) => node.id),
+        deleteEdgeIds: selectedEdges.map((edge) => edge.id),
+      },
+      m(msg`Failed to delete selection`),
+    );
+    if (ok) {
+      setSelectedNodeIds(new Set());
+      setSelectedEdgeIds(new Set());
+    }
+  };
+
+  // Deleting or committing the focused element drops focus to the document body. The canvas
+  // keeps its shortcuts then, until the user goes somewhere else.
+  const lastFocusRef = useRef<"flow" | "toolbar" | null>(null);
   const onWindowKeyDown = useStableCallback((event: KeyboardEvent) => {
     if (annotatingTarget !== null || sendDialogOpen) return;
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && !isEditableFocused(event.target)) {
+    const lastFocus = lastFocusRef.current;
+    if ((event.metaKey || event.ctrlKey) && !event.altKey) {
       const key = event.key.toLowerCase();
-      if (key === "z" || key === "y") {
+      if (
+        (key === "z" || key === "y") &&
+        canvasOwnsShortcut(event.target, workspaceRef.current, lastFocus !== null, "undo")
+      ) {
         event.preventDefault();
         void restoreHistory(key === "y" || event.shiftKey);
         return;
       }
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (isEditableFocused(event.target)) return;
+    if (!canvasOwnsShortcut(event.target, flowContainerRef.current, lastFocus === "flow", "edit"))
+      return;
     if (!detail) return;
 
     if (event.key === "Escape") {
@@ -912,7 +979,10 @@ function CanvasBoardEditor({
 
     if (activePointerDraft !== null) return;
 
-    if (event.key === "Tab" && selectedNodes.length === 1) {
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      void deleteSelection();
+    } else if (event.key === "Tab" && selectedNodes.length === 1) {
       event.preventDefault();
       void spawnConnectedIdea(selectedNodes[0]!, event.shiftKey ? "left" : "right");
     } else if (
@@ -963,12 +1033,25 @@ function CanvasBoardEditor({
       }
     };
 
+    const trackFocus = (event: Event) => {
+      const target = event.target instanceof Node ? event.target : null;
+      lastFocusRef.current = flowContainerRef.current?.contains(target)
+        ? "flow"
+        : workspaceRef.current?.contains(target)
+          ? "toolbar"
+          : null;
+    };
+
+    window.addEventListener("focusin", trackFocus);
+    window.addEventListener("pointerdown", trackFocus, true);
     window.addEventListener("keydown", onWindowKeyDown);
     window.addEventListener("paste", onWindowPaste);
     window.addEventListener("dragend", resetDragOverlay);
     window.addEventListener("drop", resetDragOverlay);
     window.addEventListener("blur", resetDragOverlay);
     return () => {
+      window.removeEventListener("focusin", trackFocus);
+      window.removeEventListener("pointerdown", trackFocus, true);
       window.removeEventListener("keydown", onWindowKeyDown);
       window.removeEventListener("paste", onWindowPaste);
       window.removeEventListener("dragend", resetDragOverlay);
@@ -1033,11 +1116,7 @@ function CanvasBoardEditor({
     const sizeToken = sizeTokensRef.current.get(nodeId);
     if (sizeToken !== undefined) settledSizeTokens.set(nodeId, sizeToken);
 
-    await runCanvasCommand(
-      canvasEnvironment.moveNodes,
-      { id: detail.canvas.id, moves },
-      m(msg`Failed to resize node`),
-    ).finally(() => {
+    await editCanvas({ nodes: moves }, m(msg`Failed to resize node`)).finally(() => {
       setTransient((current) =>
         clearSettledTransientOverrides(current, settledPosTokens, settledSizeTokens),
       );
@@ -1177,11 +1256,7 @@ function CanvasBoardEditor({
       );
       return;
     }
-    await runCanvasCommand(
-      canvasEnvironment.moveNodes,
-      { id: detail.canvas.id, moves },
-      m(msg`Failed to save node position`),
-    ).finally(() => {
+    await editCanvas({ nodes: moves }, m(msg`Failed to save node position`)).finally(() => {
       setTransient((current) =>
         clearSettledTransientOverrides(current, settledPosTokens, new Map()),
       );
@@ -1195,18 +1270,17 @@ function CanvasBoardEditor({
       "e",
       detail.edges.map((edge) => edge.id),
     );
-    const ok = await runCanvasCommand(
-      canvasEnvironment.upsertEdge,
+    const ok = await editCanvas(
       {
-        canvasId: detail.canvas.id,
-        edge: {
-          id: edgeId,
-          sourceId: connection.source,
-          targetId: connection.target,
-          kind: "flow",
-          label: "",
-        },
-        actor: "user",
+        edges: [
+          {
+            id: edgeId,
+            sourceId: connection.source,
+            targetId: connection.target,
+            kind: "flow",
+            label: "",
+          },
+        ],
       },
       m(msg`Failed to connect nodes`),
     );
@@ -1245,10 +1319,8 @@ function CanvasBoardEditor({
       detail.edges.map((edge) => edge.id),
     );
 
-    void runCanvasCommand(
-      canvasEnvironment.batchMutate,
+    void editCanvas(
       {
-        id: detail.canvas.id,
         nodes: [
           {
             id: newNodeId,
@@ -1267,7 +1339,6 @@ function CanvasBoardEditor({
             kind: "flow",
           },
         ],
-        actor: "user",
       },
       m(msg`Failed to branch node`),
     ).then((ok) => {
@@ -1275,46 +1346,6 @@ function CanvasBoardEditor({
         setSelectedNodeIds(new Set([newNodeId]));
         setSelectedEdgeIds(new Set());
         setEditingNodeId(newNodeId);
-      }
-    });
-  };
-
-  const handleBeforeDelete: OnBeforeDelete<CanvasFlowNode, CanvasFlowEdge> = async ({
-    nodes,
-    edges,
-  }) =>
-    filterExplicitDeleteSelection({
-      requestedNodes: nodes,
-      requestedEdges: edges,
-      selectedNodeIds,
-      selectedEdgeIds,
-    });
-
-  const handleDelete: OnDelete<CanvasFlowNode, CanvasFlowEdge> = ({ nodes, edges }) => {
-    if (!detail) return;
-    const filtered = filterExplicitDeleteSelection({
-      requestedNodes: nodes,
-      requestedEdges: edges,
-      selectedNodeIds,
-      selectedEdgeIds,
-    });
-    const deleteNodeIds = filtered.nodes.map((node) => node.id);
-    const deleteEdgeIds = filtered.edges.map((edge) => edge.id);
-    if (deleteNodeIds.length === 0 && deleteEdgeIds.length === 0) return;
-
-    void runCanvasCommand(
-      canvasEnvironment.batchMutate,
-      {
-        id: detail.canvas.id,
-        ...(deleteNodeIds.length > 0 ? { deleteNodeIds } : {}),
-        ...(deleteEdgeIds.length > 0 ? { deleteEdgeIds } : {}),
-        actor: "user",
-      },
-      m(msg`Failed to delete selection`),
-    ).then((ok) => {
-      if (ok) {
-        setSelectedNodeIds(new Set());
-        setSelectedEdgeIds(new Set());
       }
     });
   };
@@ -1340,12 +1371,9 @@ function CanvasBoardEditor({
       detail.nodes.map((node) => node.id),
     );
 
-    void runCanvasCommand(
-      canvasEnvironment.batchMutate,
+    void editCanvas(
       {
-        id: detail.canvas.id,
         nodes: [{ id: nodeId, kind: "idea", title: m(msg`New idea`), x, y, parentId }],
-        actor: "user",
       },
       m(msg`Failed to create idea node`),
     ).then((ok) => {
@@ -1437,10 +1465,8 @@ function CanvasBoardEditor({
       detail.nodes.map((node) => node.id),
     );
 
-    const ok = await runCanvasCommand(
-      canvasEnvironment.batchMutate,
+    const ok = await editCanvas(
       {
-        id: detail.canvas.id,
         nodes: [
           {
             id: nodeId,
@@ -1450,7 +1476,6 @@ function CanvasBoardEditor({
             y: Math.round(center.y - DEFAULT_NODE_HEIGHT / 2),
           },
         ],
-        actor: "user",
       },
       m(msg`Failed to create node`),
     );
@@ -1482,10 +1507,8 @@ function CanvasBoardEditor({
         Math.round(maxBottom - minY + GROUP_PADDING_TOP + GROUP_PADDING_BOTTOM),
       );
 
-      const ok = await runCanvasCommand(
-        canvasEnvironment.batchMutate,
+      const ok = await editCanvas(
         {
-          id: detail.canvas.id,
           nodes: [
             {
               id: groupId,
@@ -1498,7 +1521,6 @@ function CanvasBoardEditor({
             },
             ...selectedNonGroups.map((node) => ({ id: node.id, parentId: groupId })),
           ],
-          actor: "user",
         },
         m(msg`Failed to create group`),
       );
@@ -1517,10 +1539,8 @@ function CanvasBoardEditor({
         })
       : { x: 200, y: 180 };
 
-    const ok = await runCanvasCommand(
-      canvasEnvironment.batchMutate,
+    const ok = await editCanvas(
       {
-        id: detail.canvas.id,
         nodes: [
           {
             id: groupId,
@@ -1532,7 +1552,6 @@ function CanvasBoardEditor({
             height: DEFAULT_GROUP_HEIGHT,
           },
         ],
-        actor: "user",
       },
       m(msg`Failed to create group`),
     );
@@ -1544,12 +1563,16 @@ function CanvasBoardEditor({
 
   const handleLayout = async (direction: "LR" | "TB") => {
     if (!detail) return;
-    const ok = await runCanvasCommand(
+    const before = currentDetail();
+    const after = await runCanvasCommand(
       canvasEnvironment.layout,
       { id: detail.canvas.id, direction },
       m(msg`Failed to auto-layout canvas`),
     );
-    if (ok) {
+    if (after) {
+      recordEdit(before, after, {
+        nodes: after.nodes.map(({ id, x, y, width, height }) => ({ id, x, y, width, height })),
+      });
       requestAnimationFrame(() => {
         void reactFlow.fitView({ padding: 0.16, duration: 280, maxZoom: 1.15 });
       });
@@ -1559,11 +1582,7 @@ function CanvasBoardEditor({
   const handleCopyMarkdown = async () => {
     if (!detail) return;
     const ok = await writeTextToClipboard(detail.markdown, namedClipboardTarget("canvas markdown"));
-    if (ok) {
-      setCopiedMarkdown(true);
-      toastManager.add({ type: "success", title: m(msg`Copied semantic Markdown`) });
-      setTimeout(() => setCopiedMarkdown(false), 1500);
-    }
+    if (ok) toastManager.add({ type: "success", title: m(msg`Copied canvas as Markdown`) });
   };
 
   const handlePromoteNodeToTask = async (node: CanvasNode): Promise<boolean> => {
@@ -1592,13 +1611,8 @@ function CanvasBoardEditor({
     }
 
     const createdTaskId = createResult.value.task.id;
-    const linkOk = await runCanvasCommand(
-      canvasEnvironment.upsertNode,
-      {
-        canvasId: detail.canvas.id,
-        node: { id: node.id, linkedTaskId: createdTaskId },
-        actor: "user",
-      },
+    const linkOk = await editCanvas(
+      { nodes: [{ id: node.id, linkedTaskId: createdTaskId }] },
       m(msg`Task created, but failed to link canvas node`),
     );
     if (linkOk) {
@@ -1623,31 +1637,27 @@ function CanvasBoardEditor({
 
   const handleCreateFromToolbar = async (event: FormEvent) => {
     event.preventDefault();
-    const ok = await onCreateCanvas(newCanvasTitle.trim() || gt`Untitled Thinking Canvas`);
+    const ok = await runToolbarAction("canvas", () =>
+      onCreateCanvas(newCanvasTitle.trim() || gt`Untitled Thinking Canvas`),
+    );
     if (ok) {
       setNewCanvasTitle("");
       setCreateFormOpen(false);
     }
   };
 
-  const handleToggleSidePanel = (targetTab: CanvasSidePanelTab) => {
-    if (sidePanelOpen && sidePanelTab === targetTab) {
-      setSidePanelOpen(false);
-    } else {
-      setSidePanelTab(targetTab);
-      setSidePanelOpen(true);
-    }
-  };
-
+  const canTidy = detail !== null && detail !== undefined && detail.nodes.length > 0;
   const activeCanvasTitle =
     canvases.find((candidate) => candidate.id === canvasId)?.title ??
     detail?.canvas.title ??
     gt`Canvas`;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {/* Canvas Sub-Toolbar (wraps cleanly at 390px mobile width) */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2">
+    <div ref={workspaceRef} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      <div
+        data-testid="canvas-toolbar"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2"
+      >
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <Select
             value={String(canvasId)}
@@ -1689,7 +1699,7 @@ function CanvasBoardEditor({
                 aria-label={gt`New canvas title`}
                 className="w-40"
               />
-              <Button type="submit" size="compact" disabled={busyAction}>
+              <Button type="submit" size="compact" disabled={pendingActions.has("canvas")}>
                 <T>Create</T>
               </Button>
               <Button
@@ -1704,32 +1714,16 @@ function CanvasBoardEditor({
                 <T>Cancel</T>
               </Button>
             </form>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="outline"
-                    aria-label={gt`New canvas`}
-                    onClick={() => setCreateFormOpen(true)}
-                  />
-                }
-              >
-                <PlusIcon />
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">{gt`New canvas`}</TooltipPopup>
-            </Tooltip>
-          )}
+          ) : null}
 
           {confirmDeleteCanvas ? (
             <div className="flex items-center gap-1">
               <Button
                 size="compact"
                 variant="destructive"
-                disabled={busyAction}
+                disabled={pendingActions.has("canvas")}
                 onClick={() => {
-                  void onDeleteCanvas(canvasId).then((ok) => {
+                  void runToolbarAction("canvas", () => onDeleteCanvas(canvasId)).then((ok) => {
                     if (ok) setConfirmDeleteCanvas(false);
                   });
                 }}
@@ -1744,31 +1738,15 @@ function CanvasBoardEditor({
                 <T>Cancel</T>
               </Button>
             </div>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-destructive"
-                    aria-label={gt`Delete canvas`}
-                    onClick={() => setConfirmDeleteCanvas(true)}
-                  />
-                }
-              >
-                <Trash2Icon />
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">{gt`Delete canvas`}</TooltipPopup>
-            </Tooltip>
-          )}
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="compact"
             variant="outline"
-            disabled={!detail || busyAction}
-            onClick={() => void handleAddCenterNode()}
+            disabled={!detail || pendingActions.has("insert")}
+            onClick={() => void runToolbarAction("insert", handleAddCenterNode)}
           >
             <PlusIcon />
             <span>
@@ -1779,8 +1757,8 @@ function CanvasBoardEditor({
           <Button
             size="compact"
             variant="outline"
-            disabled={!detail || busyAction}
-            onClick={() => void handleAddGroup()}
+            disabled={!detail || pendingActions.has("insert")}
+            onClick={() => void runToolbarAction("insert", handleAddGroup)}
           >
             <FolderPlusIcon />
             <span>
@@ -1791,7 +1769,7 @@ function CanvasBoardEditor({
           <Button
             size="compact"
             variant="outline"
-            disabled={!detail || busyAction || uploadingImagesCount > 0}
+            disabled={!detail || uploadingImagesCount > 0}
             onClick={() => insertImageInputRef.current?.click()}
           >
             {uploadingImagesCount > 0 ? <Spinner className="size-3.5" /> : <ImagePlusIcon />}
@@ -1823,7 +1801,7 @@ function CanvasBoardEditor({
                   size="compact"
                   variant="outline"
                   aria-label={gt`Undo`}
-                  disabled={!detail || busyAction || undoStack.length === 0}
+                  disabled={!detail || saving || undoStack.length === 0}
                   onClick={() => void restoreHistory(false)}
                 />
               }
@@ -1839,7 +1817,7 @@ function CanvasBoardEditor({
                   size="compact"
                   variant="outline"
                   aria-label={gt`Redo`}
-                  disabled={!detail || busyAction || redoStack.length === 0}
+                  disabled={!detail || saving || redoStack.length === 0}
                   onClick={() => void restoreHistory(true)}
                 />
               }
@@ -1848,51 +1826,6 @@ function CanvasBoardEditor({
             </TooltipTrigger>
             <TooltipPopup side="bottom">{gt`Redo`}</TooltipPopup>
           </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="compact"
-                  variant="outline"
-                  disabled={!detail || busyAction || detail.nodes.length === 0}
-                  onClick={() => void handleLayout("LR")}
-                />
-              }
-            >
-              <ArrowLeftRightIcon />
-              <span>LR</span>
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">{gt`Auto-layout left to right`}</TooltipPopup>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="compact"
-                  variant="outline"
-                  disabled={!detail || busyAction || detail.nodes.length === 0}
-                  onClick={() => void handleLayout("TB")}
-                />
-              }
-            >
-              <ArrowDownUpIcon />
-              <span>TB</span>
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">{gt`Auto-layout top to bottom`}</TooltipPopup>
-          </Tooltip>
-
-          <Button
-            size="compact"
-            variant="outline"
-            disabled={!detail}
-            onClick={() => void handleCopyMarkdown()}
-          >
-            {copiedMarkdown ? <CheckIcon className="text-success-foreground" /> : <CopyIcon />}
-            <span>
-              <T>Markdown</T>
-            </span>
-          </Button>
 
           <Button
             size="compact"
@@ -1906,27 +1839,71 @@ function CanvasBoardEditor({
             </span>
           </Button>
 
-          <Button
-            size="compact"
-            variant={sidePanelOpen && sidePanelTab === "inspector" ? "secondary" : "outline"}
-            onClick={() => handleToggleSidePanel("inspector")}
-          >
-            <SlidersHorizontalIcon />
-            <span>
-              <T>Inspector</T>
-            </span>
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="compact"
+                  variant={sidePanelOpen ? "secondary" : "outline"}
+                  aria-label={gt`Details and outline`}
+                  aria-pressed={sidePanelOpen}
+                  onClick={() => setSidePanelOpen((open) => !open)}
+                />
+              }
+            >
+              <PanelRightIcon />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">{gt`Details and outline`}</TooltipPopup>
+          </Tooltip>
 
-          <Button
-            size="compact"
-            variant={sidePanelOpen && sidePanelTab === "outline" ? "secondary" : "outline"}
-            onClick={() => handleToggleSidePanel("outline")}
-          >
-            <ListTreeIcon />
-            <span>
-              <T>Outline</T>
-            </span>
-          </Button>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button size="compact" variant="outline" aria-label={gt`More canvas actions`} />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem
+                disabled={!canTidy || pendingActions.has("layout")}
+                onClick={() => void runToolbarAction("layout", () => handleLayout("LR"))}
+              >
+                <ArrowLeftRightIcon aria-hidden />
+                <span>
+                  <T>Tidy up left to right</T>
+                </span>
+              </MenuItem>
+              <MenuItem
+                disabled={!canTidy || pendingActions.has("layout")}
+                onClick={() => void runToolbarAction("layout", () => handleLayout("TB"))}
+              >
+                <ArrowDownUpIcon aria-hidden />
+                <span>
+                  <T>Tidy up top to bottom</T>
+                </span>
+              </MenuItem>
+              <MenuItem disabled={!detail} onClick={() => void handleCopyMarkdown()}>
+                <CopyIcon aria-hidden />
+                <span>
+                  <T>Copy as Markdown</T>
+                </span>
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem onClick={() => setCreateFormOpen(true)}>
+                <PlusIcon aria-hidden />
+                <span>
+                  <T>New canvas</T>
+                </span>
+              </MenuItem>
+              <MenuItem variant="destructive" onClick={() => setConfirmDeleteCanvas(true)}>
+                <Trash2Icon aria-hidden />
+                <span>
+                  <T>Delete canvas…</T>
+                </span>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
         </div>
       </div>
 
@@ -2011,15 +1988,13 @@ function CanvasBoardEditor({
                 minZoom={0.2}
                 maxZoom={2}
                 zoomOnDoubleClick={false}
-                deleteKeyCode={["Backspace", "Delete"]}
+                deleteKeyCode={null}
                 proOptions={{ hideAttribution: true }}
                 onNodesChange={handleNodesChange}
                 onEdgesChange={handleEdgesChange}
                 onNodeDragStop={(event, node, nodes) => void handleNodeDragStop(event, node, nodes)}
                 onConnect={(connection) => void handleConnect(connection)}
                 onConnectEnd={handleConnectEnd}
-                onBeforeDelete={handleBeforeDelete}
-                onDelete={handleDelete}
                 onDoubleClick={handleFlowDoubleClick}
                 onMoveEnd={(_event, viewport) => scheduleViewportSave(viewport)}
               >
@@ -2115,7 +2090,7 @@ function CanvasBoardEditor({
               detail={detail}
               selectedNode={primarySelectedNode}
               selectedEdge={primarySelectedEdge}
-              busyAction={busyAction}
+              busyAction={saving}
               creatingTaskForNodeId={creatingTaskForNodeId}
               onTabChange={setSidePanelTab}
               onClose={() => setSidePanelOpen(false)}
@@ -2124,42 +2099,27 @@ function CanvasBoardEditor({
                   canvasEnvironment.update,
                   { id: detail.canvas.id, ...patch },
                   m(msg`Failed to update canvas`),
-                  false,
-                )
+                ).then((updated) => updated !== null)
               }
               onUpdateNode={(id, patch) =>
-                runCanvasCommand(
-                  canvasEnvironment.upsertNode,
-                  { canvasId: detail.canvas.id, node: { id, ...patch }, actor: "user" },
-                  m(msg`Failed to update node`),
-                )
+                editCanvas({ nodes: [{ id, ...patch }] }, m(msg`Failed to update node`))
               }
               onDeleteNode={(id) =>
-                runCanvasCommand(
-                  canvasEnvironment.deleteNodes,
-                  { id: detail.canvas.id, ids: [id] },
-                  m(msg`Failed to delete node`),
-                ).then((ok) => {
+                editCanvas({ deleteNodeIds: [id] }, m(msg`Failed to delete node`)).then((ok) => {
                   if (ok) setSelectedNodeIds(new Set());
                   return ok;
                 })
               }
               onUpdateEdge={(id, patch) =>
-                runCanvasCommand(
-                  canvasEnvironment.upsertEdge,
-                  { canvasId: detail.canvas.id, edge: { id, ...patch }, actor: "user" },
-                  m(msg`Failed to update connection`),
-                )
+                editCanvas({ edges: [{ id, ...patch }] }, m(msg`Failed to update connection`))
               }
               onDeleteEdge={(id) =>
-                runCanvasCommand(
-                  canvasEnvironment.deleteEdges,
-                  { id: detail.canvas.id, ids: [id] },
-                  m(msg`Failed to delete connection`),
-                ).then((ok) => {
-                  if (ok) setSelectedEdgeIds(new Set());
-                  return ok;
-                })
+                editCanvas({ deleteEdgeIds: [id] }, m(msg`Failed to delete connection`)).then(
+                  (ok) => {
+                    if (ok) setSelectedEdgeIds(new Set());
+                    return ok;
+                  },
+                )
               }
               onPromoteNodeToTask={handlePromoteNodeToTask}
               onOpenLinkedTask={onOpenLinkedTask}
@@ -2183,7 +2143,7 @@ function CanvasBoardEditor({
           environmentId={environmentId}
           node={annotatingNode}
           initialAnnotationId={annotatingTarget?.annotationId ?? null}
-          saving={busyAction}
+          saving={saving}
           onClose={() => setAnnotatingTarget(null)}
           onSave={(annotations) => handleSaveAnnotations(annotatingNode, annotations)}
           onBranchAnnotationToNode={(annotation, index) =>

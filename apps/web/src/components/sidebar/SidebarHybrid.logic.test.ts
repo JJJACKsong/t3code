@@ -5,18 +5,14 @@ import { makeThreadFixture } from "../../test-fixtures";
 import type { Project } from "../../types";
 import {
   buildHybridProjectFolders,
-  consumeEnvironmentWheelDelta,
   hybridProjectFolderExpansionKey,
-  INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE,
   isHybridInProgressThread,
   partitionHybridActiveThreads,
   shouldShowThreadEnvironmentLabel,
-  stepEnvironmentScope,
 } from "./SidebarHybrid.logic";
 
 const ENV_LOCAL = EnvironmentId.make("local");
 const ENV_STUDIO = EnvironmentId.make("studio");
-const ENV_CLOUD = EnvironmentId.make("cloud");
 
 function makeProject(
   id: string,
@@ -56,91 +52,6 @@ describe("shouldShowThreadEnvironmentLabel", () => {
     expect(shouldShowThreadEnvironmentLabel(null, 0)).toBe(false);
     expect(shouldShowThreadEnvironmentLabel(ENV_LOCAL, 2)).toBe(false);
     expect(shouldShowThreadEnvironmentLabel(ENV_STUDIO, 3)).toBe(false);
-  });
-});
-
-describe("stepEnvironmentScope", () => {
-  it("returns undefined when fewer than 2 environments exist", () => {
-    expect(stepEnvironmentScope(null, [], 1)).toBeUndefined();
-    expect(stepEnvironmentScope(null, [ENV_LOCAL], 1)).toBeUndefined();
-    expect(stepEnvironmentScope(ENV_LOCAL, [ENV_LOCAL, ENV_LOCAL], 1)).toBeUndefined();
-  });
-
-  it("cycles forward and backward across null (All) and environments", () => {
-    const envs = [ENV_LOCAL, ENV_STUDIO, ENV_CLOUD];
-    expect(stepEnvironmentScope(null, envs, 1)).toBe(ENV_LOCAL);
-    expect(stepEnvironmentScope(ENV_LOCAL, envs, 1)).toBe(ENV_STUDIO);
-    expect(stepEnvironmentScope(ENV_STUDIO, envs, 1)).toBe(ENV_CLOUD);
-    expect(stepEnvironmentScope(ENV_CLOUD, envs, 1)).toBeNull();
-
-    expect(stepEnvironmentScope(null, envs, -1)).toBe(ENV_CLOUD);
-    expect(stepEnvironmentScope(ENV_CLOUD, envs, -1)).toBe(ENV_STUDIO);
-    expect(stepEnvironmentScope(ENV_STUDIO, envs, -1)).toBe(ENV_LOCAL);
-    expect(stepEnvironmentScope(ENV_LOCAL, envs, -1)).toBeNull();
-  });
-
-  it("falls back to index 0 when currentId is unknown", () => {
-    const envs = [ENV_LOCAL, ENV_STUDIO];
-    expect(stepEnvironmentScope(EnvironmentId.make("missing"), envs, 1)).toBe(ENV_LOCAL);
-    expect(stepEnvironmentScope(EnvironmentId.make("missing"), envs, -1)).toBe(ENV_STUDIO);
-  });
-});
-
-describe("consumeEnvironmentWheelDelta", () => {
-  it("uses the dominant axis (deltaX vs deltaY), enforces threshold, cooldown, and idle reset", () => {
-    let state = INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE;
-
-    const r1 = consumeEnvironmentWheelDelta(state, { deltaX: 20, deltaY: 5, now: 1000 });
-    expect(r1.direction).toBe(0);
-    state = r1.nextState;
-
-    const r2 = consumeEnvironmentWheelDelta(state, { deltaX: 20, deltaY: 0, now: 1050 });
-    expect(r2.direction).toBe(1);
-    state = r2.nextState;
-
-    const r3 = consumeEnvironmentWheelDelta(state, { deltaX: 0, deltaY: 80, now: 1150 });
-    expect(r3.direction).toBe(0);
-    state = r3.nextState;
-
-    const r4 = consumeEnvironmentWheelDelta(state, { deltaX: 10, deltaY: -40, now: 1300 });
-    expect(r4.direction).toBe(-1);
-    state = r4.nextState;
-
-    const r5 = consumeEnvironmentWheelDelta(state, { deltaX: 25, deltaY: 0, now: 1600 });
-    expect(r5.direction).toBe(0);
-    const r6 = consumeEnvironmentWheelDelta(r5.nextState, { deltaX: 20, deltaY: 0, now: 1900 });
-    expect(r6.direction).toBe(0);
-  });
-
-  it("absorbs a continuous 600ms inertial wheel stream as a single switch", () => {
-    let state = INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE;
-    const triggers: number[] = [];
-
-    for (let t = 0; t <= 600; t += 20) {
-      const deltaY = Math.max(8, Math.round(40 - t * 0.05));
-      const result = consumeEnvironmentWheelDelta(state, { deltaX: 0, deltaY, now: t });
-      state = result.nextState;
-      if (result.direction !== 0) {
-        triggers.push(t);
-      }
-    }
-
-    expect(triggers).toEqual([0]);
-  });
-
-  it("triggers twice for separate gestures >= 200ms apart and supports reverse switching", () => {
-    let state = INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE;
-
-    const g1 = consumeEnvironmentWheelDelta(state, { deltaX: 0, deltaY: 42, now: 0 });
-    expect(g1.direction).toBe(1);
-    state = g1.nextState;
-
-    const g2 = consumeEnvironmentWheelDelta(state, { deltaX: 0, deltaY: 42, now: 200 });
-    expect(g2.direction).toBe(1);
-    state = g2.nextState;
-
-    const rev = consumeEnvironmentWheelDelta(state, { deltaX: 0, deltaY: -42, now: 400 });
-    expect(rev.direction).toBe(-1);
   });
 });
 

@@ -6,9 +6,10 @@ import {
   type RoomSeatState,
   type ThreadId,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { AtSignIcon } from "lucide-react";
 
+import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -119,7 +120,9 @@ export function RoomRecipientSwitcher(props: {
       </ComposerControl>
     );
   }
-  const direct = props.groupChat || target?.isRedirected;
+  const targetName = target ? target.name || target.handle : null;
+  // Sending anywhere but where the user would expect is spelled out next to the send button.
+  const elsewhere = target !== null && (props.groupChat ? !target.isLead : target.isRedirected);
   const triggerLabel = target
     ? `@${target.handle} · ${formatRoomSeatRoutingStatus(target, roomPaused, gt)}`
     : choose;
@@ -139,13 +142,22 @@ export function RoomRecipientSwitcher(props: {
         }
       >
         <AtSignIcon aria-hidden className="size-3" />
-        {target && direct ? (
-          <span className="text-3xs">
-            <T>Direct message</T>
-          </span>
-        ) : null}
-        <span className={target ? "max-w-24 truncate text-2xs" : "text-2xs text-destructive"}>
-          {target ? target.handle : choose}
+        <span
+          className={cn(
+            "text-2xs",
+            target ? "max-w-32 truncate" : "text-destructive",
+            elsewhere && "font-medium text-primary",
+          )}
+        >
+          {!target ? (
+            choose
+          ) : elsewhere ? (
+            <T context="recipient of the message being written">
+              To @<Var>{targetName}</Var>
+            </T>
+          ) : (
+            targetName
+          )}
         </span>
         {!target ? null : target.environmentStatus === "offline" || roomPaused ? (
           <span className="text-3xs text-destructive">
@@ -153,11 +165,15 @@ export function RoomRecipientSwitcher(props: {
           </span>
         ) : target.state === "working" || target.state === "cooking" ? (
           <span className="text-3xs text-warning-foreground">
-            {target.letCook ? <T>queue</T> : <T>busy</T>}
+            {target.letCook ? (
+              <T context="the message waits until the busy room seat finishes">will wait</T>
+            ) : (
+              <T context="room seat is working right now">busy</T>
+            )}
           </span>
         ) : target.workspaceMode === "read_only" ? (
           <span className="text-3xs text-muted-foreground">
-            <T>RO</T>
+            <T context="room seat that cannot edit files">read-only</T>
           </span>
         ) : null}
       </MenuTrigger>

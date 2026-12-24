@@ -14,6 +14,7 @@ import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Sheet, SheetPopup } from "~/components/ui/sheet";
 import { toastManager } from "~/components/ui/toast";
+import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { formatTaskRelativeTime, isSafeHttpUrl } from "./taskboard.logic";
 import { taskboardEnvironment } from "./taskboardAtoms";
 
@@ -22,7 +23,6 @@ interface TaskboardDoneDrawerProps {
   readonly targetEnvironmentId?: EnvironmentId | undefined;
   readonly readOnly?: boolean | undefined;
   readonly tasks: ReadonlyArray<TaskboardTask>;
-  readonly nowMs: number;
   readonly onClose: () => void;
   readonly onOpenTask: (taskId: number) => void;
 }
@@ -32,13 +32,13 @@ export function TaskboardDoneDrawer({
   targetEnvironmentId,
   readOnly = false,
   tasks,
-  nowMs,
   onClose,
   onOpenTask,
 }: TaskboardDoneDrawerProps) {
   const gt = useGT();
   const m = useMessages();
   const resolve = useMessages();
+  const nowMs = useNowMinuteMs();
   const registry = useContext(RegistryContext);
   const [query, setQuery] = useState("");
   const [reopeningId, setReopeningId] = useState<number | null>(null);
@@ -76,8 +76,7 @@ export function TaskboardDoneDrawer({
       toastManager.add({
         type: "error",
         title:
-          thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          m(msg`Failed to reopen task`),
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg`Failed to reopen task`),
       });
     }
   };

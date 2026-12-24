@@ -10,7 +10,6 @@ import { ThreadFindBar } from "../chat/ThreadFindBar";
 import {
   CLOSED_THREAD_FIND,
   closeThreadFindIn,
-  openThreadFind,
   setThreadFindQuery,
   threadFindStoreOf,
 } from "../chat/threadFindStore";
@@ -170,7 +169,6 @@ export function useRoomFind(input: {
     open,
     key,
     selected,
-    start: () => openThreadFind(key),
     bar: open ? (
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 px-1 py-1 [&>[data-thread-find-bar]]:static [&>[data-thread-find-bar]]:max-w-full">
         <span className="mr-auto text-2xs text-muted-foreground">{gt`Search loaded room messages`}</span>

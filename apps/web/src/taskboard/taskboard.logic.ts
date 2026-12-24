@@ -128,6 +128,68 @@ export function computeColumnReorder(input: {
   return { orderedIds, changed: !sameOrder };
 }
 
+/** The board as it will read once a move lands, so a dropped card stays where it was put. */
+export function applyOptimisticColumnMove<
+  T extends Pick<TaskboardTask, "id" | "status" | "sortOrder">,
+>(
+  tasks: ReadonlyArray<T>,
+  move: {
+    readonly taskId: number;
+    readonly status: typeof TaskboardActiveStatus.Type;
+    readonly orderedIds: ReadonlyArray<number>;
+  },
+): ReadonlyArray<T> {
+  const orderById = new Map(move.orderedIds.map((id, index) => [id, index]));
+  return tasks.map((task) => {
+    const sortOrder = orderById.get(task.id);
+    if (sortOrder === undefined) return task;
+    return { ...task, sortOrder, status: task.id === move.taskId ? move.status : task.status };
+  });
+}
+
+/** Where a card lands when it steps one place up or down among the cards shown in its column. */
+export function resolveShiftBeforeTaskId(
+  orderedIds: ReadonlyArray<number>,
+  taskId: number,
+  direction: -1 | 1,
+): { readonly beforeTaskId: number | null } | null {
+  const index = orderedIds.indexOf(taskId);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= orderedIds.length) return null;
+  return {
+    beforeTaskId: direction === -1 ? orderedIds[target]! : (orderedIds[target + 1] ?? null),
+  };
+}
+
+/** In-progress tasks whose thread has stopped to ask the user for an answer or an approval. */
+export function countTasksWaitingOnUser(
+  tasks: ReadonlyArray<Pick<TaskboardTask, "status" | "currentThreadId">>,
+  threads: Iterable<{
+    readonly id: string;
+    readonly hasPendingApprovals: boolean;
+    readonly hasPendingUserInput: boolean;
+    readonly pendingSubagentRequest?: unknown;
+  }>,
+): number {
+  const claimed = new Set(
+    tasks.flatMap((task) =>
+      task.status === "doing" && task.currentThreadId.trim() ? [task.currentThreadId] : [],
+    ),
+  );
+  if (claimed.size === 0) return 0;
+  const waiting = new Set<string>();
+  for (const thread of threads) {
+    if (
+      claimed.has(thread.id) &&
+      (thread.hasPendingApprovals || thread.hasPendingUserInput || thread.pendingSubagentRequest)
+    ) {
+      waiting.add(thread.id);
+    }
+  }
+  return tasks.filter((task) => task.status === "doing" && waiting.has(task.currentThreadId))
+    .length;
+}
+
 export interface TaskThreadRelaySummary {
   readonly round: number;
   readonly threadId: string;
@@ -412,8 +474,6 @@ export interface TaskboardSummaryMetrics {
   readonly done: number;
   readonly active: number;
   readonly completionRate: number;
-  readonly totalRelays: number;
-  readonly totalCommits: number;
   readonly donePct: number;
   readonly doingPct: number;
   readonly todoPct: number;
@@ -421,22 +481,18 @@ export interface TaskboardSummaryMetrics {
 }
 
 export function computeTaskboardSummary(
-  tasks: ReadonlyArray<Pick<TaskboardTask, "status" | "relayCount" | "commitCount">>,
+  tasks: ReadonlyArray<Pick<TaskboardTask, "status">>,
 ): TaskboardSummaryMetrics {
   let todo = 0;
   let doing = 0;
   let parked = 0;
   let done = 0;
-  let totalRelays = 0;
-  let totalCommits = 0;
 
   for (const task of tasks) {
     if (task.status === "todo") todo += 1;
     else if (task.status === "doing") doing += 1;
     else if (task.status === "parked") parked += 1;
     else done += 1;
-    totalRelays += task.relayCount;
-    totalCommits += task.commitCount;
   }
 
   const total = todo + doing + parked + done;
@@ -452,8 +508,6 @@ export function computeTaskboardSummary(
     done,
     active,
     completionRate,
-    totalRelays,
-    totalCommits,
     donePct: toPct(done),
     doingPct: toPct(doing),
     todoPct: toPct(todo),

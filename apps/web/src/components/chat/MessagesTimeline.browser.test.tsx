@@ -39,7 +39,10 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
-import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
+import {
+  findAssistantCitationSourceAnchor,
+  WHOLE_RESPONSE_TEXT,
+} from "~/lib/assistantTextSelection";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard";
@@ -1444,6 +1447,22 @@ describe("MessagesTimeline citations", () => {
       expect(cited?.textContent).toContain("the cited answer");
       expect(cited?.contains(document.activeElement)).toBe(true);
     });
+  });
+
+  it("highlights a whole response when the link quotes none of it", async () => {
+    await using _screen = await renderTimeline(
+      [message("First **bold** part\n\nSecond part", { role: "assistant" }, "cited")],
+      {
+        citationRequest: {
+          key: "activation-whole",
+          citation: { ...CITATION_REQUEST.citation, text: WHOLE_RESPONSE_TEXT, end: 1 },
+        },
+        citationHistory: { _tag: "found" },
+      },
+    );
+    await expect
+      .poll(() => [...(CSS.highlights.get("t3-assistant-citation") ?? [])].map(String).join())
+      .toMatch(/First bold part\s*Second part/);
   });
 
   function CitationFollowTimeline({

@@ -5,28 +5,27 @@ import type {
   OrchestrationV2ConversationMessage,
   RunId,
   ProjectRoomArtifactRef,
+  ProjectRoomPendingRequestRef,
   ProjectRoomSeatView,
   ProjectRoomSnapshot,
   ThreadId,
 } from "@t3tools/contracts";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { T, useGT } from "gt-react";
 import {
   ArrowDownIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   FileTextIcon,
   ImageIcon,
   PauseIcon,
   PlayIcon,
-  SearchIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type Ref } from "react";
 import { useRoomFind, useRoomHistory } from "./RoomHistory";
 
 import { useAssetUrlState, useShownImageAssetUrlState } from "~/assets/assetUrls";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { roomsEnvironment } from "../../state/rooms";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -36,33 +35,21 @@ import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import type { ExpandedImageItem, ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
-import { Textarea } from "../ui/textarea";
-import { toastManager } from "../ui/toast";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   isImageArtifactRef,
   projectRoomTimeline,
+  selectRunningSeats,
   type RoomTimelineBubbleItem,
 } from "./roomInbox.logic";
+import { RoomLiveStatus } from "./RoomLiveStatus";
+import { PendingRequestItem } from "./RoomPendingRequest";
 
-const AVATAR_COLOR_CLASSES = [
-  "bg-blue-500",
-  "bg-emerald-500",
-  "bg-amber-500",
-  "bg-violet-500",
-  "bg-rose-500",
-  "bg-cyan-500",
-] as const;
+const pendingRequestKey = (request: ProjectRoomPendingRequestRef) =>
+  `${request.environmentId}:${request.threadId}:${request.requestId}`;
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 80;
 const AUTO_READ_DEBOUNCE_MS = 300;
-
-function avatarColorClass(handle: string): string {
-  let hash = 0;
-  for (let i = 0; i < handle.length; i += 1) {
-    hash = (hash * 31 + handle.charCodeAt(i)) >>> 0;
-  }
-  return AVATAR_COLOR_CLASSES[hash % AVATAR_COLOR_CLASSES.length]!;
-}
 
 function formatBubbleTime(iso: string): string {
   const date = new Date(iso);
@@ -148,7 +135,7 @@ function RoomImageArtifactCard(props: {
           const preview = roomImagePreview(gallery.current, index);
           if (preview) onPreviewImage(preview);
         }}
-        className="group/img relative max-w-64 overflow-hidden rounded-xl border border-border bg-muted/30 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="group/img relative max-w-64 overflow-hidden rounded-xl border border-border bg-muted/30 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-inset"
       >
         <AttachmentImage
           src={state.url}
@@ -180,10 +167,8 @@ function TimelineBubble(props: {
   readonly selected: boolean;
   readonly seat: ProjectRoomSeatView | undefined;
   readonly fallbackEnvironmentId: EnvironmentId;
-  readonly onOpenThread: (target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-  }) => void;
+  /** Opens the thread, at one of its runs if given. */
+  readonly onOpenThread: (target: ScopedThreadRef, runId?: RunId | null) => void;
   readonly onOpenFile?:
     | ((file: ProjectRoomArtifactRef, source: ScopedThreadRef | null) => void)
     | undefined;
@@ -202,6 +187,7 @@ function TimelineBubble(props: {
 
   // A removed member's old thread id is not a reference into the lead's environment.
   const missingSeat = item.fromSeatId !== null && !seat;
+  const isLead = seat?.role === "lead";
   const targetEnvironmentId = seat?.environmentId ?? fallbackEnvironmentId;
   const source =
     item.sourceThreadId === null || missingSeat
@@ -221,7 +207,7 @@ function TimelineBubble(props: {
       data-testid={isOwner ? "room-chat-owner-bubble" : "room-chat-member-bubble"}
       data-room-seq={item.seq}
       className={cn(
-        "flex w-full gap-2.5",
+        "group/bubble flex w-full gap-2.5",
         props.selected && "rounded-md bg-primary/10 ring-2 ring-primary/60",
         isOwner ? "justify-end" : "justify-start",
       )}
@@ -230,8 +216,12 @@ function TimelineBubble(props: {
         <span
           aria-hidden
           className={cn(
-            "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-2xs font-semibold text-white",
-            item.isWorkflow ? "bg-muted-foreground" : avatarColorClass(item.fromHandle),
+            "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border text-2xs font-semibold",
+            item.isWorkflow
+              ? "border-dashed border-border bg-transparent text-muted-foreground"
+              : isLead
+                ? "border-primary/30 bg-primary/10 text-primary"
+                : "border-border bg-muted text-foreground/80",
           )}
         >
           {displayName.slice(0, 1).toUpperCase()}
@@ -260,6 +250,9 @@ function TimelineBubble(props: {
             </span>
           ) : null}
           <span className="shrink-0 tabular-nums">{formatBubbleTime(item.createdAt)}</span>
+          {canInspectProcess ? (
+            <ViewRunAction onViewRun={() => onOpenThread(source, item.sourceRunId)} />
+          ) : null}
         </div>
 
         {hasText && missingSeat ? (
@@ -299,7 +292,7 @@ function TimelineBubble(props: {
           </div>
         ) : null}
 
-        {fileRefs.length > 0 || canInspectProcess ? (
+        {fileRefs.length > 0 ? (
           <div
             className={cn(
               "flex flex-wrap items-center gap-1.5",
@@ -338,16 +331,45 @@ function TimelineBubble(props: {
                 </span>
               );
             })}
-            {canInspectProcess ? (
-              <Button type="button" size="xs" variant="ghost" onClick={() => onOpenThread(source)}>
-                <ExternalLinkIcon aria-hidden className="size-3" />
-                <T>View process</T>
-              </Button>
-            ) : null}
           </div>
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** Appears with the pointer or focus on its message; touch, which has neither, gets a menu. */
+function ViewRunAction(props: { readonly onViewRun: () => void }) {
+  const gt = useGT();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={props.onViewRun}
+        className="shrink-0 cursor-pointer rounded-sm opacity-0 outline-none group-hover/bubble:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(hover:none)]:hidden"
+      >
+        <T>View process</T>
+      </button>
+      <Menu>
+        <MenuTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt`Message actions`}
+              className="relative hidden shrink-0 cursor-pointer rounded-sm outline-none after:absolute after:-inset-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(hover:none)]:inline-flex"
+            />
+          }
+        >
+          <EllipsisIcon aria-hidden className="size-3.5" />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <MenuItem onClick={props.onViewRun}>
+            <ExternalLinkIcon aria-hidden className="size-3.5" />
+            <T>View process</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+    </>
   );
 }
 
@@ -367,10 +389,8 @@ type RoomGroupChatProps = {
   readonly detail: ProjectRoomSnapshot;
   readonly canOperate: boolean;
   readonly bottomInset?: number | undefined;
-  readonly onOpenThread: (target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-  }) => void;
+  /** Opens the thread, at one of its runs if given. */
+  readonly onOpenThread: (target: ScopedThreadRef, runId?: RunId | null) => void;
   readonly onOpenFile?:
     | ((file: ProjectRoomArtifactRef, source: ScopedThreadRef | null) => void)
     | undefined;
@@ -390,30 +410,18 @@ export function RoomGroupChatView(props: RoomGroupChatProps) {
 function RoomConversation(props: RoomGroupChatProps) {
   const { environmentId, detail, canOperate, bottomInset = 0, onOpenThread, onOpenFile } = props;
   const gt = useGT();
-  const updateRoom = useAtomCommand(roomsEnvironment.updateRoom, { reportFailure: false });
   const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: true });
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: false });
 
-  const [boardEdit, setBoardEdit] = useState<{
-    readonly roomId: string;
-    readonly expanded: boolean;
-    readonly draft: string;
-    readonly baseVersion: number | undefined;
-  } | null>(null);
-  const [savingBoard, setSavingBoard] = useState(false);
   const [lightboxPreview, setLightboxPreview] = useState<ExpandedImagePreview | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [hasNewBelow, setHasNewBelow] = useState(false);
-
-  const activeBoardEdit = boardEdit?.roomId === detail.room.id ? boardEdit : null;
-  const boardExpanded = activeBoardEdit?.expanded ?? false;
-  const boardDraft = activeBoardEdit?.draft ?? detail.room.whiteboard;
-  const boardBaseVersion = activeBoardEdit?.baseVersion ?? detail.room.whiteboardVersion;
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
   const lastRoomIdRef = useRef<string | null>(null);
   const lastSeenSeqRef = useRef(0);
+  const tailRef = useRef<HTMLDivElement | null>(null);
   const lastMarkedReadSeqRef = useRef(detail.room.ownerLastReadSeq);
 
   // Only reuse replies already visible in this lead thread. Never fetch other seats' private history.
@@ -453,7 +461,11 @@ function RoomConversation(props: RoomGroupChatProps) {
   });
   const seatById = new Map(detail.seats.map((seat) => [seat.seatId, seat]));
   const isPaused = detail.room.pausedAt != null;
-  const whiteboardPreview = detail.room.whiteboard.trim().split("\n")[0] ?? "";
+  const runningSeats = selectRunningSeats(detail.seats);
+  // The composer below already asks for the lead's own approvals.
+  const pendingRequests = detail.pendingRequests.filter(
+    (request) => request.threadId !== detail.room.leadThreadId,
+  );
 
   const scrollToBottom = () => {
     const el = scrollContainerRef.current;
@@ -488,6 +500,24 @@ function RoomConversation(props: RoomGroupChatProps) {
       }
     }
   }, [detail.room.id, detail.latestSeq, detail.room.ownerLastReadSeq, find.open]);
+
+  const followTail = useEffectEvent((grew: boolean) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (isNearBottomRef.current && !find.open) el.scrollTop = el.scrollHeight;
+    else if (grew && pendingRequests.length > 0) setHasNewBelow(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the DOM scroll position at the end while approvals and live status come, load and go below the messages
+  useEffect(() => {
+    const tail = tailRef.current;
+    if (!tail) return;
+    let height = tail.offsetHeight;
+    return observeResize([tail], () => {
+      const previous = height;
+      height = tail.offsetHeight;
+      if (height !== previous) followTail(height > previous);
+    });
+  }, []);
 
   const acknowledge = useEffectEvent((seq: number) => {
     if (seq <= lastMarkedReadSeqRef.current) return;
@@ -558,39 +588,6 @@ function RoomConversation(props: RoomGroupChatProps) {
     if (near) setHasNewBelow(false);
   };
 
-  const handleSaveBoard = () => {
-    setSavingBoard(true);
-    const frozenRoomId = detail.room.id;
-    const frozenVersion = boardBaseVersion;
-    const frozenDraft = boardDraft;
-    void updateRoom({
-      environmentId,
-      input: {
-        roomId: frozenRoomId,
-        whiteboard: frozenDraft,
-        ...(frozenVersion !== undefined ? { expectedWhiteboardVersion: frozenVersion } : {}),
-      },
-    }).then((result) => {
-      setSavingBoard(false);
-      if (result._tag === "Success") {
-        setBoardEdit((prev) =>
-          prev?.roomId === frozenRoomId ? { ...prev, expanded: false } : prev,
-        );
-        return;
-      }
-      const failure = squashAtomCommandFailure(result);
-      const message = failure instanceof Error ? failure.message : String(failure ?? "");
-      const isConflict = /conflict|version|白板已被|版本/i.test(message);
-      toastManager.add({
-        type: "error",
-        title: isConflict ? gt`Whiteboard was updated elsewhere` : gt`Failed to save whiteboard`,
-        description: isConflict
-          ? gt`Reload the latest whiteboard before saving again. Your draft is preserved.`
-          : message || undefined,
-      });
-    });
-  };
-
   return (
     <div
       data-testid="room-group-chat-view"
@@ -598,109 +595,6 @@ function RoomConversation(props: RoomGroupChatProps) {
     >
       {find.bar}
       {find.open ? history.loadButton : null}
-      <div className="shrink-0 border-b border-border bg-muted/20 px-4 py-2">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              if (!boardExpanded) {
-                setBoardEdit({
-                  roomId: detail.room.id,
-                  expanded: true,
-                  draft: detail.room.whiteboard,
-                  baseVersion: detail.room.whiteboardVersion,
-                });
-              } else {
-                setBoardEdit((prev) =>
-                  prev?.roomId === detail.room.id ? { ...prev, expanded: false } : null,
-                );
-              }
-            }}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground"
-          >
-            {boardExpanded ? (
-              <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
-            ) : (
-              <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
-            )}
-            <span className="shrink-0 font-medium text-foreground/85">
-              <T>Whiteboard</T>
-            </span>
-            <span className="min-w-0 flex-1 truncate">
-              {whiteboardPreview.length > 0 ? whiteboardPreview : gt`No whiteboard notes yet`}
-            </span>
-          </button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={gt`Search loaded room messages`}
-            onClick={find.start}
-          >
-            <SearchIcon aria-hidden className="size-3.5" />
-          </Button>
-        </div>
-
-        {boardExpanded ? (
-          <div className="mt-2 flex flex-col gap-2">
-            <Textarea
-              value={boardDraft}
-              onChange={(event) => {
-                const nextDraft = event.target.value;
-                setBoardEdit({
-                  roomId: detail.room.id,
-                  expanded: true,
-                  draft: nextDraft,
-                  baseVersion: boardBaseVersion,
-                });
-              }}
-              rows={3}
-              readOnly={!canOperate}
-              placeholder={gt`Shared room goals, decisions, and handoff guidelines`}
-            />
-            {canOperate ? (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-3xs text-muted-foreground tabular-nums">
-                  {boardDraft.length}/8000
-                </span>
-                <div className="flex justify-end gap-1.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() =>
-                      setBoardEdit({
-                        roomId: detail.room.id,
-                        expanded: true,
-                        draft: detail.room.whiteboard,
-                        baseVersion: detail.room.whiteboardVersion,
-                      })
-                    }
-                  >
-                    <T>Reload latest</T>
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() =>
-                      setBoardEdit((prev) =>
-                        prev?.roomId === detail.room.id ? { ...prev, expanded: false } : null,
-                      )
-                    }
-                  >
-                    <T>Cancel</T>
-                  </Button>
-                  <Button type="button" size="xs" disabled={savingBoard} onClick={handleSaveBoard}>
-                    <T>Save whiteboard</T>
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
       {isPaused ? (
         <div
           data-testid="room-paused-banner"
@@ -783,6 +677,28 @@ function RoomConversation(props: RoomGroupChatProps) {
             );
           })
         )}
+        <div ref={tailRef} className="flex flex-col gap-3 empty:hidden">
+          {pendingRequests.length > 0 ? (
+            <div
+              role="group"
+              aria-label={gt`Waiting for me`}
+              data-testid="room-chat-pending-requests"
+              className="flex flex-col gap-1.5"
+            >
+              {pendingRequests.map((request) => (
+                <PendingRequestItem
+                  key={pendingRequestKey(request)}
+                  requestRef={request}
+                  panelRef={{ environmentId, threadId: detail.room.leadThreadId }}
+                  operateDenied={!canOperate}
+                />
+              ))}
+            </div>
+          ) : null}
+          {runningSeats.length > 0 ? (
+            <RoomLiveStatus seats={runningSeats} onOpenThread={onOpenThread} />
+          ) : null}
+        </div>
       </div>
 
       {!isNearBottom ? (

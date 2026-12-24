@@ -3,7 +3,6 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
-  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -55,7 +54,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
-import { RoomHeaderButton } from "../room/RoomHeaderButton";
+import { RoomHeaderButton, type RoomLeadViewMode } from "../room/RoomHeaderButton";
 import { ThreadTaskboardCapsule } from "../../taskboard/ThreadTaskboardCapsule";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -67,14 +66,15 @@ interface ChatHeaderProps {
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
-  visiblePullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
-  gitStatusCwd?: string | null | undefined;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  roomViewMode?: RoomLeadViewMode | undefined;
+  onRoomViewModeChange?: ((mode: RoomLeadViewMode) => void) | undefined;
+  onOpenRoomChat?: ((leadThread: ScopedThreadRef) => void) | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -95,13 +95,14 @@ export const ChatHeader = memo(function ChatHeader({
   isServerThread,
   activeProject,
   parentThreadLink,
-  visiblePullRequests,
-  gitStatusCwd,
   onOpenThread,
   rightPanelOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  roomViewMode,
+  onRoomViewModeChange,
+  onOpenRoomChat,
 }: ChatHeaderProps) {
   const gt = useGT();
   const m = useMessages();
@@ -463,16 +464,21 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? (
-        <RoomHeaderButton threadRef={activeThreadRef} threadTitle={activeThreadTitle} />
+        <RoomHeaderButton
+          threadRef={activeThreadRef}
+          threadTitle={activeThreadTitle}
+          view={
+            roomViewMode && onRoomViewModeChange
+              ? { mode: roomViewMode, onModeChange: onRoomViewModeChange }
+              : undefined
+          }
+          onOpenRoomChat={onOpenRoomChat}
+        />
       ) : null}
       {isServerThread ? (
         <ThreadTaskboardCapsule
           activeThreadEnvironmentId={activeThreadEnvironmentId}
           activeThreadId={activeThreadId}
-          activeThreadTitle={activeThreadTitle}
-          activeProject={activeProject}
-          visiblePullRequests={visiblePullRequests}
-          gitStatusCwd={gitStatusCwd}
         />
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}

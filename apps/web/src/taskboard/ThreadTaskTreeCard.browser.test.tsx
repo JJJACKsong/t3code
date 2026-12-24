@@ -338,7 +338,7 @@ it("blocks stale quick-close when task is reassigned or deleted while dialog is 
     </ToastProvider>,
   );
 
-  await screen.getByRole("button", { name: "Close task #67" }).click({ force: true });
+  await screen.getByRole("button", { name: "Complete task #67…" }).click({ force: true });
   await expect.element(page.getByLabelText("Completion summary")).toBeVisible();
   await userEvent.type(page.getByLabelText("Completion summary"), "Done");
   await expect.element(page.getByRole("button", { name: "Confirm close" })).toBeEnabled();

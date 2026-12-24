@@ -4,16 +4,29 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ProviderInstanceId,
+  type RoomId,
   type RoomWorkspaceMode,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { ArchiveIcon, PlusIcon, SquareIcon, UsersIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArrowLeftIcon,
+  ListTreeIcon,
+  MessagesSquareIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+  SettingsIcon,
+  SquareIcon,
+  UsersIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { openSideThread } from "~/lib/sideChatPane";
+import { showUndoToast } from "~/lib/undoToast";
 import { cn } from "~/lib/utils";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
@@ -46,7 +59,11 @@ import {
 } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { RoomSelect } from "./RoomSelect";
+import { RoomSettingsDialog } from "./RoomSettingsDialog";
+import { StartRoomButton } from "./StartRoomButton";
 import { useRoomStop } from "./useRoomStop";
 
 function seatDotClass(state: string): string {
@@ -65,11 +82,21 @@ function seatDotClass(state: string): string {
   }
 }
 
+export type RoomLeadViewMode = "chat" | "details";
+
 export function RoomHeaderButton(props: {
   readonly threadRef: ScopedThreadRef;
   readonly threadTitle: string;
+  /** The lead thread's two views. Omitted where the thread has only one, like a pop-out. */
+  readonly view?:
+    | {
+        readonly mode: RoomLeadViewMode;
+        readonly onModeChange: (mode: RoomLeadViewMode) => void;
+      }
+    | undefined;
+  readonly onOpenRoomChat?: ((leadThread: ScopedThreadRef) => void) | undefined;
 }) {
-  const { threadRef, threadTitle } = props;
+  const { threadRef, threadTitle, view, onOpenRoomChat } = props;
   const gt = useGT();
   const navigate = useNavigate();
   const trigger = useSideThreadTrigger();
@@ -92,11 +119,13 @@ export function RoomHeaderButton(props: {
     ([environmentId, label]) => ({ environmentId, label }),
   );
 
-  const createRoom = useAtomCommand(roomsEnvironment.createRoom, { reportFailure: true });
   const addSeat = useAtomCommand(roomsEnvironment.addSeat, { reportFailure: true });
   const archiveRoom = useAtomCommand(roomsEnvironment.archiveRoom, { reportFailure: true });
+  const pauseRoom = useAtomCommand(roomsEnvironment.pauseRoom, { reportFailure: true });
+  const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: true });
 
   const [busy, setBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [seatSourceMode, setSeatSourceMode] = useState<"new" | "existing">("new");
   const [existingThreadId, setExistingThreadId] = useState<string>("");
@@ -172,18 +201,6 @@ export function RoomHeaderButton(props: {
   ) as ProjectId;
   const selectedModelChoice =
     modelChoices.find((choice) => choice.key === providerKey) ?? modelChoices[0] ?? null;
-
-  const handleCreateRoom = () => {
-    setBusy(true);
-    void createRoom({
-      environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        title: threadTitle,
-        wakePolicy: "bench_only",
-      },
-    }).then(() => setBusy(false));
-  };
 
   const resetAddForm = () => {
     setSeatSourceMode("new");
@@ -294,89 +311,81 @@ export function RoomHeaderButton(props: {
     });
   };
 
-  const handleArchiveRoom = () => {
-    if (detail === null) return;
+  const setRoomArchived = async (roomId: RoomId, archived: boolean) => {
     setBusy(true);
-    void archiveRoom({
+    const result = await archiveRoom({
       environmentId: threadRef.environmentId,
-      input: { roomId: detail.room.id, archived: detail.room.archivedAt === null },
-    }).then(() => setBusy(false));
+      input: { roomId, archived },
+    });
+    setBusy(false);
+    return result._tag === "Success";
   };
 
-  const handleRestoreArchivedRoom = () => {
-    if (archivedRoom === null) return;
-    setBusy(true);
-    void archiveRoom({
+  const handleArchiveRoom = async () => {
+    if (detail === null) return;
+    const { id, title, archivedAt } = detail.room;
+    const archived = await setRoomArchived(id, archivedAt === null);
+    if (!archived || archivedAt !== null) return;
+    showUndoToast({
+      title: gt`Archived “${{ title }}”`,
+      undoLabel: gt`Undo`,
+      onUndo: () => void setRoomArchived(id, false),
+    });
+  };
+
+  const setRoomPaused = async (roomId: RoomId, paused: boolean) => {
+    const result = await (paused ? pauseRoom : resumeRoom)({
       environmentId: threadRef.environmentId,
-      input: { roomId: archivedRoom.room.id, archived: false },
-    }).then(() => setBusy(false));
+      input: { roomId },
+    });
+    return result._tag === "Success";
+  };
+
+  const handleTogglePause = async () => {
+    if (detail === null) return;
+    const { id, pausedAt } = detail.room;
+    const wasPaused = pausedAt != null;
+    if (!(await setRoomPaused(id, !wasPaused))) return;
+    if (wasPaused) {
+      toastManager.add({ type: "info", title: gt`Room resumed` });
+      return;
+    }
+    showUndoToast({
+      title: gt`Room paused`,
+      description: gt`No new agent is woken. Work already running continues.`,
+      undoLabel: gt`Undo`,
+      onUndo: () => void setRoomPaused(id, false),
+    });
   };
 
   if (detail === null) {
-    if (archivedRoom !== null) {
-      return (
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            size="xs"
-            variant="secondary"
-            disabled={busy || operateDenied}
-            onClick={handleRestoreArchivedRoom}
-            className="shrink-0"
-          >
-            <ArchiveIcon aria-hidden className="size-3.5" />
-            <span className="text-xs">
-              <T>Restore room</T>
-            </span>
-          </Button>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={busy || operateDenied}
-                  onClick={handleCreateRoom}
-                  className="shrink-0"
-                />
-              }
-            >
-              <UsersIcon aria-hidden className="size-3.5" />
-              <span className="text-xs">
-                <T>Start room</T>
-              </span>
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">
-              <T>Create a project room with this thread as the lead</T>
-            </TooltipPopup>
-          </Tooltip>
-        </div>
-      );
-    }
+    const startRoom = (
+      <StartRoomButton
+        // The title belongs to one thread; the header stays mounted across threads.
+        key={`${threadRef.environmentId}:${threadRef.threadId}`}
+        threadRef={threadRef}
+        threadTitle={threadTitle}
+        disabled={busy || operateDenied}
+      />
+    );
+    if (archivedRoom === null) return startRoom;
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={busy || operateDenied}
-              onClick={handleCreateRoom}
-              className="shrink-0"
-            />
-          }
+      <div className="flex shrink-0 items-center gap-1">
+        <Button
+          type="button"
+          size="xs"
+          variant="secondary"
+          disabled={busy || operateDenied}
+          onClick={() => void setRoomArchived(archivedRoom.room.id, false)}
+          className="shrink-0"
         >
-          <UsersIcon aria-hidden className="size-3.5" />
+          <ArchiveIcon aria-hidden className="size-3.5" />
           <span className="text-xs">
-            <T>Start room</T>
+            <T>Restore room</T>
           </span>
-        </TooltipTrigger>
-        <TooltipPopup side="bottom">
-          <T>Create a project room with this thread as the lead</T>
-        </TooltipPopup>
-      </Tooltip>
+        </Button>
+        {startRoom}
+      </div>
     );
   }
 
@@ -385,8 +394,75 @@ export function RoomHeaderButton(props: {
     handleInput.trim().length > 0 &&
     (seatSourceMode === "existing" ? existingThreadId.length > 0 : selectedModelChoice !== null);
 
+  const isLeadThread = detail.room.leadThreadId === threadRef.threadId;
+  const isPaused = detail.room.pausedAt != null;
+  const leadSeat = seats.find((seat) => seat.seatId === detail.room.leadSeatId) ?? null;
+
   return (
-    <>
+    <div data-testid="room-header-controls" className="flex shrink-0 items-center gap-1">
+      {isLeadThread && view ? (
+        <ToggleGroup
+          aria-label={gt`Room view`}
+          variant="segmented"
+          value={[view.mode]}
+          onValueChange={(next) => {
+            const selected = next[0];
+            if (selected === "chat" || selected === "details") view.onModeChange(selected);
+          }}
+        >
+          <Toggle value="chat">
+            <MessagesSquareIcon aria-hidden className="size-3.5" />
+            <span className="max-sm:sr-only">
+              <T>Group chat</T>
+            </span>
+          </Toggle>
+          <Toggle value="details">
+            <ListTreeIcon aria-hidden className="size-3.5" />
+            <span className="max-sm:sr-only">
+              <T>Execution details</T>
+            </span>
+          </Toggle>
+        </ToggleGroup>
+      ) : null}
+      {!isLeadThread && onOpenRoomChat ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          data-testid="room-back-to-chat"
+          onClick={() =>
+            onOpenRoomChat({
+              environmentId: leadSeat?.environmentId ?? threadRef.environmentId,
+              threadId: detail.room.leadThreadId,
+            })
+          }
+        >
+          <ArrowLeftIcon aria-hidden className="size-3.5" />
+          <span className="text-xs">
+            <T>Back to room chat</T>
+          </span>
+        </Button>
+      ) : null}
+      {workingCount > 0 ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost-destructive"
+                data-testid="room-stop-all-button"
+                aria-label={gt`Stop all work in this room`}
+                disabled={operateDenied || stopping}
+                onClick={() => void requestStop()}
+              />
+            }
+          >
+            <SquareIcon aria-hidden className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">{gt`Stop all work in this room`}</TooltipPopup>
+        </Tooltip>
+      ) : null}
       <Menu>
         <MenuTrigger
           render={
@@ -399,11 +475,21 @@ export function RoomHeaderButton(props: {
             />
           }
         >
-          <UsersIcon aria-hidden className="size-3.5" />
+          {isPaused ? (
+            <PauseIcon aria-hidden className="size-3.5 text-warning" />
+          ) : (
+            <UsersIcon aria-hidden className="size-3.5" />
+          )}
           <span className="text-xs tabular-nums">
-            <T>
-              Room · <Var>{seats.length}</Var>
-            </T>
+            {isPaused ? (
+              <T>
+                Room paused · <Var>{seats.length}</Var>
+              </T>
+            ) : (
+              <T>
+                Room · <Var>{seats.length}</Var>
+              </T>
+            )}
           </span>
           {attentionCount > 0 ? (
             <span aria-hidden className="inline-block size-1.5 rounded-full bg-warning" />
@@ -450,8 +536,10 @@ export function RoomHeaderButton(props: {
                         : seat.workspaceMode === "worktree"
                           ? gt({ context: "room seat workspace mode" })`worktree`
                           : seat.workspaceMode === "local"
-                            ? gt({ context: "local root room seat badge" })`local`
-                            : gt({ context: "read-only room seat badge" })`RO`}
+                            ? gt({
+                                context: "room seat that edits the project folder",
+                              })`project folder`
+                            : gt({ context: "room seat that cannot edit files" })`read-only`}
                   </span>
                 </MenuItem>
               );
@@ -473,24 +561,36 @@ export function RoomHeaderButton(props: {
             </span>
           </MenuItem>
 
-          {workingCount > 0 ? (
-            <MenuItem
-              variant="destructive"
-              disabled={operateDenied || stopping}
-              onClick={() => void requestStop()}
-            >
-              <SquareIcon aria-hidden className="size-3.5" />
-              <span>
-                <T>
-                  Stop room (<Var>{workingCount}</Var>)
-                </T>
-              </span>
-            </MenuItem>
-          ) : null}
+          <MenuSeparator />
+
+          <MenuItem disabled={operateDenied} onClick={() => void handleTogglePause()}>
+            {isPaused ? (
+              <PlayIcon aria-hidden className="size-3.5" />
+            ) : (
+              <PauseIcon aria-hidden className="size-3.5" />
+            )}
+            <span>{isPaused ? <T>Resume room</T> : <T>Pause room</T>}</span>
+          </MenuItem>
+          <MenuItem
+            variant={workingCount > 0 ? "destructive" : "default"}
+            disabled={operateDenied || stopping}
+            onClick={() => void requestStop()}
+          >
+            <SquareIcon aria-hidden className="size-3.5" />
+            <span>
+              <T>Stop all work…</T>
+            </span>
+          </MenuItem>
 
           <MenuSeparator />
 
-          <MenuItem disabled={operateDenied} onClick={handleArchiveRoom}>
+          <MenuItem disabled={operateDenied} onClick={() => setSettingsOpen(true)}>
+            <SettingsIcon aria-hidden className="size-3.5" />
+            <span>
+              <T>Room settings</T>
+            </span>
+          </MenuItem>
+          <MenuItem disabled={operateDenied} onClick={() => void handleArchiveRoom()}>
             <ArchiveIcon aria-hidden className="size-3.5" />
             <span>
               {detail.room.archivedAt === null ? <T>Archive room</T> : <T>Restore room</T>}
@@ -514,26 +614,23 @@ export function RoomHeaderButton(props: {
           </DialogHeader>
           <DialogPanel>
             <div className="flex flex-col gap-3">
-              <div className="flex items-center gap-1 rounded-md border border-border bg-muted/20 p-0.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={seatSourceMode === "new" ? "secondary" : "ghost"}
-                  onClick={() => setSeatSourceMode("new")}
-                  className="flex-1"
-                >
+              <ToggleGroup
+                aria-label={gt`Seat thread`}
+                variant="segmented"
+                value={[seatSourceMode]}
+                onValueChange={(next) => {
+                  const selected = next[0];
+                  if (selected === "new" || selected === "existing") setSeatSourceMode(selected);
+                }}
+                className="w-full *:flex-1"
+              >
+                <Toggle value="new">
                   <T>New thread</T>
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={seatSourceMode === "existing" ? "secondary" : "ghost"}
-                  onClick={() => setSeatSourceMode("existing")}
-                  className="flex-1"
-                >
+                </Toggle>
+                <Toggle value="existing">
                   <T>Existing thread</T>
-                </Button>
-              </div>
+                </Toggle>
+              </ToggleGroup>
               <label className="flex flex-col gap-1 text-xs">
                 <span className="font-medium text-foreground">
                   <T>Role handle</T>
@@ -555,126 +652,107 @@ export function RoomHeaderButton(props: {
                 />
               </label>
               {linkedEnvironments.length > 0 ? (
-                <label className="flex flex-col gap-1 text-xs">
+                <div className="flex flex-col gap-1 text-xs">
                   <span className="font-medium text-foreground">
                     <T>Environment</T>
                   </span>
-                  <select
-                    className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  <RoomSelect<string>
+                    label={gt`Environment`}
                     value={targetEnvironmentId || threadRef.environmentId}
-                    onChange={(event) => {
-                      const next = event.target.value;
+                    options={[
+                      { value: threadRef.environmentId, label: gt`This machine` },
+                      ...linkedEnvironments.map((env) => ({
+                        value: env.environmentId,
+                        label: env.label,
+                      })),
+                    ]}
+                    onValueChange={(next) => {
                       setTargetEnvironmentId(next === threadRef.environmentId ? "" : next);
                       setTargetProjectId("");
                       setExistingThreadId("");
                       setProviderKey("");
                     }}
-                  >
-                    <option value={threadRef.environmentId}>{gt`This machine`}</option>
-                    {linkedEnvironments.map((env) => (
-                      <option key={env.environmentId} value={env.environmentId}>
-                        {env.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  />
+                </div>
               ) : null}
               {seatSourceMode === "existing" ? (
-                <label className="flex flex-col gap-1 text-xs">
+                <div className="flex flex-col gap-1 text-xs">
                   <span className="font-medium text-foreground">
                     <T>Thread</T>
                   </span>
-                  <select
-                    className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  <RoomSelect<string>
+                    label={gt`Thread`}
                     value={existingThreadId}
-                    onChange={(event) => setExistingThreadId(event.target.value)}
-                  >
-                    <option value="">{gt`Select an ordinary top-level thread`}</option>
-                    {attachableThreads.map((thread) => (
-                      <option key={thread.id} value={thread.id}>
-                        {thread.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    placeholder={gt`Select an ordinary top-level thread`}
+                    options={attachableThreads.map((thread) => ({
+                      value: thread.id,
+                      label: thread.title,
+                    }))}
+                    onValueChange={setExistingThreadId}
+                  />
+                </div>
               ) : (
                 <>
-                  <label className="flex flex-col gap-1 text-xs">
+                  <div className="flex flex-col gap-1 text-xs">
                     <span className="font-medium text-foreground">
                       <T>Repository</T>
                     </span>
-                    {isRemoteSelected ? (
-                      remoteProjects.length > 0 ? (
-                        <select
-                          className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                          value={effectiveRemoteProjectId}
-                          onChange={(event) => setTargetProjectId(event.target.value)}
-                        >
-                          {remoteProjects.map((project) => (
-                            <option key={project.id} value={project.id}>
-                              {project.title}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <Input
-                          value={remoteProjectIdInput}
-                          onChange={(event) => setRemoteProjectIdInput(event.target.value)}
-                          placeholder={gt`Remote project ID`}
-                        />
-                      )
+                    {isRemoteSelected && remoteProjects.length === 0 ? (
+                      <Input
+                        value={remoteProjectIdInput}
+                        aria-label={gt`Repository`}
+                        onChange={(event) => setRemoteProjectIdInput(event.target.value)}
+                        placeholder={gt`Remote project ID`}
+                      />
                     ) : (
-                      <select
-                        className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                        value={effectiveProjectId}
-                        onChange={(event) => setTargetProjectId(event.target.value)}
-                      >
-                        {projects.map((project) => (
-                          <option key={project.id} value={project.id}>
-                            {project.title}
-                          </option>
-                        ))}
-                      </select>
+                      <RoomSelect<string>
+                        label={gt`Repository`}
+                        value={isRemoteSelected ? effectiveRemoteProjectId : effectiveProjectId}
+                        options={(isRemoteSelected ? remoteProjects : projects).map((project) => ({
+                          value: project.id,
+                          label: project.title,
+                        }))}
+                        onValueChange={setTargetProjectId}
+                      />
                     )}
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs">
+                  </div>
+                  <div className="flex flex-col gap-1 text-xs">
                     <span className="font-medium text-foreground">
                       <T>Model</T>
                     </span>
                     {modelChoices.length > 0 ? (
-                      <select
-                        className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                      <RoomSelect<string>
+                        label={gt`Model`}
                         value={selectedModelChoice?.key ?? ""}
-                        onChange={(event) => setProviderKey(event.target.value)}
-                      >
-                        {modelChoices.map((choice) => (
-                          <option key={choice.key} value={choice.key}>
-                            {choice.label}
-                          </option>
-                        ))}
-                      </select>
+                        options={modelChoices.map((choice) => ({
+                          value: choice.key,
+                          label: choice.label,
+                        }))}
+                        onValueChange={setProviderKey}
+                      />
                     ) : (
                       <div className="rounded-md border border-border bg-muted/40 px-2.5 py-2 text-2xs text-muted-foreground">
                         <T>No enabled models found on the selected environment.</T>
                       </div>
                     )}
-                  </label>
+                  </div>
                 </>
               )}
-              <label className="flex flex-col gap-1 text-xs">
+              <div className="flex flex-col gap-1 text-xs">
                 <span className="font-medium text-foreground">
-                  <T>Workspace mode</T>
+                  <T>Where it works</T>
                 </span>
-                <select
-                  className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                <RoomSelect<RoomWorkspaceMode>
+                  label={gt`Where it works`}
                   value={workspaceMode}
-                  onChange={(event) => setWorkspaceMode(event.target.value as RoomWorkspaceMode)}
-                >
-                  <option value="read_only">{gt`Read-only shared directory`}</option>
-                  <option value="local">{gt`Local project root`}</option>
-                  <option value="worktree">{gt`Isolated git worktree`}</option>
-                </select>
-              </label>
+                  options={[
+                    { value: "read_only", label: gt`Project folder, read-only` },
+                    { value: "local", label: gt`Project folder, can edit` },
+                    { value: "worktree", label: gt`Its own git worktree` },
+                  ]}
+                  onValueChange={setWorkspaceMode}
+                />
+              </div>
               <label className="flex flex-col gap-1 text-xs">
                 <span className="font-medium text-foreground">
                   <T>Initial message (optional)</T>
@@ -698,6 +776,14 @@ export function RoomHeaderButton(props: {
           </DialogFooter>
         </DialogPopup>
       </Dialog>
-    </>
+
+      <RoomSettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        environmentId={threadRef.environmentId}
+        detail={detail}
+        disabled={operateDenied}
+      />
+    </div>
   );
 }

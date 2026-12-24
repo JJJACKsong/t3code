@@ -1,0 +1,195 @@
+import "~/index.css";
+import {
+  emptyTaskboardLinkSummary,
+  EnvironmentId,
+  type TaskboardActiveStatus,
+  type TaskboardTask,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { useState } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { ToastProvider } from "~/components/ui/toast";
+import { render } from "../../test/render";
+import { taskboardEnvironment } from "./taskboardAtoms";
+import { TaskThreadLinkView } from "./TaskboardCard";
+import { TaskboardColumn } from "./TaskboardColumn";
+import { useTaskMove } from "./useTaskMove";
+
+const environmentId = EnvironmentId.make("environment-board");
+const COLUMNS: ReadonlyArray<typeof TaskboardActiveStatus.Type> = ["todo", "doing", "parked"];
+
+function makeTask(overrides: Partial<TaskboardTask>): TaskboardTask {
+  return {
+    id: 1,
+    title: "Task",
+    description: "",
+    status: "todo",
+    repo: "",
+    projectId: "",
+    canvasId: null,
+    parkReason: "",
+    nextStep: "",
+    currentThreadId: "",
+    currentThreadTitle: "",
+    closeSummary: "",
+    prUrl: "",
+    closeCommit: "",
+    closedThreadId: "",
+    sortOrder: 0,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    closedAt: null,
+    relayCount: 0,
+    commitCount: 0,
+    linkSummary: emptyTaskboardLinkSummary(),
+    ...overrides,
+  };
+}
+
+const tasks = [
+  makeTask({ id: 1, title: "Write the spec", sortOrder: 0 }),
+  makeTask({ id: 2, title: "Ship it", sortOrder: 10 }),
+  makeTask({
+    id: 3,
+    title: "Fix the build",
+    status: "doing",
+    currentThreadId: "thread-build",
+    currentThreadTitle: "Build thread",
+    commitCount: 2,
+  }),
+];
+
+const ignore = () => {};
+
+class BoardLocked extends Schema.TaggedError<BoardLocked>()("BoardLocked", {
+  message: Schema.String,
+}) {}
+
+/** The board's columns over the real move hook, with the server's board held in state. */
+function Board() {
+  const [revision, setRevision] = useState(1);
+  const { tasks: shown, moveTask } = useTaskMove(environmentId, { tasks, revision });
+  return (
+    <div className="flex flex-col gap-3">
+      {COLUMNS.map((status) => (
+        <TaskboardColumn
+          key={status}
+          status={status}
+          tasks={shown
+            .filter((task) => task.status === status)
+            .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)}
+          canvasTitleById={new Map()}
+          onOpenCanvas={ignore}
+          onQuickAction={async () => {}}
+          environmentId={environmentId}
+          draggingTaskId={null}
+          dropTargetStatus={null}
+          dropBeforeTaskId={null}
+          launchingTaskId={null}
+          onOpenTask={ignore}
+          onLaunchTask={ignore}
+          onNavigateThread={ignore}
+          onMoveTask={(taskId, next, beforeId) => void moveTask(taskId, next, beforeId)}
+          onDragStartCard={ignore}
+          onDragOverCard={ignore}
+          onDragOverColumn={ignore}
+          onDragLeaveColumn={ignore}
+          onDropColumn={ignore}
+          onDragEndCard={ignore}
+        />
+      ))}
+      <button type="button" onClick={() => setRevision(revision + 1)}>
+        Server answers
+      </button>
+    </div>
+  );
+}
+
+function cardIds(container: HTMLElement, status: string): ReadonlyArray<string> {
+  return Array.from(
+    container.querySelectorAll(`[data-column-status="${status}"] [data-task-id]`),
+    (card) => card.getAttribute("data-task-id") ?? "",
+  );
+}
+
+function renderBoard() {
+  return render(
+    <ToastProvider timeout={0}>
+      <Board />
+    </ToastProvider>,
+  );
+}
+
+it("moves a card to another column from its menu and shows it there before the server answers", async () => {
+  using reorder = vi.spyOn(taskboardEnvironment.reorder, "run").mockReturnValue(Effect.never);
+  await using screen = await renderBoard();
+
+  await screen.getByRole("button", { name: "Actions for task #1" }).click();
+  await page.getByRole("menuitem", { name: "In progress" }).click();
+
+  await vi.waitFor(() => expect(cardIds(screen.container, "doing")).toEqual(["3", "1"]));
+  expect(cardIds(screen.container, "todo")).toEqual(["2"]);
+  expect(reorder.mock.calls[0]?.[1]).toMatchObject({
+    environmentId,
+    input: { id: 1, status: "doing", orderedIds: [3, 1] },
+  });
+
+  // The server's own board replaces the guess, whatever it says.
+  await screen.getByRole("button", { name: "Server answers" }).click();
+  await vi.waitFor(() => expect(cardIds(screen.container, "doing")).toEqual(["3"]));
+});
+
+it("reorders within a column from the menu and puts the card back when the move fails", async () => {
+  using reorder = vi
+    .spyOn(taskboardEnvironment.reorder, "run")
+    .mockReturnValue(Effect.fail(new BoardLocked({ message: "Board is locked" })) as never);
+  await using screen = await renderBoard();
+
+  await screen.getByRole("button", { name: "Actions for task #1" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Move up" })).toBeDisabled();
+  await page.getByRole("menuitem", { name: "Move down" }).click();
+
+  await vi.waitFor(() => expect(reorder).toHaveBeenCalledOnce());
+  expect(reorder.mock.calls[0]?.[1]).toMatchObject({
+    input: { id: 1, status: "todo", orderedIds: [2, 1] },
+  });
+  await vi.waitFor(() => expect(cardIds(screen.container, "todo")).toEqual(["1", "2"]));
+  await expect.element(page.getByText("Board is locked")).toBeVisible();
+});
+
+it("keeps cards to a title, one line of facts that are not zero, and a quiet Start", async () => {
+  await using screen = await renderBoard();
+
+  const todo = screen.getByRole("article", { name: "#1 Write the spec" });
+  await expect.element(todo).toBeVisible();
+  expect(todo.element().textContent).not.toMatch(/relays|commits/);
+  // Start sits on the card without a filled button of its own.
+  const start = todo.getByRole("button", { name: "Start" }).element();
+  expect(getComputedStyle(start).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+
+  const doing = screen.getByRole("article", { name: "#3 Fix the build" });
+  await expect.element(doing.getByText("2 commits")).toBeVisible();
+  expect(doing.element().textContent).not.toContain("relays");
+  await expect.element(doing.getByRole("button", { name: "Idle Build thread" })).toBeVisible();
+});
+
+it("shows a running thread as a still dot with its run time, not a pulse", async () => {
+  await using screen = await render(
+    <TaskThreadLinkView
+      title="Build thread"
+      state="running"
+      runStartedAtMs={Date.parse("2026-12-01T12:00:00.000Z")}
+      onOpen={ignore}
+    />,
+  );
+
+  await expect.element(screen.getByRole("img", { name: "Running" })).toBeVisible();
+  // The run time ticks by writing its own text, so no ancestor re-renders with it.
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button").element().lastElementChild?.textContent).toMatch(/\d/),
+  );
+  expect(screen.container.querySelector("[class*='animate-']")).toBeNull();
+});

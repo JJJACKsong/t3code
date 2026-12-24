@@ -320,7 +320,8 @@ import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { roomsEnvironment } from "../state/rooms";
 import { RoomGroupChatView } from "./room/RoomGroupChatView";
-import { RoomModeBar, type RoomLeadViewMode } from "./room/RoomModeBar";
+import { RoomHeaderButton, type RoomLeadViewMode } from "./room/RoomHeaderButton";
+import { useRevealRoomRun } from "./room/useRevealRoomRun";
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
@@ -1090,6 +1091,7 @@ export default function ChatView(props: ChatViewProps) {
       ? (roomViewModeByRoomId[activeRoomDetail.room.id] ?? "chat")
       : "details";
   const showRoomGroupChat = isRoomLeadThread && activeRoomViewMode === "chat";
+  const revealRoomRun = useRevealRoomRun();
   const serverThreadProviders = serverThread
     ? (providersByEnvironment.get(serverThread.environmentId) ?? [])
     : [];
@@ -3068,6 +3070,33 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     persistThreadSettingsForNextTurn,
   });
+  const openRoomThread = async (target: ScopedThreadRef) => {
+    if (
+      activeRoomDetail !== null &&
+      target.threadId === threadId &&
+      target.environmentId === environmentId
+    ) {
+      setRoomViewModeByRoomId((prev) => ({ ...prev, [activeRoomDetail.room.id]: "details" }));
+      return;
+    }
+    await onOpenRelatedThreadStable(target.threadId, target.environmentId);
+  };
+  const handleRoomViewModeChangeStable = useStableCallback((nextMode: RoomLeadViewMode) => {
+    if (activeRoomDetail === null) return;
+    setRoomViewModeByRoomId((prev) => ({ ...prev, [activeRoomDetail.room.id]: nextMode }));
+    // Back in the chat, a revealed run is done with: the details open at their end.
+    if (nextMode === "chat" && citationRequest !== null && !embedded && !poppedOut) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId },
+        replace: true,
+        resetScroll: false,
+      });
+    }
+  });
+  const handleOpenRoomChatStable = useStableCallback((leadThread: ScopedThreadRef) => {
+    void onOpenRelatedThreadStable(leadThread.threadId, leadThread.environmentId);
+  });
   const activeThreadHasCompactableConversation = hasCompactableConversation({
     visibleTurnItems: serverVisibleTurnItems,
     hasMoreHistory: serverThreadHistory.hasMoreHistory,
@@ -4244,8 +4273,6 @@ export default function ChatView(props: ChatViewProps) {
               }
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
-              visiblePullRequests={visiblePullRequests}
-              gitStatusCwd={gitStatusCwd}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               // A pop-out is pinned to its thread, so its project is a label there.
@@ -4254,6 +4281,13 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              {...(isRoomLeadThread
+                ? {
+                    roomViewMode: activeRoomViewMode,
+                    onRoomViewModeChange: handleRoomViewModeChangeStable,
+                  }
+                : {})}
+              onOpenRoomChat={handleOpenRoomChatStable}
             />
           </header>
         )}
@@ -4313,23 +4347,23 @@ export default function ChatView(props: ChatViewProps) {
               }}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
-              {activeRoomDetail !== null ? (
-                <RoomModeBar
-                  environmentId={environmentId}
-                  activeThreadId={threadId}
-                  detail={activeRoomDetail}
-                  mode={activeRoomViewMode}
-                  canOperate={canOperateThread}
-                  onModeChange={(nextMode) =>
-                    setRoomViewModeByRoomId((prev) => ({
-                      ...prev,
-                      [activeRoomDetail.room.id]: nextMode,
-                    }))
-                  }
-                  onOpenThread={(target) =>
-                    void onOpenRelatedThreadStable(target.threadId, target.environmentId)
-                  }
-                />
+              {embedded && activeRoomDetail !== null ? (
+                // An embedded thread has no chat header to carry the room controls.
+                <div className="flex shrink-0 justify-end border-b border-border px-3 py-1">
+                  <RoomHeaderButton
+                    threadRef={{ environmentId, threadId }}
+                    threadTitle={activeThread.title}
+                    view={
+                      isRoomLeadThread
+                        ? {
+                            mode: activeRoomViewMode,
+                            onModeChange: handleRoomViewModeChangeStable,
+                          }
+                        : undefined
+                    }
+                    onOpenRoomChat={handleOpenRoomChatStable}
+                  />
+                </div>
               ) : null}
               {showRoomGroupChat && activeRoomDetail !== null ? (
                 <RoomGroupChatView
@@ -4341,16 +4375,11 @@ export default function ChatView(props: ChatViewProps) {
                   onFindClose={focusComposerStable}
                   background={backgroundThread}
                   bottomInset={composerReservedHeight}
-                  onOpenThread={(target) => {
-                    if (target.threadId === threadId && target.environmentId === environmentId) {
-                      setRoomViewModeByRoomId((prev) => ({
-                        ...prev,
-                        [activeRoomDetail.room.id]: "details",
-                      }));
-                      return;
-                    }
-                    void onOpenRelatedThreadStable(target.threadId, target.environmentId);
-                  }}
+                  onOpenThread={(target, runId) =>
+                    void openRoomThread(target).then(() => {
+                      if (runId) return revealRoomRun(target, runId);
+                    })
+                  }
                   onOpenFile={(file, source) => {
                     const target = source ?? { environmentId, threadId };
                     const panel = useRightPanelStore.getState();

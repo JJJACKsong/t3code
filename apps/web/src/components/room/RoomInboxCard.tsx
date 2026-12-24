@@ -1,9 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   ROOM_DEFAULT_MAX_CONTEXT_TOKENS,
@@ -12,7 +7,6 @@ import {
   ROOM_WARN_CONTEXT_RATIO,
   type EnvironmentId,
   type ProjectRoomEntry,
-  type ProjectRoomPendingRequestRef,
   type ProjectRoomSeatView,
   type ProjectRoomWorkflowSummary,
   type RoomContextPolicy,
@@ -46,7 +40,6 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
 import { useEnvironmentScopeDenied } from "../../state/session";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -58,21 +51,36 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalActions";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
+import { PendingRequestItem } from "./RoomPendingRequest";
+import { dispatchContextOptions, RoomSelect } from "./RoomSelect";
+import { RoomWhiteboard } from "./RoomWhiteboard";
 import {
   countOwnerUnreadSummaries,
-  formatWatermarkBadge,
-  selectAttentionSeats,
+  selectFailedSeats,
   selectTurnSummaryCards,
+  selectStoppedSeats,
   sortRoomSeatsByPriority,
 } from "./roomInbox.logic";
+import { useRoomSeatActions } from "./useRoomSeatActions";
 
 const HOUR_MS = 60 * 60 * 1000;
+
+function contextUsageLabel(
+  usage: ProjectRoomSeatView["contextWatermark"],
+  gt: ReturnType<typeof useGT>,
+): string | null {
+  if (!usage) return null;
+  if (usage.usageUnknown === true) return gt`Context size unknown`;
+  if (usage.ratio === null || !Number.isFinite(usage.ratio)) return null;
+  return gt`Context ${{ percent: Math.max(0, Math.round(usage.ratio * 100)) }}% full`;
+}
 
 function stateBadgeText(state: ProjectRoomSeatView["state"], gt: ReturnType<typeof useGT>): string {
   switch (state) {
@@ -105,111 +113,6 @@ function stateDotClass(state: ProjectRoomSeatView["state"]): string {
     default:
       return "bg-muted-foreground/40";
   }
-}
-
-function PendingRequestItem(props: {
-  readonly requestRef: ProjectRoomPendingRequestRef;
-  readonly panelRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-  readonly operateDenied: boolean;
-}) {
-  const gt = useGT();
-  const navigate = useNavigate();
-  const trigger = useSideThreadTrigger();
-  const targetRef = scopeThreadRef(props.requestRef.environmentId, props.requestRef.threadId);
-  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(targetRef));
-  const respondApproval = useAtomCommand(threadEnvironment.respondToApproval, {
-    reportFailure: false,
-  });
-  const [responding, setResponding] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const liveApproval = pending?.approvals.find(
-    (entry) => entry.requestId === props.requestRef.requestId,
-  );
-  const openSeat = trigger((intent) => {
-    openSideThread({
-      threadRef: targetRef,
-      panelRef: props.panelRef,
-      intent,
-      navigate: (ref) =>
-        void navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(ref),
-        }),
-    });
-  });
-
-  if (liveApproval) {
-    return (
-      <div className="rounded-md border border-warning/35 bg-warning/5 p-2 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate font-medium text-foreground">
-            @{props.requestRef.name || props.requestRef.handle}
-          </span>
-          <button
-            type="button"
-            onClick={openSeat.onClick}
-            className="shrink-0 cursor-pointer text-2xs text-muted-foreground hover:text-foreground"
-          >
-            <T>Open seat</T>
-          </button>
-        </div>
-        <p className="mt-1 line-clamp-2 font-mono text-2xs text-muted-foreground">
-          {liveApproval.detail || liveApproval.requestKind}
-        </p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          <ComposerPendingApprovalActions
-            environmentId={props.requestRef.environmentId}
-            requestId={liveApproval.requestId}
-            isResponding={responding}
-            canRespond={liveApproval.responseCapability === "live"}
-            disabled={props.operateDenied}
-            options={liveApproval.options}
-            onRespondToApproval={async (requestId, decision) => {
-              if (props.operateDenied || responding) return;
-              setResponding(true);
-              setError(null);
-              const result = await respondApproval({
-                environmentId: props.requestRef.environmentId,
-                input: { threadId: props.requestRef.threadId, requestId, decision },
-              });
-              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                const failure = squashAtomCommandFailure(result);
-                setError(
-                  failure instanceof Error
-                    ? failure.message
-                    : gt`Failed to submit approval decision.`,
-                );
-              }
-              setResponding(false);
-              return result;
-            }}
-          />
-        </div>
-        {error ? (
-          <p role="alert" className="mt-1 text-2xs text-destructive">
-            {error}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={openSeat.onClick}
-      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-warning/35 bg-warning/5 px-2 py-1.5 text-left text-xs hover:bg-warning/10"
-    >
-      <span className="min-w-0 flex-1 truncate">
-        <span className="font-medium">@{props.requestRef.name || props.requestRef.handle}</span>
-        <span className="ml-1.5 text-2xs text-muted-foreground">{props.requestRef.title}</span>
-      </span>
-      <span className="shrink-0 text-2xs font-medium text-warning-foreground">
-        <T>Respond</T>
-      </span>
-    </button>
-  );
 }
 
 function TurnSummaryRow(props: {
@@ -568,28 +471,31 @@ function EditSeatForm(props: {
               />
             </label>
           ) : null}
-          <label className="flex items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
+          <label className="flex items-center justify-between gap-3 text-xs text-foreground">
+            <span className="flex min-w-0 flex-col">
+              <span>
+                <T>Don’t interrupt while working</T>
+              </span>
+              <span className="text-2xs text-muted-foreground">
+                <T>Messages wait until this seat finishes its current run.</T>
+              </span>
+            </span>
+            <Switch
+              size="sm"
               checked={letCook}
               disabled={saving}
-              onChange={(event) => setLetCook(event.target.checked)}
-              className="size-3.5 rounded border border-input"
+              onCheckedChange={setLetCook}
+              aria-label={gt`Don’t interrupt while working`}
             />
-            <span>
-              <T>Do not disturb (letCook)</T>
-            </span>
           </label>
           <label className="flex items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={useCustomPolicy}
               disabled={saving}
-              onChange={(event) => setUseCustomPolicy(event.target.checked)}
-              className="size-3.5 rounded border border-input"
+              onCheckedChange={setUseCustomPolicy}
             />
             <span>
-              <T>Override room context rotation policy</T>
+              <T>Use its own fresh-context limits instead of the room’s</T>
             </span>
           </label>
           {useCustomPolicy ? (
@@ -651,7 +557,7 @@ function EditSeatForm(props: {
               <div className="grid grid-cols-2 gap-2">
                 <label className="flex flex-col gap-1 text-xs">
                   <span className="font-medium text-foreground">
-                    <T>Idle rotate (h)</T>
+                    <T>Fresh start after idle (hours)</T>
                   </span>
                   <Input
                     type="number"
@@ -662,34 +568,27 @@ function EditSeatForm(props: {
                     onChange={(event) => setIdleRotateHours(event.target.value)}
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs">
+                <div className="flex flex-col gap-1 text-xs">
                   <span className="font-medium text-foreground">
-                    <T>Default context</T>
+                    <T>New tasks start with</T>
                   </span>
-                  <select
-                    className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  <RoomSelect<RoomDispatchContextMode>
+                    label={gt`New tasks start with`}
                     value={defaultDispatchContext}
                     disabled={saving}
-                    onChange={(event) =>
-                      setDefaultDispatchContext(event.target.value as RoomDispatchContextMode)
-                    }
-                  >
-                    <option value="continue">{gt`Continue`}</option>
-                    <option value="handoff">{gt`Handoff`}</option>
-                    <option value="clean">{gt`Clean`}</option>
-                  </select>
-                </label>
+                    options={dispatchContextOptions(gt)}
+                    onValueChange={setDefaultDispatchContext}
+                  />
+                </div>
               </div>
               <label className="flex items-center gap-2 text-xs text-foreground">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={rotateOnNewLocalDay}
                   disabled={saving}
-                  onChange={(event) => setRotateOnNewLocalDay(event.target.checked)}
-                  className="size-3.5 rounded border border-input"
+                  onCheckedChange={setRotateOnNewLocalDay}
                 />
                 <span>
-                  <T>Rotate on new local day</T>
+                  <T>Start fresh on the first task of each day</T>
                 </span>
               </label>
             </div>
@@ -785,6 +684,48 @@ export function RoomWorkflowLinks(props: {
   );
 }
 
+function SeatNotice(props: {
+  readonly seat: ProjectRoomSeatView;
+  readonly panelRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  readonly failed?: boolean;
+}) {
+  const { seat, failed = false } = props;
+  const gt = useGT();
+  const navigate = useNavigate();
+  const trigger = useSideThreadTrigger();
+  const openSeat = trigger((intent) => {
+    openSideThread({
+      threadRef: scopeThreadRef(seat.environmentId, seat.threadId),
+      panelRef: props.panelRef,
+      intent,
+      navigate: (ref) =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(ref),
+        }),
+    });
+  });
+  return (
+    <button
+      type="button"
+      onClick={openSeat.onClick}
+      className={cn(
+        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-2 py-1 text-left text-xs",
+        failed
+          ? "border-destructive/30 bg-destructive/5 hover:bg-destructive/10"
+          : "border-border bg-muted/30 hover:bg-muted/60",
+      )}
+    >
+      <span className="truncate font-medium">@{seat.name || seat.handle}</span>
+      <span
+        className={cn("shrink-0 text-2xs", failed ? "text-destructive" : "text-muted-foreground")}
+      >
+        {stateBadgeText(seat.state, gt)}
+      </span>
+    </button>
+  );
+}
+
 export function RoomInboxCard(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -803,19 +744,18 @@ export function RoomInboxCard(props: {
     }),
   );
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: true });
-  const removeSeat = useAtomCommand(roomsEnvironment.removeSeat, { reportFailure: true });
-  const handoffSeat = useAtomCommand(roomsEnvironment.handoffSeat, { reportFailure: true });
   const [collapsed, setCollapsed] = useState(false);
-  const [handingOffSeatId, setHandingOffSeatId] = useState<string | null>(null);
   const [handoffCardSeatId, setHandoffCardSeatId] = useState<string | null>(null);
   const [editingSeatId, setEditingSeatId] = useState<string | null>(null);
 
   const detail = sub.data?.detail ?? null;
+  const seatActions = useRoomSeatActions(props.environmentId, detail?.room.id ?? null);
   if (detail === null) return null;
 
   const panelRef = { environmentId: props.environmentId, threadId: props.threadId };
   const sortedSeats = sortRoomSeatsByPriority(detail.seats);
-  const attentionSeats = selectAttentionSeats(sortedSeats);
+  const failedSeats = selectFailedSeats(sortedSeats);
+  const stoppedSeats = selectStoppedSeats(sortedSeats);
   const summaryCards = selectTurnSummaryCards(detail.entries, 10);
   const maxDisplayedSummarySeq = summaryCards.reduce(
     (max, entry) => (entry.seq > max ? entry.seq : max),
@@ -832,26 +772,6 @@ export function RoomInboxCard(props: {
     editingSeatId === null
       ? null
       : (detail.seats.find((seat) => seat.seatId === editingSeatId) ?? null);
-
-  const triggerSeatHandoff = (seat: ProjectRoomSeatView, contextMode: "handoff" | "clean") => {
-    setHandingOffSeatId(seat.seatId);
-    void handoffSeat({
-      environmentId: props.environmentId,
-      input: { roomId: detail.room.id, seatId: seat.seatId, contextMode },
-    }).then((result) => {
-      setHandingOffSeatId(null);
-      if (result._tag === "Success") {
-        const seatLabel = seat.name || seat.handle;
-        toastManager.add({
-          type: "info",
-          title:
-            contextMode === "clean"
-              ? gt`Clean session started for @${{ name: seatLabel }}`
-              : gt`Handoff requested for @${{ name: seatLabel }}`,
-        });
-      }
-    });
-  };
 
   return (
     <section aria-label={gt`Project room inbox`} className="px-2 pt-2 pb-2">
@@ -918,41 +838,34 @@ export function RoomInboxCard(props: {
             </div>
           ) : null}
 
-          {attentionSeats.length > 0 ? (
+          {failedSeats.length > 0 ? (
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-1 px-1 text-3xs font-medium text-destructive">
                 <AlertTriangleIcon aria-hidden className="size-3" />
                 <T>Blocked or failed</T>
               </div>
-              {attentionSeats.map((seat) => {
-                const openSeat = trigger((intent) => {
-                  openSideThread({
-                    threadRef: scopeThreadRef(seat.environmentId, seat.threadId),
-                    panelRef,
-                    intent,
-                    navigate: (ref) =>
-                      void navigate({
-                        to: "/$environmentId/$threadId",
-                        params: buildThreadRouteParams(ref),
-                      }),
-                  });
-                });
-                return (
-                  <button
-                    key={seat.seatId}
-                    type="button"
-                    onClick={openSeat.onClick}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-left text-xs hover:bg-destructive/10"
-                  >
-                    <span className="truncate font-medium">@{seat.name || seat.handle}</span>
-                    <span className="shrink-0 text-2xs text-destructive">
-                      {stateBadgeText(seat.state, gt)}
-                    </span>
-                  </button>
-                );
-              })}
+              {failedSeats.map((seat) => (
+                <SeatNotice key={seat.seatId} seat={seat} panelRef={panelRef} failed />
+              ))}
             </div>
           ) : null}
+
+          {stoppedSeats.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <div className="px-1 text-3xs font-medium text-muted-foreground">
+                <T context="room seats whose run the user stopped">Stopped</T>
+              </div>
+              {stoppedSeats.map((seat) => (
+                <SeatNotice key={seat.seatId} seat={seat} panelRef={panelRef} />
+              ))}
+            </div>
+          ) : null}
+
+          <RoomWhiteboard
+            environmentId={props.environmentId}
+            room={detail.room}
+            canOperate={!operateDenied}
+          />
 
           <div className="flex flex-col gap-0.5">
             <div className="px-1 text-3xs font-medium text-muted-foreground">
@@ -973,7 +886,7 @@ export function RoomInboxCard(props: {
                     }),
                 });
               });
-              const watermarkLabel = formatWatermarkBadge(seat.contextWatermark);
+              const watermarkLabel = contextUsageLabel(seat.contextWatermark, gt);
               const watermarkLevel = seat.contextWatermark?.level ?? "ok";
               const isOffline = seat.environmentStatus === "offline";
               const isConnecting = seat.environmentStatus === "connecting";
@@ -1024,14 +937,18 @@ export function RoomInboxCard(props: {
                             <span>{seat.branch ?? gt`worktree`}</span>
                           </span>
                         ) : seat.workspaceMode === "local" ? (
-                          <span>{gt`local`}</span>
+                          <span>
+                            {gt({
+                              context: "room seat that edits the project folder",
+                            })`project folder`}
+                          </span>
                         ) : (
                           <span>{gt`read-only`}</span>
                         )}
                         {watermarkLabel ? (
                           <span
                             className={cn(
-                              "rounded px-1 py-px font-mono tabular-nums",
+                              "rounded px-1 py-px tabular-nums",
                               seat.contextWatermark?.usageUnknown
                                 ? "bg-muted/70 text-muted-foreground"
                                 : watermarkLevel === "urgent"
@@ -1081,7 +998,7 @@ export function RoomInboxCard(props: {
                         <MenuItem onClick={() => setHandoffCardSeatId(seat.seatId)}>
                           <ClipboardListIcon aria-hidden className="size-3.5" />
                           <span>
-                            <T>Handoff card</T>
+                            <T>Edit handoff card</T>
                           </span>
                         </MenuItem>
                         {!operateDenied ? (
@@ -1094,21 +1011,21 @@ export function RoomInboxCard(props: {
                             </MenuItem>
                             <MenuSeparator />
                             <MenuItem
-                              disabled={handingOffSeatId === seat.seatId || isOffline}
-                              onClick={() => triggerSeatHandoff(seat, "handoff")}
+                              disabled={seatActions.busySeatId !== null || isOffline}
+                              onClick={() => void seatActions.handoff(seat, "handoff")}
                             >
                               <RefreshCwIcon aria-hidden className="size-3.5" />
                               <span>
-                                <T>Hand off with card</T>
+                                <T>Handoff with card…</T>
                               </span>
                             </MenuItem>
                             <MenuItem
-                              disabled={handingOffSeatId === seat.seatId || isOffline}
-                              onClick={() => triggerSeatHandoff(seat, "clean")}
+                              disabled={seatActions.busySeatId !== null || isOffline}
+                              onClick={() => void seatActions.handoff(seat, "clean")}
                             >
                               <RotateCcwIcon aria-hidden className="size-3.5" />
                               <span>
-                                <T>Clean start</T>
+                                <T>Clean start…</T>
                               </span>
                             </MenuItem>
                             {seat.role !== "lead" ? (
@@ -1116,16 +1033,12 @@ export function RoomInboxCard(props: {
                                 <MenuSeparator />
                                 <MenuItem
                                   variant="destructive"
-                                  onClick={() =>
-                                    void removeSeat({
-                                      environmentId: props.environmentId,
-                                      input: { roomId: detail.room.id, seatId: seat.seatId },
-                                    })
-                                  }
+                                  disabled={seatActions.busySeatId !== null}
+                                  onClick={() => void seatActions.remove(seat)}
                                 >
                                   <XIcon aria-hidden className="size-3.5" />
                                   <span>
-                                    <T>Remove seat</T>
+                                    <T>Remove seat…</T>
                                   </span>
                                 </MenuItem>
                               </>

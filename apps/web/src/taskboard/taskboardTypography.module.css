@@ -1,17 +1,5 @@
-.cardTitle {
-  font-size: 16px;
-  line-height: 1.45;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.cardHint {
-  font-size: 14px;
-  line-height: 1.55;
-}
-
 .drawerBodyText {
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.75;
   overflow-wrap: anywhere;
 }

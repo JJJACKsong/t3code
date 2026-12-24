@@ -73,7 +73,6 @@ interface TaskboardDetailDrawerProps extends CanvasOptions {
   readonly isPeerTarget?: boolean | undefined;
   readonly taskId: number;
   readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly nowMs: number;
   readonly launchingTaskId: number | null;
   readonly onClose: () => void;
   readonly onSelectTask?: ((taskId: number) => void) | undefined;
@@ -146,7 +145,6 @@ export function TaskboardDetailDrawer({
   canvases,
   onOpenCanvas,
   availableRepos,
-  nowMs,
   launchingTaskId,
   onClose,
   onSelectTask,
@@ -186,7 +184,6 @@ export function TaskboardDetailDrawer({
             canvases={canvases}
             onOpenCanvas={onOpenCanvas}
             availableRepos={availableRepos}
-            nowMs={nowMs}
             isLaunching={launchingTaskId === detail.task.id}
             onClose={onClose}
             onSelectTask={onSelectTask}
@@ -223,7 +220,6 @@ function TaskboardDetailDrawerContent({
   canvases,
   onOpenCanvas,
   availableRepos,
-  nowMs,
   isLaunching,
   onClose,
   onSelectTask,
@@ -238,7 +234,6 @@ function TaskboardDetailDrawerContent({
   readonly isPeerTarget: boolean;
   readonly detail: TaskboardDetail;
   readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly nowMs: number;
   readonly isLaunching: boolean;
   readonly onClose: () => void;
   readonly onSelectTask?: ((taskId: number) => void) | undefined;
@@ -693,12 +688,7 @@ function TaskboardDetailDrawerContent({
               </Tooltip>
             )}
 
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Close drawer`}
-              onClick={onClose}
-            >
+            <Button size="icon-xs" variant="ghost" aria-label={gt`Close drawer`} onClick={onClose}>
               <XIcon />
             </Button>
           </div>
@@ -1365,7 +1355,6 @@ function TaskboardDetailDrawerContent({
             task={task}
             events={events}
             environmentId={taskEnvId}
-            nowMs={nowMs}
             onNavigateThread={onNavigateThread}
           />
         </section>
@@ -1434,9 +1423,7 @@ function TaskboardDetailDrawerContent({
               value={appendMessage}
               onChange={(event) => setAppendMessage(event.target.value)}
               placeholder={
-                appendMode === "commit"
-                  ? gt`Commit message or summary…`
-                  : gt`Add progress note…`
+                appendMode === "commit" ? gt`Commit message or summary…` : gt`Add progress note…`
               }
               aria-label={gt`Activity message`}
               className="min-w-0 flex-1 [&_textarea]:max-h-28"

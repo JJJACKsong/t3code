@@ -12,6 +12,7 @@ it("opens a private file in its seat and avoids local fallback after seat remova
   const source = { environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("author") };
   const detail = {
     room: { id: "room", leadThreadId: "lead", whiteboard: "", ownerLastReadSeq: 1 },
+    pendingRequests: [],
     seats: [{ ...source, seatId: "seat", name: "Writer" }],
     latestSeq: 1,
     entries: [

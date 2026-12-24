@@ -893,7 +893,10 @@ type SidebarThreadRowProps = {
   groupTint?: ProjectIconColor | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
-  sidebarRowId?: string | undefined;
+  /** Rows of a project room: the seat's handle, read before its title. */
+  seatHandle?: string | undefined;
+  /** How full the seat's context is, once that needs a look. */
+  seatContextPercent?: number | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
   variantAction: SidebarSweepAction;
@@ -1948,7 +1951,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               ref={rowRef}
               role="button"
               tabIndex={0}
-              data-sidebar-row={props.sidebarRowId ?? threadKey}
+              data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
@@ -2000,7 +2003,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline ? projectFavicon : null}
             {draftIndicator}
+            {props.seatHandle === undefined ? null : (
+              <span className="max-w-[45%] shrink-0 truncate text-sm font-medium">
+                @{props.seatHandle}
+              </span>
+            )}
             {title}
+            {props.seatContextPercent === undefined ? null : (
+              <SharedTooltipTrigger
+                side="right"
+                render={
+                  <span
+                    role="img"
+                    aria-label={gt`Context ${{ percent: props.seatContextPercent }}% full`}
+                    className="shrink-0 text-xs text-warning-foreground tabular-nums"
+                  />
+                }
+                label={gt`Context ${{ percent: props.seatContextPercent }}% full`}
+              >
+                {props.seatContextPercent}%
+              </SharedTooltipTrigger>
+            )}
             {outline ? (
               // The title keeps most of the line: a long machine name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
@@ -2189,7 +2212,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ref={rowRef}
             role="button"
             tabIndex={0}
-            data-sidebar-row={props.sidebarRowId ?? threadKey}
+            data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
             aria-label={accessibility.label}
             aria-current={accessibility.current}

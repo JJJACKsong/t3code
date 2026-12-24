@@ -9,11 +9,10 @@ import {
   RunId,
   ThreadId,
   type ProjectRoomEntry,
-  type ProjectRoomSeatSummary,
   type ProjectRoomSeatView,
   type ProjectRoomSnapshot,
 } from "@t3tools/contracts";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -23,13 +22,13 @@ import "~/index.css";
 import { roomsEnvironment } from "../../state/rooms";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { ChatCanvas } from "../chat/ChatCanvas";
+import { openThreadFind } from "../chat/threadFindStore";
 import { createChatCanvasStore } from "../chat/canvasStore";
 import { ThreadDetailsCard } from "../chat/ThreadDetailsCard";
 import { PopoverCreateHandle } from "../ui/popover";
-import { RoomModeBar } from "./RoomModeBar";
-import { SidebarRoomMemberRows } from "../sidebar/SidebarRoomGroupBar";
 import { RoomGroupChatView } from "./RoomGroupChatView";
 import { RoomSettingsDialog } from "./RoomSettingsDialog";
+import { RoomWhiteboard } from "./RoomWhiteboard";
 
 const NOW = IsoDateTime.make("2026-12-23T06:00:00.000Z");
 const ENV_ID = EnvironmentId.make("env:local");
@@ -102,7 +101,7 @@ function makeSnapshot(overrides?: {
   };
 }
 
-it("keeps native room replies and controls clear of the inline card and reclaims its space", async () => {
+it("gives the whole chat column to messages, clear of the inline card, and reclaims its space", async () => {
   const threadRef = { environmentId: ENV_ID, threadId: LEAD_THREAD_ID };
   const runId = RunId.make("run:lead");
   const summary: ProjectRoomEntry = {
@@ -149,12 +148,6 @@ it("keeps native room replies and controls clear of the inline card and reclaims
         composerOverlayElement={null}
         rightPanelOpen={false}
       >
-        <RoomModeBar
-          {...props}
-          activeThreadId={LEAD_THREAD_ID}
-          mode="chat"
-          onModeChange={() => {}}
-        />
         <RoomGroupChatView
           {...props}
           messages={[
@@ -174,18 +167,19 @@ it("keeps native room replies and controls clear of the inline card and reclaims
   );
   const canvas = screen.container.querySelector<HTMLElement>("[data-chat-canvas]")!;
   const chat = canvas.querySelector<HTMLElement>('[data-testid="room-group-chat-view"]')!;
-  const bar = canvas.querySelector<HTMLElement>('[data-testid="room-mode-bar"]')!;
+  // The mode switch, pause, stop and whiteboard live in the header and side panel now.
+  expect(chat.firstElementChild?.getAttribute("data-thread-find-key")).not.toBeNull();
+  expect(chat.textContent).not.toContain("Whiteboard");
   const card = () => canvas.querySelector('[data-thread-details-panel="inline"]');
   await expect.poll(() => card()).not.toBeNull();
   const edge = card()!.getBoundingClientRect().left;
   expect(chat.getBoundingClientRect().right).toBeLessThan(edge);
-  expect(bar.getBoundingClientRect().right).toBeLessThan(edge);
   const owner = chat.querySelector('[data-testid="room-chat-owner-bubble"] .chat-markdown')!;
   expect(owner.getBoundingClientRect().right).toBeLessThan(edge);
   expect(owner.textContent).toContain("My message");
   expect(chat.querySelectorAll("li")).toHaveLength(2);
   expect(chat.textContent).toContain("Last sentence.");
-  await userEvent.click(screen.getByRole("button", { name: "Search loaded room messages" }));
+  await act(() => openThreadFind(scopedThreadKey(threadRef)));
   await userEvent.fill(screen.getByRole("searchbox"), "Last sentence");
   await expect.element(screen.getByText("1/1").first()).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Close find" }));
@@ -195,7 +189,6 @@ it("keeps native room replies and controls clear of the inline card and reclaims
   await expect
     .poll(() => chat.getBoundingClientRect().right)
     .toBeLessThan(card()!.getBoundingClientRect().left);
-  expect(bar.getBoundingClientRect().right).toBeLessThan(card()!.getBoundingClientRect().left);
   const withCard = chat.getBoundingClientRect().right;
   await setOpen(false);
   expect(chat.getBoundingClientRect().right).toBeGreaterThan(withCard);
@@ -204,7 +197,6 @@ it("keeps native room replies and controls clear of the inline card and reclaims
   canvas.parentElement!.style.width = "600px";
   await expect.poll(() => card()).toBeNull();
   expect(chat.clientWidth).toBeGreaterThan(480);
-  expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
 });
 
 it("renders image-only owner message without an empty text bubble and shows back-to-bottom when scrolled up", async () => {
@@ -323,96 +315,27 @@ it("refreshes RoomSettingsDialog form values when reopened with updated room sta
   );
 
   await expect.element(screen.getByLabelText("Room title")).toHaveValue("Fresh Title");
-  await expect.element(screen.getByLabelText("Relay hop limit")).toHaveValue(24);
-});
-
-it("renders sidebar member permission badge, watermark percent, and unknown usage state", async () => {
-  const roId = ThreadId.make("thread:ro");
-  const wtId = ThreadId.make("thread:wt");
-  const makeShell = (id: ThreadId, title: string) =>
-    ({
-      environmentId: ENV_ID,
-      id,
-      projectId: PROJECT_ID,
-      title,
-      hasPendingApprovals: false,
-      hasPendingUserInput: false,
-      latestRun: null,
-    }) as unknown as EnvironmentThreadShell;
-
-  const summaryMap = new Map<string, ProjectRoomSeatSummary>([
-    [
-      `${ENV_ID}:${roId}`,
-      {
-        seatId: RoomSeatId.make("s-ro"),
-        handle: RoomHandle.make("reviewer"),
-        name: "Reviewer",
-        role: "seat",
-        workspaceMode: "read_only",
-        state: "idle",
-        contextGeneration: 2,
-        contextRatio: 0.62,
-        contextLevel: "warn",
-      },
-    ],
-    [
-      `${ENV_ID}:${wtId}`,
-      {
-        seatId: RoomSeatId.make("s-wt"),
-        handle: RoomHandle.make("coder"),
-        name: "Coder",
-        role: "seat",
-        workspaceMode: "worktree",
-        state: "working",
-        contextGeneration: 1,
-        contextRatio: null,
-        contextLevel: "ok",
-        contextUsageUnknown: true,
-      },
-    ],
-  ]);
-
-  await using screen = await render(
-    <SidebarRoomMemberRows
-      roomId={ROOM_ID}
-      members={[makeShell(roId, "Reviewer Thread"), makeShell(wtId, "Coder Thread")]}
-      seatSummaryByThreadKey={summaryMap}
-      projectTitleByKey={new Map()}
-      activeThreadKey={null}
-      onOpenThread={() => {}}
-    />,
-  );
-
-  await expect.element(screen.getByText("@reviewer")).toBeVisible();
-  await expect.element(screen.getByText("RO")).toBeVisible();
-  await expect.element(screen.getByText("62% · G2")).toBeVisible();
-  await expect.element(screen.getByText("@coder")).toBeVisible();
-  await expect.element(screen.getByText("Worktree")).toBeVisible();
-  await expect.element(screen.getByText("? · G1")).toBeVisible();
+  await expect.element(screen.getByLabelText("Agent handoffs per message")).toHaveValue(24);
 });
 
 it("keeps frozen whiteboard draft when remote whiteboard updates until Reload latest is clicked", async () => {
-  await using screen = await render(
-    <RoomGroupChatView
+  const board = (whiteboard: string, whiteboardVersion: number) => (
+    <RoomWhiteboard
       environmentId={ENV_ID}
-      detail={makeSnapshot({ whiteboard: "Manual V1", whiteboardVersion: 1 })}
+      room={makeSnapshot({ whiteboard, whiteboardVersion }).room}
       canOperate
-      onOpenThread={() => {}}
-    />,
+    />
   );
+  await using screen = await render(board("Manual V1", 1));
 
+  // Closed, it is one preview line.
+  await expect.element(screen.getByText("Manual V1")).toBeVisible();
+  expect(screen.getByRole("textbox").elements()).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: /Whiteboard/i }));
   const textarea = screen.getByRole("textbox");
   await expect.element(textarea).toHaveValue("Manual V1");
 
-  await screen.rerender(
-    <RoomGroupChatView
-      environmentId={ENV_ID}
-      detail={makeSnapshot({ whiteboard: "Member V2", whiteboardVersion: 2 })}
-      canOperate
-      onOpenThread={() => {}}
-    />,
-  );
+  await screen.rerender(board("Member V2", 2));
   await expect.element(textarea).toHaveValue("Manual V1");
 
   await userEvent.click(screen.getByRole("button", { name: /Reload latest/i }));

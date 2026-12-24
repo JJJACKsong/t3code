@@ -8,6 +8,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { TaskboardCard } from "./TaskboardCard";
+import { resolveShiftBeforeTaskId } from "./taskboard.logic";
 
 interface TaskboardColumnProps {
   readonly status: typeof TaskboardActiveStatus.Type;
@@ -17,7 +18,6 @@ interface TaskboardColumnProps {
   readonly onOpenCanvas: (id: number) => void;
   readonly onQuickAction: (id: number, status: "done" | "parked" | "todo") => Promise<void>;
   readonly environmentId: EnvironmentId;
-  readonly nowMs: number;
   readonly draggingTaskId: number | null;
   readonly dropTargetStatus: typeof TaskboardActiveStatus.Type | null;
   readonly dropBeforeTaskId: number | null;
@@ -30,6 +30,12 @@ interface TaskboardColumnProps {
   readonly onOpenTask: (taskId: number) => void;
   readonly onLaunchTask: (task: TaskboardTask) => void;
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  /** Moves a card without dragging: to the end of a column, or before one of its cards. */
+  readonly onMoveTask: (
+    taskId: number,
+    status: typeof TaskboardActiveStatus.Type,
+    beforeTaskId: number | null,
+  ) => void;
   readonly onDragStartCard: (taskId: number, event: DragEvent<HTMLElement>) => void;
   readonly onDragOverCard: (
     status: typeof TaskboardActiveStatus.Type,
@@ -59,7 +65,6 @@ export const TaskboardColumn = memo(function TaskboardColumn({
   onOpenCanvas,
   onQuickAction,
   environmentId,
-  nowMs,
   draggingTaskId,
   dropTargetStatus,
   dropBeforeTaskId,
@@ -72,6 +77,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
   onOpenTask,
   onLaunchTask,
   onNavigateThread,
+  onMoveTask,
   onDragStartCard,
   onDragOverCard,
   onDragOverColumn,
@@ -101,6 +107,14 @@ export const TaskboardColumn = memo(function TaskboardColumn({
     inputRef.current?.focus();
   };
   const isDropTarget = canReorder && dropTargetStatus === status;
+  const handleShift = (taskId: number, direction: -1 | 1) => {
+    const target = resolveShiftBeforeTaskId(
+      tasks.map((task) => task.id),
+      taskId,
+      direction,
+    );
+    if (target) onMoveTask(taskId, status, target.beforeTaskId);
+  };
 
   const handleQuickSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -131,12 +145,12 @@ export const TaskboardColumn = memo(function TaskboardColumn({
       onDragLeave={(event) => onDragLeaveColumn(status, event)}
       onDrop={(event) => onDropColumn(status, event)}
       className={cn(
-        "flex h-full min-h-0 flex-1 flex-col gap-3.5 overflow-hidden rounded-2xl border border-border bg-muted/40 p-4 transition-colors dark:bg-card/30",
+        "flex h-full min-h-0 flex-1 flex-col gap-2.5 overflow-hidden rounded-xl border border-border bg-muted/40 p-2.5 transition-colors dark:bg-card/30",
         isDropTarget && "border-primary/60 bg-primary/4 dark:bg-primary/8",
       )}
     >
       {/* Column Header */}
-      <header className="flex shrink-0 items-center justify-between gap-2 px-1 py-1">
+      <header className="flex shrink-0 items-center justify-between gap-2 px-1 pt-0.5">
         <div className="flex items-center gap-2">
           {status === "todo" ? (
             <CircleDotIcon aria-hidden className="size-4 text-muted-foreground" />
@@ -145,7 +159,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
           ) : (
             <PauseCircleIcon aria-hidden className="size-4 text-warning-foreground" />
           )}
-          <h2 className="text-base font-semibold text-foreground">
+          <h2 className="text-sm font-semibold text-foreground">
             {status === "todo" ? (
               <T>To do</T>
             ) : status === "doing" ? (
@@ -232,11 +246,11 @@ export const TaskboardColumn = memo(function TaskboardColumn({
       ) : null}
 
       {/* Card List */}
-      <div className="-mr-1.5 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain pr-1.5 pb-1">
+      <div className="-mr-1.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-y-contain pr-1.5 pb-1">
         {tasks.length === 0 ? (
           <div
             className={cn(
-              "rounded-xl border border-dashed border-border px-5 py-10 text-center text-sm leading-relaxed text-muted-foreground",
+              "rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm leading-relaxed text-muted-foreground",
               isDropTarget && "border-primary text-primary",
             )}
           >
@@ -249,7 +263,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
             )}
           </div>
         ) : (
-          tasks.map((task) => (
+          tasks.map((task, index) => (
             <TaskboardCard
               canvasTitle={
                 task.canvasId !== null ? (canvasTitleById.get(task.canvasId) ?? null) : null
@@ -259,10 +273,13 @@ export const TaskboardColumn = memo(function TaskboardColumn({
               key={task.id}
               task={task}
               environmentId={environmentId}
-              nowMs={nowMs}
               isDragging={draggingTaskId === task.id}
               isDropBefore={isDropTarget && dropBeforeTaskId === task.id}
               isLaunching={launchingTaskId === task.id}
+              isFirst={index === 0}
+              isLast={index === tasks.length - 1}
+              onMove={(taskId, nextStatus) => onMoveTask(taskId, nextStatus, null)}
+              onShift={handleShift}
               canReorder={canReorder}
               canLaunch={canLaunch}
               readOnly={readOnly}

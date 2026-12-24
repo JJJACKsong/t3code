@@ -3,7 +3,7 @@ import { useGT } from "gt-react";
 import { KanbanSquareIcon } from "lucide-react";
 import { SidebarHeaderIconButton } from "~/components/sidebar/SidebarThreadHeader";
 import { useSidebar } from "~/components/ui/sidebar";
-import { useActiveTaskboardCount, useDefaultTaskboardEnvironmentId } from "./taskboardAtoms";
+import { useDefaultTaskboardEnvironmentId, useTaskboardWaitingOnUserCount } from "./taskboardAtoms";
 
 export function SidebarTaskboardHeaderButton() {
   const navigate = useNavigate();
@@ -11,12 +11,14 @@ export function SidebarTaskboardHeaderButton() {
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
   const activeTaskboardEnvId = useDefaultTaskboardEnvironmentId();
-  const activeTaskboardCount = useActiveTaskboardCount(activeTaskboardEnvId);
+  const waitingCount = useTaskboardWaitingOnUserCount(activeTaskboardEnvId);
 
   const label =
-    activeTaskboardCount > 0
-      ? gt`Taskboard (${{ count: activeTaskboardCount }})`
-      : gt({ context: "sidebar link to the taskboard" })`Taskboard`;
+    waitingCount === 0
+      ? gt({ context: "sidebar link to the taskboard" })`Taskboard`
+      : waitingCount === 1
+        ? gt`Taskboard, 1 task is waiting for you`
+        : gt`Taskboard, ${{ count: waitingCount }} tasks are waiting for you`;
 
   const handleClick = () => {
     if (isMobile) {
@@ -33,12 +35,13 @@ export function SidebarTaskboardHeaderButton() {
       className="overflow-visible"
     >
       <KanbanSquareIcon className="size-4" />
-      {activeTaskboardCount > 0 ? (
+      {waitingCount > 0 ? (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-3xs leading-none font-semibold text-primary-foreground tabular-nums ring-1 ring-sidebar"
+          data-slot="taskboard-waiting-badge"
+          className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-warning/60 bg-sidebar px-1 text-3xs leading-none font-semibold text-warning-foreground tabular-nums"
         >
-          {activeTaskboardCount > 99 ? "99+" : activeTaskboardCount}
+          {waitingCount > 99 ? "99+" : waitingCount}
         </span>
       ) : null}
     </SidebarHeaderIconButton>

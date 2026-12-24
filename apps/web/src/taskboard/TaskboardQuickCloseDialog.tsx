@@ -125,8 +125,6 @@ export interface TaskboardQuickCloseDialogProps {
   readonly threadTitle: string;
   readonly taskId: number | null;
   readonly tasks: ReadonlyArray<TaskboardTask>;
-  readonly closeableTasks?: ReadonlyArray<TaskboardTask> | undefined;
-  readonly onSelectTask?: ((taskId: number) => void) | undefined;
   readonly visiblePullRequests: ReadonlyArray<ThreadPullRequestLink>;
   readonly gitStatusCwd: string | null;
   readonly activeProject: SessionTaskTreeProject | null;
@@ -142,8 +140,6 @@ export function TaskboardQuickCloseDialog({
   threadTitle,
   taskId,
   tasks,
-  closeableTasks,
-  onSelectTask,
   visiblePullRequests,
   gitStatusCwd,
   activeProject,
@@ -172,8 +168,6 @@ export function TaskboardQuickCloseDialog({
             threadTitle={threadTitle}
             taskId={taskId}
             task={liveTask}
-            closeableTasks={closeableTasks}
-            onSelectTask={onSelectTask}
             visiblePullRequests={visiblePullRequests}
             gitStatusCwd={gitStatusCwd}
             activeProject={activeProject}
@@ -195,8 +189,6 @@ function TaskboardQuickCloseForm({
   threadTitle,
   taskId,
   task,
-  closeableTasks,
-  onSelectTask,
   visiblePullRequests,
   gitStatusCwd,
   activeProject,
@@ -211,8 +203,6 @@ function TaskboardQuickCloseForm({
   readonly threadTitle: string;
   readonly taskId: number;
   readonly task: TaskboardTask | null;
-  readonly closeableTasks?: ReadonlyArray<TaskboardTask> | undefined;
-  readonly onSelectTask?: ((taskId: number) => void) | undefined;
   readonly visiblePullRequests: ReadonlyArray<ThreadPullRequestLink>;
   readonly gitStatusCwd: string | null;
   readonly activeProject: SessionTaskTreeProject | null;
@@ -409,7 +399,6 @@ function TaskboardQuickCloseForm({
 
   const selectedPrLabel =
     prDefaults.prOptions.find((option) => option.url === prUrl.trim()) ?? null;
-  const showTaskSwitcher = (closeableTasks?.length ?? 0) > 1 && onSelectTask !== undefined;
   const formDisabled = submitting || staleState !== null;
 
   return (
@@ -446,43 +435,6 @@ function TaskboardQuickCloseForm({
                 </T>
               )}
             </span>
-          </div>
-        ) : null}
-
-        {showTaskSwitcher && closeableTasks ? (
-          <div className="flex flex-col gap-1.5">
-            <label
-              htmlFor={`capsule-close-task-${taskId}`}
-              className="text-xs font-medium text-foreground"
-            >
-              <T>Task</T>
-            </label>
-            <Select
-              value={String(taskId)}
-              onValueChange={(value) => {
-                const nextId = Number(value);
-                if (Number.isInteger(nextId) && nextId > 0) {
-                  onSelectTask(nextId);
-                }
-              }}
-            >
-              <SelectTrigger
-                id={`capsule-close-task-${taskId}`}
-                size="sm"
-                aria-label={gt`Select task to close`}
-              >
-                <SelectValue>
-                  #{taskId} · {task?.title ?? gt`Removed task`}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {closeableTasks.map((candidate) => (
-                  <SelectItem key={candidate.id} value={String(candidate.id)}>
-                    #{candidate.id} · {candidate.title}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
           </div>
         ) : null}
 

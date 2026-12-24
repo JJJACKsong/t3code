@@ -17,6 +17,7 @@ import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { formatTaskRelativeTime, isSafeHttpUrl, projectTaskTimeline } from "./taskboard.logic";
 import styles from "./taskboardTypography.module.css";
@@ -25,7 +26,6 @@ interface TaskboardTimelineProps {
   readonly task: TaskboardTask;
   readonly events: ReadonlyArray<TaskboardEvent>;
   readonly environmentId: EnvironmentId;
-  readonly nowMs: number;
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
 }
 
@@ -69,12 +69,12 @@ export function TaskboardTimeline({
   task,
   events,
   environmentId,
-  nowMs,
   onNavigateThread,
 }: TaskboardTimelineProps) {
   const gt = useGT();
   const m = useMessages();
   const resolve = useMessages();
+  const nowMs = useNowMinuteMs();
   const ordered = [...events].toSorted((a, b) => a.id - b.id);
   const { roundByEventId } = projectTaskTimeline(task, ordered);
 

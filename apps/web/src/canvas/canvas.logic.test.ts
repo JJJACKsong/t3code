@@ -10,7 +10,6 @@ import {
   applyTransientFlowOverrides,
   areCanvasAnnotationsEqual,
   buildCanvasAgentPrompt,
-  buildCanvasRestorePatch,
   buildCanvasOutline,
   buildCanvasThreadTitle,
   buildFreehandSvgPath,
@@ -21,7 +20,6 @@ import {
   collectNodeTextPointers,
   computeDivergentNodePosition,
   computeImageInsertPositions,
-  filterExplicitDeleteSelection,
   nextAnnotationId,
   nextElementId,
   normalizeAnnotationRect,
@@ -38,6 +36,12 @@ import {
   wrapAnnotationTextLines,
   type TransientFlowOverrides,
 } from "./canvas.logic";
+import {
+  planCanvasUndo,
+  recordCanvasEdit,
+  type CanvasGraph,
+  type CanvasPatch,
+} from "./canvasHistory.logic";
 import { deriveCanvasImageTitle, isCanvasImageFile } from "./canvasImageUpload";
 
 function makeNode(overrides: Partial<CanvasNode> = {}): CanvasNode {
@@ -318,30 +322,7 @@ describe("canvas inspector draft protection", () => {
   });
 });
 
-describe("group deletion filtering & revision-independent drag overrides", () => {
-  it("filters ReactFlow group deletion expansion down to explicitly selected nodes and edges", () => {
-    const requestedNodes = [
-      { id: "g1" },
-      { id: "n1" }, // un-selected child brought in by ReactFlow
-      { id: "n2" }, // un-selected child brought in by ReactFlow
-    ];
-    const requestedEdges = [
-      { id: "e1", source: "n1", target: "n3" }, // connected to un-selected child
-      { id: "e2", source: "g1", target: "n4" }, // connected directly to deleted group
-      { id: "e3", source: "n2", target: "n4" }, // explicitly selected by user
-    ];
-
-    const filtered = filterExplicitDeleteSelection({
-      requestedNodes,
-      requestedEdges,
-      selectedNodeIds: new Set(["g1"]),
-      selectedEdgeIds: new Set(["e3"]),
-    });
-
-    expect(filtered.nodes.map((n) => n.id)).toEqual(["g1"]);
-    expect(filtered.edges.map((e) => e.id)).toEqual(["e2", "e3"]);
-  });
-
+describe("revision-independent drag overrides", () => {
   it("keeps transient drag coordinates across server revision updates and clears only settled tokens", () => {
     const serverRev1 = [makeNode({ id: "n1", x: 100, y: 100, body: "v1" })];
     const serverRev2 = [makeNode({ id: "n1", x: 100, y: 100, body: "updated by agent" })];
@@ -634,99 +615,166 @@ describe("image nodes, multi-image placement, and annotation geometry", () => {
   });
 });
 
-describe("buildCanvasRestorePatch", () => {
-  const empty = { nodes: [], edges: [] };
-  const image = makeNode({
-    kind: "image",
-    parentId: "g",
-    linkedTaskId: 42,
-    image: {
+describe("canvas undo", () => {
+  /** Applies a patch as the environment does, cascades included. */
+  const apply = (
+    graph: CanvasGraph,
+    patch: CanvasPatch,
+    createdBy: "user" | "agent" = "user",
+  ): CanvasGraph => {
+    const gone = new Set(patch.deleteNodeIds);
+    const nodes = new Map(
+      graph.nodes
+        .filter((node) => !gone.has(node.id))
+        .map((node) => [
+          node.id,
+          node.parentId !== null && gone.has(node.parentId) ? { ...node, parentId: null } : node,
+        ]),
+    );
+    const goneEdges = new Set(patch.deleteEdgeIds);
+    const edges = new Map(
+      graph.edges
+        .filter(
+          (edge) => !goneEdges.has(edge.id) && !gone.has(edge.sourceId) && !gone.has(edge.targetId),
+        )
+        .map((edge) => [edge.id, edge]),
+    );
+    for (const node of patch.nodes ?? []) {
+      const id = node.id!;
+      nodes.set(id, makeNode({ createdBy, ...nodes.get(id), ...(node as Partial<CanvasNode>) }));
+    }
+    for (const edge of patch.edges ?? []) {
+      const id = edge.id!;
+      edges.set(id, makeEdge({ createdBy, ...edges.get(id), ...(edge as Partial<CanvasEdge>) }));
+    }
+    return { nodes: [...nodes.values()], edges: [...edges.values()] };
+  };
+  const ids = (graph: CanvasGraph) => [...graph.nodes, ...graph.edges].map(({ id }) => id).sort();
+  const base: CanvasGraph = { nodes: [makeNode()], edges: [] };
+  const addIdea: CanvasPatch = {
+    nodes: [{ id: "n2", kind: "idea", title: "New idea", x: 400, y: 120, parentId: null }],
+    edges: [{ id: "e1", sourceId: "n1", targetId: "n2", kind: "flow" }],
+  };
+  const undo = (graph: CanvasGraph, entry: ReturnType<typeof recordCanvasEdit>) => {
+    const plan = planCanvasUndo(graph, entry!);
+    return { ...plan, graph: plan.patch ? apply(graph, plan.patch) : graph };
+  };
+
+  it("keeps what an agent added while and after the user edited, and redoes the edit", () => {
+    // The agent's n9 landed between the graph on screen and the environment's answer.
+    const during = apply(base, { nodes: [{ id: "n9", title: "Agent idea" }] }, "agent");
+    const answer = apply(during, addIdea);
+    const entry = recordCanvasEdit(base, answer, addIdea);
+    const later = apply(
+      answer,
+      {
+        nodes: [{ id: "n10", title: "More" }],
+        edges: [{ id: "e9", sourceId: "n9", targetId: "n10" }],
+      },
+      "agent",
+    );
+
+    const undone = undo(later, entry);
+    expect(undone.conflicts).toBe(0);
+    expect(ids(undone.graph)).toEqual(["e9", "n1", "n10", "n9"]);
+
+    const redone = undo(undone.graph, recordCanvasEdit(later, undone.graph, undone.patch!));
+    expect(ids(redone.graph)).toEqual(["e1", "e9", "n1", "n10", "n2", "n9"]);
+  });
+
+  it("reverts only the fields the user changed", () => {
+    const move: CanvasPatch = { nodes: [{ id: "n1", x: 500, y: 500 }] };
+    const answer = apply(base, move);
+    const entry = recordCanvasEdit(base, answer, move);
+    const undone = undo(apply(answer, { nodes: [{ id: "n1", body: "Agent notes" }] }), entry);
+    expect(undone.conflicts).toBe(0);
+    expect(undone.graph.nodes[0]).toMatchObject({ x: 100, y: 120, body: "Agent notes" });
+  });
+
+  it("keeps a field someone else changed since and reports it", () => {
+    const edit: CanvasPatch = { nodes: [{ id: "n1", title: "Mine", x: 500, y: 500 }] };
+    const answer = apply(base, edit);
+    const entry = recordCanvasEdit(base, answer, edit);
+    const undone = undo(apply(answer, { nodes: [{ id: "n1", title: "Theirs", x: 900 }] }), entry);
+    // The position moves as a whole: resetting y alone would put the node where nobody left it.
+    expect(undone).toMatchObject({ conflicts: 1, patch: null });
+
+    const titleOnly = undo(apply(answer, { nodes: [{ id: "n1", title: "Theirs" }] }), entry);
+    expect(titleOnly.conflicts).toBe(1);
+    expect(titleOnly.graph.nodes[0]).toMatchObject({ title: "Theirs", x: 100, y: 120 });
+  });
+
+  it.each<[string, CanvasPatch]>([
+    ["was edited", { nodes: [{ id: "n2", body: "Agent notes" }] }],
+    [
+      "got a connection",
+      { nodes: [{ id: "n9", title: "x" }], edges: [{ id: "e9", sourceId: "n2", targetId: "n9" }] },
+    ],
+  ])("keeps a node the user created once it %s", (_label, agentPatch) => {
+    const answer = apply(base, addIdea);
+    const later = apply(answer, agentPatch, "agent");
+    const undone = undo(later, recordCanvasEdit(base, answer, addIdea));
+    expect(undone.conflicts).toBe(1);
+    expect(undone.graph).toEqual(later);
+  });
+
+  it("does not take over a node an agent created under the same id", () => {
+    const answer = apply(apply(base, { nodes: [{ id: "n2", title: "Agent" }] }, "agent"), {
+      nodes: [{ id: "n2", title: "New idea" }],
+    });
+    expect(recordCanvasEdit(base, answer, { nodes: [{ id: "n2", title: "New idea" }] })).toBeNull();
+  });
+
+  it("restores a deleted group with its connections, membership and anchors", () => {
+    const graph: CanvasGraph = {
+      nodes: [
+        makeNode({ id: "g1", kind: "group" }),
+        makeNode({ id: "n1", parentId: "g1" }),
+        makeNode({ id: "n2" }),
+      ],
+      edges: [
+        makeEdge({
+          sourceId: "g1",
+          anchor: {
+            field: "title",
+            start: 0,
+            end: 2,
+            quote: "Ex",
+            targetAnnotationId: null,
+            color: "rose",
+          },
+        }),
+      ],
+    };
+    const patch: CanvasPatch = { deleteNodeIds: ["g1"] };
+    const answer = apply(graph, patch);
+    const entry = recordCanvasEdit(graph, answer, patch);
+    const undone = undo(answer, entry);
+    expect(undone.conflicts).toBe(0);
+    expect(new Set(undone.graph.nodes)).toEqual(new Set(graph.nodes));
+    expect(undone.graph.edges).toEqual(graph.edges);
+
+    // The connection's other end is gone, so only the group can come back.
+    const partial = undo(apply(answer, { deleteNodeIds: ["n2"] }), entry);
+    expect(partial.conflicts).toBe(1);
+    expect(ids(partial.graph)).toEqual(["g1", "n1"]);
+  });
+
+  it("reports an image whose file is gone instead of failing the whole undo", () => {
+    const image = {
       attachmentId: "canvas-1-11111111-1111-4111-8111-111111111111",
       width: 800,
       height: 600,
-      annotations: [{ id: "a1", kind: "pin", x: 0.4, y: 0.5, color: "rose", text: "note" }],
-    },
-  });
-  const edge = makeEdge({
-    anchor: {
-      field: "title",
-      start: 0,
-      end: 2,
-      quote: "Ex",
-      targetAnnotationId: "a1",
-      color: "rose",
-    },
-  });
-  const graph = {
-    nodes: [makeNode({ id: "g", kind: "group" }), image, makeNode({ id: "n2" })],
-    edges: [edge],
-  };
-  it("ignores timestamps and ordering", () => {
-    expect(
-      buildCanvasRestorePatch(graph, {
-        nodes: graph.nodes.toReversed().map((n) => ({ ...n, updatedAt: "later" })),
-        edges: [{ ...edge, updatedAt: "later" }],
-      }),
-    ).toEqual({ ...empty, deleteNodeIds: [], deleteEdgeIds: [] });
-  });
-  it("recreates deleted images, group membership and anchored edges", () => {
-    const patch = buildCanvasRestorePatch(empty, graph);
-    expect(patch.nodes).toHaveLength(3);
-    expect(patch.nodes[1]).toMatchObject({
-      id: image.id,
-      image: image.image,
-      parentId: "g",
-      linkedTaskId: 42,
-      x: 100,
-      y: 120,
-      width: 240,
-      height: 140,
-    });
-    expect(patch.edges).toEqual([
-      {
-        id: edge.id,
-        sourceId: edge.sourceId,
-        targetId: edge.targetId,
-        label: edge.label,
-        kind: edge.kind,
-        anchor: edge.anchor,
-      },
-    ]);
-    expect(buildCanvasRestorePatch(graph, empty)).toEqual({
-      ...empty,
-      deleteNodeIds: ["g", "n1", "n2"],
-      deleteEdgeIds: ["e1"],
-    });
-  });
-  it("clears nullable fields and only submits modified records", () => {
-    const target = {
-      nodes: [makeNode({ x: -20, height: 300 }), makeNode({ id: "n2" })],
+      annotations: [],
+    };
+    const graph: CanvasGraph = {
+      nodes: [makeNode({ kind: "image", image }), makeNode({ id: "n2" })],
       edges: [makeEdge()],
     };
-    expect(
-      buildCanvasRestorePatch({ ...graph, edges: [edge, makeEdge({ id: "extra" })] }, target),
-    ).toEqual({
-      nodes: [
-        expect.objectContaining({
-          image: null,
-          parentId: null,
-          linkedTaskId: null,
-          x: -20,
-          height: 300,
-        }),
-      ],
-      edges: [expect.objectContaining({ anchor: null })],
-      deleteNodeIds: ["g"],
-      deleteEdgeIds: ["extra"],
-    });
-  });
-  it("detects nested annotation edits", () => {
-    const changed = { ...image, image: { ...image.image!, annotations: [] } };
-    expect(
-      buildCanvasRestorePatch(graph, {
-        ...graph,
-        nodes: [graph.nodes[0]!, changed, graph.nodes[2]!],
-      }).nodes,
-    ).toEqual([expect.objectContaining({ image: changed.image })]);
+    const patch: CanvasPatch = { deleteNodeIds: ["n1", "n2"] };
+    const answer = apply(graph, patch);
+    const undone = undo(answer, recordCanvasEdit(graph, answer, patch));
+    expect(undone).toMatchObject({ conflicts: 0, lostImages: 1 });
+    expect(ids(undone.graph)).toEqual(["n2"]);
   });
 });

@@ -7,7 +7,7 @@ import type {
   CanvasNodeKind,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
@@ -108,7 +108,13 @@ interface CanvasSidePanelProps {
 }
 
 const NO_PARENT_VALUE = "__root__";
-const EDGE_LABEL_PRESETS = ["前置", "导致", "备选", "反例"] as const;
+// Presets are named by meaning; the label written onto the connection is the user's language.
+const EDGE_LABEL_PRESETS = [
+  { key: "prerequisite", label: msg`Prerequisite` },
+  { key: "leads-to", label: msg`Leads to` },
+  { key: "alternative", label: msg`Alternative` },
+  { key: "counterexample", label: msg`Counterexample` },
+] as const;
 
 function ImageInspectorSection({
   environmentId,
@@ -310,8 +316,7 @@ function NodeInspectorForm({
       candidate.kind === "group" && candidate.id !== node.id && !descendants.has(candidate.id),
   );
   const currentParentTitle =
-    allNodes.find((candidate) => candidate.id === node.parentId)?.title ??
-    gt`Top level (no group)`;
+    allNodes.find((candidate) => candidate.id === node.parentId)?.title ?? gt`Top level (no group)`;
 
   return (
     <div className="flex flex-col gap-4">
@@ -657,22 +662,25 @@ function EdgeInspectorForm({
           placeholder={gt`e.g. leads to, blocks, alternative...`}
         />
         <div className="flex flex-wrap gap-1 pt-0.5">
-          {EDGE_LABEL_PRESETS.map((preset) => (
-            <Button
-              key={preset}
-              size="micro"
-              variant={edge.label === preset ? "secondary" : "outline"}
-              disabled={isBusy}
-              onClick={() => {
-                setOverrides((current) =>
-                  clearSubmittedCanvasDraftOverrides(current, { edgeLabel: drafts.label }),
-                );
-                void onUpdateEdge(edge.id, { label: preset });
-              }}
-            >
-              {preset}
-            </Button>
-          ))}
+          {EDGE_LABEL_PRESETS.map((preset) => {
+            const label = resolve(preset.label);
+            return (
+              <Button
+                key={preset.key}
+                size="micro"
+                variant={edge.label === label ? "secondary" : "outline"}
+                disabled={isBusy}
+                onClick={() => {
+                  setOverrides((current) =>
+                    clearSubmittedCanvasDraftOverrides(current, { edgeLabel: drafts.label }),
+                  );
+                  void onUpdateEdge(edge.id, { label });
+                }}
+              >
+                {label}
+              </Button>
+            );
+          })}
         </div>
       </div>
 
@@ -998,12 +1006,7 @@ function CanvasSidePanelContent(props: CanvasSidePanelProps) {
           </Toggle>
         </ToggleGroup>
 
-        <Button
-          size="icon-xs"
-          variant="ghost-muted"
-          aria-label={gt`Close panel`}
-          onClick={onClose}
-        >
+        <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Close panel`} onClick={onClose}>
           <XIcon />
         </Button>
       </header>

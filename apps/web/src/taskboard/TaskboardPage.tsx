@@ -51,7 +51,6 @@ import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { isElectron } from "~/env";
-import { useNowMinute } from "~/hooks/useNowMinute";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
@@ -64,9 +63,8 @@ import { TaskboardColumn } from "./TaskboardColumn";
 import { TaskboardDetailDrawer } from "./TaskboardDetailDrawer";
 import { TaskboardDoneDrawer } from "./TaskboardDoneDrawer";
 import { TaskboardOverviewStrip } from "./TaskboardOverviewStrip";
-import type { BoardViewMode } from "./boardSearch";
+import { boardSearchForView, type BoardViewMode } from "./boardSearch";
 import {
-  computeColumnReorder,
   mergeTaskboardEnvironmentOptions,
   matchesTaskboardSearch,
   parseQuickEntryInput,
@@ -75,6 +73,8 @@ import {
 import { taskboardEnvironment, useDefaultTaskboardEnvironmentId } from "./taskboardAtoms";
 import { TaskboardSendToAgentDialog } from "./TaskboardSendToAgentDialog";
 import { useNavigateToTaskThread } from "./useLaunchTaskThread";
+import { useTaskMove } from "./useTaskMove";
+import { useTaskQuickAction } from "./useTaskQuickAction";
 
 const LazyCanvasWorkspace = lazy(() =>
   import("../canvas/CanvasWorkspace").then((mod) => ({ default: mod.CanvasWorkspace })),
@@ -99,9 +99,6 @@ export function TaskboardPage() {
   const navigate = useNavigate({ from: "/board" });
   const search = useSearch({ from: "/_chat/board" });
   const activeView: BoardViewMode = search.view === "canvas" ? "canvas" : "board";
-  const nowIso = useNowMinute();
-  const parsedNow = Date.parse(nowIso);
-  const nowMs = Number.isFinite(parsedNow) ? parsedNow : 0;
   const projects = useProjects();
   const { environments } = useEnvironments();
   const connectedIds = useConnectedEnvironmentIds();
@@ -196,12 +193,7 @@ export function TaskboardPage() {
 
   const handleViewChange = (nextView: BoardViewMode) => {
     if (nextView === activeView) return;
-    void navigate({
-      search: (prev) => {
-        const { taskId: _taskId, ...rest } = prev;
-        return { ...rest, view: nextView };
-      },
-    });
+    void navigate({ search: (prev) => boardSearchForView(prev, nextView) });
   };
 
   const handleOpenTaskFromCanvas = (taskId: number) => {
@@ -304,41 +296,11 @@ export function TaskboardPage() {
       search: ({ taskId: _id, ...rest }) => ({ ...rest, view: "canvas", canvasId }),
     });
   };
-  const handleQuickAction = async (id: number, status: "done" | "parked" | "todo") => {
-    if (activeTarget?.kind !== "direct" || isReadOnly) return;
-    const environmentId = activeTarget.environmentId;
-    const input = { id, actor: "user" as const, envId: environmentId };
-    const options = { label: "taskboard:quick-action", reportFailure: false, reportDefect: true };
-    const result =
-      status === "parked"
-        ? await runAtomCommand(
-            registry,
-            taskboardEnvironment.park,
-            { environmentId, input },
-            options,
-          )
-        : await runAtomCommand(
-            registry,
-            taskboardEnvironment.update,
-            { environmentId, input: { ...input, status } },
-            options,
-          );
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result))
-        toastManager.add({ type: "error", title: gt`Task update failed` });
-      return;
-    }
-    toastManager.add({
-      type: "success",
-      title:
-        status === "done"
-          ? gt`Task marked done`
-          : status === "parked"
-            ? gt`Task parked`
-            : gt`Task resumed`,
-    });
-  };
-  const allTasks = snapshot?.tasks ?? [];
+  const { tasks: allTasks, moveTask } = useTaskMove(rpcEnvironmentId, snapshot);
+  const handleQuickAction = useTaskQuickAction(
+    activeTarget?.kind === "direct" && !isReadOnly ? activeTarget.environmentId : null,
+    allTasks,
+  );
   const effectiveRepoFilter =
     repoFilter && snapshot && snapshot.repos.includes(repoFilter) ? repoFilter : "";
   const activeRepoCounts = new Map<string, number>();
@@ -477,7 +439,7 @@ export function TaskboardPage() {
     }
   };
 
-  const handleDropColumn = async (
+  const handleDropColumn = (
     targetStatus: typeof TaskboardActiveStatus.Type,
     event: DragEvent<HTMLElement>,
   ) => {
@@ -496,39 +458,7 @@ export function TaskboardPage() {
     const movingId = draggingTaskId ?? (Number.isInteger(rawId) && rawId > 0 ? rawId : null);
     const beforeId = dropTargetStatus === targetStatus ? dropBeforeTaskId : null;
     clearDragState();
-    if (!rpcEnvironmentId || movingId === null) return;
-
-    const { orderedIds, changed } = computeColumnReorder({
-      tasks: allTasks,
-      movingTaskId: movingId,
-      targetStatus,
-      beforeTaskId: beforeId,
-    });
-    if (!changed) return;
-
-    const result = await runAtomCommand(
-      registry,
-      taskboardEnvironment.reorder,
-      {
-        environmentId: rpcEnvironmentId,
-        input: {
-          id: movingId,
-          status: targetStatus,
-          orderedIds,
-          actor: "user",
-          envId: rpcEnvironmentId,
-        },
-      },
-      { label: "taskboard:reorder", reportFailure: false, reportDefect: true },
-    );
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      toastManager.add({
-        type: "error",
-        title:
-          thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          m(msg`Failed to reorder task`),
-      });
-    }
+    if (movingId !== null) void moveTask(movingId, targetStatus, beforeId);
   };
 
   const handleSelectEnvironment = (nextEnvironmentId: string | null) => {
@@ -830,10 +760,7 @@ export function TaskboardPage() {
               </div>
 
               {activeTarget !== null && !isLoading ? (
-                <TaskboardOverviewStrip
-                  onOpenDone={() => setDoneDrawerOpen(true)}
-                  tasks={overviewTasks}
-                />
+                <TaskboardOverviewStrip tasks={overviewTasks} />
               ) : null}
 
               {/* Narrow-screen 3-tab switcher */}
@@ -902,7 +829,7 @@ export function TaskboardPage() {
                   </Button>
                 </div>
               ) : (
-                <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 gap-5 overflow-hidden lg:grid-cols-3">
+                <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 gap-3 overflow-hidden lg:grid-cols-3">
                   {ACTIVE_COLUMNS.map((status) => (
                     <div
                       key={status}
@@ -919,7 +846,6 @@ export function TaskboardPage() {
                         status={status}
                         tasks={tasksByStatus[status]}
                         environmentId={activeTarget.environmentId}
-                        nowMs={nowMs}
                         draggingTaskId={draggingTaskId}
                         dropTargetStatus={dropTargetStatus}
                         dropBeforeTaskId={dropBeforeTaskId}
@@ -938,7 +864,10 @@ export function TaskboardPage() {
                         onDragOverCard={handleDragOverCard}
                         onDragOverColumn={handleDragOverColumn}
                         onDragLeaveColumn={handleDragLeaveColumn}
-                        onDropColumn={(colStatus, event) => void handleDropColumn(colStatus, event)}
+                        onDropColumn={handleDropColumn}
+                        onMoveTask={(taskId, nextStatus, beforeId) =>
+                          void moveTask(taskId, nextStatus, beforeId)
+                        }
                         onDragEndCard={clearDragState}
                       />
                     </div>
@@ -961,7 +890,6 @@ export function TaskboardPage() {
             isPeerTarget={isPeerTarget}
             taskId={effectiveDetailTaskId}
             projects={projects}
-            nowMs={nowMs}
             launchingTaskId={null}
             onClose={handleCloseDetailDrawer}
             onSelectTask={(nextTaskId) => setDetailTaskId(nextTaskId)}
@@ -987,7 +915,6 @@ export function TaskboardPage() {
             targetEnvironmentId={targetEnvironmentId}
             readOnly={isReadOnly}
             tasks={tasksByStatus.done}
-            nowMs={nowMs}
             onClose={() => setDoneDrawerOpen(false)}
             onOpenTask={(taskId) => {
               setDoneDrawerOpen(false);
