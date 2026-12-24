@@ -1,4 +1,4 @@
-import type { RoomId } from "@t3tools/contracts";
+import type { RoomId } from "@t3tools/contracts/room";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";

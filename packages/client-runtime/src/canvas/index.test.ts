@@ -1,19 +1,17 @@
 import { expect, it } from "@effect/vitest";
 import { createEnvironmentSessionAtoms } from "../state/session.ts";
-import {
-  EnvironmentId,
-  AuthOrchestrationOperateScope,
-  type AuthSessionState,
-  type CanvasSnapshot,
-  type CanvasDetail,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import type { CanvasSnapshot, CanvasDetail } from "@t3tools/contracts/canvas";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
 import * as Supervisor from "../connection/supervisor.ts";

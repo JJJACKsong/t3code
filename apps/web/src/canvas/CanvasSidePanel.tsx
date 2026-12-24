@@ -5,8 +5,8 @@ import type {
   CanvasNode,
   CanvasNodeColor,
   CanvasNodeKind,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/canvas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowRightIcon,

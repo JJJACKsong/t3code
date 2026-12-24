@@ -1,4 +1,6 @@
-import * as C from "@t3tools/contracts";
+import * as AuthContract from "@t3tools/contracts/auth";
+import * as BaseSchemasContract from "@t3tools/contracts/baseSchemas";
+import * as TaskboardContract from "@t3tools/contracts/taskboard";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -10,7 +12,7 @@ import * as Taskboard from "./TaskboardService.ts";
 
 // The WS adapter keeps its local stream; a peer only supports request/response MCP tools.
 export const make = Effect.fn("TaskboardPeerRelay.make")(function* (
-  scopes: ReadonlyArray<C.AuthEnvironmentScope>,
+  scopes: ReadonlyArray<AuthContract.AuthEnvironmentScope>,
 ) {
   const local = yield* Taskboard.TaskboardService;
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -22,7 +24,7 @@ export const make = Effect.fn("TaskboardPeerRelay.make")(function* (
 });
 
 export function relayFor(
-  scopes: ReadonlyArray<C.AuthEnvironmentScope>,
+  scopes: ReadonlyArray<AuthContract.AuthEnvironmentScope>,
   {
     local,
     environment,
@@ -37,40 +39,55 @@ export function relayFor(
     engine: Pick<Orchestrator.OrchestratorV2Shape, "getThreadShell">;
   },
 ) {
-  const route = <I extends { readonly targetEnvironmentId?: C.EnvironmentId | undefined }, A>(
+  const route = <
+    I extends { readonly targetEnvironmentId?: BaseSchemasContract.EnvironmentId | undefined },
+    A,
+  >(
     operation: string,
     tool: string | undefined,
     write: boolean,
     success: Schema.Decoder<A>,
-    here: (input: I) => Effect.Effect<A, C.TaskboardError>,
+    here: (input: I) => Effect.Effect<A, TaskboardContract.TaskboardError>,
   ) =>
     Effect.fn(`TaskboardPeerRelay.${operation}`)(function* (input: I) {
       const { targetEnvironmentId, ...args } = input;
       if (targetEnvironmentId === undefined) return yield* here(input);
       const environmentId = yield* environment.getEnvironmentId;
       if (targetEnvironmentId === environmentId) return yield* here(input);
-      const required = write ? C.AuthOrchestrationOperateScope : C.AuthOrchestrationReadScope;
-      if (!scopes.includes(required)) return yield* new C.TaskboardError({ reason: "forbidden" });
+      const required = write
+        ? AuthContract.AuthOrchestrationOperateScope
+        : AuthContract.AuthOrchestrationReadScope;
+      if (!scopes.includes(required))
+        return yield* new TaskboardContract.TaskboardError({ reason: "forbidden" });
       const link = yield* links
         .get(targetEnvironmentId)
-        .pipe(Effect.mapError((cause) => new C.TaskboardError({ reason: "unreachable", cause })));
-      if (Option.isNone(link)) return yield* new C.TaskboardError({ reason: "unreachable" });
+        .pipe(
+          Effect.mapError(
+            (cause) => new TaskboardContract.TaskboardError({ reason: "unreachable", cause }),
+          ),
+        );
+      if (Option.isNone(link))
+        return yield* new TaskboardContract.TaskboardError({ reason: "unreachable" });
       if (write && link.value.access === "read-only")
-        return yield* new C.TaskboardError({ reason: "forbidden" });
+        return yield* new TaskboardContract.TaskboardError({ reason: "forbidden" });
       if (tool === undefined)
-        return yield* new C.TaskboardError({ reason: "unsupported_remote_operation" });
+        return yield* new TaskboardContract.TaskboardError({
+          reason: "unsupported_remote_operation",
+        });
 
-      const context = args as C.TaskboardEventContext;
+      const context = args as TaskboardContract.TaskboardEventContext;
       // Only this server's thread projection can supply the forwarded caller's identity.
       const thread = context.threadId
         ? yield* engine
-            .getThreadShell(C.ThreadId.make(context.threadId))
+            .getThreadShell(BaseSchemasContract.ThreadId.make(context.threadId))
             .pipe(
-              Effect.mapError((cause) => new C.TaskboardError({ reason: "invalid_input", cause })),
+              Effect.mapError(
+                (cause) => new TaskboardContract.TaskboardError({ reason: "invalid_input", cause }),
+              ),
             )
         : undefined;
       if (context.threadId && !thread)
-        return yield* new C.TaskboardError({ reason: "invalid_input" });
+        return yield* new TaskboardContract.TaskboardError({ reason: "invalid_input" });
       const {
         actor: _actor,
         envId: _envId,
@@ -96,7 +113,7 @@ export function relayFor(
         .pipe(
           Effect.mapError(
             (cause) =>
-              new C.TaskboardError({
+              new TaskboardContract.TaskboardError({
                 reason:
                   cause.code === "capability_denied"
                     ? "forbidden"
@@ -110,19 +127,43 @@ export function relayFor(
     });
   return Taskboard.TaskboardService.of({
     subscribe: local.subscribe,
-    list: route("list", "taskboard_list", false, C.TaskboardSnapshot, local.list),
-    get: route("get", "taskboard_show", false, C.TaskboardDetail, local.get),
-    create: route("create", "taskboard_create", true, C.TaskboardDetail, local.create),
-    claim: route("claim", "taskboard_claim", true, C.TaskboardDetail, local.claim),
-    commit: route("commit", "taskboard_commit", true, C.TaskboardDetail, local.commit),
-    note: route("note", "taskboard_note", true, C.TaskboardDetail, local.note),
-    park: route("park", "taskboard_park", true, C.TaskboardDetail, local.park),
-    close: route("close", "taskboard_close", true, C.TaskboardDetail, local.close),
-    reopen: route("reopen", "taskboard_reopen", true, C.TaskboardDetail, local.reopen),
-    update: route("update", undefined, true, C.TaskboardDetail, local.update),
-    reorder: route("reorder", undefined, true, C.TaskboardDetail, local.reorder),
+    list: route("list", "taskboard_list", false, TaskboardContract.TaskboardSnapshot, local.list),
+    get: route("get", "taskboard_show", false, TaskboardContract.TaskboardDetail, local.get),
+    create: route(
+      "create",
+      "taskboard_create",
+      true,
+      TaskboardContract.TaskboardDetail,
+      local.create,
+    ),
+    claim: route("claim", "taskboard_claim", true, TaskboardContract.TaskboardDetail, local.claim),
+    commit: route(
+      "commit",
+      "taskboard_commit",
+      true,
+      TaskboardContract.TaskboardDetail,
+      local.commit,
+    ),
+    note: route("note", "taskboard_note", true, TaskboardContract.TaskboardDetail, local.note),
+    park: route("park", "taskboard_park", true, TaskboardContract.TaskboardDetail, local.park),
+    close: route("close", "taskboard_close", true, TaskboardContract.TaskboardDetail, local.close),
+    reopen: route(
+      "reopen",
+      "taskboard_reopen",
+      true,
+      TaskboardContract.TaskboardDetail,
+      local.reopen,
+    ),
+    update: route("update", undefined, true, TaskboardContract.TaskboardDetail, local.update),
+    reorder: route("reorder", undefined, true, TaskboardContract.TaskboardDetail, local.reorder),
     delete: route("delete", undefined, true, Schema.Void, local.delete),
-    linkAdd: route("linkAdd", undefined, true, C.TaskboardDetail, local.linkAdd),
-    linkRemove: route("linkRemove", undefined, true, C.TaskboardDetail, local.linkRemove),
+    linkAdd: route("linkAdd", undefined, true, TaskboardContract.TaskboardDetail, local.linkAdd),
+    linkRemove: route(
+      "linkRemove",
+      undefined,
+      true,
+      TaskboardContract.TaskboardDetail,
+      local.linkRemove,
+    ),
   });
 }

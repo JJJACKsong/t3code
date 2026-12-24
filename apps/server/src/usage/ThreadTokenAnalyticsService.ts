@@ -1,17 +1,19 @@
 import {
   OrchestrationV2GetThreadProjectionError,
-  ProviderDriverKind,
-  type OrchestrationV2GetThreadTokenAnalyticsInput,
-  type OrchestrationV2ThreadTokenAnalytics,
   type OrchestrationV2ProviderTurn,
-  type ThreadId,
-  type ThreadTokenAnalyticsNode,
-  type ThreadTokenAggregateSummary,
-  type ThreadTokenContextSnapshot,
-  type ThreadTokenTurnEntry,
-  type UsageTokenTotals,
-  type UsageCostSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2GetThreadTokenAnalyticsInput,
+  OrchestrationV2ThreadTokenAnalytics,
+  ThreadTokenAnalyticsNode,
+  ThreadTokenAggregateSummary,
+  ThreadTokenContextSnapshot,
+  ThreadTokenTurnEntry,
+  UsageTokenTotals,
+  UsageCostSource,
+} from "@t3tools/contracts/usage";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EMPTY_TOTALS, totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import { piUsageFormat } from "@t3tools/provider-pi/server/usage";
 import * as Context from "effect/Context";
@@ -30,7 +32,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { antigravityRateModel } from "../provider/Drivers/antigravityUsageReader.ts";
 import { UsageService } from "./UsageService.ts";
 import { resolveModelAliases } from "./usageAggregation.ts";
-import { cacheSavingsUsd, lookupRate, priceUsage, type PricedRecord } from "./usagePricing.ts";
+import { lookupRate, priceUsageWithCacheSavings, type PricedRecord } from "./usagePricing.ts";
 
 const MAX_NODES = 200;
 const MAX_DEPTH = 16;
@@ -226,14 +228,18 @@ export function makeThreadTokenAnalytics(
           reportedCostUsd: record?.reportedCostUsd ?? null,
           speed: record?.speed ?? "standard",
         };
-        const { costUsd, costSource } = priceUsage(rates, priced, overrides);
+        const { costUsd, costSource, cacheSavingsUsd } = priceUsageWithCacheSavings(
+          rates,
+          priced,
+          overrides,
+        );
         return {
           totals,
           otherInputTokens: 0,
           otherOutputTokens: 0,
           costUsd,
           costSource,
-          cacheSavingsUsd: cacheSavingsUsd(rates, priced, overrides),
+          cacheSavingsUsd: cacheSavingsUsd ?? 0,
         };
       };
 

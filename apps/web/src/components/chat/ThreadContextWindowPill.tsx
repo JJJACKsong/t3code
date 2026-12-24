@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { Link } from "@tanstack/react-router";
 import { useGT, useLocale, useMessages } from "gt-react";

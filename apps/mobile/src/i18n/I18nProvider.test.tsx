@@ -1,6 +1,8 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- React Native and GT native modules require doubles in jsdom tests.
 import { RegistryContext } from "@effect/atom-react";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";

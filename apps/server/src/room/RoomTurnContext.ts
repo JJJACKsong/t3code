@@ -1,10 +1,5 @@
-import {
-  ROOM_DELTA_MAX_ITEMS,
-  type EnvironmentId,
-  type MessageId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { ROOM_DELTA_MAX_ITEMS } from "@t3tools/contracts/room";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { buildCompactRoomDelta } from "./RoomDeltaBuilder.ts";

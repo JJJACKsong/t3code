@@ -1,5 +1,5 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ProjectRoomArtifactRef,
   ProjectRoomContextWatermark,
   ProjectRoomEntry,
@@ -10,8 +10,7 @@ import type {
   RoomId,
   RoomSeatId,
   RoomSeatState,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
 import { foldSearchText } from "@t3tools/shared/path";
 
 import type { EnvironmentThreadShell } from "./state/models.ts";

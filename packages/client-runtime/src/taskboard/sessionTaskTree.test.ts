@@ -1,17 +1,17 @@
+import { emptyTaskboardLinkSummary, type TaskboardTask } from "@t3tools/contracts/taskboard";
 import {
-  emptyTaskboardLinkSummary,
   EnvironmentId,
   GitRefName,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-  type TaskboardTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {

@@ -1,12 +1,11 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  EnvironmentId,
-  ThreadId,
-  type OrchestrationV2ThreadTokenAnalytics,
-  type ThreadTokenAggregateSummary,
-  type ThreadTokenAnalyticsNode,
-  type ThreadTokenModelBreakdown,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadTokenAnalytics,
+  ThreadTokenAggregateSummary,
+  ThreadTokenAnalyticsNode,
+  ThreadTokenModelBreakdown,
+} from "@t3tools/contracts/usage";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatCount, formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
 import { msg, type Msg, useGT, useLocale, useMessages } from "gt-react-native";
@@ -281,9 +280,7 @@ function NodesBreakdownCard(props: {
       className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
     >
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-sm font-t3-semibold text-foreground">
-          {gt`Threads & subagents`}
-        </Text>
+        <Text className="text-sm font-t3-semibold text-foreground">{gt`Threads & subagents`}</Text>
         {props.focusedNodeId !== null ? (
           <Pressable
             accessibilityRole="button"
@@ -654,9 +651,7 @@ export function ThreadTokenAnalyticsScreen({
               className="flex-1 items-center justify-center gap-3 px-6 py-12"
             >
               <AppActivityIndicator />
-              <Text className="text-sm text-foreground-muted">
-                {gt`Loading token analytics…`}
-              </Text>
+              <Text className="text-sm text-foreground-muted">{gt`Loading token analytics…`}</Text>
             </View>
           ) : (
             <ScreenScrollView

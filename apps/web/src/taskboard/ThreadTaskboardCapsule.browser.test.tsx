@@ -1,18 +1,18 @@
 import "~/index.css";
+import { emptyTaskboardLinkSummary, type TaskboardTask } from "@t3tools/contracts/taskboard";
 import {
-  emptyTaskboardLinkSummary,
   EnvironmentId,
   GitRefName,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-  type TaskboardTask,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import { buildSessionTaskTree } from "@t3tools/client-runtime/taskboard";

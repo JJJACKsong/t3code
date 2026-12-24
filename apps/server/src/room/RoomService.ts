@@ -2,22 +2,22 @@ import {
   CommandId,
   IsoDateTime,
   MessageId,
+  ProjectId,
+  type EnvironmentId,
+  type RunId,
+  type ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
-  ProjectId,
+} from "@t3tools/contracts/orchestratorMcp";
+import {
   ROOM_AUTO_PRODUCTION_PRESET,
   ROOM_WATERMARK_URGENT_RATIO,
   ROOM_WATERMARK_WARN_RATIO,
   ROOM_WHITEBOARD_MAX_CHARS,
-  isDelegatedAppThread,
-  isOrchestrationV2WorkActive,
   normalizeRoomHandle,
-  type EnvironmentId,
-  type ModelSelection,
-  type ChatAttachment,
-  type OrchestrationV2Run,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2StoredEvent,
   type ProjectRoom,
   type ProjectRoomAddSeatInput,
   type ProjectRoomArchiveInput,
@@ -69,12 +69,18 @@ import {
   type RoomSeatState,
   type RoomVisibility,
   type RoomWorkspaceMode,
-  type RunId,
   type ProjectRoomArtifactRef,
-  type ScheduledTaskId,
   type SeatHandoffCard,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
+import {
+  isDelegatedAppThread,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,

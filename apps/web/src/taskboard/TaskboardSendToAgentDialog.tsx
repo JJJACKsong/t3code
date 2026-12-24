@@ -1,5 +1,11 @@
-import { Atom } from "effect/reactivity";
-import type { CanvasDetail } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import type { CanvasDetail } from "@t3tools/contracts/canvas";
+import type {
+  TaskboardEvent,
+  TaskboardLinkedTask,
+  TaskboardTask,
+} from "@t3tools/contracts/taskboard";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { canvasEnvironment } from "../canvas/canvasAtoms";
 import {
   buildCanvasAgentPrompt,
@@ -11,7 +17,7 @@ import { randomUUID } from "~/lib/utils";
 import { CanvasPicker, type CanvasOptions } from "./TaskboardCanvasPicker";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useContext } from "react";
 import { taskboardEnvironment } from "./taskboardAtoms";
 import { useLaunchTaskThread } from "./useLaunchTaskThread";
@@ -21,12 +27,7 @@ import {
   resolveTargetProjectForTask,
 } from "./taskboard.logic";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  TaskboardEvent,
-  TaskboardLinkedTask,
-  TaskboardTask,
-  EnvironmentId,
-} from "@t3tools/contracts";
+
 import { useRouter } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {

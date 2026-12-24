@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- atomic attachment claim renames and cleanup operate directly on attachmentsDir.
 import * as NodeFS from "node:fs";
-import * as C from "@t3tools/contracts";
+import * as CanvasContract from "@t3tools/contracts/canvas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -21,33 +21,41 @@ import * as ServerConfig from "../config.ts";
 export class CanvasStore extends Context.Service<
   CanvasStore,
   {
-    readonly list: () => Effect.Effect<C.CanvasSnapshot, C.CanvasError>;
-    readonly get: (input: C.CanvasRef) => Effect.Effect<C.CanvasDetail, C.CanvasError>;
-    readonly create: (input: C.CanvasCreateInput) => Effect.Effect<C.CanvasDetail, C.CanvasError>;
-    readonly update: (input: C.CanvasUpdateInput) => Effect.Effect<C.CanvasDetail, C.CanvasError>;
-    readonly delete: (input: C.CanvasRef) => Effect.Effect<void, C.CanvasError>;
+    readonly list: () => Effect.Effect<CanvasContract.CanvasSnapshot, CanvasContract.CanvasError>;
+    readonly get: (
+      input: CanvasContract.CanvasRef,
+    ) => Effect.Effect<CanvasContract.CanvasDetail, CanvasContract.CanvasError>;
+    readonly create: (
+      input: CanvasContract.CanvasCreateInput,
+    ) => Effect.Effect<CanvasContract.CanvasDetail, CanvasContract.CanvasError>;
+    readonly update: (
+      input: CanvasContract.CanvasUpdateInput,
+    ) => Effect.Effect<CanvasContract.CanvasDetail, CanvasContract.CanvasError>;
+    readonly delete: (
+      input: CanvasContract.CanvasRef,
+    ) => Effect.Effect<void, CanvasContract.CanvasError>;
     readonly batchMutate: (
-      input: C.CanvasBatchMutateInput,
-    ) => Effect.Effect<C.CanvasDetail, C.CanvasError>;
+      input: CanvasContract.CanvasBatchMutateInput,
+    ) => Effect.Effect<CanvasContract.CanvasDetail, CanvasContract.CanvasError>;
     readonly moveNodes: (
-      input: C.CanvasMoveNodesInput,
-    ) => Effect.Effect<C.CanvasDetail, C.CanvasError>;
+      input: CanvasContract.CanvasMoveNodesInput,
+    ) => Effect.Effect<CanvasContract.CanvasDetail, CanvasContract.CanvasError>;
   }
 >()("t3/canvas/CanvasStore") {}
-const invalid = () => new C.CanvasError({ reason: "invalid_input" });
-const isCanvasError = Schema.is(C.CanvasError);
-const decodeCreate = Schema.decodeEffect(C.CanvasCreateInput);
-const decodeUpdate = Schema.decodeEffect(C.CanvasUpdateInput);
-const decodeBatch = Schema.decodeEffect(C.CanvasBatchMutateInput);
-const decodeMoves = Schema.decodeEffect(C.CanvasMoveNodesInput);
-const imageDataJson = Schema.fromJsonString(C.CanvasImageData);
+const invalid = () => new CanvasContract.CanvasError({ reason: "invalid_input" });
+const isCanvasError = Schema.is(CanvasContract.CanvasError);
+const decodeCreate = Schema.decodeEffect(CanvasContract.CanvasCreateInput);
+const decodeUpdate = Schema.decodeEffect(CanvasContract.CanvasUpdateInput);
+const decodeBatch = Schema.decodeEffect(CanvasContract.CanvasBatchMutateInput);
+const decodeMoves = Schema.decodeEffect(CanvasContract.CanvasMoveNodesInput);
+const imageDataJson = Schema.fromJsonString(CanvasContract.CanvasImageData);
 const decodeImageJson = Schema.decodeUnknownSync(imageDataJson);
 const encodeImageJson = Schema.encodeSync(imageDataJson);
-const edgeAnchorJson = Schema.fromJsonString(C.CanvasEdgeAnchor);
+const edgeAnchorJson = Schema.fromJsonString(CanvasContract.CanvasEdgeAnchor);
 const decodeEdgeAnchorJson = Schema.decodeUnknownSync(edgeAnchorJson);
 const encodeEdgeAnchorJson = Schema.encodeSync(edgeAnchorJson);
 const storageError = (cause: unknown) =>
-  isCanvasError(cause) ? cause : new C.CanvasError({ reason: "storage", cause });
+  isCanvasError(cause) ? cause : new CanvasContract.CanvasError({ reason: "storage", cause });
 const canvasColumns = `id, title, description, viewport_x AS "viewportX", viewport_y AS "viewportY", viewport_zoom AS "viewportZoom", created_at AS "createdAt", updated_at AS "updatedAt"`;
 const nodeColumns = {
   id: "id",
@@ -67,14 +75,14 @@ const nodeColumns = {
   createdAt: "created_at",
   updatedAt: "updated_at",
 } as const;
-type CanvasNodeRow = Omit<C.CanvasNode, "image"> & {
+type CanvasNodeRow = Omit<CanvasContract.CanvasNode, "image"> & {
   readonly imageJson: string | null;
 };
-const fromNodeRow = ({ imageJson, ...row }: CanvasNodeRow): C.CanvasNode => ({
+const fromNodeRow = ({ imageJson, ...row }: CanvasNodeRow): CanvasContract.CanvasNode => ({
   ...row,
   image: imageJson === null ? null : decodeImageJson(imageJson),
 });
-const toNodeRow = (node: C.CanvasNode): CanvasNodeRow => {
+const toNodeRow = (node: CanvasContract.CanvasNode): CanvasNodeRow => {
   const { image, ...rest } = node;
   return { ...rest, imageJson: image === null ? null : encodeImageJson(image) };
 };
@@ -114,14 +122,14 @@ const edgeColumns = {
   createdAt: "created_at",
   updatedAt: "updated_at",
 } as const;
-type CanvasEdgeRow = Omit<C.CanvasEdge, "anchor"> & {
+type CanvasEdgeRow = Omit<CanvasContract.CanvasEdge, "anchor"> & {
   readonly anchorJson: string | null;
 };
-const fromEdgeRow = ({ anchorJson, ...row }: CanvasEdgeRow): C.CanvasEdge => ({
+const fromEdgeRow = ({ anchorJson, ...row }: CanvasEdgeRow): CanvasContract.CanvasEdge => ({
   ...row,
   anchor: anchorJson === null ? null : decodeEdgeAnchorJson(anchorJson),
 });
-const toEdgeRow = (edge: C.CanvasEdge): CanvasEdgeRow => {
+const toEdgeRow = (edge: CanvasContract.CanvasEdge): CanvasEdgeRow => {
   const { anchor, ...rest } = edge;
   return { ...rest, anchorJson: anchor === null ? null : encodeEdgeAnchorJson(anchor) };
 };
@@ -129,16 +137,24 @@ const selectColumns = (columns: Record<string, string>) =>
   Object.entries(columns)
     .map(([key, column]) => `${column} AS "${key}"`)
     .join(", ");
-type CanvasRow = Omit<C.Canvas, "viewport"> & {
+type CanvasRow = Omit<CanvasContract.Canvas, "viewport"> & {
   viewportX: number;
   viewportY: number;
   viewportZoom: number;
 };
-const fromRow = ({ viewportX, viewportY, viewportZoom, ...row }: CanvasRow): C.Canvas => ({
+const fromRow = ({
+  viewportX,
+  viewportY,
+  viewportZoom,
+  ...row
+}: CanvasRow): CanvasContract.Canvas => ({
   ...row,
   viewport: { x: viewportX, y: viewportY, zoom: viewportZoom },
 });
-const validateGraph = (nodes: Map<string, C.CanvasNode>, edges: Map<string, C.CanvasEdge>) => {
+const validateGraph = (
+  nodes: Map<string, CanvasContract.CanvasNode>,
+  edges: Map<string, CanvasContract.CanvasEdge>,
+) => {
   for (const node of nodes.values()) {
     const seen = new Set([node.id]);
     let parentId = node.parentId;
@@ -154,8 +170,8 @@ const validateGraph = (nodes: Map<string, C.CanvasNode>, edges: Map<string, C.Ca
       throw invalid();
 };
 const overlap = (
-  a: Pick<C.CanvasNode, "x" | "y" | "width" | "height">,
-  b: Pick<C.CanvasNode, "x" | "y" | "width" | "height">,
+  a: Pick<CanvasContract.CanvasNode, "x" | "y" | "width" | "height">,
+  b: Pick<CanvasContract.CanvasNode, "x" | "y" | "width" | "height">,
 ) =>
   a.x < b.x + b.width + 24 &&
   a.x + a.width + 24 > b.x &&
@@ -228,15 +244,15 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
     }>`SELECT revision FROM canvas_revision WHERE id=1`;
     return row!.revision;
   });
-  const checkRef = Schema.decodeEffect(C.CanvasRef);
+  const checkRef = Schema.decodeEffect(CanvasContract.CanvasRef);
   const get = Effect.fn("CanvasStore.get")(
-    function* (input: C.CanvasRef) {
+    function* (input: CanvasContract.CanvasRef) {
       input = yield* checkRef(input).pipe(Effect.mapError(invalid));
       const [row] = yield* sql.unsafe<CanvasRow>(
         `SELECT ${canvasColumns} FROM canvases WHERE id=?`,
         [input.id],
       );
-      if (!row) return yield* new C.CanvasError({ reason: "not_found" });
+      if (!row) return yield* new CanvasContract.CanvasError({ reason: "not_found" });
       const canvas = fromRow(row);
       const nodeRows = yield* sql.unsafe<CanvasNodeRow>(
         `SELECT ${selectColumns(nodeColumns)} FROM canvas_nodes WHERE canvas_id=? ORDER BY id`,
@@ -253,7 +269,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
         nodes,
         edges,
         revision: yield* revision(),
-        markdown: C.renderCanvasMarkdown({ canvas, nodes, edges }),
+        markdown: CanvasContract.renderCanvasMarkdown({ canvas, nodes, edges }),
       };
     },
     sql.withTransaction,
@@ -275,7 +291,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
     return yield* get({ id });
   });
   const create = Effect.fn("CanvasStore.create")(
-    function* (input: C.CanvasCreateInput) {
+    function* (input: CanvasContract.CanvasCreateInput) {
       input = yield* decodeCreate(input).pipe(Effect.mapError(invalid));
       const at = DateTime.formatIso(yield* DateTime.now);
       const [row] = yield* sql<{
@@ -287,7 +303,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
     Effect.mapError(storageError),
   );
   const update = Effect.fn("CanvasStore.update")(
-    function* (input: C.CanvasUpdateInput) {
+    function* (input: CanvasContract.CanvasUpdateInput) {
       input = yield* decodeUpdate(input).pipe(Effect.mapError(invalid));
       const { canvas } = yield* get(input);
       const viewport = input.viewport ?? canvas.viewport;
@@ -297,7 +313,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
     sql.withTransaction,
     Effect.mapError(storageError),
   );
-  const remove = Effect.fn("CanvasStore.delete")(function* (input: C.CanvasRef) {
+  const remove = Effect.fn("CanvasStore.delete")(function* (input: CanvasContract.CanvasRef) {
     const removedAttachmentIds = yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -310,7 +326,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
       .pipe(Effect.mapError(storageError));
     removeCanvasAttachmentFiles(attachmentsDir, input.id, removedAttachmentIds);
   });
-  const saveNode = Effect.fn("CanvasStore.saveNode")(function* (node: C.CanvasNode) {
+  const saveNode = Effect.fn("CanvasStore.saveNode")(function* (node: CanvasContract.CanvasNode) {
     const row = toNodeRow(node);
     const entries = Object.entries(nodeColumns);
     yield* sql.unsafe(
@@ -321,7 +337,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
       entries.map(([k]) => row[k as keyof CanvasNodeRow]),
     );
   });
-  const saveEdge = Effect.fn("CanvasStore.saveEdge")(function* (edge: C.CanvasEdge) {
+  const saveEdge = Effect.fn("CanvasStore.saveEdge")(function* (edge: CanvasContract.CanvasEdge) {
     const row = toEdgeRow(edge);
     const entries = Object.entries(edgeColumns);
     yield* sql.unsafe(
@@ -333,7 +349,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
     );
   });
   const batchMutate = Effect.fn("CanvasStore.batchMutate")(function* (
-    input: C.CanvasBatchMutateInput,
+    input: CanvasContract.CanvasBatchMutateInput,
   ) {
     const decoded = yield* decodeBatch(input).pipe(Effect.mapError(invalid));
     const { detail, orphanedAttachmentIds } = yield* sql
@@ -422,9 +438,9 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
               nextKind === "group"
                 ? { width: 560, height: 360 }
                 : nextKind === "image" && nextImage !== null
-                  ? C.computeCanvasImageNodeSize(nextImage.width, nextImage.height)
+                  ? CanvasContract.computeCanvasImageNodeSize(nextImage.width, nextImage.height)
                   : { width: 240, height: 140 };
-            const node: C.CanvasNode = {
+            const node: CanvasContract.CanvasNode = {
               id,
               canvasId: decoded.id,
               kind: "idea",
@@ -480,7 +496,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
             const targetNode = nodes.get(edge.targetId);
             if (!sourceNode || !targetNode) continue;
             const sourceText = edge.anchor.field === "title" ? sourceNode.title : sourceNode.body;
-            let reconciled = C.reconcileCanvasEdgeAnchor(edge.anchor, sourceText);
+            let reconciled = CanvasContract.reconcileCanvasEdgeAnchor(edge.anchor, sourceText);
             if (reconciled && reconciled.targetAnnotationId !== null) {
               const targetHasAnnotation =
                 targetNode.image?.annotations.some(
@@ -501,7 +517,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
             }
           }
           yield* Effect.try({ try: () => validateGraph(nodes, edges), catch: invalid });
-          const depth = (n: C.CanvasNode) => {
+          const depth = (n: CanvasContract.CanvasNode) => {
             let count = 0,
               p = n.parentId;
             while (p) {
@@ -525,7 +541,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
             const obstacles = [...nodes.values()].filter(
               (n) => n.id !== node.id && !ancestors.has(n.id) && !place.has(n.id),
             );
-            const descendants = (n: C.CanvasNode) => {
+            const descendants = (n: CanvasContract.CanvasNode) => {
               let p = n.parentId;
               while (p) {
                 if (p === node.id) return true;
@@ -575,7 +591,7 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
               });
           }
           if (decoded.autoLayout)
-            for (const geometry of C.layoutCanvasGraph(
+            for (const geometry of CanvasContract.layoutCanvasGraph(
               [...nodes.values()],
               [...edges.values()],
               decoded,
@@ -633,11 +649,11 @@ const make = Effect.fn("CanvasStore.make")(function* (attachmentsDir?: string) {
     return detail;
   });
   const moveNodes = Effect.fn("CanvasStore.moveNodes")(
-    function* (input: C.CanvasMoveNodesInput) {
+    function* (input: CanvasContract.CanvasMoveNodesInput) {
       input = yield* decodeMoves(input).pipe(Effect.mapError(invalid));
       const detail = yield* get(input);
       if (input.moves.some((m) => !detail.nodes.some((n) => n.id === m.id)))
-        return yield* new C.CanvasError({ reason: "not_found" });
+        return yield* new CanvasContract.CanvasError({ reason: "not_found" });
       return yield* batchMutate({ id: input.id, nodes: input.moves });
     },
     sql.withTransaction,

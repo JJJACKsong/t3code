@@ -3,7 +3,7 @@ import type {
   CanvasEdgeKind,
   CanvasNodeColor,
   CanvasNodeKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/canvas";
 import { msg, type Msg } from "gt-react";
 import {
   CheckCircle2Icon,

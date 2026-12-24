@@ -16,17 +16,17 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   parseTaskboardQuickEntry,
-  type EnvironmentId,
-  type PeerLinkSummary,
   type TaskboardActiveStatus,
   type TaskboardEvent,
   type TaskboardLinkedTask,
   type TaskboardSnapshot,
   type TaskboardStatus,
   type TaskboardTask,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import type { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/taskboard";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";

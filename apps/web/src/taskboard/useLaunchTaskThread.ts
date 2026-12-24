@@ -6,13 +6,12 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  EnvironmentId,
-  ThreadId,
-  type TaskboardEvent,
-  type TaskboardLinkedTask,
-  type TaskboardTask,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  TaskboardEvent,
+  TaskboardLinkedTask,
+  TaskboardTask,
+} from "@t3tools/contracts/taskboard";
 import { useRouter } from "@tanstack/react-router";
 import { msg, useMessages } from "gt-react";
 import { useContext, useState } from "react";

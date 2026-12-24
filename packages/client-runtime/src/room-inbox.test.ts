@@ -2,15 +2,17 @@ import {
   EnvironmentId,
   IsoDateTime,
   ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   RoomEntryId,
   RoomHandle,
   RoomId,
   RoomSeatId,
-  RunId,
-  ThreadId,
   type ProjectRoomEntry,
   type ProjectRoomSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
 import { describe, expect, it } from "vite-plus/test";
 
 import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.ts";

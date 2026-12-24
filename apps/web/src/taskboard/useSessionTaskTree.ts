@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { buildSessionTaskTree, type SessionTaskTree } from "@t3tools/client-runtime/taskboard";
-import type { EnvironmentId, TaskboardTask, ThreadId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useArchivedThreadSnapshots } from "~/lib/archivedThreadsState";
 import {
   useProjects,

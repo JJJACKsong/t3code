@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectRoomSummary, RoomId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectRoomSummary, RoomId } from "@t3tools/contracts/room";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { part, plural, T, useGT } from "gt-react";

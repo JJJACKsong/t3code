@@ -1,11 +1,16 @@
 import {
   EnvironmentId,
   IsoDateTime,
-  ModelSelection,
   NonNegativeInt,
-  OrchestratorMcpFailure,
   PositiveInt,
   ProjectId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
   ProjectRoomArtifactRef,
   RoomAgentWakeMode,
   RoomContextPolicy,
@@ -19,14 +24,13 @@ import {
   RoomVisibility,
   RoomWakePolicy,
   RoomWorkspaceMode,
-  RunId,
   SeatHandoffCard,
   SeatHandoffCardInput,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";

@@ -3,18 +3,12 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  EnvironmentId,
-  ProjectId,
-  RoomId,
-  RoomSeatId,
-  ThreadId,
-  type ProjectRoomSummary,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RoomId, RoomSeatId, type ProjectRoomSummary } from "@t3tools/contracts/room";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadShellFixture } from "../../test-fixtures";
-import { buildThreadListRowItems } from "../threads/threadList";
+import { buildThreadListRowItems } from "@t3tools/client-runtime/state/thread-list";
 import {
   buildHomeConversationItems,
   buildHomeWorkspaceFolders,
@@ -220,7 +214,7 @@ describe("buildHomeConversationItems", () => {
     const { hitKeys } = searchRoomSeats({
       cards,
       searchQuery: "writer",
-      messageMatchKeys: new Set(),
+      messageMatches: new Map(),
       projectTitleByKey: TITLES,
       now: NOW,
     });

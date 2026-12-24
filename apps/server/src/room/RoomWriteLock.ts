@@ -2,7 +2,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { EnvironmentId, RoomId, RoomSeatId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RoomId, RoomSeatId } from "@t3tools/contracts/room";
 
 export interface LocalWriteLockHolder {
   readonly environmentId: EnvironmentId;

@@ -1,9 +1,5 @@
-import {
-  EnvironmentId,
-  type CanvasDetail,
-  type CanvasEdge,
-  type CanvasNode,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { CanvasDetail, CanvasEdge, CanvasNode } from "@t3tools/contracts/canvas";
 import { describe, expect, it } from "vite-plus/test";
 import {
   EMPTY_TRANSIENT_OVERRIDES,

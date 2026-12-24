@@ -4,13 +4,13 @@ import {
   ROOM_DEFAULT_WARN_CONTEXT_TOKENS,
   ROOM_HARD_CONTEXT_RATIO,
   ROOM_WARN_CONTEXT_RATIO,
-  type EnvironmentId,
   type ProjectRoomSeatView,
   type ProjectRoomSnapshot,
   type RoomDispatchContextMode,
   type RoomPreset,
   type RoomWakePolicy,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 

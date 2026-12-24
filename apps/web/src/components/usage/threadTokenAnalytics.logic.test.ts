@@ -1,16 +1,13 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2ThreadTokenAnalytics,
-  type ThreadTokenAggregateSummary,
-  type ThreadTokenAnalyticsNode,
-  type ThreadTokenModelBreakdown,
-  type ThreadTokenTurnEntry,
-  type UsageTokenTotals,
-} from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ThreadTokenAnalytics,
+  ThreadTokenAggregateSummary,
+  ThreadTokenAnalyticsNode,
+  ThreadTokenModelBreakdown,
+  ThreadTokenTurnEntry,
+  UsageTokenTotals,
+} from "@t3tools/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

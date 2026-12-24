@@ -1,4 +1,4 @@
-import type { CanvasEdgeAnchorField } from "@t3tools/contracts";
+import type { CanvasEdgeAnchorField } from "@t3tools/contracts/canvas";
 import { Handle, NodeResizer, Position, type NodeProps } from "@xyflow/react";
 import { useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, BotIcon, CrosshairIcon, XIcon } from "lucide-react";

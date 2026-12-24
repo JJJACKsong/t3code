@@ -1,16 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  OrchestrationV2ThreadTokenAnalytics,
-  ThreadId,
-  RunId,
-  RunAttemptId,
-  ProviderTurnId,
-  type OrchestrationV2ThreadProjection,
-  type ServerSettings,
-  type OrchestrationV2ThreadShellSnapshot,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { OrchestrationV2ThreadTokenAnalytics } from "@t3tools/contracts/usage";
+import { ThreadId, RunId, RunAttemptId, ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

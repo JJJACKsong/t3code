@@ -7,7 +7,7 @@ import {
   getThreadSortTimestamp,
   toSortableTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";

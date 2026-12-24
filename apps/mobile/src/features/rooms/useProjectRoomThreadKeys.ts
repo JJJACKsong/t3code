@@ -1,6 +1,6 @@
 import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /** Returns a set of `${environmentId}:${threadId}` keys for threads in active project rooms. */
 export function useActiveRoomThreadKeys(environmentId: EnvironmentId | null): ReadonlySet<string> {

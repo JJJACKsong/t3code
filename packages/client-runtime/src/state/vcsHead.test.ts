@@ -1,15 +1,14 @@
 import { expect, it } from "@effect/vitest";
 import { createEnvironmentSessionAtoms } from "./session.ts";
-import {
-  EnvironmentId,
-  AuthOrchestrationReadScope,
-  type AuthSessionState,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import * as Supervisor from "../connection/supervisor.ts";

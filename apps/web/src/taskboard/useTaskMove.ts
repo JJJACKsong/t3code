@@ -5,12 +5,12 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TaskboardActiveStatus,
   TaskboardSnapshot,
   TaskboardTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/taskboard";
 import { msg, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 

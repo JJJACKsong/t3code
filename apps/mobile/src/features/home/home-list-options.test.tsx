@@ -1,5 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- React Native and atom command modules require doubles in jsdom tests.
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vite-plus/test";

@@ -1,11 +1,6 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  CanvasDetail,
-  CanvasNode,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { CanvasDetail, CanvasNode } from "@t3tools/contracts/canvas";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useRouter } from "@tanstack/react-router";
 import { msg, T, useGT, Var, useMessages } from "gt-react";
 import {

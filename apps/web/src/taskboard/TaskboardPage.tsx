@@ -5,14 +5,16 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type TaskboardActiveStatus,
-  type TaskboardEvent,
-  type TaskboardLinkedTask,
-  type TaskboardTask,
-} from "@t3tools/contracts";
+import type {
+  TaskboardActiveStatus,
+  TaskboardEvent,
+  TaskboardLinkedTask,
+  TaskboardTask,
+} from "@t3tools/contracts/taskboard";
+import type { CanvasSnapshot } from "@t3tools/contracts/canvas";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, Var, useMessages } from "gt-react";
 import {
   CheckCircle2Icon,
@@ -81,7 +83,7 @@ const LazyCanvasWorkspace = lazy(() =>
 );
 
 import { canvasEnvironment } from "../canvas/canvasAtoms";
-import type { CanvasSnapshot } from "@t3tools/contracts";
+
 const emptyCanvas = Atom.make(AsyncResult.initial<CanvasSnapshot>());
 
 const ACTIVE_COLUMNS: ReadonlyArray<typeof TaskboardActiveStatus.Type> = [

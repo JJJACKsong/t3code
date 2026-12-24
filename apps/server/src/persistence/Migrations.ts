@@ -502,7 +502,23 @@ const migrationEntries = [
     () => import("./Migrations/172_PullRequestWatchCandidateIndex.ts"),
   ],
   [173, "RemoteResultIndex", () => import("./Migrations/173_RemoteResultIndex.ts")],
-  [174, "ScheduledTaskRoomTarget", () => import("./Migrations/174_ScheduledTaskRoomTarget.ts")],
+  [174, "DeletedThreadIndex", () => import("./Migrations/174_DeletedThreadIndex.ts")],
+  [175, "RunProviderInstanceIndex", () => import("./Migrations/175_RunProviderInstanceIndex.ts")],
+  [176, "WorkflowStepThreadIndexes", () => import("./Migrations/176_WorkflowStepThreadIndexes.ts")],
+  [
+    177,
+    "ProviderAutoUpdateReleases",
+    () => import("./Migrations/177_ProviderAutoUpdateReleases.ts"),
+  ],
+  [178, "ScheduledTaskCreatedFrom", () => import("./Migrations/178_ScheduledTaskCreatedFrom.ts")],
+  [179, "ContextHandoffWindowIndex", () => import("./Migrations/179_ContextHandoffWindowIndex.ts")],
+  [
+    180,
+    "ScopedMessageSearchThreadTriggers",
+    () => import("./Migrations/180_ScopedMessageSearchThreadTriggers.ts"),
+  ],
+  [181, "RefreshEscapeSearchText", () => import("./Migrations/181_RefreshEscapeSearchText.ts")],
+  [182, "ScheduledTaskRoomTarget", () => import("./Migrations/182_ScheduledTaskRoomTarget.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -510,7 +526,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 134, 139, 149, 153,
-  161, 163, 165, 168,
+  161, 163, 165, 168, 181,
 ]);
 
 // The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
@@ -602,8 +618,12 @@ export function checkMigrationHistory(
   }
 
   // Preview ids move before the migrator skips everything up to the highest recorded id.
+  // The fork shipped room columns at 174 before upstream assigned that id to an index.
+  const forkRoomTarget =
+    recorded.at(-1)?.id === 174 && recorded.at(-1)?.name === "ScheduledTaskRoomTarget";
+  const canonical = forkRoomTarget ? recorded.slice(0, -1) : recorded;
   const history =
-    throughId < FIRST_V2_MIGRATION_ID ? recorded : reconciledV2PreviewHistory(recorded);
+    throughId < FIRST_V2_MIGRATION_ID ? canonical : reconciledV2PreviewHistory(canonical);
   if (history === null) {
     return {
       reason:
@@ -621,7 +641,7 @@ export function checkMigrationHistory(
       };
     }
   }
-  return { history, latest, preview: history !== recorded };
+  return { history, latest, preview: history !== canonical, forkRoomTarget };
 }
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
@@ -629,7 +649,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  if (tables.length === 0) return { latest: 0, preview: false, forkRoomTarget: false };
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
@@ -646,7 +666,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  return { latest: result.latest, preview: result.preview, forkRoomTarget: result.forkRoomTarget };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -682,10 +702,25 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const {
+    latest: latestRecordedId,
+    preview,
+    forkRoomTarget,
+  } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+  }
+  if (forkRoomTarget && (toMigrationInclusive ?? BUILD_MIGRATION_HEAD) >= 174) {
+    const sql = yield* SqlClient.SqlClient;
+    const index = yield* Effect.promise(() => import("./Migrations/174_DeletedThreadIndex.ts"));
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* index.default;
+        yield* sql`UPDATE effect_sql_migrations SET name = 'DeletedThreadIndex'
+        WHERE migration_id = 174 AND name = 'ScheduledTaskRoomTarget'`;
+      }),
+    );
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
   const pending = migrationEntries.filter(

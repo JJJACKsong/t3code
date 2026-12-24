@@ -11,11 +11,13 @@ import {
 } from "@t3tools/client-runtime/relative-time";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  type ThreadListMessageMatches,
   createThreadListTimeLabelResolver,
   searchThreadList,
 } from "@t3tools/client-runtime/state/thread-list";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import { isListedThreadLineage, type EnvironmentId } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { foldSearchText } from "@t3tools/shared/path";
 import { mSource } from "gt-react-native";
 
@@ -32,7 +34,8 @@ import {
   type HybridThreadListRowItem,
   type MobileHybridProjectFolder,
 } from "../threads/mobileHybridFolders";
-import { resolveThreadListStatus, type ThreadListRowItem } from "../threads/threadList";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import { type ThreadListRowItem } from "../threads/threadList";
 
 export type HomeView = "conversations" | "workspaces";
 export type HomeSection = "rooms" | "standalone" | "room-seats";
@@ -139,7 +142,7 @@ export function partitionRoomThreads(
 export function searchRoomSeats(input: {
   readonly cards: ReadonlyArray<RoomCard>;
   readonly searchQuery: string;
-  readonly messageMatchKeys: ReadonlySet<string>;
+  readonly messageMatches: ThreadListMessageMatches;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
   readonly now: string;
 }): { readonly hitKeys: ReadonlySet<string>; readonly messageOnlyKeys: ReadonlySet<string> } {
@@ -151,10 +154,10 @@ export function searchRoomSeats(input: {
       seat.thread === null || seat.thread.archivedAt !== null ? [] : [seat.thread],
     ),
   );
-  const { titleMatches, contentMatches } = searchThreadList(
+  const { results, contentMatches } = searchThreadList(
     threads,
     input.searchQuery,
-    input.messageMatchKeys,
+    input.messageMatches,
     Date.parse(input.now),
     {
       projectTitleOf: (thread) =>
@@ -162,7 +165,7 @@ export function searchRoomSeats(input: {
     },
   );
   return {
-    hitKeys: new Set([...titleMatches, ...contentMatches].map(threadKey)),
+    hitKeys: new Set(results.map(threadKey)),
     messageOnlyKeys: new Set(
       contentMatches.map((thread) =>
         threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),

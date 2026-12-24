@@ -13,8 +13,8 @@ import {
   type CanvasDetail,
   type CanvasNode,
   type CanvasSnapshot,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/canvas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   Background,
   BackgroundVariant,
@@ -31,7 +31,8 @@ import {
   type Viewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, Var, useMessages } from "gt-react";
 import {
   ArrowDownUpIcon,

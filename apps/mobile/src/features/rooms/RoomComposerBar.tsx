@@ -1,11 +1,10 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ProjectRoomSeatView,
   ProjectRoomSnapshot,
   ProjectRoomSummary,
   RoomSeatId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
 import { View } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";

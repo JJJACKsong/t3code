@@ -1,5 +1,10 @@
 import { expect, it } from "@effect/vitest";
-import * as C from "@t3tools/contracts";
+import * as BaseSchemasContract from "@t3tools/contracts/baseSchemas";
+import * as AuthContract from "@t3tools/contracts/auth";
+import * as TaskboardContract from "@t3tools/contracts/taskboard";
+import * as OrchestrationV2Contract from "@t3tools/contracts/orchestrationV2";
+import * as PeerLinkContract from "@t3tools/contracts/peerLink";
+import * as OrchestratorMcpContract from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -11,15 +16,18 @@ import * as Relay from "./TaskboardPeerRelay.ts";
 import * as Service from "./TaskboardService.ts";
 import * as Store from "./TaskboardStore.ts";
 
-const host = C.EnvironmentId.make("host");
-const target = C.EnvironmentId.make("peer");
-const grants = [C.AuthOrchestrationReadScope, C.AuthOrchestrationOperateScope];
-const decodeLegacySnapshot = Schema.decodeUnknownEffect(C.TaskboardSnapshot);
-const decodeLegacyDetail = Schema.decodeUnknownEffect(C.TaskboardDetail);
+const host = BaseSchemasContract.EnvironmentId.make("host");
+const target = BaseSchemasContract.EnvironmentId.make("peer");
+const grants = [
+  AuthContract.AuthOrchestrationReadScope,
+  AuthContract.AuthOrchestrationOperateScope,
+];
+const decodeLegacySnapshot = Schema.decodeUnknownEffect(TaskboardContract.TaskboardSnapshot);
+const decodeLegacyDetail = Schema.decodeUnknownEffect(TaskboardContract.TaskboardDetail);
 const localLayer = Service.layer.pipe(Layer.provide(Store.layerFromPath(":memory:")));
 const run = (
   options: {
-    access?: C.AuthMcpClientAccess;
+    access?: AuthContract.AuthMcpClientAccess;
     unreachable?: boolean;
     missing?: boolean;
   } = {},
@@ -28,7 +36,7 @@ const run = (
     tool: string;
     arguments: Record<string, unknown>;
     limits: Peers.PeerCallLimits;
-    sender?: C.OrchestrationV2LinkedSender;
+    sender?: OrchestrationV2Contract.OrchestrationV2LinkedSender;
   }> = [];
   const dependencies: Omit<Parameters<typeof Relay.relayFor>[1], "local"> = {
     environment: { getEnvironmentId: Effect.succeed(host) },
@@ -44,7 +52,7 @@ const run = (
             : Option.some({
                 environmentId: target,
                 access: options.access ?? "auto-accept-edits",
-              } as C.PeerLink),
+              } as PeerLinkContract.PeerLink),
         ),
     },
     peers: {
@@ -52,7 +60,7 @@ const run = (
         calls.push(input);
         if (options.unreachable) {
           return Effect.fail(
-            new C.OrchestratorMcpFailure({
+            new OrchestratorMcpContract.OrchestratorMcpFailure({
               code: "orchestration_error",
               message: "offline",
             }),
@@ -64,7 +72,7 @@ const run = (
             input.tool === "taskboard_list"
               ? yield* local.list(input.arguments)
               : input.tool === "taskboard_show"
-                ? yield* local.get(input.arguments as C.TaskboardRef)
+                ? yield* local.get(input.arguments as TaskboardContract.TaskboardRef)
                 : yield* local.create({ title: String(input.arguments.title ?? "remote") });
           return result;
         }).pipe(
@@ -172,7 +180,7 @@ it.effect("allows reads over read-only links but rejects writes before any remot
 it.effect("intersects WS scopes with link access and rejects unsupported remote mutations", () => {
   const { dependencies, calls } = run({ access: "full-access" });
   return Effect.gen(function* () {
-    const readOnly = Relay.relayFor([C.AuthOrchestrationReadScope], {
+    const readOnly = Relay.relayFor([AuthContract.AuthOrchestrationReadScope], {
       ...dependencies,
       local: yield* Service.TaskboardService,
     });
@@ -202,8 +210,8 @@ it.effect("intersects WS scopes with link access and rejects unsupported remote 
 });
 
 it.effect("decodes legacy peer taskboard payloads missing linkSummary and links", () => {
-  const hostEnv = C.EnvironmentId.make("host");
-  const peerEnv = C.EnvironmentId.make("peer");
+  const hostEnv = BaseSchemasContract.EnvironmentId.make("host");
+  const peerEnv = BaseSchemasContract.EnvironmentId.make("peer");
   const legacyTask = {
     id: 1,
     title: "Legacy remote task",
@@ -237,7 +245,7 @@ it.effect("decodes legacy peer taskboard payloads missing linkSummary and links"
         Effect.succeedSome({
           environmentId: peerEnv,
           access: "read-only",
-        } as C.PeerLink),
+        } as PeerLinkContract.PeerLink),
     },
     peers: {
       call: (input) => {
@@ -261,9 +269,9 @@ it.effect("decodes legacy peer taskboard payloads missing linkSummary and links"
       local: yield* Service.TaskboardService,
     });
     const snap = yield* relay.list({ targetEnvironmentId: peerEnv });
-    expect(snap.tasks[0]?.linkSummary).toEqual(C.emptyTaskboardLinkSummary());
+    expect(snap.tasks[0]?.linkSummary).toEqual(TaskboardContract.emptyTaskboardLinkSummary());
     const detail = yield* relay.get({ id: 1, targetEnvironmentId: peerEnv });
-    expect(detail.task.linkSummary).toEqual(C.emptyTaskboardLinkSummary());
+    expect(detail.task.linkSummary).toEqual(TaskboardContract.emptyTaskboardLinkSummary());
     expect(detail.links).toEqual([]);
   }).pipe(Effect.provide(localLayer));
 });

@@ -11,13 +11,10 @@ import {
   type SessionTaskTree,
   type SessionTaskTreeProject,
 } from "@t3tools/client-runtime/taskboard";
-import type {
-  EnvironmentId,
-  CleanupTaskWorktreesResult,
-  TaskboardTask,
-  ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { CleanupTaskWorktreesResult } from "@t3tools/contracts/orchestrationV2";
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { msg, T, useGT, Var, useMessages } from "gt-react";
 import { GitCommitHorizontalIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type FormEvent } from "react";

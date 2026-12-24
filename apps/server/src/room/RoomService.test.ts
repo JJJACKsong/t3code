@@ -1,24 +1,26 @@
 import * as NodeSqlite from "node:sqlite";
 
 import { expect, it } from "@effect/vitest";
+import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
 import {
-  CLIENT_GUARDED_RPC_SCOPES,
   EnvironmentId,
   IsoDateTime,
-  PROJECT_ROOM_WS_METHODS,
   ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  PROJECT_ROOM_WS_METHODS,
   ProjectRoomError,
   ROOM_DELTA_MAX_CHARS,
   ROOM_DELTA_MAX_ITEMS,
   ROOM_HANDOFF_CAPSULE_MAX_CHARS,
   ROOM_HANDOFF_CARD_MAX_CHARS,
   RoomHandle,
-  RunId,
-  ThreadId,
-  type OrchestrationV2TurnItem,
   type ProjectRoomEntry,
   type RoomSeatId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,

@@ -7,8 +7,6 @@ import {
   ROOM_HANDOFF_CARD_MAX_CHARS,
   ROOM_HARD_CONTEXT_RATIO,
   ROOM_WARN_CONTEXT_RATIO,
-  type IsoDateTime,
-  type OrchestrationV2TurnItem,
   type ProjectRoom,
   type ProjectRoomArtifactRef,
   type ProjectRoomEntry,
@@ -17,7 +15,9 @@ import {
   type RoomRunStatus,
   type SeatHandoffCard,
   type SeatHandoffCardInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
+import type { IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 function compactText(text: string, maxChars: number): string {

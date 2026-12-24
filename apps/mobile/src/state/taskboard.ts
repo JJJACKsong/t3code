@@ -1,8 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { createTaskboardEnvironmentAtoms } from "@t3tools/client-runtime/taskboard";
-import { AuthAccessReadScope, EnvironmentId, type TaskboardSnapshot } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AuthAccessReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardSnapshot } from "@t3tools/contracts/taskboard";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   defaultTaskboardEnvironmentId,

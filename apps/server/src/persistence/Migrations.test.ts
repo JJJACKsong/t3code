@@ -10,7 +10,7 @@ import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
 import * as Console from "effect/Console";
 import * as NodeUtil from "node:util";
-import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
+import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts/server";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
@@ -39,6 +39,25 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect(
+    "upgrades the fork room migration without skipping the upstream index or losing room targets",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 173 });
+        yield* sql`ALTER TABLE scheduled_tasks ADD COLUMN room_id TEXT`;
+        yield* sql`ALTER TABLE scheduled_tasks ADD COLUMN room_context_mode TEXT`;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (174, 'ScheduledTaskRoomTarget')`;
+        yield* runMigrations();
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        const indexes =
+          yield* sql`SELECT name FROM sqlite_master WHERE name = 'orchestration_v2_projection_threads_deleted_idx'`;
+        assert.lengthOf(indexes, 1);
+        yield* sql`SELECT room_id, room_context_mode, created_from_json FROM scheduled_tasks`;
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

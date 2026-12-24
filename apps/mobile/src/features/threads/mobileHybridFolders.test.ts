@@ -4,7 +4,7 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
@@ -17,7 +17,7 @@ import {
   resolveMobileFolderStatusDot,
   shouldShowMobileThreadEnvironmentLabel,
 } from "./mobileHybridFolders";
-import { buildThreadListRowItems } from "./threadList";
+import { buildThreadListRowItems } from "@t3tools/client-runtime/state/thread-list";
 
 const envA = EnvironmentId.make("env-a");
 const envB = EnvironmentId.make("env-b");

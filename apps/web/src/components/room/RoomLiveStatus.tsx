@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ProjectRoomSeatView, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, Var } from "gt-react";
 
 import { useQuietThreadShellSelector } from "../../state/entities";

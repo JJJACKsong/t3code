@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectRoomEntry, ProjectRoomSnapshot } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectRoomEntry, ProjectRoomSnapshot } from "@t3tools/contracts/room";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react";

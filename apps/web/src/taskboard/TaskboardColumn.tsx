@@ -1,4 +1,5 @@
-import type { EnvironmentId, TaskboardActiveStatus, TaskboardTask } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardActiveStatus, TaskboardTask } from "@t3tools/contracts/taskboard";
 import { T, useGT } from "gt-react";
 import { CircleDotIcon, PauseCircleIcon, PlayCircleIcon, PlusIcon } from "lucide-react";
 import { memo, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";

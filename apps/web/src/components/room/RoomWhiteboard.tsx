@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectRoomSnapshot } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectRoomSnapshot } from "@t3tools/contracts/room";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";

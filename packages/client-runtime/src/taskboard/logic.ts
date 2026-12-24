@@ -1,8 +1,5 @@
-import type {
-  OrchestrationProjectShell,
-  TaskboardLinkedTask,
-  TaskboardTask,
-} from "@t3tools/contracts";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { TaskboardLinkedTask, TaskboardTask } from "@t3tools/contracts/taskboard";
 
 function basenameOfWorkspacePath(path: string): string {
   const normalized = path.replace(/[\\/]+$/u, "");

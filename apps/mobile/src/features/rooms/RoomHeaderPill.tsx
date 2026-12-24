@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectRoomSnapshot, ProjectRoomSummary } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectRoomSnapshot, ProjectRoomSummary } from "@t3tools/contracts/room";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 

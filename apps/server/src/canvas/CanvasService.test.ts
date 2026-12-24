@@ -1,4 +1,6 @@
-import * as C from "@t3tools/contracts";
+import * as CanvasContract from "@t3tools/contracts/canvas";
+import * as RpcContract from "@t3tools/contracts/rpc";
+import * as AuthContract from "@t3tools/contracts/auth";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as Authorization from "../auth/RpcAuthorization.ts";
@@ -12,7 +14,7 @@ import * as Stream from "effect/Stream";
 import * as Store from "./CanvasStore.ts";
 import * as Service from "./CanvasService.ts";
 
-const encodeCanvasError = Schema.encodeEffect(C.CanvasError);
+const encodeCanvasError = Schema.encodeEffect(CanvasContract.CanvasError);
 const layer = Service.layer.pipe(Layer.provide(Store.layerFromPath(":memory:")));
 it.effect("keeps validation diagnostics without sending canvas content back in errors", () =>
   Effect.gen(function* () {
@@ -104,18 +106,25 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const service = yield* Service.CanvasService;
-      const group = RpcGroup.make(...C.canvasRpcs).middleware(C.RpcScopeAuthorization);
+      const group = RpcGroup.make(...CanvasContract.canvasRpcs).middleware(
+        RpcContract.RpcScopeAuthorization,
+      );
       const handlers = group.toLayer(Service.createCanvasWsHandlers(service));
       const writer = yield* RpcTest.makeClient(group).pipe(
         Effect.provide(
           Layer.merge(
             handlers,
-            Authorization.layer([C.AuthOrchestrationReadScope, C.AuthOrchestrationOperateScope]),
+            Authorization.layer([
+              AuthContract.AuthOrchestrationReadScope,
+              AuthContract.AuthOrchestrationOperateScope,
+            ]),
           ),
         ),
       );
       const reader = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(Layer.merge(handlers, Authorization.layer([C.AuthOrchestrationReadScope]))),
+        Effect.provide(
+          Layer.merge(handlers, Authorization.layer([AuthContract.AuthOrchestrationReadScope])),
+        ),
       );
       const {
         canvas: { id },
@@ -155,7 +164,7 @@ it.effect(
       for (const effect of writes(reader))
         expect(yield* Effect.flip(effect)).toMatchObject({
           _tag: "EnvironmentAuthorizationError",
-          requiredPermission: C.AuthOrchestrationOperateScope,
+          requiredPermission: AuthContract.AuthOrchestrationOperateScope,
         });
       expect((yield* service.list()).revision).toBe(1);
       for (const effect of writes(writer)) yield* effect;

@@ -1,19 +1,18 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   ROOM_DEFAULT_MAX_CONTEXT_TOKENS,
   ROOM_DEFAULT_WARN_CONTEXT_TOKENS,
   ROOM_HARD_CONTEXT_RATIO,
   ROOM_WARN_CONTEXT_RATIO,
-  type EnvironmentId,
   type ProjectRoomEntry,
   type ProjectRoomSeatView,
   type ProjectRoomWorkflowSummary,
   type RoomContextPolicy,
   type RoomDispatchContextMode,
   type RoomId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {

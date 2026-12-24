@@ -1,4 +1,5 @@
-import * as C from "@t3tools/contracts";
+import * as TaskboardContract from "@t3tools/contracts/taskboard";
+import * as RpcContract from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,45 +11,49 @@ import * as Store from "./TaskboardStore.ts";
 export class TaskboardService extends Context.Service<
   TaskboardService,
   {
-    readonly subscribe: () => Stream.Stream<C.TaskboardSnapshot>;
+    readonly subscribe: () => Stream.Stream<TaskboardContract.TaskboardSnapshot>;
     readonly list: (
-      input: C.TaskboardListInput,
-    ) => Effect.Effect<C.TaskboardSnapshot, C.TaskboardError>;
-    readonly get: (input: C.TaskboardRef) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
-    readonly delete: (input: C.TaskboardRef) => Effect.Effect<void, C.TaskboardError>;
+      input: TaskboardContract.TaskboardListInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardSnapshot, TaskboardContract.TaskboardError>;
+    readonly get: (
+      input: TaskboardContract.TaskboardRef,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
+    readonly delete: (
+      input: TaskboardContract.TaskboardRef,
+    ) => Effect.Effect<void, TaskboardContract.TaskboardError>;
     readonly create: (
-      input: C.TaskboardCreateInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardCreateInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly update: (
-      input: C.TaskboardUpdateInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardUpdateInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly reorder: (
-      input: C.TaskboardReorderInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardReorderInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly claim: (
-      input: C.TaskboardClaimInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardClaimInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly commit: (
-      input: C.TaskboardCommitInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardCommitInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly note: (
-      input: C.TaskboardNoteInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardNoteInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly park: (
-      input: C.TaskboardParkInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardParkInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly close: (
-      input: C.TaskboardCloseInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardCloseInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly reopen: (
-      input: C.TaskboardReopenInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardReopenInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly linkAdd: (
-      input: C.TaskboardLinkMutationInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardLinkMutationInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
     readonly linkRemove: (
-      input: C.TaskboardLinkMutationInput,
-    ) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
+      input: TaskboardContract.TaskboardLinkMutationInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
   }
 >()("t3/taskboard/TaskboardService") {}
 
@@ -57,7 +62,7 @@ const make = Effect.gen(function* () {
   const state = yield* SubscriptionRef.make(yield* store.list({ status: "all" }));
   const semaphore = yield* Semaphore.make(1);
   // A write and its published snapshot stay ordered even when WS and MCP write together.
-  const publish = <A>(effect: Effect.Effect<A, C.TaskboardError>) =>
+  const publish = <A>(effect: Effect.Effect<A, TaskboardContract.TaskboardError>) =>
     effect.pipe(
       Effect.tap(() =>
         store
@@ -108,23 +113,37 @@ const make = Effect.gen(function* () {
   });
 });
 export const createTaskboardWsHandlers = (taskboard: TaskboardService["Service"]) => ({
-  [C.WS_METHODS.taskboardList]: (input: C.TaskboardListInput) => taskboard.list(input),
-  [C.WS_METHODS.taskboardGet]: (input: C.TaskboardRef) => taskboard.get(input),
-  [C.WS_METHODS.taskboardCreate]: (input: C.TaskboardCreateInput) => taskboard.create(input),
-  [C.WS_METHODS.taskboardUpdate]: (input: C.TaskboardUpdateInput) => taskboard.update(input),
-  [C.WS_METHODS.taskboardReorder]: (input: C.TaskboardReorderInput) => taskboard.reorder(input),
-  [C.WS_METHODS.taskboardClaim]: (input: C.TaskboardClaimInput) => taskboard.claim(input),
-  [C.WS_METHODS.taskboardCommit]: (input: C.TaskboardCommitInput) => taskboard.commit(input),
-  [C.WS_METHODS.taskboardNote]: (input: C.TaskboardNoteInput) => taskboard.note(input),
-  [C.WS_METHODS.taskboardPark]: (input: C.TaskboardParkInput) => taskboard.park(input),
-  [C.WS_METHODS.taskboardClose]: (input: C.TaskboardCloseInput) => taskboard.close(input),
-  [C.WS_METHODS.taskboardReopen]: (input: C.TaskboardReopenInput) => taskboard.reopen(input),
-  [C.WS_METHODS.taskboardDelete]: (input: C.TaskboardRef) => taskboard.delete(input),
-  [C.WS_METHODS.taskboardLinkAdd]: (input: C.TaskboardLinkMutationInput) =>
-    taskboard.linkAdd(input),
-  [C.WS_METHODS.taskboardLinkRemove]: (input: C.TaskboardLinkMutationInput) =>
-    taskboard.linkRemove(input),
-  [C.WS_METHODS.taskboardSubscribe]: () => taskboard.subscribe(),
+  [RpcContract.WS_METHODS.taskboardList]: (input: TaskboardContract.TaskboardListInput) =>
+    taskboard.list(input),
+  [RpcContract.WS_METHODS.taskboardGet]: (input: TaskboardContract.TaskboardRef) =>
+    taskboard.get(input),
+  [RpcContract.WS_METHODS.taskboardCreate]: (input: TaskboardContract.TaskboardCreateInput) =>
+    taskboard.create(input),
+  [RpcContract.WS_METHODS.taskboardUpdate]: (input: TaskboardContract.TaskboardUpdateInput) =>
+    taskboard.update(input),
+  [RpcContract.WS_METHODS.taskboardReorder]: (input: TaskboardContract.TaskboardReorderInput) =>
+    taskboard.reorder(input),
+  [RpcContract.WS_METHODS.taskboardClaim]: (input: TaskboardContract.TaskboardClaimInput) =>
+    taskboard.claim(input),
+  [RpcContract.WS_METHODS.taskboardCommit]: (input: TaskboardContract.TaskboardCommitInput) =>
+    taskboard.commit(input),
+  [RpcContract.WS_METHODS.taskboardNote]: (input: TaskboardContract.TaskboardNoteInput) =>
+    taskboard.note(input),
+  [RpcContract.WS_METHODS.taskboardPark]: (input: TaskboardContract.TaskboardParkInput) =>
+    taskboard.park(input),
+  [RpcContract.WS_METHODS.taskboardClose]: (input: TaskboardContract.TaskboardCloseInput) =>
+    taskboard.close(input),
+  [RpcContract.WS_METHODS.taskboardReopen]: (input: TaskboardContract.TaskboardReopenInput) =>
+    taskboard.reopen(input),
+  [RpcContract.WS_METHODS.taskboardDelete]: (input: TaskboardContract.TaskboardRef) =>
+    taskboard.delete(input),
+  [RpcContract.WS_METHODS.taskboardLinkAdd]: (
+    input: TaskboardContract.TaskboardLinkMutationInput,
+  ) => taskboard.linkAdd(input),
+  [RpcContract.WS_METHODS.taskboardLinkRemove]: (
+    input: TaskboardContract.TaskboardLinkMutationInput,
+  ) => taskboard.linkRemove(input),
+  [RpcContract.WS_METHODS.taskboardSubscribe]: () => taskboard.subscribe(),
 });
 
 export const layer = Layer.effect(TaskboardService, make);

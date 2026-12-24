@@ -1,13 +1,16 @@
-import * as C from "@t3tools/contracts";
+import * as OrchestratorMcpContract from "@t3tools/contracts/orchestratorMcp";
+import * as TaskboardContract from "@t3tools/contracts/taskboard";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Taskboard from "../../../taskboard/TaskboardService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
 
 const shared = {
-  failure: C.OrchestratorMcpFailure,
+  failure: OrchestratorMcpContract.OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
     Taskboard.TaskboardService,
@@ -16,10 +19,11 @@ const shared = {
     ThreadManagement.ThreadManagementService,
   ],
 };
-const environmentId = C.OrchestratorMcpEnvironmentTarget;
-const { targetEnvironmentId: _targetEnvironmentId, ...listFields } = C.TaskboardListInput.fields;
-const id = { id: C.TaskboardRef.fields.id, environmentId };
-const message = C.TaskboardNoteInput.fields.message;
+const environmentId = OrchestratorMcpContract.OrchestratorMcpEnvironmentTarget;
+const { targetEnvironmentId: _targetEnvironmentId, ...listFields } =
+  TaskboardContract.TaskboardListInput.fields;
+const id = { id: TaskboardContract.TaskboardRef.fields.id, environmentId };
+const message = TaskboardContract.TaskboardNoteInput.fields.message;
 const nextStep = Schema.optional(Schema.String);
 const prUrl = Schema.optional(Schema.String);
 const commitSha = Schema.optional(Schema.String);
@@ -28,13 +32,13 @@ export const TaskboardToolkit = Toolkit.make(
     ...shared,
     description: "List local taskboard cards and status counts. Defaults to active tasks.",
     parameters: Schema.Struct({ ...listFields, environmentId }),
-    success: C.TaskboardSnapshot,
+    success: TaskboardContract.TaskboardSnapshot,
   }),
   Tool.make("taskboard_show", {
     ...shared,
     description: "Read a task and its relay timeline.",
     parameters: Schema.Struct(id),
-    success: C.TaskboardDetail,
+    success: TaskboardContract.TaskboardDetail,
   }),
   Tool.make("taskboard_create", {
     ...shared,
@@ -42,22 +46,22 @@ export const TaskboardToolkit = Toolkit.make(
       "Create a task for work that spans sessions. Supports @repo title quick entry. Main sessions only.",
     parameters: Schema.Struct({
       environmentId,
-      title: C.TaskboardCreateInput.fields.title,
+      title: TaskboardContract.TaskboardCreateInput.fields.title,
       description: Schema.optional(Schema.String),
       repo: Schema.optional(Schema.String),
       projectId: Schema.optional(Schema.String),
-      canvasId: C.TaskboardCreateInput.fields.canvasId,
-      status: C.TaskboardCreateInput.fields.status,
+      canvasId: TaskboardContract.TaskboardCreateInput.fields.canvasId,
+      status: TaskboardContract.TaskboardCreateInput.fields.status,
       nextStep,
     }),
-    success: C.TaskboardDetail,
+    success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_claim", {
     ...shared,
     description:
       "Claim a task as this main session. A new session records a handoff; repeated claims are idempotent unless a message is supplied.",
     parameters: Schema.Struct({ ...id, message: Schema.optional(Schema.String), nextStep }),
-    success: C.TaskboardDetail,
+    success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_commit", {
     ...shared,
@@ -70,20 +74,20 @@ export const TaskboardToolkit = Toolkit.make(
       commitSha,
       repo: Schema.optional(Schema.String),
     }),
-    success: C.TaskboardDetail,
+    success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_note", {
     ...shared,
     description:
       "Append a task note and optionally update its next step or PR. Main sessions only.",
     parameters: Schema.Struct({ ...id, message, nextStep, prUrl }),
-    success: C.TaskboardDetail,
+    success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_park", {
     ...shared,
     description: "Park a task with a reason and next step. Main sessions only.",
     parameters: Schema.Struct({ ...id, reason: Schema.optional(Schema.String), nextStep }),
-    success: C.TaskboardDetail,
+    success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_close", {
     ...shared,
@@ -91,17 +95,20 @@ export const TaskboardToolkit = Toolkit.make(
       "Close a task with a summary, optional PR and commit. Records this session automatically. Main sessions only.",
     parameters: Schema.Struct({
       ...id,
-      summary: C.TaskboardCloseInput.fields.summary,
+      summary: TaskboardContract.TaskboardCloseInput.fields.summary,
       prUrl,
       commitSha,
     }),
-    success: C.TaskboardDetail,
+    success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_reopen", {
     ...shared,
     description: "Reopen a task as todo or doing. Main sessions only.",
-    parameters: Schema.Struct({ ...id, status: C.TaskboardReopenInput.fields.status }),
-    success: C.TaskboardDetail,
+    parameters: Schema.Struct({
+      ...id,
+      status: TaskboardContract.TaskboardReopenInput.fields.status,
+    }),
+    success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_link_add", {
     ...shared,
@@ -109,19 +116,19 @@ export const TaskboardToolkit = Toolkit.make(
       "Link two tasks with a relationship (depends_on, mutual, or related). Main sessions only.",
     parameters: Schema.Struct({
       ...id,
-      targetId: C.TaskboardLinkMutationInput.fields.targetId,
-      kind: C.TaskboardLinkKind,
+      targetId: TaskboardContract.TaskboardLinkMutationInput.fields.targetId,
+      kind: TaskboardContract.TaskboardLinkKind,
     }),
-    success: C.TaskboardDetail,
+    success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_link_remove", {
     ...shared,
     description: "Remove a link between two tasks. Main sessions only.",
     parameters: Schema.Struct({
       ...id,
-      targetId: C.TaskboardLinkMutationInput.fields.targetId,
-      kind: C.TaskboardLinkKind,
+      targetId: TaskboardContract.TaskboardLinkMutationInput.fields.targetId,
+      kind: TaskboardContract.TaskboardLinkKind,
     }),
-    success: C.TaskboardDetail,
+    success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
 );

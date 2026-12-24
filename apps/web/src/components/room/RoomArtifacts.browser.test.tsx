@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type ProjectRoomSnapshot } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectRoomSnapshot } from "@t3tools/contracts/room";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";

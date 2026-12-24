@@ -184,10 +184,7 @@ export const CanvasImageNode = memo(function CanvasImageNode({
               {node.id}
             </span>
             {node.createdBy === "agent" ? (
-              <BotIcon
-                aria-label={gt`Created by agent`}
-                className="size-3 shrink-0 text-primary"
-              />
+              <BotIcon aria-label={gt`Created by agent`} className="size-3 shrink-0 text-primary" />
             ) : null}
           </div>
 

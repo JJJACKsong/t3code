@@ -1,4 +1,4 @@
-import type { ProjectRoomSeatView } from "@t3tools/contracts";
+import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
 
 export {
   countOwnerUnreadSummaries,

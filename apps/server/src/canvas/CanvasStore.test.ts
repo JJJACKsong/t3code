@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as C from "@t3tools/contracts";
+import * as CanvasContract from "@t3tools/contracts/canvas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -133,7 +133,7 @@ describe("CanvasStore", () => {
           } = yield* store.create({ title: "Other" });
           yield* store.batchMutate({ id: otherId, nodes: [{ id: "foreign", title: "Foreign" }] });
           const before = yield* store.get({ id });
-          const invalidBatches: C.CanvasBatchMutateInput[] = [
+          const invalidBatches: CanvasContract.CanvasBatchMutateInput[] = [
             { id, nodes: [{ id: "g1", parentId: "g2" }] },
             { id, nodes: [{ id: "g1", parentId: "g1" }] },
             { id, nodes: [{ id: "n1", parentId: "n1" }] },

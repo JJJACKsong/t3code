@@ -1,12 +1,11 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
   emptyTaskboardLinkSummary,
-  type PeerLinkSummary,
   type TaskboardEvent,
   type TaskboardTask,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/taskboard";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";

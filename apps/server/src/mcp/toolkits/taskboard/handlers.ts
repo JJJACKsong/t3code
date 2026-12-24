@@ -1,4 +1,6 @@
-import * as C from "@t3tools/contracts";
+import * as TaskboardContract from "@t3tools/contracts/taskboard";
+import * as OrchestratorMcpContract from "@t3tools/contracts/orchestratorMcp";
+import * as OrchestrationV2Contract from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Taskboard from "../../../taskboard/TaskboardService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -6,15 +8,15 @@ import * as Invocation from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { TaskboardToolkit } from "./tools.ts";
 
-const mapError = (error: C.TaskboardError) =>
-  new C.OrchestratorMcpFailure({
+const mapError = (error: TaskboardContract.TaskboardError) =>
+  new OrchestratorMcpContract.OrchestratorMcpFailure({
     code: error.reason === "storage" ? "orchestration_error" : "invalid_request",
     message: error.message,
   });
 const caller = Effect.fn("TaskboardMcp.caller")(function* (requireThread = false) {
   const scope = yield* Invocation.McpInvocationContext;
   if (scope.thread?.subagent === true)
-    return yield* new C.OrchestratorMcpFailure({
+    return yield* new OrchestratorMcpContract.OrchestratorMcpFailure({
       code: "capability_denied",
       message: "Subagents cannot write taskboard records; the main session owns the task timeline.",
     });
@@ -29,20 +31,20 @@ const caller = Effect.fn("TaskboardMcp.caller")(function* (requireThread = false
       ),
       Effect.mapError(
         () =>
-          new C.OrchestratorMcpFailure({
+          new OrchestratorMcpContract.OrchestratorMcpFailure({
             code: "orchestration_error",
             message: "Could not read the calling thread.",
           }),
       ),
     );
     if (thread === null || thread.deletedAt !== null) {
-      return yield* new C.OrchestratorMcpFailure({
+      return yield* new OrchestratorMcpContract.OrchestratorMcpFailure({
         code: "thread_not_found",
         message: "The calling thread could not be verified for taskboard writes.",
       });
     }
-    if (C.isDelegatedAppThread(thread)) {
-      return yield* new C.OrchestratorMcpFailure({
+    if (OrchestrationV2Contract.isDelegatedAppThread(thread)) {
+      return yield* new OrchestratorMcpContract.OrchestratorMcpFailure({
         code: "capability_denied",
         message:
           "Subagents cannot write taskboard records; the main session owns the task timeline.",
@@ -57,14 +59,14 @@ const caller = Effect.fn("TaskboardMcp.caller")(function* (requireThread = false
     };
   }
   if (!scope.client) {
-    return yield* new C.OrchestratorMcpFailure({
+    return yield* new OrchestratorMcpContract.OrchestratorMcpFailure({
       code: "capability_denied",
       message: "Taskboard writes require a verified main thread or authenticated client.",
     });
   }
   const sender = scope.client.linked === true ? scope.client.senderThread : undefined;
   if (requireThread && !sender)
-    return yield* new C.OrchestratorMcpFailure({
+    return yield* new OrchestratorMcpContract.OrchestratorMcpFailure({
       code: "invalid_request",
       message: "Claiming a task requires a calling thread context.",
     });

@@ -1,4 +1,4 @@
-import type { TaskboardTask } from "@t3tools/contracts";
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import { T, useGT, Var } from "gt-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";

@@ -1,4 +1,5 @@
-import type { EnvironmentId, TaskboardEvent, TaskboardTask } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardEvent, TaskboardTask } from "@t3tools/contracts/taskboard";
 import * as Clipboard from "expo-clipboard";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";

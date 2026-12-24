@@ -1,7 +1,9 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { MessageId, RunId, ScopedThreadRef } from "@t3tools/contracts";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { waitForSettledValue } from "../chat/citationProcedure";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";

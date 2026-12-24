@@ -1,4 +1,5 @@
-import type { EnvironmentId, TaskboardEvent, TaskboardTask } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardEvent, TaskboardTask } from "@t3tools/contracts/taskboard";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,

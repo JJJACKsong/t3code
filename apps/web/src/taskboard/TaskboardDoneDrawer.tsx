@@ -5,7 +5,8 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, TaskboardTask } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ArrowUpRightIcon, RotateCcwIcon, SearchIcon, XIcon } from "lucide-react";
 import { useContext, useState } from "react";

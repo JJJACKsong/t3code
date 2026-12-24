@@ -1,16 +1,14 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type OrchestrationV2ThreadTokenAnalytics,
-  type ThreadTokenAggregateSummary,
-  type ThreadTokenAnalyticsNode,
-  type ThreadTokenModelBreakdown,
-  type ThreadTokenTurnEntry,
-  type UsageTokenTotals,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ThreadTokenAnalytics,
+  ThreadTokenAggregateSummary,
+  ThreadTokenAnalyticsNode,
+  ThreadTokenModelBreakdown,
+  ThreadTokenTurnEntry,
+  UsageTokenTotals,
+} from "@t3tools/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

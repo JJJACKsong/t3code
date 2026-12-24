@@ -5,7 +5,7 @@ import type {
   CanvasEdgeInput,
   CanvasNode,
   CanvasNodeInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/canvas";
 
 export type CanvasGraph = Pick<CanvasDetail, "nodes" | "edges">;
 export type CanvasPatch = Pick<

@@ -1,11 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  TaskboardDetail,
-  TaskboardSnapshot,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TaskboardDetail, TaskboardSnapshot } from "@t3tools/contracts/taskboard";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
@@ -17,7 +13,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Access from "../../McpToolAccess.ts";
 import * as Handlers from "./handlers.ts";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
 import * as Testkit from "../../McpToolAccess.testkit.ts";

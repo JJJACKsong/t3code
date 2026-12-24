@@ -2,17 +2,15 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
   emptyTaskboardLinkSummary,
   type TaskboardEvent,
   type TaskboardSnapshot,
   type TaskboardTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/taskboard";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 

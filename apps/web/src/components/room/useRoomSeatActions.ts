@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectRoomSeatView, RoomId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectRoomSeatView, RoomId } from "@t3tools/contracts/room";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

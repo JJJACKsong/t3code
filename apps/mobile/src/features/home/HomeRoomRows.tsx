@@ -28,7 +28,8 @@ import {
   THREAD_LIST_ROW_CONTENT_CLASS_NAME,
   type ThreadListCardGroupPosition,
 } from "../threads/thread-list-row-appearance";
-import { resolveThreadListRowStatus, threadHasUnseenCompletion } from "../threads/threadList";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import { threadHasUnseenCompletion } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeSection } from "./homeGroupFirstList";
 
 const MAX_PROJECT_BADGES = 3;

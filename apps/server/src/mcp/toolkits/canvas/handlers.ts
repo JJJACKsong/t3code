@@ -1,4 +1,5 @@
-import * as C from "@t3tools/contracts";
+import * as CanvasContract from "@t3tools/contracts/canvas";
+import * as OrchestratorMcpContract from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Canvas from "../../../canvas/CanvasService.ts";
@@ -6,16 +7,16 @@ import * as Invocation from "../../McpInvocationContext.ts";
 import * as Access from "../../McpToolAccess.ts";
 import { CanvasToolkit } from "./tools.ts";
 
-const isCanvasError = Schema.is(C.CanvasError);
-const mapError = (error: C.CanvasError) =>
-  new C.OrchestratorMcpFailure({
+const isCanvasError = Schema.is(CanvasContract.CanvasError);
+const mapError = (error: CanvasContract.CanvasError) =>
+  new OrchestratorMcpContract.OrchestratorMcpFailure({
     code: error.reason === "storage" ? "orchestration_error" : "invalid_request",
     message: error.message,
   });
 const writable = Effect.fn("CanvasMcp.writable")(function* () {
   const scope = yield* Invocation.McpInvocationContext;
   if (scope.thread?.subagent === true)
-    return yield* new C.OrchestratorMcpFailure({
+    return yield* new OrchestratorMcpContract.OrchestratorMcpFailure({
       code: "capability_denied",
       message: "Subagents cannot write canvases; the main session owns the thinking graph.",
     });
@@ -41,7 +42,10 @@ export const layer = Access.toLayer(CanvasToolkit, {
       Effect.flatMap((s) => s.get(input)),
       Effect.map((detail) => {
         if (input.includeGeometry)
-          return { ...detail, markdown: C.renderCanvasMarkdown(detail, { includeGeometry: true }) };
+          return {
+            ...detail,
+            markdown: CanvasContract.renderCanvasMarkdown(detail, { includeGeometry: true }),
+          };
         const { viewport: _viewport, ...canvas } = detail.canvas;
         return {
           ...detail,

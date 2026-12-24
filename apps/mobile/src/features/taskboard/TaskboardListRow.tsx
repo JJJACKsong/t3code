@@ -1,4 +1,5 @@
-import type { EnvironmentId, TaskboardTask } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 

@@ -1,4 +1,4 @@
-import type { CanvasImageAnnotation } from "@t3tools/contracts";
+import type { CanvasImageAnnotation } from "@t3tools/contracts/canvas";
 import { memo, type PointerEvent } from "react";
 import { ANNOTATION_COLOR_HEX } from "./CanvasPresentation";
 import {

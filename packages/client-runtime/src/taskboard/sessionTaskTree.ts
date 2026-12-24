@@ -1,14 +1,12 @@
 import {
   isOrchestrationV2WorkActive,
-  type EnvironmentId,
-  type NodeId,
-  type OrchestrationProjectShell,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
-  type TaskboardTask,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import * as DateTime from "effect/DateTime";
 import { matchTasksForThread } from "./logic.ts";
 

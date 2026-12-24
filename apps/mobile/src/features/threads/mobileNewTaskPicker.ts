@@ -1,7 +1,8 @@
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
 export interface MobileNewTaskPickerEnvironment {
   readonly environmentId: EnvironmentId;

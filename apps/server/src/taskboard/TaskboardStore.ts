@@ -1,4 +1,4 @@
-import * as C from "@t3tools/contracts";
+import * as TaskboardContract from "@t3tools/contracts/taskboard";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -11,27 +11,33 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ServerConfig from "../config.ts";
 
 type Mutation =
-  | { kind: "create"; input: C.TaskboardCreateInput }
-  | { kind: "update"; input: C.TaskboardUpdateInput }
-  | { kind: "reorder"; input: C.TaskboardReorderInput }
-  | { kind: "claim"; input: C.TaskboardClaimInput }
-  | { kind: "commit"; input: C.TaskboardCommitInput }
-  | { kind: "note"; input: C.TaskboardNoteInput }
-  | { kind: "park"; input: C.TaskboardParkInput }
-  | { kind: "close"; input: C.TaskboardCloseInput }
-  | { kind: "reopen"; input: C.TaskboardReopenInput }
-  | { kind: "linkAdd"; input: C.TaskboardLinkMutationInput }
-  | { kind: "linkRemove"; input: C.TaskboardLinkMutationInput };
-type RawTaskRow = Omit<C.TaskboardTask, "linkSummary">;
+  | { kind: "create"; input: TaskboardContract.TaskboardCreateInput }
+  | { kind: "update"; input: TaskboardContract.TaskboardUpdateInput }
+  | { kind: "reorder"; input: TaskboardContract.TaskboardReorderInput }
+  | { kind: "claim"; input: TaskboardContract.TaskboardClaimInput }
+  | { kind: "commit"; input: TaskboardContract.TaskboardCommitInput }
+  | { kind: "note"; input: TaskboardContract.TaskboardNoteInput }
+  | { kind: "park"; input: TaskboardContract.TaskboardParkInput }
+  | { kind: "close"; input: TaskboardContract.TaskboardCloseInput }
+  | { kind: "reopen"; input: TaskboardContract.TaskboardReopenInput }
+  | { kind: "linkAdd"; input: TaskboardContract.TaskboardLinkMutationInput }
+  | { kind: "linkRemove"; input: TaskboardContract.TaskboardLinkMutationInput };
+type RawTaskRow = Omit<TaskboardContract.TaskboardTask, "linkSummary">;
 export class TaskboardStore extends Context.Service<
   TaskboardStore,
   {
     readonly list: (
-      input: C.TaskboardListInput,
-    ) => Effect.Effect<C.TaskboardSnapshot, C.TaskboardError>;
-    readonly get: (input: C.TaskboardRef) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
-    readonly mutate: (mutation: Mutation) => Effect.Effect<C.TaskboardDetail, C.TaskboardError>;
-    readonly delete: (input: C.TaskboardRef) => Effect.Effect<void, C.TaskboardError>;
+      input: TaskboardContract.TaskboardListInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardSnapshot, TaskboardContract.TaskboardError>;
+    readonly get: (
+      input: TaskboardContract.TaskboardRef,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
+    readonly mutate: (
+      mutation: Mutation,
+    ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
+    readonly delete: (
+      input: TaskboardContract.TaskboardRef,
+    ) => Effect.Effect<void, TaskboardContract.TaskboardError>;
   }
 >()("t3/taskboard/TaskboardStore") {}
 
@@ -61,20 +67,22 @@ const selectTask = `SELECT ${Object.entries(taskColumns)
   .join(", ")},
   (SELECT COUNT(*) FROM task_events e WHERE e.task_id=t.id AND e.kind IN ('claim','handoff')) AS "relayCount",
   (SELECT COUNT(*) FROM task_events e WHERE e.task_id=t.id AND e.kind='commit') AS "commitCount" FROM tasks t`;
-const isTaskboardError = Schema.is(C.TaskboardError);
+const isTaskboardError = Schema.is(TaskboardContract.TaskboardError);
 const storageError = (cause: unknown) =>
-  isTaskboardError(cause) ? cause : new C.TaskboardError({ reason: "storage", cause });
+  isTaskboardError(cause)
+    ? cause
+    : new TaskboardContract.TaskboardError({ reason: "storage", cause });
 // RPC clients need the failure category, not the rejected input or full schema.
 const invalidInput = (cause: Schema.SchemaError) =>
-  new C.TaskboardError({
+  new TaskboardContract.TaskboardError({
     reason: "invalid_input",
     cause: { _tag: cause._tag, issue: cause.issue._tag },
   });
-const decodeRef = Schema.decodeEffect(C.TaskboardRef);
-const decodeList = Schema.decodeEffect(C.TaskboardListInput);
+const decodeRef = Schema.decodeEffect(TaskboardContract.TaskboardRef);
+const decodeList = Schema.decodeEffect(TaskboardContract.TaskboardListInput);
 const summarizeTaskLinks = (
-  links: ReadonlyArray<C.TaskboardLinkedTask>,
-): C.TaskboardLinkSummary => {
+  links: ReadonlyArray<TaskboardContract.TaskboardLinkedTask>,
+): TaskboardContract.TaskboardLinkSummary => {
   const unresolvedBlockerIds: number[] = [];
   const mutualIds: number[] = [];
   let blockedByCount = 0;
@@ -109,17 +117,38 @@ const summarizeTaskLinks = (
 };
 const decodeMutation = Schema.decodeEffect(
   Schema.Union([
-    Schema.Struct({ kind: Schema.Literal("create"), input: C.TaskboardCreateInput }),
-    Schema.Struct({ kind: Schema.Literal("update"), input: C.TaskboardUpdateInput }),
-    Schema.Struct({ kind: Schema.Literal("reorder"), input: C.TaskboardReorderInput }),
-    Schema.Struct({ kind: Schema.Literal("claim"), input: C.TaskboardClaimInput }),
-    Schema.Struct({ kind: Schema.Literal("commit"), input: C.TaskboardCommitInput }),
-    Schema.Struct({ kind: Schema.Literal("note"), input: C.TaskboardNoteInput }),
-    Schema.Struct({ kind: Schema.Literal("park"), input: C.TaskboardParkInput }),
-    Schema.Struct({ kind: Schema.Literal("close"), input: C.TaskboardCloseInput }),
-    Schema.Struct({ kind: Schema.Literal("reopen"), input: C.TaskboardReopenInput }),
-    Schema.Struct({ kind: Schema.Literal("linkAdd"), input: C.TaskboardLinkMutationInput }),
-    Schema.Struct({ kind: Schema.Literal("linkRemove"), input: C.TaskboardLinkMutationInput }),
+    Schema.Struct({
+      kind: Schema.Literal("create"),
+      input: TaskboardContract.TaskboardCreateInput,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("update"),
+      input: TaskboardContract.TaskboardUpdateInput,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("reorder"),
+      input: TaskboardContract.TaskboardReorderInput,
+    }),
+    Schema.Struct({ kind: Schema.Literal("claim"), input: TaskboardContract.TaskboardClaimInput }),
+    Schema.Struct({
+      kind: Schema.Literal("commit"),
+      input: TaskboardContract.TaskboardCommitInput,
+    }),
+    Schema.Struct({ kind: Schema.Literal("note"), input: TaskboardContract.TaskboardNoteInput }),
+    Schema.Struct({ kind: Schema.Literal("park"), input: TaskboardContract.TaskboardParkInput }),
+    Schema.Struct({ kind: Schema.Literal("close"), input: TaskboardContract.TaskboardCloseInput }),
+    Schema.Struct({
+      kind: Schema.Literal("reopen"),
+      input: TaskboardContract.TaskboardReopenInput,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("linkAdd"),
+      input: TaskboardContract.TaskboardLinkMutationInput,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("linkRemove"),
+      input: TaskboardContract.TaskboardLinkMutationInput,
+    }),
   ]),
 );
 const make = Effect.gen(function* () {
@@ -159,7 +188,7 @@ const make = Effect.gen(function* () {
   yield* sql`CREATE TABLE IF NOT EXISTS taskboard_revision (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)`;
   yield* sql`INSERT OR IGNORE INTO taskboard_revision VALUES (1, 0)`;
   const getTaskLinks = Effect.fn("TaskboardStore.getTaskLinks")(function* (id: number) {
-    return yield* sql<C.TaskboardLinkedTask>`
+    return yield* sql<TaskboardContract.TaskboardLinkedTask>`
       SELECT
         CASE WHEN l.from_id = ${id} THEN l.to_id ELSE l.from_id END AS "taskId",
         l.kind,
@@ -184,17 +213,20 @@ const make = Effect.gen(function* () {
   });
   const getTask = Effect.fn("TaskboardStore.getTask")(function* (id: number) {
     const rows = yield* sql.unsafe<RawTaskRow>(`${selectTask} WHERE t.id = ?`, [id]);
-    if (!rows[0]) return yield* new C.TaskboardError({ reason: "not_found" });
+    if (!rows[0]) return yield* new TaskboardContract.TaskboardError({ reason: "not_found" });
     return rows[0];
   });
   const get = Effect.fn("TaskboardStore.get")(
-    function* (input: C.TaskboardRef) {
+    function* (input: TaskboardContract.TaskboardRef) {
       yield* decodeRef(input).pipe(Effect.mapError(invalidInput));
       const rawTask = yield* getTask(input.id);
       const links = yield* getTaskLinks(input.id);
-      const task: C.TaskboardTask = { ...rawTask, linkSummary: summarizeTaskLinks(links) };
+      const task: TaskboardContract.TaskboardTask = {
+        ...rawTask,
+        linkSummary: summarizeTaskLinks(links),
+      };
       const events =
-        yield* sql<C.TaskboardEvent>`SELECT id, task_id AS "taskId", kind, actor, thread_id AS "threadId",
+        yield* sql<TaskboardContract.TaskboardEvent>`SELECT id, task_id AS "taskId", kind, actor, thread_id AS "threadId",
       thread_title AS "threadTitle", env_id AS "envId", repo, commit_sha AS "commitSha", pr_url AS "prUrl", message,
       created_at AS "createdAt" FROM task_events WHERE task_id=${input.id} ORDER BY id`;
       return { task, events, links };
@@ -203,14 +235,14 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError),
   );
   const list = Effect.fn("TaskboardStore.list")(
-    function* (input: C.TaskboardListInput) {
+    function* (input: TaskboardContract.TaskboardListInput) {
       yield* decodeList(input).pipe(Effect.mapError(invalidInput));
       const rawTasks = yield* sql.unsafe<RawTaskRow>(`${selectTask} ORDER BY t.sort_order, t.id`);
       const linkRows = yield* sql<{
         fromId: number;
         toId: number;
-        kind: C.TaskboardLinkKind;
-        toStatus: C.TaskboardStatus;
+        kind: TaskboardContract.TaskboardLinkKind;
+        toStatus: TaskboardContract.TaskboardStatus;
       }>`SELECT l.from_id AS "fromId", l.to_id AS "toId", l.kind, t_to.status AS "toStatus"
         FROM task_links l
         JOIN tasks t_to ON t_to.id = l.to_id`;
@@ -258,9 +290,9 @@ const make = Effect.gen(function* () {
           ensureBuilder(row.toId).relatedCount += 1;
         }
       }
-      const tasks: C.TaskboardTask[] = rawTasks.map((raw) => {
+      const tasks: TaskboardContract.TaskboardTask[] = rawTasks.map((raw) => {
         const builder = summaryBuilders.get(raw.id);
-        if (!builder) return { ...raw, linkSummary: C.emptyTaskboardLinkSummary() };
+        if (!builder) return { ...raw, linkSummary: TaskboardContract.emptyTaskboardLinkSummary() };
         builder.unresolvedBlockerIds.sort((a, b) => a - b);
         builder.mutualIds.sort((a, b) => a - b);
         return { ...raw, linkSummary: builder };
@@ -300,8 +332,8 @@ const make = Effect.gen(function* () {
   });
   const event = Effect.fn("TaskboardStore.event")(function* (
     taskId: number,
-    kind: C.TaskboardEvent["kind"],
-    input: C.TaskboardEventContext & {
+    kind: TaskboardContract.TaskboardEvent["kind"],
+    input: TaskboardContract.TaskboardEventContext & {
       repo?: string | undefined;
       commitSha?: string | undefined;
       prUrl?: string | undefined;
@@ -315,7 +347,7 @@ const make = Effect.gen(function* () {
   });
   const applyUpdate = Effect.fn("TaskboardStore.applyUpdate")(function* (
     task: RawTaskRow,
-    input: C.TaskboardUpdateInput,
+    input: TaskboardContract.TaskboardUpdateInput,
     at: string,
   ) {
     const next = {
@@ -331,8 +363,9 @@ const make = Effect.gen(function* () {
       Object.assign(
         next,
         yield* Effect.try({
-          try: () => C.parseTaskboardQuickEntry(input.title!, input.repo ?? task.repo),
-          catch: () => new C.TaskboardError({ reason: "invalid_input" }),
+          try: () =>
+            TaskboardContract.parseTaskboardQuickEntry(input.title!, input.repo ?? task.repo),
+          catch: () => new TaskboardContract.TaskboardError({ reason: "invalid_input" }),
         }),
       );
     if (input.status !== undefined && input.status !== task.status) {
@@ -357,7 +390,7 @@ const make = Effect.gen(function* () {
       if (mutation.kind === "linkAdd" || mutation.kind === "linkRemove") {
         const input = mutation.input;
         if (input.id === input.targetId) {
-          return yield* new C.TaskboardError({ reason: "invalid_input" });
+          return yield* new TaskboardContract.TaskboardError({ reason: "invalid_input" });
         }
         yield* getTask(input.id);
         yield* getTask(input.targetId);
@@ -377,7 +410,7 @@ const make = Effect.gen(function* () {
             SELECT 1 AS hit FROM reach WHERE id = ${fromId} LIMIT 1
           `;
           if (cycle.length > 0) {
-            return yield* new C.TaskboardError({ reason: "invalid_input" });
+            return yield* new TaskboardContract.TaskboardError({ reason: "invalid_input" });
           }
         }
         const existing = yield* sql<{ hit: number }>`
@@ -399,8 +432,8 @@ const make = Effect.gen(function* () {
       if (mutation.kind === "create") {
         const input = mutation.input;
         const parsed = yield* Effect.try({
-          try: () => C.parseTaskboardQuickEntry(input.title, input.repo),
-          catch: () => new C.TaskboardError({ reason: "invalid_input" }),
+          try: () => TaskboardContract.parseTaskboardQuickEntry(input.title, input.repo),
+          catch: () => new TaskboardContract.TaskboardError({ reason: "invalid_input" }),
         });
         const rows = yield* sql<{
           id: number;
@@ -427,7 +460,7 @@ const make = Effect.gen(function* () {
               new Set(input.orderedIds).size !== expected.size ||
               input.orderedIds.some((n) => !expected.has(n))
             )
-              return yield* new C.TaskboardError({ reason: "invalid_input" });
+              return yield* new TaskboardContract.TaskboardError({ reason: "invalid_input" });
             yield* applyUpdate(task, { ...input }, at);
             for (const [index, taskId] of input.orderedIds.entries())
               yield* sql`UPDATE tasks SET sort_order=${index * 10}, updated_at=${at} WHERE id=${taskId}`;
@@ -503,7 +536,7 @@ const make = Effect.gen(function* () {
               (task.status === "done" ||
                 (task.currentThreadId && task.currentThreadId !== expected))
             ) {
-              return yield* new C.TaskboardError({ reason: "invalid_input" });
+              return yield* new TaskboardContract.TaskboardError({ reason: "invalid_input" });
             }
             next.status = "done";
             next.closeSummary = input.summary;
@@ -533,7 +566,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError),
   );
   const remove = Effect.fn("TaskboardStore.delete")(
-    function* (input: C.TaskboardRef) {
+    function* (input: TaskboardContract.TaskboardRef) {
       yield* get(input);
       yield* sql`DELETE FROM tasks WHERE id=${input.id}`;
       yield* sql`UPDATE taskboard_revision SET revision=revision+1 WHERE id=1`;

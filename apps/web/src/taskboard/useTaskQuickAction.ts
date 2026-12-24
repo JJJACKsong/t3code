@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, TaskboardTask } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import { useGT } from "gt-react";
 import { useContext } from "react";
 

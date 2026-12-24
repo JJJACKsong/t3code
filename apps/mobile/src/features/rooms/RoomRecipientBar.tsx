@@ -1,4 +1,5 @@
-import type { ProjectRoomSeatView, RoomSeatId, ThreadId } from "@t3tools/contracts";
+import type { ProjectRoomSeatView, RoomSeatId } from "@t3tools/contracts/room";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";

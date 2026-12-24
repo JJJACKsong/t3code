@@ -1,15 +1,13 @@
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import type {
-  AssetResource,
-  ScopedThreadRef,
-  EnvironmentId,
-  OrchestrationV2ConversationMessage,
-  RunId,
   ProjectRoomArtifactRef,
   ProjectRoomPendingRequestRef,
   ProjectRoomSeatView,
   ProjectRoomSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { T, useGT } from "gt-react";
 import {

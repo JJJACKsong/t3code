@@ -1,14 +1,8 @@
-import {
-  AuthOrchestrationOperateScope,
-  normalizeRoomHandle,
-  type EnvironmentId,
-  type ProjectId,
-  type ProviderInstanceId,
-  type RoomId,
-  type RoomWorkspaceMode,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { normalizeRoomHandle, type RoomId, type RoomWorkspaceMode } from "@t3tools/contracts/room";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {

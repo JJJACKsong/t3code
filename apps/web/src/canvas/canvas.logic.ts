@@ -13,8 +13,8 @@ import {
   type CanvasNode,
   type CanvasNodeColor,
   type CanvasNodeKind,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/canvas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Edge, Node } from "@xyflow/react";
 
 export const GROUP_PADDING_TOP = 64;

@@ -1,11 +1,10 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  type ProviderDriverKind,
-  type ThreadTokenAnalyticsNode,
-  type ThreadTokenModelBreakdown,
-  type ThreadTokenTurnEntry,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  ThreadTokenAnalyticsNode,
+  ThreadTokenModelBreakdown,
+  ThreadTokenTurnEntry,
+} from "@t3tools/contracts/usage";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import {
   formatCount,

@@ -2,16 +2,18 @@ import {
   EnvironmentId,
   IsoDateTime,
   ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   RoomEntryId,
   RoomHandle,
   RoomId,
   RoomSeatId,
-  RunId,
-  ThreadId,
   type ProjectRoomEntry,
   type ProjectRoomSeatView,
   type ProjectRoomSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";

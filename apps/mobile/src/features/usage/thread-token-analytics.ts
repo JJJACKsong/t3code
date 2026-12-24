@@ -6,7 +6,7 @@ import type {
   ThreadTokenModelBreakdown,
   ThreadTokenTurnEntry,
   UsageTokenTotals,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { formatRmbFromUsd, formatTokens } from "@t3tools/shared/usageFormat";
 
 export type ThreadTokenAnalyticsScope = "all" | "self" | "subagents";

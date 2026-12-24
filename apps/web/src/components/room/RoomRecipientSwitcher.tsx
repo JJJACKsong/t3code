@@ -1,11 +1,10 @@
-import {
-  type EnvironmentId,
-  type ProjectRoomSeatView,
-  type RoomId,
-  type RoomSeatId,
-  type RoomSeatState,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectRoomSeatView,
+  RoomId,
+  RoomSeatId,
+  RoomSeatState,
+} from "@t3tools/contracts/room";
 import { T, useGT, Var } from "gt-react";
 import { AtSignIcon } from "lucide-react";
 

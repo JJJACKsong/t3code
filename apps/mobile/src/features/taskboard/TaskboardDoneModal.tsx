@@ -5,7 +5,8 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, TaskboardTask } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useContext, useState } from "react";
 import { Modal, Pressable, ScrollView, View } from "react-native";

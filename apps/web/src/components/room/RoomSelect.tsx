@@ -1,4 +1,4 @@
-import type { RoomDispatchContextMode } from "@t3tools/contracts";
+import type { RoomDispatchContextMode } from "@t3tools/contracts/room";
 import type { useGT } from "gt-react";
 
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

@@ -43,7 +43,8 @@ export function getThreadListNewBranchMenuTitle(
   return resolve(msg("New thread on branch"));
 }
 
-export type ThreadListCardGroupPosition = "solo" | "first" | "middle" | "last";
+import type { ThreadListCardGroupPosition } from "@t3tools/client-runtime/state/thread-list";
+export type { ThreadListCardGroupPosition };
 
 export function getThreadListRowAppearance(
   theme: MobileThemeVariables,

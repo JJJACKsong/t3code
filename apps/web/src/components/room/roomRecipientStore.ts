@@ -1,4 +1,5 @@
-import type { EnvironmentId, RoomId, RoomSeatId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { RoomId, RoomSeatId } from "@t3tools/contracts/room";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 

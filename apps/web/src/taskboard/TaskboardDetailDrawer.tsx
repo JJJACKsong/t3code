@@ -9,16 +9,16 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TaskboardDetail,
   TaskboardEvent,
   TaskboardLinkKind,
   TaskboardLinkedTask,
   TaskboardStatus,
   TaskboardTask,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/taskboard";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, type Msg, T, useGT, Var, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,

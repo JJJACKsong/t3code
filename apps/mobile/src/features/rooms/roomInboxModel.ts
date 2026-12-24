@@ -14,7 +14,7 @@ import {
   type RoomTimelineSystemItem,
   type SidebarRoomGroupingProjection,
 } from "@t3tools/client-runtime/room-inbox";
-import type { ProjectRoomSnapshot, ProjectRoomSummary } from "@t3tools/contracts";
+import type { ProjectRoomSnapshot, ProjectRoomSummary } from "@t3tools/contracts/room";
 
 export {
   countOwnerUnreadSummaries,

@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
+import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  IsoDateTime,
-  ProjectId,
   RoomEntryId,
   RoomHandle,
   RoomId,
   RoomSeatId,
-  ThreadId,
   type ProjectRoomEntry,
   type ProjectRoomSeatView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
 
 import {
   countOwnerUnreadSummaries,

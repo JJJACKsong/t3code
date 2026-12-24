@@ -4,6 +4,10 @@ import {
   EnvironmentId,
   IsoDateTime,
   ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   ProjectRoom,
   type ProjectRoomArtifactRef,
   ProjectRoomEntry,
@@ -20,11 +24,9 @@ import {
   RoomVisibility,
   RoomWakePolicy,
   RoomWorkspaceMode,
-  RunId,
   type SeatHandoffCard,
   type SeatHandoffCardInput,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

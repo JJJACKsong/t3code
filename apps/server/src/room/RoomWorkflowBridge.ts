@@ -1,19 +1,20 @@
 import {
   IsoDateTime,
+  type EnvironmentId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   ProjectRoomError,
   RoomEntryId,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
   type ProjectRoomArtifactRef,
   type ProjectRoomEntry,
   type RoomId,
   type RoomWorkspaceMode,
-  type RunId,
-  type ThreadId,
-  type WorkflowRun,
-  type WorkflowStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/room";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { WorkflowRun, WorkflowStep } from "@t3tools/contracts/workflow";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

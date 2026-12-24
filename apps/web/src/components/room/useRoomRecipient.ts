@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectRoomSeatView, RoomSeatId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectRoomSeatView, RoomSeatId } from "@t3tools/contracts/room";
 import { roomDraftNeedsRecipient } from "@t3tools/client-runtime/room-inbox";
 import { useState } from "react";
 

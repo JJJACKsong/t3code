@@ -4,18 +4,16 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ProjectRoomEntry,
-  type ProjectRoomPendingRequestRef,
-  type ProjectRoomSeatView,
-  type ProjectRoomSnapshot,
-  type ProjectRoomSummary,
-  type RoomSeatId,
-  type RuntimeRequestId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectRoomEntry,
+  ProjectRoomPendingRequestRef,
+  ProjectRoomSeatView,
+  ProjectRoomSnapshot,
+  ProjectRoomSummary,
+  RoomSeatId,
+} from "@t3tools/contracts/room";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Modal, Pressable, ScrollView, TextInput, View } from "react-native";

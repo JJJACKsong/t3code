@@ -1,5 +1,6 @@
-import type { EnvironmentId, PeerLinkSummary } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 type Host = {
   readonly environmentId: EnvironmentId;

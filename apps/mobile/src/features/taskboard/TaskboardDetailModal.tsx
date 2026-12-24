@@ -5,14 +5,14 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TaskboardDetail,
   TaskboardEvent,
   TaskboardLinkedTask,
   TaskboardStatus,
   TaskboardTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/taskboard";
 import { msg, type Msg, useGT, useMessages } from "gt-react-native";
 import { useContext, useState } from "react";
 import { Modal, Pressable, View } from "react-native";
@@ -672,9 +672,7 @@ function TaskboardDetailContent(props: {
           <Pressable
             testID="taskboard-detail-toggle-background"
             accessibilityRole="button"
-            accessibilityLabel={
-              showBackground ? gt`Collapse description` : gt`Expand description`
-            }
+            accessibilityLabel={showBackground ? gt`Collapse description` : gt`Expand description`}
             accessibilityState={{ expanded: showBackground }}
             onPress={() => setBackgroundExpanded(!backgroundExpanded)}
             className="min-h-11 flex-row items-center justify-between gap-2 active:opacity-70"

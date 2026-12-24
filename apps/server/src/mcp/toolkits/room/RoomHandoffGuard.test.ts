@@ -1,7 +1,8 @@
 import * as NodeSqlite from "node:sqlite";
 
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, IsoDateTime, ProjectId, RoomHandle, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RoomHandle } from "@t3tools/contracts/room";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

@@ -1,17 +1,17 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
 import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
   emptyTaskboardLinkSummary,
   type TaskboardDetail,
   type TaskboardSnapshot,
   type TaskboardTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/taskboard";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, createElement, useImperativeHandle, type ReactNode, type Ref } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";

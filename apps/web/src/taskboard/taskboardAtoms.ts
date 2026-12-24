@@ -1,6 +1,7 @@
 import { createTaskboardEnvironmentAtoms } from "@t3tools/client-runtime/taskboard";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { connectionAtomRuntime } from "../connection/runtime";

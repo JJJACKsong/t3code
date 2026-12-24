@@ -13,26 +13,22 @@ import {
   resolveThreadActivityTimestamp,
   toSortableTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
-import {
-  isListedThreadLineage,
-  type EnvironmentId,
-  type ProjectId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { mSource } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { ThreadListCardGroupPosition } from "./thread-list-row-appearance";
+import { isThreadListRowItem, type ThreadListRowItem } from "./threadList";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import {
-  isThreadListRowItem,
-  resolveThreadListRowStatus,
   resolveThreadListWokeAt,
   threadHasUnseenCompletion,
   threadListRowsAreEqual,
   type ThreadListItem,
-  type ThreadListRowItem,
   type ThreadListThreadRow,
-} from "./threadList";
+} from "@t3tools/client-runtime/state/thread-list";
 
 export type MobileHybridFolderStatusDot = "attention" | "failed" | "unread" | "working" | null;
 
@@ -384,7 +380,6 @@ export function hybridThreadRow(
     item,
     snoozeWakeLabelText: undefined,
     timeLabel: context.timeLabel(item, false),
-    snoozePresetMinute: undefined,
     showTrailingDivider: !row.isLast,
     hasQueuedMessages,
     reorderSupported: false,

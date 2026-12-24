@@ -1,13 +1,13 @@
 import {
   parseTaskboardQuickEntry,
-  type EnvironmentId,
-  type PeerLinkSummary,
   type TaskboardActiveStatus,
   type TaskboardEvent,
   type TaskboardLinkedTask,
   type TaskboardTask,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/taskboard";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   formatTaskboardLinksSummary,
   matchTaskForThread,

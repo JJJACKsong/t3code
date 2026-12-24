@@ -1,5 +1,6 @@
 import "~/index.css";
-import { emptyTaskboardLinkSummary, EnvironmentId, type TaskboardTask } from "@t3tools/contracts";
+import { emptyTaskboardLinkSummary, type TaskboardTask } from "@t3tools/contracts/taskboard";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";

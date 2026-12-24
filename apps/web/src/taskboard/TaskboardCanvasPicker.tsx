@@ -1,4 +1,4 @@
-import type { Canvas } from "@t3tools/contracts";
+import type { Canvas } from "@t3tools/contracts/canvas";
 import { T, useGT } from "gt-react";
 import { NetworkIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
