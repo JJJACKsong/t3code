@@ -65,17 +65,13 @@ export function resolvePendingUserInputAnswer(
 ): PendingUserInputAnswer | null {
   if (draft?.attachmentsBlocked) return null;
   // Text or attachments cannot stand in for a required minimum of checked options.
-  const selectionsRequired =
-    question.multiSelect === true &&
-    question.required === true &&
-    question.minSelections !== undefined;
   const customAnswer =
     question.allowCustomAnswer === false
       ? null
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
-  if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
+  if (customAnswer !== null && customAnswer.length > 0 && !question.multiSelect) {
     return customAnswer;
   }
   if (question.required === false && question.options.length === 0) {
@@ -89,11 +85,10 @@ export function resolvePendingUserInputAnswer(
   if (question.multiSelect) {
     // Checking nothing answers "none of these" unless the provider requires a choice.
     if (selectedOptionValues.length === 0) {
-      return selectionsRequired ? null : (fallback ?? (question.required ? null : []));
+      return question.required ? null : (fallback ?? []);
     }
-    return selectedOptionValues.length >= (question.minSelections ?? 1)
-      ? selectedOptionValues
-      : null;
+    if (selectedOptionValues.length < (question.minSelections ?? 1)) return null;
+    return customAnswer ? [...selectedOptionValues, customAnswer] : selectedOptionValues;
   }
   return selectedOptionValues[0] ?? fallback;
 }
@@ -108,7 +103,8 @@ export function setPendingUserInputCustomAnswer(
   }
 
   const selectedOptionValues =
-    question.initialAnswer !== undefined || customAnswer.trim().length > 0
+    !question.multiSelect &&
+    (question.initialAnswer !== undefined || customAnswer.trim().length > 0)
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   return {
@@ -122,7 +118,11 @@ export function isPendingUserInputOptionSelected(
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
+  if (
+    !question.multiSelect &&
+    question.allowCustomAnswer !== false &&
+    normalizeDraftAnswer(draft?.customAnswer)
+  ) {
     return false;
   }
 
@@ -156,7 +156,7 @@ export function togglePendingUserInputOptionSelection(
       : [...selectedOptionValues, resolvedOptionValue];
 
     return {
-      customAnswer: "",
+      customAnswer: draft?.customAnswer ?? "",
       ...(nextSelectedOptionValues.length > 0
         ? { selectedOptionValues: nextSelectedOptionValues }
         : {}),

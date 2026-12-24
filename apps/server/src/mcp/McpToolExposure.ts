@@ -67,7 +67,11 @@ const score = (
   for (const term of terms) {
     if (term === name) total += 100;
     else if (name.includes(term)) total += 3;
-    else if (description.includes(term)) total += 1;
+    else if (
+      description.includes(term) &&
+      (term.length > 2 || description.split(/[^a-z0-9_]+/u).includes(term))
+    )
+      total += 1;
   }
   return total;
 };
