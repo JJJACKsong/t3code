@@ -622,12 +622,6 @@ export function nextElementId(prefix: "n" | "g" | "e", existingIds: Iterable<str
   return `${prefix}${maxNumber + 1}`;
 }
 
-export function buildCanvasThreadTitle(canvas: Pick<Canvas, "title">): string {
-  const cleanTitle = canvas.title.trim().replace(/\s+/gu, " ");
-  const full = `Canvas: ${cleanTitle || "Untitled"}`;
-  return full.length > 80 ? `${full.slice(0, 77)}...` : full;
-}
-
 export interface CanvasAgentImageAttachmentMeta {
   readonly nodeId: string;
   readonly title: string;

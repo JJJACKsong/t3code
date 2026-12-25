@@ -22,9 +22,7 @@ import {
   canTransitionTaskStatus,
   computeActiveRepoCounts,
   computeTaskboardSummary,
-  countActiveTasksByStatus,
   filterAndSortDoneTasks,
-  filterAndSortMobileTasks,
   formatTaskRelativeTime,
   isSafeHttpUrl,
   isStaleDoingTask,
@@ -121,7 +119,7 @@ describe("taskboard-mobile pure logic", () => {
     expect(parseQuickEntryInput("#t3code")).toEqual({ ok: false });
   });
 
-  it("filters, searches, counts, and sorts active & done tasks", () => {
+  it("filters, searches, and sorts done tasks", () => {
     const tasks = [
       makeTask({ id: 3, status: "todo", repo: "web", sortOrder: 200, title: "Web polish" }),
       makeTask({ id: 1, status: "todo", repo: "mobile", sortOrder: 100, title: "Mobile UI" }),
@@ -144,24 +142,6 @@ describe("taskboard-mobile pure logic", () => {
       }),
     ];
 
-    expect(filterAndSortMobileTasks(tasks, { status: "todo" }).map((task) => task.id)).toEqual([
-      1, 3,
-    ]);
-    expect(
-      filterAndSortMobileTasks(tasks, { status: "todo", repoFilter: "mobile" }).map(
-        (task) => task.id,
-      ),
-    ).toEqual([1]);
-    expect(
-      filterAndSortMobileTasks(tasks, { status: "doing", searchQuery: "#2" }).map(
-        (task) => task.id,
-      ),
-    ).toEqual([2]);
-    expect(countActiveTasksByStatus(tasks, { repoFilter: "mobile" })).toEqual({
-      todo: 1,
-      doing: 1,
-      parked: 0,
-    });
     expect(filterAndSortDoneTasks(tasks).map((task) => task.id)).toEqual([5, 6]);
     expect(filterAndSortDoneTasks(tasks, "PR #12").map((task) => task.id)).toEqual([5]);
   });

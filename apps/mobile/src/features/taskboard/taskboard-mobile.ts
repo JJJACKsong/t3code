@@ -16,7 +16,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   parseTaskboardQuickEntry,
-  type TaskboardActiveStatus,
   type TaskboardEvent,
   type TaskboardLinkedTask,
   type TaskboardSnapshot,
@@ -32,8 +31,6 @@ import { msg } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 
 export { formatTaskboardLinksSummary, matchTaskForThread, matchTasksForThread };
-
-export type TaskboardActiveTab = typeof TaskboardActiveStatus.Type;
 
 export type QuickEntryParseResult =
   | { readonly ok: true; readonly title: string; readonly repo: string }
@@ -329,25 +326,6 @@ function matchesTaskSearchQuery(
   );
 }
 
-export function filterAndSortMobileTasks(
-  tasks: ReadonlyArray<TaskboardTask>,
-  input: {
-    readonly status: TaskboardActiveTab;
-    readonly repoFilter?: string;
-    readonly searchQuery?: string;
-  },
-): TaskboardTask[] {
-  const repo = input.repoFilter?.trim() ?? "";
-  const query = input.searchQuery ?? "";
-  return tasks
-    .filter((task) => {
-      if (task.status !== input.status) return false;
-      if (repo && task.repo !== repo) return false;
-      return matchesTaskSearchQuery(task, query);
-    })
-    .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
-}
-
 export function filterAndSortDoneTasks(
   tasks: ReadonlyArray<TaskboardTask>,
   searchQuery = "",
@@ -357,27 +335,6 @@ export function filterAndSortDoneTasks(
     .sort(
       (a, b) => (b.closedAt ?? b.updatedAt).localeCompare(a.closedAt ?? a.updatedAt) || b.id - a.id,
     );
-}
-
-export function countActiveTasksByStatus(
-  tasks: ReadonlyArray<
-    Pick<
-      TaskboardTask,
-      "status" | "repo" | "id" | "title" | "description" | "closeSummary" | "nextStep"
-    >
-  >,
-  input: { readonly repoFilter?: string; readonly searchQuery?: string } = {},
-): Record<TaskboardActiveTab, number> {
-  const repo = input.repoFilter?.trim() ?? "";
-  const query = input.searchQuery ?? "";
-  const counts: Record<TaskboardActiveTab, number> = { todo: 0, doing: 0, parked: 0 };
-  for (const task of tasks) {
-    if (task.status === "done") continue;
-    if (repo && task.repo !== repo) continue;
-    if (!matchesTaskSearchQuery(task, query)) continue;
-    counts[task.status] += 1;
-  }
-  return counts;
 }
 
 export type TaskboardEnvironmentOption =

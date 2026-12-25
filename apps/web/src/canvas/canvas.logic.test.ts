@@ -7,7 +7,6 @@ import {
   areCanvasAnnotationsEqual,
   buildCanvasAgentPrompt,
   buildCanvasOutline,
-  buildCanvasThreadTitle,
   buildFreehandSvgPath,
   buildScopedCanvasDetail,
   clearSettledTransientOverrides,
@@ -226,7 +225,6 @@ describe("Agent refinement prompt & outline projection", () => {
       markdown: "# Storage Engine Tradeoffs\n\n## 节点\n- [n1 · idea] Use SQLite WAL",
     };
 
-    expect(buildCanvasThreadTitle(detail.canvas)).toBe("Canvas: Storage Engine Tradeoffs");
     const prompt = buildCanvasAgentPrompt(detail);
     expect(prompt).toContain("Thinking Canvas #7: Storage Engine Tradeoffs");
     expect(prompt).toContain("- [n1 · idea] Use SQLite WAL");
