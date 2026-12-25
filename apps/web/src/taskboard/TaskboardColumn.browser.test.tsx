@@ -59,6 +59,7 @@ const tasks = [
     currentThreadId: "thread-build",
     currentThreadTitle: "Build thread",
     commitCount: 2,
+    prUrl: "https://github.com/example/repo/pull/42",
   }),
 ];
 
@@ -172,8 +173,14 @@ it("keeps cards to a title, one line of facts that are not zero, and a quiet Sta
 
   const doing = screen.getByRole("article", { name: "#3 Fix the build" });
   await expect.element(doing.getByText("2 commits")).toBeVisible();
+  const pr = doing.getByRole("link", { name: "PR" }).element();
+  expect(pr.getAttribute("href")).toBe("https://github.com/example/repo/pull/42");
+  const drag = new DragEvent("dragstart", { bubbles: true, cancelable: true });
+  expect(pr.dispatchEvent(drag)).toBe(false);
   expect(doing.element().textContent).not.toContain("relays");
-  await expect.element(doing.getByRole("button", { name: "Idle Build thread" })).toBeVisible();
+  await expect
+    .element(doing.getByRole("button", { name: "Status unknown Build thread" }))
+    .toBeVisible();
 });
 
 it("shows a running thread as a still dot with its run time, not a pulse", async () => {

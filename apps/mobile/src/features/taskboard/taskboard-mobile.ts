@@ -272,6 +272,7 @@ export type MobileTaskVisualState =
   | "blocked"
   | "working"
   | "review"
+  | "unknown"
   | "idle"
   | "todo"
   | "parked";
@@ -438,7 +439,7 @@ export function resolveMobileTaskLiveState(
     };
   }
   return {
-    visualState: "idle",
+    visualState: hasLinkedThread ? "unknown" : "idle",
     needsAttention: false,
     hasLiveThread: false,
     elapsedLabel: null,

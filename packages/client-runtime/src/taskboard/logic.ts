@@ -195,6 +195,10 @@ export type QuickEntryParseResult =
   | { readonly ok: true; readonly title: string; readonly repo: string }
   | { readonly ok: false };
 
+export function parseMobileQuickEntry(raw: string, explicitRepo = "") {
+  return parseQuickEntryInput(raw.trim().replace(/^#([^\s]+)/u, "@$1"), explicitRepo);
+}
+
 export function parseQuickEntryInput(raw: string, explicitRepo = ""): QuickEntryParseResult {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: false };

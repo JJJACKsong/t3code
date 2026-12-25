@@ -370,8 +370,10 @@ it("opens the run behind a message and only shows the action with the pointer or
     ] as never,
   });
   const openThread = vi.fn();
+  const reply = vi.fn(() => true);
   await using screen = await render(
     <RoomGroupChatView
+      onReply={reply}
       environmentId={environmentId}
       detail={detail}
       canOperate={false}
@@ -385,11 +387,21 @@ it("opens the run behind a message and only shows the action with the pointer or
   await expect.poll(opacity).toBe("1");
   await userEvent.click(view);
   expect(openThread).toHaveBeenCalledWith({ environmentId, threadId: apiThreadId }, "run:7");
+  await screen.getByRole("button", { name: "Reply" }).click();
+  expect(reply).toHaveBeenCalledWith({
+    seatId: "seat:api",
+    name: "api",
+    quote: "Endpoints are ready",
+  });
 });
 
-function Composer(props: { readonly roomId: string; readonly groupChat?: boolean }) {
+function Composer(props: {
+  readonly unavailable?: boolean;
+  readonly roomId: string;
+  readonly groupChat?: boolean;
+}) {
   const [prompt, setPrompt] = useState("");
-  const seats = [seat("lead"), seat("api"), seat("db")];
+  const seats = [seat("lead"), seat("api"), ...(props.unavailable ? [] : [seat("db")])];
   const recipient = useRoomRecipient({
     environmentId,
     room: { roomId: RoomId.make(props.roomId), paused: false, seats },
@@ -400,6 +412,18 @@ function Composer(props: { readonly roomId: string; readonly groupChat?: boolean
   });
   return (
     <>
+      <button
+        type="button"
+        onClick={() =>
+          recipient.startReply({ seatId: RoomSeatId.make("seat:db"), name: "db", quote: "hello" })
+        }
+      >
+        Reply to db
+      </button>
+      <button type="button" onClick={recipient.cancelReply}>
+        Cancel reply
+      </button>
+      <output>{recipient.target?.threadId ?? "unavailable"}</output>
       <input
         aria-label="Message"
         value={prompt}
@@ -436,6 +460,20 @@ function Composer(props: { readonly roomId: string; readonly groupChat?: boolean
     </>
   );
 }
+
+it("routes replies directly, blocks a removed seat and restores the previous recipient on cancel", async () => {
+  await using screen = await render(<Composer roomId="reply" />);
+  await screen.getByRole("button", { name: "Mention db" }).click();
+  await screen.getByRole("button", { name: "Send" }).click();
+  await screen.getByTestId("room-recipient-switcher").click();
+  await page.getByRole("menuitem", { name: /api/i }).click();
+  await screen.getByRole("button", { name: "Reply to db" }).click();
+  expect(screen.container.querySelector("output")?.textContent).toBe("thread:db");
+  await screen.rerender(<Composer roomId="reply" unavailable />);
+  expect(screen.container.querySelector("output")?.textContent).toBe("unavailable");
+  await screen.getByRole("button", { name: "Cancel reply" }).click();
+  expect(screen.container.querySelector("output")?.textContent).toBe("thread:api");
+});
 
 it("keeps the recipient after sending, from the menu or a mention, and across a remount", async () => {
   const room = "room:sticky";

@@ -13,11 +13,14 @@ import {
   type ProjectRoomEntry,
   type ProjectRoomSummary,
 } from "@t3tools/contracts/room";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.ts";
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
+  firstRoomUnread,
+  roomDayBreaks,
   filterRoomCards,
   formatWatermarkBadge,
   isImageArtifactRef,
@@ -55,6 +58,32 @@ function makeEntry(
     ...overrides,
   };
 }
+
+it("groups local days across midnight and the spring DST transition", () => {
+  const items = projectRoomTimeline(
+    [
+      "2026-03-08T07:59:00Z",
+      "2026-03-08T08:00:00Z",
+      "2026-03-09T06:59:00Z",
+      "2026-03-09T07:00:00Z",
+    ].map((iso, i) => makeEntry({ seq: i + 1, createdAt: IsoDateTime.make(iso) })),
+  );
+  const now = DateTime.toDateUtc(DateTime.makeUnsafe("2026-03-09T08:00:00Z"));
+  expect([...roomDayBreaks(items, now, "America/Los_Angeles")]).toEqual([
+    [1, expect.any(Date)],
+    [2, "yesterday"],
+    [4, "today"],
+  ]);
+  expect([...roomDayBreaks(items, now, "Asia/Shanghai").keys()]).toEqual([1, 3]);
+  expect(
+    firstRoomUnread(
+      projectRoomTimeline([makeEntry({ seq: 1, kind: "owner_message" }), makeEntry({ seq: 2 })]),
+      0,
+      1,
+    ),
+  ).toBeUndefined();
+  expect(firstRoomUnread(items, 2, 4)).toBe(3);
+});
 
 function makeRoomSummary(overrides: {
   readonly roomId?: RoomId;

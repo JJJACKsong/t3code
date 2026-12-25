@@ -361,12 +361,39 @@ it.effect("enforces delta hard budget, private visibility, and turn_summary idem
           now: NOW,
         });
       }
-      const { entries: visible } = yield* store.getUnreadWindowForSeat({
+      for (const kind of ["system", "owner_message", "agent_post"] as const) {
+        yield* store.appendEntry({
+          roomId: room.id,
+          kind,
+          fromHandle: seatA.handle,
+          toHandles: ["someone-else"],
+          wokenHandles: [],
+          visibility: "private",
+          text: kind,
+          now: NOW,
+        });
+      }
+      expect(
+        (yield* store.listEntries({ roomId: room.id, fromSeatId: seatA.seatId })).map(
+          (entry) => entry.id,
+        ),
+      ).toEqual([first!.id]);
+      const { entries: visible, totalVisibleCount } = yield* store.getUnreadWindowForSeat({
         roomId: room.id,
         seat: seatA,
         limit: 12,
       });
-      expect(visible).toHaveLength(11);
+      expect(totalVisibleCount).toBe(12);
+      expect(visible).toHaveLength(12);
+      expect(visible.at(-1)?.text).toBe("agent_post");
+      expect(
+        visible.some(
+          (entry) =>
+            entry.fromSeatId === seatA.seatId ||
+            entry.kind === "system" ||
+            entry.kind === "owner_message",
+        ),
+      ).toBe(false);
       expect(visible.map((entry) => entry.text)).not.toContain("private message");
 
       const delta = buildCompactRoomDelta({

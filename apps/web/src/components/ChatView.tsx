@@ -4380,6 +4380,7 @@ export default function ChatView(props: ChatViewProps) {
                 <RoomGroupChatView
                   environmentId={environmentId}
                   detail={activeRoomDetail}
+                  onReply={(reply) => composerRef.current?.replyToRoomMessage(reply) ?? false}
                   canOperate={canOperateThread}
                   messages={serverProjection?.messages}
                   findStepRef={findStepRef}

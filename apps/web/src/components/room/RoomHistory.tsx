@@ -24,6 +24,7 @@ export function useRoomHistory(
   environmentId: EnvironmentId,
   detail: ProjectRoomSnapshot,
   scroller: Scroller,
+  unreadAfter: number | null,
 ) {
   const getPage = useAtomCommand(roomsEnvironment.history, { reportFailure: false });
   const [history, setHistory] = useState({
@@ -42,6 +43,10 @@ export function useRoomHistory(
     const retain =
       split >= 0 &&
       (history.reachedStart ||
+        (unreadAfter !== null &&
+          boundary !== undefined &&
+          boundary > unreadAfter &&
+          history.entries[0]!.seq <= unreadAfter + 1) ||
         history.entries.length > history.live.length ||
         status === "loading");
     setHistory({
@@ -114,7 +119,7 @@ export function useRoomHistory(
           : gt`Load earlier turns`}
     </Button>
   ) : null;
-  return { entries, loadButton };
+  return { entries, loadButton, load, canLoad, status };
 }
 
 export function useRoomFind(input: {

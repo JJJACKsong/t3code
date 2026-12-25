@@ -235,6 +235,25 @@ describe("taskboard draft preservation", () => {
   });
 });
 describe("boardSearchFromUrl", () => {
+  it("keeps filters across links and view changes, omitting cleared values", () => {
+    const params = {
+      q: "two words ",
+      repo: "a/b",
+      env: "peer",
+      via: "host",
+      view: "board",
+      canvasId: "3",
+      taskId: "4",
+    };
+    const parsed = boardSearchFromUrl(Object.fromEntries(new URLSearchParams(params)));
+    expect(parsed).toEqual({ ...params, canvasId: 3, taskId: 4 });
+    expect(boardSearchForView(parsed, "canvas")).toMatchObject({
+      q: params.q,
+      repo: params.repo,
+      canvasId: 3,
+    });
+    expect(boardSearchFromUrl({ q: "", repo: "" })).toEqual({});
+  });
   it("parses env, via, taskId, canvasId, and view safely", () => {
     expect(
       boardSearchFromUrl({

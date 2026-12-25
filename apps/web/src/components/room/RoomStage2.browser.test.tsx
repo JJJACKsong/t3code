@@ -279,6 +279,35 @@ it("renders image-only owner message without an empty text bubble and shows back
   await expect.element(backToBottom).toBeVisible();
   await userEvent.click(backToBottom);
   await expect.element(backToBottom).not.toBeInTheDocument();
+
+  const show = (id: string, read: number, entries: ProjectRoomEntry[]) => {
+    const detail = makeSnapshot({ entries, latestSeq: 25, ownerLastReadSeq: read });
+    return (
+      <div style={{ height: 320, display: "flex", flexDirection: "column" }}>
+        <RoomGroupChatView
+          environmentId={ENV_ID}
+          detail={{ ...detail, room: { ...detail.room, id: RoomId.make(id) } }}
+          canOperate={false}
+          onOpenThread={() => {}}
+        />
+      </div>
+    );
+  };
+  await screen.rerender(show("late", 5, []));
+  await screen.rerender(show("late", 5, fillerEntries));
+  const boundary = () =>
+    screen.getByTestId("room-unread").element().nextElementSibling?.getAttribute("data-room-seq");
+  expect(boundary()).toBe("6");
+  const line = screen.getByTestId("room-unread").element();
+  expect(
+    Math.abs(
+      line.getBoundingClientRect().top - line.parentElement!.getBoundingClientRect().top - 12,
+    ),
+  ).toBeLessThan(2);
+  await screen.rerender(show("late", 25, fillerEntries));
+  expect(boundary()).toBe("6");
+  await screen.rerender(show("another", 12, fillerEntries));
+  expect(boundary()).toBe("13");
 });
 
 it("refreshes RoomSettingsDialog form values when reopened with updated room state", async () => {

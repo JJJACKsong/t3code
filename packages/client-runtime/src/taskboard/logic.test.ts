@@ -20,6 +20,7 @@ import {
   matchTaskForThread,
   matchTasksForThread,
   mergeTaskboardEnvironmentOptions,
+  parseMobileQuickEntry,
   parseQuickEntryInput,
   projectTaskTimeline,
   resolveActiveTaskboardEnvironment,
@@ -112,6 +113,17 @@ describe("parseQuickEntryInput", () => {
     expect(parseQuickEntryInput("@workbench   ")).toEqual({ ok: false });
   });
 
+  it("uses the selected repository for an unprefixed title", () => {
+    expect(parseMobileQuickEntry(" #mobile Fix swipe ")).toEqual(
+      parseQuickEntryInput("@mobile Fix swipe"),
+    );
+    expect(parseMobileQuickEntry("#mobile")).toEqual({ ok: false });
+    expect(parseMobileQuickEntry("Fix swipe", " mobile ")).toEqual({
+      ok: true,
+      repo: "mobile",
+      title: "Fix swipe",
+    });
+  });
   it("keeps plain titles without @repo", () => {
     expect(parseQuickEntryInput("Audit dark mode contrast")).toEqual({
       ok: true,
@@ -572,15 +584,26 @@ describe("mergeTaskboardEnvironmentOptions & resolveActiveTaskboardEnvironment",
 });
 
 it("prepends trimmed instructions without changing the default relay prompt", () => {
-  const task = makeTask();
-  const events = [makeEvent({ message: "Started" })];
+  const task = makeTask({ parkReason: " Waiting for CI " });
+  const events = [makeEvent({ message: "Started", commitSha: "abcdef12345" })];
   const original = buildTaskRelayPrompt(task, events);
   expect(buildTaskRelayPrompt(task, events, { extraInstruction: "  Run tests  " })).toBe(
     "Run tests\n\n" + original,
   );
   expect(buildTaskRelayPrompt(task, events, { extraInstruction: "  " })).toBe(original);
+  expect(original).toContain("Parked reason: Waiting for CI");
+  expect(original).toContain("[abcdef1]");
   const withLinks = buildTaskRelayPrompt(task, events, {
     links: [
+      {
+        taskId: 13,
+        kind: "depends_on",
+        direction: "incoming",
+        title: "Client",
+        status: "todo",
+        repo: "t3code",
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
       {
         taskId: 10,
         kind: "depends_on",
@@ -610,6 +633,7 @@ it("prepends trimmed instructions without changing the default relay prompt", ()
       },
     ],
   });
+  expect(withLinks).toContain("Blocks #13 (todo): Client");
   expect(withLinks).toContain("Blocked by #10 (doing)");
   expect(withLinks).toContain("Mutual with #11 (todo)");
   expect(withLinks).toContain("Related #12 (done)");

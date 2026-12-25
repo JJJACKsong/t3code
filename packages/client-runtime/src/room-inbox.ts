@@ -11,6 +11,7 @@ import type {
   RoomSeatId,
   RoomSeatState,
 } from "@t3tools/contracts/room";
+import * as DateTime from "effect/DateTime";
 import { foldSearchText } from "@t3tools/shared/path";
 
 import type { EnvironmentThreadShell } from "./state/models.ts";
@@ -256,6 +257,80 @@ export interface RoomTimelineSystemItem {
 }
 
 export type RoomTimelineItem = RoomTimelineBubbleItem | RoomTimelineSystemItem;
+
+export function roomDayBreaks(items: readonly RoomTimelineItem[], now: Date, timeZone?: string) {
+  const calendar = timeZone
+    ? new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+      })
+    : null;
+  const day = (date: Date) => {
+    if (!calendar) return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+    const parts = calendar.formatToParts(date);
+    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    return Date.UTC(part("year"), part("month") - 1, part("day"));
+  };
+  const today = day(now);
+  const breaks = new Map<number, "today" | "yesterday" | Date>();
+  let previous: number | undefined;
+  for (const item of items) {
+    const instant = DateTime.make(item.createdAt);
+    if (instant._tag === "None") continue;
+    const date = DateTime.toDateUtc(instant.value);
+    const key = day(date);
+    if (key !== previous)
+      breaks.set(item.seq, key === today ? "today" : today - key === 86400000 ? "yesterday" : date);
+    previous = key;
+  }
+  return breaks;
+}
+
+export function firstRoomUnread(
+  items: readonly RoomTimelineItem[],
+  readSeq: number,
+  latestSeq: number,
+) {
+  return items.find(
+    (item) =>
+      item.seq > readSeq &&
+      item.seq <= latestSeq &&
+      item.type === "member_bubble" &&
+      (item.text.trim() || item.artifactRefs.length),
+  )?.seq;
+}
+
+export type RoomReply = {
+  readonly seatId: RoomSeatId;
+  readonly name: string;
+  readonly quote: string;
+};
+export function roomReplyFor(
+  item: RoomTimelineBubbleItem,
+  seats: readonly ProjectRoomSeatView[],
+): RoomReply | null {
+  const seat =
+    item.type === "owner_bubble"
+      ? seats.find((s) => s.role === "lead")
+      : seats.find((s) => s.seatId === item.fromSeatId);
+  if (!seat || !canReplyToRoomSeat(seat)) return null;
+  const text = item.text.trim() || item.artifactRefs.map((ref) => ref.label || ref.path).join(", ");
+  return {
+    seatId: seat.seatId,
+    name: seat.name || seat.handle,
+    quote: text.replace(/\s+/gu, " ").slice(0, 180),
+  };
+}
+
+export function canReplyToRoomSeat(seat: Pick<ProjectRoomSeatView, "environmentStatus" | "state">) {
+  return (
+    seat.state !== "paused" &&
+    seat.state !== "error" &&
+    (!seat.environmentStatus || seat.environmentStatus === "online")
+  );
+}
 
 function isSubstantiveWorkflowProjection(entry: ProjectRoomEntry): boolean {
   if (entry.fromHandle.toLowerCase() !== "workflow") return false;
