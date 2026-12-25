@@ -177,6 +177,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pullRequestsDetail]: AuthOrchestrationReadScope,
   ...CANVAS_READ_RPC_SCOPES,
   [WS_METHODS.taskboardList]: AuthOrchestrationReadScope,
+  [WS_METHODS.taskboardActivity]: AuthOrchestrationReadScope,
   [WS_METHODS.taskboardGet]: AuthOrchestrationReadScope,
   [WS_METHODS.taskboardSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.projectRoomList]: AuthOrchestrationReadScope,

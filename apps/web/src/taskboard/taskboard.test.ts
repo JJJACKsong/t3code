@@ -104,6 +104,7 @@ function makeEvent(overrides: Partial<TaskboardEvent> = {}): TaskboardEvent {
     commitSha: "",
     prUrl: "",
     message: "created",
+    signal: null,
     createdAt: "2026-12-01T10:00:00.000Z",
     ...overrides,
   };

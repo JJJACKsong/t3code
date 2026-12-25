@@ -11,12 +11,9 @@ import {
   CopyIcon,
   CornerDownRightIcon,
   EllipsisIcon,
-  FolderGit2Icon,
-  GitCommitHorizontalIcon,
   NetworkIcon,
   PauseCircleIcon,
   PlayIcon,
-  Repeat2Icon,
   RotateCcwIcon,
 } from "lucide-react";
 import { memo, useState, type DragEvent, type KeyboardEvent } from "react";
@@ -205,7 +202,9 @@ export const TaskboardCard = memo(function TaskboardCard({
   const hasThread = task.currentThreadId.trim().length > 0 && task.status !== "done";
   const hasPr = isSafeHttpUrl(task.prUrl);
   const { unresolvedBlockerIds, mutualIds } = task.linkSummary;
+  const nextStepText = task.nextStep.trim();
   const parkReason = task.status === "parked" ? task.parkReason.trim() : "";
+  const faceSummary = nextStepText || (!parkReason ? task.closeSummary.trim() : "");
   const hasException = parkReason !== "" || unresolvedBlockerIds.length > 0 || mutualIds.length > 0;
   const columnLabel = (status: ActiveStatus) =>
     status === "todo" ? gt`To do` : status === "doing" ? gt`In progress` : gt`Parked`;
@@ -368,6 +367,18 @@ export const TaskboardCard = memo(function TaskboardCard({
         </div>
       </div>
 
+      {faceSummary ? (
+        <p className="line-clamp-1 min-w-0 text-xs text-muted-foreground">
+          {nextStepText ? (
+            <T>
+              Next: <Var>{faceSummary}</Var>
+            </T>
+          ) : (
+            faceSummary
+          )}
+        </p>
+      ) : null}
+
       {/* On a narrow card the action drops under the facts instead of squeezing them out. */}
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
         <div className="flex min-w-28 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
@@ -377,12 +388,6 @@ export const TaskboardCard = memo(function TaskboardCard({
               environmentId={environmentId}
               onNavigateThread={onNavigateThread}
             />
-          ) : null}
-          {task.repo.trim() ? (
-            <span className="inline-flex min-w-0 items-center gap-1">
-              <FolderGit2Icon aria-hidden className="size-3 shrink-0" />
-              <span className="max-w-32 truncate">{task.repo}</span>
-            </span>
           ) : null}
           {task.canvasId !== null ? (
             <button
@@ -397,22 +402,6 @@ export const TaskboardCard = memo(function TaskboardCard({
               <NetworkIcon aria-hidden className="size-3 shrink-0" />
               <span className="max-w-32 truncate">{canvasTitle ?? `#${task.canvasId}`}</span>
             </button>
-          ) : null}
-          {task.relayCount > 0 ? (
-            <span className="inline-flex items-center gap-1">
-              <Repeat2Icon aria-hidden className="size-3 shrink-0" />
-              <T>
-                <Var>{task.relayCount}</Var> relays
-              </T>
-            </span>
-          ) : null}
-          {task.commitCount > 0 ? (
-            <span className="inline-flex items-center gap-1">
-              <GitCommitHorizontalIcon aria-hidden className="size-3 shrink-0" />
-              <T>
-                <Var>{task.commitCount}</Var> commits
-              </T>
-            </span>
           ) : null}
           {hasPr ? (
             <span className="inline-flex items-center gap-1">

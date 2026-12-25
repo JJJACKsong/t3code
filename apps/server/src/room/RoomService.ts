@@ -78,6 +78,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
@@ -312,6 +313,14 @@ function deriveSeatContextWatermark(input: {
   };
 }
 
+const LIVE_RUN_STATUSES: ReadonlyArray<OrchestrationV2Run["status"]> = [
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+];
+
 function isRunLive(run: Pick<OrchestrationV2Run, "status">): boolean {
   return (
     run.status === "preparing" ||
@@ -320,6 +329,12 @@ function isRunLive(run: Pick<OrchestrationV2Run, "status">): boolean {
     run.status === "running" ||
     run.status === "waiting"
   );
+}
+
+function isTerminalSummaryRunStatus(
+  status: OrchestrationV2Run["status"],
+): status is "completed" | "failed" | "interrupted" {
+  return status === "completed" || status === "failed" || status === "interrupted";
 }
 
 const DEFAULT_ROOM_RULES =
@@ -1508,6 +1523,9 @@ export const layer: Layer.Layer<
       const joinedMs = Date.parse(seat.createdAt);
       let newestSyncedAt = seat.remoteLastSyncedRunAt ?? null;
       for (const run of runsToProject) {
+        if (seat.role === "lead" && run.status === "completed") {
+          continue;
+        }
         const completedMs = run.completedAt ? Date.parse(String(run.completedAt)) : NaN;
         if (Number.isFinite(completedMs) && Number.isFinite(joinedMs) && completedMs < joinedMs) {
           continue;
@@ -4274,12 +4292,11 @@ export const layer: Layer.Layer<
 
         if (seat.environmentId === localEnvironmentId) {
           const records = yield* threads
-            .getThreadRecords(seat.threadId, [
-              "runs",
-              "providerThreads",
-              "providerTurns",
-              "runtimeRequests",
-            ])
+            .getThreadRecords(
+              seat.threadId,
+              ["runs", "providerThreads", "providerTurns", "runtimeRequests"],
+              { runStatuses: LIVE_RUN_STATUSES },
+            )
             .pipe(Effect.orElseSucceed(() => null));
           if (records === null) return false;
           hasActiveRun = records.runs.some(isRunLive);
@@ -4549,38 +4566,200 @@ export const layer: Layer.Layer<
       if (input.eventSequence < (input.seat.joinedEventSequence ?? 0)) {
         return false;
       }
-      const records = yield* threads
-        .getThreadRecords(input.seat.threadId, [
-          "runs",
-          "providerThreads",
-          "turnItems",
-          "runtimeRequests",
-        ])
-        .pipe(Effect.orElseSucceed(() => null));
-      if (records === null) return false;
+      // Lead's regular completed turns are projected directly from the lead thread in group chat;
+      // skip loading records entirely for ordinary lead completions.
+      if (input.seat.role === "lead" && input.explicitRunStatus === "completed") {
+        return false;
+      }
 
-      const hasActiveRun = records.runs.some(isRunLive);
       const now = yield* nowIso;
       let anyFallbackSent = false;
 
-      // Always compensate any unsettled dispatches whose runs are already terminal even if another run is active.
-      const unsettled = yield* store
-        .listUnsettledDispatchesForSeat({ roomId: input.room.id, seatId: input.seat.seatId })
-        .pipe(Effect.orElseSucceed(() => []));
-      for (const disp of unsettled) {
-        if (disp.runId === null) continue;
-        const dispRun = records.runs.find((r) => r.id === disp.runId);
-        if (
-          dispRun !== undefined &&
-          (dispRun.status === "completed" ||
-            dispRun.status === "failed" ||
-            dispRun.status === "interrupted")
+      const unsettled =
+        input.seat.role === "lead"
+          ? []
+          : yield* store
+              .listUnsettledDispatchesForSeat({ roomId: input.room.id, seatId: input.seat.seatId })
+              .pipe(Effect.orElseSucceed(() => []));
+      const unsettledRunIds = unsettled
+        .map((disp) => disp.runId)
+        .filter((id): id is RunId => id !== null);
+
+      const loadRunItems = (runId: RunId) =>
+        threads
+          .getThreadRecords(input.seat.threadId, ["turnItems"], { turnItemRunIds: [runId] })
+          .pipe(
+            Effect.map((r) => r.turnItems),
+            Effect.orElseSucceed(() => []),
+          );
+
+      const isFallbackHeldByPendingWork = Effect.fn("RoomService.isFallbackHeldByPendingWork")(
+        function* (
+          targetRun: OrchestrationV2Run,
+          targetRunItems: ReadonlyArray<OrchestrationV2TurnItem>,
+          hasActiveRun: boolean,
+          allSortedRuns: ReadonlyArray<OrchestrationV2Run>,
         ) {
-          const dispItems = records.turnItems.filter((item) => item.runId === dispRun.id);
-          const dispSummary = formatTurnCompleteSummary({
-            status: dispRun.status,
-            turnItems: dispItems,
+          const ptRecords = yield* threads
+            .getThreadRecords(input.seat.threadId, ["providerThreads"], {
+              providerThreadsWithPendingBackgroundTasksOnly: true,
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          const pendingWork = derivePendingBackgroundWork({
+            latestRun: targetRun,
+            providerThreads: ptRecords?.providerThreads ?? [],
+            turnItems: targetRunItems,
+            hasActiveRun,
+            runs: allSortedRuns,
+            pullRequests: ptRecords?.thread.pullRequests,
           });
+          if (backgroundWorkHoldsCompletion(pendingWork)) {
+            return true;
+          }
+          const shell = yield* threads
+            .getThreadShell(input.seat.threadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          return shell !== null && monitorHoldsWakeCompletion(shell);
+        },
+      );
+
+      const primaryRunRecords = yield* threads
+        .getThreadRecords(
+          input.seat.threadId,
+          ["runs"],
+          input.explicitRunId !== undefined
+            ? { runIds: [input.explicitRunId] }
+            : { latestRunLimit: 1, runStatuses: LIVE_RUN_STATUSES },
+        )
+        .pipe(Effect.orElseSucceed(() => null));
+      if (primaryRunRecords === null) return false;
+
+      const unsettledRunRecords =
+        unsettledRunIds.length === 0
+          ? null
+          : yield* threads
+              .getThreadRecords(input.seat.threadId, ["runs"], { runIds: unsettledRunIds })
+              .pipe(Effect.orElseSucceed(() => null));
+
+      const hasActiveRun =
+        input.explicitRunId === undefined && primaryRunRecords.runs.some(isRunLive);
+      const runsById = new Map<RunId, OrchestrationV2Run>();
+      for (const r of primaryRunRecords.runs) runsById.set(r.id, r);
+      for (const r of unsettledRunRecords?.runs ?? []) runsById.set(r.id, r);
+
+      let targetRun: OrchestrationV2Run | undefined;
+      if (input.explicitRunId !== undefined) {
+        targetRun = runsById.get(input.explicitRunId);
+      } else {
+        const nonRolledBack = [...primaryRunRecords.runs]
+          .filter((r) => r.status !== "rolled_back")
+          .toSorted((a, b) => a.ordinal - b.ordinal);
+        targetRun = nonRolledBack.at(-1);
+        if (
+          targetRun === undefined &&
+          primaryRunRecords.runs.some((r) => r.status === "rolled_back")
+        ) {
+          const allRuns = yield* threads
+            .getThreadRecords(input.seat.threadId, ["runs"])
+            .pipe(Effect.orElseSucceed(() => null));
+          targetRun = [...(allRuns?.runs ?? [])]
+            .filter((r) => r.status !== "rolled_back")
+            .toSorted((a, b) => a.ordinal - b.ordinal)
+            .at(-1);
+        }
+      }
+
+      let cachedTargetRunId: RunId | null = null;
+      let cachedTargetItems: ReadonlyArray<OrchestrationV2TurnItem> = [];
+      let cachedTargetSummary: string | null = null;
+      const getItemsAndSummary = Effect.fn("RoomService.getItemsAndSummary")(function* (
+        run: OrchestrationV2Run & { readonly status: "completed" | "failed" | "interrupted" },
+      ) {
+        if (cachedTargetRunId === run.id && cachedTargetSummary !== null) {
+          return { items: cachedTargetItems, summary: cachedTargetSummary };
+        }
+        const items = yield* loadRunItems(run.id);
+        const summary = formatTurnCompleteSummary({ status: run.status, turnItems: items });
+        cachedTargetRunId = run.id;
+        cachedTargetItems = items;
+        cachedTargetSummary = summary;
+        return { items, summary };
+      });
+
+      const seatJoinedMs = Date.parse(input.seat.createdAt);
+      const isEligibleTarget =
+        targetRun !== undefined &&
+        isTerminalSummaryRunStatus(targetRun.status) &&
+        (input.explicitRunStatus === undefined || targetRun.status === input.explicitRunStatus) &&
+        !(input.seat.role === "lead" && targetRun.status === "completed") &&
+        (() => {
+          const targetCompletedMs =
+            targetRun.completedAt !== null && targetRun.completedAt !== undefined
+              ? DateTime.toEpochMillis(targetRun.completedAt)
+              : NaN;
+          return !(
+            Number.isFinite(targetCompletedMs) &&
+            Number.isFinite(seatJoinedMs) &&
+            targetCompletedMs < seatJoinedMs
+          );
+        })();
+
+      // Decouple recording turn_summary from background-work wake holds so intermediate
+      // completed turns on non-lead seats are never dropped while subagents are still running.
+      let entryCreated = false;
+      if (
+        isEligibleTarget &&
+        targetRun !== undefined &&
+        isTerminalSummaryRunStatus(targetRun.status)
+      ) {
+        const { summary } = yield* getItemsAndSummary(
+          targetRun as OrchestrationV2Run & {
+            readonly status: "completed" | "failed" | "interrupted";
+          },
+        );
+        // NEVER advance the authoring seat's cursor here; keep mid-run incoming messages visible.
+        const entry = yield* store
+          .appendTurnSummaryOnce({
+            roomId: input.room.id,
+            fromSeatId: input.seat.seatId,
+            fromHandle: input.seat.handle,
+            toHandles: [],
+            wokenHandles: [],
+            visibility: "room",
+            sourceEnvironmentId: input.seat.environmentId,
+            sourceThreadId: input.seat.threadId,
+            sourceRunId: targetRun.id,
+            runStatus: targetRun.status,
+            text: summary,
+            now,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        entryCreated = entry !== null;
+      }
+
+      // Keep background-work / monitor holds strictly on fallback lead wakes.
+      if (unsettled.length > 0 && input.seat.role !== "lead") {
+        const settledRuns = [...runsById.values()]
+          .filter((r) => r.status !== "rolled_back")
+          .toSorted((a, b) => a.ordinal - b.ordinal);
+        for (const disp of unsettled) {
+          if (disp.runId === null) continue;
+          const dispRun = runsById.get(disp.runId);
+          if (dispRun === undefined || !isTerminalSummaryRunStatus(dispRun.status)) {
+            continue;
+          }
+          const { items: dispItems, summary: dispSummary } = yield* getItemsAndSummary(
+            dispRun as OrchestrationV2Run & {
+              readonly status: "completed" | "failed" | "interrupted";
+            },
+          );
+          const isHeld = yield* isFallbackHeldByPendingWork(
+            dispRun,
+            dispItems,
+            hasActiveRun && dispRun.id === targetRun?.id,
+            settledRuns,
+          );
+          if (isHeld) continue;
           const sent = yield* settleFallbackForRun({
             room: input.room,
             seat: input.seat,
@@ -4593,94 +4772,7 @@ export const layer: Layer.Layer<
         }
       }
 
-      if (hasActiveRun && input.explicitRunId === undefined) {
-        return anyFallbackSent;
-      }
-
-      const sortedRuns = [...records.runs]
-        .filter((r) => r.status !== "rolled_back")
-        .toSorted((a, b) => a.ordinal - b.ordinal);
-      const targetRun =
-        input.explicitRunId !== undefined
-          ? records.runs.find((r) => r.id === input.explicitRunId)
-          : sortedRuns.at(-1);
-      if (targetRun === undefined) return anyFallbackSent;
-
-      // Only project runs that are still in a valid terminal state (not rolled back / cancelled).
-      if (
-        targetRun.status !== "completed" &&
-        targetRun.status !== "failed" &&
-        targetRun.status !== "interrupted"
-      ) {
-        return anyFallbackSent;
-      }
-      if (input.explicitRunStatus !== undefined && targetRun.status !== input.explicitRunStatus) {
-        return anyFallbackSent;
-      }
-      // Skip runs that completed before this seat joined the room (e.g. late
-      // provider-session.detached / updated events on a pre-existing idle thread).
-      const targetCompletedMs =
-        targetRun.completedAt !== null && targetRun.completedAt !== undefined
-          ? DateTime.toEpochMillis(targetRun.completedAt)
-          : NaN;
-      const seatJoinedMs = Date.parse(input.seat.createdAt);
-      if (
-        Number.isFinite(targetCompletedMs) &&
-        Number.isFinite(seatJoinedMs) &&
-        targetCompletedMs < seatJoinedMs
-      ) {
-        return anyFallbackSent;
-      }
-
-      const pendingWork = derivePendingBackgroundWork({
-        latestRun: targetRun,
-        providerThreads: records.providerThreads,
-        turnItems: records.turnItems,
-        hasActiveRun: hasActiveRun && input.explicitRunId === undefined,
-        runs: sortedRuns,
-        pullRequests: records.thread.pullRequests,
-      });
-      const shell = yield* threads
-        .getThreadShell(input.seat.threadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (
-        backgroundWorkHoldsCompletion(pendingWork) ||
-        (shell !== null && monitorHoldsWakeCompletion(shell))
-      ) {
-        return anyFallbackSent;
-      }
-
-      const runItems = records.turnItems.filter((item) => item.runId === targetRun.id);
-      const text = formatTurnCompleteSummary({ status: targetRun.status, turnItems: runItems });
-
-      // NEVER advance the authoring seat's cursor here; keep mid-run incoming messages visible.
-      const entry = yield* store
-        .appendTurnSummaryOnce({
-          roomId: input.room.id,
-          fromSeatId: input.seat.seatId,
-          fromHandle: input.seat.handle,
-          toHandles: [],
-          wokenHandles: [],
-          visibility: "room",
-          sourceEnvironmentId: input.seat.environmentId,
-          sourceThreadId: input.seat.threadId,
-          sourceRunId: targetRun.id,
-          runStatus: targetRun.status,
-          text,
-          now,
-        })
-        .pipe(Effect.orElseSucceed(() => null));
-
-      const fallbackSent = yield* settleFallbackForRun({
-        room: input.room,
-        seat: input.seat,
-        runId: targetRun.id,
-        runStatus: targetRun.status,
-        summaryText: text,
-        now,
-      });
-
-      return entry !== null || fallbackSent || anyFallbackSent;
+      return entryCreated || anyFallbackSent;
     });
 
     const handleOrchestrationEvent = Effect.fn("RoomService.handleOrchestrationEvent")(function* (
@@ -4742,7 +4834,7 @@ export const layer: Layer.Layer<
             ) {
               writeLocks.releaseByRunId(event.payload.id);
               const postRecords = yield* threads
-                .getThreadRecords(seat.threadId, ["runs"])
+                .getThreadRecords(seat.threadId, ["runs"], { runStatuses: LIVE_RUN_STATUSES })
                 .pipe(Effect.orElseSucceed(() => null));
               if (postRecords === null || !postRecords.runs.some(isRunLive)) {
                 writeLocks.releaseBySeat(seat.seatId);
@@ -4851,16 +4943,16 @@ export const layer: Layer.Layer<
                   continue;
                 }
                 const dispRecords = yield* threads
-                  .getThreadRecords(dispSeat.threadId, ["runs", "turnItems"])
+                  .getThreadRecords(dispSeat.threadId, ["runs"], { runIds: [disp.runId] })
                   .pipe(Effect.orElseSucceed(() => null));
                 const dispRun = dispRecords?.runs.find((r) => r.id === disp.runId);
-                if (
-                  dispRun !== undefined &&
-                  (dispRun.status === "completed" ||
-                    dispRun.status === "failed" ||
-                    dispRun.status === "interrupted")
-                ) {
-                  const dispItems = (dispRecords?.turnItems ?? []).filter(
+                if (dispRun !== undefined && isTerminalSummaryRunStatus(dispRun.status)) {
+                  const dispItemRecords = yield* threads
+                    .getThreadRecords(dispSeat.threadId, ["turnItems"], {
+                      turnItemRunIds: [disp.runId],
+                    })
+                    .pipe(Effect.orElseSucceed(() => null));
+                  const dispItems = (dispItemRecords?.turnItems ?? []).filter(
                     (i) => i.runId === dispRun.id,
                   );
                   const sent = yield* settleFallbackForRun({

@@ -15,10 +15,18 @@ import {
   threadFindStoreOf,
 } from "../chat/threadFindStore";
 import { Button } from "../ui/button";
-import type { RoomTimelineItem } from "./roomInbox.logic";
 
 const PAGE_SIZE = 100;
+const MAX_LOADED_ENTRIES = 300;
 type Scroller = RefObject<HTMLDivElement | null>;
+
+export interface RoomFindItem {
+  readonly key: string;
+  readonly index: number;
+  readonly text: string;
+  readonly fromHandle: string;
+  readonly artifactLabels?: ReadonlyArray<string>;
+}
 
 export function useRoomHistory(
   environmentId: EnvironmentId,
@@ -91,13 +99,20 @@ export function useRoomHistory(
         ? current
         : {
             ...current,
-            reachedStart: result.value.entries.length < PAGE_SIZE,
-            entries: [...result.value.entries, ...current.entries],
+            reachedStart:
+              result.value.entries.length < PAGE_SIZE ||
+              result.value.entries.length + current.entries.length >= MAX_LOADED_ENTRIES,
+            entries: [...result.value.entries, ...current.entries].slice(-MAX_LOADED_ENTRIES),
           },
     );
     setStatus("idle");
   };
-  const canLoad = !reachedStart && first !== undefined && first > 1 && entries.length >= PAGE_SIZE;
+  const canLoad =
+    !reachedStart &&
+    first !== undefined &&
+    first > 1 &&
+    entries.length >= PAGE_SIZE &&
+    entries.length < MAX_LOADED_ENTRIES;
   const loadButton = canLoad ? (
     <Button
       type="button"
@@ -120,8 +135,9 @@ export function useRoomHistory(
 export function useRoomFind(input: {
   environmentId: EnvironmentId;
   detail: ProjectRoomSnapshot;
-  items: readonly RoomTimelineItem[];
+  items: readonly RoomFindItem[];
   scroller: Scroller;
+  onRevealIndex?: ((index: number) => void) | undefined;
   stepRef?: Ref<(delta: 1 | -1) => void> | undefined;
   onClose?: (() => void) | undefined;
 }) {
@@ -140,31 +156,35 @@ export function useRoomFind(input: {
         (item) =>
           item.text.toLowerCase().includes(query) ||
           ("@" + item.fromHandle).toLowerCase().includes(query) ||
-          (item.type !== "system_line" &&
-            item.artifactRefs.some((ref) => (ref.label || ref.path).toLowerCase().includes(query))),
+          (item.artifactLabels ?? []).some((label) => label.toLowerCase().includes(query)),
       );
-  const [selection, setSelection] = useState<{ query: string; seq: number; step: number } | null>(
-    null,
-  );
+  const [selection, setSelection] = useState<{
+    query: string;
+    itemKey: string;
+    step: number;
+  } | null>(null);
   const index = Math.max(
     0,
-    matches.findIndex((item) => selection?.query === query && item.seq === selection.seq),
+    matches.findIndex((item) => selection?.query === query && item.key === selection.itemKey),
   );
-  const selected = matches[index]?.seq;
-  // A newly prepended page can contain an earlier matching message. Keep
-  // the selected message by sequence instead of jumping to that earlier hit.
-  if (selected !== undefined && (selection?.query !== query || selection.seq !== selected)) {
-    setSelection({ query, seq: selected, step: 0 });
+  const selectedItem = matches[index];
+  const selected = selectedItem?.key;
+  if (selected !== undefined && (selection?.query !== query || selection.itemKey !== selected)) {
+    setSelection({ query, itemKey: selected, step: 0 });
   }
-  const { scroller } = input;
+  const { scroller, onRevealIndex } = input;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveal the matching group message inside this pane only
   useEffect(() => {
-    if (selected === undefined || !selection || selection.seq !== selected) return;
+    if (selectedItem === undefined || !selection || selection.itemKey !== selectedItem.key) return;
+    if (onRevealIndex) {
+      onRevealIndex(selectedItem.index);
+      return;
+    }
     const el = scroller.current;
-    const target = el?.querySelector(`[data-room-seq="${selected}"]`);
+    const target = el?.querySelector(`[data-room-item-key="${selectedItem.key}"]`);
     if (!el || !target) return;
     el.scrollBy(0, target.getBoundingClientRect().top - el.getBoundingClientRect().top - 8);
-  }, [selected, scroller, selection]);
+  }, [selectedItem, scroller, onRevealIndex, selection]);
   const open = state.threadKey === key;
   return {
     open,
@@ -194,7 +214,7 @@ export function useRoomFind(input: {
           }}
           onStep={(delta) => {
             const next = matches[(index + delta + matches.length) % matches.length];
-            if (next) setSelection({ query, seq: next.seq, step: (selection?.step ?? 0) + 1 });
+            if (next) setSelection({ query, itemKey: next.key, step: (selection?.step ?? 0) + 1 });
           }}
         />
       </div>

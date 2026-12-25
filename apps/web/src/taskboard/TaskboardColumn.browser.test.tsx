@@ -171,8 +171,8 @@ it("keeps cards to a title, one line of facts that are not zero, and a quiet Sta
   expect(getComputedStyle(start).backgroundColor).toBe("rgba(0, 0, 0, 0)");
 
   const doing = screen.getByRole("article", { name: "#3 Fix the build" });
-  await expect.element(doing.getByText("2 commits")).toBeVisible();
-  expect(doing.element().textContent).not.toContain("relays");
+  await expect.element(doing).toBeVisible();
+  expect(doing.element().textContent).not.toMatch(/relays|commits/);
   await expect.element(doing.getByRole("button", { name: "Idle Build thread" })).toBeVisible();
 });
 

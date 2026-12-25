@@ -412,6 +412,7 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     />,
   );
 
+  await page.getByRole("button", { name: "Branch & PR" }).click();
   const branchTrigger = page.getByRole("combobox", { name: /^Branch:/ });
   await expect.element(branchTrigger).toHaveAccessibleName("Branch: From t3/previous");
   await branchTrigger.click();
@@ -464,6 +465,7 @@ it("lists a linked issue when the project root is not a repository", async () =>
 
   await using _screen = await render(<Panel fixture={fixture} />);
 
+  await page.getByRole("button", { name: "Branch & PR" }).click();
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();

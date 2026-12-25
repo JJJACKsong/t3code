@@ -552,6 +552,7 @@ export const WS_METHODS = {
   ...PROJECT_ROOM_WS_METHODS,
   taskboardSubscribe: "taskboard.subscribe",
   taskboardList: "taskboard.list",
+  taskboardActivity: "taskboard.activity",
   taskboardGet: "taskboard.get",
   taskboardCreate: "taskboard.create",
   taskboardUpdate: "taskboard.update",

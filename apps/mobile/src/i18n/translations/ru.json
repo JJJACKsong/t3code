@@ -8617,6 +8617,7 @@
   "80eea8bf570080ab": "Review",
   "6f850a2d501c9b19": "Open linked thread",
   "4d00f5347f0076da": "Open task details",
+  "380d48f3e9be747f": ["Next: ", ["step"]],
   "cd8d3f18e896c8d0": ["Details for task #", ["id"]],
   "db8be40198ca7f54": ["Start task #", ["id"]],
   "b70d5beec22d2f54": "Close new task",

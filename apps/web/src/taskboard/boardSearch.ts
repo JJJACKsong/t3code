@@ -1,4 +1,4 @@
-export type BoardViewMode = "board" | "canvas";
+export type BoardViewMode = "board" | "timeline" | "canvas";
 
 export interface BoardSearch {
   readonly view?: BoardViewMode;
@@ -26,7 +26,14 @@ function nonEmptyStringParam(value: unknown): string | undefined {
 }
 
 export function boardSearchFromUrl(raw: Record<string, unknown>): BoardSearch {
-  const view = raw.view === "canvas" ? "canvas" : raw.view === "board" ? "board" : undefined;
+  const view =
+    raw.view === "canvas"
+      ? "canvas"
+      : raw.view === "timeline"
+        ? "timeline"
+        : raw.view === "board"
+          ? "board"
+          : undefined;
   const canvasId = positiveIntParam(raw.canvasId);
   const taskId = positiveIntParam(raw.taskId);
   const env = nonEmptyStringParam(raw.env);

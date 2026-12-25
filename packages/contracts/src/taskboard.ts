@@ -23,6 +23,8 @@ export const TaskboardEventKind = Schema.Literals([
   "reopen",
   "close",
 ]);
+export const TaskboardEventSignal = Schema.Literals(["shipped", "issue", "decision_needed"]);
+export type TaskboardEventSignal = typeof TaskboardEventSignal.Type;
 export const TaskboardActor = Schema.Literals(["user", "agent"]);
 export const TaskboardLinkKind = Schema.Literals(["depends_on", "mutual", "related"]);
 export type TaskboardLinkKind = typeof TaskboardLinkKind.Type;
@@ -95,9 +97,35 @@ export const TaskboardEvent = Schema.Struct({
   commitSha: Schema.String,
   prUrl: Schema.String,
   message: Schema.String,
+  // Optional structured highlight for global activity feeds; absent on older records/hosts.
+  signal: Schema.NullOr(TaskboardEventSignal).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
   createdAt: Schema.String,
 });
 export type TaskboardEvent = typeof TaskboardEvent.Type;
+export const TaskboardActivityItem = Schema.Struct({
+  ...TaskboardEvent.fields,
+  taskTitle: Schema.String,
+  taskStatus: TaskboardStatus,
+});
+export type TaskboardActivityItem = typeof TaskboardActivityItem.Type;
+export const TaskboardActivityInput = Schema.Struct({
+  targetEnvironmentId: Schema.optional(EnvironmentId),
+  limit: Schema.optional(
+    Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(200)),
+  ),
+  beforeId: Schema.optional(TaskboardId),
+  sinceIso: Schema.optional(Schema.String),
+  highlightsOnly: Schema.optional(Schema.Boolean),
+});
+export type TaskboardActivityInput = typeof TaskboardActivityInput.Type;
+export const TaskboardActivityPage = Schema.Struct({
+  items: Schema.Array(TaskboardActivityItem),
+  nextBeforeId: Schema.NullOr(TaskboardId),
+  hasMore: Schema.Boolean,
+});
+export type TaskboardActivityPage = typeof TaskboardActivityPage.Type;
 export const TaskboardSnapshot = Schema.Struct({
   tasks: Schema.Array(TaskboardTask),
   revision: Schema.Number,
@@ -191,6 +219,7 @@ export const TaskboardNoteInput = Schema.Struct({
   message: RequiredText,
   nextStep: Schema.optional(Schema.String),
   prUrl: Schema.optional(Schema.String),
+  signal: Schema.optional(Schema.NullOr(TaskboardEventSignal)),
 });
 export type TaskboardNoteInput = typeof TaskboardNoteInput.Type;
 export const TaskboardCommitInput = Schema.Struct({
@@ -204,6 +233,7 @@ export const TaskboardParkInput = Schema.Struct({
   ...TaskboardEventContext.fields,
   reason: Schema.optional(Schema.String),
   nextStep: Schema.optional(Schema.String),
+  signal: Schema.optional(Schema.NullOr(TaskboardEventSignal)),
 });
 export type TaskboardParkInput = typeof TaskboardParkInput.Type;
 export const TaskboardCloseInput = Schema.Struct({
@@ -213,6 +243,7 @@ export const TaskboardCloseInput = Schema.Struct({
   prUrl: Schema.optional(Schema.String),
   commitSha: Schema.optional(Schema.String),
   expectedCurrentThreadId: Schema.optional(Schema.String),
+  signal: Schema.optional(Schema.NullOr(TaskboardEventSignal)),
 });
 export type TaskboardCloseInput = typeof TaskboardCloseInput.Type;
 export const TaskboardReopenInput = Schema.Struct({
@@ -271,6 +302,11 @@ export const taskboardRpcs = [
     stream: true,
   }),
   Rpc.make("taskboard.list", { payload: TaskboardListInput, success: TaskboardSnapshot, error }),
+  Rpc.make("taskboard.activity", {
+    payload: TaskboardActivityInput,
+    success: TaskboardActivityPage,
+    error,
+  }),
   Rpc.make("taskboard.get", { payload: TaskboardRef, success: TaskboardDetail, error }),
   Rpc.make("taskboard.create", { payload: TaskboardCreateInput, success: TaskboardDetail, error }),
   Rpc.make("taskboard.update", { payload: TaskboardUpdateInput, success: TaskboardDetail, error }),

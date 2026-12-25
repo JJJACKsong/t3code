@@ -571,6 +571,24 @@ function TaskboardDetailDrawerContent({
                 <span className="max-w-40 truncate">{task.repo}</span>
               </Badge>
             ) : null}
+            {task.relayCount > 0 ? (
+              <Badge variant="outline" size="sm">
+                <span className="tabular-nums">
+                  <T>
+                    <Var>{task.relayCount}</Var> relays
+                  </T>
+                </span>
+              </Badge>
+            ) : null}
+            {task.commitCount > 0 ? (
+              <Badge variant="outline" size="sm">
+                <span className="tabular-nums">
+                  <T>
+                    <Var>{task.commitCount}</Var> commits
+                  </T>
+                </span>
+              </Badge>
+            ) : null}
             {isPeerTarget ? (
               <Badge variant="outline" size="sm">
                 <T>Paired</T>

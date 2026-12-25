@@ -4382,6 +4382,7 @@ export default function ChatView(props: ChatViewProps) {
                   detail={activeRoomDetail}
                   canOperate={canOperateThread}
                   messages={serverProjection?.messages}
+                  onSendToLead={sendAppMessageStable}
                   findStepRef={findStepRef}
                   onFindClose={focusComposerStable}
                   background={backgroundThread}

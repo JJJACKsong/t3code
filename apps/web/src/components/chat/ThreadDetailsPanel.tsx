@@ -5,7 +5,6 @@ import type { ProjectScript } from "@t3tools/contracts/project";
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
@@ -13,7 +12,7 @@ import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
@@ -40,19 +39,19 @@ import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject, useProjects, useQuietThreadShell } from "../../state/entities";
+import { useProject } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
-import { ThreadTaskTreeCard } from "../../taskboard/ThreadTaskTreeCard";
+import { ThreadTaskCardPanel } from "../../taskboard/ThreadTaskCardPanel";
 import { useSessionTaskTree } from "../../taskboard/useSessionTaskTree";
 import { useLocatedTaskId } from "../../taskboard/taskTreeReveal";
 import { RoomInboxCard } from "../room/RoomInboxCard";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
-import { SlidersHorizontalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -114,7 +113,30 @@ const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId
   }).pipe(Atom.withLabel(`web-scratch-workspace-root:${environmentId}`)),
 );
 
+function CollapsibleDetailsRow(props: { readonly label: string; readonly children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="flex flex-col">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className="flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 px-3 py-1 text-left text-2xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="truncate">{props.label}</span>
+        {expanded ? (
+          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+        ) : (
+          <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+        )}
+      </button>
+      {expanded ? props.children : null}
+    </div>
+  );
+}
+
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+  const gt = useGT();
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
@@ -125,8 +147,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const scratchWorkspaceRoot = useAtomValue(scratchWorkspaceRootAtomFamily(props.environmentId));
-  const allProjects = useProjects();
-  const threadShell = useQuietThreadShell(!props.draftId ? activeThreadRef : null);
   // The header capsule opens this card to show a task, so its tree shows even when switched off.
   const locatedTaskId = useLocatedTaskId(activeThreadRef);
   const taskTreeEnabled =
@@ -137,10 +157,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     enabled: taskTreeEnabled,
   });
   const showTaskTree = taskTreeEnabled && !taskTree.isEmpty;
-  const visiblePullRequests = visibleThreadPullRequests(threadShell?.pullRequests ?? []);
-  const envProjects = allProjects.filter(
-    (candidate) => candidate.environmentId === props.environmentId,
-  );
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
@@ -204,28 +220,18 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         .map((item) => item.id)
         .join()}:${showChanges}:taskTree=${showTaskTree ? "1" : "0"}`}
       secondaryCard={
-        (!props.draftId && props.isServerThread && visible.projectRoom) || showTaskTree ? (
+        (!props.draftId && props.isServerThread && visible.projectRoom) || taskTreeEnabled ? (
           <>
-            {!props.draftId && props.isServerThread && visible.projectRoom ? (
-              <RoomInboxCard environmentId={props.environmentId} threadId={props.threadId} />
-            ) : null}
-            {showTaskTree ? (
-              <ThreadTaskTreeCard
+            {taskTreeEnabled ? (
+              <ThreadTaskCardPanel
                 environmentId={props.environmentId}
                 threadId={props.threadId}
-                threadTitle={threadShell?.title ?? ""}
                 taskTree={taskTree}
-                allTasks={taskTree.allTasks}
-                parentThread={
-                  threadShell
-                    ? { projectId: threadShell.projectId, worktreePath: threadShell.worktreePath }
-                    : { projectId: props.projectId, worktreePath: props.worktreePath }
-                }
-                parentProject={project}
-                projects={envProjects}
-                visiblePullRequests={visiblePullRequests}
-                gitStatusCwd={props.gitCwd}
+                enabled={taskTreeEnabled}
               />
+            ) : null}
+            {!props.draftId && props.isServerThread && visible.projectRoom ? (
+              <RoomInboxCard environmentId={props.environmentId} threadId={props.threadId} />
             ) : null}
           </>
         ) : undefined
@@ -280,11 +286,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         } satisfies ComponentProps<typeof BranchToolbar>;
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
           environment: show.environment ? (
-            <BranchToolbar
-              {...runContextProps}
-              panelSection="machine"
-              badgeWorkspaceMode={!show.workspace}
-            />
+            <CollapsibleDetailsRow label={gt`Machine`}>
+              <BranchToolbar
+                {...runContextProps}
+                panelSection="machine"
+                badgeWorkspaceMode={!show.workspace}
+              />
+            </CollapsibleDetailsRow>
           ) : null,
           workspace: show.workspace ? (
             <BranchToolbar
@@ -294,36 +302,40 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             />
           ) : null,
           openIn: show.openIn ? (
-            <OpenInPicker
-              openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
-                props.keybindings,
-                "editor.openFavorite",
-              )}
-              environmentId={props.environmentId}
-              availableEditors={props.availableEditors}
-              openInCwd={props.gitCwd}
-              enableShortcut={props.openInShortcutEnabled}
-              displayMode="panel"
-            />
+            <CollapsibleDetailsRow label={gt`Open in editor`}>
+              <OpenInPicker
+                openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
+                  props.keybindings,
+                  "editor.openFavorite",
+                )}
+                environmentId={props.environmentId}
+                availableEditors={props.availableEditors}
+                openInCwd={props.gitCwd}
+                enableShortcut={props.openInShortcutEnabled}
+                displayMode="panel"
+              />
+            </CollapsibleDetailsRow>
           ) : null,
           scripts:
             show.scripts && props.activeProjectScripts ? (
-              <ProjectScriptsControl
-                environmentId={props.environmentId}
-                displayMode="panel"
-                scripts={props.activeProjectScripts}
-                fileScripts={t3File.scripts}
-                onActionsMenuOpen={t3File.refresh}
-                preferredScriptId={props.preferredScriptId}
-                onRunScript={props.onRunProjectScript}
-                onAddScript={props.onAddProjectScript}
-                onUpdateScript={props.onUpdateProjectScript}
-                onDeleteScript={props.onDeleteProjectScript}
-              />
+              <CollapsibleDetailsRow label={gt`Scripts`}>
+                <ProjectScriptsControl
+                  environmentId={props.environmentId}
+                  displayMode="panel"
+                  scripts={props.activeProjectScripts}
+                  fileScripts={t3File.scripts}
+                  onActionsMenuOpen={t3File.refresh}
+                  preferredScriptId={props.preferredScriptId}
+                  onRunScript={props.onRunProjectScript}
+                  onAddScript={props.onAddProjectScript}
+                  onUpdateScript={props.onUpdateProjectScript}
+                  onDeleteScript={props.onDeleteProjectScript}
+                />
+              </CollapsibleDetailsRow>
             ) : null,
           branch:
             show.branch || show.pullRequests ? (
-              <>
+              <CollapsibleDetailsRow label={gt`Branch & PR`}>
                 {show.branch ? (
                   <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
                 ) : null}
@@ -337,7 +349,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                     <ThreadDetailsThreadIssueRows threadRef={activeThreadRef} />
                   </>
                 ) : null}
-              </>
+              </CollapsibleDetailsRow>
             ) : null,
           git:
             show.git && props.gitCwd ? (
@@ -373,10 +385,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             ) : null,
           automations:
             density === "full" && !props.draftId && visible.automations ? (
-              <ThreadAutomationsPanel
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-              />
+              <CollapsibleDetailsRow label={gt`Automations`}>
+                <ThreadAutomationsPanel
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              </CollapsibleDetailsRow>
             ) : null,
           relationships:
             density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (

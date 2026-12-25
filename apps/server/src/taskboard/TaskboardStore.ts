@@ -29,6 +29,9 @@ export class TaskboardStore extends Context.Service<
     readonly list: (
       input: TaskboardContract.TaskboardListInput,
     ) => Effect.Effect<TaskboardContract.TaskboardSnapshot, TaskboardContract.TaskboardError>;
+    readonly activity: (
+      input: TaskboardContract.TaskboardActivityInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardActivityPage, TaskboardContract.TaskboardError>;
     readonly get: (
       input: TaskboardContract.TaskboardRef,
     ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
@@ -80,6 +83,7 @@ const invalidInput = (cause: Schema.SchemaError) =>
   });
 const decodeRef = Schema.decodeEffect(TaskboardContract.TaskboardRef);
 const decodeList = Schema.decodeEffect(TaskboardContract.TaskboardListInput);
+const decodeActivity = Schema.decodeEffect(TaskboardContract.TaskboardActivityInput);
 const summarizeTaskLinks = (
   links: ReadonlyArray<TaskboardContract.TaskboardLinkedTask>,
 ): TaskboardContract.TaskboardLinkSummary => {
@@ -172,8 +176,14 @@ const make = Effect.gen(function* () {
     kind TEXT NOT NULL CHECK(kind IN ('created','claim','handoff','commit','note','park','reopen','close')),
     actor TEXT NOT NULL CHECK(actor IN ('user','agent')), thread_id TEXT NOT NULL DEFAULT '', thread_title TEXT NOT NULL DEFAULT '',
     env_id TEXT NOT NULL DEFAULT '', repo TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '', pr_url TEXT NOT NULL DEFAULT '',
-    message TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
+    message TEXT NOT NULL DEFAULT '', signal TEXT, created_at TEXT NOT NULL)`);
+  const eventColumns = yield* sql<{ name: string }>`PRAGMA table_info(task_events)`;
+  if (!eventColumns.some((column) => column.name === "signal")) {
+    yield* sql`ALTER TABLE task_events ADD COLUMN signal TEXT`;
+  }
   yield* sql`CREATE INDEX IF NOT EXISTS events_task ON task_events(task_id, id)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS events_kind_id ON task_events(kind, id DESC)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS events_signal_id ON task_events(signal, id DESC) WHERE signal IS NOT NULL`;
   yield* sql`CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, sort_order, id)`;
   yield* sql.unsafe(`CREATE TABLE IF NOT EXISTS task_links (
     from_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -228,8 +238,51 @@ const make = Effect.gen(function* () {
       const events =
         yield* sql<TaskboardContract.TaskboardEvent>`SELECT id, task_id AS "taskId", kind, actor, thread_id AS "threadId",
       thread_title AS "threadTitle", env_id AS "envId", repo, commit_sha AS "commitSha", pr_url AS "prUrl", message,
-      created_at AS "createdAt" FROM task_events WHERE task_id=${input.id} ORDER BY id`;
+      signal, created_at AS "createdAt" FROM task_events WHERE task_id=${input.id} ORDER BY id`;
       return { task, events, links };
+    },
+    sql.withTransaction,
+    Effect.mapError(storageError),
+  );
+  const activity = Effect.fn("TaskboardStore.activity")(
+    function* (input: TaskboardContract.TaskboardActivityInput) {
+      yield* decodeActivity(input).pipe(Effect.mapError(invalidInput));
+      const limit = input.limit ?? 50;
+      const highlightsOnly = input.highlightsOnly ?? true;
+      const clauses: string[] = [];
+      const params: Array<string | number> = [];
+      if (highlightsOnly) {
+        clauses.push(`(e.kind IN ('created','park','reopen','close') OR e.signal IS NOT NULL)`);
+      }
+      if (input.beforeId !== undefined) {
+        clauses.push("e.id < ?");
+        params.push(input.beforeId);
+      }
+      if (input.sinceIso !== undefined && input.sinceIso.trim().length > 0) {
+        clauses.push("e.created_at >= ?");
+        params.push(input.sinceIso.trim());
+      }
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+      params.push(limit + 1);
+      const rows = yield* sql.unsafe<TaskboardContract.TaskboardActivityItem>(
+        `SELECT e.id, e.task_id AS "taskId", e.kind, e.actor, e.thread_id AS "threadId",
+          e.thread_title AS "threadTitle", e.env_id AS "envId", e.repo, e.commit_sha AS "commitSha",
+          e.pr_url AS "prUrl", e.message, e.signal, e.created_at AS "createdAt",
+          t.title AS "taskTitle", t.status AS "taskStatus"
+        FROM task_events e
+        JOIN tasks t ON t.id = e.task_id
+        ${where}
+        ORDER BY e.id DESC
+        LIMIT ?`,
+        params,
+      );
+      const hasMore = rows.length > limit;
+      const items = hasMore ? rows.slice(0, limit) : rows;
+      return {
+        items,
+        nextBeforeId: items.length > 0 ? items.at(-1)!.id : null,
+        hasMore,
+      };
     },
     sql.withTransaction,
     Effect.mapError(storageError),
@@ -337,13 +390,14 @@ const make = Effect.gen(function* () {
       repo?: string | undefined;
       commitSha?: string | undefined;
       prUrl?: string | undefined;
+      signal?: TaskboardContract.TaskboardEventSignal | null | undefined;
     },
     message: string,
     at: string,
   ) {
-    yield* sql`INSERT INTO task_events (task_id, kind, actor, thread_id, thread_title, env_id, repo, commit_sha, pr_url, message, created_at)
+    yield* sql`INSERT INTO task_events (task_id, kind, actor, thread_id, thread_title, env_id, repo, commit_sha, pr_url, message, signal, created_at)
       VALUES (${taskId}, ${kind}, ${input.actor ?? "user"}, ${input.threadId ?? ""}, ${input.threadTitle ?? ""}, ${input.envId ?? ""},
-      ${input.repo ?? ""}, ${input.commitSha ?? ""}, ${input.prUrl ?? ""}, ${message}, ${at})`;
+      ${input.repo ?? ""}, ${input.commitSha ?? ""}, ${input.prUrl ?? ""}, ${message}, ${input.signal ?? null}, ${at})`;
   });
   const applyUpdate = Effect.fn("TaskboardStore.applyUpdate")(function* (
     task: RawTaskRow,
@@ -574,7 +628,7 @@ const make = Effect.gen(function* () {
     sql.withTransaction,
     Effect.mapError(storageError),
   );
-  return TaskboardStore.of({ list, get, mutate, delete: remove });
+  return TaskboardStore.of({ list, activity, get, mutate, delete: remove });
 });
 export const layerFromPath = (filename: string) =>
   Layer.effect(TaskboardStore, make).pipe(

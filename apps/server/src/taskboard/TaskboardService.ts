@@ -15,6 +15,9 @@ export class TaskboardService extends Context.Service<
     readonly list: (
       input: TaskboardContract.TaskboardListInput,
     ) => Effect.Effect<TaskboardContract.TaskboardSnapshot, TaskboardContract.TaskboardError>;
+    readonly activity: (
+      input: TaskboardContract.TaskboardActivityInput,
+    ) => Effect.Effect<TaskboardContract.TaskboardActivityPage, TaskboardContract.TaskboardError>;
     readonly get: (
       input: TaskboardContract.TaskboardRef,
     ) => Effect.Effect<TaskboardContract.TaskboardDetail, TaskboardContract.TaskboardError>;
@@ -75,6 +78,7 @@ const make = Effect.gen(function* () {
   return TaskboardService.of({
     subscribe: () => SubscriptionRef.changes(state),
     list: store.list,
+    activity: store.activity,
     get: store.get,
     delete: Effect.fn("TaskboardService.delete")((input) => publish(store.delete(input))),
     create: Effect.fn("TaskboardService.create")((input) =>
@@ -115,6 +119,8 @@ const make = Effect.gen(function* () {
 export const createTaskboardWsHandlers = (taskboard: TaskboardService["Service"]) => ({
   [RpcContract.WS_METHODS.taskboardList]: (input: TaskboardContract.TaskboardListInput) =>
     taskboard.list(input),
+  [RpcContract.WS_METHODS.taskboardActivity]: (input: TaskboardContract.TaskboardActivityInput) =>
+    taskboard.activity(input),
   [RpcContract.WS_METHODS.taskboardGet]: (input: TaskboardContract.TaskboardRef) =>
     taskboard.get(input),
   [RpcContract.WS_METHODS.taskboardCreate]: (input: TaskboardContract.TaskboardCreateInput) =>

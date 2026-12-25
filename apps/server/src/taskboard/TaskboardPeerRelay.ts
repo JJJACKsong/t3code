@@ -128,6 +128,13 @@ export function relayFor(
   return Taskboard.TaskboardService.of({
     subscribe: local.subscribe,
     list: route("list", "taskboard_list", false, TaskboardContract.TaskboardSnapshot, local.list),
+    activity: route(
+      "activity",
+      undefined,
+      false,
+      TaskboardContract.TaskboardActivityPage,
+      local.activity,
+    ),
     get: route("get", "taskboard_show", false, TaskboardContract.TaskboardDetail, local.get),
     create: route(
       "create",

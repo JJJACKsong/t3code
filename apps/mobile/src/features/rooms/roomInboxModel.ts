@@ -49,9 +49,17 @@ export function buildMobileRoomPillModel(input: {
   if (input.detail != null) {
     const pendingCount = input.detail.pendingRequests.length;
     const attentionCount = selectAttentionSeats(input.detail.seats).length;
+    const leadHandles = input.detail.seats
+      .filter((seat) => seat.role === "lead" || seat.seatId === input.detail!.room.leadSeatId)
+      .map((seat) => seat.handle);
+    const summaryFilter = {
+      excludeLeadSeatId: input.detail.room.leadSeatId,
+      excludeLeadHandles: leadHandles.length > 0 ? leadHandles : ["lead"],
+    };
     const unreadCount = countOwnerUnreadSummaries(
-      selectTurnSummaryCards(input.detail.entries, 50),
+      selectTurnSummaryCards(input.detail.entries, 50, summaryFilter),
       input.detail.room.ownerLastReadSeq,
+      summaryFilter,
     );
     return {
       visible: true,

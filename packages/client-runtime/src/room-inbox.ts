@@ -1,4 +1,6 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import type {
   ProjectRoomArtifactRef,
   ProjectRoomContextWatermark,
@@ -44,13 +46,38 @@ export function selectAttentionSeats(
   return seats.filter((seat) => seat.state === "error" || seat.state === "paused");
 }
 
+export interface TurnSummaryFilterOptions {
+  readonly excludeLeadSeatId?: RoomSeatId | null | undefined;
+  readonly excludeLeadHandles?: ReadonlyArray<string> | undefined;
+}
+
+function isExcludedLeadTurnSummary(
+  entry: ProjectRoomEntry,
+  options?: TurnSummaryFilterOptions,
+): boolean {
+  if (entry.kind !== "turn_summary") return false;
+  if (options?.excludeLeadSeatId && entry.fromSeatId === options.excludeLeadSeatId) {
+    return true;
+  }
+  if (options?.excludeLeadHandles && options.excludeLeadHandles.length > 0) {
+    const handle = entry.fromHandle.toLowerCase();
+    return options.excludeLeadHandles.some((h) => h.toLowerCase() === handle);
+  }
+  return false;
+}
+
 /** Selects the newest room entries shown in compact inbox streams (summaries + watermark alerts). */
 export function selectTurnSummaryCards(
   entries: ReadonlyArray<ProjectRoomEntry>,
   limit = 12,
+  options?: TurnSummaryFilterOptions,
 ): ProjectRoomEntry[] {
   return dedupeRoomEntriesBySourceRunId(entries)
-    .filter((entry) => entry.kind === "turn_summary" || entry.kind === "watermark")
+    .filter(
+      (entry) =>
+        (entry.kind === "turn_summary" || entry.kind === "watermark") &&
+        !isExcludedLeadTurnSummary(entry, options),
+    )
     .slice(-limit)
     .reverse();
 }
@@ -90,17 +117,202 @@ export function dedupeRoomEntriesBySourceRunId(
 export function countOwnerUnreadSummaries(
   entries: ReadonlyArray<ProjectRoomEntry>,
   ownerLastReadSeq: number,
+  options?: TurnSummaryFilterOptions,
 ): number {
   let count = 0;
   for (const entry of entries) {
     if (
       (entry.kind === "turn_summary" || entry.kind === "watermark") &&
+      !isExcludedLeadTurnSummary(entry, options) &&
       entry.seq > ownerLastReadSeq
     ) {
       count += 1;
     }
   }
   return count;
+}
+
+function isAutomatedLeadUserMessage(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    | "role"
+    | "createdBy"
+    | "delegatedCompletion"
+    | "notification"
+    | "scheduledTaskId"
+    | "senderThreadId"
+    | "linkedSender"
+    | "idleCompaction"
+  >,
+): boolean {
+  if (message.role !== "user") return false;
+  if (
+    message.delegatedCompletion !== undefined ||
+    message.notification !== undefined ||
+    message.scheduledTaskId !== undefined ||
+    message.senderThreadId !== undefined ||
+    message.linkedSender !== undefined ||
+    message.idleCompaction !== undefined
+  ) {
+    return true;
+  }
+  return message.createdBy !== "user";
+}
+
+function stripTurnCompletePrefix(text: string): string {
+  return text.replace(/^(?:本轮完成|本轮已中断|本轮失败)[：:\s]+/u, "");
+}
+
+function messageTimestampMs(createdAt: unknown): number {
+  if (typeof createdAt === "string") return Date.parse(createdAt);
+  if (typeof createdAt === "number") return createdAt;
+  if (
+    createdAt !== null &&
+    typeof createdAt === "object" &&
+    "epochMilliseconds" in createdAt &&
+    typeof (createdAt as { epochMilliseconds?: unknown }).epochMilliseconds === "number"
+  ) {
+    return (createdAt as { epochMilliseconds: number }).epochMilliseconds;
+  }
+  return 0;
+}
+
+function messageTimestampIso(createdAt: unknown): string {
+  const ms = messageTimestampMs(createdAt);
+  return Number.isFinite(ms) && ms > 0 ? DateTime.formatIso(DateTime.makeUnsafe(ms)) : "";
+}
+
+export type GroupChatFeedItem =
+  | {
+      readonly type: "owner_message";
+      readonly key: string;
+      readonly id: MessageId;
+      readonly timestampMs: number;
+      readonly createdAt: string;
+      readonly message: OrchestrationV2ConversationMessage;
+    }
+  | {
+      readonly type: "lead_message";
+      readonly key: string;
+      readonly id: MessageId;
+      readonly timestampMs: number;
+      readonly createdAt: string;
+      readonly message: OrchestrationV2ConversationMessage;
+    }
+  | {
+      readonly type: "progress_fold";
+      readonly key: string;
+      readonly timestampMs: number;
+      readonly createdAt: string;
+      readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    }
+  | {
+      readonly type: "member_entry";
+      readonly key: string;
+      readonly timestampMs: number;
+      readonly createdAt: string;
+      readonly fromHandle: string;
+      readonly entry: ProjectRoomEntry;
+      readonly displayText: string;
+    };
+
+/**
+ * Projects the clean group chat feed directly from the lead thread's live messages
+ * (preserving full Markdown/images/html_render with zero flattened copy) merged with
+ * non-lead seat room entries by timestamp. Auto/background user messages are classified
+ * purely from structured fields and folded into expandable progress rows.
+ */
+export function projectGroupChatFeed(input: {
+  readonly leadMessages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly roomEntries: ReadonlyArray<ProjectRoomEntry>;
+  readonly leadSeatId: RoomSeatId | null;
+  readonly leadHandle?: string | undefined;
+}): ReadonlyArray<GroupChatFeedItem> {
+  const leadHandleLower = (input.leadHandle ?? "lead").toLowerCase();
+  const isLeadEntry = (entry: ProjectRoomEntry) =>
+    (input.leadSeatId !== null && entry.fromSeatId === input.leadSeatId) ||
+    entry.fromHandle.toLowerCase() === leadHandleLower;
+
+  const items: Array<GroupChatFeedItem> = [];
+  const leadRunIdsWithAssistant = new Set<string>();
+  const pendingProgress: Array<OrchestrationV2ConversationMessage> = [];
+
+  const flushProgress = () => {
+    if (pendingProgress.length === 0) return;
+    const last = pendingProgress[pendingProgress.length - 1]!;
+    items.push({
+      type: "progress_fold",
+      key: `progress:${pendingProgress[0]!.id}`,
+      timestampMs: messageTimestampMs(last.createdAt),
+      createdAt: messageTimestampIso(last.createdAt),
+      messages: [...pendingProgress],
+    });
+    pendingProgress.length = 0;
+  };
+
+  for (const msg of input.leadMessages) {
+    if (msg.role === "system") continue;
+    if (msg.role === "user") {
+      if (isAutomatedLeadUserMessage(msg)) {
+        pendingProgress.push(msg);
+      } else {
+        flushProgress();
+        items.push({
+          type: "owner_message",
+          key: `lead-msg:${msg.id}`,
+          id: msg.id,
+          timestampMs: messageTimestampMs(msg.createdAt),
+          createdAt: messageTimestampIso(msg.createdAt),
+          message: msg,
+        });
+      }
+      continue;
+    }
+    // assistant message
+    flushProgress();
+    if (msg.runId !== null) leadRunIdsWithAssistant.add(msg.runId);
+    items.push({
+      type: "lead_message",
+      key: `lead-msg:${msg.id}`,
+      id: msg.id,
+      timestampMs: messageTimestampMs(msg.createdAt),
+      createdAt: messageTimestampIso(msg.createdAt),
+      message: msg,
+    });
+  }
+  flushProgress();
+
+  // Merge non-lead seat room entries, dropping watermark alerts, owner duplicates,
+  // and lead's own turn summaries (since lead messages are projected directly above).
+  const dedupedEntries = dedupeRoomEntriesBySourceRunId(input.roomEntries);
+  for (const entry of dedupedEntries) {
+    if (entry.kind === "watermark" || entry.kind === "system") continue;
+    if (entry.kind === "owner_message" || entry.fromHandle.toLowerCase() === "owner") continue;
+    if (isLeadEntry(entry)) continue;
+    if (
+      entry.kind === "turn_summary" &&
+      entry.sourceRunId !== null &&
+      leadRunIdsWithAssistant.has(entry.sourceRunId)
+    ) {
+      continue;
+    }
+    const ms = Date.parse(entry.createdAt);
+    items.push({
+      type: "member_entry",
+      key: `room-entry:${entry.id}`,
+      timestampMs: Number.isFinite(ms) ? ms : 0,
+      createdAt: entry.createdAt,
+      fromHandle: entry.fromHandle,
+      entry,
+      displayText: entry.kind === "turn_summary" ? stripTurnCompletePrefix(entry.text) : entry.text,
+    });
+  }
+
+  // Chronological order; preserve relative order on equal timestamps.
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => a.item.timestampMs - b.item.timestampMs || a.index - b.index)
+    .map(({ item }) => item);
 }
 
 export function formatWatermarkBadge(

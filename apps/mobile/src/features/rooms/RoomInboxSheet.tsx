@@ -298,9 +298,25 @@ export function RoomInboxSheet(props: {
   const isPaused = detail !== null && detail.room.pausedAt != null;
 
   const sortedSeats = detail !== null ? sortRoomSeatsByPriority(detail.seats) : [];
-  const summaryCards = detail !== null ? selectTurnSummaryCards(detail.entries, 50) : [];
+  const leadHandles =
+    detail !== null
+      ? sortedSeats
+          .filter((seat) => seat.role === "lead" || seat.seatId === detail.room.leadSeatId)
+          .map((seat) => seat.handle)
+      : [];
+  const summaryFilter =
+    detail !== null
+      ? {
+          excludeLeadSeatId: detail.room.leadSeatId,
+          excludeLeadHandles: leadHandles.length > 0 ? leadHandles : ["lead"],
+        }
+      : undefined;
+  const summaryCards =
+    detail !== null ? selectTurnSummaryCards(detail.entries, 50, summaryFilter) : [];
   const unreadCount =
-    detail !== null ? countOwnerUnreadSummaries(summaryCards, detail.room.ownerLastReadSeq) : 0;
+    detail !== null
+      ? countOwnerUnreadSummaries(summaryCards, detail.room.ownerLastReadSeq, summaryFilter)
+      : 0;
   const seatByThreadId = new Map(sortedSeats.map((seat) => [seat.threadId, seat]));
 
   const runOpenThread = (target: {

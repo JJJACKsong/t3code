@@ -1,17 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskboardEvent, TaskboardTask } from "@t3tools/contracts/taskboard";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import {
-  ArrowUpRightIcon,
-  CheckCircle2Icon,
-  CopyIcon,
-  GitCommitHorizontalIcon,
-  MessageSquareTextIcon,
-  PauseCircleIcon,
-  PlayIcon,
-  PlusCircleIcon,
-  RotateCcwIcon,
-} from "lucide-react";
+import { ArrowUpRightIcon, CopyIcon } from "lucide-react";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -21,6 +11,7 @@ import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToCli
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { formatTaskRelativeTime, isSafeHttpUrl, projectTaskTimeline } from "./taskboard.logic";
+import { EventNodeIcon, eventNodeTone } from "./taskboardTimelineVisuals";
 import styles from "./taskboardTypography.module.css";
 
 interface TaskboardTimelineProps {
@@ -28,42 +19,6 @@ interface TaskboardTimelineProps {
   readonly events: ReadonlyArray<TaskboardEvent>;
   readonly environmentId: EnvironmentId;
   readonly onNavigateThread: (threadId: string, envId?: string) => void;
-}
-
-function eventNodeTone(kind: TaskboardEvent["kind"]): string {
-  switch (kind) {
-    case "claim":
-    case "handoff":
-      return "border-primary/30 bg-primary/10 text-primary";
-    case "commit":
-      return "border-border bg-secondary text-foreground";
-    case "park":
-      return "border-warning/30 bg-warning-surface text-warning-foreground";
-    case "close":
-      return "border-success/30 bg-success/10 text-success-foreground";
-    default:
-      return "border-border bg-muted text-muted-foreground";
-  }
-}
-
-function EventNodeIcon({ kind }: { readonly kind: TaskboardEvent["kind"] }) {
-  switch (kind) {
-    case "claim":
-    case "handoff":
-      return <PlayIcon className="size-3" />;
-    case "commit":
-      return <GitCommitHorizontalIcon className="size-3" />;
-    case "park":
-      return <PauseCircleIcon className="size-3" />;
-    case "close":
-      return <CheckCircle2Icon className="size-3" />;
-    case "reopen":
-      return <RotateCcwIcon className="size-3" />;
-    case "created":
-      return <PlusCircleIcon className="size-3" />;
-    case "note":
-      return <MessageSquareTextIcon className="size-3" />;
-  }
 }
 
 export function TaskboardTimeline({
@@ -124,10 +79,10 @@ export function TaskboardTimeline({
               aria-hidden
               className={cn(
                 "absolute top-0 left-0 flex size-6 items-center justify-center rounded-full border",
-                eventNodeTone(event.kind),
+                eventNodeTone(event.kind, event.signal),
               )}
             >
-              <EventNodeIcon kind={event.kind} />
+              <EventNodeIcon kind={event.kind} signal={event.signal} />
             </span>
 
             {/* Header: headline + actor badge + time */}

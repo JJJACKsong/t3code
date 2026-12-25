@@ -4,7 +4,7 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -476,13 +476,19 @@ export function RoomHeaderButton(props: {
           )}
           <span className="text-xs tabular-nums">
             {isPaused ? (
-              <T>
-                Room paused · <Var>{seats.length}</Var>
-              </T>
+              <>
+                <span className="max-sm:hidden">
+                  <T>Room paused · </T>
+                </span>
+                {seats.length}
+              </>
             ) : (
-              <T>
-                Room · <Var>{seats.length}</Var>
-              </T>
+              <>
+                <span className="max-sm:hidden">
+                  <T>Room · </T>
+                </span>
+                {seats.length}
+              </>
             )}
           </span>
           {attentionCount > 0 ? (

@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TaskboardStatus } from "@t3tools/contracts/taskboard";
-import { useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { BotIcon } from "lucide-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
@@ -72,6 +72,7 @@ export function ThreadTaskboardCapsuleContent({
 }) {
   const gt = useGT();
   const sessionTasks = taskTree.sessionTasks;
+  const activeTaskCount = sessionTasks.filter((task) => task.status !== "done").length;
   const primaryTask = sessionTasks[0]!;
   const extraCount = sessionTasks.length - 1;
   const { attentionCount, activeAgentCount } = taskTree;
@@ -108,7 +109,7 @@ export function ThreadTaskboardCapsuleContent({
                 event.currentTarget.ownerDocument,
               )
             }
-            className="flex h-6 min-w-0 max-w-72 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-muted/50 px-2 py-0.5 text-left text-xs outline-none transition-colors [-webkit-app-region:no-drag] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="flex h-6 min-w-0 max-w-72 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-left text-xs outline-none transition-colors [-webkit-app-region:no-drag] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:gap-1.5 sm:px-2"
           />
         }
       >
@@ -116,30 +117,25 @@ export function ThreadTaskboardCapsuleContent({
           aria-hidden
           className={cn("size-2 shrink-0 rounded-full", statusDotClassName(primaryTask.status))}
         />
-        <span className="shrink-0 font-mono text-2xs font-medium text-muted-foreground tabular-nums">
-          #{primaryTask.id}
+        <span className="min-w-0 truncate text-xs font-medium text-foreground tabular-nums">
+          {attentionCount > 0 ? (
+            <T>
+              Needs you <Var>{attentionCount}</Var> · Active <Var>{activeTaskCount}</Var>
+            </T>
+          ) : (
+            <T>
+              Active <Var>{activeTaskCount}</Var>
+            </T>
+          )}
         </span>
-        <span className="min-w-0 truncate text-xs font-medium text-foreground">
-          {primaryTask.title}
-        </span>
-        {extraCount > 0 ? (
-          <span className="shrink-0 rounded bg-background/80 px-1 py-px font-mono text-2xs font-medium text-muted-foreground tabular-nums">
-            +{extraCount}
-          </span>
-        ) : null}
-        {agentSummary ? (
+        {activeAgentCount > 0 && attentionCount === 0 ? (
           <span
             data-slot="capsule-agent-badge"
-            data-tone={attentionCount > 0 ? "attention" : "running"}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-px text-2xs font-medium tabular-nums",
-              attentionCount > 0
-                ? "bg-warning/15 text-warning-foreground"
-                : "bg-background/80 text-muted-foreground",
-            )}
+            data-tone="running"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-background/80 px-1.5 py-px text-2xs font-medium text-muted-foreground tabular-nums"
           >
             <BotIcon aria-hidden className="size-2.5 shrink-0" />
-            <span>{attentionCount > 0 ? attentionCount : activeAgentCount}</span>
+            <span>{activeAgentCount}</span>
           </span>
         ) : null}
       </TooltipTrigger>

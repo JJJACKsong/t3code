@@ -27,6 +27,7 @@ const message = TaskboardContract.TaskboardNoteInput.fields.message;
 const nextStep = Schema.optional(Schema.String);
 const prUrl = Schema.optional(Schema.String);
 const commitSha = Schema.optional(Schema.String);
+const signal = Schema.optional(Schema.NullOr(TaskboardContract.TaskboardEventSignal));
 export const TaskboardToolkit = Toolkit.make(
   Tool.make("taskboard_list", {
     ...shared,
@@ -80,13 +81,13 @@ export const TaskboardToolkit = Toolkit.make(
     ...shared,
     description:
       "Append a task note and optionally update its next step or PR. Main sessions only.",
-    parameters: Schema.Struct({ ...id, message, nextStep, prUrl }),
+    parameters: Schema.Struct({ ...id, message, nextStep, prUrl, signal }),
     success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_park", {
     ...shared,
     description: "Park a task with a reason and next step. Main sessions only.",
-    parameters: Schema.Struct({ ...id, reason: Schema.optional(Schema.String), nextStep }),
+    parameters: Schema.Struct({ ...id, reason: Schema.optional(Schema.String), nextStep, signal }),
     success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_close", {
@@ -98,6 +99,7 @@ export const TaskboardToolkit = Toolkit.make(
       summary: TaskboardContract.TaskboardCloseInput.fields.summary,
       prUrl,
       commitSha,
+      signal,
     }),
     success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),

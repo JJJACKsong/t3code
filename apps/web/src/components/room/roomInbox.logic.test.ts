@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import {
   RoomEntryId,
   RoomHandle,
@@ -8,9 +17,11 @@ import {
   type ProjectRoomEntry,
   type ProjectRoomSeatView,
 } from "@t3tools/contracts/room";
+import * as DateTime from "effect/DateTime";
 
 import {
   countOwnerUnreadSummaries,
+  projectGroupChatFeed,
   resolveRoomDirectSendTarget,
   selectFailedSeats,
   selectTurnSummaryCards,
@@ -183,5 +194,143 @@ describe("roomInbox.logic", () => {
     expect(target?.state).toBe("cooking");
     expect(target?.workspaceMode).toBe("local");
     expect(target?.letCook).toBe(true);
+  });
+
+  it("excludes lead turn summaries from inbox cards and unread counts", () => {
+    const leadSeatId = RoomSeatId.make("seat:lead");
+    const entries: ProjectRoomEntry[] = [
+      {
+        seq: 1,
+        id: RoomEntryId.make("lead-1"),
+        roomId: RoomId.make("room_1"),
+        kind: "turn_summary",
+        fromSeatId: leadSeatId,
+        fromHandle: "lead",
+        toHandles: [],
+        wokenHandles: [],
+        proposedWakeHandles: [],
+        proposalApprovedAt: null,
+        visibility: "room",
+        sourceThreadId: ThreadId.make("t-lead"),
+        sourceRunId: null,
+        runStatus: "completed",
+        text: "lead monologue",
+        createdAt: NOW,
+      },
+      {
+        seq: 2,
+        id: RoomEntryId.make("worker-1"),
+        roomId: RoomId.make("room_1"),
+        kind: "turn_summary",
+        fromSeatId: RoomSeatId.make("seat:worker"),
+        fromHandle: "worker",
+        toHandles: [],
+        wokenHandles: [],
+        proposedWakeHandles: [],
+        proposalApprovedAt: null,
+        visibility: "room",
+        sourceThreadId: ThreadId.make("t-worker"),
+        sourceRunId: null,
+        runStatus: "completed",
+        text: "worker update",
+        createdAt: NOW,
+      },
+    ];
+    const filter = { excludeLeadSeatId: leadSeatId, excludeLeadHandles: ["lead"] };
+    expect(selectTurnSummaryCards(entries, 10, filter).map((e) => e.id)).toEqual(["worker-1"]);
+    expect(countOwnerUnreadSummaries(entries, 0, filter)).toBe(1);
+  });
+
+  it("projects group chat feed directly from lead messages, folds auto notifications, and strips prefixes", () => {
+    const leadThread = ThreadId.make("t-lead");
+    const leadSeatId = RoomSeatId.make("seat:lead");
+    const makeMsg = (
+      id: string,
+      role: "user" | "assistant",
+      text: string,
+      iso: string,
+      extra?: Partial<OrchestrationV2ConversationMessage>,
+    ): OrchestrationV2ConversationMessage => ({
+      id: MessageId.make(id),
+      threadId: leadThread,
+      runId: RunId.make("run:1"),
+      nodeId: null,
+      role,
+      text,
+      attachments: [],
+      streaming: false,
+      createdBy: "user",
+      creationSource: "web",
+      createdAt: DateTime.makeUnsafe(iso),
+      updatedAt: DateTime.makeUnsafe(iso),
+      ...extra,
+    });
+    const feed = projectGroupChatFeed({
+      leadSeatId,
+      leadHandle: "lead",
+      leadMessages: [
+        makeMsg("m1", "user", "帮我看看进度", "2026-12-25T08:00:00.000Z"),
+        makeMsg("m2", "user", "后台任务完成 1", "2026-12-25T08:01:00.000Z", {
+          delegatedCompletion: {
+            parentRunId: RunId.make("run:1"),
+            generation: 1,
+            taskIds: [NodeId.make("n1")],
+          },
+        }),
+        makeMsg("m3", "user", "定时通知", "2026-12-25T08:02:00.000Z", {
+          createdBy: "system",
+        }),
+        makeMsg("m4", "assistant", "### 进度汇报\n\n- 一切正常", "2026-12-25T08:03:00.000Z"),
+      ],
+      roomEntries: [
+        {
+          seq: 1,
+          id: RoomEntryId.make("wm"),
+          roomId: RoomId.make("r1"),
+          kind: "watermark",
+          fromSeatId: leadSeatId,
+          fromHandle: "lead",
+          toHandles: [],
+          wokenHandles: [],
+          proposedWakeHandles: [],
+          proposalApprovedAt: null,
+          visibility: "room",
+          sourceThreadId: leadThread,
+          sourceRunId: null,
+          runStatus: null,
+          text: "watermark 80%",
+          createdAt: "2026-12-25T08:02:30.000Z",
+        },
+        {
+          seq: 2,
+          id: RoomEntryId.make("w-sum"),
+          roomId: RoomId.make("r1"),
+          kind: "turn_summary",
+          fromSeatId: RoomSeatId.make("seat:w"),
+          fromHandle: "worker",
+          toHandles: [],
+          wokenHandles: [],
+          proposedWakeHandles: [],
+          proposalApprovedAt: null,
+          visibility: "room",
+          sourceThreadId: ThreadId.make("t-w"),
+          sourceRunId: RunId.make("run:w1"),
+          runStatus: "completed",
+          text: "本轮完成：接口测试已通过",
+          createdAt: "2026-12-25T08:04:00.000Z",
+        },
+      ],
+    });
+
+    expect(feed.map((i) => i.type)).toEqual([
+      "owner_message",
+      "progress_fold",
+      "lead_message",
+      "member_entry",
+    ]);
+    const fold = feed[1]!;
+    expect(fold.type === "progress_fold" && fold.messages.length).toBe(2);
+    const member = feed[3]!;
+    expect(member.type === "member_entry" && member.displayText).toBe("接口测试已通过");
   });
 });

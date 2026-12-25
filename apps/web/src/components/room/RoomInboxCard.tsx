@@ -744,6 +744,7 @@ export function RoomInboxCard(props: {
   );
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: true });
   const [collapsed, setCollapsed] = useState(false);
+  const [seatsExpanded, setSeatsExpanded] = useState(false);
   const [handoffCardSeatId, setHandoffCardSeatId] = useState<string | null>(null);
   const [editingSeatId, setEditingSeatId] = useState<string | null>(null);
 
@@ -755,12 +756,23 @@ export function RoomInboxCard(props: {
   const sortedSeats = sortRoomSeatsByPriority(detail.seats);
   const failedSeats = selectFailedSeats(sortedSeats);
   const stoppedSeats = selectStoppedSeats(sortedSeats);
-  const summaryCards = selectTurnSummaryCards(detail.entries, 10);
+  const leadHandles = sortedSeats
+    .filter((seat) => seat.role === "lead" || seat.seatId === detail.room.leadSeatId)
+    .map((seat) => seat.handle);
+  const summaryFilter = {
+    excludeLeadSeatId: detail.room.leadSeatId,
+    excludeLeadHandles: leadHandles.length > 0 ? leadHandles : ["lead"],
+  };
+  const summaryCards = selectTurnSummaryCards(detail.entries, 10, summaryFilter);
   const maxDisplayedSummarySeq = summaryCards.reduce(
     (max, entry) => (entry.seq > max ? entry.seq : max),
     detail.room.ownerLastReadSeq,
   );
-  const unreadSummaries = countOwnerUnreadSummaries(summaryCards, detail.room.ownerLastReadSeq);
+  const unreadSummaries = countOwnerUnreadSummaries(
+    summaryCards,
+    detail.room.ownerLastReadSeq,
+    summaryFilter,
+  );
   const pendingCount = detail.pendingRequests.length;
 
   const handoffCardSeat =
@@ -867,189 +879,208 @@ export function RoomInboxCard(props: {
           />
 
           <div className="flex flex-col gap-0.5">
-            <div className="px-1 text-3xs font-medium text-muted-foreground">
-              <T>
-                Seats (<Var>{sortedSeats.length}</Var>)
-              </T>
-            </div>
-            {sortedSeats.map((seat) => {
-              const openSeat = trigger((intent) => {
-                openSideThread({
-                  threadRef: scopeThreadRef(seat.environmentId, seat.threadId),
-                  panelRef,
-                  intent,
-                  navigate: (ref) =>
-                    void navigate({
-                      to: "/$environmentId/$threadId",
-                      params: buildThreadRouteParams(ref),
-                    }),
-                });
-              });
-              const watermarkLabel = contextUsageLabel(seat.contextWatermark, gt);
-              const watermarkLevel = seat.contextWatermark?.level ?? "ok";
-              const isOffline = seat.environmentStatus === "offline";
-              const isConnecting = seat.environmentStatus === "connecting";
-              return (
-                <div
-                  key={seat.seatId}
-                  className="group/seat flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]"
-                >
-                  <ThreadDetailsControl
-                    size="sm"
-                    variant="ghost"
-                    part="row"
-                    multiline
-                    {...openSeat}
-                  >
-                    <span
-                      aria-hidden
-                      className={cn("size-1.5 shrink-0 rounded-full", stateDotClass(seat.state))}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1 truncate text-xs font-medium text-foreground/90">
-                        <span className="truncate">@{seat.name || seat.handle}</span>
-                        {seat.role === "lead" ? (
-                          <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-3xs text-primary">
-                            <T>lead</T>
-                          </span>
-                        ) : null}
-                        {seat.isRemote && seat.environmentLabel ? (
-                          <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
-                            {seat.environmentLabel}
-                          </span>
-                        ) : null}
-                        {isOffline ? (
-                          <span className="shrink-0 rounded bg-destructive/15 px-1 py-px text-3xs text-destructive">
-                            <T>offline</T>
-                          </span>
-                        ) : isConnecting ? (
-                          <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-3xs text-warning-foreground">
-                            <T>connecting</T>
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="flex min-w-0 flex-wrap items-center gap-1 text-3xs text-muted-foreground">
-                        <span className="truncate">{seat.projectTitle}</span>
-                        {seat.workspaceMode === "worktree" ? (
-                          <span className="inline-flex items-center gap-0.5 font-mono">
-                            <GitBranchIcon aria-hidden className="size-2.5" />
-                            <span>{seat.branch ?? gt`worktree`}</span>
-                          </span>
-                        ) : seat.workspaceMode === "local" ? (
-                          <span>
-                            {gt({
-                              context: "room seat that edits the project folder",
-                            })`project folder`}
-                          </span>
-                        ) : (
-                          <span>{gt`read-only`}</span>
-                        )}
-                        {watermarkLabel ? (
-                          <span
-                            className={cn(
-                              "rounded px-1 py-px tabular-nums",
-                              seat.contextWatermark?.usageUnknown
-                                ? "bg-muted/70 text-muted-foreground"
-                                : watermarkLevel === "urgent"
-                                  ? "bg-destructive/15 text-destructive"
-                                  : watermarkLevel === "warn"
-                                    ? "bg-warning/20 text-warning-foreground"
-                                    : "bg-muted/70 text-muted-foreground",
-                            )}
-                          >
-                            {watermarkLabel}
-                          </span>
-                        ) : null}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-2xs text-muted-foreground">
-                      {stateBadgeText(seat.state, gt)}
-                    </span>
-                  </ThreadDetailsControl>
-                  <span
-                    className={cn(
-                      "flex shrink-0 items-center gap-0.5 transition-opacity",
-                      watermarkLevel === "warn" || watermarkLevel === "urgent"
-                        ? "opacity-100"
-                        : "opacity-0 group-hover/seat:opacity-100 focus-within:opacity-100",
-                    )}
-                  >
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            type="button"
-                            size="icon-xs"
-                            variant={
-                              watermarkLevel === "urgent"
-                                ? "destructive"
-                                : watermarkLevel === "warn"
-                                  ? "secondary"
-                                  : "ghost"
-                            }
-                            aria-label={gt`Seat actions for ${{ name: seat.name || seat.handle }}`}
-                          />
-                        }
+            <button
+              type="button"
+              aria-expanded={seatsExpanded}
+              onClick={() => setSeatsExpanded((current) => !current)}
+              className="flex min-h-7 cursor-pointer items-center justify-between gap-2 rounded px-1 text-left text-3xs font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <span>
+                <T>
+                  Seats (<Var>{sortedSeats.length}</Var>)
+                </T>
+              </span>
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "size-3 shrink-0 transition-transform",
+                  !seatsExpanded && "-rotate-90",
+                )}
+              />
+            </button>
+            {seatsExpanded
+              ? sortedSeats.map((seat) => {
+                  const openSeat = trigger((intent) => {
+                    openSideThread({
+                      threadRef: scopeThreadRef(seat.environmentId, seat.threadId),
+                      panelRef,
+                      intent,
+                      navigate: (ref) =>
+                        void navigate({
+                          to: "/$environmentId/$threadId",
+                          params: buildThreadRouteParams(ref),
+                        }),
+                    });
+                  });
+                  const watermarkLabel = contextUsageLabel(seat.contextWatermark, gt);
+                  const watermarkLevel = seat.contextWatermark?.level ?? "ok";
+                  const isOffline = seat.environmentStatus === "offline";
+                  const isConnecting = seat.environmentStatus === "connecting";
+                  return (
+                    <div
+                      key={seat.seatId}
+                      className="group/seat flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]"
+                    >
+                      <ThreadDetailsControl
+                        size="sm"
+                        variant="ghost"
+                        part="row"
+                        multiline
+                        {...openSeat}
                       >
-                        <MoreHorizontalIcon aria-hidden className="size-3" />
-                      </MenuTrigger>
-                      <MenuPopup align="end">
-                        <MenuItem onClick={() => setHandoffCardSeatId(seat.seatId)}>
-                          <ClipboardListIcon aria-hidden className="size-3.5" />
-                          <span>
-                            <T>Edit handoff card</T>
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            stateDotClass(seat.state),
+                          )}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1 truncate text-xs font-medium text-foreground/90">
+                            <span className="truncate">@{seat.name || seat.handle}</span>
+                            {seat.role === "lead" ? (
+                              <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-3xs text-primary">
+                                <T>lead</T>
+                              </span>
+                            ) : null}
+                            {seat.isRemote && seat.environmentLabel ? (
+                              <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
+                                {seat.environmentLabel}
+                              </span>
+                            ) : null}
+                            {isOffline ? (
+                              <span className="shrink-0 rounded bg-destructive/15 px-1 py-px text-3xs text-destructive">
+                                <T>offline</T>
+                              </span>
+                            ) : isConnecting ? (
+                              <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-3xs text-warning-foreground">
+                                <T>connecting</T>
+                              </span>
+                            ) : null}
                           </span>
-                        </MenuItem>
-                        {!operateDenied ? (
-                          <>
-                            <MenuItem onClick={() => setEditingSeatId(seat.seatId)}>
-                              <PencilIcon aria-hidden className="size-3.5" />
+                          <span className="flex min-w-0 flex-wrap items-center gap-1 text-3xs text-muted-foreground">
+                            <span className="truncate">{seat.projectTitle}</span>
+                            {seat.workspaceMode === "worktree" ? (
+                              <span className="inline-flex items-center gap-0.5 font-mono">
+                                <GitBranchIcon aria-hidden className="size-2.5" />
+                                <span>{seat.branch ?? gt`worktree`}</span>
+                              </span>
+                            ) : seat.workspaceMode === "local" ? (
                               <span>
-                                <T>Edit seat</T>
+                                {gt({
+                                  context: "room seat that edits the project folder",
+                                })`project folder`}
+                              </span>
+                            ) : (
+                              <span>{gt`read-only`}</span>
+                            )}
+                            {watermarkLabel ? (
+                              <span
+                                className={cn(
+                                  "rounded px-1 py-px tabular-nums",
+                                  seat.contextWatermark?.usageUnknown
+                                    ? "bg-muted/70 text-muted-foreground"
+                                    : watermarkLevel === "urgent"
+                                      ? "bg-destructive/15 text-destructive"
+                                      : watermarkLevel === "warn"
+                                        ? "bg-warning/20 text-warning-foreground"
+                                        : "bg-muted/70 text-muted-foreground",
+                                )}
+                              >
+                                {watermarkLabel}
+                              </span>
+                            ) : null}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-2xs text-muted-foreground">
+                          {stateBadgeText(seat.state, gt)}
+                        </span>
+                      </ThreadDetailsControl>
+                      <span
+                        className={cn(
+                          "flex shrink-0 items-center gap-0.5 transition-opacity",
+                          watermarkLevel === "warn" || watermarkLevel === "urgent"
+                            ? "opacity-100"
+                            : "opacity-0 group-hover/seat:opacity-100 focus-within:opacity-100",
+                        )}
+                      >
+                        <Menu>
+                          <MenuTrigger
+                            render={
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant={
+                                  watermarkLevel === "urgent"
+                                    ? "destructive"
+                                    : watermarkLevel === "warn"
+                                      ? "secondary"
+                                      : "ghost"
+                                }
+                                aria-label={gt`Seat actions for ${{ name: seat.name || seat.handle }}`}
+                              />
+                            }
+                          >
+                            <MoreHorizontalIcon aria-hidden className="size-3" />
+                          </MenuTrigger>
+                          <MenuPopup align="end">
+                            <MenuItem onClick={() => setHandoffCardSeatId(seat.seatId)}>
+                              <ClipboardListIcon aria-hidden className="size-3.5" />
+                              <span>
+                                <T>Edit handoff card</T>
                               </span>
                             </MenuItem>
-                            <MenuSeparator />
-                            <MenuItem
-                              disabled={seatActions.busySeatId !== null || isOffline}
-                              onClick={() => void seatActions.handoff(seat, "handoff")}
-                            >
-                              <RefreshCwIcon aria-hidden className="size-3.5" />
-                              <span>
-                                <T>Handoff with card…</T>
-                              </span>
-                            </MenuItem>
-                            <MenuItem
-                              disabled={seatActions.busySeatId !== null || isOffline}
-                              onClick={() => void seatActions.handoff(seat, "clean")}
-                            >
-                              <RotateCcwIcon aria-hidden className="size-3.5" />
-                              <span>
-                                <T>Clean start…</T>
-                              </span>
-                            </MenuItem>
-                            {seat.role !== "lead" ? (
+                            {!operateDenied ? (
                               <>
-                                <MenuSeparator />
-                                <MenuItem
-                                  variant="destructive"
-                                  disabled={seatActions.busySeatId !== null}
-                                  onClick={() => void seatActions.remove(seat)}
-                                >
-                                  <XIcon aria-hidden className="size-3.5" />
+                                <MenuItem onClick={() => setEditingSeatId(seat.seatId)}>
+                                  <PencilIcon aria-hidden className="size-3.5" />
                                   <span>
-                                    <T>Remove seat…</T>
+                                    <T>Edit seat</T>
                                   </span>
                                 </MenuItem>
+                                <MenuSeparator />
+                                <MenuItem
+                                  disabled={seatActions.busySeatId !== null || isOffline}
+                                  onClick={() => void seatActions.handoff(seat, "handoff")}
+                                >
+                                  <RefreshCwIcon aria-hidden className="size-3.5" />
+                                  <span>
+                                    <T>Handoff with card…</T>
+                                  </span>
+                                </MenuItem>
+                                <MenuItem
+                                  disabled={seatActions.busySeatId !== null || isOffline}
+                                  onClick={() => void seatActions.handoff(seat, "clean")}
+                                >
+                                  <RotateCcwIcon aria-hidden className="size-3.5" />
+                                  <span>
+                                    <T>Clean start…</T>
+                                  </span>
+                                </MenuItem>
+                                {seat.role !== "lead" ? (
+                                  <>
+                                    <MenuSeparator />
+                                    <MenuItem
+                                      variant="destructive"
+                                      disabled={seatActions.busySeatId !== null}
+                                      onClick={() => void seatActions.remove(seat)}
+                                    >
+                                      <XIcon aria-hidden className="size-3.5" />
+                                      <span>
+                                        <T>Remove seat…</T>
+                                      </span>
+                                    </MenuItem>
+                                  </>
+                                ) : null}
                               </>
                             ) : null}
-                          </>
-                        ) : null}
-                      </MenuPopup>
-                    </Menu>
-                  </span>
-                </div>
-              );
-            })}
+                          </MenuPopup>
+                        </Menu>
+                      </span>
+                    </div>
+                  );
+                })
+              : null}
           </div>
 
           <RoomWorkflowsCard environmentId={props.environmentId} roomId={detail.room.id} />
