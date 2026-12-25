@@ -542,7 +542,7 @@ export function TaskboardPage() {
                 <T context="board view switcher">Timeline</T>
               </span>
             </Toggle>
-            <Toggle value="canvas">
+            <Toggle value="canvas" aria-label={gt`Canvas`}>
               <NetworkIcon aria-hidden className="size-3.5" />
               <span className="max-sm:hidden">
                 <T context="board view switcher">Canvas</T>
@@ -664,6 +664,7 @@ export function TaskboardPage() {
           )
         ) : activeView === "timeline" && rpcEnvironmentId !== null ? (
           <TaskboardActivityView
+            key={`${rpcEnvironmentId}:${targetEnvironmentId ?? ""}`}
             environmentId={rpcEnvironmentId}
             targetEnvironmentId={targetEnvironmentId}
             onOpenTask={setDetailTaskId}

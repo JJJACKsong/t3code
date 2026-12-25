@@ -93,6 +93,7 @@ export function ThreadTaskCardPanel({
     (sub) => sub.remoteChild !== undefined,
   );
   const activityItems = AsyncResult.getOrElse(activityResult, () => null)?.items ?? [];
+  const activityFailed = AsyncResult.isFailure(activityResult);
   const todayEntries = buildSidebarTodayTimeline({
     activities: activityItems,
     remoteSubagents,
@@ -151,6 +152,7 @@ export function ThreadTaskCardPanel({
             return (
               <li key={task.id}>
                 <button
+                  id={`task-tree-row-${task.id}`}
                   type="button"
                   aria-current={locatedTaskId === task.id ? "true" : undefined}
                   onClick={() => openTaskOnBoard(task.id)}
@@ -286,6 +288,10 @@ export function ThreadTaskCardPanel({
               );
             })}
           </ol>
+        ) : activityFailed ? (
+          <p className="px-1 text-2xs text-muted-foreground">
+            <T>Timeline unavailable for this environment</T>
+          </p>
         ) : (
           <p className="px-1 text-2xs text-muted-foreground">
             <T>No milestones today</T>

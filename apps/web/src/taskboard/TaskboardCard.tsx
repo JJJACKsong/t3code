@@ -370,7 +370,7 @@ export const TaskboardCard = memo(function TaskboardCard({
       {faceSummary ? (
         <p className="line-clamp-1 min-w-0 text-xs text-muted-foreground">
           {nextStepText ? (
-            <T>
+            <T context="taskboard card next step">
               Next: <Var>{faceSummary}</Var>
             </T>
           ) : (

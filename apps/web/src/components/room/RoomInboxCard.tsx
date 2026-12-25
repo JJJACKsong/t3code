@@ -61,6 +61,7 @@ import { PendingRequestItem } from "./RoomPendingRequest";
 import { dispatchContextOptions, RoomSelect } from "./RoomSelect";
 import { RoomWhiteboard } from "./RoomWhiteboard";
 import {
+  buildLeadSummaryFilter,
   countOwnerUnreadSummaries,
   selectFailedSeats,
   selectTurnSummaryCards,
@@ -756,13 +757,7 @@ export function RoomInboxCard(props: {
   const sortedSeats = sortRoomSeatsByPriority(detail.seats);
   const failedSeats = selectFailedSeats(sortedSeats);
   const stoppedSeats = selectStoppedSeats(sortedSeats);
-  const leadHandles = sortedSeats
-    .filter((seat) => seat.role === "lead" || seat.seatId === detail.room.leadSeatId)
-    .map((seat) => seat.handle);
-  const summaryFilter = {
-    excludeLeadSeatId: detail.room.leadSeatId,
-    excludeLeadHandles: leadHandles.length > 0 ? leadHandles : ["lead"],
-  };
+  const summaryFilter = buildLeadSummaryFilter(detail);
   const summaryCards = selectTurnSummaryCards(detail.entries, 10, summaryFilter);
   const maxDisplayedSummarySeq = summaryCards.reduce(
     (max, entry) => (entry.seq > max ? entry.seq : max),

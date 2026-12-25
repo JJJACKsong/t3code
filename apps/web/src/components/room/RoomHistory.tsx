@@ -38,6 +38,7 @@ export function useRoomHistory(
     live: detail.entries,
     entries: detail.entries as readonly ProjectRoomEntry[],
     reachedStart: false,
+    hitLimit: false,
   });
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const request = useRef(false);
@@ -50,15 +51,17 @@ export function useRoomHistory(
     const retain =
       split >= 0 &&
       (history.reachedStart ||
+        history.hitLimit ||
         history.entries.length > history.live.length ||
         status === "loading");
     setHistory({
       live: detail.entries,
       entries: retain ? [...history.entries.slice(0, split), ...detail.entries] : detail.entries,
       reachedStart: retain && history.reachedStart,
+      hitLimit: retain && history.hitLimit,
     });
   }
-  const { entries, reachedStart } = history;
+  const { entries, reachedStart, hitLimit } = history;
   const first = entries[0]?.seq;
   const gt = useGT();
   // Pin the first visible message rather than the scrollbar: image heights and dedupe can change.
@@ -94,21 +97,24 @@ export function useRoomHistory(
       (row) => row.getBoundingClientRect().bottom > top,
     );
     if (visible) anchor.current = { element: visible, top: visible.getBoundingClientRect().top };
-    setHistory((current) =>
-      current.entries[0]?.seq !== first
-        ? current
-        : {
-            ...current,
-            reachedStart:
-              result.value.entries.length < PAGE_SIZE ||
-              result.value.entries.length + current.entries.length >= MAX_LOADED_ENTRIES,
-            entries: [...result.value.entries, ...current.entries].slice(-MAX_LOADED_ENTRIES),
-          },
-    );
+    setHistory((current) => {
+      if (current.entries[0]?.seq !== first) return current;
+      const merged = [...result.value.entries, ...current.entries];
+      const nextReachedStart = result.value.entries.length < PAGE_SIZE;
+      const nextHitLimit = !nextReachedStart && merged.length >= MAX_LOADED_ENTRIES;
+      // Preserve the freshly fetched page instead of slicing it right back off.
+      return {
+        ...current,
+        reachedStart: nextReachedStart,
+        hitLimit: nextHitLimit,
+        entries: merged,
+      };
+    });
     setStatus("idle");
   };
   const canLoad =
     !reachedStart &&
+    !hitLimit &&
     first !== undefined &&
     first > 1 &&
     entries.length >= PAGE_SIZE &&
@@ -128,6 +134,13 @@ export function useRoomHistory(
           ? gt`Could not load earlier turns. Try again.`
           : gt`Load earlier turns`}
     </Button>
+  ) : hitLimit ? (
+    <p
+      data-testid="room-history-limit-notice"
+      className="shrink-0 self-center px-3 py-1.5 text-center text-2xs text-muted-foreground"
+    >
+      {gt`Showing the most recent ${{ count: entries.length }} entries. Open the individual thread for full history.`}
+    </p>
   ) : null;
   return { entries, loadButton };
 }

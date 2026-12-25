@@ -1523,9 +1523,6 @@ export const layer: Layer.Layer<
       const joinedMs = Date.parse(seat.createdAt);
       let newestSyncedAt = seat.remoteLastSyncedRunAt ?? null;
       for (const run of runsToProject) {
-        if (seat.role === "lead" && run.status === "completed") {
-          continue;
-        }
         const completedMs = run.completedAt ? Date.parse(String(run.completedAt)) : NaN;
         if (Number.isFinite(completedMs) && Number.isFinite(joinedMs) && completedMs < joinedMs) {
           continue;
@@ -4566,11 +4563,6 @@ export const layer: Layer.Layer<
       if (input.eventSequence < (input.seat.joinedEventSequence ?? 0)) {
         return false;
       }
-      // Lead's regular completed turns are projected directly from the lead thread in group chat;
-      // skip loading records entirely for ordinary lead completions.
-      if (input.seat.role === "lead" && input.explicitRunStatus === "completed") {
-        return false;
-      }
 
       const now = yield* nowIso;
       let anyFallbackSent = false;
@@ -4600,15 +4592,30 @@ export const layer: Layer.Layer<
           hasActiveRun: boolean,
           allSortedRuns: ReadonlyArray<OrchestrationV2Run>,
         ) {
-          const ptRecords = yield* threads
-            .getThreadRecords(input.seat.threadId, ["providerThreads"], {
-              providerThreadsWithPendingBackgroundTasksOnly: true,
-            })
-            .pipe(Effect.orElseSucceed(() => null));
+          const [ptRecords, activeBgRecords] = yield* Effect.all([
+            threads
+              .getThreadRecords(input.seat.threadId, ["providerThreads"], {
+                providerThreadsWithPendingBackgroundTasksOnly: true,
+              })
+              .pipe(Effect.orElseSucceed(() => null)),
+            threads
+              .getThreadRecords(input.seat.threadId, ["turnItems"], {
+                turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+                turnItemStatuses: ["pending", "running", "waiting"],
+              })
+              .pipe(Effect.orElseSucceed(() => null)),
+          ]);
+          const seenItemIds = new Set(targetRunItems.map((item) => item.id));
+          const mergedTurnItems = [...targetRunItems];
+          for (const item of activeBgRecords?.turnItems ?? []) {
+            if (seenItemIds.has(item.id)) continue;
+            seenItemIds.add(item.id);
+            mergedTurnItems.push(item);
+          }
           const pendingWork = derivePendingBackgroundWork({
             latestRun: targetRun,
             providerThreads: ptRecords?.providerThreads ?? [],
-            turnItems: targetRunItems,
+            turnItems: mergedTurnItems,
             hasActiveRun,
             runs: allSortedRuns,
             pullRequests: ptRecords?.thread.pullRequests,
@@ -4691,7 +4698,6 @@ export const layer: Layer.Layer<
         targetRun !== undefined &&
         isTerminalSummaryRunStatus(targetRun.status) &&
         (input.explicitRunStatus === undefined || targetRun.status === input.explicitRunStatus) &&
-        !(input.seat.role === "lead" && targetRun.status === "completed") &&
         (() => {
           const targetCompletedMs =
             targetRun.completedAt !== null && targetRun.completedAt !== undefined

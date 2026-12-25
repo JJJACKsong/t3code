@@ -4087,7 +4087,7 @@ it.effect(
 );
 
 it.effect(
-  "records all 3 consecutive non-lead turn summaries while subagents stay pending, skips lead completed summaries, and narrows getThreadRecords",
+  "records all 3 consecutive non-lead turn summaries while subagents stay pending, keeps lead completed summaries narrow for legacy clients, and holds fallback on cross-run active background items",
   () =>
     Effect.gen(function* () {
       const { db, store } = makeTestStore();
@@ -4195,7 +4195,16 @@ it.effect(
                         ? rec.turnItems.filter((item: any) =>
                             filter.turnItemRunIds!.includes(item.runId),
                           )
-                        : rec.turnItems;
+                        : (filter as any)?.turnItemTypes !== undefined ||
+                            (filter as any)?.turnItemStatuses !== undefined
+                          ? rec.turnItems.filter(
+                              (item: any) =>
+                                ((filter as any).turnItemTypes === undefined ||
+                                  (filter as any).turnItemTypes.includes(item.type)) &&
+                                ((filter as any).turnItemStatuses === undefined ||
+                                  (filter as any).turnItemStatuses.includes(item.status)),
+                            )
+                          : rec.turnItems;
                     return { ...rec, runs, turnItems };
                   }),
                 getThreadShell: (id: ThreadId) =>
@@ -4289,7 +4298,8 @@ it.effect(
           });
           yield* dupWaiter;
 
-          // Lead regular completed turn must not write turn_summary or read full records.
+          // Lead regular completed turn still writes turn_summary for older/mobile clients,
+          // using only the narrow single-run turnItemRunIds read.
           recordCalls.length = 0;
           const leadRec = threadRecords.get(leadThread)!;
           const leadOkId = RunId.make("run:lead-ok");
@@ -4314,9 +4324,18 @@ it.effect(
             },
           });
           yield* leadOkWaiter;
+          const leadTurnItemCalls = recordCalls.filter(
+            (c) => c.threadId === leadThread && c.fields.includes("turnItems"),
+          );
+          expect(leadTurnItemCalls.length).toBeGreaterThan(0);
           expect(
-            recordCalls.some((c) => c.threadId === leadThread && c.fields.includes("turnItems")),
-          ).toBe(false);
+            leadTurnItemCalls.every(
+              (c) =>
+                Array.isArray(c.filter?.turnItemRunIds) &&
+                c.filter.turnItemRunIds.length === 1 &&
+                c.filter.turnItemRunIds[0] === leadOkId,
+            ),
+          ).toBe(true);
 
           // Lead failed turn still records a turn_summary.
           const leadFailId = RunId.make("run:lead-fail");
@@ -4342,6 +4361,49 @@ it.effect(
           });
           yield* leadFailWaiter;
 
+          // Cross-run active background turnItem holds fallback wake even when pendingBackgroundTasks is empty.
+          workerRec.providerThreads[0].pendingBackgroundTasks = [];
+          workerRec.turnItems.push({
+            id: "bg-old-sub",
+            runId: RunId.make("run:w-1"),
+            type: "subagent",
+            status: "running",
+            prompt: "long review",
+          });
+          const workerSeat = (yield* store.listSeats(roomId)).find((s) => s.handle === "worker")!;
+          const crossRunId = RunId.make("run:w-4");
+          workerRec.runs.push({
+            id: crossRunId,
+            ordinal: 4,
+            status: "completed",
+            completedAt: DateTime.makeUnsafe("2026-01-01T00:12:00.000Z"),
+          });
+          workerRec.turnItems.push({
+            id: "item:w-4",
+            runId: crossRunId,
+            type: "assistant_message",
+            text: "turn 4 finished while older bg command runs",
+          });
+          yield* store.recordDispatch({
+            roomId,
+            round: 1,
+            seatId: workerSeat.seatId,
+            seatHandle: workerSeat.handle,
+            fromHandle: "lead",
+            runId: crossRunId,
+            now: IsoDateTime.make("2026-01-01T00:12:00.000Z"),
+          });
+          const bgWaiter = waitForSeq(33);
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 33,
+            event: {
+              type: "run.updated",
+              threadId: workerThread,
+              payload: { id: crossRunId, status: "completed" },
+            },
+          });
+          yield* bgWaiter;
+
           const entries = yield* store.listEntries({ roomId, limit: 50 });
           const workerSummaries = entries.filter(
             (e) => e.kind === "turn_summary" && e.sourceThreadId === workerThread,
@@ -4350,11 +4412,12 @@ it.effect(
             "run:w-1",
             "run:w-2",
             "run:w-3",
+            "run:w-4",
           ]);
           const leadSummaries = entries.filter(
             (e) => e.kind === "turn_summary" && e.sourceThreadId === leadThread,
           );
-          expect(leadSummaries.map((e) => e.sourceRunId)).toEqual(["run:lead-fail"]);
+          expect(leadSummaries.map((e) => e.sourceRunId)).toEqual(["run:lead-ok", "run:lead-fail"]);
           expect(sentCalls.length).toBe(0);
         }).pipe(Effect.provide(testLayer));
       } finally {

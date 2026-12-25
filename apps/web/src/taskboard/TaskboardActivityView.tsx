@@ -89,7 +89,7 @@ function ActivityGroupRow({
       </div>
 
       {expanded && extraCount > 0 ? (
-        <ul className="mb-1.5 ml-18 flex flex-col gap-1 border-l border-border/60 pl-3">
+        <ul className="mb-1.5 ml-6 flex flex-col gap-1 border-l border-border/60 pl-3 sm:ml-18">
           {group.items.slice(1).map((item) => (
             <li key={item.id}>
               <button
@@ -139,9 +139,10 @@ export function TaskboardActivityView({
   const [loadingMore, setLoadingMore] = useState(false);
 
   const firstPage = AsyncResult.getOrElse(firstPageResult, () => null);
+  const firstPageFailure = AsyncResult.isFailure(firstPageResult) ? firstPageResult.cause : null;
   const isInitialLoading =
     AsyncResult.isInitial(firstPageResult) ||
-    (firstPage === null && AsyncResult.isWaiting(firstPageResult));
+    (firstPage === null && firstPageFailure === null && AsyncResult.isWaiting(firstPageResult));
 
   const seenIds = new Set<number>();
   const combinedItems: TaskboardActivityItem[] = [];
@@ -183,6 +184,52 @@ export function TaskboardActivityView({
     return (
       <div className="flex flex-1 items-center justify-center py-12 text-muted-foreground">
         <Spinner className="size-5" />
+      </div>
+    );
+  }
+
+  if (firstPageFailure !== null && firstPage === null) {
+    const failureText = String(firstPageFailure);
+    const isUnsupported =
+      failureText.includes("unsupported_remote_operation") ||
+      failureText.includes("not found") ||
+      failureText.includes("unknown method") ||
+      failureText.includes("taskboard.activity");
+    return (
+      <div
+        data-testid="taskboard-activity-error"
+        className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground"
+      >
+        <p>
+          {isUnsupported ? (
+            <T>
+              This environment does not support the activity timeline yet. Upgrade it to view
+              milestones.
+            </T>
+          ) : (
+            <T>Could not load timeline milestones.</T>
+          )}
+        </p>
+        {!isUnsupported ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              registry.refresh(
+                taskboardEnvironment.activity({
+                  environmentId,
+                  input: {
+                    limit: PAGE_SIZE,
+                    highlightsOnly: true,
+                    ...(targetEnvironmentId ? { targetEnvironmentId } : {}),
+                  },
+                }),
+              )
+            }
+          >
+            <T>Retry</T>
+          </Button>
+        ) : null}
       </div>
     );
   }

@@ -122,10 +122,12 @@ export function ThreadTaskboardCapsuleContent({
             <T>
               Needs you <Var>{attentionCount}</Var> · Active <Var>{activeTaskCount}</Var>
             </T>
-          ) : (
+          ) : activeTaskCount > 0 ? (
             <T>
               Active <Var>{activeTaskCount}</Var>
             </T>
+          ) : (
+            <T context="taskboard capsule when all linked tasks are done">Done</T>
           )}
         </span>
         {activeAgentCount > 0 && attentionCount === 0 ? (

@@ -7,6 +7,7 @@ import type {
   ProjectRoomEntry,
   ProjectRoomSeatSummary,
   ProjectRoomSeatView,
+  ProjectRoomSnapshot,
   ProjectRoomSummary,
   RoomEnvironmentStatus,
   RoomId,
@@ -51,11 +52,25 @@ export interface TurnSummaryFilterOptions {
   readonly excludeLeadHandles?: ReadonlyArray<string> | undefined;
 }
 
+/** Shared lead summary filter used by web, desktop, and mobile room inboxes. */
+export function buildLeadSummaryFilter(
+  detail: Pick<ProjectRoomSnapshot, "room" | "seats">,
+): TurnSummaryFilterOptions {
+  const leadHandles = detail.seats
+    .filter((seat) => seat.role === "lead" || seat.seatId === detail.room.leadSeatId)
+    .map((seat) => seat.handle);
+  return {
+    excludeLeadSeatId: detail.room.leadSeatId,
+    excludeLeadHandles: leadHandles.length > 0 ? leadHandles : ["lead"],
+  };
+}
+
 function isExcludedLeadTurnSummary(
   entry: ProjectRoomEntry,
   options?: TurnSummaryFilterOptions,
 ): boolean {
-  if (entry.kind !== "turn_summary") return false;
+  // Only suppress ordinary completed lead summaries; keep failed/interrupted visible & unread.
+  if (entry.kind !== "turn_summary" || entry.runStatus !== "completed") return false;
   if (options?.excludeLeadSeatId && entry.fromSeatId === options.excludeLeadSeatId) {
     return true;
   }
@@ -177,7 +192,7 @@ function messageTimestampMs(createdAt: unknown): number {
   return 0;
 }
 
-function messageTimestampIso(createdAt: unknown): string {
+export function messageTimestampIso(createdAt: unknown): string {
   const ms = messageTimestampMs(createdAt);
   return Number.isFinite(ms) && ms > 0 ? DateTime.formatIso(DateTime.makeUnsafe(ms)) : "";
 }
@@ -235,6 +250,8 @@ export function projectGroupChatFeed(input: {
 
   const items: Array<GroupChatFeedItem> = [];
   const leadRunIdsWithAssistant = new Set<string>();
+  const leadUserRunIds = new Set<string>();
+  const leadUserTexts = new Set<string>();
   const pendingProgress: Array<OrchestrationV2ConversationMessage> = [];
 
   const flushProgress = () => {
@@ -257,6 +274,9 @@ export function projectGroupChatFeed(input: {
         pendingProgress.push(msg);
       } else {
         flushProgress();
+        if (msg.runId !== null) leadUserRunIds.add(msg.runId);
+        const trimmed = msg.text.trim();
+        if (trimmed.length > 0) leadUserTexts.add(trimmed);
         items.push({
           type: "owner_message",
           key: `lead-msg:${msg.id}`,
@@ -282,30 +302,66 @@ export function projectGroupChatFeed(input: {
   }
   flushProgress();
 
-  // Merge non-lead seat room entries, dropping watermark alerts, owner duplicates,
-  // and lead's own turn summaries (since lead messages are projected directly above).
+  // Merge non-lead seat entries, private/non-lead owner messages, and failed/interrupted lead
+  // summaries. Only drop lead completed summaries and room owner messages duplicated in leadMessages.
   const dedupedEntries = dedupeRoomEntriesBySourceRunId(input.roomEntries);
   for (const entry of dedupedEntries) {
     if (entry.kind === "watermark" || entry.kind === "system") continue;
-    if (entry.kind === "owner_message" || entry.fromHandle.toLowerCase() === "owner") continue;
-    if (isLeadEntry(entry)) continue;
-    if (
-      entry.kind === "turn_summary" &&
-      entry.sourceRunId !== null &&
-      leadRunIdsWithAssistant.has(entry.sourceRunId)
-    ) {
-      continue;
+    const isOwnerEntry =
+      entry.kind === "owner_message" || entry.fromHandle.toLowerCase() === "owner";
+    if (isOwnerEntry) {
+      const targetsOnlyLead =
+        entry.toHandles.length === 0 ||
+        entry.toHandles.every((handle) => handle.toLowerCase() === leadHandleLower);
+      const duplicatedInLeadThread =
+        entry.visibility === "room" &&
+        targetsOnlyLead &&
+        ((entry.sourceRunId !== null && leadUserRunIds.has(entry.sourceRunId)) ||
+          (entry.text.trim().length > 0 && leadUserTexts.has(entry.text.trim())));
+      if (duplicatedInLeadThread) continue;
+    } else if (isLeadEntry(entry)) {
+      if (entry.kind === "turn_summary" && entry.runStatus === "completed") continue;
+      if (
+        entry.kind === "turn_summary" &&
+        entry.runStatus !== "failed" &&
+        entry.runStatus !== "interrupted" &&
+        entry.sourceRunId !== null &&
+        leadRunIdsWithAssistant.has(entry.sourceRunId)
+      ) {
+        continue;
+      }
     }
     const ms = Date.parse(entry.createdAt);
     items.push({
-      type: "member_entry",
+      type: isOwnerEntry ? "owner_message" : "member_entry",
       key: `room-entry:${entry.id}`,
+      ...(isOwnerEntry
+        ? {
+            id: entry.id as unknown as MessageId,
+            message: {
+              id: entry.id as unknown as MessageId,
+              threadId: (entry.sourceThreadId ?? "") as ThreadId,
+              runId: entry.sourceRunId,
+              nodeId: null,
+              role: "user" as const,
+              text: entry.text,
+              attachments: [],
+              streaming: false,
+              createdAt: DateTime.makeUnsafe(Number.isFinite(ms) ? ms : 0),
+              updatedAt: DateTime.makeUnsafe(Number.isFinite(ms) ? ms : 0),
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+            },
+          }
+        : {
+            fromHandle: entry.fromHandle,
+            entry,
+            displayText:
+              entry.kind === "turn_summary" ? stripTurnCompletePrefix(entry.text) : entry.text,
+          }),
       timestampMs: Number.isFinite(ms) ? ms : 0,
       createdAt: entry.createdAt,
-      fromHandle: entry.fromHandle,
-      entry,
-      displayText: entry.kind === "turn_summary" ? stripTurnCompletePrefix(entry.text) : entry.text,
-    });
+    } as GroupChatFeedItem);
   }
 
   // Chronological order; preserve relative order on equal timestamps.

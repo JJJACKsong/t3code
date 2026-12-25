@@ -333,4 +333,113 @@ describe("roomInbox.logic", () => {
     const member = feed[3]!;
     expect(member.type === "member_entry" && member.displayText).toBe("接口测试已通过");
   });
+
+  it("keeps lead failed/interrupted summaries visible & unread, and keeps non-lead/private owner messages", () => {
+    const leadThread = ThreadId.make("t-lead");
+    const leadSeatId = RoomSeatId.make("seat:lead");
+    const entries: ProjectRoomEntry[] = [
+      {
+        seq: 1,
+        id: RoomEntryId.make("lead-ok"),
+        roomId: RoomId.make("r1"),
+        kind: "turn_summary",
+        fromSeatId: leadSeatId,
+        fromHandle: "lead",
+        toHandles: [],
+        wokenHandles: [],
+        proposedWakeHandles: [],
+        proposalApprovedAt: null,
+        visibility: "room",
+        sourceThreadId: leadThread,
+        sourceRunId: RunId.make("run:ok"),
+        runStatus: "completed",
+        text: "lead done",
+        createdAt: "2026-12-25T08:01:00.000Z",
+      },
+      {
+        seq: 2,
+        id: RoomEntryId.make("lead-fail"),
+        roomId: RoomId.make("r1"),
+        kind: "turn_summary",
+        fromSeatId: leadSeatId,
+        fromHandle: "lead",
+        toHandles: [],
+        wokenHandles: [],
+        proposedWakeHandles: [],
+        proposalApprovedAt: null,
+        visibility: "room",
+        sourceThreadId: leadThread,
+        sourceRunId: RunId.make("run:fail"),
+        runStatus: "failed",
+        text: "lead exploded",
+        createdAt: "2026-12-25T08:02:00.000Z",
+      },
+      {
+        seq: 3,
+        id: RoomEntryId.make("owner-dm"),
+        roomId: RoomId.make("r1"),
+        kind: "owner_message",
+        fromSeatId: null,
+        fromHandle: "owner",
+        toHandles: ["worker"],
+        wokenHandles: ["worker"],
+        proposedWakeHandles: [],
+        proposalApprovedAt: null,
+        visibility: "private",
+        sourceThreadId: null,
+        sourceRunId: null,
+        runStatus: null,
+        text: "私信给 worker",
+        createdAt: "2026-12-25T08:03:00.000Z",
+      },
+      {
+        seq: 4,
+        id: RoomEntryId.make("owner-dup"),
+        roomId: RoomId.make("r1"),
+        kind: "owner_message",
+        fromSeatId: null,
+        fromHandle: "owner",
+        toHandles: ["lead"],
+        wokenHandles: ["lead"],
+        proposedWakeHandles: [],
+        proposalApprovedAt: null,
+        visibility: "room",
+        sourceThreadId: null,
+        sourceRunId: null,
+        runStatus: null,
+        text: "发给总控的重复消息",
+        createdAt: "2026-12-25T08:00:00.000Z",
+      },
+    ];
+    const filter = { excludeLeadSeatId: leadSeatId, excludeLeadHandles: ["lead"] };
+    expect(selectTurnSummaryCards(entries, 10, filter).map((e) => e.id)).toEqual(["lead-fail"]);
+    expect(countOwnerUnreadSummaries(entries, 0, filter)).toBe(1);
+
+    const feed = projectGroupChatFeed({
+      leadSeatId,
+      leadHandle: "lead",
+      leadMessages: [
+        {
+          id: MessageId.make("m-lead"),
+          threadId: leadThread,
+          runId: RunId.make("run:1"),
+          nodeId: null,
+          role: "user",
+          text: "发给总控的重复消息",
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: DateTime.makeUnsafe("2026-12-25T08:00:00.000Z"),
+          updatedAt: DateTime.makeUnsafe("2026-12-25T08:00:00.000Z"),
+        },
+      ],
+      roomEntries: entries,
+    });
+    expect(feed.map((i) => i.key)).toEqual([
+      "lead-msg:m-lead",
+      "room-entry:lead-fail",
+      "room-entry:owner-dm",
+    ]);
+  });
 });

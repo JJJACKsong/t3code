@@ -40,6 +40,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useRoomFind, useRoomHistory, type RoomFindItem } from "./RoomHistory";
 import {
   isImageArtifactRef,
+  messageTimestampIso,
   projectGroupChatFeed,
   selectRunningSeats,
   sortRoomSeatsByPriority,
@@ -328,7 +329,9 @@ function ProgressFoldRow(props: {
                           ? gt`Notification`
                           : gt`Background update`}
                 </span>
-                <span className="tabular-nums">{formatBubbleTime(String(msg.createdAt))}</span>
+                <span className="tabular-nums">
+                  {formatBubbleTime(messageTimestampIso(msg.createdAt))}
+                </span>
               </div>
               <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">
                 {msg.text.trim() || gt`(no text)`}
@@ -337,89 +340,6 @@ function ProgressFoldRow(props: {
           ))}
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function DecisionCard(props: {
-  readonly requestRef: ProjectRoomPendingRequestRef;
-  readonly panelRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-  readonly operateDenied: boolean;
-  readonly onSendToLead?: ((text: string) => void | Promise<unknown>) | undefined;
-  readonly onOpenThread: (target: ScopedThreadRef) => void;
-}) {
-  const { requestRef, operateDenied, onSendToLead, onOpenThread } = props;
-  const [sending, setSending] = useState(false);
-
-  if (!onSendToLead) {
-    return (
-      <PendingRequestItem
-        requestRef={requestRef}
-        panelRef={props.panelRef}
-        operateDenied={operateDenied}
-      />
-    );
-  }
-
-  const label = requestRef.name || requestRef.handle;
-  const sendReply = (replyText: string) => {
-    if (operateDenied || sending) return;
-    setSending(true);
-    void Promise.resolve(onSendToLead(replyText)).finally(() => setSending(false));
-  };
-
-  return (
-    <div
-      data-testid="room-decision-card"
-      className="rounded-lg border border-warning/40 bg-warning/8 p-2.5 text-xs"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate font-medium text-foreground">
-          <T>
-            Needs you · @<Var>{label}</Var>
-          </T>
-        </span>
-        <button
-          type="button"
-          onClick={() =>
-            onOpenThread({
-              environmentId: requestRef.environmentId,
-              threadId: requestRef.threadId,
-            })
-          }
-          className="shrink-0 cursor-pointer text-2xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <T>Details</T>
-        </button>
-      </div>
-      <p className="mt-1 line-clamp-2 text-2xs text-muted-foreground">{requestRef.title}</p>
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        <Button
-          type="button"
-          size="xs"
-          disabled={operateDenied || sending}
-          onClick={() =>
-            sendReply(
-              `Regarding "${requestRef.title}" (@${label}): approved, continue as proposed.`,
-            )
-          }
-        >
-          <T>Approve</T>
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={operateDenied || sending}
-          onClick={() =>
-            sendReply(
-              `Regarding "${requestRef.title}" (@${label}): hold for now, waiting on my note.`,
-            )
-          }
-        >
-          <T>Hold</T>
-        </Button>
-      </div>
     </div>
   );
 }
@@ -462,7 +382,7 @@ function FeedRowBubble(props: {
   const displayName = isOwner
     ? gt`You`
     : isLeadMessage
-      ? effectiveSeat?.name || "Lead"
+      ? effectiveSeat?.name || gt`Lead`
       : effectiveSeat?.name || item.fromHandle;
 
   const hasText = text.trim().length > 0;
@@ -612,7 +532,6 @@ type RoomGroupChatProps = {
   readonly onFindClose?: (() => void) | undefined;
   readonly background?: boolean | undefined;
   readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage> | undefined;
-  readonly onSendToLead?: ((text: string) => void | Promise<unknown>) | undefined;
   readonly environmentId: EnvironmentId;
   readonly detail: ProjectRoomSnapshot;
   readonly canOperate: boolean;
@@ -636,15 +555,7 @@ export function RoomGroupChatView(props: RoomGroupChatProps) {
 }
 
 function RoomConversation(props: RoomGroupChatProps) {
-  const {
-    environmentId,
-    detail,
-    canOperate,
-    bottomInset = 0,
-    onOpenThread,
-    onOpenFile,
-    onSendToLead,
-  } = props;
+  const { environmentId, detail, canOperate, bottomInset = 0, onOpenThread, onOpenFile } = props;
   const gt = useGT();
   const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: true });
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: false });
@@ -656,10 +567,10 @@ function RoomConversation(props: RoomGroupChatProps) {
   const listRef = useRef<LegendListRef | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null);
+  const [tailNode, setTailNode] = useState<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
   const lastRoomIdRef = useRef<string | null>(null);
   const lastSeenSeqRef = useRef(0);
-  const tailRef = useRef<HTMLDivElement | null>(null);
   const lastMarkedReadSeqRef = useRef(detail.room.ownerLastReadSeq);
 
   const seatById = new Map(detail.seats.map((seat) => [seat.seatId, seat]));
@@ -761,15 +672,14 @@ function RoomConversation(props: RoomGroupChatProps) {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps scroll position at the end while decision cards and live status resize
   useEffect(() => {
-    const tail = tailRef.current;
-    if (!tail) return;
-    let height = tail.offsetHeight;
-    return observeResize([tail], () => {
+    if (!tailNode) return;
+    let height = tailNode.offsetHeight;
+    return observeResize([tailNode], () => {
       const previous = height;
-      height = tail.offsetHeight;
+      height = tailNode.offsetHeight;
       if (height !== previous) followTail(height > previous);
     });
-  }, []);
+  }, [tailNode]);
 
   const acknowledge = useEffectEvent((seq: number) => {
     if (seq <= lastMarkedReadSeqRef.current) return;
@@ -847,7 +757,7 @@ function RoomConversation(props: RoomGroupChatProps) {
 
   const footer = (
     <div
-      ref={tailRef}
+      ref={setTailNode}
       className="flex flex-col gap-3 empty:hidden"
       style={{ paddingBottom: Math.max(16, bottomInset + 16) }}
     >
@@ -859,13 +769,11 @@ function RoomConversation(props: RoomGroupChatProps) {
           className="flex flex-col gap-1.5"
         >
           {pendingRequests.map((request) => (
-            <DecisionCard
+            <PendingRequestItem
               key={pendingRequestKey(request)}
               requestRef={request}
               panelRef={{ environmentId, threadId: detail.room.leadThreadId }}
               operateDenied={!canOperate}
-              onSendToLead={onSendToLead}
-              onOpenThread={onOpenThread}
             />
           ))}
         </div>

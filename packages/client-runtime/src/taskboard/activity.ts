@@ -1,4 +1,5 @@
 import * as DateTime from "effect/DateTime";
+import { mSource, msg } from "gt-i18n";
 import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import type { TaskboardActivityItem, TaskboardEventSignal } from "@t3tools/contracts/taskboard";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
@@ -56,31 +57,31 @@ export function summarizeActivityItem(
   }
   switch (item.signal) {
     case "shipped":
-      return "已上线";
+      return mSource(msg`Shipped`);
     case "issue":
-      return "出现问题";
+      return mSource(msg`Issue reported`);
     case "decision_needed":
-      return "等待你决定";
+      return mSource(msg`Needs your decision`);
     default:
       break;
   }
   switch (item.kind) {
     case "created":
-      return "新建任务";
+      return mSource(msg`Task created`);
     case "close":
-      return "已完成";
+      return mSource(msg`Completed`);
     case "park":
-      return "已搁置";
+      return mSource(msg`Parked`);
     case "reopen":
-      return "重新打开";
+      return mSource(msg`Reopened`);
     case "claim":
-      return "已认领";
+      return mSource(msg`Claimed`);
     case "handoff":
-      return "已交接";
+      return mSource(msg`Handed off`);
     case "commit":
-      return "提交进展";
+      return mSource(msg`Commit logged`);
     case "note":
-      return "更新备注";
+      return mSource(msg`Note updated`);
     default:
       return item.taskTitle;
   }
@@ -165,7 +166,7 @@ function resolveRemoteSubagentTitle(subagent: OrchestrationV2Subagent): string {
   if (localTitle) return localTitle;
   const label = subagent.remoteChild?.label?.trim();
   if (label) return label;
-  return subagent.prompt.trim().split("\n", 1)[0]?.slice(0, 60) || "远端任务";
+  return subagent.prompt.trim().split("\n", 1)[0]?.slice(0, 60) || mSource(msg`Remote task`);
 }
 
 function toneForActivityItem(
@@ -191,17 +192,17 @@ function toneForSubagent(
 function summaryForSubagent(subagent: OrchestrationV2Subagent): string {
   switch (subagent.status) {
     case "completed":
-      return "远端已完成";
+      return mSource(msg`Remote completed`);
     case "failed":
-      return "远端失败";
+      return mSource(msg`Remote failed`);
     case "interrupted":
-      return "远端已中断";
+      return mSource(msg`Remote interrupted`);
     case "cancelled":
-      return "远端已取消";
+      return mSource(msg`Remote cancelled`);
     case "waiting":
-      return "远端等待中";
+      return mSource(msg`Remote waiting`);
     default:
-      return "远端进行中";
+      return mSource(msg`Remote running`);
   }
 }
 

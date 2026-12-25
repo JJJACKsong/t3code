@@ -30,6 +30,7 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "../threads/PendingApprovalCard";
 import {
+  buildLeadSummaryFilter,
   countOwnerUnreadSummaries,
   formatWatermarkBadge,
   selectTurnSummaryCards,
@@ -298,19 +299,7 @@ export function RoomInboxSheet(props: {
   const isPaused = detail !== null && detail.room.pausedAt != null;
 
   const sortedSeats = detail !== null ? sortRoomSeatsByPriority(detail.seats) : [];
-  const leadHandles =
-    detail !== null
-      ? sortedSeats
-          .filter((seat) => seat.role === "lead" || seat.seatId === detail.room.leadSeatId)
-          .map((seat) => seat.handle)
-      : [];
-  const summaryFilter =
-    detail !== null
-      ? {
-          excludeLeadSeatId: detail.room.leadSeatId,
-          excludeLeadHandles: leadHandles.length > 0 ? leadHandles : ["lead"],
-        }
-      : undefined;
+  const summaryFilter = detail !== null ? buildLeadSummaryFilter(detail) : undefined;
   const summaryCards =
     detail !== null ? selectTurnSummaryCards(detail.entries, 50, summaryFilter) : [];
   const unreadCount =

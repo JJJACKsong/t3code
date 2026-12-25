@@ -1,8 +1,10 @@
 import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
 
 export {
+  buildLeadSummaryFilter,
   countOwnerUnreadSummaries,
   isImageArtifactRef,
+  messageTimestampIso,
   projectGroupChatFeed,
   projectSidebarRoomGrouping,
   promptContainsRoomMention,
