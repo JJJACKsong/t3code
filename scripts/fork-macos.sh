@@ -73,32 +73,215 @@ Object.assign(process.env, defaults, {
 JS
 }
 
-task_count() {
-  sqlite3 -readonly -bail -cmd '.timeout 5000' "$T3_HOME/userdata/statev2.sqlite" "
-    SELECT
-      (SELECT count(*) FROM orchestration_v2_projection_runs
-       WHERE coalesce(status,'') NOT IN ('cancelled','completed','failed','interrupted','rolled_back','superseded')) +
-      (SELECT count(*) FROM orchestration_v2_projection_run_attempts
-       WHERE coalesce(status,'') NOT IN ('cancelled','completed','failed','interrupted','rolled_back','superseded')) +
-      (SELECT count(*) FROM orchestration_v2_projection_provider_turns
-       WHERE coalesce(status,'') NOT IN ('cancelled','completed','failed','interrupted','superseded')) +
-      (SELECT count(*) FROM workflow_runs
-       WHERE coalesce(status,'') NOT IN ('completed','stopped','skipped','cancelled','paused'));"
+active_task_report() {
+  local db_path="$T3_HOME/userdata/statev2.sqlite"
+  local stale_age_sec="${IDLE_STALE_AGE_SEC:-3600}"
+  local busy_timeout_ms="${IDLE_BUSY_TIMEOUT_MS:-5000}"
+  /usr/bin/python3 -B - "$db_path" "$stale_age_sec" "$busy_timeout_ms" <<'PY'
+import json, os, sqlite3, sys
+from datetime import datetime, timezone
+
+db_path = sys.argv[1]
+stale_age_sec = int(sys.argv[2])
+busy_timeout_ms = int(sys.argv[3])
+if not os.path.exists(db_path):
+    print(f"ERROR: statev2.sqlite missing: {db_path}", file=sys.stderr)
+    raise SystemExit(3)
+
+try:
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=busy_timeout_ms / 1000.0)
+    con.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
+except sqlite3.Error as exc:
+    print(f"ERROR: cannot open {db_path}: {exc}", file=sys.stderr)
+    raise SystemExit(3)
+
+TERMINAL_RUN = ("cancelled", "completed", "failed", "interrupted", "rolled_back", "superseded")
+TERMINAL_ATTEMPT = ("cancelled", "completed", "failed", "interrupted", "rolled_back", "superseded")
+TERMINAL_TURN = ("cancelled", "completed", "failed", "interrupted", "rolled_back", "superseded")
+TERMINAL_WF = ("completed", "stopped", "skipped", "cancelled", "paused")
+ACTIVE_PT_STATUS = ("running", "starting", "pending", "active")
+TERMINAL_PT_STATUS = ("closed", "stopped", "terminated", "completed", "failed", "interrupted", "cancelled")
+
+now_ts = datetime.now(timezone.utc).timestamp()
+
+def is_older_than_stale(ts_str):
+    if not ts_str:
+        return False
+    try:
+        dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (now_ts - dt.timestamp()) >= stale_age_sec
+    except ValueError:
+        return False
+
+def q_list(sql, params=()):
+    return con.execute(sql, params).fetchall()
+
+def q_count(sql, params=()):
+    return int(con.execute(sql, params).fetchone()[0])
+
+try:
+    counts = {
+        "runs": q_count(
+            f"SELECT count(*) FROM orchestration_v2_projection_runs "
+            f"WHERE coalesce(status,'') NOT IN ({','.join('?' * len(TERMINAL_RUN))})",
+            TERMINAL_RUN,
+        ),
+        "attempts": q_count(
+            f"SELECT count(*) FROM orchestration_v2_projection_run_attempts "
+            f"WHERE coalesce(status,'') NOT IN ({','.join('?' * len(TERMINAL_ATTEMPT))})",
+            TERMINAL_ATTEMPT,
+        ),
+        "provider_turns": q_count(
+            f"SELECT count(*) FROM orchestration_v2_projection_provider_turns "
+            f"WHERE coalesce(status,'') NOT IN ({','.join('?' * len(TERMINAL_TURN))})",
+            TERMINAL_TURN,
+        ),
+        "workflows": q_count(
+            f"SELECT count(*) FROM workflow_runs "
+            f"WHERE coalesce(status,'') NOT IN ({','.join('?' * len(TERMINAL_WF))})",
+            TERMINAL_WF,
+        ),
+        "subagents": 0,
+        "background_items": 0,
+        "provider_pending_tasks": 0,
+    }
+    stale = []
+
+    sub_rows = q_list(
+        "SELECT s.subagent_id, s.thread_id, s.run_id, s.child_thread_id, s.status, s.updated_at, "
+        "       r.status AS parent_run_status, "
+        "       EXISTS (SELECT 1 FROM orchestration_v2_projection_runs cr "
+        "               WHERE cr.thread_id = s.child_thread_id "
+        "                 AND coalesce(cr.status,'') NOT IN ('cancelled','completed','failed','interrupted','rolled_back','superseded')) AS child_active "
+        "FROM orchestration_v2_projection_subagents s "
+        "LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = s.run_id "
+        "WHERE coalesce(s.status,'') IN ('pending','starting','running','waiting')"
+    )
+    for row in sub_rows:
+        sid, tid, rid, ctid, st, upd, pstat, child_active = row
+        parent_done = (pstat is None) or (pstat in TERMINAL_RUN)
+        if parent_done and not child_active and is_older_than_stale(upd):
+            stale.append({"kind": "subagent", "id": sid, "thread_id": tid, "parent_run_status": pstat, "updated_at": upd})
+        else:
+            counts["subagents"] += 1
+
+    item_rows = q_list(
+        "SELECT ti.turn_item_id, ti.thread_id, ti.run_id, ti.type, ti.status, ti.updated_at, "
+        "       r.status AS run_status, pt.status AS pt_status, "
+        "       CASE WHEN pt.payload_json IS NOT NULL AND json_valid(pt.payload_json) "
+        "            THEN coalesce(json_array_length(pt.payload_json, '$.pendingBackgroundTasks'), 0) ELSE 0 END AS pt_bg "
+        "FROM orchestration_v2_projection_turn_items ti "
+        "LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = ti.run_id "
+        "LEFT JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id = ti.provider_thread_id "
+        "WHERE ti.type IN ('command_execution', 'dynamic_tool', 'subagent') "
+        "  AND ti.status IN ('pending', 'running', 'waiting')"
+    )
+    for row in item_rows:
+        iid, tid, rid, typ, st, upd, rstat, pt_stat, pt_bg = row
+        parent_done = (rstat is None) or (rstat in TERMINAL_RUN)
+        pt_idle = (pt_stat not in ACTIVE_PT_STATUS) and (int(pt_bg or 0) == 0)
+        if parent_done and pt_idle and is_older_than_stale(upd):
+            stale.append({"kind": "turn_item", "id": iid, "type": typ, "thread_id": tid, "parent_run_status": rstat, "pt_status": pt_stat, "updated_at": upd})
+        else:
+            counts["background_items"] += 1
+
+    pt_rows = q_list(
+        "SELECT pt.provider_thread_id, pt.thread_id, pt.status, pt.updated_at, "
+        "       json_array_length(pt.payload_json, '$.pendingBackgroundTasks') AS bg_len, "
+        "       EXISTS (SELECT 1 FROM orchestration_v2_projection_runs ar "
+        "               WHERE ar.thread_id = pt.thread_id "
+        "                 AND coalesce(ar.status,'') NOT IN ('cancelled','completed','failed','interrupted','rolled_back','superseded')) AS thread_active "
+        "FROM orchestration_v2_projection_provider_threads pt "
+        "WHERE CASE WHEN json_valid(pt.payload_json) "
+        "           THEN json_array_length(pt.payload_json, '$.pendingBackgroundTasks') > 0 "
+        "           ELSE 0 END"
+    )
+    for row in pt_rows:
+        ptid, tid, st, upd, bg_len, thread_active = row
+        if (st in TERMINAL_PT_STATUS) and not thread_active and is_older_than_stale(upd):
+            stale.append({"kind": "provider_pending_task", "id": ptid, "thread_id": tid, "pt_status": st, "bg_len": bg_len, "updated_at": upd})
+        else:
+            counts["provider_pending_tasks"] += 1
+
+    total = sum(counts.values())
+    print(json.dumps({"total": total, "counts": counts, "stale_skipped": stale}, ensure_ascii=False))
+except sqlite3.Error as exc:
+    print(f"ERROR: idle query failed on {db_path}: {exc}", file=sys.stderr)
+    raise SystemExit(3)
+finally:
+    con.close()
+PY
 }
 
+task_count() {
+  local report
+  report=$(active_task_report) || return $?
+  /usr/bin/python3 -B - "$report" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+if d.get("stale_skipped"):
+    print(f"NOTE: skipped {len(d['stale_skipped'])} stale historical background row(s): {json.dumps(d['stale_skipped'], ensure_ascii=False)}", file=sys.stderr)
+print(int(d["total"]))
+PY
+}
+
+# Wait until 2 consecutive checks report 0 active tasks.
+# Args: [timeout_sec=0 (unbounded)] [poll_sec=5] [max_query_retries=5]
+# Exit codes: 0 = idle, 1 = query/DB error after retries, 2 = timeout waiting for idle.
 wait_idle() {
-  local n consecutive=0
+  local timeout_sec="${1:-0}"
+  local poll_sec="${2:-5}"
+  local max_retries="${3:-5}"
+  local deadline=0
+  if [ "$timeout_sec" -gt 0 ]; then
+    deadline=$((SECONDS + timeout_sec))
+  fi
+  local consecutive=0
+  local query_failures=0
+  local report=""
+  local n=0
   while [ "$consecutive" -lt 2 ]; do
-    n=$(task_count) || return 1
-    [[ "$n" =~ ^[0-9]+$ ]] || return 1
+    if report=$(active_task_report); then
+      query_failures=0
+      n=$(/usr/bin/python3 -B - "$report" <<'PY'
+import json, sys
+print(int(json.loads(sys.argv[1])["total"]))
+PY
+)
+      [[ "$n" =~ ^[0-9]+$ ]] || return 1
+    else
+      query_failures=$((query_failures + 1))
+      consecutive=0
+      echo "Idle query failed (attempt $query_failures/$max_retries)." >&2
+      if [ "$query_failures" -ge "$max_retries" ]; then
+        echo "ERROR: idle query failed $max_retries times (DB locked or unreadable); aborting without stopping T3." >&2
+        return 1
+      fi
+      sleep "$poll_sec"
+      continue
+    fi
     if [ "$n" = 0 ]; then
       consecutive=$((consecutive + 1))
     else
-      if [ "$consecutive" != -1 ]; then echo "T3 tasks active, waiting for idle..."; fi
+      if [ "$consecutive" != -1 ]; then
+        echo "T3 tasks active, waiting for idle: $report"
+      fi
       consecutive=-1
+      if [ "$timeout_sec" -gt 0 ] && [ "$SECONDS" -ge "$deadline" ]; then
+        echo "ERROR: timed out after ${timeout_sec}s waiting for idle ($report)." >&2
+        return 2
+      fi
     fi
-    if [ "$consecutive" -lt 2 ]; then sleep 5; fi
+    if [ "$consecutive" -lt 2 ]; then sleep "$poll_sec"; fi
   done
+  /usr/bin/python3 -B - "$report" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+if d.get("stale_skipped"):
+    print(f"NOTE: idle confirmed after skipping {len(d['stale_skipped'])} stale historical row(s): {json.dumps(d['stale_skipped'], ensure_ascii=False)}")
+PY
 }
 
 resolve_signer() {

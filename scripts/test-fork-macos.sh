@@ -13,28 +13,63 @@ if wait_idle 2>/dev/null; then exit 1; fi
 test ! -e "$db"
 for table in orchestration_v2_projection_runs orchestration_v2_projection_run_attempts \
     orchestration_v2_projection_provider_turns workflow_runs; do
-  sqlite3 "$db" "CREATE TABLE $table(status TEXT);"
+  sqlite3 "$db" "CREATE TABLE $table(run_id TEXT, thread_id TEXT, status TEXT);"
 done
+sqlite3 "$db" "CREATE TABLE orchestration_v2_projection_subagents(subagent_id TEXT, thread_id TEXT, run_id TEXT, child_thread_id TEXT, status TEXT, updated_at TEXT);"
+sqlite3 "$db" "CREATE TABLE orchestration_v2_projection_turn_items(turn_item_id TEXT, thread_id TEXT, run_id TEXT, provider_thread_id TEXT, type TEXT, status TEXT, updated_at TEXT);"
+sqlite3 "$db" "CREATE TABLE orchestration_v2_projection_provider_threads(provider_thread_id TEXT, thread_id TEXT, status TEXT, payload_json TEXT, updated_at TEXT);"
 test "$(task_count)" = 0
 for table in orchestration_v2_projection_runs orchestration_v2_projection_run_attempts \
     orchestration_v2_projection_provider_turns workflow_runs; do
-  sqlite3 "$db" "INSERT INTO $table VALUES ('running'),('completed'),('unexpected');"
+  sqlite3 "$db" "INSERT INTO $table(status) VALUES ('running'),('completed'),('unexpected');"
   test "$(task_count)" = 2
   sqlite3 "$db" "UPDATE $table SET status='completed';"
 done
+# Background subagent blocks idle; stale (>1h, parent terminal, no active child) is skipped.
+now_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+old_iso="2025-01-01T00:00:00Z"
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_subagents VALUES ('sub:live','t1','r:done','t:child','running','$now_iso');"
+test "$(task_count)" = 1
+sqlite3 "$db" "UPDATE orchestration_v2_projection_subagents SET updated_at='$old_iso' WHERE subagent_id='sub:live';"
+test "$(task_count)" = 0
+# Background command_execution item blocks idle when fresh or parent running; stale old terminal skipped.
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items VALUES ('ti:live','t1','r:done','pt:1','command_execution','running','$now_iso');"
+test "$(task_count)" = 1
+sqlite3 "$db" "UPDATE orchestration_v2_projection_turn_items SET updated_at='$old_iso' WHERE turn_item_id='ti:live';"
+test "$(task_count)" = 0
+# Provider pendingBackgroundTasks blocks idle when active/fresh; stale closed skipped.
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt:bg','t2','running','{\"pendingBackgroundTasks\":[\"bg1\"]}','$now_iso');"
+test "$(task_count)" = 1
+sqlite3 "$db" "UPDATE orchestration_v2_projection_provider_threads SET status='closed', updated_at='$old_iso' WHERE provider_thread_id='pt:bg';"
+test "$(task_count)" = 0
+# Missing/unreadable DB fails loudly (never reports 0 idle).
+if (T3_HOME="$WORK/missing" task_count) 2>/dev/null; then exit 1; fi
+# Locked DB fails retries cleanly and never reports idle.
+/usr/bin/python3 -B - "$db" <<'PY' &
+import sqlite3, sys, time
+con = sqlite3.connect(sys.argv[1])
+con.execute("BEGIN EXCLUSIVE")
+time.sleep(2.5)
+con.rollback()
+con.close()
+PY
+lock_pid=$!
+sleep 0.2
+if IDLE_BUSY_TIMEOUT_MS=200 wait_idle 5 0.1 2 2>/dev/null; then kill "$lock_pid" 2>/dev/null || true; wait "$lock_pid" 2>/dev/null || true; exit 1; fi
+wait "$lock_pid" 2>/dev/null || true
 # A task starts between two samples. A single idle sample must never release the gate.
 (
   samples=0
   sleep() {
     samples=$((samples+1))
     case "$samples" in
-      1) sqlite3 "$db" "INSERT INTO workflow_runs VALUES ('running');" ;;
+      1) sqlite3 "$db" "INSERT INTO workflow_runs(status) VALUES ('running');" ;;
       2) sqlite3 "$db" "UPDATE workflow_runs SET status='completed';" ;;
       3|4) ;;
       *) exit 1 ;;
     esac
   }
-  wait_idle
+  wait_idle 0 0 5
   test "$samples" -ge 3
 )
 if (security() { return 1; }; resolve_signer) 2>/dev/null; then exit 1; fi
