@@ -168,9 +168,18 @@ export function TaskboardPage() {
   const isLoading =
     isResolvingEnv || (activeTarget !== null && snapshot === null && boardQuery.error === null);
 
-  const searchText = search.q ?? "";
-  const setSearchText = (q: string) =>
+  const [searchText, setDraftSearch] = useState(search.q ?? "");
+  const [previousQuery, setPreviousQuery] = useState(search.q);
+  if (previousQuery !== search.q) {
+    setPreviousQuery(search.q);
+    setDraftSearch(search.q ?? "");
+  }
+  const composing = useRef(false);
+  const setSearchText = (q: string) => {
+    setDraftSearch(q);
+    if (composing.current) return;
     void navigate({ replace: true, search: ({ q: _q, ...rest }) => (q ? { ...rest, q } : rest) });
+  };
   const debouncedSearch = useDebouncedValue(searchText, 160);
   const repoFilter = search.repo ?? "";
   const setRepoFilter = (repo: string) =>
@@ -664,6 +673,13 @@ export function TaskboardPage() {
                       type="text"
                       size="sm"
                       value={searchText}
+                      onCompositionStart={() => {
+                        composing.current = true;
+                      }}
+                      onCompositionEnd={(event) => {
+                        composing.current = false;
+                        setSearchText(event.currentTarget.value);
+                      }}
                       onChange={(event) => setSearchText(event.target.value)}
                       placeholder={gt`Search tasks (/ to focus)…`}
                       aria-label={gt`Search tasks`}

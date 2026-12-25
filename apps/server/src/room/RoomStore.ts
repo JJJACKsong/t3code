@@ -2436,7 +2436,10 @@ export function makeRoomStoreFromDatabase(
     countUnreadForOwner: (input) =>
       runSync("countUnreadForOwner", () => {
         const row = db
-          .prepare("SELECT COUNT(*) AS cnt FROM project_room_entries WHERE room_id = ? AND seq > ?")
+          .prepare(`SELECT COUNT(*) AS cnt FROM project_room_entries
+WHERE room_id = ? AND seq > ?
+AND kind NOT IN ('owner_message','system','watermark') AND lower(from_handle) <> 'owner'
+AND (trim(text) <> '' OR json_array_length(artifact_refs_json) > 0)`)
           .get(input.roomId, input.ownerLastReadSeq) as { readonly cnt: number };
         return row.cnt;
       }),

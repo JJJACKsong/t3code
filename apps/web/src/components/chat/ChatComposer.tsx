@@ -1425,6 +1425,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     prompt,
   });
   const { target: activeRoomTarget, selectedSeatId: selectedRoomSeatId } = roomRecipient;
+  const roomDirectSend = roomGroupChatActive || roomRecipient.reply !== null;
   const recipientUnconfirmed = roomRecipient.needsRecipient(prompt);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const roomSendTargetKey =
@@ -3243,7 +3244,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const currentDraftForRoom =
       activeRoomTarget !== null &&
       activeRoom.roomId !== null &&
-      (activeRoomTarget.isRedirected || roomGroupChatActive)
+      (activeRoomTarget.isRedirected || roomDirectSend)
         ? getComposerDraft(composerDraftTarget)
         : null;
     const hasInlineDraftContext =
@@ -3256,7 +3257,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeRoomTarget !== null &&
       activeRoom.roomId !== null &&
-      (activeRoomTarget.isRedirected || roomGroupChatActive) &&
+      (activeRoomTarget.isRedirected || roomDirectSend) &&
       activeThreadId !== null &&
       !activePendingProgress &&
       !isEditingQueuedMessage &&
@@ -3276,7 +3277,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeRoomTarget !== null &&
       activeRoom.roomId !== null &&
-      (activeRoomTarget.isRedirected || roomGroupChatActive) &&
+      (activeRoomTarget.isRedirected || roomDirectSend) &&
       activeThreadId !== null &&
       !activePendingProgress &&
       !isEditingQueuedMessage &&

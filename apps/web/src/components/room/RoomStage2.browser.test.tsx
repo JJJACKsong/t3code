@@ -373,28 +373,29 @@ it("keeps frozen whiteboard draft when remote whiteboard updates until Reload la
   await expect.element(textarea).toHaveValue("Member V2");
 });
 
+const entry = (seq: number): ProjectRoomEntry => ({
+  seq,
+  id: RoomEntryId.make("entry-" + seq),
+  roomId: ROOM_ID,
+  kind: "system",
+  fromSeatId: null,
+  fromHandle: "system",
+  toHandles: [],
+  wokenHandles: [],
+  proposedWakeHandles: [],
+  proposalApprovedAt: null,
+  visibility: "room",
+  sourceThreadId: null,
+  sourceRunId: null,
+  runStatus: null,
+  text: "Event " + seq,
+  createdAt: NOW,
+});
 it("prepends earlier room messages without moving the reader or acknowledging hidden content", async () => {
-  const entry = (seq: number): ProjectRoomEntry => ({
-    seq,
-    id: RoomEntryId.make("entry-" + seq),
-    roomId: ROOM_ID,
-    kind: "system",
-    fromSeatId: null,
-    fromHandle: "system",
-    toHandles: [],
-    wokenHandles: [],
-    proposedWakeHandles: [],
-    proposalApprovedAt: null,
-    visibility: "room",
-    sourceThreadId: null,
-    sourceRunId: null,
-    runStatus: null,
-    text: "Event " + seq,
-    createdAt: NOW,
-  });
   const detail = makeSnapshot({
     entries: Array.from({ length: 100 }, (_, index) => entry(index + 25)),
     latestSeq: 124,
+    ownerLastReadSeq: 24,
   });
   using requestHistory = vi
     .spyOn(roomsEnvironment.history, "run")
@@ -422,6 +423,7 @@ it("prepends earlier room messages without moving the reader or acknowledging hi
   });
   expect(acknowledge).not.toHaveBeenCalled();
   await act(() => {
+    scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 }));
     scroller.scrollTop = 0;
     scroller.dispatchEvent(new Event("scroll"));
   });
@@ -473,4 +475,62 @@ it("prepends earlier room messages without moving the reader or acknowledging hi
     room(true, { ...nextRoom, room: { ...nextRoom.room, id: RoomId.make("other-room") } }),
   );
   expect(screen.container.querySelector("[data-room-seq]")).toBeNull();
+});
+
+const member = (seq: number): ProjectRoomEntry => ({
+  ...entry(seq),
+  kind: "agent_post",
+  fromSeatId: LEAD_SEAT_ID,
+  fromHandle: "lead",
+  sourceThreadId: LEAD_THREAD_ID,
+});
+const windowEnding = (end: number, read: number) =>
+  makeSnapshot({
+    entries: Array.from({ length: Math.min(end, 100) }, (_, i) =>
+      member(Math.max(1, end - 99) + i),
+    ),
+    latestSeq: end,
+    ownerLastReadSeq: read,
+  });
+const conversation = (detail: ProjectRoomSnapshot) => (
+  <div style={{ height: 320, display: "flex", flexDirection: "column" }}>
+    <RoomGroupChatView
+      detail={detail}
+      environmentId={ENV_ID}
+      canOperate={false}
+      onOpenThread={() => {}}
+    />
+  </div>
+);
+function pages() {
+  return vi
+    .spyOn(roomsEnvironment.history, "run")
+    .mockImplementation((_registry, { input }) =>
+      Effect.succeed(windowEnding(input.beforeSeq! - 1, 0)),
+    );
+}
+it("positions the first unread after three history pages", async () => {
+  using history = pages();
+  await using screen = await render(conversation(windowEnding(301, 0)));
+  await expect.element(screen.getByTestId("room-unread")).toBeVisible();
+  expect(history.mock.calls.map((call) => call[1].input.beforeSeq)).toEqual([202, 102, 2]);
+  expect(
+    screen.getByTestId("room-unread").element().nextElementSibling?.getAttribute("data-room-seq"),
+  ).toBe("1");
+});
+it("reconnects across a disjoint window at the first unread", async () => {
+  using history = pages();
+  await using screen = await render(conversation(windowEnding(100, 100)));
+  await screen.rerender(conversation(windowEnding(301, 100)));
+  await expect.element(screen.getByTestId("room-unread")).toBeVisible();
+  expect(
+    screen.getByTestId("room-unread").element().nextElementSibling?.getAttribute("data-room-seq"),
+  ).toBe("101");
+  expect(history).toHaveBeenCalled();
+  const line = screen.getByTestId("room-unread").element();
+  expect(
+    Math.abs(
+      line.getBoundingClientRect().top - line.parentElement!.getBoundingClientRect().top - 12,
+    ),
+  ).toBeLessThan(2);
 });

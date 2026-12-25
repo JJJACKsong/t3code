@@ -9,7 +9,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { installFakeEnvironment } from "../../test/fakeEnvironment";
+import { openApp } from "../../test/openApp";
+import { cdp, userEvent, page } from "vite-plus/test/browser";
 
 import { ToastProvider } from "~/components/ui/toast";
 import { render } from "../../test/render";
@@ -199,4 +201,28 @@ it("shows a running thread as a still dot with its run time, not a pulse", async
     expect(screen.getByRole("button").element().lastElementChild?.textContent).toMatch(/\d/),
   );
   expect(screen.container.querySelector("[class*='animate-']")).toBeNull();
+});
+
+it("preserves Chinese composition, rapid edits and the caret through board search navigation", async () => {
+  using _environment = installFakeEnvironment([]);
+  await using app = await openApp("/board?q=ab");
+  const field = page.getByRole("textbox", { name: "Search tasks" });
+  await expect.element(field).toHaveValue("ab");
+  await userEvent.click(field);
+  const input = field.element() as HTMLInputElement;
+  input.setSelectionRange(1, 1);
+  for (const text of ["z", "zhong", "中文"])
+    await cdp().send("Input.imeSetComposition", {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    });
+  await cdp().send("Input.insertText", { text: "中文" });
+  await userEvent.keyboard("12345");
+  await expect.element(field).toHaveValue("a中文12345b");
+  expect(input.selectionStart).toBe(8);
+  await app.router.navigate({ to: "/board", search: { q: "elsewhere" } });
+  await expect.element(field).toHaveValue("elsewhere");
+  app.router.history.back();
+  await expect.element(field).toHaveValue("a中文12345b");
 });

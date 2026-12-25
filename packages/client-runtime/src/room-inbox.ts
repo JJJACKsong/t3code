@@ -6,6 +6,7 @@ import type {
   ProjectRoomSeatSummary,
   ProjectRoomSeatView,
   ProjectRoomSummary,
+  ProjectRoomSnapshot,
   RoomEnvironmentStatus,
   RoomId,
   RoomSeatId,
@@ -288,6 +289,24 @@ export function roomDayBreaks(items: readonly RoomTimelineItem[], now: Date, tim
   return breaks;
 }
 
+export function roomReadingWindow(
+  snapshot: Pick<ProjectRoomSnapshot, "ownerUnreadCount" | "entries" | "latestSeq" | "room">,
+  previous?: { latest: number; read: number; tail: number; generation: number; unread: boolean },
+) {
+  const first = snapshot.entries[0]?.seq;
+  const tail = snapshot.entries.at(-1)?.seq;
+  if (previous && (first === undefined || previous.tail === 0 || first <= previous.tail)) {
+    return { ...previous, tail: tail ?? previous.tail };
+  }
+  return {
+    unread: snapshot.ownerUnreadCount > 0,
+    latest: snapshot.latestSeq,
+    read: snapshot.room.ownerLastReadSeq,
+    tail: tail ?? 0,
+    generation: (previous?.generation ?? -1) + 1,
+  };
+}
+
 export function firstRoomUnread(
   items: readonly RoomTimelineItem[],
   readSeq: number,
@@ -298,6 +317,7 @@ export function firstRoomUnread(
       item.seq > readSeq &&
       item.seq <= latestSeq &&
       item.type === "member_bubble" &&
+      item.kind !== "system" &&
       (item.text.trim() || item.artifactRefs.length),
   )?.seq;
 }

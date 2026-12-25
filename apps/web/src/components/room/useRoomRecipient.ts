@@ -33,9 +33,11 @@ export function useRoomRecipient(input: {
   const { environmentId, activeThreadId, groupChat, draftKey, prompt } = input;
   const { roomId, seats } = input.room;
   const [selections, setSelections] = useState<ReadonlyMap<string, RoomSelection>>(new Map());
-  const [pendingReply, setReply] = useState<(RoomReply & { key: string }) | null>(null);
-  const key = JSON.stringify([environmentId, roomId, draftKey]);
-  const reply = groupChat && pendingReply?.key === key ? pendingReply : null;
+  const [pendingReply, setReply] = useState<
+    (RoomReply & { key: string; roomId: typeof roomId }) | null
+  >(null);
+  const key = JSON.stringify([environmentId, draftKey]);
+  const reply = pendingReply?.key === key ? pendingReply : null;
   const selection = selections.get(draftKey);
   const chosenSeatId =
     selection &&
@@ -59,7 +61,11 @@ export function useRoomRecipient(input: {
       : null;
 
   const target =
-    reply && resolved && (input.room.paused || !canReplyToRoomSeat(resolved)) ? null : resolved;
+    reply &&
+    resolved &&
+    (reply.roomId !== roomId || input.room.paused || !canReplyToRoomSeat(resolved))
+      ? null
+      : resolved;
   const remember = (seatId: RoomSeatId | null) => {
     if (groupChat && roomId !== null) rememberRoomRecipient(environmentId, roomId, seatId);
   };
@@ -67,7 +73,7 @@ export function useRoomRecipient(input: {
 
   return {
     reply,
-    startReply: (value: RoomReply) => setReply({ ...value, key }),
+    startReply: (value: RoomReply) => setReply({ ...value, key, roomId }),
     cancelReply: () => setReply(null),
     selectedSeatId,
     target,

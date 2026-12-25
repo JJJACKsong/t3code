@@ -384,6 +384,30 @@ it.effect("enforces delta hard budget, private visibility, and turn_summary idem
         limit: 12,
       });
       expect(totalVisibleCount).toBe(12);
+      const cursor = yield* store.getLatestSeq(room.id);
+      for (const [kind, fromHandle] of [
+        ["owner_message", "owner"],
+        ["system", "system"],
+        ["agent_post", "Owner"],
+        ["agent_post", seatA.handle],
+        ["watermark", "system"],
+        ["lead_feed", "lead"],
+      ] as const) {
+        yield* store.appendEntry({
+          roomId: room.id,
+          kind,
+          fromHandle,
+          toHandles: [],
+          wokenHandles: [],
+          visibility: "room",
+          text: kind,
+          now: NOW,
+        });
+      }
+      expect(yield* store.countUnreadForOwner({ roomId: room.id, ownerLastReadSeq: cursor })).toBe(
+        2,
+      );
+
       expect(visible).toHaveLength(12);
       expect(visible.at(-1)?.text).toBe("agent_post");
       expect(

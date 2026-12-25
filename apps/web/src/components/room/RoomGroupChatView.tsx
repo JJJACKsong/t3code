@@ -452,9 +452,7 @@ function RoomConversation(props: RoomGroupChatProps) {
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
-  const [entryRead] = useState(detail.room.ownerLastReadSeq);
-  const [entryLatest] = useState(detail.latestSeq);
-  const positioned = useRef(false);
+  const positioned = useRef(-1);
   const divider = useRef<HTMLDivElement>(null);
   const lastSeenSeqRef = useRef(0);
   const tailRef = useRef<HTMLDivElement | null>(null);
@@ -473,12 +471,8 @@ function RoomConversation(props: RoomGroupChatProps) {
       replies.set(message.runId, message.text);
     }
   }
-  const history = useRoomHistory(
-    environmentId,
-    detail,
-    scrollContainerRef,
-    entryLatest > entryRead ? entryRead : null,
-  );
+  const history = useRoomHistory(environmentId, detail, scrollContainerRef, props.background);
+  const { entryRead, entryLatest, generation, missingHistory, ready } = history;
   const items = projectRoomTimeline(history.entries).map((item) => {
     if (item.type === "system_line") return item;
     const reply =
@@ -494,20 +488,6 @@ function RoomConversation(props: RoomGroupChatProps) {
   });
   const days = roomDayBreaks(items, new Date(useNowMinuteMs()));
   const unread = firstRoomUnread(items, entryRead, entryLatest);
-  const missingHistory =
-    history.canLoad && (history.entries[0]?.seq ?? 0) > entryRead + 1 && entryLatest > entryRead;
-  const loadEarlier = useEffectEvent(history.load);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch the page containing the original unread boundary before positioning the viewport
-  useEffect(() => {
-    if (
-      !props.background &&
-      missingHistory &&
-      history.status === "idle" &&
-      history.entries.length &&
-      !positioned.current
-    )
-      void loadEarlier();
-  }, [props.background, missingHistory, history.status, history.entries]);
   const find = useRoomFind({
     environmentId,
     detail,
@@ -533,16 +513,12 @@ function RoomConversation(props: RoomGroupChatProps) {
     setHasNewBelow(false);
   };
 
-  const ready =
-    !props.background &&
-    !missingHistory &&
-    (entryLatest === 0 || (history.entries.at(-1)?.seq ?? 0) >= entryLatest);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- position the scroll container once its initial history is available
   useLayoutEffect(() => {
     const el = scrollContainerRef.current;
     if (!el || !ready) return;
-    if (!positioned.current) {
-      positioned.current = true;
+    if (positioned.current !== generation) {
+      positioned.current = generation;
       lastSeenSeqRef.current = detail.latestSeq;
       const line = divider.current;
       el.scrollTop = line
@@ -562,7 +538,7 @@ function RoomConversation(props: RoomGroupChatProps) {
         setHasNewBelow(true);
       }
     }
-  }, [ready, detail.latestSeq, find.open]);
+  }, [ready, detail.latestSeq, find.open, generation]);
 
   const followTail = useEffectEvent((grew: boolean) => {
     const el = scrollContainerRef.current;
@@ -642,13 +618,16 @@ function RoomConversation(props: RoomGroupChatProps) {
     };
   }, [readBlocked, isNearBottom, detail.latestSeq, detail.room.ownerLastReadSeq]);
 
+  const takeScrollControl = () => {
+    if (positioned.current !== generation) {
+      positioned.current = generation;
+      lastSeenSeqRef.current = detail.latestSeq;
+    }
+  };
   const handleScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    if (!positioned.current && el.scrollHeight > el.clientHeight) {
-      positioned.current = true;
-      lastSeenSeqRef.current = detail.latestSeq;
-    }
+
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const near = distance <= SCROLL_BOTTOM_THRESHOLD_PX;
     isNearBottomRef.current = near;
@@ -697,6 +676,15 @@ function RoomConversation(props: RoomGroupChatProps) {
       <div
         ref={scrollContainerRef}
         data-thread-find-key={find.key}
+        onWheel={takeScrollControl}
+        onTouchMove={takeScrollControl}
+        onPointerDown={(event) => {
+          if (event.target === event.currentTarget) takeScrollControl();
+        }}
+        onKeyDown={(event) => {
+          if (["ArrowDown", "ArrowUp", "PageUp", "PageDown", "Home", "End"].includes(event.key))
+            takeScrollControl();
+        }}
         onScroll={handleScroll}
         data-testid="room-chat-scroll-container"
         className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-1 pt-4"
