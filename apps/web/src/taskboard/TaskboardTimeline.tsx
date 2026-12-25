@@ -20,7 +20,11 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
-import { formatTaskRelativeTime, isSafeHttpUrl, projectTaskTimeline } from "./taskboard.logic";
+import {
+  formatTaskRelativeTime,
+  isSafeHttpUrl,
+  projectTaskTimeline,
+} from "@t3tools/client-runtime/taskboard";
 import styles from "./taskboardTypography.module.css";
 
 interface TaskboardTimelineProps {

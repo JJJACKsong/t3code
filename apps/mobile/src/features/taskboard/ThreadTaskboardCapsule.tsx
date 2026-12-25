@@ -22,14 +22,16 @@ import { Button } from "../../components/ui/Button";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
+import { useProjects } from "../../state/entities";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { vcsEnvironment } from "../../state/vcs";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import {
   matchTaskForThread,
+  resolveTargetProjectForTask,
   resolveCloseCommitDefault,
   resolveClosePrUrlDefaults,
-} from "./taskboard-mobile";
+} from "@t3tools/client-runtime/taskboard";
 
 const NO_PR_MENU_ID = "__none__";
 
@@ -88,7 +90,7 @@ function ThreadTaskboardCapsuleContent(props: {
 
   const [closeOpen, setCloseOpen] = useState(false);
   const [summary, setSummary] = useState("");
-  const [prUrl, setPrUrl] = useState("");
+  const [prDraft, setPrDraft] = useState<string | null>(null);
   const [commitSha, setCommitSha] = useState("");
   const [headSha, setHeadSha] = useState<string | null>(null);
   const [headLoading, setHeadLoading] = useState(false);
@@ -105,10 +107,17 @@ function ThreadTaskboardCapsuleContent(props: {
     };
   }, []);
 
+  const projects = useProjects();
   const prDefaults = resolveClosePrUrlDefaults({
     taskPrUrl: props.task.prUrl,
     visiblePullRequests: props.visiblePullRequests,
+    targetRepository: {
+      taskRepo: props.task.repo,
+      project: resolveTargetProjectForTask(props.task, projects, props.environmentId),
+    },
   });
+  const prUrl = prDraft ?? prDefaults.initialPrUrl;
+  const awaitingPrChoice = prDefaults.needsExplicitChoice && prDraft === null;
   const commitDefaults = resolveCloseCommitDefault({
     taskCloseCommit: props.task.closeCommit,
     headCommitSha: headSha,
@@ -129,12 +138,8 @@ function ThreadTaskboardCapsuleContent(props: {
   };
 
   const handleOpenCloseModal = async () => {
-    const nextPrDefaults = resolveClosePrUrlDefaults({
-      taskPrUrl: props.task.prUrl,
-      visiblePullRequests: props.visiblePullRequests,
-    });
     setSummary(props.task.closeSummary);
-    setPrUrl(nextPrDefaults.initialPrUrl);
+    setPrDraft(null);
     setCommitSha(props.task.closeCommit.trim());
     setHeadSha(null);
     setErrorMessage(null);
@@ -172,7 +177,7 @@ function ThreadTaskboardCapsuleContent(props: {
 
   const handleConfirmClose = async () => {
     const trimmedSummary = summary.trim();
-    if (!trimmedSummary || submitting) {
+    if (!trimmedSummary || submitting || awaitingPrChoice) {
       if (!trimmedSummary) {
         setErrorMessage(gt`Close summary cannot be empty`);
       }
@@ -327,7 +332,9 @@ function ThreadTaskboardCapsuleContent(props: {
                           label={
                             selectedPrOption
                               ? `#${selectedPrOption.number} · ${selectedPrOption.title ?? selectedPrOption.repository}`
-                              : gt`PR URL`
+                              : prDraft === ""
+                                ? gt`None`
+                                : gt`PR URL`
                           }
                           accessibilityLabel={gt`PR URL`}
                           active={selectedPrOption !== null}
@@ -335,7 +342,7 @@ function ThreadTaskboardCapsuleContent(props: {
                             {
                               id: NO_PR_MENU_ID,
                               title: gt`None`,
-                              state: selectedPrOption === null ? "on" : "off",
+                              state: prDraft === "" ? "on" : "off",
                             },
                             ...prDefaults.prOptions.map((option) => ({
                               id: option.url,
@@ -347,7 +354,7 @@ function ThreadTaskboardCapsuleContent(props: {
                             })),
                           ]}
                           onSelect={(id) => {
-                            setPrUrl(id === NO_PR_MENU_ID ? "" : id);
+                            setPrDraft(id === NO_PR_MENU_ID ? "" : id);
                           }}
                         />
                       </View>
@@ -355,7 +362,7 @@ function ThreadTaskboardCapsuleContent(props: {
                     <TextInput
                       testID="thread-taskboard-close-pr"
                       value={prUrl}
-                      onChangeText={setPrUrl}
+                      onChangeText={setPrDraft}
                       editable={!submitting}
                       autoCapitalize="none"
                       autoCorrect={false}
@@ -422,7 +429,7 @@ function ThreadTaskboardCapsuleContent(props: {
                         tone="primary"
                         label={gt`Close task`}
                         loading={submitting}
-                        disabled={submitting || !summary.trim()}
+                        disabled={submitting || awaitingPrChoice || !summary.trim()}
                         onPress={() => void handleConfirmClose()}
                       />
                     </View>

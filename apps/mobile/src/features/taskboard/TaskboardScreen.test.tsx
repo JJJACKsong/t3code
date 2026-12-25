@@ -1315,116 +1315,145 @@ describe("TaskboardScreen", () => {
     await mounted.unmount();
   });
 
-  it("renders ThreadTaskboardCapsule, navigates to taskboard, and closes task with PR + HEAD defaults", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  it.each([
+    { repo: "org/repo", numbers: [88], choice: null, expected: 88 },
+    { repo: "other/repo", numbers: [88], choice: null, expected: null },
+    { repo: "", numbers: [88], choice: null, expected: null },
+    { repo: "org/repo", numbers: [], choice: null, expected: null },
+    { repo: "org/repo", numbers: [88, 89], choice: "__none__", expected: null },
+    {
+      repo: "org/repo",
+      numbers: [88, 89],
+      choice: "https://github.com/org/repo/pull/89",
+      expected: 89,
+    },
+  ])(
+    "closes the capsule for '$repo' with PRs $numbers and choice $choice",
+    async ({ repo, numbers, choice, expected }) => {
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
 
-    mocks.snapshotResult = AsyncResult.success(
-      sampleSnapshot({
-        tasks: [
-          sampleTask({
-            id: 205,
-            status: "doing",
-            title: "Sync Android capsule",
-            currentThreadId: "thread-205",
-            prUrl: "",
-            closeCommit: "",
-          }),
-        ],
-      }),
-    );
-    mocks.runAtomCommand.mockImplementation(async (_registry, command: { label?: string }) => {
-      if (command.label === "vcs:head") {
-        return { _tag: "Success", value: { commitSha: "abcdef1234567" } };
-      }
-      return { _tag: "Success", value: {} };
-    });
+      mocks.snapshotResult = AsyncResult.success(
+        sampleSnapshot({
+          tasks: [
+            sampleTask({
+              id: 205,
+              repo,
+              projectId: "",
+              status: "doing",
+              title: "Sync Android capsule",
+              currentThreadId: "thread-205",
+              prUrl: "",
+              closeCommit: "",
+            }),
+          ],
+        }),
+      );
+      mocks.runAtomCommand.mockImplementation(async (_registry, command: { label?: string }) => {
+        if (command.label === "vcs:head") {
+          return { _tag: "Success", value: { commitSha: "abcdef1234567" } };
+        }
+        return { _tag: "Success", value: {} };
+      });
 
-    const mounted = renderWithRegistry(() => (
-      <ThreadTaskboardCapsule
-        environmentId={EnvironmentId.make("env-1")}
-        threadId={ThreadId.make("thread-205")}
-        threadTitle="Android capsule thread"
-        visiblePullRequests={[
-          {
-            url: "https://github.com/org/repo/pull/88",
+      const mounted = renderWithRegistry(() => (
+        <ThreadTaskboardCapsule
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-205")}
+          threadTitle="Android capsule thread"
+          visiblePullRequests={numbers.map((number) => ({
+            url: `https://github.com/org/repo/pull/${number}`,
             host: "github.com",
             repository: "org/repo",
-            number: 88,
+            number,
             snapshot: null,
-          } as never,
-        ]}
-        gitStatusCwd="/Users/dev/t3code"
-      />
-    ));
-    await mounted.render();
+            source: "manual" as const,
+            linkedAt: "2026-12-01T10:00:00.000Z",
+            stack: null,
+          }))}
+          gitStatusCwd="/Users/dev/t3code"
+        />
+      ));
+      await mounted.render();
 
-    const openBtn = mounted.host.querySelector<HTMLButtonElement>(
-      '[data-testid="thread-taskboard-capsule-open"]',
-    )!;
-    expect(openBtn.textContent).toContain("#205");
-    expect(openBtn.textContent).toContain("Sync Android capsule");
+      const openBtn = mounted.host.querySelector<HTMLButtonElement>(
+        '[data-testid="thread-taskboard-capsule-open"]',
+      )!;
+      expect(openBtn.textContent).toContain("#205");
+      expect(openBtn.textContent).toContain("Sync Android capsule");
 
-    await act(async () => {
-      openBtn.click();
-    });
-    expect(mocks.navNavigate).toHaveBeenCalledWith("Taskboard", {
-      environmentId: "env-1",
-      taskId: 205,
-    });
-
-    const closeBtn = mounted.host.querySelector<HTMLButtonElement>(
-      '[data-testid="thread-taskboard-capsule-close"]',
-    )!;
-    await act(async () => {
-      closeBtn.click();
-    });
-
-    const prInput = mounted.host.querySelector<HTMLInputElement>(
-      '[data-testid="thread-taskboard-close-pr"]',
-    )!;
-    const commitInput = mounted.host.querySelector<HTMLInputElement>(
-      '[data-testid="thread-taskboard-close-commit"]',
-    )!;
-    expect(prInput.value).toBe("https://github.com/org/repo/pull/88");
-    expect(commitInput.value).toBe("abcdef1234567");
-
-    const summaryInput = mounted.host.querySelector<HTMLInputElement>(
-      '[data-testid="thread-taskboard-close-summary"]',
-    )!;
-    await act(async () => {
-      const valueSetter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value",
-      )!.set!;
-      valueSetter.call(summaryInput, "Shipped mobile capsule");
-      summaryInput.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-
-    const confirmBtn = mounted.host.querySelector<HTMLButtonElement>(
-      '[data-testid="thread-taskboard-close-confirm"] button',
-    )!;
-    await act(async () => {
-      confirmBtn.click();
-    });
-
-    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
-      expect.anything(),
-      { label: "taskboard:close" },
-      expect.objectContaining({
+      await act(async () => {
+        openBtn.click();
+      });
+      expect(mocks.navNavigate).toHaveBeenCalledWith("Taskboard", {
         environmentId: "env-1",
-        input: expect.objectContaining({
-          id: 205,
-          summary: "Shipped mobile capsule",
-          prUrl: "https://github.com/org/repo/pull/88",
-          commitSha: "abcdef1234567",
-          threadId: "thread-205",
+        taskId: 205,
+      });
+
+      const closeBtn = mounted.host.querySelector<HTMLButtonElement>(
+        '[data-testid="thread-taskboard-capsule-close"]',
+      )!;
+      await act(async () => {
+        closeBtn.click();
+      });
+
+      const prInput = mounted.host.querySelector<HTMLInputElement>(
+        '[data-testid="thread-taskboard-close-pr"]',
+      )!;
+      const commitInput = mounted.host.querySelector<HTMLInputElement>(
+        '[data-testid="thread-taskboard-close-commit"]',
+      )!;
+      expect(prInput.value).toBe(!choice && expected ? "https://github.com/org/repo/pull/88" : "");
+      expect(commitInput.value).toBe("abcdef1234567");
+
+      const summaryInput = mounted.host.querySelector<HTMLInputElement>(
+        '[data-testid="thread-taskboard-close-summary"]',
+      )!;
+      await act(async () => {
+        const valueSetter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!;
+        valueSetter.call(summaryInput, "Shipped mobile capsule");
+        summaryInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+      const confirmBtn = mounted.host.querySelector<HTMLButtonElement>(
+        '[data-testid="thread-taskboard-close-confirm"] button',
+      )!;
+      await act(async () => {
+        if (choice) {
+          expect(confirmBtn.disabled).toBe(true);
+          mounted.host
+            .querySelector<HTMLButtonElement>(`[data-menu-action-id="${choice}"]`)!
+            .click();
+        }
+      });
+      expect(confirmBtn.disabled).toBe(false);
+      await act(async () => {
+        confirmBtn.click();
+      });
+
+      expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+        expect.anything(),
+        { label: "taskboard:close" },
+        expect.objectContaining({
+          environmentId: "env-1",
+          input: expect.objectContaining({
+            id: 205,
+            summary: "Shipped mobile capsule",
+            ...(expected ? { prUrl: `https://github.com/org/repo/pull/${expected}` } : {}),
+            commitSha: "abcdef1234567",
+            threadId: "thread-205",
+          }),
         }),
-      }),
-      expect.anything(),
-    );
-    await mounted.unmount();
-  });
+        expect.anything(),
+      );
+      if (!expected)
+        expect(mocks.runAtomCommand.mock.lastCall?.[2].input).not.toHaveProperty("prUrl");
+      await mounted.unmount();
+    },
+  );
 
   it("keeps RefreshControl idle on live direct subscriptions and settles manual refreshes reliably", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

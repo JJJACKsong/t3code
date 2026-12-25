@@ -66,22 +66,24 @@ import { TaskboardDoneModal } from "./TaskboardDoneModal";
 import { TaskboardListRow } from "./TaskboardListRow";
 import { TaskboardQuickCreateModal } from "./TaskboardQuickCreateModal";
 import {
-  buildMobileTaskboardSections,
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
-  computeActiveRepoCounts,
   computeTaskboardSummary,
   mergeTaskboardEnvironmentOptions,
   parseQuickEntryInput,
-  reconcileTaskboardManualRefresh,
   resolveActiveTaskboardEnvironment,
-  resolveMobileTaskboardPermissions,
   resolveTargetProjectForTask,
+  type TaskboardEnvironmentOption,
+} from "@t3tools/client-runtime/taskboard";
+import {
+  buildMobileTaskboardSections,
+  computeActiveRepoCounts,
+  reconcileTaskboardManualRefresh,
+  resolveMobileTaskboardPermissions,
   selectVisibleDirectEnvironments,
   stepTaskboardEnvironmentOption,
   taskboardEnvironmentOptionKey,
   type MobileTaskRowEntry,
-  type TaskboardEnvironmentOption,
   type TaskboardFilterTab,
   type TaskboardManualRefreshState,
   type TaskboardSectionKey,
@@ -146,7 +148,10 @@ async function prepareTaskDraftParams(input: {
       environmentId: input.environmentId,
       projectId: targetProject.id,
     });
-    setComposerDraftText(draftId, buildTaskRelayPrompt(input.task, input.events, input.links));
+    setComposerDraftText(
+      draftId,
+      buildTaskRelayPrompt(input.task, input.events, { links: input.links ?? [] }),
+    );
     return {
       ok: true,
       draft: {
@@ -497,7 +502,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const handleQuickCreate = async (rawInput: string, defaultRepo: string): Promise<boolean> => {
     if (!rpcEnvironmentId || !permissions.canCreate || quickSubmitting) return false;
     setQuickError(null);
-    const parsed = parseQuickEntryInput(rawInput, defaultRepo);
+    const parsed = parseQuickEntryInput(rawInput.trim().replace(/^#([^\s]+)/u, "@$1"), defaultRepo);
     if (!parsed.ok) {
       setQuickError(gt`Task title cannot be empty`);
       return false;

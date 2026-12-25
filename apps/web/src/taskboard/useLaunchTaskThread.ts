@@ -23,7 +23,7 @@ import {
   buildTaskRelayPrompt,
   buildTaskThreadTitle,
   resolveTargetProjectForTask,
-} from "./taskboard.logic";
+} from "@t3tools/client-runtime/taskboard";
 import { taskboardEnvironment } from "./taskboardAtoms";
 
 export function useNavigateToTaskThread(

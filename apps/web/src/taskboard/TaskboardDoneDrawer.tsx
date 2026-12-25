@@ -16,7 +16,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import { Sheet, SheetPopup } from "~/components/ui/sheet";
 import { toastManager } from "~/components/ui/toast";
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
-import { formatTaskRelativeTime, isSafeHttpUrl } from "./taskboard.logic";
+import { formatTaskRelativeTime, isSafeHttpUrl } from "@t3tools/client-runtime/taskboard";
 import { taskboardEnvironment } from "./taskboardAtoms";
 
 interface TaskboardDoneDrawerProps {

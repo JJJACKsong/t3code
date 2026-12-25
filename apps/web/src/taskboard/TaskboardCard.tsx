@@ -45,7 +45,7 @@ import {
   formatTaskRelativeTime,
   isSafeHttpUrl,
   isStaleDoingTask,
-} from "./taskboard.logic";
+} from "@t3tools/client-runtime/taskboard";
 
 type ActiveStatus = typeof TaskboardActiveStatus.Type;
 
