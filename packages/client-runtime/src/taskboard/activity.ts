@@ -4,6 +4,8 @@ import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2
 import type { TaskboardActivityItem, TaskboardEventSignal } from "@t3tools/contracts/taskboard";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 
+export type ActivityMessageTranslator = typeof mSource;
+
 type TaskboardEventKind = TaskboardActivityItem["kind"];
 
 const TIMELINE_HIGHLIGHT_KINDS = new Set<TaskboardEventKind>([
@@ -49,6 +51,7 @@ export function formatLocalDayKey(iso: string): string {
 
 export function summarizeActivityItem(
   item: Pick<TaskboardActivityItem, "kind" | "signal" | "message" | "taskTitle">,
+  translate: ActivityMessageTranslator = mSource,
 ): string {
   const message = item.message?.trim();
   if (message) {
@@ -57,31 +60,31 @@ export function summarizeActivityItem(
   }
   switch (item.signal) {
     case "shipped":
-      return mSource(msg`Shipped`);
+      return translate(msg`Shipped`);
     case "issue":
-      return mSource(msg`Issue reported`);
+      return translate(msg`Issue reported`);
     case "decision_needed":
-      return mSource(msg`Needs your decision`);
+      return translate(msg`Needs your decision`);
     default:
       break;
   }
   switch (item.kind) {
     case "created":
-      return mSource(msg`Task created`);
+      return translate(msg`Task created`);
     case "close":
-      return mSource(msg`Completed`);
+      return translate(msg`Completed`);
     case "park":
-      return mSource(msg`Parked`);
+      return translate(msg`Parked`);
     case "reopen":
-      return mSource(msg`Reopened`);
+      return translate(msg`Reopened`);
     case "claim":
-      return mSource(msg`Claimed`);
+      return translate(msg`Claimed`);
     case "handoff":
-      return mSource(msg`Handed off`);
+      return translate(msg`Handed off`);
     case "commit":
-      return mSource(msg`Commit logged`);
+      return translate(msg`Commit logged`);
     case "note":
-      return mSource(msg`Note updated`);
+      return translate(msg`Note updated`);
     default:
       return item.taskTitle;
   }
@@ -90,9 +93,13 @@ export function summarizeActivityItem(
 /** Collapses consecutive events for the same task within the same day into one expandable row. */
 export function groupTaskboardActivityByDay(
   items: ReadonlyArray<TaskboardActivityItem>,
-  options?: { readonly highlightsOnly?: boolean | undefined },
+  options?: {
+    readonly highlightsOnly?: boolean | undefined;
+    readonly translate?: ActivityMessageTranslator | undefined;
+  },
 ): ReadonlyArray<TaskboardActivityDaySection> {
   const highlightsOnly = options?.highlightsOnly ?? true;
+  const translate = options?.translate ?? mSource;
   const filtered = highlightsOnly ? items.filter(isTaskboardActivityHighlight) : items;
   const sorted = [...filtered].sort((a, b) => b.id - a.id);
 
@@ -121,7 +128,7 @@ export function groupTaskboardActivityByDay(
       kind: item.kind,
       signal: item.signal,
       latestAt: item.createdAt,
-      summary: summarizeActivityItem(item),
+      summary: summarizeActivityItem(item, translate),
       latest: item,
       items: [item],
     });
@@ -159,14 +166,17 @@ function toIsoString(value: unknown): string {
   return Number.isFinite(ms) ? DateTime.formatIso(DateTime.makeUnsafe(ms)) : "";
 }
 
-function resolveRemoteSubagentTitle(subagent: OrchestrationV2Subagent): string {
+function resolveRemoteSubagentTitle(
+  subagent: OrchestrationV2Subagent,
+  translate: ActivityMessageTranslator = mSource,
+): string {
   const remoteTitle = subagent.remoteChild?.title?.trim();
   if (remoteTitle) return remoteTitle;
   const localTitle = subagent.title?.trim();
   if (localTitle) return localTitle;
   const label = subagent.remoteChild?.label?.trim();
   if (label) return label;
-  return subagent.prompt.trim().split("\n", 1)[0]?.slice(0, 60) || mSource(msg`Remote task`);
+  return subagent.prompt.trim().split("\n", 1)[0]?.slice(0, 60) || translate(msg`Remote task`);
 }
 
 function toneForActivityItem(
@@ -189,20 +199,23 @@ function toneForSubagent(
   return "neutral";
 }
 
-function summaryForSubagent(subagent: OrchestrationV2Subagent): string {
+function summaryForSubagent(
+  subagent: OrchestrationV2Subagent,
+  translate: ActivityMessageTranslator = mSource,
+): string {
   switch (subagent.status) {
     case "completed":
-      return mSource(msg`Remote completed`);
+      return translate(msg`Remote completed`);
     case "failed":
-      return mSource(msg`Remote failed`);
+      return translate(msg`Remote failed`);
     case "interrupted":
-      return mSource(msg`Remote interrupted`);
+      return translate(msg`Remote interrupted`);
     case "cancelled":
-      return mSource(msg`Remote cancelled`);
+      return translate(msg`Remote cancelled`);
     case "waiting":
-      return mSource(msg`Remote waiting`);
+      return translate(msg`Remote waiting`);
     default:
-      return mSource(msg`Remote running`);
+      return translate(msg`Remote running`);
   }
 }
 
@@ -215,7 +228,9 @@ export function buildSidebarTodayTimeline(input: {
   readonly remoteSubagents: ReadonlyArray<OrchestrationV2Subagent>;
   readonly nowMs?: number;
   readonly limit?: number;
+  readonly translate?: ActivityMessageTranslator | undefined;
 }): ReadonlyArray<SidebarTodayTimelineEntry> {
+  const translate = input.translate ?? mSource;
   const nowIso = DateTime.formatIso(
     input.nowMs !== undefined ? DateTime.makeUnsafe(input.nowMs) : DateTime.nowUnsafe(),
   );
@@ -233,7 +248,7 @@ export function buildSidebarTodayTimeline(input: {
       timestamp: item.createdAt,
       timestampMs: Number.isFinite(timestampMs) ? timestampMs : 0,
       statusTone: toneForActivityItem(item),
-      summary: summarizeActivityItem(item),
+      summary: summarizeActivityItem(item, translate),
       title: item.taskTitle,
       taskId: item.taskId,
       subagentId: null,
@@ -254,8 +269,8 @@ export function buildSidebarTodayTimeline(input: {
       timestamp,
       timestampMs: Number.isFinite(timestampMs) ? timestampMs : 0,
       statusTone: toneForSubagent(subagent),
-      summary: summaryForSubagent(subagent),
-      title: resolveRemoteSubagentTitle(subagent),
+      summary: summaryForSubagent(subagent, translate),
+      title: resolveRemoteSubagentTitle(subagent, translate),
       taskId: subagent.taskboardTaskId ?? null,
       subagentId: subagent.id,
       environmentLabel: subagent.remoteChild.label || null,

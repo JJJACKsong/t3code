@@ -209,7 +209,9 @@ it("gives the whole chat column to messages, clear of the inline card, and recla
     '[data-testid="room-chat-member-bubble"][data-room-lead="true"]',
   );
   expect(leadBubble).not.toBeNull();
-  expect(leadBubble?.querySelector('[data-testid="room-lead-badge"]')).not.toBeNull();
+  const leadBadge = leadBubble?.querySelector('[data-testid="room-lead-badge"]');
+  expect(leadBadge).not.toBeNull();
+  expect(leadBadge?.className).toContain("dark:text-info-foreground");
   expect(chat.textContent).not.toContain("Whiteboard");
   expect(chat.textContent).toContain("1 updates");
   const card = () => canvas.querySelector('[data-thread-details-panel="inline"]');

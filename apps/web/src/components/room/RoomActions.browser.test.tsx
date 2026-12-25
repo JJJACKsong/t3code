@@ -393,7 +393,12 @@ function Composer(props: { readonly roomId: string; readonly groupChat?: boolean
   const seats = [seat("lead"), seat("api"), seat("db")];
   const recipient = useRoomRecipient({
     environmentId,
-    room: { roomId: RoomId.make(props.roomId), paused: false, seats },
+    room: {
+      roomId: RoomId.make(props.roomId),
+      leadSeatId: seats[0]!.seatId,
+      paused: false,
+      seats,
+    },
     activeThreadId: leadThreadId,
     groupChat: props.groupChat ?? true,
     draftKey: "draft",
@@ -429,6 +434,7 @@ function Composer(props: { readonly roomId: string; readonly groupChat?: boolean
         environmentId={environmentId}
         activeThreadId={leadThreadId}
         seats={seats}
+        leadSeatId={seats[0]!.seatId}
         groupChat={props.groupChat ?? true}
         needsConfirmation={recipient.needsRecipient(prompt)}
         selectedSeatId={recipient.selectedSeatId}
@@ -474,4 +480,26 @@ it("does not carry the group chat's recipient into the lead's own thread view", 
   }
   await using _screen = await render(<Composer roomId={room} groupChat={false} />);
   await expect.element(page.getByTestId("room-recipient-switcher")).toHaveTextContent("lead");
+});
+
+it("highlights the seat matching leadSeatId in RoomRecipientSwitcher even if role is seat", async () => {
+  const customLeadId = RoomSeatId.make("seat:api");
+  const customSeats = [
+    seat("lead", { role: "seat" }),
+    seat("api", { role: "seat", seatId: customLeadId }),
+  ];
+  await using _screen = await render(
+    <RoomRecipientSwitcher
+      environmentId={environmentId}
+      activeThreadId={leadThreadId}
+      seats={customSeats}
+      leadSeatId={customLeadId}
+      groupChat
+      selectedSeatId={null}
+      onSelectSeatId={() => {}}
+    />,
+  );
+  await userEvent.click(page.getByTestId("room-recipient-switcher"));
+  const apiItem = page.getByRole("menuitem", { name: /@api/ });
+  await expect.element(apiItem.getByTestId("room-lead-badge")).toBeVisible();
 });

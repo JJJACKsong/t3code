@@ -167,7 +167,9 @@ function TurnSummaryRow(props: {
           <span
             className={cn(
               "shrink-0 font-medium",
-              props.isLead ? "font-semibold text-primary" : "text-foreground",
+              props.isLead
+                ? "font-semibold text-primary dark:text-info-foreground"
+                : "text-foreground",
             )}
           >
             @{props.entry.fromHandle}
@@ -729,7 +731,9 @@ function SeatNotice(props: {
       )}
     >
       <span className="flex min-w-0 items-center gap-1.5">
-        <span className={cn("truncate font-medium", isLead && "text-primary")}>
+        <span
+          className={cn("truncate font-medium", isLead && "text-primary dark:text-info-foreground")}
+        >
           @{seat.name || seat.handle}
         </span>
         {isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
@@ -973,7 +977,10 @@ export function RoomInboxCard(props: {
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-1 truncate text-xs font-medium text-foreground/90">
                             <span
-                              className={cn("truncate", isLead && "font-semibold text-primary")}
+                              className={cn(
+                                "truncate",
+                                isLead && "font-semibold text-primary dark:text-info-foreground",
+                              )}
                             >
                               @{seat.name || seat.handle}
                             </span>

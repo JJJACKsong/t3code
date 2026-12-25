@@ -276,7 +276,7 @@ function RoomMemberStatusStrip(props: {
             className={cn(
               "inline-flex min-h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               isLead
-                ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
+                ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15 dark:border-info-foreground/40 dark:text-info-foreground"
                 : "border-border/70 bg-muted/35 text-foreground/85 hover:bg-muted",
             )}
           >
@@ -288,7 +288,12 @@ function RoomMemberStatusStrip(props: {
               {seat.name || `@${seat.handle}`}
             </span>
             {isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
-            <span className={cn("text-3xs", isLead ? "text-primary/80" : "text-muted-foreground")}>
+            <span
+              className={cn(
+                "text-3xs",
+                isLead ? "text-primary/80 dark:text-info-foreground/90" : "text-muted-foreground",
+              )}
+            >
               {seatStatusLabel(seat.state, gt)}
             </span>
           </button>
@@ -432,7 +437,7 @@ function FeedRowBubble(props: {
           className={cn(
             "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border text-2xs font-semibold",
             isLeadMessage
-              ? "border-primary/40 bg-primary/15 text-primary"
+              ? "border-primary/40 bg-primary/15 text-primary dark:border-info-foreground/45 dark:text-info-foreground"
               : "border-border bg-muted text-foreground/80",
           )}
         >
@@ -454,7 +459,9 @@ function FeedRowBubble(props: {
         >
           <span
             className={cn(
-              isLeadMessage ? "font-semibold text-primary" : "font-medium text-foreground/80",
+              isLeadMessage
+                ? "font-semibold text-primary dark:text-info-foreground"
+                : "font-medium text-foreground/80",
             )}
           >
             {displayName}

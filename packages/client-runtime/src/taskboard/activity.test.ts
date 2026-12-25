@@ -5,7 +5,11 @@ import type { TaskboardActivityItem } from "@t3tools/contracts/taskboard";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildSidebarTodayTimeline, groupTaskboardActivityByDay } from "./activity.ts";
+import {
+  buildSidebarTodayTimeline,
+  groupTaskboardActivityByDay,
+  summarizeActivityItem,
+} from "./activity.ts";
 
 function makeActivity(
   overrides: Partial<TaskboardActivityItem> & { id: number; taskId: number },
@@ -165,5 +169,25 @@ describe("taskboard activity helpers", () => {
       { source: "remote_subagent", title: "兼容旧记录标题", isRemote: true },
       { source: "taskboard", title: "修复列表", isRemote: false },
     ]);
+  });
+
+  it("uses the provided translator for fallback activity labels when message is empty", () => {
+    const fakeTranslate = (source: unknown) => {
+      const text = String(source);
+      if (text === "Shipped") return "已上线";
+      if (text === "Task created") return "建卡";
+      return text;
+    };
+    expect(
+      summarizeActivityItem(
+        { kind: "note", signal: "shipped", message: "", taskTitle: "t" },
+        fakeTranslate as never,
+      ),
+    ).toBe("已上线");
+    const sections = groupTaskboardActivityByDay(
+      [makeActivity({ id: 1, taskId: 1, kind: "created", message: "" })],
+      { highlightsOnly: true, translate: fakeTranslate as never },
+    );
+    expect(sections[0]?.groups[0]?.summary).toBe("建卡");
   });
 });

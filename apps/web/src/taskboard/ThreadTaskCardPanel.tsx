@@ -8,7 +8,7 @@ import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import { useNavigate } from "@tanstack/react-router";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, ListTodoIcon } from "lucide-react";
 import { useState } from "react";
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
@@ -69,6 +69,7 @@ export function ThreadTaskCardPanel({
   enabled = true,
 }: ThreadTaskCardPanelProps) {
   const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
   const locatedTaskId = useLocatedTaskId({ environmentId, threadId });
   const nowMs = useNowMinuteMs();
@@ -99,6 +100,7 @@ export function ThreadTaskCardPanel({
     remoteSubagents,
     nowMs,
     limit: 8,
+    translate: m,
   });
 
   if (!enabled) return null;

@@ -8,7 +8,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskboardActivityItem } from "@t3tools/contracts/taskboard";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useContext, useState } from "react";
 import { Button } from "~/components/ui/button";
@@ -40,6 +40,7 @@ function ActivityGroupRow({
   readonly group: TaskboardActivityGroup;
   readonly onOpenTask: (taskId: number) => void;
 }) {
+  const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const extraCount = group.items.length - 1;
 
@@ -100,7 +101,7 @@ function ActivityGroupRow({
                 <span className="w-10 shrink-0 font-mono tabular-nums">
                   {formatActivityTime(item.createdAt)}
                 </span>
-                <span className="min-w-0 flex-1 truncate">{summarizeActivityItem(item)}</span>
+                <span className="min-w-0 flex-1 truncate">{summarizeActivityItem(item, m)}</span>
               </button>
             </li>
           ))}
@@ -120,6 +121,7 @@ export function TaskboardActivityView({
   readonly onOpenTask: (taskId: number) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const firstPageResult = useAtomValue(
     taskboardEnvironment.activity({
@@ -154,7 +156,10 @@ export function TaskboardActivityView({
 
   const nextBeforeId = cursorOverride?.nextBeforeId ?? firstPage?.nextBeforeId ?? null;
   const hasMore = cursorOverride?.hasMore ?? firstPage?.hasMore ?? false;
-  const sections = groupTaskboardActivityByDay(combinedItems, { highlightsOnly: true });
+  const sections = groupTaskboardActivityByDay(combinedItems, {
+    highlightsOnly: true,
+    translate: m,
+  });
 
   const handleLoadMore = async () => {
     if (loadingMore || nextBeforeId === null) return;

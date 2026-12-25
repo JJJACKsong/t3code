@@ -476,4 +476,87 @@ describe("roomInbox.logic", () => {
       "room-entry:owner-dm",
     ]);
   });
+
+  it("keeps consecutive identical short owner messages and preserves artifactRefs on room-sourced entries", () => {
+    const leadSeatId = RoomSeatId.make("seat:lead");
+    const leadThread = ThreadId.make("thread:lead");
+    const feed = projectGroupChatFeed({
+      leadSeatId,
+      leadHandle: "lead",
+      leadMessages: [
+        {
+          id: MessageId.make("m-1"),
+          threadId: leadThread,
+          runId: RunId.make("run:1"),
+          nodeId: null,
+          role: "user",
+          text: "继续",
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: DateTime.makeUnsafe("2026-12-25T08:00:00.000Z"),
+          updatedAt: DateTime.makeUnsafe("2026-12-25T08:00:00.000Z"),
+        },
+        {
+          id: MessageId.make("m-2"),
+          threadId: leadThread,
+          runId: RunId.make("run:2"),
+          nodeId: null,
+          role: "user",
+          text: "继续",
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: DateTime.makeUnsafe("2026-12-25T08:01:00.000Z"),
+          updatedAt: DateTime.makeUnsafe("2026-12-25T08:01:00.000Z"),
+        },
+      ],
+      roomEntries: [
+        {
+          seq: 1,
+          id: RoomEntryId.make("owner-r3"),
+          roomId: RoomId.make("r1"),
+          kind: "owner_message",
+          fromSeatId: null,
+          fromHandle: "owner",
+          toHandles: ["lead"],
+          wokenHandles: ["lead"],
+          proposedWakeHandles: [],
+          proposalApprovedAt: null,
+          visibility: "room",
+          sourceThreadId: leadThread,
+          sourceRunId: RunId.make("run:3"),
+          runStatus: null,
+          text: "继续",
+          artifactRefs: [
+            {
+              path: "att:shot-1",
+              label: "shot.png",
+              type: "image",
+              attachmentId: "shot-1",
+              mimeType: "image/png",
+              sizeBytes: 42,
+            },
+          ],
+          createdAt: "2026-12-25T08:02:00.000Z",
+        },
+      ],
+    });
+    expect(feed.map((i) => i.key)).toEqual(["lead-msg:m-1", "lead-msg:m-2", "room-entry:owner-r3"]);
+    const restored = feed[2];
+    expect(restored?.type).toBe("owner_message");
+    if (restored?.type === "owner_message") {
+      expect(restored.message.attachments).toEqual([
+        {
+          type: "image",
+          id: "shot-1",
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 42,
+        },
+      ]);
+    }
+  });
 });

@@ -531,7 +531,10 @@ export function RoomHeaderButton(props: {
                     className={cn("size-1.5 shrink-0 rounded-full", seatDotClass(seat.state))}
                   />
                   <span
-                    className={cn("min-w-0 flex-1 truncate", isLead && "font-medium text-primary")}
+                    className={cn(
+                      "min-w-0 flex-1 truncate",
+                      isLead && "font-medium text-primary dark:text-info-foreground",
+                    )}
                   >
                     @{seat.name || seat.handle}
                   </span>

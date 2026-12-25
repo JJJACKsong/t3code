@@ -269,7 +269,7 @@ export function projectGroupChatFeed(input: {
   const items: Array<GroupChatFeedItem> = [];
   const leadRunIdsWithAssistant = new Set<string>();
   const leadUserRunIds = new Set<string>();
-  const leadUserTexts = new Set<string>();
+  const leadUserTextCounts = new Map<string, number>();
   const pendingProgress: Array<OrchestrationV2ConversationMessage> = [];
 
   const flushProgress = () => {
@@ -294,7 +294,9 @@ export function projectGroupChatFeed(input: {
         flushProgress();
         if (msg.runId !== null) leadUserRunIds.add(msg.runId);
         const trimmed = msg.text.trim();
-        if (trimmed.length > 0) leadUserTexts.add(trimmed);
+        if (trimmed.length > 0) {
+          leadUserTextCounts.set(trimmed, (leadUserTextCounts.get(trimmed) ?? 0) + 1);
+        }
         items.push({
           type: "owner_message",
           key: `lead-msg:${msg.id}`,
@@ -331,11 +333,23 @@ export function projectGroupChatFeed(input: {
       const targetsOnlyLead =
         entry.toHandles.length === 0 ||
         entry.toHandles.every((handle) => handle.toLowerCase() === leadHandleLower);
-      const duplicatedInLeadThread =
-        entry.visibility === "room" &&
-        targetsOnlyLead &&
-        ((entry.sourceRunId !== null && leadUserRunIds.has(entry.sourceRunId)) ||
-          (entry.text.trim().length > 0 && leadUserTexts.has(entry.text.trim())));
+      let duplicatedInLeadThread = false;
+      if (entry.visibility === "room" && targetsOnlyLead) {
+        const trimmed = entry.text.trim();
+        if (entry.sourceRunId !== null) {
+          duplicatedInLeadThread = leadUserRunIds.has(entry.sourceRunId);
+          if (duplicatedInLeadThread && trimmed.length > 0) {
+            const remaining = leadUserTextCounts.get(trimmed) ?? 0;
+            if (remaining > 0) leadUserTextCounts.set(trimmed, remaining - 1);
+          }
+        } else {
+          const remaining = trimmed.length > 0 ? (leadUserTextCounts.get(trimmed) ?? 0) : 0;
+          if (remaining > 0) {
+            leadUserTextCounts.set(trimmed, remaining - 1);
+            duplicatedInLeadThread = true;
+          }
+        }
+      }
       if (duplicatedInLeadThread) continue;
     } else if (isLeadEntry(entry)) {
       if (entry.kind === "turn_summary" && entry.runStatus === "completed") continue;
@@ -363,7 +377,18 @@ export function projectGroupChatFeed(input: {
               nodeId: null,
               role: "user" as const,
               text: entry.text,
-              attachments: [],
+              attachments: (entry.artifactRefs ?? []).map((ref) => {
+                const isImage = isImageArtifactRef(ref);
+                return {
+                  type: isImage ? ("image" as const) : ("file" as const),
+                  id: (ref.attachmentId?.trim() ||
+                    ref.path) as unknown as import("@t3tools/contracts/chatAttachment").ChatAttachmentId,
+                  name: ref.label || ref.path,
+                  mimeType:
+                    ref.mimeType?.trim() || (isImage ? "image/png" : "application/octet-stream"),
+                  sizeBytes: Math.max(0, ref.sizeBytes ?? 0),
+                };
+              }),
               streaming: false,
               createdAt: DateTime.makeUnsafe(Number.isFinite(ms) ? ms : 0),
               updatedAt: DateTime.makeUnsafe(Number.isFinite(ms) ? ms : 0),

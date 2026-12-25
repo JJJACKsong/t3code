@@ -21,6 +21,7 @@ export function useActiveRoomContext(
   threadId: ThreadId | null,
 ): {
   readonly roomId: RoomId | null;
+  readonly leadSeatId: RoomSeatId | null;
   readonly paused: boolean;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
 } {
@@ -34,6 +35,7 @@ export function useActiveRoomContext(
   );
   return {
     roomId: sub.data?.detail?.room.id ?? null,
+    leadSeatId: sub.data?.detail?.room.leadSeatId ?? null,
     paused: sub.data?.detail?.room.pausedAt != null,
     seats: sub.data?.detail?.seats ?? [],
   };
@@ -83,6 +85,7 @@ export function RoomRecipientSwitcher(props: {
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId | null;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
+  readonly leadSeatId?: RoomSeatId | null | undefined;
   readonly roomPaused?: boolean | undefined;
   readonly groupChat?: boolean | undefined;
   readonly needsConfirmation?: boolean | undefined;
@@ -141,17 +144,20 @@ export function RoomRecipientSwitcher(props: {
             className={cn(
               "shrink-0",
               isTargetLead &&
-                "border-primary/25 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary dark:text-primary",
+                "border-primary/25 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary dark:border-info-foreground/40 dark:text-info-foreground dark:hover:text-info-foreground",
             )}
           />
         }
       >
-        <AtSignIcon aria-hidden className={cn("size-3", isTargetLead && "text-primary")} />
+        <AtSignIcon
+          aria-hidden
+          className={cn("size-3", isTargetLead && "text-primary dark:text-info-foreground")}
+        />
         <span
           className={cn(
             "text-2xs",
             target ? "max-w-32 truncate" : "text-destructive",
-            isTargetLead && "font-semibold text-primary",
+            isTargetLead && "font-semibold text-primary dark:text-info-foreground",
             elsewhere && "font-medium text-warning-foreground",
           )}
         >
@@ -186,11 +192,16 @@ export function RoomRecipientSwitcher(props: {
       <MenuPopup align="start">
         {props.seats.map((seat) => {
           const isActive = seat.seatId === target?.seatId;
-          const isLead = isLeadRoomSeat(seat);
+          const isLead = isLeadRoomSeat(seat, props.leadSeatId);
           const status = formatRoomSeatRoutingStatus(seat, roomPaused, gt);
           return (
             <MenuItem key={seat.seatId} onClick={() => props.onSelectSeatId(seat.seatId)}>
-              <span className={cn("min-w-0 flex-1 truncate", isLead && "font-medium text-primary")}>
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate",
+                  isLead && "font-medium text-primary dark:text-info-foreground",
+                )}
+              >
                 @{seat.handle}
                 {seat.name && seat.name !== seat.handle ? ` · ${seat.name}` : null}
               </span>

@@ -46,7 +46,9 @@ function RunningSeat(props: {
       className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-2xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
-      <span className={cn("truncate", isLead && "font-medium text-primary")}>
+      <span
+        className={cn("truncate", isLead && "font-medium text-primary dark:text-info-foreground")}
+      >
         <T context="a room member whose agent is working">
           @<Var>{seat.name || seat.handle}</Var> is running
         </T>

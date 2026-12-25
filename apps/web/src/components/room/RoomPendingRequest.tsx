@@ -61,7 +61,7 @@ export function PendingRequestItem(props: {
             <span
               className={cn(
                 "truncate font-medium",
-                props.isLead ? "text-primary" : "text-foreground",
+                props.isLead ? "text-primary dark:text-info-foreground" : "text-foreground",
               )}
             >
               @{props.requestRef.name || props.requestRef.handle}
@@ -124,7 +124,12 @@ export function PendingRequestItem(props: {
       className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-warning/35 bg-warning/5 px-2 py-1.5 text-left text-xs hover:bg-warning/10"
     >
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className={cn("shrink-0 font-medium", props.isLead && "text-primary")}>
+        <span
+          className={cn(
+            "shrink-0 font-medium",
+            props.isLead && "text-primary dark:text-info-foreground",
+          )}
+        >
           @{props.requestRef.name || props.requestRef.handle}
         </span>
         {props.isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
