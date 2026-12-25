@@ -407,7 +407,8 @@ function Composer(props: {
     room: { roomId: RoomId.make(props.roomId), paused: false, seats },
     activeThreadId: leadThreadId,
     groupChat: props.groupChat ?? true,
-    draftKey: "draft",
+    draftKey: props.roomId,
+    draftTarget: { environmentId, threadId: ThreadId.make(props.roomId) },
     prompt,
   });
   return (
@@ -468,6 +469,10 @@ it("routes replies directly, blocks a removed seat and restores the previous rec
   await screen.getByTestId("room-recipient-switcher").click();
   await page.getByRole("menuitem", { name: /api/i }).click();
   await screen.getByRole("button", { name: "Reply to db" }).click();
+  expect(screen.container.querySelector("output")?.textContent).toBe("thread:db");
+  await screen.rerender(<Composer key="other" roomId="other" />);
+  expect(screen.container.querySelector("output")?.textContent).toBe("thread:lead");
+  await screen.rerender(<Composer key="back" roomId="reply" groupChat={false} />);
   expect(screen.container.querySelector("output")?.textContent).toBe("thread:db");
   await screen.rerender(<Composer roomId="reply" unavailable />);
   expect(screen.container.querySelector("output")?.textContent).toBe("unavailable");

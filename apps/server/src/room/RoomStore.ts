@@ -1359,6 +1359,9 @@ export function makeRoomStoreFromDatabase(
       WHERE is_active_room = 1;
     CREATE INDEX IF NOT EXISTS idx_project_room_seats_env_thread
       ON project_room_seats(environment_id, thread_id);
+    CREATE INDEX IF NOT EXISTS idx_project_room_explicit_run
+      ON project_room_entries(room_id, source_run_id, source_thread_id)
+      WHERE kind IN ('agent_post','lead_feed');
     CREATE UNIQUE INDEX IF NOT EXISTS idx_project_room_entries_turn_summary_dedupe
       ON project_room_entries(room_id, COALESCE(source_environment_id, ''), source_thread_id, source_run_id)
       WHERE kind = 'turn_summary' AND source_thread_id IS NOT NULL AND source_run_id IS NOT NULL;
@@ -2435,11 +2438,21 @@ export function makeRoomStoreFromDatabase(
 
     countUnreadForOwner: (input) =>
       runSync("countUnreadForOwner", () => {
+        // Match projectRoomTimeline even when the explicit post is behind the read cursor.
         const row = db
-          .prepare(`SELECT COUNT(*) AS cnt FROM project_room_entries
-WHERE room_id = ? AND seq > ?
-AND kind NOT IN ('owner_message','system','watermark') AND lower(from_handle) <> 'owner'
-AND (trim(text) <> '' OR json_array_length(artifact_refs_json) > 0)`)
+          .prepare(`SELECT COUNT(*) AS cnt FROM project_room_entries AS e
+             WHERE e.room_id = ? AND e.seq > ?
+               AND e.kind NOT IN ('owner_message','system','watermark')
+               AND lower(e.from_handle) <> 'owner'
+               AND (trim(e.text, char(9,10,11,12,13,32)) <> '' OR json_array_length(e.artifact_refs_json) > 0)
+               AND (e.kind <> 'turn_summary' OR e.source_run_id IS NULL OR NOT EXISTS (
+                 SELECT 1 FROM project_room_entries AS post
+                 WHERE post.room_id = e.room_id AND post.source_run_id = e.source_run_id
+                   AND post.source_thread_id IS e.source_thread_id
+                   AND post.kind IN ('agent_post','lead_feed') AND lower(post.from_handle) <> 'owner'
+                   AND coalesce(post.from_seat_id, lower(post.from_handle)) =
+                       coalesce(e.from_seat_id, lower(e.from_handle))
+               ))`)
           .get(input.roomId, input.ownerLastReadSeq) as { readonly cnt: number };
         return row.cnt;
       }),

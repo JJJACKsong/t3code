@@ -1421,11 +1421,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     room: activeRoom,
     activeThreadId,
     groupChat: roomGroupChatActive,
+    draftTarget: composerDraftTarget,
     draftKey: composerDraftTargetKey,
     prompt,
   });
   const { target: activeRoomTarget, selectedSeatId: selectedRoomSeatId } = roomRecipient;
-  const roomDirectSend = roomGroupChatActive || roomRecipient.reply !== null;
+  const roomDirectSend =
+    !composerDraft.replyTo && (roomGroupChatActive || roomRecipient.reply !== null);
   const recipientUnconfirmed = roomRecipient.needsRecipient(prompt);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const roomSendTargetKey =
@@ -3059,7 +3061,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const routesToRoom =
       !activePendingProgress &&
       !isEditingQueuedMessage &&
-      (roomGroupChatActive || selectedRoomSeatId !== null);
+      (roomDirectSend || selectedRoomSeatId !== null);
     const warnRecipientUnavailable = () =>
       toastManager.add({
         type: "warning",
@@ -3773,7 +3775,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   // An open question owns the space above the composer. Only a machine problem,
   // which is why an answer could not go through, stays beside it.
-  const replyTo = roomRecipient.reply ? null : (composerDraft?.replyTo ?? null);
+  const replyTo = composerDraft?.replyTo ?? null;
   // A send waits for compressing images, so they count as attached.
   const holdsNoAttachedContext =
     composerImages.length + composerFiles.length + allPreparingComposerImages.length === 0 &&

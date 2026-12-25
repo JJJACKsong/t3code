@@ -43,14 +43,14 @@ export function useRoomHistory(
     reachedStart: false,
   });
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
-  const request = useRef(false);
+  const request = useRef<number | null>(null);
   const anchor = useRef<{ element: Element; top: number } | null>(null);
   // Keep entries that rolled off the subscription after a page was loaded. A
   // disjoint snapshot (reconnect) resets the cursor rather than hiding a gap.
   if (history.live !== detail.entries) {
     const reading = roomReadingWindow(detail, history.reading);
     const unreadAfter = reading.unread ? reading.read : null;
-    if (reading.generation !== history.reading.generation && status === "error") setStatus("idle");
+    if (reading.generation !== history.reading.generation) setStatus("idle");
     const boundary = detail.entries[0]?.seq;
     const split = history.entries.findIndex((entry) => entry.seq === boundary);
     const retain =
@@ -81,15 +81,24 @@ export function useRoomHistory(
     scroller.current.scrollBy(0, pinned.element.getBoundingClientRect().top - pinned.top);
   });
 
+  const { generation } = history.reading;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate the previous window before its request can update the new scroll anchor
+  useLayoutEffect(
+    () => () => {
+      if (request.current === generation) request.current = null;
+    },
+    [generation],
+  );
   const load = async () => {
-    if (request.current || first === undefined) return;
-    request.current = true;
+    if (request.current === generation || first === undefined) return;
+    request.current = generation;
     setStatus("loading");
     const result = await getPage({
       environmentId,
       input: { roomId: detail.room.id, beforeSeq: first, limit: PAGE_SIZE },
     });
-    request.current = false;
+    if (request.current !== generation) return;
+    request.current = null;
     const el = scroller.current;
     if (!el) return;
     if (
@@ -133,7 +142,7 @@ export function useRoomHistory(
           : gt`Load earlier turns`}
     </Button>
   ) : null;
-  const { read: entryRead, latest: entryLatest, generation, unread } = history.reading;
+  const { read: entryRead, latest: entryLatest, unread } = history.reading;
   const missingHistory = unread && canLoad && first > entryRead + 1;
   const loadEarlier = useEffectEvent(load);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- page to the read cursor even when a user takes over scrolling

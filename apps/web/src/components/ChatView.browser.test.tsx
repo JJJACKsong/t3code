@@ -17,6 +17,7 @@ import {
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProjectRoomError } from "@t3tools/contracts/room";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -40,6 +41,7 @@ import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
   DraftId,
+  partializeComposerDraftStoreState,
   readComposerDraftPrompt,
   useComposerDraftStore,
 } from "~/composerDraftStore";
@@ -1637,12 +1639,43 @@ it("sends a seat reply through the real composer after switching to execution de
   await page.getByTestId("room-group-chat-view").getByRole("button", { name: "Reply" }).click();
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("keep target");
+  const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+  expect(saved.draftsByThreadKey[key]).toMatchObject({
+    prompt: "keep target",
+    roomReply: { roomId: "room:reply", seatId: api.seatId },
+  });
+
+  await act(() =>
+    useComposerDraftStore.setState(
+      useComposerDraftStore.persist.getOptions().merge!(
+        JSON.parse(JSON.stringify(saved)),
+        useComposerDraftStore.getInitialState(),
+      ),
+    ),
+  );
   await page.getByText("Execution details", { exact: true }).click();
   await userEvent.click(page.getByTestId("composer-editor"));
   await expect.element(page.getByText("Replying to API")).toBeVisible();
   const before = dispatchedCommands().length;
+  {
+    using _failed = answerRpc(WS_METHODS.projectRoomSendSeat, () =>
+      Effect.fail(new ProjectRoomError({ code: "conflict", message: "retry this seat" })),
+    );
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("retry this seat")).toBeVisible();
+    expect(useComposerDraftStore.getState().draftsByThreadKey[key]).toMatchObject({
+      prompt: "keep target",
+      roomReply: { seatId: api.seatId },
+    });
+  }
+  await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.roomReply).toBeFalsy(),
+  );
+  expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt ?? "").toBe("");
   expect(send.mock.calls[0]?.[0]).toMatchObject({
     seatId: api.seatId,
     text: "> API: Event 1\n\nkeep target",

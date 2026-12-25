@@ -492,12 +492,12 @@ const windowEnding = (end: number, read: number) =>
     latestSeq: end,
     ownerLastReadSeq: read,
   });
-const conversation = (detail: ProjectRoomSnapshot) => (
+const conversation = (detail: ProjectRoomSnapshot, canOperate = false) => (
   <div style={{ height: 320, display: "flex", flexDirection: "column" }}>
     <RoomGroupChatView
       detail={detail}
       environmentId={ENV_ID}
-      canOperate={false}
+      canOperate={canOperate}
       onOpenThread={() => {}}
     />
   </div>
@@ -511,12 +511,26 @@ function pages() {
 }
 it("positions the first unread after three history pages", async () => {
   using history = pages();
-  await using screen = await render(conversation(windowEnding(301, 0)));
+  const detail = windowEnding(301, 0);
+  using acknowledge = vi
+    .spyOn(roomsEnvironment.markOwnerRead, "run")
+    .mockReturnValue(Effect.succeed(detail));
+  await using screen = await render(conversation(detail, true));
   await expect.element(screen.getByTestId("room-unread")).toBeVisible();
   expect(history.mock.calls.map((call) => call[1].input.beforeSeq)).toEqual([202, 102, 2]);
   expect(
     screen.getByTestId("room-unread").element().nextElementSibling?.getAttribute("data-room-seq"),
   ).toBe("1");
+  const scroller = screen.getByTestId("room-chat-scroll-container").element();
+  using _focus = vi.spyOn(scroller.ownerDocument, "hasFocus").mockReturnValue(true);
+  expect(acknowledge).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Back to bottom" }).click();
+  await vi.waitFor(() =>
+    expect(acknowledge).toHaveBeenCalledWith(expect.anything(), {
+      environmentId: ENV_ID,
+      input: { roomId: ROOM_ID, seq: 301 },
+    }),
+  );
 });
 it("reconnects across a disjoint window at the first unread", async () => {
   using history = pages();
@@ -533,4 +547,41 @@ it("reconnects across a disjoint window at the first unread", async () => {
       line.getBoundingClientRect().top - line.parentElement!.getBoundingClientRect().top - 12,
     ),
   ).toBeLessThan(2);
+});
+
+it("ignores a previous window's failed page during reconnect", async () => {
+  const gate = Promise.withResolvers<void>();
+  using history = pages();
+  history.mockImplementationOnce(() =>
+    Effect.promise(() => gate.promise).pipe(Effect.andThen(Effect.die("obsolete page"))),
+  );
+  await using screen = await render(conversation(windowEnding(201, 0)));
+  await vi.waitFor(() => expect(history).toHaveBeenCalledOnce());
+  await screen.rerender(conversation(windowEnding(501, 300)));
+  await act(async () => gate.resolve());
+  await vi.waitFor(() =>
+    expect(history.mock.calls.map((c) => c[1].input.beforeSeq)).toEqual([102, 402, 302]),
+  );
+  await expect.element(screen.getByTestId("room-unread")).toBeVisible();
+});
+
+it("keeps the reader's chosen message in place during automatic paging", async () => {
+  const gate = Promise.withResolvers<void>();
+  using history = pages();
+  history.mockImplementationOnce(() =>
+    Effect.promise(async () => {
+      await gate.promise;
+      return windowEnding(201, 0);
+    }),
+  );
+  await using screen = await render(conversation(windowEnding(301, 0)));
+  await vi.waitFor(() => expect(history).toHaveBeenCalledOnce());
+  const scroller = screen.getByTestId("room-chat-scroll-container").element();
+  scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 150 }));
+  scroller.scrollTop = 150;
+  const row = scroller.querySelector('[data-room-seq="204"]')!;
+  const before = row.getBoundingClientRect().top;
+  await act(async () => gate.resolve());
+  await expect.element(screen.getByTestId("room-unread")).toBeVisible();
+  expect(Math.abs(row.getBoundingClientRect().top - before)).toBeLessThan(2);
 });

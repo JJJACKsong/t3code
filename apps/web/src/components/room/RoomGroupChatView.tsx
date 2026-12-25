@@ -269,16 +269,23 @@ function TimelineBubble(props: {
           <span className="shrink-0 tabular-nums">
             {formatShortTimestamp(item.createdAt, "locale")}
           </span>
-          {hasText ? (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Copy`}
-              onClick={() => copyToClipboard(item.text, undefined)}
-            >
-              {isCopied ? <CheckIcon /> : <CopyIcon />}
-            </Button>
-          ) : null}
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Copy`}
+            onClick={() =>
+              copyToClipboard(
+                hasText
+                  ? item.text
+                  : item.artifactRefs
+                      .map((ref) => ref.label || ref.path.split("/").at(-1))
+                      .join("\n"),
+                undefined,
+              )
+            }
+          >
+            {isCopied ? <CheckIcon /> : <CopyIcon />}
+          </Button>
           <Button size="icon-xs" variant="ghost" aria-label={gt`Reply`} onClick={props.onReply}>
             <ReplyIcon />
           </Button>

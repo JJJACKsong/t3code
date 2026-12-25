@@ -1,3 +1,8 @@
+import {
+  useComposerThreadDraft,
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+} from "~/composerDraftStore";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSeatView, RoomSeatId } from "@t3tools/contracts/room";
 import {
@@ -28,16 +33,16 @@ export function useRoomRecipient(input: {
   readonly activeThreadId: ThreadId | null;
   readonly groupChat: boolean;
   readonly draftKey: string;
+  readonly draftTarget: ComposerThreadTarget;
   readonly prompt: string;
 }) {
   const { environmentId, activeThreadId, groupChat, draftKey, prompt } = input;
   const { roomId, seats } = input.room;
   const [selections, setSelections] = useState<ReadonlyMap<string, RoomSelection>>(new Map());
-  const [pendingReply, setReply] = useState<
-    (RoomReply & { key: string; roomId: typeof roomId }) | null
-  >(null);
-  const key = JSON.stringify([environmentId, draftKey]);
-  const reply = pendingReply?.key === key ? pendingReply : null;
+  const draft = useComposerThreadDraft(input.draftTarget);
+  const reply = draft.roomReply ?? null;
+  const setReply = useComposerDraftStore((store) => store.setReplyTo);
+  const cancelReply = () => setReply(input.draftTarget, null);
   const selection = selections.get(draftKey);
   const chosenSeatId =
     selection &&
@@ -45,7 +50,7 @@ export function useRoomRecipient(input: {
       ? selection.seatId
       : null;
   const rememberedSeatId = useRememberedRoomRecipient(environmentId, groupChat ? roomId : null);
-  const selectedSeatId = reply?.seatId ?? chosenSeatId ?? rememberedSeatId;
+  const selectedSeatId = draft.replyTo ? null : (reply?.seatId ?? chosenSeatId ?? rememberedSeatId);
 
   const isActive = (seat: ProjectRoomSeatView) =>
     seat.threadId === activeThreadId && seat.environmentId === environmentId;
@@ -73,19 +78,22 @@ export function useRoomRecipient(input: {
 
   return {
     reply,
-    startReply: (value: RoomReply) => setReply({ ...value, key, roomId }),
-    cancelReply: () => setReply(null),
+    startReply: (value: RoomReply) => roomId && setReply(input.draftTarget, { ...value, roomId }),
+    cancelReply,
     selectedSeatId,
     target,
     /** The seat's name when the message goes somewhere other than the open thread. */
     redirectedTo: target?.isRedirected ? target.name || target.handle : null,
     /** Whether the draft opens with another seat's handle that nobody chose as the recipient. */
     needsRecipient: (text: string) =>
-      !reply && chosenSeatId === null && roomDraftNeedsRecipient(text, seats, defaultSeatId),
+      !draft.replyTo &&
+      !reply &&
+      chosenSeatId === null &&
+      roomDraftNeedsRecipient(text, seats, defaultSeatId),
     select: (seatId: RoomSeatId | null, mention: string | null = null) => {
       if (reply) {
         if (mention !== null) return;
-        setReply(null);
+        cancelReply();
       }
       // A mention counts once it is sent; deleting it from the draft takes it back.
       if (mention === null) remember(seatId);
@@ -101,7 +109,7 @@ export function useRoomRecipient(input: {
       isCurrent: () => currentSelection() === (reply ?? selection),
       settle: () => {
         if (reply) {
-          setReply((prev) => (prev === reply ? null : prev));
+          if (currentSelection() === reply) cancelReply();
           return;
         }
         if (!selection || (!groupChat && selection.mention === null)) return;

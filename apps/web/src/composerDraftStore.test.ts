@@ -20,7 +20,15 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RoomId, RoomSeatId } from "@t3tools/contracts/room";
+import {
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
@@ -87,7 +95,11 @@ import {
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { buildMessageContext, terminalContextReference } from "./lib/composerContextRecords";
+import {
+  responseContextRecord,
+  buildMessageContext,
+  terminalContextReference,
+} from "./lib/composerContextRecords";
 import {
   environmentContextRecord,
   threadContextRecord,
@@ -548,6 +560,55 @@ describe("composerDraftStore context persistence", () => {
   };
 
   beforeEach(resetComposerDraftStore);
+
+  it("restores a room reply with its draft, replaces ordinary replies and clears the target with the text", () => {
+    const store = useComposerDraftStore.getState();
+    const other = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other"));
+    const roomReply = {
+      roomId: RoomId.make("room"),
+      seatId: RoomSeatId.make("writer"),
+      name: "Writer",
+      quote: "quoted",
+    };
+    const response = responseContextRecord({
+      citation: {
+        version: 1,
+        ...threadRef,
+        messageId: MessageId.make("message"),
+        text: "hello",
+        prefix: "",
+        suffix: "",
+        start: 0,
+        end: 5,
+      },
+      itemId: TurnItemId.make("item"),
+      subagents: [],
+    });
+    store.setPrompt(threadRef, "keep");
+    store.setPrompt(other, "legacy");
+    store.setReplyTo(threadRef, response);
+    store.setReplyTo(threadRef, roomReply);
+    const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(JSON.stringify(saved)),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
+      prompt: "keep",
+      roomReply,
+      replyTo: null,
+    });
+    expect(hydrated.draftsByThreadKey[scopedThreadKey(other)]).toMatchObject({
+      prompt: "legacy",
+      roomReply: null,
+    });
+    store.setReplyTo(threadRef, response);
+    expect(store.getComposerDraft(threadRef)).toMatchObject({ replyTo: response, roomReply: null });
+    store.setReplyTo(threadRef, roomReply);
+    store.setPrompt(threadRef, "");
+    expect(store.getComposerDraft(threadRef)?.roomReply).toBeFalsy();
+    expect(store.getComposerDraft(other)?.prompt).toBe("legacy");
+  });
 
   it("preserves snapshots and inline positions through repeated persistence and hydration", () => {
     const terminal = {
