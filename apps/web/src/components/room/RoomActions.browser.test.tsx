@@ -93,6 +93,7 @@ it("hands a seat off, starts it clean or removes it only after one Enter-confirm
       <RoomInboxCard environmentId={environmentId} threadId={leadThreadId} />
     </ToastProvider>,
   );
+  await userEvent.click(screen.getByRole("button", { name: /Seats \(2\)/ }));
   const dialog = page.getByRole("alertdialog");
   const choose = async (item: string) => {
     await userEvent.click(screen.getByRole("button", { name: "Seat actions for api" }));

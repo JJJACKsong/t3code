@@ -13,7 +13,8 @@ import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerControl } from "../chat/ComposerControl";
-import { resolveRoomDirectSendTarget } from "./roomInbox.logic";
+import { isLeadRoomSeat, resolveRoomDirectSendTarget } from "./roomInbox.logic";
+import { RoomLeadBadge } from "./RoomLeadBadge";
 
 export function useActiveRoomContext(
   environmentId: EnvironmentId,
@@ -120,6 +121,7 @@ export function RoomRecipientSwitcher(props: {
     );
   }
   const targetName = target ? target.name || target.handle : null;
+  const isTargetLead = target?.isLead === true;
   // Sending anywhere but where the user would expect is spelled out next to the send button.
   const elsewhere = target !== null && (props.groupChat ? !target.isLead : target.isRedirected);
   const triggerLabel = target
@@ -136,16 +138,21 @@ export function RoomRecipientSwitcher(props: {
             data-testid="room-recipient-switcher"
             aria-label={label}
             title={label}
-            className="shrink-0"
+            className={cn(
+              "shrink-0",
+              isTargetLead &&
+                "border-primary/25 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary dark:text-primary",
+            )}
           />
         }
       >
-        <AtSignIcon aria-hidden className="size-3" />
+        <AtSignIcon aria-hidden className={cn("size-3", isTargetLead && "text-primary")} />
         <span
           className={cn(
             "text-2xs",
             target ? "max-w-32 truncate" : "text-destructive",
-            elsewhere && "font-medium text-primary",
+            isTargetLead && "font-semibold text-primary",
+            elsewhere && "font-medium text-warning-foreground",
           )}
         >
           {!target ? (
@@ -179,17 +186,19 @@ export function RoomRecipientSwitcher(props: {
       <MenuPopup align="start">
         {props.seats.map((seat) => {
           const isActive = seat.seatId === target?.seatId;
+          const isLead = isLeadRoomSeat(seat);
           const status = formatRoomSeatRoutingStatus(seat, roomPaused, gt);
           return (
             <MenuItem key={seat.seatId} onClick={() => props.onSelectSeatId(seat.seatId)}>
-              <span className="min-w-0 flex-1 truncate">
+              <span className={cn("min-w-0 flex-1 truncate", isLead && "font-medium text-primary")}>
                 @{seat.handle}
                 {seat.name && seat.name !== seat.handle ? ` · ${seat.name}` : null}
               </span>
-              <span className="ml-2 shrink-0 text-2xs text-muted-foreground">
-                {seat.role === "lead" ? (
+              <span className="ml-2 flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                {isLead ? (
                   <>
-                    <T>lead</T> · {status}
+                    <RoomLeadBadge className="px-1 py-0" />
+                    <span>{status}</span>
                   </>
                 ) : isActive ? (
                   <>

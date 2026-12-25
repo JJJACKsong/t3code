@@ -57,12 +57,14 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
+import { RoomLeadBadge } from "./RoomLeadBadge";
 import { PendingRequestItem } from "./RoomPendingRequest";
 import { dispatchContextOptions, RoomSelect } from "./RoomSelect";
 import { RoomWhiteboard } from "./RoomWhiteboard";
 import {
   buildLeadSummaryFilter,
   countOwnerUnreadSummaries,
+  isLeadRoomSeat,
   selectFailedSeats,
   selectTurnSummaryCards,
   selectStoppedSeats,
@@ -117,6 +119,7 @@ function stateDotClass(state: ProjectRoomSeatView["state"]): string {
 
 function TurnSummaryRow(props: {
   readonly entry: ProjectRoomEntry;
+  readonly isLead: boolean;
   readonly unread: boolean;
   readonly sourceEnvironmentId: EnvironmentId;
   readonly panelRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -161,7 +164,15 @@ function TurnSummaryRow(props: {
           {props.unread ? (
             <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
           ) : null}
-          <span className="shrink-0 font-medium text-foreground">@{props.entry.fromHandle}</span>
+          <span
+            className={cn(
+              "shrink-0 font-medium",
+              props.isLead ? "font-semibold text-primary" : "text-foreground",
+            )}
+          >
+            @{props.entry.fromHandle}
+          </span>
+          {props.isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
           <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
             {props.entry.text}
           </span>
@@ -686,10 +697,11 @@ export function RoomWorkflowLinks(props: {
 
 function SeatNotice(props: {
   readonly seat: ProjectRoomSeatView;
+  readonly isLead: boolean;
   readonly panelRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   readonly failed?: boolean;
 }) {
-  const { seat, failed = false } = props;
+  const { seat, isLead, failed = false } = props;
   const gt = useGT();
   const navigate = useNavigate();
   const trigger = useSideThreadTrigger();
@@ -716,7 +728,12 @@ function SeatNotice(props: {
           : "border-border bg-muted/30 hover:bg-muted/60",
       )}
     >
-      <span className="truncate font-medium">@{seat.name || seat.handle}</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className={cn("truncate font-medium", isLead && "text-primary")}>
+          @{seat.name || seat.handle}
+        </span>
+        {isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
+      </span>
       <span
         className={cn("shrink-0 text-2xs", failed ? "text-destructive" : "text-muted-foreground")}
       >
@@ -833,14 +850,25 @@ export function RoomInboxCard(props: {
               <div className="px-1 text-3xs font-medium text-warning-foreground">
                 <T>Waiting for me</T>
               </div>
-              {detail.pendingRequests.map((requestRef) => (
-                <PendingRequestItem
-                  key={`${requestRef.environmentId}:${requestRef.threadId}:${requestRef.requestId}`}
-                  requestRef={requestRef}
-                  panelRef={panelRef}
-                  operateDenied={operateDenied}
-                />
-              ))}
+              {detail.pendingRequests.map((requestRef) => {
+                const reqSeat = detail.seats.find(
+                  (seat) =>
+                    seat.environmentId === requestRef.environmentId &&
+                    seat.threadId === requestRef.threadId,
+                );
+                const isLeadRequest = reqSeat
+                  ? isLeadRoomSeat(reqSeat, detail.room.leadSeatId)
+                  : requestRef.threadId === detail.room.leadThreadId;
+                return (
+                  <PendingRequestItem
+                    key={`${requestRef.environmentId}:${requestRef.threadId}:${requestRef.requestId}`}
+                    requestRef={requestRef}
+                    panelRef={panelRef}
+                    operateDenied={operateDenied}
+                    isLead={isLeadRequest}
+                  />
+                );
+              })}
             </div>
           ) : null}
 
@@ -851,7 +879,13 @@ export function RoomInboxCard(props: {
                 <T>Blocked or failed</T>
               </div>
               {failedSeats.map((seat) => (
-                <SeatNotice key={seat.seatId} seat={seat} panelRef={panelRef} failed />
+                <SeatNotice
+                  key={seat.seatId}
+                  seat={seat}
+                  isLead={isLeadRoomSeat(seat, detail.room.leadSeatId)}
+                  panelRef={panelRef}
+                  failed
+                />
               ))}
             </div>
           ) : null}
@@ -862,7 +896,12 @@ export function RoomInboxCard(props: {
                 <T context="room seats whose run the user stopped">Stopped</T>
               </div>
               {stoppedSeats.map((seat) => (
-                <SeatNotice key={seat.seatId} seat={seat} panelRef={panelRef} />
+                <SeatNotice
+                  key={seat.seatId}
+                  seat={seat}
+                  isLead={isLeadRoomSeat(seat, detail.room.leadSeatId)}
+                  panelRef={panelRef}
+                />
               ))}
             </div>
           ) : null}
@@ -909,6 +948,7 @@ export function RoomInboxCard(props: {
                   });
                   const watermarkLabel = contextUsageLabel(seat.contextWatermark, gt);
                   const watermarkLevel = seat.contextWatermark?.level ?? "ok";
+                  const isLead = isLeadRoomSeat(seat, detail.room.leadSeatId);
                   const isOffline = seat.environmentStatus === "offline";
                   const isConnecting = seat.environmentStatus === "connecting";
                   return (
@@ -932,12 +972,12 @@ export function RoomInboxCard(props: {
                         />
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-1 truncate text-xs font-medium text-foreground/90">
-                            <span className="truncate">@{seat.name || seat.handle}</span>
-                            {seat.role === "lead" ? (
-                              <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-3xs text-primary">
-                                <T>lead</T>
-                              </span>
-                            ) : null}
+                            <span
+                              className={cn("truncate", isLead && "font-semibold text-primary")}
+                            >
+                              @{seat.name || seat.handle}
+                            </span>
+                            {isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
                             {seat.isRemote && seat.environmentLabel ? (
                               <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
                                 {seat.environmentLabel}
@@ -1090,10 +1130,14 @@ export function RoomInboxCard(props: {
                   entry.sourceThreadId === null
                     ? undefined
                     : detail.seats.find((seat) => seat.threadId === entry.sourceThreadId);
+                const isLeadEntry = sourceSeat
+                  ? isLeadRoomSeat(sourceSeat, detail.room.leadSeatId)
+                  : entry.fromSeatId === detail.room.leadSeatId;
                 return (
                   <TurnSummaryRow
                     key={entry.id}
                     entry={entry}
+                    isLead={isLeadEntry}
                     unread={entry.seq > detail.room.ownerLastReadSeq}
                     sourceEnvironmentId={sourceSeat?.environmentId ?? props.environmentId}
                     panelRef={panelRef}

@@ -29,6 +29,14 @@ const SEAT_STATE_PRIORITY: Readonly<Record<RoomSeatState, number>> = {
   idle: 5,
 };
 
+/** Identifies the room lead by seat role or leadSeatId (never by display name). */
+export function isLeadRoomSeat(
+  seat: Pick<ProjectRoomSeatView, "role" | "seatId">,
+  leadSeatId?: RoomSeatId | null,
+): boolean {
+  return seat.role === "lead" || (leadSeatId != null && seat.seatId === leadSeatId);
+}
+
 /** Orders room seats so Owner attention items (waiting/error) always float above live/idle seats. */
 export function sortRoomSeatsByPriority(
   seats: ReadonlyArray<ProjectRoomSeatView>,
@@ -39,6 +47,16 @@ export function sortRoomSeatsByPriority(
     if (a.role !== b.role) return a.role === "lead" ? -1 : 1;
     return a.createdAt.localeCompare(b.createdAt);
   });
+}
+
+/** Pins the lead seat first (for the group chat member strip) while keeping priority order for others. */
+export function orderRoomSeatsWithLeadFirst(
+  seats: ReadonlyArray<ProjectRoomSeatView>,
+  leadSeatId?: RoomSeatId | null,
+): ProjectRoomSeatView[] {
+  return sortRoomSeatsByPriority(seats).sort(
+    (a, b) => Number(isLeadRoomSeat(b, leadSeatId)) - Number(isLeadRoomSeat(a, leadSeatId)),
+  );
 }
 
 export function selectAttentionSeats(
@@ -57,7 +75,7 @@ export function buildLeadSummaryFilter(
   detail: Pick<ProjectRoomSnapshot, "room" | "seats">,
 ): TurnSummaryFilterOptions {
   const leadHandles = detail.seats
-    .filter((seat) => seat.role === "lead" || seat.seatId === detail.room.leadSeatId)
+    .filter((seat) => isLeadRoomSeat(seat, detail.room.leadSeatId))
     .map((seat) => seat.handle);
   return {
     excludeLeadSeatId: detail.room.leadSeatId,

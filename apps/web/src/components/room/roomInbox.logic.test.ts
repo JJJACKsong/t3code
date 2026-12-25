@@ -21,6 +21,8 @@ import * as DateTime from "effect/DateTime";
 
 import {
   countOwnerUnreadSummaries,
+  isLeadRoomSeat,
+  orderRoomSeatsWithLeadFirst,
   projectGroupChatFeed,
   resolveRoomDirectSendTarget,
   selectFailedSeats,
@@ -94,7 +96,39 @@ describe("roomInbox.logic", () => {
       "worker",
       "idle",
     ]);
+    expect(orderRoomSeatsWithLeadFirst(seats).map((s) => s.handle)).toEqual([
+      "lead",
+      "approval",
+      "broken",
+      "worker",
+      "idle",
+    ]);
     expect(selectFailedSeats(seats).map((s) => s.handle)).toEqual(["broken"]);
+  });
+
+  it("identifies lead by role or leadSeatId rather than display name", () => {
+    const namedLeadButSeat = makeSeat({
+      seatId: RoomSeatId.make("s-decoy"),
+      handle: RoomHandle.make("helper"),
+      name: "总控",
+      role: "seat",
+      state: "waiting_owner",
+    });
+    const realLeadCustomName = makeSeat({
+      seatId: RoomSeatId.make("s-coord"),
+      handle: RoomHandle.make("coord"),
+      name: "统筹官",
+      role: "lead",
+      state: "idle",
+    });
+    expect(isLeadRoomSeat(namedLeadButSeat, realLeadCustomName.seatId)).toBe(false);
+    expect(isLeadRoomSeat(realLeadCustomName, realLeadCustomName.seatId)).toBe(true);
+    expect(
+      orderRoomSeatsWithLeadFirst(
+        [namedLeadButSeat, realLeadCustomName],
+        realLeadCustomName.seatId,
+      ).map((s) => s.seatId),
+    ).toEqual([realLeadCustomName.seatId, namedLeadButSeat.seatId]);
   });
 
   it("counts unread turn summaries strictly against ownerLastReadSeq", () => {

@@ -12,16 +12,19 @@ import { useState } from "react";
 
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
+import { cn } from "~/lib/utils";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalActions";
+import { RoomLeadBadge } from "./RoomLeadBadge";
 
 /** One seat's request for the owner: approvals are answered in place, questions open the seat. */
 export function PendingRequestItem(props: {
   readonly requestRef: ProjectRoomPendingRequestRef;
   readonly panelRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   readonly operateDenied: boolean;
+  readonly isLead?: boolean | undefined;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -54,8 +57,16 @@ export function PendingRequestItem(props: {
     return (
       <div className="rounded-md border border-warning/35 bg-warning/5 p-2 text-xs">
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate font-medium text-foreground">
-            @{props.requestRef.name || props.requestRef.handle}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span
+              className={cn(
+                "truncate font-medium",
+                props.isLead ? "text-primary" : "text-foreground",
+              )}
+            >
+              @{props.requestRef.name || props.requestRef.handle}
+            </span>
+            {props.isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
           </span>
           <button
             type="button"
@@ -112,9 +123,14 @@ export function PendingRequestItem(props: {
       onClick={openSeat.onClick}
       className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-warning/35 bg-warning/5 px-2 py-1.5 text-left text-xs hover:bg-warning/10"
     >
-      <span className="min-w-0 flex-1 truncate">
-        <span className="font-medium">@{props.requestRef.name || props.requestRef.handle}</span>
-        <span className="ml-1.5 text-2xs text-muted-foreground">{props.requestRef.title}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className={cn("shrink-0 font-medium", props.isLead && "text-primary")}>
+          @{props.requestRef.name || props.requestRef.handle}
+        </span>
+        {props.isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
+        <span className="min-w-0 truncate text-2xs text-muted-foreground">
+          {props.requestRef.title}
+        </span>
       </span>
       <span className="shrink-0 text-2xs font-medium text-warning-foreground">
         <T>Respond</T>

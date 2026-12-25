@@ -202,7 +202,14 @@ it("gives the whole chat column to messages, clear of the inline card, and recla
   );
   const canvas = screen.container.querySelector<HTMLElement>("[data-chat-canvas]")!;
   const chat = canvas.querySelector<HTMLElement>('[data-testid="room-group-chat-view"]')!;
-  expect(chat.querySelector('[data-testid="room-member-status-strip"]')).not.toBeNull();
+  const strip = chat.querySelector('[data-testid="room-member-status-strip"]');
+  expect(strip).not.toBeNull();
+  expect(strip?.firstElementChild?.getAttribute("data-room-lead")).toBe("true");
+  const leadBubble = chat.querySelector(
+    '[data-testid="room-chat-member-bubble"][data-room-lead="true"]',
+  );
+  expect(leadBubble).not.toBeNull();
+  expect(leadBubble?.querySelector('[data-testid="room-lead-badge"]')).not.toBeNull();
   expect(chat.textContent).not.toContain("Whiteboard");
   expect(chat.textContent).toContain("1 updates");
   const card = () => canvas.querySelector('[data-thread-details-panel="inline"]');

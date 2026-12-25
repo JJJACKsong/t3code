@@ -55,6 +55,8 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { RoomLeadBadge } from "./RoomLeadBadge";
+import { isLeadRoomSeat } from "./roomInbox.logic";
 import { RoomSelect } from "./RoomSelect";
 import { RoomSettingsDialog } from "./RoomSettingsDialog";
 import { StartRoomButton } from "./StartRoomButton";
@@ -477,14 +479,14 @@ export function RoomHeaderButton(props: {
           <span className="text-xs tabular-nums">
             {isPaused ? (
               <>
-                <span className="max-sm:hidden">
+                <span className="max-sm:sr-only">
                   <T>Room paused · </T>
                 </span>
                 {seats.length}
               </>
             ) : (
               <>
-                <span className="max-sm:hidden">
+                <span className="max-sm:sr-only">
                   <T>Room · </T>
                 </span>
                 {seats.length}
@@ -505,6 +507,7 @@ export function RoomHeaderButton(props: {
             </MenuGroupLabel>
             {seats.map((seat) => {
               const isCurrent = seat.threadId === threadRef.threadId;
+              const isLead = isLeadRoomSeat(seat, detail.room.leadSeatId);
               const openProps = trigger((intent) => {
                 openSideThread({
                   threadRef: { environmentId: seat.environmentId, threadId: seat.threadId },
@@ -527,12 +530,17 @@ export function RoomHeaderButton(props: {
                     aria-hidden
                     className={cn("size-1.5 shrink-0 rounded-full", seatDotClass(seat.state))}
                   />
-                  <span className="min-w-0 flex-1 truncate">@{seat.name || seat.handle}</span>
-                  <span className="text-2xs text-muted-foreground">
+                  <span
+                    className={cn("min-w-0 flex-1 truncate", isLead && "font-medium text-primary")}
+                  >
+                    @{seat.name || seat.handle}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                    {isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
                     {isCurrent
                       ? gt({ context: "room seat currently open" })`here`
-                      : seat.role === "lead"
-                        ? gt({ context: "room lead role" })`lead`
+                      : isLead
+                        ? null
                         : seat.workspaceMode === "worktree"
                           ? gt({ context: "room seat workspace mode" })`worktree`
                           : seat.workspaceMode === "local"

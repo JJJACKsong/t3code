@@ -8,6 +8,7 @@ import type {
   ProjectRoomPendingRequestRef,
   ProjectRoomSeatView,
   ProjectRoomSnapshot,
+  RoomSeatId,
 } from "@t3tools/contracts/room";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
@@ -40,12 +41,14 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useRoomFind, useRoomHistory, type RoomFindItem } from "./RoomHistory";
 import {
   isImageArtifactRef,
+  isLeadRoomSeat,
   messageTimestampIso,
+  orderRoomSeatsWithLeadFirst,
   projectGroupChatFeed,
   selectRunningSeats,
-  sortRoomSeatsByPriority,
   type GroupChatFeedItem,
 } from "./roomInbox.logic";
+import { RoomLeadBadge } from "./RoomLeadBadge";
 import { RoomLiveStatus } from "./RoomLiveStatus";
 import { PendingRequestItem } from "./RoomPendingRequest";
 
@@ -248,34 +251,49 @@ function seatStatusDotClass(state: ProjectRoomSeatView["state"]): string {
 
 function RoomMemberStatusStrip(props: {
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
+  readonly leadSeatId: RoomSeatId;
   readonly onOpenThread: (target: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
-  const ordered = sortRoomSeatsByPriority(props.seats);
+  const ordered = orderRoomSeatsWithLeadFirst(props.seats, props.leadSeatId);
   if (ordered.length === 0) return null;
   return (
     <div
       data-testid="room-member-status-strip"
       className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/60 px-2 py-1.5"
     >
-      {ordered.map((seat) => (
-        <button
-          key={seat.seatId}
-          type="button"
-          onClick={() =>
-            props.onOpenThread({ environmentId: seat.environmentId, threadId: seat.threadId })
-          }
-          aria-label={`@${seat.handle} · ${seatStatusLabel(seat.state, gt)}`}
-          className="inline-flex min-h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-muted/35 px-2.5 text-2xs text-foreground/85 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <span
-            aria-hidden
-            className={cn("size-1.5 shrink-0 rounded-full", seatStatusDotClass(seat.state))}
-          />
-          <span className="max-w-28 truncate font-medium">{seat.name || `@${seat.handle}`}</span>
-          <span className="text-3xs text-muted-foreground">{seatStatusLabel(seat.state, gt)}</span>
-        </button>
-      ))}
+      {ordered.map((seat) => {
+        const isLead = isLeadRoomSeat(seat, props.leadSeatId);
+        return (
+          <button
+            key={seat.seatId}
+            type="button"
+            data-room-lead={isLead ? "true" : undefined}
+            onClick={() =>
+              props.onOpenThread({ environmentId: seat.environmentId, threadId: seat.threadId })
+            }
+            aria-label={`@${seat.handle} · ${seatStatusLabel(seat.state, gt)}`}
+            className={cn(
+              "inline-flex min-h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isLead
+                ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
+                : "border-border/70 bg-muted/35 text-foreground/85 hover:bg-muted",
+            )}
+          >
+            <span
+              aria-hidden
+              className={cn("size-1.5 shrink-0 rounded-full", seatStatusDotClass(seat.state))}
+            />
+            <span className={cn("max-w-28 truncate", isLead ? "font-semibold" : "font-medium")}>
+              {seat.name || `@${seat.handle}`}
+            </span>
+            {isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
+            <span className={cn("text-3xs", isLead ? "text-primary/80" : "text-muted-foreground")}>
+              {seatStatusLabel(seat.state, gt)}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -362,13 +380,17 @@ function FeedRowBubble(props: {
   const gallery = useRef(new Map<number, ExpandedImageItem>());
 
   const isOwner = item.type === "owner_message";
-  const isLeadMessage = item.type === "lead_message";
+  const isLeadMessage =
+    item.type === "lead_message" ||
+    (item.type === "member_entry" &&
+      ((seat !== undefined && isLeadRoomSeat(seat, leadSeat?.seatId)) ||
+        (leadSeat !== undefined && item.entry.fromSeatId === leadSeat.seatId)));
   const text = item.type === "member_entry" ? item.displayText : item.message.text;
   const artifactRefs: ReadonlyArray<ProjectRoomArtifactRef> =
     item.type === "member_entry"
       ? (item.entry.artifactRefs ?? [])
       : item.message.attachments.map(attachmentToArtifactRef);
-  const effectiveSeat = isLeadMessage ? leadSeat : seat;
+  const effectiveSeat = isLeadMessage ? (leadSeat ?? seat) : seat;
   const missingSeat =
     item.type === "member_entry" && item.entry.fromSeatId !== null && !effectiveSeat;
   const targetEnvironmentId = effectiveSeat?.environmentId ?? fallbackEnvironmentId;
@@ -395,6 +417,7 @@ function FeedRowBubble(props: {
   return (
     <div
       data-testid={isOwner ? "room-chat-owner-bubble" : "room-chat-member-bubble"}
+      data-room-lead={isLeadMessage ? "true" : undefined}
       data-room-item-key={item.key}
       data-room-seq={item.type === "member_entry" ? item.entry.seq : undefined}
       className={cn(
@@ -409,7 +432,7 @@ function FeedRowBubble(props: {
           className={cn(
             "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border text-2xs font-semibold",
             isLeadMessage
-              ? "border-primary/30 bg-primary/10 text-primary"
+              ? "border-primary/40 bg-primary/15 text-primary"
               : "border-border bg-muted text-foreground/80",
           )}
         >
@@ -429,7 +452,14 @@ function FeedRowBubble(props: {
             isOwner ? "flex-row-reverse" : "flex-row",
           )}
         >
-          <span className="font-medium text-foreground/80">{displayName}</span>
+          <span
+            className={cn(
+              isLeadMessage ? "font-semibold text-primary" : "font-medium text-foreground/80",
+            )}
+          >
+            {displayName}
+          </span>
+          {isLeadMessage ? <RoomLeadBadge /> : null}
           {item.type === "member_entry" && item.entry.visibility === "private" ? (
             <span className="shrink-0 rounded bg-muted px-1 text-3xs">{gt`Direct message`}</span>
           ) : null}
@@ -444,84 +474,95 @@ function FeedRowBubble(props: {
           ) : null}
         </div>
 
-        {hasText && missingSeat ? (
-          <div className="max-w-full whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">
-            {text}
-          </div>
-        ) : hasText ? (
-          <ChatMarkdown
-            text={text}
-            cwd={effectiveSeat?.worktreePath ?? undefined}
-            environmentId={targetEnvironmentId}
-            threadRef={source ?? undefined}
-            lineBreaks={isOwner || shouldPreserveAssistantLineBreaks(text)}
-            headingLevelOffset={MESSAGE_HEADING_LEVEL}
-            parseRawHtml={false}
-            className={
-              isOwner
-                ? "rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-primary-foreground [&_a]:text-primary-foreground [&_code]:bg-primary-foreground/15 [&_code]:text-primary-foreground"
-                : "text-foreground"
-            }
-          />
-        ) : null}
+        <div
+          className={cn(
+            "flex min-w-0 flex-col gap-1",
+            isOwner ? "max-w-full items-end" : "w-full items-start",
+            isLeadMessage &&
+              "rounded-lg border-l-2 border-primary/55 bg-primary/[0.045] px-2.5 py-1.5 sm:px-3 sm:py-2 dark:bg-primary/[0.07]",
+          )}
+        >
+          {hasText && missingSeat ? (
+            <div className="max-w-full whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">
+              {text}
+            </div>
+          ) : hasText ? (
+            <ChatMarkdown
+              text={text}
+              cwd={effectiveSeat?.worktreePath ?? undefined}
+              environmentId={targetEnvironmentId}
+              threadRef={source ?? undefined}
+              lineBreaks={isOwner || shouldPreserveAssistantLineBreaks(text)}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              parseRawHtml={false}
+              className={
+                isOwner
+                  ? "rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-primary-foreground [&_a]:text-primary-foreground [&_code]:bg-primary-foreground/15 [&_code]:text-primary-foreground"
+                  : "text-foreground"
+              }
+            />
+          ) : null}
 
-        {imageRefs.length > 0 ? (
-          <div className={cn("flex flex-wrap gap-1.5", isOwner ? "justify-end" : "justify-start")}>
-            {imageRefs.map((ref, index) => (
-              <RoomImageArtifactCard
-                key={`${item.key}:img:${ref.attachmentId ?? ref.path}`}
-                index={index}
-                gallery={gallery}
-                artifactRef={ref}
-                environmentId={targetEnvironmentId}
-                sourceThreadId={sourceThreadId}
-                onPreviewImage={onPreviewImage}
-              />
-            ))}
-          </div>
-        ) : null}
+          {imageRefs.length > 0 ? (
+            <div
+              className={cn("flex flex-wrap gap-1.5", isOwner ? "justify-end" : "justify-start")}
+            >
+              {imageRefs.map((ref, index) => (
+                <RoomImageArtifactCard
+                  key={`${item.key}:img:${ref.attachmentId ?? ref.path}`}
+                  index={index}
+                  gallery={gallery}
+                  artifactRef={ref}
+                  environmentId={targetEnvironmentId}
+                  sourceThreadId={sourceThreadId}
+                  onPreviewImage={onPreviewImage}
+                />
+              ))}
+            </div>
+          ) : null}
 
-        {fileRefs.length > 0 ? (
-          <div
-            className={cn(
-              "flex flex-wrap items-center gap-1.5",
-              isOwner ? "justify-end" : "justify-start",
-            )}
-          >
-            {fileRefs.map((ref) => {
-              const label = ref.label || ref.path;
-              const clickable = source !== null || (isOwner && ref.attachmentId && onOpenFile);
-              if (clickable) {
+          {fileRefs.length > 0 ? (
+            <div
+              className={cn(
+                "flex flex-wrap items-center gap-1.5",
+                isOwner ? "justify-end" : "justify-start",
+              )}
+            >
+              {fileRefs.map((ref) => {
+                const label = ref.label || ref.path;
+                const clickable = source !== null || (isOwner && ref.attachmentId && onOpenFile);
+                if (clickable) {
+                  return (
+                    <button
+                      key={`${item.key}:file:${ref.attachmentId ?? ref.path}`}
+                      type="button"
+                      data-testid="room-chat-file-chip"
+                      aria-label={label}
+                      onClick={() => {
+                        if (onOpenFile) onOpenFile(ref, source);
+                        else if (source) onOpenThread(source);
+                      }}
+                      className="inline-flex max-w-56 cursor-pointer items-center gap-1 truncate rounded-md border border-border bg-muted/40 px-2 py-0.5 text-3xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
+                      <FileTextIcon aria-hidden className="size-2.5 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </button>
+                  );
+                }
                 return (
-                  <button
+                  <span
                     key={`${item.key}:file:${ref.attachmentId ?? ref.path}`}
-                    type="button"
-                    data-testid="room-chat-file-chip"
-                    aria-label={label}
-                    onClick={() => {
-                      if (onOpenFile) onOpenFile(ref, source);
-                      else if (source) onOpenThread(source);
-                    }}
-                    className="inline-flex max-w-56 cursor-pointer items-center gap-1 truncate rounded-md border border-border bg-muted/40 px-2 py-0.5 text-3xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    aria-label={ref.path}
+                    className="inline-flex max-w-56 items-center gap-1 truncate rounded-md border border-border bg-muted/40 px-2 py-0.5 text-3xs text-muted-foreground"
                   >
                     <FileTextIcon aria-hidden className="size-2.5 shrink-0" />
                     <span className="truncate">{label}</span>
-                  </button>
+                  </span>
                 );
-              }
-              return (
-                <span
-                  key={`${item.key}:file:${ref.attachmentId ?? ref.path}`}
-                  aria-label={ref.path}
-                  className="inline-flex max-w-56 items-center gap-1 truncate rounded-md border border-border bg-muted/40 px-2 py-0.5 text-3xs text-muted-foreground"
-                >
-                  <FileTextIcon aria-hidden className="size-2.5 shrink-0" />
-                  <span className="truncate">{label}</span>
-                </span>
-              );
-            })}
-          </div>
-        ) : null}
+              })}
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -779,7 +820,11 @@ function RoomConversation(props: RoomGroupChatProps) {
         </div>
       ) : null}
       {runningSeats.length > 0 ? (
-        <RoomLiveStatus seats={runningSeats} onOpenThread={onOpenThread} />
+        <RoomLiveStatus
+          seats={runningSeats}
+          leadSeatId={detail.room.leadSeatId}
+          onOpenThread={onOpenThread}
+        />
       ) : null}
     </div>
   );
@@ -822,7 +867,11 @@ function RoomConversation(props: RoomGroupChatProps) {
         </div>
       ) : null}
 
-      <RoomMemberStatusStrip seats={detail.seats} onOpenThread={onOpenThread} />
+      <RoomMemberStatusStrip
+        seats={detail.seats}
+        leadSeatId={detail.room.leadSeatId}
+        onOpenThread={onOpenThread}
+      />
 
       <div
         ref={syncScrollNode}
