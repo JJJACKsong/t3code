@@ -19,7 +19,6 @@ import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
   filterRoomCards,
-  formatSeatSummaryWatermark,
   formatWatermarkBadge,
   isImageArtifactRef,
   projectRoomCards,
@@ -399,25 +398,6 @@ describe("room watermark and attachment helpers", () => {
         contextGeneration: 2,
       }),
     ).toBe("62% · G2");
-    expect(
-      formatSeatSummaryWatermark({
-        contextGeneration: 1,
-        contextRatio: null,
-        contextUsageUnknown: true,
-      }),
-    ).toBe("? · G1");
-    expect(
-      formatSeatSummaryWatermark({
-        contextGeneration: 3,
-        contextRatio: 0.854,
-      }),
-    ).toBe("85% · G3");
-    expect(
-      formatSeatSummaryWatermark({
-        contextGeneration: 1,
-        contextRatio: null,
-      }),
-    ).toBeNull();
   });
 
   it("classifies image vs non-image artifactRefs accurately", () => {

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useGT } from "gt-react";
-import { isSafeHttpUrl } from "./taskboard.logic";
+import { isSafeHttpUrl } from "@t3tools/client-runtime/taskboard";
 function inline(text: string) {
   const result: ReactNode[] = [];
   let start = 0;

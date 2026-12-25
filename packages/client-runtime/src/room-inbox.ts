@@ -117,21 +117,6 @@ export function formatWatermarkBadge(
   return `${percent}% · G${watermark.contextGeneration}`;
 }
 
-export function formatSeatSummaryWatermark(input: {
-  readonly contextGeneration: number;
-  readonly contextRatio: number | null;
-  readonly contextUsageUnknown?: boolean | undefined;
-}): string | null {
-  if (input.contextUsageUnknown === true) {
-    return `? · G${input.contextGeneration}`;
-  }
-  if (input.contextRatio === null || !Number.isFinite(input.contextRatio)) {
-    return null;
-  }
-  const percent = Math.max(0, Math.round(input.contextRatio * 100));
-  return `${percent}% · G${input.contextGeneration}`;
-}
-
 const IMAGE_EXTENSION_PATTERN = /\.(png|jpe?g|gif|webp|avif|bmp|svg|heic|heif|tiff?)$/i;
 
 export function isImageArtifactRef(ref: ProjectRoomArtifactRef): boolean {

@@ -8,6 +8,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   isTaskMatchingThreadRepository,
+  resolveCloseCommitDefault,
+  resolveClosePrUrlDefaults,
   type SessionTaskTree,
   type SessionTaskTreeProject,
 } from "@t3tools/client-runtime/taskboard";
@@ -41,7 +43,6 @@ import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { serverEnvironment } from "~/state/server";
 import { vcsEnvironment } from "~/state/vcs";
-import { resolveCloseCommitDefault, resolveClosePrUrlDefaults } from "./taskboard.logic";
 import { taskboardEnvironment } from "./taskboardAtoms";
 
 interface QuickCloseCommands {

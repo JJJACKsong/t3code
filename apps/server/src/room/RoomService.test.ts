@@ -48,14 +48,12 @@ import {
   buildBoundedSeatHandoffCard,
   buildCleanDispatchPrompt,
   buildCompactRoomDelta,
-  buildHandoffCapsule,
   buildHandoffCapsuleV2,
   buildHandoffCapsuleWithSeqs,
   dedupeRoomEntriesBySourceRunId,
   deriveFallbackSeatHandoffCard,
   evaluateSeatContextLifecycle,
   formatTurnCompleteSummary,
-  visibleDeltaEntriesForSeat,
 } from "./RoomDeltaBuilder.ts";
 import * as RoomService from "./RoomService.ts";
 import { makeRoomStoreFromDatabase, RoomStore } from "./RoomStore.ts";
@@ -351,31 +349,25 @@ it.effect("enforces delta hard budget, private visibility, and turn_summary idem
       expect(second).toBeNull();
 
       // Private entries for another seat must never leak.
-      const entries: ProjectRoomEntry[] = Array.from({ length: 12 }, (_, idx) => ({
-        seq: idx + 1,
-        id: `rent_${idx + 1}` as ProjectRoomEntry["id"],
+      for (let idx = 0; idx < 12; idx++) {
+        yield* store.appendEntry({
+          roomId: room.id,
+          kind: "agent_post",
+          fromHandle: "other",
+          toHandles: idx === 0 ? ["someone-else"] : [],
+          wokenHandles: [],
+          visibility: idx === 0 ? "private" : "room",
+          text: idx === 0 ? "private message" : `第 ${idx + 1} 条长消息内容 `.repeat(10),
+          now: NOW,
+        });
+      }
+      const { entries: visible } = yield* store.getUnreadWindowForSeat({
         roomId: room.id,
-        kind: "agent_post",
-        fromSeatId: `seat_other` as RoomSeatId,
-        fromHandle: "other",
-        toHandles: idx === 0 ? ["someone-else"] : [],
-        wokenHandles: [],
-        proposedWakeHandles: [],
-        proposalApprovedAt: null,
-        visibility: idx === 0 ? "private" : "room",
-        sourceThreadId: null,
-        sourceRunId: null,
-        runStatus: null,
-        text: `第 ${idx + 1} 条长消息内容 `.repeat(10),
-        createdAt: NOW,
-      }));
-
-      const visible = visibleDeltaEntriesForSeat({
-        entries,
-        seat: { seatId: seatA.seatId, handle: seatA.handle },
-        afterSeq: 0,
+        seat: seatA,
+        limit: 12,
       });
-      expect(visible.length).toBe(11);
+      expect(visible).toHaveLength(11);
+      expect(visible.map((entry) => entry.text)).not.toContain("private message");
 
       const delta = buildCompactRoomDelta({
         room: { ...room, directoryVersion: 1 },
@@ -1246,13 +1238,18 @@ it.effect(
           expect(wUrgentDup).toBeNull();
 
           // Capsule stays strictly bounded.
-          const capsule = buildHandoffCapsule({
+          const capsule = buildHandoffCapsuleV2({
             room: created.room,
             seat: leadSeat,
-            recentEntries: created.entries,
+            card: deriveFallbackSeatHandoffCard({
+              seat: leadSeat,
+              entries: created.entries,
+              generation: 1,
+              now: NOW,
+            }),
             note: "A".repeat(3_000),
           });
-          expect(capsule.length).toBeLessThanOrEqual(ROOM_HANDOFF_CAPSULE_MAX_CHARS);
+          expect(Buffer.byteLength(capsule)).toBeLessThanOrEqual(ROOM_HANDOFF_CAPSULE_MAX_CHARS);
 
           // 2. Failed handoff MUST NOT bump contextGeneration or reset alerts.
           failLocalSend = true;

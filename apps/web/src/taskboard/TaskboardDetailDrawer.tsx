@@ -51,11 +51,10 @@ import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
+import { buildTaskRelayPrompt, isSafeHttpUrl } from "@t3tools/client-runtime/taskboard";
 import {
-  buildTaskRelayPrompt,
   clearSubmittedTaskDraftOverrides,
   clearTaskDraftOverrides,
-  isSafeHttpUrl,
   resolveTaskDraftFields,
   updateTaskDraftOverride,
   type TaskboardDraftOverrides,

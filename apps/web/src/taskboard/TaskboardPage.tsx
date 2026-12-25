@@ -68,10 +68,10 @@ import { TaskboardOverviewStrip } from "./TaskboardOverviewStrip";
 import { boardSearchForView, type BoardViewMode } from "./boardSearch";
 import {
   mergeTaskboardEnvironmentOptions,
-  matchesTaskboardSearch,
   parseQuickEntryInput,
   resolveActiveTaskboardEnvironment,
-} from "./taskboard.logic";
+} from "@t3tools/client-runtime/taskboard";
+import { matchesTaskboardSearch } from "./taskboard.logic";
 import { taskboardEnvironment, useDefaultTaskboardEnvironmentId } from "./taskboardAtoms";
 import { TaskboardSendToAgentDialog } from "./TaskboardSendToAgentDialog";
 import { useNavigateToTaskThread } from "./useLaunchTaskThread";

@@ -7,8 +7,8 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { formatTaskRelativeTime } from "@t3tools/client-runtime/taskboard";
 import {
-  formatTaskRelativeTime,
   resolveMobileTaskRowInteraction,
   resolveMobileTaskRowSummary,
   type MobileTaskLiveState,

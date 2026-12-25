@@ -81,11 +81,6 @@ export function formatTurnCompleteSummary(input: {
   return parts.join("\n");
 }
 
-/** Determines whether an entry kind is injected into seat `<t3_room_delta>` by default. */
-function defaultInjectToDeltaForKind(kind: ProjectRoomEntry["kind"]): boolean {
-  return kind !== "system" && kind !== "owner_message";
-}
-
 /**
  * Deduplicates entries sharing `(sourceThreadId, sourceRunId, sender)`, preferring explicit seat
  * posts over that same seat's `turn_summary`. Owner messages never hide or get hidden by replies.
@@ -114,26 +109,6 @@ export function dedupeRoomEntriesBySourceRunId(
     }
     const senderKey = entry.fromSeatId ?? entry.fromHandle.toLowerCase();
     return !explicitByKey.has(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}:${senderKey}`);
-  });
-}
-
-/** Filters entries visible to `seat` strictly after `afterSeq`. Zero cross-member broadcast for private items. */
-export function visibleDeltaEntriesForSeat(input: {
-  readonly entries: ReadonlyArray<ProjectRoomEntry>;
-  readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle">;
-  readonly afterSeq: number;
-}): ReadonlyArray<ProjectRoomEntry> {
-  const handleLower = input.seat.handle.toLowerCase();
-  return dedupeRoomEntriesBySourceRunId(input.entries).filter((entry) => {
-    if (entry.seq <= input.afterSeq) return false;
-    if (entry.fromSeatId === input.seat.seatId) return false;
-    const inject = entry.injectToDelta ?? defaultInjectToDeltaForKind(entry.kind);
-    if (!inject) return false;
-    if (entry.visibility === "room") return true;
-    return (
-      entry.fromHandle.toLowerCase() === handleLower ||
-      entry.toHandles.some((h) => h.toLowerCase() === handleLower)
-    );
   });
 }
 
@@ -346,22 +321,6 @@ export function buildHandoffCapsuleWithSeqs(input: {
     text: truncateUtf8Bytes(joined, maxBytes),
     deliveredSeqs,
   };
-}
-
-export function buildHandoffCapsule(input: {
-  readonly room: Pick<ProjectRoom, "id" | "title" | "whiteboard">;
-  readonly seat: Pick<ProjectRoomSeat, "handle" | "name" | "role" | "responsibility">;
-  readonly recentEntries: ReadonlyArray<ProjectRoomEntry>;
-  readonly note?: string | undefined;
-}): string {
-  return buildHandoffCapsuleWithSeqs({
-    ...input,
-    seat: {
-      ...input.seat,
-      seatId: "" as ProjectRoomSeat["seatId"],
-      lastSeenSeq: 0,
-    },
-  }).text;
 }
 
 function utf8ByteLength(text: string): number {

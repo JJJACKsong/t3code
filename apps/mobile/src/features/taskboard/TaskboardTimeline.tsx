@@ -9,7 +9,11 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
-import { formatTaskRelativeTime, isSafeHttpUrl, projectTaskTimeline } from "./taskboard-mobile";
+import {
+  formatTaskRelativeTime,
+  isSafeHttpUrl,
+  projectTaskTimeline,
+} from "@t3tools/client-runtime/taskboard";
 
 const ACTIVITY_PAGE_SIZE = 20;
 

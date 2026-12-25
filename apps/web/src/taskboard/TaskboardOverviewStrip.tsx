@@ -2,7 +2,7 @@ import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import { T, useGT, Var } from "gt-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
-import { computeTaskboardSummary } from "./taskboard.logic";
+import { computeTaskboardSummary } from "@t3tools/client-runtime/taskboard";
 import styles from "./taskboardTypography.module.css";
 
 interface TaskboardOverviewStripProps {

@@ -23,9 +23,9 @@ import { taskboardEnvironment } from "./taskboardAtoms";
 import { useLaunchTaskThread } from "./useLaunchTaskThread";
 import {
   buildTaskRelayPrompt,
-  orderTaskboardTargetThreads,
   resolveTargetProjectForTask,
-} from "./taskboard.logic";
+} from "@t3tools/client-runtime/taskboard";
+import { orderTaskboardTargetThreads } from "./taskboard.logic";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 
 import { useRouter } from "@tanstack/react-router";

@@ -6,7 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergeTaskboardEnvironmentOptions } from "../features/taskboard/taskboard-mobile";
+import { mergeTaskboardEnvironmentOptions } from "@t3tools/client-runtime/taskboard";
 import {
   activeTaskboardHosts,
   defaultTaskboardEnvironmentId,
