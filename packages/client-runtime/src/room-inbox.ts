@@ -926,14 +926,38 @@ export const RoomSendAttempt = Schema.Struct({
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue"])),
 });
 export type RoomSendAttempt = typeof RoomSendAttempt.Type;
+export const RoomDraftSend = Schema.Union([
+  RoomSendAttempt,
+  Schema.Struct({
+    roomId: Schema.String,
+    seatId: RoomSeatId,
+    id: Schema.Null,
+    version: Schema.Null,
+  }),
+]);
+export type RoomDraftSend = typeof RoomDraftSend.Type;
 type RoomDraftOwnership = {
+  readonly roomSelection?: RoomSelection | undefined;
   readonly roomVersion?: string | undefined;
-  readonly roomSend?: RoomSendAttempt | undefined;
+  readonly roomSend?: RoomDraftSend | undefined;
 };
 
 // Only drafts that have entered room delivery need a revision.
-export function editRoomDraft(draft: RoomDraftOwnership, newId: () => string) {
-  return draft.roomVersion === undefined ? {} : { roomVersion: newId(), roomSend: undefined };
+export function editRoomDraft(
+  draft: RoomDraftOwnership,
+  newId: () => string,
+  keepRecipient = true,
+) {
+  if (draft.roomVersion === undefined) return {};
+  const sent = draft.roomSend;
+  // Group drafts with a selection already persist their recipient separately.
+  return {
+    roomVersion: newId(),
+    roomSend:
+      keepRecipient && sent && !draft.roomSelection
+        ? { roomId: sent.roomId, seatId: sent.seatId, id: null, version: null }
+        : undefined,
+  };
 }
 
 export function savedRoomRequest(
@@ -943,6 +967,7 @@ export function savedRoomRequest(
 ) {
   const sent = draft?.roomSend;
   return sent &&
+    sent.id !== null &&
     sent.version === draft?.roomVersion &&
     sent.roomId === roomId &&
     sent.seatId === seatId
@@ -950,7 +975,7 @@ export function savedRoomRequest(
     : undefined;
 }
 export function roomSendAttempt(
-  previous: RoomSendAttempt | undefined,
+  previous: RoomDraftSend | undefined,
   input: {
     version?: string | undefined;
     roomId: string;

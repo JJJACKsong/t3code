@@ -21,7 +21,7 @@ export function RoomRecipientBar(props: {
 }) {
   const gt = useGT();
   const attachments = useHasRoomAttachments(props.draftKey);
-  if (props.seats.length <= 1) return null;
+  if (props.seats.length <= 1 && props.selectedSeatId === null) return null;
 
   const activeTarget = resolveRoomDirectSendTarget({
     activeEnvironmentId: props.activeEnvironmentId,

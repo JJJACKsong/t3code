@@ -32,7 +32,10 @@ export interface PeerCallLimits {
 }
 
 type LinkReason = PeerLinkError["reason"] | "pairing_changed" | "settings";
-export type PeerCallFailure = OrchestratorMcpFailure & { readonly linkReason?: LinkReason };
+export type PeerCallFailure = OrchestratorMcpFailure & {
+  readonly linkReason?: LinkReason;
+  readonly outcomeUnknown?: boolean;
+};
 function connectionFailure(error: OrchestratorMcpFailure, linkReason: LinkReason) {
   return Object.assign(new OrchestratorMcpFailure({ code: error.code, message: error.message }), {
     linkReason,
@@ -381,7 +384,12 @@ const make = Effect.gen(function* () {
       );
       if (body.error !== undefined) {
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          Object.assign(
+            new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+            {
+              outcomeUnknown: ![-32700, -32600, -32601, -32602].includes(body.error.code),
+            },
+          ),
         );
       }
       if (body.result === undefined) {

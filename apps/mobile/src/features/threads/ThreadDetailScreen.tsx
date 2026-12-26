@@ -637,7 +637,7 @@ function ThreadDetailBody(
       : (pendingRoomSend?.seatId ?? null);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const activeRoomTarget =
-    !props.draftMode && roomDetail !== null && roomSeats.length > 1
+    !props.draftMode && roomDetail !== null && (roomSeats.length > 1 || selectedRoomSeatId !== null)
       ? resolveRoomDirectSendTarget({
           activeThreadId: props.selectedThread.id,
           activeEnvironmentId: props.environmentId,
@@ -1710,7 +1710,9 @@ function ThreadDetailBody(
     ) {
       Dialog.alert(
         gt`Direct send failed`,
-        gt`Could not deliver to the target seat. Your draft was kept.`,
+        roomDetail && !activeRoomTarget
+          ? messages(roomAttachmentFailure({ attachmentFailure: "removed" }))
+          : gt`Could not deliver to the target seat. Your draft was kept.`,
       );
       return null;
     }

@@ -1,3 +1,4 @@
+import { saveRoomSend, useComposerDraftStore } from "~/composerDraftStore";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   RoomId,
@@ -461,6 +462,34 @@ function Composer(props: {
     </>
   );
 }
+
+it("keeps a restored direct recipient through edits until explicitly replaced", async () => {
+  const roomId = "room:restored";
+  const target = { environmentId, threadId: ThreadId.make(roomId) };
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(target, "failed");
+  expect(
+    saveRoomSend(target, {
+      roomId,
+      seatId: RoomSeatId.make("seat:db"),
+      id: "failed",
+      version: "v1",
+      text: "failed",
+      payload: [],
+    }),
+  ).toBe(true);
+  await using screen = await render(<Composer roomId="other" groupChat={false} />);
+  await screen.rerender(<Composer key="back" roomId={roomId} groupChat={false} />);
+  store.setPrompt(target, "updated");
+  await screen.rerender(<Composer key="edited" roomId={roomId} groupChat={false} />);
+  expect(screen.container.querySelector("output")?.textContent).toBe("thread:db");
+  await screen.rerender(<Composer key="edited" roomId={roomId} groupChat={false} unavailable />);
+  expect(screen.container.querySelector("output")?.textContent).toBe("unavailable");
+  await screen.getByTestId("room-recipient-switcher").click();
+  await page.getByRole("menuitem", { name: /api/i }).click();
+  expect(screen.container.querySelector("output")?.textContent).toBe("thread:api");
+  expect(store.getComposerDraft(target)?.roomSend).toBeUndefined();
+});
 
 it("routes replies directly, blocks a removed seat and restores the previous recipient on cancel", async () => {
   await using screen = await render(<Composer roomId="reply" />);

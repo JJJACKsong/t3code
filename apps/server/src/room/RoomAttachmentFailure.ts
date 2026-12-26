@@ -59,6 +59,8 @@ export function peerAttachmentFailure(
   cause: PeerCallFailure | { readonly _tag: "TimeoutError" },
   claim?: { keep: boolean },
 ) {
+  if (claim && "outcomeUnknown" in cause && cause.outcomeUnknown)
+    return attachmentError("unconfirmed", cause.message, "orchestration_error");
   if ("linkReason" in cause && cause.linkReason) {
     if (claim) claim.keep = false;
     return linkAttachmentFailure(cause.linkReason);
