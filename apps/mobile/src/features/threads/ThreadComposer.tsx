@@ -136,6 +136,7 @@ import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
   resolveComposerSendPresentation,
   type ComposerSendPresentation,
+  type RunningTurnTakes,
 } from "./composerSendPresentation";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
@@ -248,7 +249,7 @@ export interface ThreadComposerProps {
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
   /** Offers restarting the turn with the message, on phones. */
-  readonly canRestartActiveTurn?: boolean;
+  readonly runningTurnTakes?: RunningTurnTakes | null;
   /** A message went out that waits for the running turn. */
   readonly onQueued?: () => void;
   /** Draws the line on top of the phones' message box, with what the box itself has to say. */
@@ -486,7 +487,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         !draftRunsLocally &&
         !answersRequest &&
         (props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading),
-      canRestart: phone && props.canRestartActiveTurn === true,
+      ...(phone
+        ? {
+            into: {
+              turn: props.runningTurnTakes ?? null,
+              message: { text: draftMessage, attachments: draftAttachments },
+            },
+          }
+        : {}),
       chosen: phone ? followUpChoice : null,
     },
     messages,
@@ -911,10 +919,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (!canTapSend || nativePasteSubmit.isPending()) return;
     voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
   };
-  const chosenFollowUp =
-    followUpChoice === null || sendPresentation.action === null
-      ? undefined
-      : sendPresentation.action;
+  // Phones send the way they show. Elsewhere the way is resolved again as the message goes out.
+  const chosenFollowUp = phone ? (sendPresentation.action ?? undefined) : undefined;
   const submitDraft = (followUp: ActiveTurnComposerAction | undefined = chosenFollowUp) =>
     isRecordingDictation ? handleDictationSend(followUp) : handleSend(followUp);
 

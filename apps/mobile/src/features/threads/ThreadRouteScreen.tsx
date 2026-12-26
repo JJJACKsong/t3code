@@ -1845,7 +1845,7 @@ function ThreadRouteContent(
         settingsDraftKey={composer.settingsDraftKey}
         followUpBehavior={composer.followUpBehavior}
         canSteerActiveTurn={composer.canSteerActiveTurn}
-        canRestartActiveTurn={composer.canRestartActiveTurn}
+        runningTurnTakes={composer.runningTurnTakes}
         isSavingQueuedEdit={composer.isSavingQueuedEdit}
         onCancelQueuedRunEdit={composer.cancelQueuedRunEdit}
         onRemoveQueuedEditAttachment={composer.onRemoveQueuedEditAttachment}

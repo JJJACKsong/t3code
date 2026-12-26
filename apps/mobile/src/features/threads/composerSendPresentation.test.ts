@@ -1,6 +1,8 @@
+import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveComposerSendPresentation } from "./composerSendPresentation";
+import { resolveComposerSendPresentation, type RunningTurnTakes } from "./composerSendPresentation";
 
 const idle = {
   editingQueuedMessage: false,
@@ -25,25 +27,107 @@ describe("resolveComposerSendPresentation", () => {
     expect(presentation.choices).toEqual(["queue"]);
   });
 
-  it("holds the pick for one message only while the turn still takes it", () => {
-    const steering = {
-      ...idle,
-      running: true,
-      canSteer: true,
-      followUpBehavior: "steer",
-      chosen: "restart",
-    } as const;
+  const file = [{}];
+  /** The capabilities as the providers report them, and what the server does with each way. */
+  const turnOf = (
+    turns: Partial<OrchestrationV2ProviderCapabilities["turns"]>,
+    status: "running" | "starting" = "running",
+  ): RunningTurnTakes => {
+    const { takesLive, liveMessageStopsTools, canRestart } = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      runs: [{ id: "run", ordinal: 1, status, userMessageId: "first", activeAttemptId: "attempt" }],
+      messages: [{ id: "first", text: "First" }],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: {
+            turns: {
+              supportsActiveSteering: false,
+              supportsInterrupt: true,
+              supportsSteeringByInterruptRestart: false,
+              supportsQueuedMessages: true,
+              ...turns,
+            },
+          },
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: [],
+    } as never);
+    return { live: takesLive, liveStopsTools: liveMessageStopsTools, restart: canRestart };
+  };
+  const live = { supportsActiveSteering: true };
+  const restarts = { supportsSteeringByInterruptRestart: true };
+  const wordsOnly = { activeSteeringAcceptsAttachments: false };
 
-    expect(resolveComposerSendPresentation({ ...steering, canRestart: true })).toMatchObject({
-      action: "restart",
-      choices: ["steer", "queue", "restart"],
-    });
-    expect(resolveComposerSendPresentation(steering)).toMatchObject({
-      action: "steer",
-      choices: ["steer", "queue"],
-    });
+  it.each([
+    ["it starts over for a message", restarts, "Go on", [], ["queue", "restart"]],
+    ["it only takes turns", {}, "Go on", [], ["queue", "restart"]],
+    ["it cannot be stopped", { supportsInterrupt: false }, "Go on", [], ["queue"]],
+    ["it listens", live, "Go on", [], ["steer", "queue", "restart"]],
+    ["it listens, to a file", live, "Go on", file, ["steer", "queue", "restart"]],
+    ["it takes words", { ...live, ...wordsOnly }, "Go on", [], ["steer", "queue", "restart"]],
+    [
+      "it takes words, not a file",
+      { ...live, ...wordsOnly, ...restarts },
+      "Go on",
+      file,
+      ["queue", "restart"],
+    ],
+    [
+      "words cancel its tools",
+      { ...live, activeSteeringInterruptsTools: true },
+      "Go on",
+      [],
+      ["queue", "steer", "restart"],
+    ],
+    ["the message is a command", live, "/context all", [], ["queue", "restart"]],
+  ] as const)(
+    "on a phone tells an agent at work only when %s",
+    (_name, turns, text, attachments, choices) => {
+      const presentation = resolveComposerSendPresentation({
+        ...idle,
+        running: true,
+        // Elsewhere starting over counts as steering.
+        canSteer: true,
+        followUpBehavior: "steer",
+        into: { turn: turnOf(turns), message: { text, attachments } },
+      });
+      expect(presentation).toMatchObject({ choices, action: choices[0] });
+    },
+  );
+
+  it.each(["preparing", "gone"])("on a phone only queues while the turn is %s", (phase) => {
     expect(
-      resolveComposerSendPresentation({ ...steering, canRestart: true, canSteer: false }).action,
-    ).toBe("queue");
+      resolveComposerSendPresentation({
+        ...idle,
+        running: true,
+        canSteer: true,
+        followUpBehavior: "steer",
+        chosen: "steer",
+        into: {
+          turn: phase === "gone" ? null : turnOf(live, "starting"),
+          message: { text: "Go on", attachments: [] },
+        },
+      }),
+    ).toMatchObject({ choices: ["queue"], action: "queue", alternate: null });
+  });
+
+  it("holds the pick for one message only while the turn still takes it", () => {
+    const send = (turns: Parameters<typeof turnOf>[0]) =>
+      resolveComposerSendPresentation({
+        ...idle,
+        running: true,
+        canSteer: true,
+        followUpBehavior: "steer",
+        chosen: "restart",
+        into: { turn: turnOf(turns), message: { text: "Go on", attachments: [] } },
+      }).action;
+    expect(send(live)).toBe("restart");
+    expect(send({ ...live, supportsInterrupt: false })).toBe("steer");
   });
 });

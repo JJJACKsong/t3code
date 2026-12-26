@@ -7035,6 +7035,11 @@
       { "=0": "Er wird mit anderen arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben.", "one": ["Er wird mit ", ["count"], " arbeitenden Thread geteilt. Stoppe diesen, um ihn freizugeben."], "other": ["Er wird mit ", ["count"], " arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben."] }
     ]
   ],
+  "89d5261c05170954": "Nichts wurde gestoppt",
+  "0ef24273206d8719": "Inzwischen läuft etwas anderes. Sieh erst noch einmal nach.",
+  "a0106a0f0aa21f10": "Hintergrundarbeit stoppen?",
+  "29e1481f592c14ee": "Alles, was in dieser Unterhaltung noch im Hintergrund läuft, wird beendet.",
+  "832a575f21bc4a46": "Was im Hintergrund läuft, wird beendet, und auch das, woran der Agent gerade arbeitet.",
   "4ae5ac137a95b084": "Ziel konnte nicht aktualisiert werden",
   "8464aaadfb90bbfd": "Hintergrundarbeit stoppen",
   "21e816caa15266ba": "Zurückgestellt",
@@ -7147,10 +7152,10 @@
   "5d10a3131a8d5949": "Automatisierung",
   "4fb2612d7b539d95": "Warteschlange konnte nicht fortgesetzt werden",
   "88fd7892a67d9bac": "Öffnet diese Nachricht zum Bearbeiten im Eingabefeld",
+  "9946b2ce192da904": ["Stoppen und mit wartender Nachricht ", ["number"], " neu beginnen"],
   "b5e9dcc6e500bf20": ["Jetzt senden, eingereihte Nachricht ", ["number"]],
   "2ef0a0cae25e2ffd": "Warteschlange pausiert",
   "62180f6d3648fd2f": "Keine wartenden Nachrichten in dieser Warteschlange.",
-  "d506b798402041ab": "Jetzt senden",
   "93588122692ad0be": "Thread wird geöffnet…",
   "9950fe1527269349": "Umgebung nicht hinzugefügt",
   "1ff116090cdf42cb": "Füge sie hinzu, um diesen Thread zu öffnen.",

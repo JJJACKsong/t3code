@@ -2,11 +2,39 @@ import {
   alternateComposerDispatchAction,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg, type Msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
+
+/** What a running turn does with a new message, as the server decides it. */
+export interface RunningTurnTakes {
+  readonly live: "nothing" | "words" | "anything";
+  readonly liveStopsTools: boolean;
+  readonly restart: boolean;
+}
+
+type Message = Parameters<typeof isSlashCommand>[0];
+
+/** The ways a message can go, the usual one first. A command always waits for its own turn. */
+function waysInto(
+  turn: RunningTurnTakes | null,
+  message: Message,
+  preferred: FollowUpBehavior,
+): ReadonlyArray<ActiveTurnComposerAction> {
+  const live =
+    turn !== null &&
+    (turn.live === "anything" || (turn.live === "words" && message.attachments.length === 0)) &&
+    !isSlashCommand(message);
+  const usual = live && !turn.liveStopsTools ? preferred : "queue";
+  return [
+    usual,
+    ...(live ? [alternateComposerDispatchAction(usual)] : []),
+    ...(turn?.restart === true ? (["restart"] as const) : []),
+  ];
+}
 
 export interface ComposerSendPresentation {
   readonly label: string;
@@ -35,8 +63,8 @@ export function resolveComposerSendPresentation(
     readonly canSteer: boolean;
     readonly followUpBehavior: FollowUpBehavior;
     readonly deliveryDeferred: boolean;
-    /** Offers restarting the turn with the message. */
-    readonly canRestart?: boolean;
+    /** On phones, which say how each message goes. The turn is null while it takes none. */
+    readonly into?: { readonly turn: RunningTurnTakes | null; readonly message: Message };
     /** What the user picked for this one message. */
     readonly chosen?: ActiveTurnComposerAction | null;
   },
@@ -63,19 +91,19 @@ export function resolveComposerSendPresentation(
     };
   }
   const usual: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
-  const choices: ReadonlyArray<ActiveTurnComposerAction> = input.canSteer
-    ? [
-        usual,
-        alternateComposerDispatchAction(usual),
-        ...(input.canRestart === true ? (["restart"] as const) : []),
-      ]
-    : [usual];
-  const action = choices.find((choice) => choice === input.chosen) ?? usual;
+  const choices: ReadonlyArray<ActiveTurnComposerAction> =
+    input.into !== undefined
+      ? waysInto(input.into.turn, input.into.message, input.followUpBehavior)
+      : input.canSteer
+        ? [usual, alternateComposerDispatchAction(usual)]
+        : [usual];
+  const action = choices.find((choice) => choice === input.chosen) ?? choices[0] ?? usual;
+  const alternate = alternateComposerDispatchAction(action);
   return {
     label: resolve(ACTION_LABEL[action]),
     icon: action === "queue" ? "list.number" : "arrow.turn.left.up",
     action,
-    alternate: input.canSteer ? alternateComposerDispatchAction(action) : null,
+    alternate: choices.includes(alternate) ? alternate : null,
     choices,
   };
 }

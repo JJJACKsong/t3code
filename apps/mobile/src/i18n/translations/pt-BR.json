@@ -6841,6 +6841,11 @@
   "411fb2e2b165a38c": [
     ["count", "plural", { "=0": "Ele é compartilhado com outras threads em andamento. Pare-as para liberá-lo.", "one": ["Ele é compartilhado com ", ["count"], " thread em andamento. Pare-a para liberá-lo."], "other": ["Ele é compartilhado com ", ["count"], " threads em andamento. Pare-as para liberá-lo."] }]
   ],
+  "89d5261c05170954": "Nada foi parado",
+  "0ef24273206d8719": "Desde então ele começou outra coisa. Dê mais uma olhada antes.",
+  "a0106a0f0aa21f10": "Parar o trabalho em segundo plano?",
+  "29e1481f592c14ee": "Tudo o que ainda roda em segundo plano nesta conversa termina.",
+  "832a575f21bc4a46": "O que roda em segundo plano termina, e também o que o agente está fazendo agora.",
   "4ae5ac137a95b084": "Não foi possível atualizar a meta",
   "8464aaadfb90bbfd": "Parar trabalho em segundo plano",
   "21e816caa15266ba": "Adiada",
@@ -6953,10 +6958,10 @@
   "5d10a3131a8d5949": "Automação",
   "4fb2612d7b539d95": "Não foi possível retomar a fila",
   "88fd7892a67d9bac": "Abre esta mensagem no editor de mensagens para edição",
+  "9946b2ce192da904": ["Parar e recomeçar com a mensagem ", ["number"], " da fila"],
   "b5e9dcc6e500bf20": ["Enviar agora, mensagem da fila ", ["number"]],
   "2ef0a0cae25e2ffd": "Fila pausada",
   "62180f6d3648fd2f": "Nenhuma mensagem aguardando nesta fila.",
-  "d506b798402041ab": "Enviar agora",
   "93588122692ad0be": "Abrindo thread…",
   "9950fe1527269349": "Ambiente não adicionado",
   "1ff116090cdf42cb": "Adicione-o para abrir esta thread.",

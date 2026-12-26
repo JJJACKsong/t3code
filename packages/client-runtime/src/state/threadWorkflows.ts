@@ -56,7 +56,11 @@ export interface ThreadQueueWorkflowState {
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
-  /** The running turn can be stopped and started over with a new message. */
+  /** What the running turn takes without starting over; `canPromoteToSteer` also counts restarts. */
+  readonly takesLive: "nothing" | "words" | "anything";
+  /** Taking a message cancels the tools the turn is running. */
+  readonly liveMessageStopsTools: boolean;
+  /** The running turn can be stopped for a new message, which then goes first. */
   readonly canRestart: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
@@ -302,8 +306,17 @@ export function deriveThreadQueueWorkflowState(
       ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
         (capabilities === undefined || canSteer)) ||
       (hasSteerableProviderTurn && canSteer),
+    takesLive:
+      hasSteerableProviderTurn && capabilities?.supportsActiveSteering === true
+        ? capabilities.activeSteeringAcceptsAttachments === false
+          ? "words"
+          : "anything"
+        : "nothing",
+    liveMessageStopsTools: capabilities?.activeSteeringInterruptsTools === true,
     canRestart:
-      hasSteerableProviderTurn && capabilities !== undefined && supportsRestart(capabilities),
+      hasSteerableProviderTurn &&
+      capabilities?.supportsInterrupt === true &&
+      (capabilities.supportsSteeringByInterruptRestart || capabilities.supportsQueuedMessages),
     promoteSkipsCompaction,
   };
 }

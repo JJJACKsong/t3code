@@ -43,6 +43,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -151,6 +152,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
+  const phone = useAndroidPhone();
   const threadShell = useQuietThreadShell(target);
   const workspaceMissing = useMissingWorkspace(threadShell) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
@@ -338,6 +340,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           isGuestMessage: context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });
+        // Phones name what sending it now does to a turn that takes no messages.
+        const restarts =
+          phone &&
+          workflow?.activeRun?.status === "running" &&
+          !workflow.promoteSkipsCompaction &&
+          (workflow.takesLive === "nothing" ||
+            (workflow.takesLive === "words" && attachments.length > 0));
+        const sendNow = restarts
+          ? gt({ context: "how a message reaches an agent at work" })`Stop and start over`
+          : gt`Send now`;
         const title =
           composerModelMentionsToPlainText(
             controls.displayText,
@@ -360,7 +372,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       ? [
                           {
                             id: "steer",
-                            title: gt`Send now`,
+                            title: sendNow,
                             attributes: { disabled: !controls.canSend },
                             image: "arrow.up",
                           },
@@ -440,7 +452,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
+                    accessibilityLabel={
+                      restarts
+                        ? gt`Stop and start over with queued message ${{ number: index + 1 }}`
+                        : gt`Send now, queued message ${{ number: index + 1 }}`
+                    }
                     disabled={!controls.canSend}
                     onPress={() => void act(run.id, "steer")}
                     className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
@@ -452,7 +468,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         tintColorClassName="accent-primary-foreground"
                       />
                       <Text className="font-t3-medium text-sm text-primary-foreground">
-                        <T>Send now</T>
+                        {sendNow}
                       </Text>
                     </View>
                   </Pressable>

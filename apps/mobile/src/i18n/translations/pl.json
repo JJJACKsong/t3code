@@ -7346,6 +7346,11 @@
       }
     ]
   ],
+  "89d5261c05170954": "Nic nie zatrzymano",
+  "0ef24273206d8719": "W międzyczasie zaczął coś innego. Najpierw sprawdź jeszcze raz.",
+  "a0106a0f0aa21f10": "Zatrzymać pracę w tle?",
+  "29e1481f592c14ee": "Wszystko, co ta rozmowa jeszcze uruchamia w tle, zakończy się.",
+  "832a575f21bc4a46": "Zakończy się to, co działa w tle, a także to, co agent robi teraz.",
   "4ae5ac137a95b084": "Nie udało się zaktualizować celu",
   "8464aaadfb90bbfd": "Zatrzymaj pracę w tle",
   "21e816caa15266ba": "Uśpione",
@@ -7458,10 +7463,10 @@
   "5d10a3131a8d5949": "Automatyzacja",
   "4fb2612d7b539d95": "Nie udało się wznowić kolejki",
   "88fd7892a67d9bac": "Otwiera tę wiadomość w composerze do edycji",
+  "9946b2ce192da904": ["Zatrzymaj i zacznij od nowa z wiadomością ", ["number"], " z kolejki"],
   "b5e9dcc6e500bf20": ["Wyślij teraz, wiadomość w kolejce ", ["number"]],
   "2ef0a0cae25e2ffd": "Kolejka wstrzymana",
   "62180f6d3648fd2f": "Brak wiadomości czekających w tej kolejce.",
-  "d506b798402041ab": "Wyślij teraz",
   "93588122692ad0be": "Otwieranie wątku…",
   "9950fe1527269349": "Nie dodano środowiska",
   "1ff116090cdf42cb": "Dodaj je, aby otworzyć ten wątek.",

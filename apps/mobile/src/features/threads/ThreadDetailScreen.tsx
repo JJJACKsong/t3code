@@ -305,6 +305,7 @@ import {
   ThreadComposer,
   type ThreadComposerProps,
 } from "./ThreadComposer";
+import type { RunningTurnTakes } from "./composerSendPresentation";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
@@ -396,7 +397,7 @@ export interface ThreadDetailScreenProps {
   readonly settingsDraftKey?: string | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
-  readonly canRestartActiveTurn?: boolean;
+  readonly runningTurnTakes: RunningTurnTakes | null;
   readonly isSavingQueuedEdit: boolean;
   readonly onCancelQueuedRunEdit: () => void;
   readonly onRemoveQueuedEditAttachment: (attachmentId: string) => void;
@@ -939,7 +940,13 @@ function ThreadDetailBody(
     lastVisitedAt: props.selectedThread.lastVisitedAt,
     latestRunCompletedAt: props.selectedThread.latestRun?.completedAt ?? null,
   });
-  const runStatusAction = async (action: "stop" | "wake" | "unsettle" | "dismiss") => {
+  const { runtime } = props.selectedThread;
+  const roundRunId =
+    runtime?.activeRunId ?? (latestRun?.status === "queued" ? undefined : latestRun?.runId);
+  const runStatusAction = async (
+    action: "stop" | "wake" | "unsettle" | "dismiss",
+    runId?: RunId,
+  ) => {
     const permitted =
       action === "wake" || action === "unsettle" ? canTriageThread : props.canOperateThread;
     if (statusPending || !permitted) return;
@@ -958,7 +965,9 @@ function ThreadDetailBody(
     };
     const result =
       action === "stop"
-        ? await interruptThreadTurn(target)
+        ? await interruptThreadTurn(
+            runId === undefined ? target : { ...target, input: { ...target.input, runId } },
+          )
         : action === "wake"
           ? await unsnoozeThread({ ...target, input: { ...target.input, reason: "user" } })
           : action === "unsettle"
@@ -986,6 +995,29 @@ function ThreadDetailBody(
       );
     }
   };
+  // Phones ask first, and stop only the round that was asked about.
+  const stopConfirmedRound = useStableCallback((threadKey: string, runId: RunId | undefined) => {
+    if (threadKey !== selectedThreadKey) return;
+    if (runId === roundRunId) {
+      void runStatusAction("stop", runId);
+      return;
+    }
+    Dialog.alert(
+      gt`Nothing was stopped`,
+      gt`It has started on something else since. Take another look first.`,
+    );
+  });
+  const requestBackgroundStop = () =>
+    Dialog.confirm({
+      title: gt`Stop background work?`,
+      message:
+        runtime?.activeRunId == null
+          ? gt`What still runs in the background of this conversation ends.`
+          : gt`What still runs in the background ends, and so does what the agent is doing now.`,
+      confirmText: gt({ context: "verb, confirm button" })`Stop`,
+      destructive: true,
+      onConfirm: () => stopConfirmedRound(selectedThreadKey, roundRunId),
+    });
   const [goalCommandPending, setGoalCommandPending] = useState(false);
   const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
   const runGoalCommand = async (command: string) => {
@@ -1042,7 +1074,7 @@ function ThreadDetailBody(
             label: statusPending ? gt`Stopping...` : gt({ context: "verb, button" })`Stop`,
             accessibilityLabel: gt`Stop background work`,
             disabled: !props.canOperateThread || statusPending,
-            onPress: () => void runStatusAction("stop"),
+            onPress: phone ? requestBackgroundStop : () => void runStatusAction("stop"),
           }
         : undefined,
     };
@@ -2798,7 +2830,7 @@ function ThreadDetailBody(
                         draftKey={props.composerDraftKey ?? undefined}
                         followUpBehavior={redirectsApproval ? "steer" : props.followUpBehavior}
                         canSteerActiveTurn={props.canSteerActiveTurn && !askWaits}
-                        canRestartActiveTurn={props.canRestartActiveTurn === true}
+                        runningTurnTakes={askWaits ? null : props.runningTurnTakes}
                         onQueued={() => setQueuedNote((count) => count + 1)}
                         // Told in place of the message box while that is away.
                         renderHint={composerSlotHidden ? undefined : renderHint}
