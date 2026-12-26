@@ -189,10 +189,10 @@ describe("buildSidebarVisibleRows", () => {
     expect(range("attention:member", "seat")).toEqual([key("member"), key("lead"), key("seat")]);
 
     // Opened some other way, such as from the command palette, it starts at the closest row.
-    const start = (openedRowId: string | null, to: string) =>
-      openThreadRow(rows, { openThreadKey: key("seat"), openedRowId, toRowId: key(to) })?.rowId;
+    const start = (openedRow: (typeof rows)[number] | null, to: string) =>
+      openThreadRow(rows, { openThreadKey: key("seat"), openedRow, toRowId: key(to) })?.rowId;
     expect(start(null, "last")).toBe(key("seat"));
-    expect(start(rows[0]!.rowId, "last")).toBe(rows[0]!.rowId);
+    expect(start(rows[0]!, "last")).toBe(rows[0]!.rowId);
   });
 
   it("folds seats under their lead and keeps the open seat there while the room is closed", () => {

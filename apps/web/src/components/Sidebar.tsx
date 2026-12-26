@@ -1243,7 +1243,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // An open project folder can draw a thread's row a second time; the title is edited in one.
   const [renamingRowId, setRenamingRowId] = useState<string | null>(null);
   // The row last used to open a thread, since a thread can have two.
-  const [openedRowId, setOpenedRowId] = useState<string | null>(null);
+  const [openedRow, setOpenedRow] = useState<ThreadRow | null>(null);
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
@@ -1926,7 +1926,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }
   const openThreadRows = threadRows.filter((row) => row.threadKey === routeRowThreadKey);
   const revealedRowId = (
-    openThreadRows.find((row) => row.rowId === openedRowId) ?? openThreadRows[0]
+    openThreadRows.find((row) => row.rowId === openedRow?.rowId) ?? openThreadRows[0]
   )?.rowId;
   // A row that moved while its title was edited passes the editor on to the row it has now.
   const renamingInAttention =
@@ -2123,7 +2123,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const activateThreadRow = useStableCallback((threadRef: ScopedThreadRef, rowId: string) => {
-    setOpenedRowId(rowId);
+    setOpenedRow({ rowId, threadKey: scopedThreadKey(threadRef) });
     navigateToThread(threadRef);
   });
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef, rowId: string) => {
@@ -2135,7 +2135,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const rows = threadRowsRef.current;
     const openRow = openThreadRow(rows, {
       openThreadKey: routeRowThreadKey,
-      openedRowId,
+      openedRow,
       toRowId: rowId,
     });
     if (isModClick) {
@@ -2557,12 +2557,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       };
       let target: ThreadRow | null = null;
       let sweptKeys: readonly string[] = [];
-      const keysTo = (row: ThreadRow) =>
-        threadKeysBetweenRows(threadRowsRef.current, originRowId, row).filter(canApply);
       const sweepTo = (row: ThreadRow | null) => {
         if (row === null || row.rowId === target?.rowId) return;
         target = row;
-        sweptKeys = keysTo(row);
+        sweptKeys = threadKeysBetweenRows(threadRowsRef.current, originRowId, row).filter(canApply);
         setActionSweep({ action, keys: new Set(sweptKeys) });
       };
       dragSensorRef.current = new SidebarPointerSensor({
@@ -2590,9 +2588,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         onMove: ({ y }) =>
           sweepTo(threadListRef.current && sidebarThreadRowAtY(threadListRef.current, y)),
         onEnd: () => {
-          // Rows can come and go under a still pointer. Apply what was marked and is still in range.
-          const inRange = new Set(target === null ? [] : keysTo(target));
-          const keys = sweptKeys.filter((key) => inRange.has(key));
+          // Rows can come and go under a still pointer. Only what was marked is applied, and only
+          // the last row once the pressed one is gone.
+          const originListed = threadRowsRef.current.some((row) => row.rowId === originRowId);
+          const keys = sweptKeys.filter(
+            (key) => canApply(key) && (originListed || key === target?.threadKey),
+          );
           if (action === "settle") {
             settleThreads(keys);
             return;

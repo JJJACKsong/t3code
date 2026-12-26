@@ -1014,6 +1014,16 @@ describe("a thread listed at the top and again in its open project", () => {
     expect(list.settled()).toEqual([c.id]);
   });
 
+  it("settles every marked row when the last one's row is gone by the release", async () => {
+    await using stack = new AsyncDisposableStack();
+    const list = await openList(stack);
+    await list.press(keyOf(x));
+    await list.moveTo(top(a));
+    await list.readResult();
+    await list.release(keyOf(x));
+    expect(list.settled()).toEqual([a.id, x.id]);
+  });
+
   it("Shift-click selects from the row that was opened", async () => {
     await using stack = new AsyncDisposableStack();
     const list = await openList(stack);
@@ -1034,6 +1044,17 @@ describe("a thread listed at the top and again in its open project", () => {
     await list.readResult();
     await list.click(keyOf(c), ["Shift"]);
     expect(list.selected()).toEqual([keyOf(a), keyOf(c)]);
+  });
+
+  it("Shift-click adds one row when the row that was opened is gone", async () => {
+    await using stack = new AsyncDisposableStack();
+    const list = await openList(stack);
+    await list.click(keyOf(a));
+    await expect.element(page.elementLocator(list.row(keyOf(a)))).toHaveAttribute("aria-current");
+    await act(() => useUiStateStore.setState({ projectExpandedById: {} }));
+    await vi.waitFor(() => expect(list.row(keyOf(a))).toBeNull());
+    await list.click(keyOf(b), ["Shift"]);
+    expect(list.selected()).toEqual([keyOf(a), keyOf(b)]);
   });
 });
 

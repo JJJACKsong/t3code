@@ -235,25 +235,23 @@ export function visibleThreadRows(rows: readonly SidebarVisibleRow[]): readonly 
 }
 
 /**
- * Which of the open thread's rows a range starts from: the one the user opened it with, else the
- * one closest to where the range ends.
+ * Which of the open thread's rows a range starts from: the one the user opened it with, even when
+ * it is gone, so the range does not jump to another. A thread opened elsewhere, such as from the
+ * command palette, starts at its row closest to where the range ends.
  */
 export function openThreadRow(
   rows: readonly ThreadRow[],
   input: {
     readonly openThreadKey: string | null;
-    readonly openedRowId: string | null;
+    readonly openedRow: ThreadRow | null;
     readonly toRowId: string;
   },
 ): ThreadRow | null {
   const own = rows.filter((row) => row.threadKey === input.openThreadKey);
+  if (own.length > 0 && input.openedRow?.threadKey === input.openThreadKey) return input.openedRow;
   const to = rows.findIndex((row) => row.rowId === input.toRowId);
   const distance = (row: ThreadRow) => Math.abs(rows.indexOf(row) - to);
-  return (
-    own.find((row) => row.rowId === input.openedRowId) ??
-    own.toSorted((left, right) => distance(left) - distance(right))[0] ??
-    null
-  );
+  return own.toSorted((left, right) => distance(left) - distance(right))[0] ?? null;
 }
 
 /** Changes only when a row appears, leaves or moves. */

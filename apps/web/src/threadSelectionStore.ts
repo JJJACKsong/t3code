@@ -76,6 +76,7 @@ export const useThreadSelectionStore = create<ThreadSelectionStore>((set, get) =
       return {
         selectedThreadKeys: new Set([
           ...state.selectedThreadKeys,
+          ...(start === null ? [] : [start.threadKey]),
           ...threadKeysBetweenRows(rows, anchor.rowId, row),
         ]),
         anchor,
