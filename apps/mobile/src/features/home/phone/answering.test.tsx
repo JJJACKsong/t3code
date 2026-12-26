@@ -16,6 +16,11 @@ import { expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   startsPlans: false,
   flow: {} as Record<string, unknown>,
+  confirm: vi.fn<(request: { onConfirm: () => void; onCancel: () => void }) => void>(),
+  storeKey: vi.fn(async (_input: unknown) => ({
+    _tag: "Success",
+    value: { file: "/private/key" },
+  })),
 }));
 
 vi.mock("react-native", () => ({
@@ -116,7 +121,30 @@ vi.mock("../../../state/use-composer-drafts", () => ({
   get composerDraftsAtom() {
     return typedAtom;
   },
+  get composerContextImportsAtom() {
+    return importsAtom;
+  },
+  getComposerDraftSnapshot: (key: string) => registry.get(typedAtom)[key] ?? { text: "" },
+  insertComposerDraftText: (
+    key: string,
+    value: string,
+    at: { readonly text: string; readonly start: number; readonly end: number },
+  ) => store(key, at.text.slice(0, at.start) + value + at.text.slice(at.end)),
+  setComposerContextImporting: (key: string, importing: boolean) =>
+    registry.set(importsAtom, { [key]: importing }),
 }));
+vi.mock("../../../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: mocks.confirm }));
+vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.storeKey }));
+vi.mock("../../../state/server", async () => {
+  const { make } = await import("effect/reactivity/Atom");
+  return {
+    serverEnvironment: {
+      configValueAtom: () => make({ pastedSecretFiles: true }),
+      storePastedSecret: { permissionAtom: () => make(true) },
+    },
+  };
+});
+vi.mock("../../threads/SecretRequestCard", () => ({ fillPendingSecretRequest: () => false }));
 vi.mock("../../threads/new-task-flow-provider", () => ({
   NewTaskFlowProvider: ({ children }: { readonly children?: ReactNode }) => children,
   useNewTaskFlow: () => mocks.flow,
@@ -135,6 +163,7 @@ import type { HomeRequests } from "./useHomeRequests";
 
 const registry = AtomRegistry.make();
 const typedAtom = Atom.make<Record<string, { readonly text: string }>>({}).pipe(Atom.keepAlive);
+const importsAtom = Atom.make<Record<string, boolean>>({}).pipe(Atom.keepAlive);
 const standingAtom = Atom.make<"live" | "resolved">("live").pipe(Atom.keepAlive);
 const stepAtom = Atom.make(0).pipe(Atom.keepAlive);
 const store = (key: string, text: string) =>
@@ -533,6 +562,30 @@ it("keeps the text on screen and says why when the request is dealt with elsewhe
   expect(page.container.textContent).toContain("so your text was not sent");
   expect(page.button("Send")).toBeUndefined();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it("asks about a pasted key before the reply holds it", async () => {
+  using page = mount();
+  const { sheet } = replySheet(question);
+  const written: string[] = [];
+  using _watch = {
+    [Symbol.dispose]: registry.subscribe(typedAtom, (all) => written.push(all[question.key]!.text)),
+  };
+  await page.render(sheet({ entry, request: question, questionId: "q" }));
+  const key = `ghp_${"aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2).slice(0, 36)}`;
+  await page.type("log in with ");
+  await page.type(`log in with ${key}`);
+  expect(page.container.querySelector("textarea")!.value).toBe("log in with ");
+  await act(async () => mocks.confirm.mock.lastCall![0].onConfirm());
+  expect(mocks.storeKey.mock.calls).toMatchObject([[{ input: { threadId: "lead", value: key } }]]);
+  expect(page.container.querySelector("textarea")!.value).toMatch(/^log in with GITHUB_TOKEN \(/);
+  expect(written.join()).not.toContain(key);
+  // The user may still want it in the text.
+  await page.type("");
+  await page.type(key);
+  expect(page.container.querySelector("textarea")!.value).toBe("");
+  await act(async () => mocks.confirm.mock.lastCall![0].onCancel());
+  expect(page.container.querySelector("textarea")!.value).toBe(key);
 });
 
 it("shows what is attached to a new task and lets it go", async () => {

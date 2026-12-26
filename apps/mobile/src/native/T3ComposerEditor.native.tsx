@@ -304,7 +304,15 @@ export function ComposerEditor({
     const rebased = props.dictationEdit?.rebase(event);
     const edit = rebased ? { ...event, ...rebased } : event;
     // Selection and paste events can carry a keystroke JS has not received yet.
-    if (!selectionOnly || edit.value !== props.value) onChangeText(edit.value);
+    const changes = !selectionOnly || edit.value !== props.value;
+    if (changes && props.acceptsText?.(edit.value) === false) {
+      // With no history, the text the parent kept counts as a fresh edit and replaces what is shown.
+      nativeEventSnapshotsRef.current = [];
+      setMostRecentEventCount(acknowledgedEventCount);
+      forceNativeEventRender((sequence) => sequence + 1);
+      return;
+    }
+    if (changes) onChangeText(edit.value);
     onSelectionChange?.(edit.selection);
     setMostRecentEventCount(acknowledgedEventCount);
     forceNativeEventRender((sequence) => sequence + 1);

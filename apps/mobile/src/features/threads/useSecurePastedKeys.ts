@@ -15,6 +15,7 @@ import {
   getComposerDraftSnapshot,
   insertComposerDraftText,
   setComposerContextImporting,
+  type ComposerDraftInsertion,
 } from "../../state/use-composer-drafts";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
@@ -33,6 +34,8 @@ export function useSecurePastedKeys(input: {
   readonly canStore: boolean;
   /** The user can answer this thread's secret requests. */
   readonly canFill: boolean;
+  /** Asks before the edit is in the draft, for an editor that can take an edit back. */
+  readonly asksFirst?: boolean;
 }) {
   const gt = useGT();
   const storeKey = useAtomCommand(serverEnvironment.storePastedSecret, {
@@ -43,15 +46,11 @@ export function useSecurePastedKeys(input: {
   });
   const offering = useRef(false);
 
-  const secure = async (paste: Paste, pasted: string) => {
+  const secure = async (paste: Paste, target: ComposerDraftInsertion) => {
     const { draftKey } = input;
     // The dialog is modal, so a changed draft means the paste is no longer where it landed.
-    if (getComposerDraftSnapshot(draftKey).text !== pasted) return;
-    insertComposerDraftText(draftKey, paste.text, {
-      text: pasted,
-      start: paste.start,
-      end: paste.end,
-    });
+    if (!input.asksFirst && getComposerDraftSnapshot(draftKey).text !== target.text) return;
+    insertComposerDraftText(draftKey, paste.text, target);
     const caret = paste.start + paste.text.length;
     const removed = getComposerDraftSnapshot(draftKey).text;
     const taken = new Set(pastedSecretReferenceFiles(removed).map((ref) => ref.name));
@@ -59,7 +58,7 @@ export function useSecurePastedKeys(input: {
     let failed = false;
     // Holds sends and edits until the references are in, as a context import does; leaving or
     // discarding the draft aborts the operation so a late result stays out of it.
-    const operation = startComposerDraftOperation(draftKey);
+    const operation = startComposerDraftOperation(draftKey, { follows: true });
     setComposerContextImporting(draftKey, true);
     const storeAll = async () => {
       for (const secret of paste.secrets) {
@@ -84,7 +83,7 @@ export function useSecurePastedKeys(input: {
     if (references.length > 0) {
       const before = removed[caret - 1];
       const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
-      insertComposerDraftText(draftKey, `${prefix}${references.join(" ")} `, {
+      insertComposerDraftText(operation.draftKey(), `${prefix}${references.join(" ")} `, {
         text: removed,
         start: caret,
         end: caret,
@@ -98,11 +97,16 @@ export function useSecurePastedKeys(input: {
     }
   };
 
-  /** Call after each editor change with the draft text before and after it. */
-  return (previous: string, next: string) => {
-    if ((!input.canStore && !input.canFill) || offering.current) return;
+  /**
+   * Call after each editor change with the draft text before and after it, or before writing it
+   * when this asks first. True means that the edit holds a key, and is taken care of here.
+   */
+  return (previous: string, next: string): boolean => {
+    if (!input.canStore && !input.canFill) return false;
     const paste = pastedSecretsInEdit(previous, next);
-    if (paste === null) return;
+    if (paste === null) return false;
+    // The editor can report the same paste again before it has taken it back.
+    if (offering.current) return true;
     const [only] = paste.secrets;
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
     if (
@@ -112,6 +116,7 @@ export function useSecurePastedKeys(input: {
       paste.text === "" &&
       fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
     ) {
+      if (input.asksFirst) return true;
       const { draftKey } = input;
       const pasted = next.slice(paste.start, paste.end);
       // The native editor drops an edit made inside its own change event, so remove it a frame
@@ -122,13 +127,16 @@ export function useSecurePastedKeys(input: {
         if (start < 0) return;
         insertComposerDraftText(draftKey, "", { text, start, end: start + pasted.length });
       });
-      return;
+      return true;
     }
-    if (!input.canStore) return;
+    if (!input.canStore) return false;
     offering.current = true;
     const done = () => {
       offering.current = false;
     };
+    const target = input.asksFirst
+      ? { text: previous, start: paste.start, end: paste.end - next.length + previous.length }
+      : { text: next, start: paste.start, end: paste.end };
     const names = paste.secrets.map((secret) => secret.name).join(", ");
     const single = paste.secrets.length === 1;
     void Dialog.confirm({
@@ -138,8 +146,13 @@ export function useSecurePastedKeys(input: {
         : gt`${{ names }} look like API keys. Save them to private files and the chat shows only their names. The agent's commands can read them for 24 hours.`,
       cancelText: gt`Paste as text`,
       confirmText: gt`Save privately`,
-      onCancel: done,
-      onConfirm: () => void secure(paste, next).finally(done),
+      onCancel: () => {
+        done();
+        if (input.asksFirst)
+          insertComposerDraftText(input.draftKey, next.slice(paste.start, paste.end), target);
+      },
+      onConfirm: () => void secure(paste, target).finally(done),
     });
+    return true;
   };
 }

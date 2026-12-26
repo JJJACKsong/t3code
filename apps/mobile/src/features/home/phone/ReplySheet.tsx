@@ -1,12 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { seedUserInputDraftAnswers } from "@t3tools/client-runtime/state/thread-requests";
 import { homeApprovalChoices, homeRequestRef } from "@t3tools/client-runtime/home-overview";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
-import { composerDraftsAtom } from "../../../state/use-composer-drafts";
+import { serverEnvironment } from "../../../state/server";
+import { useEnvironmentScope } from "../../../state/session";
+import { composerContextImportsAtom, composerDraftsAtom } from "../../../state/use-composer-drafts";
 import { userInputDraftsByRequestKeyAtom } from "../../../state/use-selected-thread-requests";
+import { useSecurePastedKeys } from "../../threads/useSecurePastedKeys";
 import type { ReplyTarget } from "./AskCard";
 import { useAnswerLabels } from "../../../components/phone/CardParts";
 import { readHomeReply } from "./homeReplies";
@@ -75,9 +79,27 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
     readonly outcome: TypedReplyOutcome;
   } | null>(null);
   const outcome = last?.target === target ? last.outcome : null;
+  const { environmentId, threadId } = request.thread;
+  const storesKeys = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.pastedSecretFiles === true,
+  );
+  const mayStoreKeys = useAtomValue(
+    serverEnvironment.storePastedSecret.permissionAtom(environmentId),
+  );
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const savingKeys = useAtomValue(composerContextImportsAtom, (all) => all[typed.key] === true);
+  const keepsKeysOut = useSecurePastedKeys({
+    environmentId,
+    threadId,
+    draftKey: typed.key,
+    canStore: canOperate && mayStoreKeys && storesKeys,
+    canFill: canOperate,
+    asksFirst: true,
+  });
   const change = (value: string) => {
     if (outcome !== "sent") setLast(null);
-    typed.store(value);
+    typed.store(keepsKeysOut(text, value) ? text : value);
   };
   const several = request.kind === "question" && request.question.questions.length > 1;
   const send = async () => {
@@ -142,7 +164,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
                 ? labels.refuseAndTell
                 : gt({ context: "button, sends the answers" })`Send`
           }
-          disabled={sending || !written}
+          disabled={sending || savingKeys || !written}
           onPress={() => void send()}
         />
       )}

@@ -552,7 +552,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftKey: composerDraftKey,
     canStore: canAddSecret,
     canFill: props.canOperateThread,
+    asksFirst: phone,
   });
+  const keepsKeysOut = (text: string) => {
+    if (!phone || composerLocked || !ownsActiveDraft()) return false;
+    const { text: previous } = getComposerDraftSnapshot(composerDraftKey);
+    if (!offerToSecurePastedKeys(previous, text)) return false;
+    // Writes nothing new, but what it becomes still goes to what is on screen now.
+    props.onChangeDraftMessage(previous);
+    return true;
+  };
   const [addingSecret, setAddingSecret] = useState<{
     readonly target: ComposerDraftInsertion;
     readonly takenNames: readonly string[];
@@ -1337,6 +1346,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     skills={composerMenu.skills}
                     selection={composerMenu.selection}
                     dictationEdit={voiceInput.dictationEdit}
+                    acceptsText={(text) => !keepsKeysOut(text)}
                     onChangeText={(text) => {
                       perfProbe?.key();
                       // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
@@ -1355,7 +1365,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       }
                       const previous = getComposerDraftSnapshot(composerDraftKey).text;
                       props.onChangeDraftMessage(text);
-                      offerToSecurePastedKeys(previous, text);
+                      if (!phone) offerToSecurePastedKeys(previous, text);
                     }}
                     onSelectionChange={(selection) => {
                       const accepted = acceptedSuggestionRef.current;
@@ -1385,6 +1395,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                           selection: paste.selection,
                           text: paste.text,
                         });
+                        if (keepsKeysOut(insertion.value)) return;
                         const selection = { start: insertion.cursor, end: insertion.cursor };
                         props.onChangeDraftMessage(insertion.value);
                         composerMenu.onSelectionChange(selection);
