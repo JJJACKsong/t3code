@@ -124,8 +124,8 @@ export function notificationRooms(host: string, signal: AbortSignal) {
       const cached = read();
       if (!cached.waiting && cached._tag !== "Initial") appAtomRegistry.refresh(atom);
       const receive = (result: ReturnType<typeof read>) => {
-        if (result !== cached && result._tag === "Success" && !result.waiting)
-          resolve(result.value.rooms);
+        if (result === cached || result.waiting || result._tag === "Initial") return;
+        resolve(result._tag === "Success" ? result.value.rooms : []);
       };
       release = appAtomRegistry.subscribe(atom, receive);
       receive(read());

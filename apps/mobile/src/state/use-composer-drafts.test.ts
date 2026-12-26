@@ -211,6 +211,8 @@ import {
   flushComposerDrafts,
   prepareRoomSend,
   sendRoomDraft,
+  legacyRoomRecipient,
+  redirectLegacyRoomDraft,
   setRoomSelection,
   settleRoomSend,
   getComposerCloudAccountId,
@@ -1872,6 +1874,49 @@ describe("mobile composer drafts", () => {
       [`${retainedEnvironmentId}:thread-local`]: DRAFT,
       "new-task:local-draft": localDraft,
     });
+  });
+
+  it("requires a choice for an old thread recipient and preserves both drafts on collision", async () => {
+    const key = "e:thread";
+    const group = roomChatKey("e", "r");
+    const seat = { seatId: RoomSeatId.make("writer"), environmentId: "other", threadId: "1" };
+    setComposerDraftText(key, "private");
+    expect(legacyRoomRecipient(getComposerDraftSnapshot(key))).toBeUndefined();
+    const file = {
+      type: "file" as const,
+      id: "report",
+      name: "report.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 6,
+      fileUri: "file:///report.pdf",
+      uploadedAttachmentId: "uploaded",
+      uploadEnvironmentId: EnvironmentId.make("e"),
+    };
+    appendComposerDraftAttachments(key, [file]);
+    const attempt = await prepareRoomSend(key, "r", seat.seatId);
+    const draft = getComposerDraftSnapshot(key);
+    expect(legacyRoomRecipient(draft)).toBe(seat.seatId);
+    setComposerDraftText(group, "existing");
+    expect(redirectLegacyRoomDraft(key, draft, group, seat)).toBe(false);
+    expect(getComposerDraftSnapshot(group).text).toBe("existing");
+    expect(getComposerDraftSnapshot(key)).toEqual(draft);
+    setComposerDraftText(group, "");
+    expect(redirectLegacyRoomDraft(key, draft, group, seat)).toBe(true);
+    expect(getComposerDraftSnapshot(group)).toMatchObject({
+      text: "private",
+      attachments: [file],
+      roomSelection: { recipient: seat },
+      roomSend: attempt,
+    });
+    expect(getComposerDraftSnapshot(key).text).toBe("");
+    setRoomSelection(key, { recipient: seat });
+    setComposerDraftText(key, "another");
+    const selected = getComposerDraftSnapshot(key);
+    expect(legacyRoomRecipient(selected)).toBe(seat.seatId);
+    expect(redirectLegacyRoomDraft(key, draft, null)).toBe(false);
+    expect(redirectLegacyRoomDraft(key, selected, null)).toBe(true);
+    expect(legacyRoomRecipient(getComposerDraftSnapshot(key))).toBeUndefined();
+    expect(getComposerDraftSnapshot(key).text).toBe("another");
   });
 
   it("keeps a direct reply through a timeout and settles after navigation without touching another draft", async () => {

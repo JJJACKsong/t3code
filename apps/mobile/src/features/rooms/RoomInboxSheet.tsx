@@ -158,8 +158,7 @@ export function RoomInboxSheet(props: {
   readonly visible: boolean;
   approvals: ReturnType<typeof useRoomApprovals>;
   readonly environmentId: EnvironmentId;
-  readonly threadId?: ThreadId;
-  readonly blocked?: boolean;
+  readonly blocked: boolean;
   readonly detail: ProjectRoomSnapshot | null;
   readonly archivedRoom: ProjectRoomSummary | null;
   readonly onClose: () => void;
@@ -179,7 +178,7 @@ export function RoomInboxSheet(props: {
   const [expanded, setExpanded] = useState(false);
   const [adding, setAdding] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const busy = busyAction !== null || Boolean(props.blocked);
+  const busy = busyAction !== null || props.blocked;
   const [handoffTarget, setHandoffTarget] = useState<ProjectRoomSeatView | null>(null);
   const [handoffNote, setHandoffNote] = useState("");
   const [handoffMode, setHandoffMode] = useState<"handoff" | "clean">("handoff");
@@ -512,7 +511,7 @@ export function RoomInboxSheet(props: {
                     {detail.pendingRequests.map((request) => (
                       <PendingRoomRequestItem
                         key={roomRequestKey(request)}
-                        blocked={Boolean(props.blocked) || isArchived}
+                        blocked={props.blocked || isArchived}
                         approvals={approvals}
                         seats={detail.seats}
                         host={props.environmentId}

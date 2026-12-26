@@ -1,4 +1,5 @@
 import {
+  roomAddress,
   RoomSelection,
   roomDraftBody,
   type RoomSendAttempt,
@@ -2676,18 +2677,64 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
   return settings;
 }
 
-const hasRoomAttachmentsAtom = Atom.family((key: string | null) =>
-  Atom.make((get) => !!key && get(composerDraftAtom(key)).attachments.length > 0),
-);
-export function useHasRoomAttachments(key: string | null) {
-  return useAtomValue(hasRoomAttachmentsAtom(key));
+export function legacyRoomRecipient(draft: ComposerDraft) {
+  return (
+    draft.roomSelection?.reply?.seatId ??
+    draft.roomSelection?.recipient?.seatId ??
+    draft.roomSend?.seatId ??
+    (draft.roomSelection ? "" : undefined)
+  );
 }
 
-const roomSendAtom = Atom.family((key: string | null) =>
-  Atom.make((get) => (key ? get(composerDraftAtom(key)).roomSend : undefined)),
-);
-export function usePendingRoomSend(key: string | null) {
-  return useAtomValue(roomSendAtom(key));
+export function redirectLegacyRoomDraft(
+  key: string,
+  expected: ComposerDraft,
+  destination: string | null,
+  seat?: Parameters<typeof roomAddress>[0],
+) {
+  let changed = false;
+  updateComposerDrafts((current) => {
+    const draft = current[key];
+    if (
+      !draft ||
+      draft.roomSelection !== expected.roomSelection ||
+      draft.roomSend !== expected.roomSend ||
+      draft.text !== expected.text ||
+      draft.attachments !== expected.attachments
+    )
+      return current;
+    if (!destination) {
+      changed = true;
+      return withComposerDraft(current, key, {
+        ...draft,
+        roomSelection: undefined,
+        roomVersion: undefined,
+        roomSend: undefined,
+      });
+    }
+    if (
+      current[destination] ||
+      (draft.roomSend && !draft.roomSelection && seat?.seatId !== draft.roomSend.seatId)
+    )
+      return current;
+    changed = true;
+    return clearComposerDraftContentState(
+      {
+        ...current,
+        [destination]: {
+          text: draft.text,
+          attachments: draft.attachments,
+          ...(draft.context ? { context: draft.context } : {}),
+          roomSelection:
+            draft.roomSelection ?? (seat ? { recipient: roomAddress(seat) } : undefined),
+          roomVersion: draft.roomVersion,
+          roomSend: draft.roomSend,
+        },
+      },
+      key,
+    );
+  });
+  return changed;
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {
