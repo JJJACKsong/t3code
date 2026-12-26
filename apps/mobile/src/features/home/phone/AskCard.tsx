@@ -1,7 +1,6 @@
 import {
   homeApprovalChoices,
   type HomeActiveRequest,
-  type HomeAnswerableRequest,
   type HomeEnvironmentLink,
   type HomeWaitingEntry,
 } from "@t3tools/client-runtime/home-overview";
@@ -23,6 +22,7 @@ import { Pressable } from "react-native";
 import Animated, { type EntryExitAnimationFunction } from "react-native-reanimated";
 
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
+import { useEnvironmentServerConfig } from "../../../state/entities";
 import { useEnvironmentScope } from "../../../state/session";
 import type { FullText } from "./FullTextSheet";
 import { collapse, REFLOW, useEntering } from "./motion";
@@ -35,7 +35,7 @@ import type { HomeRequests } from "./useHomeRequests";
 /** A reply the user types for a request, sent from the sheet. */
 export interface ReplyTarget {
   readonly entry: HomeWaitingEntry;
-  readonly request: HomeAnswerableRequest;
+  readonly request: Exclude<HomeActiveRequest, { kind: "plan" }>;
   /** Set when the reply answers one question of several. */
   readonly questionId?: string;
 }
@@ -74,6 +74,21 @@ export function useWaitingLine(
   if (sinceMs === null || nowMs - sinceMs < 60_000) return gt`${{ name: who }}, just now`;
   const elapsed = formatElapsedDurationLabel(new Date(sinceMs).toISOString(), nowMs, m);
   return gt`${{ name: who }}, waiting ${{ elapsed }}`;
+}
+
+/** What an entry waits for, in a sentence, before or without the request itself. */
+export function useWaitingQuestion(request: HomeWaitingEntry["request"]) {
+  const gt = useGT();
+  switch (request) {
+    case "request":
+      return gt`A guest's message waits for your approval.`;
+    case "action":
+      return gt`One step here only you can do.`;
+    case "plan":
+      return gt`The plan is ready. Take a look?`;
+    default:
+      return gt`It needs an answer from you.`;
+  }
 }
 
 /**
@@ -346,13 +361,17 @@ function Approval(
   );
 }
 
-/** A plan is confirmed where it can be read in full, so the card only leads there. */
+/** The card shows how a plan begins; all of it is in the conversation. */
 function Plan(
   props: AnswerProps & { readonly request: Extract<HomeActiveRequest, { kind: "plan" }> },
 ) {
   const gt = useGT();
   const labels = useAnswerLabels();
-  const { markdown } = props.request.plan;
+  const { entry, request, requests } = props;
+  const { markdown } = request.plan;
+  const startsPlans =
+    useEnvironmentServerConfig(request.thread.environmentId)?.environment.capabilities
+      .planImplement === true;
   const title = proposedPlanTitle(markdown);
   return (
     <>
@@ -365,7 +384,15 @@ function Plan(
         onPress={props.onOpen}
       />
       <CardButtons>
-        <CardButton primary label={labels.open} onPress={props.onOpen} />
+        {startsPlans ? (
+          <CardButton
+            primary
+            label={labels.startPlan}
+            disabled={props.disabled}
+            onPress={() => void requests.confirmPlan(entry, request)}
+          />
+        ) : null}
+        <CardButton primary={!startsPlans} label={labels.open} onPress={props.onOpen} />
       </CardButtons>
     </>
   );
@@ -378,20 +405,10 @@ function Unanswerable(props: {
 }) {
   const gt = useGT();
   const labels = useAnswerLabels();
-  const { request } = props.entry;
+  const asks = useWaitingQuestion(props.entry.request);
   return (
     <>
-      <CardQuestion>
-        {props.loading
-          ? gt`Loading what it asks…`
-          : request === "request"
-            ? gt`A guest's message waits for your approval.`
-            : request === "action"
-              ? gt`One step here only you can do.`
-              : request === "plan"
-                ? gt`The plan is ready. Take a look?`
-                : gt`It needs an answer from you.`}
-      </CardQuestion>
+      <CardQuestion>{props.loading ? gt`Loading what it asks…` : asks}</CardQuestion>
       <CardButtons>
         <CardButton primary label={labels.open} onPress={props.onOpen} />
       </CardButtons>

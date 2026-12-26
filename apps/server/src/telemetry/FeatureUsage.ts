@@ -25,6 +25,7 @@ const COMMAND_FEATURES: {
 } = {
   "message.dispatch": (command) =>
     command.guestMessageId === undefined ? undefined : { feature: "guest_message.send" },
+  "plan.implement": () => ({ feature: "plan.implement" }),
   "checkpoint.rollback": (command) => ({
     feature: "checkpoint.rollback",
     variant: command.restoreFiles === false ? "conversation_only" : "with_files",

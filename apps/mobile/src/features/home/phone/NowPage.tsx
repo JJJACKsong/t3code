@@ -1,5 +1,4 @@
 import {
-  messageHeadline,
   type HomeEnvironmentLink,
   type HomeFinishedEntry,
   type HomeOverview,
@@ -21,7 +20,13 @@ import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { useReduceMotionEnabled } from "../../../lib/appState";
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import type { PendingQueuedTask } from "../../../state/use-pending-new-tasks";
-import { AskCard, entryName, useWaitingLine, type ReplyTarget } from "./AskCard";
+import {
+  AskCard,
+  entryName,
+  useWaitingLine,
+  useWaitingQuestion,
+  type ReplyTarget,
+} from "./AskCard";
 import type { FullText } from "./FullTextSheet";
 import { HomeHero } from "./HomeHero";
 import { HomeRow, ProgressWave, ROW_GAP, SectionTitle } from "./HomeRow";
@@ -32,6 +37,8 @@ import { usePhoneColors } from "./phoneTheme";
 import type { HomeRequests } from "./useHomeRequests";
 
 const PAGE_ROWS = 20;
+/** How long a running thread says that the user just let it go on. */
+const JUST_NOW_MS = 120_000;
 
 export interface NowPageProps {
   readonly overview: HomeOverview;
@@ -177,11 +184,7 @@ function NowContent(props: NowPageProps) {
               <RunningRow
                 key={entry.key}
                 entry={entry}
-                nodded={
-                  requests.nods.has(entry.key) &&
-                  requests.nods.get(entry.key) ===
-                    (entry.thread.source.latestVisibleMessage?.id ?? null)
-                }
+                nodded={props.nowMs - (requests.nods.get(entry.key) ?? 0) < JUST_NOW_MS}
                 project={props.projectName(entry.thread)}
                 nowMs={props.nowMs}
                 first={index === 0 && unsent.length === 0}
@@ -337,22 +340,17 @@ function WaitingRow(props: {
 }) {
   const { entry } = props;
   const line = useWaitingLine(entryName(entry), props.machine, entry.sinceMs, props.nowMs);
+  const asks = useWaitingQuestion(entry.request);
   return (
     <HomeRow
       tone="accent"
       title={line}
-      detail={messageHeadline(entry.thread?.source.latestVisibleMessage?.text ?? "")}
+      detail={entry.thread?.source.replySummary ?? asks}
       first={props.first}
       last={props.last}
       onPress={props.onPress}
     />
   );
-}
-
-/** What the agent last said, in a line; null while it has said nothing since the user did. */
-function agentLine(thread: EnvironmentThreadShell): string | null {
-  const message = thread.source.latestVisibleMessage;
-  return (message?.role === "assistant" && messageHeadline(message.text)) || null;
 }
 
 function RunningRow(props: {
@@ -370,10 +368,13 @@ function RunningRow(props: {
   const colors = usePhoneColors();
   const { entry, project } = props;
   const { thread } = entry;
+  const { replySummary } = thread.source;
+  // The answer is from before this run, so it must not read as what the run came to.
   const line = props.nodded
     ? gt`You just said yes, it is on it`
-    : (agentLine(thread) ??
-      (project === null ? gt`Just started` : gt`${{ project }}, just started`));
+    : replySummary
+      ? gt`Last time: ${{ answer: replySummary }}`
+      : (project ?? gt`On it`);
   const detail = [entry.room?.title, line].filter(Boolean).join(" · ");
   const time =
     entry.startedMs === null
@@ -390,7 +391,7 @@ function RunningRow(props: {
       onPress={props.onPress}
       trailing={
         <>
-          <ProgressWave progressKey={thread.source.latestVisibleMessage?.id ?? ""} />
+          <ProgressWave progressKey={String(thread.source.itemCount)} />
           <PhoneText size={13} inControl color={colors.textMuted}>
             {time}
           </PhoneText>
@@ -414,9 +415,9 @@ function ResultRow(props: {
   const m = useMessages();
   const colors = usePhoneColors();
   const { entry } = props;
-  const said = agentLine(entry.thread);
   const ago = formatRelativeTimeLabel(new Date(entry.finishedMs).toISOString(), m, props.nowMs);
-  const line = entry.outcome === "failed" ? gt`Stopped with an error` : said;
+  const line =
+    entry.outcome === "failed" ? gt`Stopped with an error` : entry.thread.source.replySummary;
   return (
     <HomeRow
       tone="tertiary"

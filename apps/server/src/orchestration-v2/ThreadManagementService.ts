@@ -127,6 +127,7 @@ export function withCreationProvenance(
       return { ...rest, ...provenance };
     }
     case "message.dispatch":
+    case "plan.implement":
     case "runtime-request.respond":
     case "thread.fork":
     case "thread.merge_back":

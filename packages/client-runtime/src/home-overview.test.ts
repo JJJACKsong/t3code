@@ -8,7 +8,6 @@ import {
   homeOpenRequests,
   homeReplyArrived,
   mergeHomeConversations,
-  messageHeadline,
   projectHomeOverview,
   type HomeEnvironmentLink,
 } from "./home-overview.ts";
@@ -392,12 +391,4 @@ it("keeps a member put off for later off the top until it asks something new", (
   expect(first({ hasPendingUserInput: true, pendingUserInputAt: at(3) })).toBe("recent");
   expect(first({ hasPendingUserInput: true, pendingUserInputAt: at(7) })).toBe("member");
   expect(first({ hasPendingApprovals: true })).toBe("member");
-});
-
-it("reads the first line that says something out of a message", () => {
-  expect(messageHeadline("\n---\n## **Done**: see [the PR](https://x.y/1)\nmore")).toBe(
-    "Done: see the PR",
-  );
-  expect(messageHeadline("```ts\nconst a = 1;\n```\n- `a` 写好了")).toBe("a 写好了");
-  expect(messageHeadline("```\nonly code\n```")).toBe("only code");
 });

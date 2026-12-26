@@ -167,6 +167,11 @@ export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
   readonly runtimeMode: RuntimeMode;
 }
 
+export interface ImplementThreadPlanInput extends ThreadCommandInput {
+  readonly planId: PlanId;
+  readonly creationSource?: "web" | "mobile";
+}
+
 export interface SetThreadInteractionModeInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
 }
@@ -860,6 +865,20 @@ export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThread
     });
   },
 );
+
+/** Starts the thread on its plan. The server refuses a plan it already started or replaced. */
+export const implementThreadPlan = Effect.fn("EnvironmentCommands.implementThreadPlan")(function* (
+  input: ImplementThreadPlanInput,
+) {
+  return yield* dispatch({
+    type: "plan.implement",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    planId: input.planId,
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+  });
+});
 
 export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadToolOverrides")(
   function* (input: SetThreadToolOverridesInput) {

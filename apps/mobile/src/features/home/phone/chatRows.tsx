@@ -1,5 +1,5 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { homeRequest, messageHeadline, seatNeedsUser } from "@t3tools/client-runtime/home-overview";
+import { homeRequest, seatNeedsUser } from "@t3tools/client-runtime/home-overview";
 import {
   roomCardSeats,
   type RoomCard,
@@ -168,7 +168,7 @@ function ChatLine(props: {
 
 function ThreadContent(props: ThreadRowFaceContentProps) {
   const { statusLabel, thread } = props;
-  const said = messageHeadline(thread.source.latestVisibleMessage?.text ?? "");
+  const said = thread.source.replySummary ?? "";
   const line = [props.roomTitle, said || statusLabel].filter(Boolean).join(" · ");
   return (
     <ChatLine
@@ -215,7 +215,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
   const colors = usePhoneColors();
   const { card } = props;
   const seat = speakingSeat(card, props.now);
-  const said = messageHeadline(seat.thread?.source.latestVisibleMessage?.text ?? "");
+  const said = seat.thread?.source.replySummary ?? "";
   const detail = !said
     ? card.projectTitles.join(" · ")
     : seat.name

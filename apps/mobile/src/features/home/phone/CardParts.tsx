@@ -72,6 +72,7 @@ export function useAnswerLabels() {
   const gt = useGT();
   return {
     yes: gt({ context: "button, lets the agent go on, this once" })`Go ahead`,
+    startPlan: gt({ context: "button, starts the work the agent's plan describes" })`Do it`,
     no: gt({ context: "button, turns the agent's request down" })`Not now`,
     reply: gt({ context: "button, types an answer to the agent" })`Reply`,
     open: gt({ context: "button, opens the conversation that waits" })`Take a look`,

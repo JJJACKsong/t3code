@@ -6,6 +6,7 @@ import { useAtomValueWhileVisible } from "../home-route-visibility";
 import { watchHomeReplies } from "./homeReplySettlement";
 import {
   answerHomeQuestions,
+  confirmHomePlan,
   decideHomeRequest,
   dismissHomeQuestions,
   homeNodsAtom,
@@ -56,6 +57,7 @@ export function useHomeRequests(
     decide: decideHomeRequest,
     answer: answerHomeQuestions,
     dismiss: dismissHomeQuestions,
+    confirmPlan: confirmHomePlan,
   };
 }
 

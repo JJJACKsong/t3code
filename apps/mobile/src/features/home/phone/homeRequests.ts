@@ -5,7 +5,6 @@ import {
   homeRequest,
   homeRequestRef,
   type HomeActiveRequest,
-  type HomeAnswerableRequest,
   type HomeRequestRef,
   type HomeWaitingEntry,
 } from "@t3tools/client-runtime/home-overview";
@@ -27,6 +26,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
+import { serverEnvironment } from "../../../state/server";
 import { readEnvironmentScope } from "../../../state/session";
 import { environmentShell } from "../../../state/shell";
 import {
@@ -85,6 +85,14 @@ function standingOf(get: Read, ref: HomeRequestRef): RequestAvailability {
   const { thread } = ref;
   const state = liveThread(get, thread);
   if (state === null) return "offline";
+  if (ref.kind === "plan") {
+    if (activeProposedPlan(state.projection)?.planId !== ref.id) return "resolved";
+    return get(serverEnvironment.configValueAtom(thread.environmentId))?.environment.capabilities
+      .planImplement === true &&
+      readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
+      ? "live"
+      : "offline";
+  }
   const asked = [...state.pending.approvals, ...state.pending.userInputs].find(
     (item) => item.requestId === ref.id,
   );
@@ -107,7 +115,7 @@ const standingAtoms = Atom.family((key: string) => {
   const ref = { kind, thread: scopeThreadRef(environmentId, threadId), id };
   return Atom.make((get) => standingOf(get, ref)).pipe(Atom.withLabel("mobile:home-standing"));
 });
-export const homeStandingAtom = (request: HomeAnswerableRequest) =>
+export const homeStandingAtom = (request: HomeActiveRequest) =>
   standingAtoms(refKey(homeRequestRef(request)));
 
 type LoadKey = readonly [EnvironmentId, ThreadId, boolean];
@@ -166,18 +174,19 @@ export const answerDraftKey = ({ thread, id }: HomeRequestRef) =>
 const gate = createRequestGate();
 export const homeSends = { subscribe: gate.subscribe, snapshot: gate.snapshot };
 /** The request each entry's card keeps showing while an answer to it is on its way. */
-export const homeSendingAtom = Atom.make<ReadonlyMap<string, HomeAnswerableRequest>>(
-  new Map(),
-).pipe(Atom.keepAlive, Atom.withLabel("mobile:home-sending"));
-/** The message each thread showed when the user let it go on; the next one replaces the note. */
-export const homeNodsAtom = Atom.make<ReadonlyMap<string, string | null>>(new Map()).pipe(
+export const homeSendingAtom = Atom.make<ReadonlyMap<string, HomeActiveRequest>>(new Map()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:home-sending"),
+);
+/** When the user let each thread go on. */
+export const homeNodsAtom = Atom.make<ReadonlyMap<string, number>>(new Map()).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:home-nods"),
 );
 /** The request whose reply is open in the sheet, where its text stays whatever happens to it. */
 export const shownRequestAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 
-export function showHomeReply(request: HomeAnswerableRequest | null): void {
+export function showHomeReply(request: HomeActiveRequest | null): void {
   appAtomRegistry.set(shownRequestAtom, request === null ? null : refKey(homeRequestRef(request)));
 }
 
@@ -189,15 +198,17 @@ export const run = <W, A, E>(command: AtomCommand<W, A, E>, input: W) =>
   });
 
 /** Whether the machine shows that it took the answer. Follows the thread until released. */
-function followLanding(entry: HomeWaitingEntry, request: HomeAnswerableRequest) {
+function followLanding(entry: HomeWaitingEntry, request: HomeActiveRequest) {
+  /** What the list has the thread wait for; null once it waits for nothing. */
   const listed = (get: Read) => {
     const shell = get(environmentThreadShells.threadShellAtom(entry));
-    return shell === null
-      ? ""
+    const asks = shell === null ? null : homeRequest(shell);
+    return asks === null
+      ? null
       : JSON.stringify([
-          homeRequest(shell),
-          shell.source.pendingRuntimeRequest?.id,
-          shell.pendingSubagentRequest,
+          asks,
+          shell?.source.pendingRuntimeRequest?.id,
+          shell?.pendingSubagentRequest,
         ]);
   };
   const before = listed(read);
@@ -208,7 +219,8 @@ function followLanding(entry: HomeWaitingEntry, request: HomeAnswerableRequest) 
       .get(entry.key)
       ?.requests.some((item) => item.key !== request.key);
     if (get(standing) !== "resolved") return "waits";
-    return others || listed(get) !== before ? "listed" : "taken";
+    const now = listed(get);
+    return others || now === null || now !== before ? "listed" : "taken";
   });
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const stops = [appAtomRegistry.mount(progress)];
@@ -243,7 +255,7 @@ function followLanding(entry: HomeWaitingEntry, request: HomeAnswerableRequest) 
  */
 function submit(
   entry: HomeWaitingEntry,
-  request: HomeAnswerableRequest,
+  request: HomeActiveRequest,
   options: {
     readonly resumes: boolean;
     /** The typed texts that go out, by the key they are stored under. */
@@ -267,8 +279,8 @@ function submit(
           options.onSent?.();
           for (const [reply, text] of typed) takeSentHomeReply(reply, text);
           if (options.resumes) {
-            const said = entry.thread?.source.latestVisibleMessage?.id ?? null;
-            appAtomRegistry.update(homeNodsAtom, (all) => new Map(all).set(entry.key, said));
+            const now = Date.now();
+            appAtomRegistry.update(homeNodsAtom, (all) => new Map(all).set(entry.key, now));
           }
           resolve("sent");
           return await landing.landed();
@@ -356,11 +368,27 @@ export function dismissHomeQuestions(
   });
 }
 
-const typedReplyKey = (request: HomeAnswerableRequest, questionId: string | null) =>
+/** Starts the plan; the machine takes it once, and only while nothing newer replaced it. */
+export function confirmHomePlan(
+  entry: HomeWaitingEntry,
+  request: Extract<HomeActiveRequest, { kind: "plan" }>,
+) {
+  const { environmentId, threadId } = request.thread;
+  return submit(entry, request, {
+    resumes: true,
+    send: () =>
+      run(threadEnvironment.implementPlan, {
+        environmentId,
+        input: { threadId, planId: request.plan.planId, creationSource: "mobile" },
+      }),
+  });
+}
+
+const typedReplyKey = (request: HomeActiveRequest, questionId: string | null) =>
   homeReplyKey(homeRequestRef(request), questionId);
 
 /** The text the sheet shows for a request, and where to store it. */
-export function typedHomeReply(request: HomeAnswerableRequest, questionId: string | null) {
+export function typedHomeReply(request: HomeActiveRequest, questionId: string | null) {
   const key = typedReplyKey(request, questionId);
   return {
     key,

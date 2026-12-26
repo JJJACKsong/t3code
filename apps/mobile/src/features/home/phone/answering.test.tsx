@@ -1,10 +1,6 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
 import { RegistryContext } from "@effect/atom-react";
-import type {
-  HomeActiveRequest,
-  HomeAnswerableRequest,
-  HomeWaitingEntry,
-} from "@t3tools/client-runtime/home-overview";
+import type { HomeActiveRequest, HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
 import {
   EnvironmentId,
   ProjectId,
@@ -18,6 +14,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
+  startsPlans: false,
   flow: {} as Record<string, unknown>,
 }));
 
@@ -93,6 +90,11 @@ vi.mock("../../../components/ComposerAttachmentStrip", () => ({
     ),
 }));
 vi.mock("../../../state/projectClones", () => ({ useProjectClone: () => null }));
+vi.mock("../../../state/entities", () => ({
+  useEnvironmentServerConfig: () => ({
+    environment: { capabilities: { planImplement: mocks.startsPlans } },
+  }),
+}));
 vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../../state/use-remote-environment-registry", () => ({
   useRemoteEnvironmentRuntime: () => ({ connectionState: "connected" }),
@@ -251,7 +253,7 @@ it("names the machine and thread that run the command, and who handed it over", 
   expect(lines()).toContain("Runs on MacBook");
 });
 
-it("shows how a plan starts, and leaves the answer to its conversation", async () => {
+it("starts a plan only on a machine that takes it as one step", async () => {
   using page = mount();
   const plan = {
     kind: "plan",
@@ -260,9 +262,16 @@ it("shows how a plan starts, and leaves the answer to its conversation", async (
     child: null,
     plan: { planId: "p", markdown: "# Ship it\n\nFirst the tests." },
   } as unknown as HomeActiveRequest;
-  await page.render(card(requestsOf(plan)));
-  const labels = [...page.container.querySelectorAll("button")].map((item) => item.textContent);
-  expect(labels.slice(1)).toEqual(["Ship itFirst the tests.", "Take a look"]);
+  const confirmPlan = vi.fn();
+  const labels = () =>
+    [...page.container.querySelectorAll("button")].map((item) => item.textContent).slice(1);
+  await page.render(card(requestsOf(plan, { confirmPlan })));
+  expect(labels()).toEqual(["Ship itFirst the tests.", "Take a look"]);
+  mocks.startsPlans = true;
+  await page.render(card(requestsOf(plan, { confirmPlan })));
+  expect(labels()).toEqual(["Ship itFirst the tests.", "Do it", "Take a look"]);
+  await page.press(page.button("Do it"));
+  expect(confirmPlan).toHaveBeenCalledExactlyOnceWith(entry, plan);
 });
 
 const question = {
@@ -277,7 +286,7 @@ const question = {
 } as unknown as Extract<HomeActiveRequest, { kind: "question" }>;
 
 /** The sheet for a reply that is on its way until `land`. */
-function replySheet(request: HomeAnswerableRequest) {
+function replySheet(request: HomeActiveRequest) {
   let land = (_result: "sent" | "failed") => {};
   const send = () =>
     new Promise<"sent" | "failed">((resolve) => {

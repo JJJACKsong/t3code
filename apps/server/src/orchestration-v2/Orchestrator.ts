@@ -111,6 +111,7 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "@t3tools/shared/proposedPlanText";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
@@ -863,6 +864,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.model-selection.set":
     case "provider-session.detach":
     case "message.dispatch":
+    case "plan.implement":
     case "notification.delivery.accept":
     case "prepared-run.release":
     case "prepared-run.progress":
@@ -1059,6 +1061,24 @@ function threadCreateInitialMessage(
       workspaceStrategy === undefined
         ? { type: "start_immediately" }
         : { type: "defer_start", workspaceStrategy },
+    createdBy: command.createdBy,
+    creationSource: command.creationSource,
+  };
+}
+
+function planImplementationMessage(
+  command: Extract<OrchestrationV2Command, { readonly type: "plan.implement" }>,
+  markdown: string,
+): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> {
+  return {
+    type: "message.dispatch",
+    commandId: command.commandId,
+    threadId: command.threadId,
+    messageId: MessageId.make(command.commandId),
+    text: `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown.trim()}`,
+    attachments: [],
+    sourcePlanRef: { threadId: command.threadId, planId: command.planId },
+    dispatchMode: { type: "start_immediately" },
     createdBy: command.createdBy,
     creationSource: command.creationSource,
   };
@@ -19089,6 +19109,78 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return parentRunId;
   });
 
+  const dispatchPlanImplement = Effect.fn("Orchestrator.dispatchPlanImplement")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "plan.implement" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const refuse = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const thread = yield* refuseNativeSubagentMessage(command);
+    yield* refuseMovedThread(command, thread.handoff);
+    const { runs, plans, turnItems } = yield* loadProjectionForCommand(
+      command,
+      ["runs", "plans", "turnItems"],
+      {
+        runStatuses: ["preparing", "starting", "running", "waiting"],
+        turnItemTypes: ["proposed_plan"],
+      },
+    );
+    const proposed = new Map(
+      plans.flatMap((plan) =>
+        plan.kind === "proposed_plan" && plan.status !== "superseded" ? [[plan.id, plan]] : [],
+      ),
+    );
+    const plan = proposed.get(command.planId);
+    if (plan?.status !== "active") {
+      return yield* refuse(`Proposed plan ${command.planId} is not active.`);
+    }
+    // Plan ids cannot order plans; their timeline rows can.
+    const newest = turnItems.findLast(
+      (item) => item.type === "proposed_plan" && proposed.has(item.planId),
+    );
+    if (newest?.type === "proposed_plan" && newest.planId !== plan.id) {
+      return yield* refuse(`Proposed plan ${command.planId} was replaced by a newer plan.`);
+    }
+    if (runs.some(isLiveRun)) {
+      return yield* refuse(`Thread ${command.threadId} is still working.`);
+    }
+    if (thread.interactionMode !== "default") {
+      yield* dispatchThreadMutation(
+        {
+          type: "thread.interaction-mode.set",
+          commandId: command.commandId,
+          threadId: command.threadId,
+          interactionMode: "default",
+        },
+        events,
+        effects,
+      );
+    }
+    for (const older of proposed.values()) {
+      if (older.id === plan.id || older.status !== "active") continue;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "plan.updated",
+        threadId: command.threadId,
+        ...(older.runId === null ? {} : { runId: older.runId }),
+        nodeId: older.nodeId,
+        occurredAt: yield* DateTime.now,
+        payload: { ...older, status: "superseded" },
+      });
+    }
+    const message = planImplementationMessage(command, plan.markdown);
+    const cancelUnsettledEffects = yield* dispatchMessage(message, events, effects);
+    yield* recordSubagentFollowup(message, events).pipe(mapDispatchError(command));
+    return cancelUnsettledEffects;
+  });
+
   const dispatchUnsupported = (command: OrchestrationV2ServerCommand) =>
     Effect.fail(
       new OrchestratorDispatchError({
@@ -19506,6 +19598,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }
+      case "plan.implement":
+        cancelUnsettledEffects = yield* dispatchPlanImplement(command, events, effects);
+        break;
       case "notification.delivery.accept":
         updateDelegatedCompletionOnlyRunId = yield* dispatchNotificationAccepted(command, events);
         break;
@@ -19919,6 +20014,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
       command.type === "message.dispatch" ||
+      command.type === "plan.implement" ||
       command.type === "queued-message.promote-to-steer" ||
       command.type === "thread.delete"
     ) {
@@ -19961,12 +20057,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A steer follow-up takes its place first and starts the queue after it commits. A send that
     // beats the run-end reaction places the ended run's unread steers before it starts anything.
     if (
-      command.type === "message.dispatch" &&
-      command.restartContinuationOfRunId === undefined &&
-      command.steerFollowUpOfRunId === undefined &&
-      (command.dispatchMode.type === "start_immediately" ||
-        command.dispatchMode.type === "queue_after_active" ||
-        command.dispatchMode.type === "defer_start")
+      command.type === "plan.implement" ||
+      (command.type === "message.dispatch" &&
+        command.restartContinuationOfRunId === undefined &&
+        command.steerFollowUpOfRunId === undefined &&
+        (command.dispatchMode.type === "start_immediately" ||
+          command.dispatchMode.type === "queue_after_active" ||
+          command.dispatchMode.type === "defer_start"))
     ) {
       yield* mapDispatchError(command)(
         requeueUnreadSteers(command.threadId).pipe(
@@ -20442,6 +20539,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         mayStartSubagentFollowup(message)
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
+      );
+    if (command.type === "plan.implement")
+      return yield* messageIntake.withLock(
+        command.threadId,
+        withSubagentParentLock(command.threadId, dispatch),
       );
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"

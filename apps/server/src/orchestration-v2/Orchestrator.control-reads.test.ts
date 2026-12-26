@@ -1120,6 +1120,121 @@ it.effect("implements a proposed plan that the command projection leaves out", (
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("starts the newest plan once, whoever confirms it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:confirm-plan");
+    const older = PlanId.make("plan:z-older");
+    const newer = PlanId.make("plan:a-newer");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-confirm-plan"),
+      threadId,
+      projectId: ProjectId.make("project:confirm-plan"),
+      title: "Plan",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "mobile",
+    });
+    for (const [index, planId] of [older, newer].entries()) {
+      const nodeId = NodeId.make(`node:confirm-plan:${index}`);
+      yield* projections.apply({
+        id: EventId.make(`confirm-plan:plan:${index}`),
+        type: "plan.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: planId,
+          threadId,
+          runId: null,
+          nodeId,
+          kind: "proposed_plan",
+          status: "active",
+          markdown: `# Plan ${index}\n`,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`confirm-plan:item:${index}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`turn-item:confirm-plan:${index}`),
+          threadId,
+          runId: null,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: index + 1,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "proposed_plan",
+          planId,
+          markdown: `# Plan ${index}\n`,
+          streaming: false,
+        },
+      });
+    }
+    const confirm = (planId: PlanId, commandId: string) =>
+      orchestrator.dispatch({
+        type: "plan.implement",
+        commandId: CommandId.make(commandId),
+        threadId,
+        planId,
+        createdBy: "user",
+        creationSource: "mobile",
+      });
+    const state = Effect.gen(function* () {
+      const { thread, runs, messages } = yield* projections.getThreadProjection(threadId);
+      return {
+        mode: thread.interactionMode,
+        plans: [
+          (yield* projections.getPlan(threadId, older))?.status,
+          (yield* projections.getPlan(threadId, newer))?.status,
+        ],
+        runs: runs.length,
+        asked: messages.map((message) => message.text),
+      };
+    });
+
+    assert.match(
+      String((yield* Effect.flip(confirm(older, "confirm-older"))).cause),
+      /replaced by a newer plan/,
+    );
+    assert.deepEqual(yield* state, {
+      mode: "plan",
+      plans: ["active", "active"],
+      runs: 0,
+      asked: [],
+    });
+    const started = {
+      mode: "default",
+      plans: ["superseded", "completed"],
+      runs: 1,
+      asked: ["PLEASE IMPLEMENT THIS PLAN:\n# Plan 1"],
+    } as const;
+    const first = yield* confirm(newer, "confirm-newer");
+    assert.deepStrictEqual<unknown>(yield* state, started);
+    assert.equal((yield* confirm(newer, "confirm-newer")).sequence, first.sequence);
+    assert.match(
+      String((yield* Effect.flip(confirm(newer, "confirm-elsewhere"))).cause),
+      /is not active/,
+    );
+    assert.deepStrictEqual<unknown>(yield* state, started);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("settles only the stopped run's background work, once", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

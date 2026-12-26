@@ -313,18 +313,22 @@ export interface HomeProposedPlan {
   readonly markdown: string;
 }
 
-/** The plan a thread waits to have confirmed. */
+/** The plan a thread waits to have confirmed: the newest it wrote, unless it was dealt with. */
 export function activeProposedPlan(
   projection: Pick<OrchestrationV2ThreadProjection, "plans" | "visibleTurnItems">,
 ): HomeProposedPlan | null {
+  // Plan ids cannot order plans; their timeline rows can.
+  const written = projection.visibleTurnItems.findLast(
+    ({ item }) => item.type === "proposed_plan",
+  )?.item;
   const plan = projection.plans.findLast(
-    (item) => item.kind === "proposed_plan" && item.status === "active",
+    (item) =>
+      item.kind === "proposed_plan" &&
+      item.status === "active" &&
+      (written?.type !== "proposed_plan" || item.id === written.planId),
   );
   if (plan?.kind !== "proposed_plan") return null;
   if (!plan.detailInTurnItem) return { planId: plan.id, markdown: plan.markdown };
-  const written = projection.visibleTurnItems.findLast(
-    ({ item }) => item.type === "proposed_plan" && item.planId === plan.id,
-  )?.item;
   return written?.type === "proposed_plan" ? { planId: plan.id, markdown: written.markdown } : null;
 }
 
@@ -378,20 +382,20 @@ export function homeOpenRequests(input: {
   ];
 }
 
-/** What can be answered from a home card. A plan is confirmed in its conversation. */
-export type HomeAnswerableRequest = Exclude<HomeActiveRequest, { kind: "plan" }>;
-
 /** Names a request without what it asks, so it can still be named once it is gone. */
 export interface HomeRequestRef {
-  readonly kind: HomeAnswerableRequest["kind"];
+  readonly kind: HomeActiveRequest["kind"];
   readonly thread: ScopedThreadRef;
   readonly id: string;
 }
 
-export function homeRequestRef(request: HomeAnswerableRequest): HomeRequestRef {
+export function homeRequestRef(request: HomeActiveRequest): HomeRequestRef {
   const { kind, thread } = request;
-  const { requestId } = kind === "approval" ? request.approval : request.question;
-  return { kind, thread, id: requestId };
+  const id =
+    kind === "plan"
+      ? request.plan.planId
+      : (kind === "approval" ? request.approval : request.question).requestId;
+  return { kind, thread, id };
 }
 
 /** Whether the machine has this reply, for a send whose outcome never arrived. */
@@ -489,30 +493,4 @@ export function mergeHomeConversations<
   return ranked
     .sort((a, b) => a.rank - b.rank || (a.rank === 1 ? 0 : newestFirst(a.activityMs, b.activityMs)))
     .map((entry) => entry.conversation);
-}
-
-const FENCE = /^\s*(```|~~~)/;
-
-/** The first line of a message that says something, without its markdown. */
-export function messageHeadline(text: string): string {
-  let fenced = false;
-  let code = "";
-  for (const line of text.split("\n")) {
-    if (FENCE.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) {
-      code ||= line.trim();
-      continue;
-    }
-    const plain = line
-      .replace(/^\s*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+)+/, "")
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/(\*\*|__|~~|`)(.+?)\1/g, "$2")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (/[\p{L}\p{N}]/u.test(plain)) return plain;
-  }
-  return code;
 }
