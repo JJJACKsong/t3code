@@ -669,7 +669,7 @@ it("reuses a persisted room request only for the same unsent draft", () => {
   expect(roomSendAttempt(undefined, input, () => "two").id).not.toBe(first.id);
 });
 
-it("allows only one in-flight room send and replaces a rejected id only on mismatch", () => {
+it("allows only one in-flight room send and replaces the id after a definitive rejection", () => {
   const finish = beginRoomSend("draft");
   expect(beginRoomSend("draft")).toBeNull();
   finish?.();
@@ -685,6 +685,9 @@ it("allows only one in-flight room send and replaces a rejected id only on misma
     ownsRoomSend({ roomSend: attempt, roomVersion: "other" }, attempt.id, attempt.version),
   ).toBe(false);
   expect(retryAfterRoomMismatch(attempt, { code: "conflict" }, () => "next")).toBe(attempt);
+  expect(retryAfterRoomMismatch(attempt, { deliveryFailed: true }, () => "next").id).toBe(
+    "room_send:next",
+  );
   expect(retryAfterRoomMismatch(attempt, { requestMismatch: true }, () => "next")).toEqual({
     ...attempt,
     id: "room_send:next",

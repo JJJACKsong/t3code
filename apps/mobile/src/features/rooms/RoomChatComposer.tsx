@@ -134,7 +134,7 @@ export function RoomChatComposer(props: {
       });
     } catch (error) {
       const id = getComposerDraftSnapshot(key).roomSend?.id;
-      if (id && attachments) setFailure({ id, message: m(roomAttachmentFailure(error)) });
+      if (id) setFailure({ id, message: m(roomAttachmentFailure(error)) });
       props.outgoing(null);
     }
   };

@@ -42,7 +42,10 @@ export const roomOfflineMessage = msg(
   "The other machine is offline. Try again when it reconnects.",
 );
 export function roomAttachmentFailure(error: unknown) {
-  const detail = error instanceof Error ? error.message : String(error);
+  const detail =
+    typeof error === "object" && error !== null && "message" in error
+      ? String(error.message)
+      : String(error);
   if (detail.includes("upgrade"))
     return msg("Update T3 Code on the other machine before sending attachments.");
   if (detail.includes("offline")) return roomOfflineMessage;
@@ -51,6 +54,7 @@ export function roomAttachmentFailure(error: unknown) {
     return msg("Attachment unavailable. Choose the file again.");
   if (detail.includes("upload"))
     return msg("Attachment upload failed. Your draft was kept. Try again.");
+  if (requiresNewRoomRequest(error)) return msg("Failed");
   return msg("Delivery unconfirmed. Retry this message.");
 }
 
@@ -941,14 +945,14 @@ export function retryAfterRoomMismatch(
   error: unknown,
   newId: () => string,
 ) {
-  return isRoomSendMismatch(error) ? { ...attempt, id: `room_send:${newId()}` } : attempt;
+  return requiresNewRoomRequest(error) ? { ...attempt, id: `room_send:${newId()}` } : attempt;
 }
-function isRoomSendMismatch(error: unknown) {
+function requiresNewRoomRequest(error: unknown) {
   return (
     typeof error === "object" &&
     error !== null &&
-    "requestMismatch" in error &&
-    error.requestMismatch === true
+    (("requestMismatch" in error && error.requestMismatch === true) ||
+      ("deliveryFailed" in error && error.deliveryFailed === true))
   );
 }
 

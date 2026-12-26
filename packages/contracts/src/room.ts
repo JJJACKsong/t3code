@@ -279,6 +279,9 @@ export const ProjectRoomEntry = Schema.Struct({
   fromHandle: Schema.String,
   toHandles: Schema.Array(Schema.String),
   queuedHandles: Schema.optional(Schema.Array(Schema.String)),
+  failures: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ handle: Schema.String, message: Schema.String })),
+  ),
   failedHandles: Schema.optional(Schema.Array(Schema.String)),
   wokenHandles: Schema.Array(Schema.String),
   proposedWakeHandles: Schema.Array(Schema.String),
@@ -652,6 +655,7 @@ export const ProjectRoomHandoffSeatResult = Schema.Struct({
 export type ProjectRoomHandoffSeatResult = typeof ProjectRoomHandoffSeatResult.Type;
 
 export class ProjectRoomError extends Schema.TaggedError<ProjectRoomError>()("ProjectRoomError", {
+  deliveryFailed: Schema.optional(Schema.Boolean),
   requestMismatch: Schema.optional(Schema.Boolean),
   code: Schema.Literals([
     "not_found",

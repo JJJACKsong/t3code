@@ -3405,7 +3405,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           toastManager.add({
             type: "error",
             title: m(msg("Failed to send message.")),
-            ...(attempt.payload.length > 0 && retry === attempt
+            ...(attempt.payload.length > 0
               ? {
                   description: m(roomAttachmentFailure(failureCause)),
                 }

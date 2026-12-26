@@ -232,32 +232,28 @@ export function roomAttachmentId(id: string) {
   return id.replace(/^pending-/i, "room-");
 }
 
-// Only links created by active attempts are disposable. A single committed or
-// ambiguous send protects a shared link even if another concurrent send fails.
-const pendingRoomLinks = new Map<string, number>();
+// Retention and settlement are serialized with the room history transaction.
 export function roomLinkClaim() {
   const paths = new Set<string>();
-  const finish = (rollback: boolean) =>
-    Effect.sync(() => {
-      for (const path of paths) {
-        const count = pendingRoomLinks.get(path);
-        if (!count) continue;
-        if (rollback && count > 1) pendingRoomLinks.set(path, count - 1);
-        else {
-          pendingRoomLinks.delete(path);
-          if (rollback) NodeFS.rmSync(path, { force: true });
-        }
-      }
-      paths.clear();
-    });
-  return { paths, keep: finish(false), release: finish(true) };
+  return {
+    paths,
+    release: Effect.sync(() => {
+      for (const path of paths) NodeFS.rmSync(path, { force: true });
+    }),
+  };
+}
+
+export function releaseRoomAttachment(attachmentsDir: string, attachment: ChatAttachment) {
+  if (parseThreadSegmentFromAttachmentId(attachment.id) !== "room") return;
+  const path = resolveAttachmentPath({ attachmentsDir, attachment });
+  if (path) NodeFS.rmSync(path, { force: true });
 }
 
 // Room history outlives the pending sweep. Keep a stable link even when a retry gets new peer ids.
 export function roomAttachment(
   attachmentsDir: string,
   attachment: ChatAttachment,
-  claim: ReturnType<typeof roomLinkClaim> | undefined,
+  claim: ReturnType<typeof roomLinkClaim>,
 ) {
   if (parseThreadSegmentFromAttachmentId(attachment.id) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
     return null;
@@ -277,13 +273,8 @@ export function roomAttachment(
       !matches(source)
     )
       return null;
-    if (!claim) return attachment;
     NodeFS.linkSync(source, path);
-    pendingRoomLinks.set(path, 0);
-  }
-  if (claim && pendingRoomLinks.has(path) && !claim.paths.has(path)) {
     claim.paths.add(path);
-    pendingRoomLinks.set(path, (pendingRoomLinks.get(path) ?? 0) + 1);
   }
   return retained;
 }
