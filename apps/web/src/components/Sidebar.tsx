@@ -302,6 +302,7 @@ import {
   visibleThreadKeys,
   type SidebarVisibleThreadRow,
 } from "./sidebar/sidebarVisibleRows.logic";
+import { MachinesButton } from "../machines/MachinesButton";
 import { SidebarTaskboardHeaderButton } from "../taskboard/SidebarTaskboardNavItem";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
@@ -3979,7 +3980,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             >
               <SidebarThreadHeader
                 originFilter={originFilter}
-                taskboard={<SidebarTaskboardHeaderButton />}
+                taskboard={
+                  <>
+                    <MachinesButton />
+                    <SidebarTaskboardHeaderButton />
+                  </>
+                }
                 hasProjects={projects.length > 0 || excludedEnvironmentIds.size > 0}
                 projectScope={
                   <SidebarProjectScopeMenu

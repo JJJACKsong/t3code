@@ -15,6 +15,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { CloudEnvironmentRows, ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
@@ -96,6 +97,13 @@ export function EnvironmentsScreen() {
         background={theme.screen}
         {...(signedIn ? { refreshControl: { refreshing, onRefresh: refresh } } : {})}
       >
+        <Pressable
+          layout={{ padding: 14, marginBottom: 16 }}
+          style={{ background: theme.groupedCard, cornerRadius: 16 }}
+          onPress={() => navigation.push("Machines", undefined)}
+        >
+          <Text color={theme.primary}>{m(msg("Machine load"))}</Text>
+        </Pressable>
         {pinned.length > 0 ? (
           <View key="pinned" layout={{ gap: 12, paddingBottom: local.length > 0 ? 20 : 0 }}>
             <Text
