@@ -54,6 +54,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import {
@@ -197,6 +198,7 @@ import {
   type ColorValue,
   useWindowDimensions,
   View,
+  type ViewStyle,
   type ViewInstance,
 } from "react-native";
 import { Image as ExpoImage } from "expo-image";
@@ -404,11 +406,9 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import {
   environmentThreadDetails,
   environmentThreadShells,
-  threadEnvironment,
   threadFamilies,
 } from "../../state/threads";
 import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import {
   fileRoutePathSegments,
@@ -451,6 +451,12 @@ import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
+import {
+  PendingProcessPill,
+  PROCESS_PILL_ROW_HEIGHT,
+  ThreadProcessPill,
+} from "./ThreadProcessPill";
+import { useRunFoldToggle } from "./useRunFoldToggle";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
 // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
@@ -473,7 +479,30 @@ const TURN_FOLD_HEIGHT = 42;
 const REFLOW_ANCHOR_TTL_MS = 1_000;
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
-const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
+interface UserBubbleLook {
+  /** How much of the column it may take. */
+  readonly share: number;
+  readonly corners: ViewStyle;
+  readonly paddingHorizontal: number;
+  readonly paddingVertical: number;
+}
+const USER_BUBBLE: UserBubbleLook = {
+  share: 0.85,
+  corners: { borderRadius: 20 },
+  paddingHorizontal: 3.5 * 3.5,
+  paddingVertical: 2.5 * 3.5,
+};
+const PHONE_USER_BUBBLE: UserBubbleLook = {
+  share: 0.82,
+  corners: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderBottomLeftRadius: 22,
+    borderBottomRightRadius: 6,
+  },
+  paddingHorizontal: 16,
+  paddingVertical: 11,
+};
 const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
 // Virtualization remounts old rows; only newly created content should replay an entrance.
 const FRESH_ENTRY_WINDOW_MS = 3_000;
@@ -1928,6 +1957,7 @@ function ThreadAutomationMessageRow(props: {
   readonly timestampLabel: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
+  readonly bubble: UserBubbleLook;
   readonly bubbleColor: ColorValue;
   readonly bubbleMaxWidth: number | "85%";
   readonly contentMaxWidth: number;
@@ -1953,8 +1983,9 @@ function ThreadAutomationMessageRow(props: {
   return (
     <View className="mb-2 items-end">
       <View
-        className="min-w-0 rounded-[20px]"
+        className="min-w-0"
         style={{
+          ...props.bubble.corners,
           backgroundColor: props.bubbleColor,
           maxWidth: props.bubbleMaxWidth,
           ...(props.expanded ? { width: props.bubbleMaxWidth } : null),
@@ -1995,7 +2026,12 @@ function ThreadAutomationMessageRow(props: {
           />
         </Pressable>
         {props.expanded ? (
-          <View className="px-3.5 pb-2.5">
+          <View
+            style={{
+              paddingHorizontal: props.bubble.paddingHorizontal,
+              paddingBottom: props.bubble.paddingVertical,
+            }}
+          >
             <MarkdownImageAvailableWidthContext value={props.contentMaxWidth}>
               <UserMessageContent
                 text={props.text}
@@ -2104,33 +2140,13 @@ function RunFoldButton({
   iconColor: ColorValue;
 }) {
   const gt = useGT();
-  const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
-  const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
-  const [failed, setFailed] = useState(false);
-  const load = () => {
-    if (!anchorsKey) return;
-    void Promise.all(
-      anchorsKey
-        .split("\n")
-        .map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
-    ).then((results) =>
-      setFailed(
-        results.some((result) => result._tag === "Failure" || result.value._tag === "error"),
-      ),
-    );
-  };
-  const loadOnExpand = useEffectEvent(load);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restored expanded folds load their deferred server history on mount.
-  useEffect(() => {
-    if (entry.expanded && anchorsKey && environmentId && threadId) loadOnExpand();
-  }, [entry.expanded, anchorsKey, environmentId, threadId]);
-  const error = anchorsKey && failed ? gt`Couldn't load work. Tap to retry.` : null;
-  const loading = entry.expanded && anchorsKey !== "" && !failed;
-  const toggle = () => {
-    setFailed(false);
-    if (error && entry.expanded) load();
-    else onToggle(entry.runId);
-  };
+  const { loadFailed, loading, toggle } = useRunFoldToggle({
+    entry,
+    environmentId,
+    threadId,
+    onToggle,
+  });
+  const error = loadFailed ? gt`Couldn't load work. Tap to retry.` : null;
 
   return (
     <View className="min-w-0 flex-1">
@@ -2382,6 +2398,8 @@ function renderFeedEntry(
     readonly reviewCommentBubbleWidth: number;
     readonly themeAppearance: "light" | "dark";
     readonly duoColumns: boolean;
+    readonly phone: boolean;
+    readonly bubble: UserBubbleLook;
     readonly userBubbleMaxWidth: number;
     readonly markdownContentWidth: number;
     readonly contentWidth: number;
@@ -2413,6 +2431,13 @@ function renderFeedEntry(
   }
 
   if (entry.type === "pending-fold") {
+    if (props.phone) {
+      return (
+        <PendingProcessPill>
+          {m(msg({ context: "message not yet sent" })`Pending`)}
+        </PendingProcessPill>
+      );
+    }
     return (
       <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
         <View
@@ -2447,6 +2472,30 @@ function renderFeedEntry(
           : m(
               msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
             );
+    const setupChip =
+      props.worktreeSetup && entry.id === props.setupFoldRowId ? (
+        <WorktreeSetupFoldChip
+          {...props.worktreeSetup}
+          detailsOpen={props.setupDetailsOpen}
+          onOpenDetails={props.onOpenSetupDetails}
+        />
+      ) : null;
+    if (props.phone) {
+      return (
+        <ThreadProcessPill
+          key={entry.id}
+          entry={entry}
+          work={entry.work}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          onToggle={props.onToggleTurnFold}
+          onOpenAgents={props.onOpenAgents}
+          agentsLabel={agentsLabel}
+        >
+          {setupChip}
+        </ThreadProcessPill>
+      );
+    }
     return (
       <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
         {entry.agentsOnly ? null : entry.workingSince && !entry.agents ? (
@@ -2482,13 +2531,7 @@ function renderFeedEntry(
             <SymbolView name="chevron.right" size={12} tintColor={iconSubtleColor} />
           </Pressable>
         ) : null}
-        {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
-          <WorktreeSetupFoldChip
-            {...props.worktreeSetup}
-            detailsOpen={props.setupDetailsOpen}
-            onOpenDetails={props.onOpenSetupDetails}
-          />
-        ) : null}
+        {setupChip}
       </View>
     );
   }
@@ -2817,9 +2860,10 @@ function renderFeedEntry(
           timestampLabel={props.formatMessageTime(message.createdAt)}
           expanded={props.expandedWorkRows[rowId] ?? false}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+          bubble={props.bubble}
           bubbleColor={userBubbleColor}
           bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
-          contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+          contentMaxWidth={props.userBubbleMaxWidth - props.bubble.paddingHorizontal * 2}
           iconSubtleColor={iconSubtleColor}
           markdownStyles={markdownStyles.user}
           reviewCommentColors={props.reviewCommentColors}
@@ -2838,7 +2882,7 @@ function renderFeedEntry(
     }
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
-      const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
+      const bubbleContentMaxWidth = props.userBubbleMaxWidth - props.bubble.paddingHorizontal * 2;
       const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
       const senderRef =
@@ -2950,8 +2994,9 @@ function renderFeedEntry(
           ) : null}
           {hasBubble ? (
             <View
-              className="min-w-0 rounded-[20px]"
+              className="min-w-0"
               style={{
+                ...props.bubble.corners,
                 backgroundColor: voiceOnly ? undefined : userBubbleColor,
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
@@ -2963,7 +3008,9 @@ function renderFeedEntry(
                       : null),
               }}
             >
-              {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+              {presentation.attribution === "guest" ? (
+                <GuestBubbleTint corners={props.bubble.corners} />
+              ) : null}
               {foldRowId !== null ? (
                 <AgentMessageFoldHeader
                   environmentId={senderRef?.environmentId ?? props.environmentId}
@@ -2982,8 +3029,15 @@ function renderFeedEntry(
               ) : null}
               {bubbleBodyVisible ? (
                 <View
-                  className={
-                    voiceOnly ? "gap-2" : cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")
+                  className="gap-2"
+                  style={
+                    voiceOnly
+                      ? undefined
+                      : {
+                          paddingHorizontal: props.bubble.paddingHorizontal,
+                          paddingTop: foldRowId === null ? props.bubble.paddingVertical : 0,
+                          paddingBottom: props.bubble.paddingVertical,
+                        }
                   }
                 >
                   {pendingBubbleAttachments.map((attachment) =>
@@ -3550,6 +3604,7 @@ function useThreadFeedPresentation(
   expandedTurnIds: ReadonlySet<RunId>,
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
+  phone: boolean,
 ) {
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
@@ -3574,6 +3629,7 @@ function useThreadFeedPresentation(
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
+        summarizesWork: phone,
       },
       messages,
       locale,
@@ -3717,6 +3773,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
+  const phone = useAndroidPhone();
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
   const openPullRequest = useOpenPullRequest();
   const navigation = useNavigation();
@@ -3861,9 +3918,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     minimumPadding: horizontalPadding,
   });
   const contentWidth = Math.max(0, usableViewportWidth - contentHorizontalPadding * 2);
-  const userBubbleMaxWidth = contentWidth * 0.85;
+  const bubble = phone ? PHONE_USER_BUBBLE : USER_BUBBLE;
+  const userBubbleMaxWidth = contentWidth * bubble.share;
   const markdownContentWidth = Math.max(0, contentWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2);
-  const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
+  const reviewCommentBubbleWidth = Math.min(Math.max(280, userBubbleMaxWidth), contentWidth);
   const barInset = useBarInset();
   const columnTopInset = useContentTopInset();
   const bottomContentInset = props.contentBottomInset ?? 18;
@@ -4669,6 +4727,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     expandedTurnIds,
     expandedWorkGroups,
     revealedMessageId,
+    phone,
   );
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
@@ -5287,7 +5346,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (entry.type === "pending-fold") {
       return workRowSizing.fixedRowHeight === undefined
         ? undefined
-        : resolveThreadFeedFixedItemSize("run-fold");
+        : phone
+          ? PROCESS_PILL_ROW_HEIGHT
+          : resolveThreadFeedFixedItemSize("run-fold");
     }
     if (entry.type === "html-render") {
       return htmlRenderRowHeight(htmlRenderFrameHeight(entry.render, contentWidth));
@@ -5297,7 +5358,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
-        if (entry.agents || entry.agentsOnly || entry.deferredWorkItemIds?.length) return undefined;
+        if (entry.agents || entry.agentsOnly) return undefined;
+        if (phone) return entry.id === setupFoldRowId ? undefined : PROCESS_PILL_ROW_HEIGHT;
+        if (entry.deferredWorkItemIds?.length) return undefined;
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
         return entry.thought || entry.streamingThoughtItemId ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
@@ -5473,6 +5536,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             reviewCommentBubbleWidth,
             themeAppearance,
             duoColumns,
+            phone,
+            bubble,
             userBubbleMaxWidth,
             markdownContentWidth,
             contentWidth,

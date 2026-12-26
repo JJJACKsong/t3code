@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { View } from "react-native";
+import { View, type ViewStyle } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 
@@ -21,9 +21,13 @@ export function GuestMessageName(props: { readonly name: string }) {
  * First child of a sent guest bubble. Over the bubble color it gives the web's 14% fuchsia mix,
  * which every theme gets without a per-theme token.
  */
-export function GuestBubbleTint() {
+export function GuestBubbleTint(props: { readonly corners: ViewStyle }) {
   return (
-    <View pointerEvents="none" className="absolute inset-0 rounded-[20px] bg-fuchsia-500/14" />
+    <View
+      pointerEvents="none"
+      className="absolute inset-0 bg-fuchsia-500/14"
+      style={props.corners}
+    />
   );
 }
 

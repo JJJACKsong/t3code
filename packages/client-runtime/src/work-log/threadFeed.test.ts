@@ -1347,6 +1347,68 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
+  it("tells what a turn did on its fold, and folds a running turn as well", () => {
+    const broken = {
+      ...command(),
+      id: TurnItemId.make("item-broken"),
+      status: "failed" as const,
+      exitCode: 1,
+    };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      projected(broken, 2),
+      projected(assistantMessage(), 3),
+      projected(
+        {
+          ...command("2026-06-20T00:00:04.000Z"),
+          id: TurnItemId.make("item-running"),
+          input: "npm test",
+          status: "running",
+          completedAt: null,
+        },
+        4,
+      ),
+    ]);
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const running = { runId, status: "running" as const, startedAt, completedAt: null };
+    const display = {
+      toolCallVisibility: "showAll" as const,
+      revealedMessageId: null,
+      summarizesWork: true,
+    };
+    const present = (latestRun: ThreadFeedLatestRun, expanded: ReadonlySet<RunId>) =>
+      deriveThreadFeedPresentation(
+        feed,
+        latestRun,
+        expanded,
+        new Set(),
+        latestRun.status === "running" ? startedAt : null,
+        false,
+        undefined,
+        display,
+      );
+
+    const live = present(running, new Set());
+    expect(live.map((row) => row.type)).toEqual(["message", "run-fold", "message"]);
+    expect(live[1]).toMatchObject({
+      workingSince: startedAt,
+      expanded: false,
+      work: { steps: 3, failed: 1, part: "whole", doing: "Running npm" },
+    });
+    expect(present(running, new Set([runId])).some((row) => row.type === "activity-group")).toBe(
+      true,
+    );
+
+    const settled = present(
+      { ...running, status: "completed", completedAt: "2026-06-20T00:00:05.000Z" },
+      new Set(),
+    );
+    expect(settled.find((row) => row.type === "run-fold")).toMatchObject({
+      work: { failed: 1, elapsedMs: 4_000, part: "whole" },
+    });
+  });
+
   // regression: #21393 show plans and fold settled progress notes
   it("folds progress even when a response has no tool calls", () => {
     const feed = buildThreadFeed([

@@ -315,6 +315,8 @@ type ThreadFeedEntryContent =
       readonly workingSince?: string;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
+      /** Set under `summarizesWork`. */
+      readonly work?: ThreadFeedWorkSummary;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -335,6 +337,16 @@ type ThreadFeedEntryContent =
       readonly providerStartingDriver?: string;
       readonly streamingSource?: ThreadFeedStreamingTextSource;
     };
+
+export interface ThreadFeedWorkSummary {
+  /** Null while part of the work is still on the server. */
+  readonly steps: number | null;
+  readonly failed: number;
+  readonly elapsedMs: number | null;
+  readonly part: "whole" | "stopped" | "continued" | "earlier";
+  /** What a live turn does right now. */
+  readonly doing?: string;
+}
 
 export interface ThreadFeedLatestRun {
   readonly runId: RunId;
@@ -1431,6 +1443,42 @@ interface ThreadFeedRunFold {
   readonly hiddenEntryIds: ReadonlySet<string>;
   readonly historyEndOrdinal: number | undefined;
   readonly label: string;
+  readonly work: ThreadFeedWorkSummary;
+}
+
+const isWorkStep = (activity: ThreadFeedActivity) =>
+  activity.workEntry.itemType !== "reasoning" &&
+  activity.projectedItem.item.type !== "compaction" &&
+  activity.projectedItem.item.type !== "subagent";
+
+function countWorkSteps(entries: ReadonlyArray<ThreadFeedEntry>) {
+  let steps = 0;
+  let failed = 0;
+  for (const entry of entries) {
+    if (entry.type !== "activity-group") continue;
+    for (const activity of entry.activities) {
+      if (!isWorkStep(activity)) continue;
+      steps += 1;
+      if (workEntryDisplayIndicatesToolFailure(activity.workEntry)) failed += 1;
+    }
+  }
+  return { steps, failed };
+}
+
+function sameWorkSummary(
+  left: ThreadFeedWorkSummary | undefined,
+  right: ThreadFeedWorkSummary | undefined,
+): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.steps === right.steps &&
+      left.failed === right.failed &&
+      left.elapsedMs === right.elapsedMs &&
+      left.part === right.part &&
+      left.doing === right.doing)
+  );
 }
 
 export function failedFeedRunIds(
@@ -1890,6 +1938,8 @@ function deriveThreadFeedRunFolds(
         runId,
         entries: group.entries.slice(0, group.steerSegments[0]?.startIndex),
         label,
+        elapsedMs,
+        part: interrupted ? ("stopped" as const) : ("whole" as const),
       },
       ...group.steerSegments.map(({ startIndex, steer }, index) => {
         const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
@@ -1904,6 +1954,8 @@ function deriveThreadFeedRunFolds(
             segmentMs !== null
               ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
               : resolve(msg("Continued")),
+          elapsedMs: segmentMs,
+          part: "continued" as const,
         };
       }),
     ];
@@ -1920,8 +1972,17 @@ function deriveThreadFeedRunFolds(
             )
           : [],
       );
+      const { steps, failed } = countWorkSteps(
+        segment.entries.filter((entry) => hiddenEntryIds.has(entry.id)),
+      );
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
+        work: {
+          steps: deferredWorkItemIds.length > 0 ? null : steps,
+          failed,
+          elapsedMs: segment.elapsedMs,
+          part: segment.part,
+        },
         runId: segment.runId,
         createdAt: firstHiddenEntry.createdAt,
         historyEndOrdinal: lastHiddenEntry && feedEntryHistoryEndOrdinal(lastHiddenEntry),
@@ -1956,6 +2017,7 @@ function deriveThreadFeedRunFolds(
       historyEndOrdinal: feedEntryHistoryEndOrdinal(entry),
       hiddenEntryIds,
       label: resolve(msg("Earlier work")),
+      work: { steps: null, failed: 0, elapsedMs: null, part: "earlier" },
       ...(deferredWorkItemIds.length > 0 && { deferredWorkItemIds }),
     });
   }
@@ -2084,6 +2146,7 @@ function presentationRestart(
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.hasSubagents !== display.hasSubagents ||
+    previous.display.summarizesWork !== display.summarizesWork ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
@@ -2341,6 +2404,8 @@ export interface ThreadFeedDisplay {
   readonly revealedMessageId: MessageId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
+  /** Folds a live turn's work as well, and tells steps and failures on every fold. */
+  readonly summarizesWork?: boolean;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -2641,6 +2706,33 @@ export function deriveThreadFeedPresentation(
       agents: liveAgents.counts,
     };
   }
+  const summarizesWork = display.summarizesWork === true;
+  const goesInLiveFold = (entry: ThreadFeedEntry) =>
+    entry.type === "activity-group" &&
+    !entry.activities[0]?.projectedItem.workAnchorId &&
+    entry.runId === activeRunId &&
+    !staysOutOfFold(entry) &&
+    entry.activities.every(
+      ({ status, workEntry }) =>
+        (summarizesWork || status !== "failure") &&
+        (workEntry.itemType === "reasoning" ||
+          workEntryHiddenByToolCallVisibility(workEntry, "hideAll")),
+    );
+  if (liveFold && summarizesWork) {
+    const waitingOn = activeRunId === null ? 0 : runningSubagentsAtRunTail(feed, activeRunId);
+    liveFold = summarizedLiveFoldRow(
+      { ...liveFold, expanded: expandedRunIds.has(liveFold.runId) },
+      {
+        ...countWorkSteps(sourceFeed.filter(goesInLiveFold)),
+        elapsedMs: null,
+        part: "whole",
+      },
+      waitingOn > 0
+        ? waitingOnSubagentsLabel(waitingOn, resolve)
+        : (startingLabel(latestRun, resolve) ??
+            liveWorkLabel(sourceFeed, goesInLiveFold, windowsHost, resolve)),
+    );
+  }
   let liveFoldPlaced = false;
   // Earlier turns can hold the run's own items (a subagent it continued), so wait for its prompt.
   let liveFoldReady =
@@ -2688,6 +2780,7 @@ export function deriveThreadFeedPresentation(
         row.label !== fold.label ||
         row.agents?.active !== agents?.counts.active ||
         row.agents?.total !== agents?.counts.total ||
+        !sameWorkSummary(row.work, summarizesWork ? fold.work : undefined) ||
         row.expanded !== expanded ||
         row.deferredWorkItemIds?.join("|") !== fold.deferredWorkItemIds?.join("|")
       ) {
@@ -2700,6 +2793,7 @@ export function deriveThreadFeedPresentation(
           runId: fold.runId,
           label: fold.label,
           ...(agents && { agents: agents.counts }),
+          ...(summarizesWork && { work: fold.work }),
           expanded,
         };
         runFoldRowsCache.set(entry, row);
@@ -2734,19 +2828,11 @@ export function deriveThreadFeedPresentation(
       continue;
     }
     if (
-      liveFold?.agents &&
+      liveFold !== null &&
+      (summarizesWork || liveFold.agents) &&
       !liveFold.expanded &&
       !fold &&
-      entry.type === "activity-group" &&
-      !entry.activities[0]?.projectedItem.workAnchorId &&
-      entry.runId === activeRunId &&
-      !staysOutOfFold(entry) &&
-      entry.activities.every(
-        ({ status, workEntry }) =>
-          status !== "failure" &&
-          (workEntry.itemType === "reasoning" ||
-            workEntryHiddenByToolCallVisibility(workEntry, "hideAll")),
-      )
+      goesInLiveFold(entry)
     )
       continue;
     if (!collapsedEntryIds.has(entry.id)) {
@@ -2809,6 +2895,8 @@ export function deriveThreadFeedPresentation(
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
     !replyIsStreaming &&
+    // The folded turn already tells what it does.
+    !(liveFold?.work && !liveFold.expanded) &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
       (row) =>
@@ -2820,10 +2908,7 @@ export function deriveThreadFeedPresentation(
     )
   ) {
     const waitingOn = activeRunId === null ? 0 : runningSubagentsAtRunTail(feed, activeRunId);
-    const providerStartingLabel =
-      latestRun?.providerStartingLabelMsg === undefined
-        ? latestRun?.providerStartingLabel
-        : resolve(latestRun.providerStartingLabelMsg);
+    const providerStartingLabel = startingLabel(latestRun, resolve);
     const waitAlreadyShown =
       waitingOn > 0 &&
       lastContentRow?.type === "activity-group" &&
@@ -2974,6 +3059,54 @@ function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
     };
   }
   return cachedLiveRunFoldRow;
+}
+
+let cachedSummarizedFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;
+
+function summarizedLiveFoldRow(
+  row: Extract<ThreadFeedEntry, { readonly type: "run-fold" }>,
+  counts: ThreadFeedWorkSummary,
+  doing: string | undefined,
+) {
+  const work = doing === undefined ? counts : { ...counts, doing };
+  const cached = cachedSummarizedFoldRow;
+  if (
+    cached?.runId !== row.runId ||
+    cached.workingSince !== row.workingSince ||
+    cached.label !== row.label ||
+    cached.expanded !== row.expanded ||
+    cached.agents?.active !== row.agents?.active ||
+    cached.agents?.total !== row.agents?.total ||
+    !sameWorkSummary(cached.work, work)
+  ) {
+    cachedSummarizedFoldRow = { ...row, work };
+    return cachedSummarizedFoldRow;
+  }
+  return cached;
+}
+
+function startingLabel(latestRun: ThreadFeedLatestRun | null, resolve: M): string | undefined {
+  return latestRun?.providerStartingLabelMsg === undefined
+    ? latestRun?.providerStartingLabel
+    : resolve(latestRun.providerStartingLabelMsg);
+}
+
+/** The step that runs, or the last one while the agent thinks about the next. */
+function liveWorkLabel(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  isLiveWork: (entry: ThreadFeedEntry) => boolean,
+  windowsHost: boolean,
+  resolve: M,
+): string | undefined {
+  const last = feed.at(-1);
+  if (last?.type !== "activity-group" || !isLiveWork(last)) return undefined;
+  const activity =
+    latestRunningWork(last.activities, (candidate) =>
+      candidate.lifecycleStatus === "inProgress" ? candidate.workEntry : null,
+    ) ?? last.activities.at(-1)!;
+  // A thought's text streams outside the feed; the row that shows it subscribes on its own.
+  if (activity.workEntry.itemType === "reasoning") return undefined;
+  return liveToolActivitySummary(activity, true, windowsHost, resolve);
 }
 
 function thinkingRow(
