@@ -905,15 +905,18 @@ const make = Effect.gen(function* () {
               ),
             );
       case "message.dispatch":
+      case "plan.implement": {
+        const selected = command.type === "message.dispatch" ? command.modelSelection : undefined;
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
             assertProviderInstanceEnabled({
               projectId: projection.thread.projectId,
               commandId: command.commandId,
-              instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
+              instanceId: (selected ?? projection.thread.modelSelection).instanceId,
             }),
           ),
         );
+      }
       case "delegated_task.request":
         return orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
           Effect.flatMap((parent) =>

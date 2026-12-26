@@ -3,6 +3,7 @@ import { RoomId } from "@t3tools/contracts/room";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeProposedPlan,
   homeApprovalChoices,
   homeJustCleared,
   homeOpenRequests,
@@ -258,6 +259,29 @@ describe("homeReplyArrived", () => {
   ] as const)("%s %s: %s", (id, questionId, text, arrived) => {
     expect(homeReplyArrived(id, { questionId, text }, projection)).toBe(arrived);
   });
+});
+
+it("offers the newest plan unless its writing was stopped", () => {
+  const offered = (item: string, run: string) =>
+    activeProposedPlan({
+      plans: ["old", "new"].map((id) => ({
+        id,
+        kind: "proposed_plan",
+        status: "active",
+        runId: id,
+        markdown: id,
+      })),
+      runs: [{ id: "new", status: run }],
+      visibleTurnItems: [
+        { item: { type: "proposed_plan", status: "completed", planId: "old" } },
+        { item: { type: "proposed_plan", status: item, planId: "new" } },
+      ],
+    } as never)?.planId ?? null;
+  expect(offered("completed", "interrupted")).toBe("new");
+  expect(offered("interrupted", "interrupted")).toBeNull();
+  // Some agents never settle the plan's own item.
+  expect(offered("running", "completed")).toBe("new");
+  expect(offered("running", "interrupted")).toBeNull();
 });
 
 describe("homeOpenRequests", () => {

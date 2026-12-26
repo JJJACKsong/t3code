@@ -1411,6 +1411,10 @@ export function boundedTimelineEncodedBytes(input: {
   return total;
 }
 
+/** A proposal still being written streams into its record, so a client needs the text so far. */
+const isOpenPlan = (plan: OrchestrationV2ThreadProjection["plans"][number]) =>
+  plan.status === "active" || (plan.kind === "proposed_plan" && plan.status === "draft");
+
 export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
@@ -1439,7 +1443,7 @@ export function buildBoundedThreadProjection(input: {
   const controlProjection = {
     ...input.projection,
     plans: input.projection.plans.filter(
-      (plan) => plan.status === "active" || plan.id === latestTodoList?.id,
+      (plan) => isOpenPlan(plan) || plan.id === latestTodoList?.id,
     ),
     contextHandoffs: input.projection.contextHandoffs.filter(
       (handoff) => handoff.status === "pending" || handoff.status === "ready",
@@ -1530,12 +1534,10 @@ export function buildBoundedThreadProjection(input: {
   const plans = input.projection.plans
     .filter(
       (plan) =>
-        plan.status === "active" ||
-        plan.id === latestTodoList?.id ||
-        visiblePlanIds.has(String(plan.id)),
+        isOpenPlan(plan) || plan.id === latestTodoList?.id || visiblePlanIds.has(String(plan.id)),
     )
     .map((plan) =>
-      plan.status === "active" || plan.id === latestTodoList?.id
+      isOpenPlan(plan) || plan.id === latestTodoList?.id
         ? plan
         : plan.kind === "proposed_plan"
           ? { ...plan, markdown: "", detailInTurnItem: true as const }

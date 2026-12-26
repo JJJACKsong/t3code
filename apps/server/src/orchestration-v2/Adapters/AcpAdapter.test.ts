@@ -4258,6 +4258,10 @@ describe("AcpAdapter", () => {
             if (++promptCount > 1) return END_TURN;
             yield* emit(
               ctrl,
+              {
+                sessionUpdate: "plan_update",
+                plan: { type: "markdown", planId: "cut-short", content: "# Half a" },
+              },
               u.tcu("native-cancel-tool", {
                 title: "Long command",
                 kind: "execute",
@@ -4303,6 +4307,11 @@ describe("AcpAdapter", () => {
       yield* Deferred.succeed(releaseCancel, undefined);
       yield* Fiber.join(interrupt);
       assert.equal((yield* t1.awaitTerminal()).status, "interrupted");
+      assert.deepEqual(
+        acp.eventsOf("plan.updated").map(({ plan }) => plan.status),
+        ["active", "draft"],
+        "a plan its turn did not finish must not be offered for implementing",
+      );
 
       const items = acp.harness.turnItems(t1);
       const lastByNative = (id: string) => items.findLast((i) => i.nativeItemRef?.nativeId === id);

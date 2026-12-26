@@ -1,6 +1,7 @@
 import type { EnvironmentId, PlanId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { isWholeProposedPlan } from "@t3tools/shared/proposedPlanText";
 import {
   isListedThreadLineage,
   type OrchestrationV2ThreadProjection,
@@ -315,7 +316,7 @@ export interface HomeProposedPlan {
 
 /** The plan a thread waits to have confirmed: the newest it wrote, unless it was dealt with. */
 export function activeProposedPlan(
-  projection: Pick<OrchestrationV2ThreadProjection, "plans" | "visibleTurnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "plans" | "runs" | "visibleTurnItems">,
 ): HomeProposedPlan | null {
   // Plan ids cannot order plans; their timeline rows can.
   const written = projection.visibleTurnItems.findLast(
@@ -328,6 +329,8 @@ export function activeProposedPlan(
       (written?.type !== "proposed_plan" || item.id === written.planId),
   );
   if (plan?.kind !== "proposed_plan") return null;
+  const writer = projection.runs.find((run) => run.id === plan.runId);
+  if (written !== undefined && !isWholeProposedPlan(written, writer)) return null;
   if (!plan.detailInTurnItem) return { planId: plan.id, markdown: plan.markdown };
   return written?.type === "proposed_plan" ? { planId: plan.id, markdown: written.markdown } : null;
 }

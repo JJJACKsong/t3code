@@ -10256,6 +10256,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }),
         });
 
+        /** Nothing says a proposal is complete but its turn, so one a stop cut short stays a draft. */
+        const withdrawUnfinishedPlans = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const sessionPlans = plansBySessionId.get(context.nativeThreadId);
+          for (const planState of [...context.plans.values(), ...(sessionPlans?.values() ?? [])]) {
+            const { latest } = planState;
+            if (
+              latest?.kind !== "proposed_plan" ||
+              latest.status !== "active" ||
+              latest.runId !== context.input.runId
+            )
+              continue;
+            const plan = { ...latest, status: "draft" as const };
+            planState.latest = plan;
+            yield* emitProviderEvent({ type: "plan.updated", driver, plan });
+          }
+        });
+
         const terminalizeOpenSubagents = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           status: "interrupted" | "failed",
@@ -10485,6 +10502,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               discard: true,
             });
           }
+          if (settledStatus !== "completed") yield* withdrawUnfinishedPlans(context);
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
           yield* closeTextStreams(context);

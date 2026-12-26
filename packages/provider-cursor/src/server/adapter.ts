@@ -1902,7 +1902,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             runId: input.context.input.runId,
             nodeId,
             kind: "proposed_plan",
-            status: input.completed ? "active" : "draft",
+            status: input.completed && !input.failed ? "active" : "draft",
             markdown: input.markdown,
           };
           yield* emitProviderEvent({

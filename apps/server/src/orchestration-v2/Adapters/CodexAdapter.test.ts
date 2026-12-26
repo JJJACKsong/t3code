@@ -1711,6 +1711,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         streaming: false,
       });
       assert.isNotNull(lastItem?.completedAt);
+      assert.equal(harness.eventsOf("plan.updated").at(-1)?.plan.status, "draft");
       assert.equal(lastNode?.status, "interrupted");
       assert.isNotNull(lastNode?.completedAt);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

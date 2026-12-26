@@ -111,7 +111,10 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "@t3tools/shared/proposedPlanText";
+import {
+  isWholeProposedPlan,
+  PLAN_IMPLEMENTATION_PROMPT_PREFIX,
+} from "@t3tools/shared/proposedPlanText";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
@@ -4381,7 +4384,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const ensureLaunchWorktree = Effect.fn("Orchestrator.ensureLaunchWorktree")(function* (
-    command: Extract<DispatchCommand, { readonly type: "message.dispatch" }>,
+    command: Extract<DispatchCommand, { readonly type: "message.dispatch" | "plan.implement" }>,
   ) {
     yield* awaitLaunchWorktree(command.threadId);
     const failure = yield* worktreeSetupTracker.workspaceFailure(command.threadId);
@@ -19149,6 +19152,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (runs.some(isLiveRun)) {
       return yield* refuse(`Thread ${command.threadId} is still working.`);
     }
+    const { runs: writers } =
+      plan.runId === null
+        ? { runs: [] }
+        : yield* loadProjectionForCommand(command, ["runs"], { runIds: [plan.runId] });
+    if (newest !== undefined && !isWholeProposedPlan(newest, writers[0])) {
+      return yield* refuse(`Proposed plan ${command.planId} was stopped before it was finished.`);
+    }
     if (thread.interactionMode !== "default") {
       yield* dispatchThreadMutation(
         {
@@ -20484,9 +20494,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* awaitLatestRunCapture(command.sourceThreadId);
     }
     if (
-      command.type === "message.dispatch" &&
-      (command.dispatchMode.type === "start_immediately" ||
-        command.dispatchMode.type === "queue_after_active")
+      command.type === "plan.implement" ||
+      (command.type === "message.dispatch" &&
+        (command.dispatchMode.type === "start_immediately" ||
+          command.dispatchMode.type === "queue_after_active"))
     ) {
       yield* ensureLaunchWorktree(command);
     }

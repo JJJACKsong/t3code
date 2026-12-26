@@ -5,6 +5,19 @@ import { unified } from "unified";
 /** Starts the message that tells an agent to carry out its plan. */
 export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
 
+/**
+ * Whether the agent wrote the plan to its end. Stopping a turn leaves part of one behind, and some
+ * agents send plans whose own item never settles, so then the turn that wrote it decides.
+ */
+export function isWholeProposedPlan(
+  item: { readonly status: string },
+  run: { readonly status: string } | undefined,
+): boolean {
+  if (item.status === "completed") return true;
+  if (["interrupted", "failed", "cancelled"].includes(item.status)) return false;
+  return run === undefined || run.status === "completed" || run.status === "waiting";
+}
+
 const planParser = unified().use(remarkParse).freeze();
 
 function headingText(line: string): string | null {

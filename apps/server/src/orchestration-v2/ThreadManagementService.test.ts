@@ -6,6 +6,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  PlanId,
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
@@ -222,6 +223,19 @@ it.effect(
         ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
       );
       expect(error).toMatchObject({ projectId, instanceId });
+      const confirmed = yield* Effect.flip(
+        threads.dispatch({
+          type: "plan.implement",
+          commandId: CommandId.make("command:chokepoint:confirm-plan"),
+          threadId,
+          planId: PlanId.make("plan:chokepoint"),
+          createdBy: "user",
+          creationSource: "mobile",
+        }),
+      );
+      expect(confirmed).toBeInstanceOf(
+        ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
+      );
       expect((yield* orchestrator.getThreadProjection(threadId)).runs).toHaveLength(0);
 
       const replayCommandId = CommandId.make("command:chokepoint:replay");
