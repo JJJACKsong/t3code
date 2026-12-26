@@ -1,3 +1,6 @@
+import { AuthAccessWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { createEnvironmentSessionAtoms } from "./session.ts";
+import { createFleetCache } from "../machine-monitor/cache.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ThreadHistoryPage,
@@ -28,6 +31,68 @@ import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+
+it.effect("commits the monitor path removal only when the unlink command succeeds", () =>
+  Effect.gen(function* () {
+    const via = EnvironmentId.make("via");
+    const id = EnvironmentId.make("peer");
+    const target = { environmentId: via, input: { environmentId: id } };
+    let stored: string | null = null;
+    const cache = createFleetCache(
+      {
+        read: async () => stored,
+        save: async (data) => {
+          stored = data;
+        },
+      },
+      () => 0,
+    );
+    yield* Effect.promise(cache.hydrate);
+    cache.replace(via, [{ environmentId: id, label: "peer", expired: false, linkedAt: 1 }]);
+    yield* Effect.promise(() => cache.flush());
+    let succeeds = false;
+    const client = {
+      [WS_METHODS.peerLinksUnlink]: () =>
+        succeeds
+          ? Effect.succeed({ removed: true, endedThere: false })
+          : Effect.fail("unreachable"),
+    } as unknown as RpcSession["client"];
+    const supervisor = {
+      target: { environmentId: via, label: "Via" },
+      session: yield* SubscriptionRef.make(Option.some({ client })),
+    } as unknown as EnvironmentSupervisor["Service"];
+    const environment = {
+      run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+    } as EnvironmentRegistry["Service"];
+    const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry, environment));
+    const links = createPeerLinkEnvironmentAtoms(runtime, cache.unlink);
+    const session = createEnvironmentSessionAtoms(runtime).sessionStateAtom(via);
+    const grant: AuthSessionState = {
+      authenticated: true,
+      auth: {
+        policy: "remote-reachable",
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "test",
+      },
+      scopes: [AuthAccessWriteScope],
+      permissions: [AuthAccessWriteScope],
+    };
+    const registry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(session, AsyncResult.success(grant), { skipInitialRun: true }),
+      ],
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    expect((yield* Effect.exit(links.unlink.run(registry, target)))._tag).toBe("Failure");
+    expect(cache.directory.get(via)).toHaveLength(1);
+    expect(stored).toContain('"peer"');
+    succeeds = true;
+    yield* links.unlink.run(registry, target);
+    expect(cache.directory.get(via)).toHaveLength(0);
+    expect(stored).not.toContain('"peer"');
+  }).pipe(Effect.scoped),
+);
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(

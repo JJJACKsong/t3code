@@ -30,6 +30,7 @@ import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
+import { MachinesScreen } from "../machines/MachinesScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
@@ -123,6 +124,11 @@ export function SettingsTab() {
         name="Settings"
         component={SettingsScreen}
         options={{ title: m(msg("Settings")) }}
+      />
+      <SettingsStack.Screen
+        name="Machines"
+        component={MachinesScreen}
+        options={{ title: m(msg("Machine load")) }}
       />
       <SettingsStack.Screen
         name="Environments"

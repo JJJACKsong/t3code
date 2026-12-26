@@ -162,6 +162,7 @@ import {
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { ThreadTokenAnalyticsScreen } from "./features/usage/ThreadTokenAnalyticsScreen";
+import { MachinesScreen } from "./features/machines/MachinesScreen";
 import { TaskboardScreen } from "./features/taskboard/TaskboardScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
@@ -249,6 +250,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   ThreadTokenAnalytics: msg("Token analytics"),
+  Machines: msg("Machine load"),
   Taskboard: msg("Taskboard"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   SettingsLegal: msg("Legal"),
@@ -863,6 +865,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadTokenAnalytics: createNativeStackScreen({
       screen: ThreadTokenAnalyticsScreen,
       linking: `${THREAD_LINKING_PREFIX}/analytics`,
+      options: pageRoute(),
+    }),
+    Machines: createNativeStackScreen({
+      screen: MachinesScreen,
+      linking: "machines",
       options: pageRoute(),
     }),
     Taskboard: createNativeStackScreen({

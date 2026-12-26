@@ -1,3 +1,4 @@
+import { machineCache } from "./machineCache.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
@@ -32,7 +33,10 @@ import {
 import { appAtomRegistry } from "./registry.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
-export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(
+  connectionAtomRuntime,
+  machineCache.unlink,
+);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);

@@ -178,6 +178,20 @@ const read = Effect.gen(function* () {
 });
 
 describe("HostResources.layer", () => {
+  it.effect("keeps lightweight and foreground memory on MemAvailable, including zero", () =>
+    Effect.gen(function* () {
+      const host = yield* HostResources.HostResources;
+      const background = yield* host.memoryOnly!;
+      const snapshot = yield* read;
+      expect(snapshot.availableMemoryBytes).toBe(0);
+      expect(background).toEqual({
+        availableMemoryBytes: 0,
+        totalMemoryBytes: snapshot.totalMemoryBytes,
+      });
+    }).pipe(
+      Effect.provide(linuxHost({ ...unlimitedCgroup, "/proc/meminfo": ["MemAvailable:  0 kB\n"] })),
+    ),
+  );
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>
     Effect.gen(function* () {
       const snapshot = yield* read;
@@ -218,7 +232,13 @@ describe("HostResources.layer", () => {
 
   it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
     Effect.gen(function* () {
+      const host = yield* HostResources.HostResources;
+      expect(yield* host.memoryOnly!).toBeNull();
       const snapshot = yield* read;
+      expect(yield* host.memoryOnly!).toEqual({
+        totalMemoryBytes: 4 * GiB,
+        availableMemoryBytes: 2 * GiB,
+      });
 
       // memory.max caps only the server; agents use the host's memory beside it.
       assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
@@ -1232,6 +1252,15 @@ const layerDarwin = (monitor: Partial<NativeTelemetryClient.NativeTelemetryClien
   );
 
 describe("HostResources pressure on macOS", () => {
+  it.effect("reads background memory without spawning vm_stat or probing disks", () =>
+    Effect.gen(function* () {
+      const background = yield* (yield* HostResources.HostResources).memoryOnly!;
+      if (background) {
+        expect(background.availableMemoryBytes).toBeGreaterThanOrEqual(0);
+        expect(background.availableMemoryBytes).toBeLessThanOrEqual(background.totalMemoryBytes);
+      }
+    }).pipe(Effect.provide(layerDarwin({}))),
+  );
   it.effect("keeps critical pressure visible but only warns above 8 GiB across the app", () => {
     let bytes = 2 * GiB;
     return Effect.gen(function* () {

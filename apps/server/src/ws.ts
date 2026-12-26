@@ -152,6 +152,8 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
+import { MachineMonitor } from "./machineMonitor/MachineMonitor.ts";
+import { MachineMonitorRelay } from "./machineMonitor/MachineMonitorRelay.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
@@ -3580,6 +3582,8 @@ const layerWsRpc = (
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const monitor = yield* MachineMonitor;
+        const monitorRelay = yield* MachineMonitorRelay;
         const peerLinks = yield* PeerLinks.PeerLinks;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
@@ -4551,6 +4555,10 @@ const layerWsRpc = (
               maxFiles: config.traceMaxFiles,
             }),
           [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
+          [WS_METHODS.machineSnapshot]: () => monitor.snapshot,
+          [WS_METHODS.machinePeerSnapshot]: ({ environmentId }) =>
+            monitorRelay.snapshot(environmentId),
+          [WS_METHODS.machineTargets]: () => peerLinks.monitorTargets ?? Effect.succeed([]),
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
@@ -5380,6 +5388,8 @@ export const layer = Layer.unwrap(
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
+    const monitor = yield* MachineMonitor;
+    const monitorRelay = yield* MachineMonitorRelay;
     const peerMcpClient = yield* PeerMcpClient.PeerMcpClient;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -5432,7 +5442,13 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(PeerMcpClient.PeerMcpClient, peerMcpClient)),
-              Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(PeerLinks.PeerLinks, peerLinks),
+                  Layer.succeed(MachineMonitor, monitor),
+                  Layer.succeed(MachineMonitorRelay, monitorRelay),
+                ),
+              ),
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),

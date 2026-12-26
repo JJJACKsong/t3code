@@ -6,6 +6,7 @@ import {
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -44,6 +45,11 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
+  it("keeps discovery and relay behind link access while allowing the local load summary", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.machineSnapshot)).toBe(AuthOrchestrationReadScope);
+    for (const method of [WS_METHODS.machinePeerSnapshot, WS_METHODS.machineTargets])
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthAccessReadScope);
+  });
   it("authorizes vcs.head with the existing source-control read grant", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.vcsHead)).toBe(AuthOrchestrationReadScope);
   });

@@ -5,6 +5,8 @@
   "exports": {
     "./access-matrix": "./src/accessMatrix.ts",
     "./canvas": "./src/canvas/index.ts",
+    "./machine-monitor": "./src/machine-monitor/index.ts",
+    "./machine-monitor/cache": "./src/machine-monitor/cache.ts",
     "./taskboard": "./src/taskboard/index.ts",
     "./room-inbox": "./src/room-inbox.ts",
     "./home-overview": "./src/home-overview.ts",
