@@ -1,5 +1,9 @@
 import { useAtom } from "@effect/atom-react";
-import type { HomeActiveRequest, HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
+import {
+  homeRequestRef,
+  type HomeActiveRequest,
+  type HomeWaitingEntry,
+} from "@t3tools/client-runtime/home-overview";
 import {
   isPendingUserInputOptionSelected,
   resolvePendingUserInputAnswer,
@@ -23,6 +27,7 @@ import {
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { PressMorph } from "../../../components/phone/PressMorph";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { homeReplyKey } from "./homeReplies";
 import { questionStepAtom } from "./homeRequests";
 import type { HomeRequests } from "./useHomeRequests";
 
@@ -34,6 +39,7 @@ export function QuestionSteps(props: {
   readonly disabled: boolean;
   /** Set in the conversation, where a choice is confirmed before it goes out. */
   readonly renderMarkdown: ((markdown: string) => ReactNode) | undefined;
+  readonly openDraftKey: string | null | undefined;
   readonly onOpen: () => void;
   readonly onReply: (questionId: string) => void;
 }) {
@@ -78,6 +84,7 @@ export function QuestionSteps(props: {
   const takesText = question.allowCustomAnswer !== false;
   const typed = drafts[question.id]?.customAnswer?.trim() ?? "";
   const files = drafts[question.id]?.attachmentCount ?? 0;
+  const inBox = props.openDraftKey === homeReplyKey(homeRequestRef(request), question.id);
   const optional = question.required === false;
   const written = typed.length > 0 || files > 0;
   // On Home a choice advances by itself; checked boxes, words and a skipped question need a button.
@@ -129,7 +136,7 @@ export function QuestionSteps(props: {
           ))}
         </View>
       ) : null}
-      {typed ? (
+      {typed && !inBox ? (
         <PhoneText
           size={14}
           numberOfLines={inThread ? undefined : 3}
@@ -139,7 +146,7 @@ export function QuestionSteps(props: {
           {typed}
         </PhoneText>
       ) : null}
-      {files > 0 ? (
+      {files > 0 && !inBox ? (
         <PhoneText
           size={13}
           weight="bold"

@@ -280,6 +280,8 @@ interface AnswerProps<R extends HomeActiveRequest = HomeActiveRequest> {
    * and draws the agent's markdown with this.
    */
   readonly renderMarkdown?: (markdown: string) => ReactNode;
+  /** The draft that is open in a message box under the card, which already shows its words. */
+  readonly openDraftKey?: string | null | undefined;
   readonly onOpen: () => void;
   readonly onReply: (target: ReplyTarget) => void;
   readonly onShowText: (content: FullText) => void;
@@ -299,6 +301,7 @@ export function Answer(props: AnswerProps) {
           answers={props.answers}
           disabled={props.disabled}
           renderMarkdown={props.renderMarkdown}
+          openDraftKey={props.openDraftKey}
           onOpen={props.onOpen}
           onReply={(questionId) => props.onReply({ entry, request, questionId })}
         />
@@ -351,8 +354,11 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
     ? fullAccessOverrideExplanation(approval.fullAccessOverride, m)
     : null;
   const disabled = props.disabled || approval.responseCapability !== "live";
-  // The message box of a conversation speaks to that conversation, not to its subagents.
-  const takesReply = inThread ? request.child === null : choices.takesFeedback;
+  // The message box of a conversation speaks to that conversation, not to its subagents, and
+  // where a refusal takes no words they follow as a message, which only that conversation gets.
+  const takesReply =
+    choices.decline !== null &&
+    (request.child === null ? entry.thread !== null : choices.takesFeedback && !inThread);
   return (
     <>
       <CardQuestion>{question}</CardQuestion>
@@ -399,11 +405,13 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
             onPress={() => void answers.decide(entry, request, choices.decline!)}
           />
         )}
-        <CardButton
-          label={labels.reply}
-          disabled={takesReply && disabled}
-          onPress={() => (takesReply ? props.onReply({ entry, request }) : props.onOpen())}
-        />
+        {inThread && request.child === null && choices.decline === null ? null : (
+          <CardButton
+            label={labels.reply}
+            disabled={takesReply && disabled}
+            onPress={() => (takesReply ? props.onReply({ entry, request }) : props.onOpen())}
+          />
+        )}
         {onMoreChoices && choices.others.length > 0 ? (
           <CardButton
             primary={choices.accept === null}

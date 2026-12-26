@@ -45,6 +45,8 @@ export function useComposerAttachmentActions(props: {
   readonly locked?: boolean;
   /** A queued message being edited keeps its attachments outside the draft. */
   readonly queuedEditThreadKey?: string | null;
+  /** The text goes out by itself, so files are listed beside it and not named in it. */
+  readonly plainText?: boolean;
 }) {
   const m = useMessages();
   const resizeImages = () => (props.room ? false : loadResizeImageAttachments());
@@ -79,7 +81,7 @@ export function useComposerAttachmentActions(props: {
     }
     const edit = readEdit();
     return appendComposerDraftAttachments(key, attachments, {
-      appendReference: !props.room,
+      appendReference: !props.room && !props.plainText,
       skipImageReferencesWithoutText: true,
       insertion,
       maxAttachments:

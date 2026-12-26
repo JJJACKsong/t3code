@@ -42,6 +42,7 @@ import {
 } from "../../../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 
 const MAC = EnvironmentId.make("mac");
+const THREAD = `${MAC}:${v2ThreadShell.id}`;
 const time = (minute: number) =>
   DateTime.makeUnsafe(`2026-06-20T00:${String(minute).padStart(2, "0")}:00.000Z`);
 
@@ -69,6 +70,8 @@ const world = vi.hoisted(() => ({
   replies: [] as Array<string | Promise<string>>,
   /** Whether the phone hears that a request is gone before or after it sees so. */
   announcesLast: false,
+  /** The phone cannot store the messages it is to send. */
+  diskIsFull: false,
   publish: () => {},
 }));
 const machine = () => world.thread as Thread;
@@ -228,10 +231,20 @@ vi.mock("../../../state/composer-attachment-uploads", async () => ({
   composerAttachmentsStillUploading: () => false,
   composerAttachmentUploadBlockReason: () => null,
 }));
-vi.mock("../../../state/question-attachment-preparation", () => ({
-  appendUnsentQuestionAttachments: () => {},
-  moveQuestionAttachmentsToThread: () => true,
-  resolveQuestionImagePreparations: () => {},
+vi.mock("../../../state/question-attachment-preparation", async () => {
+  const { appendComposerDraftAttachments } = await import("../../../state/use-composer-drafts");
+  return {
+    appendUnsentQuestionAttachments: (key: string, files: ReadonlyArray<never>) =>
+      appendComposerDraftAttachments(key, files),
+    moveQuestionAttachmentsToThread: () => true,
+    resolveQuestionImagePreparations: () => {},
+  };
+});
+vi.mock("../../../state/thread-outbox", () => ({
+  enqueueThreadOutboxMessage: async ({ text }: { text: string }) => {
+    if (world.diskIsFull) throw new Error("disk is full");
+    world.log.push(`message ${text}`);
+  },
 }));
 vi.mock("../../../state/session", () => ({
   environmentSession: {},
@@ -290,22 +303,29 @@ vi.mock("../../../state/threads", () => {
   };
 });
 
-function request(id: string, kind: "command" | "user_input") {
+interface Asking {
+  readonly questions?: ReadonlyArray<string>;
+  /** Whether a refusal takes the user's words. */
+  readonly takesWords?: boolean;
+  readonly minute?: number;
+}
+function request(id: string, kind: "command" | "user_input", how: Asking) {
   return {
     id,
     kind,
     status: "pending",
-    createdAt: time(5),
-    responseCapability: { type: "live", supportsFeedback: true },
+    createdAt: time(how.minute ?? 5),
+    responseCapability: { type: "live", supportsFeedback: how.takesWords ?? true },
   };
 }
+const question = (id: string) => ({ id, header: "Q", question: "Which branch?", options: [] });
 const patch = (thread: Thread, projection: object): Thread => ({
   ...thread,
   projection: { ...thread.projection, ...projection } as OrchestrationV2ThreadProjection,
 });
-const asks = (thread: Thread, id: string, kind: "command" | "user_input") =>
+const asks = (thread: Thread, id: string, kind: "command" | "user_input", how: Asking = {}) =>
   patch(thread, {
-    runtimeRequests: [...thread.projection.runtimeRequests, request(id, kind)],
+    runtimeRequests: [...thread.projection.runtimeRequests, request(id, kind, how)],
     turnItems: [
       ...thread.projection.turnItems,
       kind === "command"
@@ -313,7 +333,7 @@ const asks = (thread: Thread, id: string, kind: "command" | "user_input") =>
         : {
             type: "user_input_request",
             requestId: id,
-            questions: [{ id: "q", header: "Q", question: "Which branch?", options: [] }],
+            questions: (how.questions ?? ["q"]).map(question),
           },
     ],
   });
@@ -371,16 +391,25 @@ const shellAtom = Atom.map(phoneAtom, (thread) => {
 /** Starts the app on whatever the phone saved. */
 async function boot() {
   vi.resetModules();
-  const [{ appAtomRegistry: registry }, sends, replies, results, settlement, drafts, answers] =
-    await Promise.all([
-      import("../../../state/atom-registry"),
-      import("./homeRequests"),
-      import("./homeReplies"),
-      import("./homeResults"),
-      import("./homeReplySettlement"),
-      import("../../../state/use-composer-drafts"),
-      import("../../../state/use-selected-thread-requests"),
-    ]);
+  const [
+    { appAtomRegistry: registry },
+    sends,
+    replies,
+    results,
+    settlement,
+    drafts,
+    answers,
+    target,
+  ] = await Promise.all([
+    import("../../../state/atom-registry"),
+    import("./homeRequests"),
+    import("./homeReplies"),
+    import("./homeResults"),
+    import("./homeReplySettlement"),
+    import("../../../state/use-composer-drafts"),
+    import("../../../state/use-selected-thread-requests"),
+    import("../../threads/phone/messageTarget"),
+  ]);
   const requests = await import("@t3tools/client-runtime/state/thread-requests");
   const announce = requests.makeThreadRequestsResolvedAnnouncer(
     MAC,
@@ -419,10 +448,59 @@ async function boot() {
     ? registry.subscribe(sends.homeRequestsOf([shown.entry]), () => {})
     : () => {};
   const offline = () => (world.connected ? "" : ", offline");
+  const ref = { environmentId: MAC, threadId: v2ThreadShell.id };
+  const box = target.messageTargetAtom(ref);
+  let leaveChat = registry.mount(box);
+  const openRequests = () =>
+    registry.get(sends.homeRequestsOf([{ ...ref, request: "approval" }])).get(THREAD)!.requests;
+  const chat = {
+    /** The other requests that still wait, and what the box speaks to. */
+    waits: () => openRequests().map((asked) => homeRequestRef(asked).id),
+    speaksTo() {
+      const { ask } = registry.get(box);
+      return ask
+        ? [homeRequestRef(ask.request).id, ask.question?.id].filter(Boolean).join(" ")
+        : "chat";
+    },
+    /** Presses "say something" on the card of a request. */
+    say(id: string, questionId: string | null = null) {
+      const asked = openRequests().find((item) => homeRequestRef(item).id === id)!;
+      target.aimAtRequest(ref, asked as never, questionId);
+    },
+    close: () => target.aimAtConversation(ref),
+    text: () => drafts.getComposerDraftSnapshot(registry.get(box).ask?.draftKey ?? THREAD).text,
+    message: () => drafts.getComposerDraftSnapshot(THREAD).text,
+    write(text: string) {
+      target.holdTarget(ref);
+      drafts.setComposerDraftText(registry.get(box).ask?.draftKey ?? THREAD, text);
+    },
+    /** Sends to what the box spoke to when it was pressed. */
+    press() {
+      const { ask } = registry.get(box);
+      const entry = card()?.entry;
+      if (ask === null || !entry) throw new Error("the box speaks to the conversation");
+      return () =>
+        sends.sendTypedReply(entry, ask.request, ask.question?.id ?? null).then((outcome) => {
+          if (outcome === "sent") target.releaseTarget(ref, ask.request.key);
+          return outcome;
+        });
+    },
+    back: (id: string, step: number) =>
+      registry.set(
+        sends.questionStepAtom(openRequests().find((item) => homeRequestRef(item).id === id)!.key),
+        step,
+      ),
+    toldOfReturn: () => registry.get(replies.returnedRepliesAtom).has(THREAD),
+    leave: () => leaveChat(),
+    enter: () => {
+      leaveChat = registry.mount(box);
+    },
+  };
   return {
     registry,
     sends,
     results,
+    chat,
     card,
     result: () => overview().finished[0]!,
     /** What the page shows of the thread. */
@@ -465,6 +543,7 @@ async function boot() {
     async kill() {
       await drafts.flushComposerDrafts();
       stop();
+      leaveChat();
       uncover();
       registry.dispose();
     },
@@ -485,6 +564,7 @@ async function open(start: (thread: Thread) => Thread) {
   world.log = [];
   world.replies = [];
   world.announcesLast = false;
+  world.diskIsFull = false;
   world.publish = () => {};
   connection(true);
   app = await boot();
@@ -927,58 +1007,229 @@ describe.each(ORDERS)("an answer sent from the conversation, once %s", (_, last)
   });
 });
 
-describe("a question answered from the message box of its conversation", () => {
-  const send = async () => {
-    await open(ACTIONS.answer.start);
-    app.typeMessage("words");
-    const { entry, asked } = app.card()!;
-    let land = (_reply: Reply) => {};
-    world.replies = [new Promise<string>((resolve) => (land = resolve))];
-    const outcome = app.sends.answerFromMessageBox(entry, asked as Asked<"question">);
-    await vi.waitFor(() => expect(world.replies).toEqual([]));
-    return { land, outcome };
-  };
+/** What a conversation can wait for at once, and every place in it that takes words. */
+const WAITING = {
+  "one approval": [(thread: Thread) => asks(thread, "a1", "command"), ["a1"]],
+  "three approvals": [
+    (thread: Thread) =>
+      ["a1", "a2", "a3"].reduce((asking, id) => asks(asking, id, "command"), thread),
+    ["a1", "a2", "a3"],
+  ],
+  "two approvals that take no words": [
+    (thread: Thread) =>
+      ["a1", "a2"].reduce(
+        (asking, id) => asks(asking, id, "command", { takesWords: false }),
+        thread,
+      ),
+    ["a1", "a2"],
+  ],
+  "two questions": [
+    (thread: Thread) => asks(asks(thread, "q1", "user_input"), "q2", "user_input"),
+    ["q1", "q2"],
+  ],
+  "two approvals and two questions": [
+    (thread: Thread) =>
+      asks(
+        asks(asks(asks(thread, "q1", "user_input"), "a1", "command"), "q2", "user_input"),
+        "a2",
+        "command",
+      ),
+    ["a1", "a2", "q1", "q2"],
+  ],
+} as const;
+type Waiting = keyof typeof WAITING;
 
-  it("goes out once and leaves the box empty", async () => {
-    const { land, outcome } = await send();
-    land("ok");
-    expect(await outcome).toBe("taken");
-    await becomes([["mac answer q1 words"], "nothing", "nowhere"]);
+const HAPPENINGS = [
+  "all is well",
+  "the box spoke to another one before",
+  "the page is left and opened again",
+  "the app is started again",
+  "there is no connection at first",
+  "the machine refuses it at first",
+  "the connection is lost after it arrived",
+  "another client dealt with it",
+  "another client dealt with it on its way",
+] as const;
+
+const aims = (Object.keys(WAITING) as Waiting[]).flatMap((waiting) =>
+  WAITING[waiting][1].flatMap((id) =>
+    ["", "a message begun before"].flatMap((message) =>
+      HAPPENINGS.map((happening) => ({ waiting, id, message, happening })),
+    ),
+  ),
+);
+
+describe("words for one of several requests", () => {
+  const say = (id: string) => app.chat.say(id, id.startsWith("q") ? "q" : null);
+  const WORDS = "words for it";
+
+  it.each(aims)(
+    'go to $id of $waiting, over a message of "$message", when $happening',
+    async ({ waiting, id, message, happening }) => {
+      const [start, ids] = WAITING[waiting];
+      const takesWords = waiting !== "two approvals that take no words";
+      await open((thread) => thread);
+      app.chat.write(message);
+      change(start);
+      const answer = id.startsWith("q")
+        ? [`mac answer ${id} ${WORDS}`]
+        : takesWords
+          ? [`mac decline ${id} ${WORDS}`]
+          : [`mac decline ${id}`, `message ${WORDS}`];
+      const refused = `${id.startsWith("q") || takesWords ? answer[0] : `mac decline ${id}`} (refused)`;
+      const others = ids.filter((other) => other !== id);
+      const elsewhere = (thread: Thread) =>
+        resolved(
+          thread,
+          id,
+          id.startsWith("q") ? { answers: { q: "no" } } : { decision: "accept" },
+        );
+
+      const other = others[0];
+      if (happening === "the box spoke to another one before" && other) {
+        say(other);
+        app.chat.write("words for the other");
+      }
+      say(id);
+      app.chat.write(WORDS);
+      expect(app.chat.speaksTo()).toMatch(new RegExp(`^${id}`));
+      expect(app.chat.message()).toBe(message);
+      if (happening === "the page is left and opened again") {
+        app.chat.leave();
+        app.chat.enter();
+        say(id);
+      }
+      if (happening === "the app is started again") {
+        await app.kill();
+        app = await boot();
+        say(id);
+      }
+      expect(app.chat.text()).toBe(WORDS);
+
+      const press = app.chat.press();
+      let sent = answer;
+      let left = message;
+      const back = [message, WORDS].filter(Boolean).join("\n\n");
+      switch (happening) {
+        case "there is no connection at first":
+          connection(false);
+          expect(await press()).toBe("offline");
+          expect([world.log, app.chat.text(), app.chat.message()]).toEqual([[], WORDS, message]);
+          connection(true);
+          expect(await press()).toBe("sent");
+          break;
+        case "the machine refuses it at first":
+          world.replies = ["refused"];
+          expect(await press()).toBe("failed");
+          expect([app.chat.text(), app.chat.message()]).toEqual([WORDS, message]);
+          expect(await press()).toBe("sent");
+          sent = [refused, ...answer];
+          break;
+        case "the connection is lost after it arrived":
+          world.replies = ["lost"];
+          expect(await press()).toBe("failed");
+          connection(true);
+          expect(await press()).toBe("resolved");
+          // A refusal that takes no words left them here.
+          sent = answer.slice(0, 1);
+          if (answer.length > 1) left = back;
+          break;
+        case "another client dealt with it":
+          change(elsewhere);
+          expect(await press()).toBe("resolved");
+          sent = [];
+          left = back;
+          break;
+        case "another client dealt with it on its way": {
+          let land = (_reply: Reply) => {};
+          world.replies = [new Promise<string>((resolve) => (land = resolve))];
+          const outcome = press();
+          await vi.waitFor(() => expect(world.replies).toEqual([]));
+          change(elsewhere);
+          land("ok");
+          expect(await outcome).toBe("resolved");
+          sent = [refused];
+          left = back;
+          break;
+        }
+        default:
+          expect(await press()).toBe("sent");
+      }
+      await vi.waitFor(() =>
+        expect([world.log, app.chat.waits(), app.chat.message()]).toEqual([sent, others, left]),
+      );
+      expect(app.chat.toldOfReturn()).toBe(left !== message);
+      // Nothing of it waits anywhere to go out once more.
+      expect(app.text()).not.toContain(`reply: ${WORDS}`);
+      if (happening === "the box spoke to another one before" && other) {
+        say(other);
+        expect(app.chat.text()).toBe("words for the other");
+      }
+    },
+  );
+
+  it("each stay with their own question, going on and back", async () => {
+    await open((thread) => asks(thread, "q1", "user_input", { questions: ["q", "r", "s"] }));
+    app.chat.close();
+    app.chat.write("a message");
+    app.chat.say("q1", "q");
+    app.chat.write("first");
+    expect(await app.chat.press()()).toBe("next");
+    expect([app.chat.speaksTo(), app.chat.text()]).toEqual(["q1 r", ""]);
+    app.chat.write("second, not sent");
+    app.chat.back("q1", 0);
+    expect([app.chat.speaksTo(), app.chat.text()]).toEqual(["q1 q", "first"]);
+    app.chat.write("first, better");
+    await app.chat.press()();
+    expect(app.chat.text()).toBe("second, not sent");
+    await app.chat.press()();
+    app.chat.write("third");
+    expect(app.chat.message()).toBe("a message");
+    expect(await app.chat.press()()).toBe("sent");
+    expect(world.log).toEqual(["mac answer q1 first, better,second, not sent,third"]);
+    expect([app.chat.speaksTo(), app.chat.message()]).toEqual(["chat", "a message"]);
   });
 
-  it("comes back into the box, below what is written there since, when it is refused", async () => {
-    const { land, outcome } = await send();
-    app.typeMessage("and more");
-    land("refused");
-    expect(await outcome).toBe("failed");
-    expect(app.text()).toBe("chat: and more\n\nwords");
-    expect(app.page()).toBe("q1 failed");
+  it("come back as a message when a refusal went through but the phone could not store it", async () => {
+    await open((thread) => asks(thread, "a1", "command", { takesWords: false }));
+    app.chat.write(WORDS);
+    world.diskIsFull = true;
+    expect(await app.chat.press()()).toBe("sent");
+    await vi.waitFor(() => expect(app.chat.message()).toBe(WORDS));
+    expect(world.log).toEqual(["mac decline a1"]);
+  });
+});
+
+describe("the message box", () => {
+  it("answers the request that waits longest, once the user begins to write", async () => {
+    await open((thread) =>
+      asks(asks(thread, "a1", "command", { minute: 9 }), "q1", "user_input", { minute: 7 }),
+    );
+    expect(app.chat.speaksTo()).toBe("q1 q");
+    app.chat.write("w");
+    change((thread) => asks(thread, "q0", "user_input", { minute: 6 }));
+    expect([app.chat.speaksTo(), app.chat.text()]).toEqual(["q1 q", "w"]);
   });
 
-  it("is back in the box once when another client answered first", async () => {
-    const { land, outcome } = await send();
-    change(ACTIONS.answer.elsewhere);
-    land("ok");
-    await outcome;
-    await becomes([["mac answer q1 words (refused)"], "nothing", "chat: words"]);
+  it("keeps a message begun before anything waited, although it is written anew", async () => {
+    await open((thread) => thread);
+    app.chat.write("a message");
+    change((thread) => asks(thread, "a1", "command"));
+    expect(app.chat.speaksTo()).toBe("chat");
+    app.chat.write("");
+    expect(app.chat.speaksTo()).toBe("chat");
+    app.chat.write("another message");
+    expect([app.chat.speaksTo(), app.chat.message()]).toEqual(["chat", "another message"]);
   });
 
-  it("stays in the box when the question takes only its own choices", async () => {
-    await open(ACTIONS.answer.start);
-    app.typeMessage("words");
-    const { entry, asked } = app.card()!;
-    const question = asked as Asked<"question">;
-    const closed = {
-      ...question,
-      question: {
-        ...question.question,
-        questions: question.question.questions.map((item) => ({
-          ...item,
-          allowCustomAnswer: false,
-        })),
-      },
-    };
-    expect(await app.sends.answerFromMessageBox(entry, closed)).toBe("takes no text");
-    expect(observe()).toEqual([[], "q1 asks", "chat: words"]);
+  it("goes back to an ordinary message, and to what begins to wait after that", async () => {
+    await open((thread) => asks(asks(thread, "a1", "command"), "a2", "command"));
+    app.chat.write("for a1");
+    app.chat.close();
+    expect([app.chat.speaksTo(), app.chat.text()]).toEqual(["chat", ""]);
+    change((thread) => asks(thread, "a3", "command", { minute: 9 }));
+    expect(app.chat.speaksTo()).toBe("a3");
+    app.chat.say("a1");
+    expect(app.chat.text()).toBe("for a1");
   });
 });

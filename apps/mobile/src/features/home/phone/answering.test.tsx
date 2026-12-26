@@ -344,7 +344,7 @@ function replySheet(request: HomeActiveRequest) {
   registry.set(standingAtom, "live");
   const onClose = vi.fn();
   const onOpenThread = vi.fn();
-  const requests = requestsOf(request, { decide: send, answer: send });
+  const requests = requestsOf(request, { say: send });
   let shown: ReplyTarget | null = null;
   const sheet = (target: ReplyTarget) => {
     shown = target;

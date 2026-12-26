@@ -254,13 +254,16 @@ export function appendReviewCommentToDraft(
 }
 
 /** Resolve per call so callbacks created before editing still target the current draft. */
-function activeComposerDraftKey(thread: {
-  readonly environmentId: EnvironmentId;
-  readonly id: ThreadId;
-}): string {
+function activeComposerDraftKey(
+  thread: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+  },
+  askDraftKey: string | null | undefined,
+): string {
   const threadKey = scopedThreadKey(thread.environmentId, thread.id);
   const edit = getQueuedRunEdit(threadKey);
-  return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+  return edit === null ? (askDraftKey ?? threadKey) : queuedEditDraftKey(threadKey, edit.runId);
 }
 
 export function useThreadDraftForThread(input: {
@@ -281,6 +284,8 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState(input: {
+  /** The draft of the request the message box answers, in place of the thread's own. */
+  readonly askDraftKey?: string | null;
   readonly workspaceMissing?: boolean;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
@@ -375,13 +380,16 @@ export function useThreadComposerState(input: {
       : environmentThreadDetails.queueWorkflowAtom(selectedThreadDetailRef),
   );
   const queuedRunEdit = useQueuedRunEdit(selectedThreadKey);
+  const askDraftKey = input.askDraftKey ?? selectedThreadKey;
   const composerDraftKey =
     selectedThreadKey === null
       ? null
       : queuedRunEdit === null
-        ? selectedThreadKey
+        ? askDraftKey
         : queuedEditDraftKey(selectedThreadKey, queuedRunEdit.runId);
-  const selectedDraft = useComposerDraftSettings(composerDraftKey);
+  // An answer goes out under the settings of its conversation.
+  const settingsDraftKey = queuedRunEdit === null ? selectedThreadKey : composerDraftKey;
+  const selectedDraft = useComposerDraftSettings(settingsDraftKey);
   const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
@@ -977,7 +985,7 @@ export function useThreadComposerState(input: {
     // An approval redirect must steer the waiting turn instead of queueing behind it.
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
     const followUpAction = resolveComposerDispatchMode({
-      running: activeThreadBusy && canSteerActiveTurn,
+      running: followUpOverride === "queue" || (activeThreadBusy && canSteerActiveTurn),
       alternateModifier: false,
       activeTurnDefault: followUpOverride ?? activeTurnDefault,
     });
@@ -1131,7 +1139,7 @@ export function useThreadComposerState(input: {
       return;
     }
 
-    const threadKey = activeComposerDraftKey(selectedThreadShell);
+    const threadKey = activeComposerDraftKey(selectedThreadShell, input.askDraftKey);
     setComposerDraftText(threadKey, value);
   };
 
@@ -1142,9 +1150,12 @@ export function useThreadComposerState(input: {
     onNativePasteText,
     onAttachPreviewFile,
   } = useComposerAttachmentActions({
-    draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
+    draftKey: selectedThreadShell
+      ? activeComposerDraftKey(selectedThreadShell, input.askDraftKey)
+      : null,
     serverConfig: selectedEnvironmentRuntime?.serverConfig,
     queuedEditThreadKey: queuedRunEdit === null ? null : selectedThreadKey,
+    plainText: queuedRunEdit === null && input.askDraftKey != null,
   });
 
   const onRemoveDraftImage = (imageId: string) => {
@@ -1152,7 +1163,7 @@ export function useThreadComposerState(input: {
       return;
     }
 
-    const threadKey = activeComposerDraftKey(selectedThreadShell);
+    const threadKey = activeComposerDraftKey(selectedThreadShell, input.askDraftKey);
     removeComposerDraftAttachment(threadKey, imageId);
   };
 
@@ -1184,6 +1195,7 @@ export function useThreadComposerState(input: {
             toggleKeepFullHistory: () => setKeepFullHistory(selectedThreadKey, !keepFullHistory),
           },
     composerDraftKey,
+    settingsDraftKey,
     followUpBehavior,
     canSteerActiveTurn,
     canRestartActiveTurn,

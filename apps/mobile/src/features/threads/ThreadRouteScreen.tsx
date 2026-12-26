@@ -142,6 +142,7 @@ import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { useWorkspaceTitle } from "../../state/use-workspace-names";
 import { threadWorkspaceKey, workspacesAtom } from "../../state/workspaces";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { useMessageTarget } from "./phone/useMessageTarget";
 import { threadRowStatusLabel } from "./thread-list-items";
 import {
   projectThreadContentPresentation,
@@ -859,7 +860,10 @@ function ThreadRouteContent(
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
+  const phone = useAndroidPhone();
+  const messageTarget = useMessageTarget(phone ? selectedThreadDetailRef : null);
   const composer = useThreadComposerState({
+    askDraftKey: messageTarget.ask?.draftKey ?? null,
     startSideChat,
     workspaceMissing: missingWorkspace !== null,
   });
@@ -949,7 +953,6 @@ function ThreadRouteContent(
       },
     };
   })();
-  const phone = useAndroidPhone();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
@@ -1837,7 +1840,9 @@ function ThreadRouteContent(
         activeThreadBusy={composer.activeThreadBusy}
         canStopThread={stopTarget !== null}
         queuedRunEdit={composer.queuedRunEdit}
+        messageTarget={messageTarget}
         composerDraftKey={composer.composerDraftKey}
+        settingsDraftKey={composer.settingsDraftKey}
         followUpBehavior={composer.followUpBehavior}
         canSteerActiveTurn={composer.canSteerActiveTurn}
         canRestartActiveTurn={composer.canRestartActiveTurn}

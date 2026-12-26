@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   activeProposedPlan,
+  homeApprovalChoices,
   homeOpenRequests,
   homeRequest,
   homeRequestRef,
@@ -15,7 +16,6 @@ import {
   resolvePendingUserInputAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import {
-  appendUnsentAnswers,
   questionAnswerModel,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -40,13 +40,12 @@ import {
   threadEnvironment,
   unconfirmedEnvironmentAtom,
 } from "../../../state/threads";
-import { moveQuestionAttachmentsToThread } from "../../../state/question-attachment-preparation";
 import { questionAttachmentDraftKey } from "../../../state/question-attachments";
 import {
-  appendComposerDraftAttachments,
-  clearComposerDraftContent,
+  clearComposerDraft,
   composerDraftsAtom,
   getComposerDraftSnapshot,
+  keepComposerDraftAdditions,
 } from "../../../state/use-composer-drafts";
 import {
   readAnswerAttachments,
@@ -57,11 +56,12 @@ import {
 } from "../../../state/use-selected-thread-requests";
 import {
   homeReplyKey,
+  readHomeReply,
   recordSentHomeReply,
-  returnToThreadDraft,
   storeHomeReply,
   takeSentHomeReply,
 } from "./homeReplies";
+import { sendAsMessage } from "./sendAsMessage";
 
 /**
  * Whether something still waits is only ever read from its machine. This client knows what is on
@@ -70,6 +70,8 @@ import {
 
 export type Read = <A>(atom: Atom.Atom<A>) => A;
 type SendResult = { readonly _tag: "Success" | "Failure" };
+/** A request that can be answered in the user's own words. */
+export type AskedInWords = Exclude<HomeActiveRequest, { kind: "plan" }>;
 export type HomeSendOutcome = "busy" | "sent" | "offline" | "resolved" | "failed";
 
 /** How long an accepted answer may take to show on its machine before it counts as failed. */
@@ -174,7 +176,9 @@ const homeRequestsAtom = Atom.family((key: string) => {
 });
 
 /** What the entries ask, in the order their cards go through it. Keeps their threads loaded. */
-export const homeRequestsOf = (entries: ReadonlyArray<HomeWaitingEntry>) =>
+export const homeRequestsOf = (
+  entries: ReadonlyArray<Pick<HomeWaitingEntry, "environmentId" | "threadId" | "request">>,
+) =>
   homeRequestsAtom(
     JSON.stringify(
       entries.map((entry) => [entry.environmentId, entry.threadId, entry.request === "plan"]),
@@ -187,6 +191,10 @@ export const answerDraftKey = ({ thread, id }: HomeRequestRef) =>
 // These outlive the page: a tab switch while a decision is on its way must not allow another.
 const gate = createRequestGate();
 export const homeSends = { subscribe: gate.subscribe, snapshot: gate.snapshot };
+export const homeSendStatesAtom = Atom.make((get) => {
+  get.addFinalizer(gate.subscribe(() => get.setSelf(gate.snapshot())));
+  return gate.snapshot();
+}).pipe(Atom.withLabel("mobile:home-send-states"));
 /** The request each entry's card keeps showing while an answer to it is on its way. */
 export const homeSendingAtom = Atom.make<ReadonlyMap<string, HomeActiveRequest>>(new Map()).pipe(
   Atom.keepAlive,
@@ -392,17 +400,68 @@ export function advanceHomeQuestions(
   return null;
 }
 
-/** Answers the question its card shows with what the conversation's message box holds. */
-export async function answerFromMessageBox(
+/**
+ * Refuses one request that takes no words, and only once that arrived sends what was typed for it
+ * to its thread as an ordinary message.
+ */
+function declineThenSay(
   entry: HomeWaitingEntry,
-  request: Extract<HomeActiveRequest, { kind: "question" }>,
-): Promise<"taken" | "failed" | "takes no text" | "too many attachments" | "still uploading"> {
+  request: Extract<HomeActiveRequest, { kind: "approval" }>,
+  decision: "decline" | "cancel",
+): Promise<HomeSendOutcome> {
   const { environmentId, threadId } = request.thread;
+  const key = typedReplyKey(request, null);
+  const words = getComposerDraftSnapshot(key);
+  return submit(entry, request, {
+    resumes: true,
+    send: async () => {
+      const result = await run(threadEnvironment.respondToApproval, {
+        environmentId,
+        input: { threadId, requestId: request.approval.requestId, decision },
+      });
+      if (result._tag === "Success" && entry.thread !== null) {
+        const saved = sendAsMessage(entry.thread, words);
+        if (!keepComposerDraftAdditions(key, words))
+          clearComposerDraft(key, { deferAttachmentCleanup: true });
+        await saved;
+      }
+      return result;
+    },
+  });
+}
+
+export type TypedReplyOutcome =
+  | HomeSendOutcome
+  /** Kept, and the card went on to another question that has to be answered first. */
+  | "next"
+  | "takes only words"
+  | "too many attachments"
+  | "still uploading";
+
+/** Sends what was typed for one request, or for one question of it, to that and nothing else. */
+export async function sendTypedReply(
+  entry: HomeWaitingEntry,
+  request: AskedInWords,
+  questionId: string | null,
+): Promise<TypedReplyOutcome> {
+  if (read(homeStandingAtom(request)) === "resolved") return "resolved";
+  const draft = getComposerDraftSnapshot(typedReplyKey(request, questionId));
+  if (draft.attachments.some((attachment) => !attachment.uploadedAttachmentId)) {
+    return "still uploading";
+  }
+  if (request.kind === "approval") {
+    const { decline, takesFeedback } = homeApprovalChoices(request.approval);
+    if (decline === null) return "resolved";
+    if (!takesFeedback) return declineThenSay(entry, request, decline);
+    return draft.attachments.length > 0 || draft.context !== undefined
+      ? "takes only words"
+      : decideHomeRequest(entry, request, "decline", draft.text);
+  }
+  if (draft.context !== undefined) return "takes only words";
   const { questions, requestId } = request.question;
-  const question = questions[Math.min(read(questionStepAtom(request.key)), questions.length - 1)];
-  if (question === undefined || question.allowCustomAnswer === false) return "takes no text";
-  const message = getComposerDraftSnapshot(scopedThreadKey(environmentId, threadId));
-  const attachmentKey = questionAttachmentDraftKey(environmentId, threadId, requestId, question.id);
+  const { environmentId, threadId } = request.thread;
+  const step = questions.findIndex(({ id }) => id === questionId);
+  if (step < 0) return "resolved";
   const attached = questions.reduce(
     (count, { id }) =>
       count +
@@ -410,48 +469,10 @@ export async function answerFromMessageBox(
         .attachments.length,
     0,
   );
-  if (attached + message.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-    return "too many attachments";
-  }
-  if (message.attachments.some((attachment) => !attachment.uploadedAttachmentId)) {
-    return "still uploading";
-  }
-  // The words are in one place at a time, so whoever settles the question moves them once.
-  const draftKey = answerDraftKey(homeRequestRef(request));
-  const written = readUserInputDrafts(request.thread, request.question)[question.id]?.customAnswer;
-  setUserInputDraftCustomAnswer(
-    draftKey,
-    question,
-    appendUnsentAnswers(written ?? "", [message.text.trim()]),
-  );
-  appendComposerDraftAttachments(attachmentKey, message.attachments);
-  clearComposerDraftContent(scopedThreadKey(environmentId, threadId));
-  const outcome = await advanceHomeQuestions(entry, request);
-  if (outcome === null || outcome === "sent") return "taken";
-  if (read(userInputDraftsByRequestKeyAtom)[draftKey]?.[question.id] !== undefined) {
-    editAnswerInMessageBox(request, question.id);
-  }
-  return "failed";
-}
-
-/** Puts what the question holds into the message box, to be written on there. False without room. */
-export function editAnswerInMessageBox(
-  request: Extract<HomeActiveRequest, { kind: "question" }>,
-  questionId: string,
-): boolean {
-  const { environmentId, threadId } = request.thread;
-  const { questions, requestId } = request.question;
-  const question = questions.find(({ id }) => id === questionId);
-  if (question === undefined) return true;
-  const threadKey = scopedThreadKey(environmentId, threadId);
-  const attachmentKey = questionAttachmentDraftKey(environmentId, threadId, requestId, questionId);
-  if (!moveQuestionAttachmentsToThread(attachmentKey, threadKey)) return false;
-  const written = readUserInputDrafts(request.thread, request.question)[questionId]?.customAnswer;
-  if (written) {
-    setUserInputDraftCustomAnswer(answerDraftKey(homeRequestRef(request)), question, "");
-    returnToThreadDraft(request.thread, written);
-  }
-  return true;
+  if (attached > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return "too many attachments";
+  mirrorHomeReply(homeRequestRef(request), questionId, draft.text);
+  appAtomRegistry.set(questionStepAtom(request.key), step);
+  return (await advanceHomeQuestions(entry, request)) ?? "next";
 }
 
 export function dismissHomeQuestions(
@@ -489,13 +510,24 @@ export function confirmHomePlan(
 export const homeAnswers = {
   decide: decideHomeRequest,
   advance: advanceHomeQuestions,
-  answer: answerHomeQuestions,
+  say: sendTypedReply,
   dismiss: dismissHomeQuestions,
   confirmPlan: confirmHomePlan,
 };
 
 const typedReplyKey = (request: HomeActiveRequest, questionId: string | null) =>
   homeReplyKey(homeRequestRef(request), questionId);
+
+/** Gives a question the text that is stored for it, for as long as it waits. */
+export function mirrorHomeReply(ref: HomeRequestRef, questionId: string | null, text: string) {
+  if (ref.kind !== "question" || questionId === null) return;
+  const question = read(environmentThreadDetails.pendingRequestsAtom(ref.thread))
+    ?.userInputs.find((item) => item.requestId === ref.id)
+    ?.questions.find((item) => item.id === questionId);
+  const key = answerDraftKey(ref);
+  const held = read(userInputDraftsByRequestKeyAtom)[key]?.[questionId]?.customAnswer ?? "";
+  if (question !== undefined && held !== text) setUserInputDraftCustomAnswer(key, question, text);
+}
 
 /** The text the sheet shows for a request, and where to store it. */
 export function typedHomeReply(request: HomeActiveRequest, questionId: string | null) {
@@ -504,10 +536,17 @@ export function typedHomeReply(request: HomeActiveRequest, questionId: string | 
     key,
     store: (text: string) => {
       storeHomeReply(key, text);
-      if (request.kind !== "question" || questionId === null) return;
-      const question = request.question.questions.find((item) => item.id === questionId);
-      if (question === undefined || read(homeStandingAtom(request)) === "resolved") return;
-      setUserInputDraftCustomAnswer(answerDraftKey(homeRequestRef(request)), question, text);
+      mirrorHomeReply(homeRequestRef(request), questionId, text);
     },
   };
+}
+
+/** Lets the text that a question holds already be written on where its reply is typed. */
+export function openTypedReply(request: AskedInWords, questionId: string | null): string {
+  const { key, store } = typedHomeReply(request, questionId);
+  if (request.kind === "question" && questionId !== null && readHomeReply(key) === "") {
+    const held = readUserInputDrafts(request.thread, request.question)[questionId]?.customAnswer;
+    if (held) store(held);
+  }
+  return key;
 }

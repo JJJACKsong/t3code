@@ -1,0 +1,97 @@
+import { useAtomValue } from "@effect/atom-react";
+import { homeApprovalChoices } from "@t3tools/client-runtime/home-overview";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { useGT } from "gt-react-native";
+import { View } from "react-native";
+
+import { SymbolView } from "../../../components/ui/AppSymbol";
+import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { scopedThreadKey } from "../../../lib/scopedEntities";
+import { useComposerDraft } from "../../../state/use-composer-drafts";
+import { markReplyReturned, returnedRepliesAtom } from "../../home/phone/homeReplies";
+import { homeSendStatesAtom } from "../../home/phone/homeRequests";
+import { aimAtConversation, type AskTarget } from "./messageTarget";
+
+/** Says over the message box whom its words go to, for as long as that is not the conversation. */
+export function AskTargetChip(props: {
+  readonly thread: ScopedThreadRef;
+  readonly ask: AskTarget | null;
+}) {
+  const gt = useGT();
+  const { ask, thread } = props;
+  const threadKey = scopedThreadKey(thread.environmentId, thread.threadId);
+  const returned = useAtomValue(returnedRepliesAtom).has(threadKey);
+  const written = useComposerDraft(threadKey).text !== "";
+  const sending = useAtomValue(homeSendStatesAtom).get(ask?.request.key ?? "") === "sending";
+  if (ask === null) {
+    return returned && written ? (
+      <Chip
+        text={gt`That was already dealt with, so it did not get what you wrote. This is an ordinary message now.`}
+        closeLabel={gt({ context: "closes a notice, button" })`Got it`}
+        onClose={() => markReplyReturned(threadKey, false)}
+      />
+    ) : null;
+  }
+  const { request, question } = ask;
+  const approval = request.kind === "approval" ? request.approval : null;
+  return (
+    <Chip
+      text={
+        question
+          ? gt`Answer to: ${{ question: question.question }}`
+          : approval && homeApprovalChoices(approval).takesFeedback
+            ? gt`Not this one, and tell it what to do instead:`
+            : gt`Not this one. What you write goes out right after as an ordinary message.`
+      }
+      detail={sending ? gt`Sending…` : (approval?.detail ?? approval?.reason ?? null)}
+      closeLabel={gt`Write an ordinary message instead`}
+      onClose={sending ? null : () => aimAtConversation(thread)}
+    />
+  );
+}
+
+function Chip(props: {
+  readonly text: string;
+  readonly detail?: string | null;
+  readonly closeLabel: string;
+  readonly onClose: (() => void) | null;
+}) {
+  const colors = usePhoneColors();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        borderRadius: 20,
+        paddingLeft: 14,
+        paddingRight: 3,
+        marginBottom: 6,
+        minHeight: 48,
+        backgroundColor: colors.accent,
+      }}
+    >
+      <View accessible accessibilityLiveRegion="polite" style={{ flex: 1, paddingVertical: 7 }}>
+        <PhoneText size={13} weight="semibold" numberOfLines={3} color={colors.onAccent}>
+          {props.text}
+        </PhoneText>
+        {props.detail ? (
+          <PhoneText
+            size={13}
+            numberOfLines={1}
+            color={colors.onAccent}
+            style={{ marginTop: 1, opacity: 0.85 }}
+          >
+            {props.detail}
+          </PhoneText>
+        ) : null}
+      </View>
+      {props.onClose ? (
+        <PhoneIconButton accessibilityLabel={props.closeLabel} onPress={props.onClose}>
+          <SymbolView name="xmark" size={16} tintColor={colors.onAccent} />
+        </PhoneIconButton>
+      ) : null}
+    </View>
+  );
+}

@@ -5,9 +5,15 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import * as Atom from "effect/reactivity/Atom";
 
+import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { appAtomRegistry } from "../../../state/atom-registry";
+import { appendUnsentQuestionAttachments } from "../../../state/question-attachment-preparation";
 import { environmentThreadDetails } from "../../../state/threads";
-import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
+import {
+  clearComposerDraft,
+  composerDraftsLoadedAtom,
+  getComposerDraftSnapshot,
+} from "../../../state/use-composer-drafts";
 import {
   returnedUserInputTexts,
   setUserInputDraftCustomAnswer,
@@ -16,6 +22,7 @@ import {
 import {
   homeRepliesAtom,
   homeReplySentAs,
+  markReplyReturned,
   readHomeReply,
   returnToThreadDraft,
   storeHomeReply,
@@ -26,9 +33,9 @@ import {
   answerDraftKey,
   homeSends,
   liveThread,
+  mirrorHomeReply,
   read,
   refKey,
-  showHomeReply,
   shownRequestAtom,
 } from "./homeRequests";
 
@@ -76,7 +83,15 @@ function returnReply({ key: replyKey, request, questionId }: HomeReply, text: st
   // The conversation moves by itself what a closed question did not take.
   const returned = questionId === null ? undefined : returnedUserInputTexts.get(key)?.[questionId];
   const left = textAddedSince(returned ?? "", text);
-  storeHomeReply(replyKey, "");
+  const threadKey = scopedThreadKey(request.thread.environmentId, request.thread.threadId);
+  if (questionId === null) {
+    // The files of a question are moved by the conversation, as they are on every platform.
+    const { attachments } = getComposerDraftSnapshot(replyKey);
+    if (attachments.length > 0) appendUnsentQuestionAttachments(threadKey, attachments);
+    clearComposerDraft(replyKey);
+  } else {
+    storeHomeReply(replyKey, "");
+  }
   const drafts = read(userInputDraftsByRequestKeyAtom);
   if (questionId !== null && drafts[key]?.[questionId] !== undefined) {
     // Left there, the conversation would move the same words a second time.
@@ -84,6 +99,7 @@ function returnReply({ key: replyKey, request, questionId }: HomeReply, text: st
     appAtomRegistry.set(userInputDraftsByRequestKeyAtom, { ...drafts, [key]: others });
   }
   if (left.trim() !== "") returnToThreadDraft(request.thread, left);
+  markReplyReturned(threadKey, true);
 }
 
 function settleHomeReplies() {
@@ -91,14 +107,14 @@ function settleHomeReplies() {
     const { reply } = settlement;
     const text = readHomeReply(reply.key);
     // Settling one reply runs this again, and may have taken care of the rest.
-    if (text === "") continue;
+    if (text === "" && getComposerDraftSnapshot(reply.key).attachments.length === 0) continue;
     if (
       homeSends.snapshot().get(homeRequestKey(reply.request.thread, reply.request.id)) === "sending"
     ) {
       continue;
     }
     if (settlement.action === "forget") {
-      storeHomeReply(reply.key, "");
+      clearComposerDraft(reply.key);
     } else if (settlement.action === "show") {
       setUserInputDraftCustomAnswer(answerDraftKey(reply.request), settlement.question, text);
     } else {
@@ -125,15 +141,40 @@ function followAnswerDrafts() {
   }
 }
 
-/** Keeps every stored reply where the user can find it, for as long as Home exists. */
+let mirrored: ReadonlyMap<string, HomeReply> = new Map();
+/** The other way round: whatever writes the text of an answer, its question holds it too. */
+function followReplies() {
+  const before = mirrored;
+  mirrored = new Map(read(homeRepliesAtom).map((reply) => [reply.key, reply]));
+  for (const reply of before.values()) {
+    if (!mirrored.has(reply.key)) mirrorHomeReply(reply.request, reply.questionId, "");
+  }
+  for (const reply of mirrored.values()) {
+    if (before.get(reply.key)?.text !== reply.text) {
+      mirrorHomeReply(reply.request, reply.questionId, reply.text);
+    }
+  }
+}
+
+let watchers = 0;
+let unwatch = () => {};
+/** Keeps every stored reply where the user can find it, for as long as a page can take one. */
 export function watchHomeReplies(): () => void {
+  if (watchers++ === 0) unwatch = watch();
+  return () => {
+    if (--watchers === 0) unwatch();
+  };
+}
+
+function watch(): () => void {
   const stops = [
+    appAtomRegistry.subscribe(homeRepliesAtom, followReplies, { immediate: true }),
     appAtomRegistry.subscribe(userInputDraftsByRequestKeyAtom, followAnswerDrafts),
     appAtomRegistry.subscribe(settlementsAtom, settleHomeReplies, { immediate: true }),
     homeSends.subscribe(settleHomeReplies),
   ];
   return () => {
     for (const stop of stops) stop();
-    showHomeReply(null);
+    mirrored = new Map();
   };
 }

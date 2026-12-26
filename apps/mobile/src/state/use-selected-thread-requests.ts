@@ -20,6 +20,7 @@ import {
   composerDraftsAtom,
   getComposerDraftSnapshot,
   questionAttachmentDraftsAtom,
+  replaceComposerDraftAttachments,
   setComposerDraftText,
 } from "./use-composer-drafts";
 import {
@@ -215,7 +216,10 @@ function endQuestionDrafts(
   for (const { key, attachments: drafted } of attached) {
     // Nothing goes out while an image is being prepared, so no question took this one.
     resolveQuestionImagePreparations(key, threadKey);
-    if (drafted) clearComposerDraft(key);
+    if (!drafted) continue;
+    // Words that are drafted beside the files are settled with the reply they belong to.
+    if (getComposerDraftSnapshot(key).text === "") clearComposerDraft(key);
+    else replaceComposerDraftAttachments(key, []);
   }
   const preparing = appAtomRegistry.get(questionAttachmentPreparationAtom);
   if (attached.some(({ key }) => key in preparing)) {

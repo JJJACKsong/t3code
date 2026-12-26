@@ -53,7 +53,6 @@ export function RoomAsk(props: RoomAskProps) {
       member={props.request.name || props.request.handle}
       disabled={props.disabled || seat === undefined}
       workspaceRoot={null}
-      onSay={() => {}}
       onReply={props.onReply}
       onOpenThread={props.onOpenThread}
     />

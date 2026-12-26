@@ -171,7 +171,7 @@ import {
 export const COMPOSER_COLLAPSED_CHROME = 60;
 /** What a phone's card adds to it: its own edges and the row of chips. */
 export const PHONE_COMPOSER_EXTRA = 58;
-/** A tap this soon after Stop took the place of Send was still meant for Send. */
+/** A tap this soon after the box changed was still meant for what was there before. */
 const DOUBLE_TAP_MS = 600;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
@@ -210,12 +210,16 @@ export interface ThreadComposerProps {
   readonly activeThreadBusy: boolean;
   /** Sending declines a pending approval and redirects the agent, so `/side` is plain text. */
   readonly redirectsApproval: boolean;
+  /** Names what the words go to, where that is one request and not the conversation. */
+  readonly targetChip?: ReactNode;
   readonly canStopThread: boolean;
   readonly environmentId: EnvironmentId;
   readonly projectCwd: string | null;
   readonly sendBlockedReason?: string | null;
   readonly interactionLocked?: boolean;
   readonly draftKey?: string;
+  /** The draft whose settings the sheet changes, where the text has one of its own. */
+  readonly settingsDraftKey?: string | undefined;
   readonly queuedEdit?: {
     readonly edit: QueuedRunEdit;
     readonly saving: boolean;
@@ -348,7 +352,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           : StackActions.push("ThreadSettingsSheet", {
               environmentId: props.environmentId,
               threadId: props.selectedThread.id,
-              draftKey: composerDraftKey,
+              draftKey: props.settingsDraftKey ?? composerDraftKey,
             } satisfies ExistingThreadSettingsRouteParams),
       );
     },
@@ -384,6 +388,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (showStopAction && !stopWasShown.current) stopShownAt.current = Date.now();
     stopWasShown.current = showStopAction;
   }, [showStopAction]);
+  const draftShownAt = useRef(0);
+  const shownDraftKey = useRef(composerDraftKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times when the box began to speak to something else, so the second half of a double tap on Send does not send that too
+  useEffect(() => {
+    if (shownDraftKey.current !== composerDraftKey) draftShownAt.current = Date.now();
+    shownDraftKey.current = composerDraftKey;
+  }, [composerDraftKey]);
   // How this one message reaches an agent at work.
   const [followUpChoice, setFollowUpChoice] = useState<ActiveTurnComposerAction | null>(null);
   if (followUpChoice !== null && !hasContent) setFollowUpChoice(null);
@@ -463,14 +474,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     fork: handlesFork && draftContext === undefined,
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
+  // An answer is neither queued nor steers: it goes to what waits for it.
+  const answersRequest = phone && props.redirectsApproval;
   const sendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
-      running: props.activeThreadBusy && !draftRunsLocally,
+      running: props.activeThreadBusy && !draftRunsLocally && !answersRequest,
       canSteer: props.canSteerActiveTurn,
       followUpBehavior: props.followUpBehavior,
       deliveryDeferred:
         !draftRunsLocally &&
+        !answersRequest &&
         (props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading),
       canRestart: phone && props.canRestartActiveTurn === true,
       chosen: phone ? followUpChoice : null,
@@ -1189,6 +1203,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           }
         >
           {phone ? (props.renderHint?.(boxHints) ?? <ThreadHints hints={boxHints} />) : null}
+          {phone ? props.targetChip : null}
           {showsCommandMenu ? dictationError : null}
           {showAttachmentStrip ? editingAttachments : null}
           {attachmentBlockReason !== null && !phone ? (
@@ -1505,7 +1520,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       accessibilityLabel={sendBlockedReason ?? sendLabel}
                       presentation={sendPresentation}
                       disabled={!canTapSend}
-                      onSend={(followUp) => void submitDraft(followUp)}
+                      onSend={(followUp) => {
+                        if (phone && Date.now() - draftShownAt.current < DOUBLE_TAP_MS) return;
+                        void submitDraft(followUp);
+                      }}
                     />
                   )}
                 </View>

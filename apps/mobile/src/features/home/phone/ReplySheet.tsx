@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { seedUserInputDraftAnswers } from "@t3tools/client-runtime/state/thread-requests";
-import { homeRequestRef } from "@t3tools/client-runtime/home-overview";
+import { homeApprovalChoices, homeRequestRef } from "@t3tools/client-runtime/home-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -10,11 +10,19 @@ import { userInputDraftsByRequestKeyAtom } from "../../../state/use-selected-thr
 import type { ReplyTarget } from "./AskCard";
 import { useAnswerLabels } from "../../../components/phone/CardParts";
 import { readHomeReply } from "./homeReplies";
-import { answerDraftKey, homeStandingAtom, typedHomeReply } from "./homeRequests";
+import {
+  answerDraftKey,
+  homeStandingAtom,
+  typedHomeReply,
+  type TypedReplyOutcome,
+} from "./homeRequests";
 import { PhoneSheet } from "../../../components/phone/PhoneSheet";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { PhoneTextArea } from "../../../components/phone/PhoneTextArea";
 import { SheetAction, SheetError, SheetTitle } from "../../../components/phone/SheetAction";
 import type { HomeRequests } from "./useHomeRequests";
+import { useReplyProblem } from "./useReplyProblem";
 
 /**
  * Types an answer in the user's own words. `homeReplies` holds the text until its machine has it,
@@ -23,7 +31,7 @@ import type { HomeRequests } from "./useHomeRequests";
 export function ReplySheet(props: {
   readonly target: ReplyTarget | null;
   readonly open: boolean;
-  readonly requests: Pick<HomeRequests, "states" | "answer" | "decide">;
+  readonly requests: Pick<HomeRequests, "states" | "say">;
   readonly onClose: () => void;
   /** Whether the sheet still shows this reply, asked once it went out. */
   readonly isShown: (target: ReplyTarget) => boolean;
@@ -41,6 +49,8 @@ export function ReplySheet(props: {
 function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: ReplyTarget }) {
   const gt = useGT();
   const labels = useAnswerLabels();
+  const colors = usePhoneColors();
+  const problem = useReplyProblem();
   const { target, requests } = props;
   const { entry, request } = target;
   const question =
@@ -62,7 +72,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
   // The last try belongs to this opening of the sheet, not to a later one for the same request.
   const [last, setLast] = useState<{
     readonly target: ReplyTarget;
-    readonly outcome: "sent" | "offline" | "failed";
+    readonly outcome: TypedReplyOutcome;
   } | null>(null);
   const outcome = last?.target === target ? last.outcome : null;
   const change = (value: string) => {
@@ -78,10 +88,8 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
     }
     // What the conversation page holds is stored here too before it can get lost.
     typed.store(text);
-    const result = await (request.kind === "question"
-      ? requests.answer(entry, request)
-      : requests.decide(entry, request, "decline", text));
-    if (result === null || result === "busy" || result === "resolved") return;
+    const result = await requests.say(entry, request, question?.id ?? null);
+    if (result === "busy" || result === "resolved") return;
     setLast({ target, outcome: result });
     if (result === "sent" && readHomeReply(typed.key) === "" && props.isShown(target))
       props.onClose();
@@ -95,15 +103,20 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
         ? written
           ? gt`This was already dealt with somewhere else, so your text was not sent. It will wait in the conversation's message box.`
           : gt`This was already dealt with somewhere else.`
-        : outcome === "offline"
-          ? gt`Not connected to that machine. Your text is kept.`
-          : outcome === "failed"
-            ? gt`It did not go through. Your text is kept, try again.`
-            : null;
+        : outcome === null
+          ? null
+          : problem(outcome);
   const title = question?.question ?? gt`What should it do instead?`;
+  const wordsFollow =
+    request.kind === "approval" && !homeApprovalChoices(request.approval).takesFeedback;
   return (
     <PhoneSheet open={props.open} label={title} closesKeyboard onClose={props.onClose}>
       <SheetTitle>{title}</SheetTitle>
+      {wordsFollow ? (
+        <PhoneText size={13} color={colors.textMuted} style={{ marginBottom: 10 }}>
+          {gt`This request takes no words. It is refused, and what you write goes out right after as an ordinary message.`}
+        </PhoneText>
+      ) : null}
       <PhoneTextArea
         autoFocus
         value={text}

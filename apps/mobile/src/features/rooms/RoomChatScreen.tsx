@@ -55,6 +55,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
 import type { ReplyTarget } from "../home/phone/AskCard";
 import { homeAnswers, homeSends, showHomeReply } from "../home/phone/homeRequests";
+import { watchHomeReplies } from "../home/phone/homeReplySettlement";
 import { ReplySheet } from "../home/phone/ReplySheet";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { RoomMoreSheet } from "./phone/RoomMoreSheet";
@@ -114,6 +115,8 @@ function RoomReply(props: {
   const open = props.reply?.open === true;
   const target = props.reply?.target ?? null;
   const shown = useRef<ReplyTarget | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stored replies follow their machines for as long as a page that takes them is there
+  useEffect(() => watchHomeReplies(), []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the store of typed answers which one is on screen, so it is not moved away while written
   useEffect(() => {
     shown.current = open ? target : null;

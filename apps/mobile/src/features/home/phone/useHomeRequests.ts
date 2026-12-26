@@ -10,6 +10,7 @@ import {
   homeRequestsOf,
   homeSendingAtom,
   homeSends,
+  showHomeReply,
 } from "./homeRequests";
 
 /** Requests answerable on the page. Each keeps its thread loaded, so the rest only open theirs. */
@@ -41,7 +42,13 @@ export function useHomeRequests(
     : [];
   const threads = useAtomValueWhileVisible(homeRequestsOf(open), options.visible);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stored replies follow their machines for as long as Home exists, covered or not
-  useEffect(() => watchHomeReplies(), []);
+  useEffect(() => {
+    const stop = watchHomeReplies();
+    return () => {
+      stop();
+      showHomeReply(null);
+    };
+  }, []);
   return {
     nods,
     states,

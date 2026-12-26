@@ -1,23 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   homeApprovalChoices,
-  homeRequestKey,
   type HomeActiveRequest,
   type HomeWaitingEntry,
 } from "@t3tools/client-runtime/home-overview";
-import {
-  PROJECT_APPROVAL_LABEL,
-  type ThreadPendingApproval,
-  type ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
+import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { markdownFieldsDirection } from "@t3tools/shared/textDirection";
 import { useGT, useMessages } from "gt-react-native";
-import { useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore, type ComponentRef } from "react";
 import { View } from "react-native";
 
-import * as Dialog from "../../../components/ui/Dialog";
 import { FullTextSheet, type FullText } from "../../../components/phone/FullTextSheet";
 import { PhoneSheetWindow } from "../../../components/phone/PhoneSheetWindow";
 import { PhoneText } from "../../../components/phone/PhoneText";
@@ -33,13 +27,7 @@ import {
   type ApprovalRequest,
   type ReplyTarget,
 } from "../../home/phone/AskCard";
-import {
-  editAnswerInMessageBox,
-  homeAnswers,
-  homeSendingAtom,
-  homeSends,
-  questionStepAtom,
-} from "../../home/phone/homeRequests";
+import { homeAnswers, homeSendingAtom, homeSends } from "../../home/phone/homeRequests";
 import { QuestionText } from "../PendingUserInputCard";
 import { threadAsksAtom } from "./askEntry";
 import { useMachine } from "./useMachine";
@@ -68,9 +56,13 @@ function useAskLine(request: HomeActiveRequest, machine: string) {
 interface ThreadAsksProps {
   readonly entry: HomeWaitingEntry;
   readonly workspaceRoot: string | null;
-  /** Puts the cursor in the message box, whose words answer the request. */
-  readonly onSay: () => void;
+  /** Takes the user's own words for this very request. */
+  readonly onReply: (target: ReplyTarget) => void;
+  /** Hears where each card is, for the ways that lead to it. */
+  readonly cardRef?: (key: string, card: ComponentRef<typeof View> | null) => void;
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
+  /** The draft that is open in the message box below. */
+  readonly openDraftKey?: string | null;
 }
 
 /** What the conversation waits for, at its end. */
@@ -92,8 +84,6 @@ export function ThreadAsk(
     /** Who asks, where several share the page. */
     readonly member?: string;
     readonly disabled?: boolean;
-    /** Takes a typed answer itself, where the message box speaks to others too. */
-    readonly onReply?: (target: ReplyTarget) => void;
   },
 ) {
   const gt = useGT();
@@ -116,8 +106,13 @@ export function ThreadAsk(
     null,
   );
   const [choosing, setChoosing] = useState(false);
+  const { cardRef } = props;
   return (
-    <View style={{ ...ASK_CARD, backgroundColor: colors.accent, marginTop: 12 }}>
+    <View
+      collapsable={false}
+      ref={(card) => cardRef?.(request.key, card)}
+      style={{ ...ASK_CARD, backgroundColor: colors.accent, marginTop: 12 }}
+    >
       <PhoneText size={13} color={colors.onAccent} style={{ opacity: 0.85 }}>
         {line}
       </PhoneText>
@@ -131,6 +126,7 @@ export function ThreadAsk(
         request={request}
         answers={homeAnswers}
         disabled={disabled}
+        openDraftKey={props.openDraftKey}
         renderMarkdown={(markdown) => (
           <QuestionText
             markdown={markdown}
@@ -143,24 +139,7 @@ export function ThreadAsk(
           />
         )}
         onOpen={() => props.onOpenThread(request.thread)}
-        onReply={(target) => {
-          const { questionId } = target;
-          if (props.onReply) {
-            if (request.kind === "approval" && !homeApprovalChoices(request.approval).takesFeedback)
-              props.onOpenThread(request.thread);
-            else props.onReply(target);
-            return;
-          }
-          if (
-            request.kind === "question" &&
-            questionId !== undefined &&
-            !editAnswerInMessageBox(request, questionId)
-          ) {
-            Dialog.alert(gt`Too many attachments`);
-            return;
-          }
-          props.onSay();
-        }}
+        onReply={props.onReply}
         onShowText={(content) => setText({ open: true, content })}
         {...(choices.length > 0 ? { onMoreChoices: () => setChoosing(true) } : {})}
       />
@@ -182,34 +161,6 @@ export function ThreadAsk(
       ) : null}
     </View>
   );
-}
-
-/** What the message box invites to say, by what its words would answer. Null off phones. */
-export function useAskPlaceholder(
-  entry: HomeWaitingEntry | null,
-  asks: {
-    readonly approvals: ReadonlyArray<ThreadPendingApproval>;
-    readonly question: ThreadPendingUserInput | null;
-  },
-): string | null {
-  const gt = useGT();
-  const [approval, ...more] = asks.approvals;
-  const step = useAtomValue(
-    questionStepAtom(entry && asks.question ? homeRequestKey(entry, asks.question.requestId) : ""),
-  );
-  if (entry === null) return null;
-  if (approval) {
-    if (more.length === 0) return gt`Say what to do instead, and this will not run`;
-    return approval.supportsFeedback
-      ? gt`Say what to do instead of the first request`
-      : gt`Say what to do instead of all these requests`;
-  }
-  if (asks.question) {
-    return asks.question.questions[step]?.allowCustomAnswer === false
-      ? gt`Pick one of the choices above`
-      : gt`Type your answer`;
-  }
-  return gt({ context: "placeholder of a conversation's message box" })`Go on`;
 }
 
 /** The ways to allow more than this one request, away from the button that allows only it. */

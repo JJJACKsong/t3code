@@ -130,6 +130,7 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
+  type ComponentRef,
 } from "react";
 import { useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 
@@ -256,9 +257,18 @@ import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ThreadAskContext } from "./phone/PhonePlanCard";
-import { questionForMessageBox, respondThroughCard, threadAskEntry } from "./phone/askEntry";
+import { threadAskEntry } from "./phone/askEntry";
+import { AskTargetChip } from "./phone/AskTargetChip";
+import {
+  aimAtConversation,
+  aimAtRequest,
+  holdTarget,
+  releaseTarget,
+  type AskTarget,
+  type MessageTarget,
+} from "./phone/messageTarget";
 import { ResultCard } from "./phone/ResultCard";
-import { ThreadAsks, useAskPlaceholder } from "./phone/ThreadAsks";
+import { ThreadAsks } from "./phone/ThreadAsks";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { BackToLatest, PassingNote } from "./phone/OverMessageBox";
@@ -266,7 +276,9 @@ import { SideChatsSheet } from "./phone/SideChatsSheet";
 import { ThreadHintLine } from "./phone/ThreadHintLine";
 import { ThreadHints, type ThreadHint } from "./phone/ThreadHints";
 import { UsageLimitsSheet } from "./phone/UsageLimitsSheet";
-import { answerFromMessageBox } from "../home/phone/homeRequests";
+import { markReplyReturned } from "../home/phone/homeReplies";
+import { sendTypedReply } from "../home/phone/homeRequests";
+import { useReplyProblem } from "../home/phone/useReplyProblem";
 import type { HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
@@ -377,7 +389,11 @@ export interface ThreadDetailScreenProps {
   readonly activeThreadBusy: boolean;
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
+  /** What the message box speaks to, on phones. */
+  readonly messageTarget?: MessageTarget;
   readonly composerDraftKey: string | null;
+  /** The draft whose model and modes a send takes, where that is not the text's own. */
+  readonly settingsDraftKey?: string | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
   readonly canRestartActiveTurn?: boolean;
@@ -1402,12 +1418,10 @@ function ThreadDetailBody(
   const panelApproval = askEntry ? null : props.activePendingApproval;
   const panelUserInput = askEntry ? null : props.activePendingUserInput;
   const activeUserInputRequestId = panelUserInput?.requestId ?? null;
-  const messageBoxAnswers =
-    props.activePendingApprovals.length > 0 && panelUserInput === null
-      ? "approvals"
-      : askEntry && props.activePendingUserInput !== null
-        ? "question"
-        : null;
+  const ask = (askEntry && props.messageTarget?.ask) ?? null;
+  const askWaits = askEntry !== null && props.messageTarget?.waits === true;
+  const redirectsApproval =
+    askEntry === null && props.activePendingApprovals.length > 0 && panelUserInput === null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
@@ -1419,10 +1433,15 @@ function ThreadDetailBody(
       { openQuestionCount: props.activePendingUserInput === null ? 0 : 1 },
       messages,
     ) !== null;
-  const askPlaceholder = useAskPlaceholder(askEntry, {
-    approvals: props.activePendingApprovals,
-    question: props.activePendingUserInput,
-  });
+  const askPlaceholder =
+    askEntry === null
+      ? null
+      : ask === null
+        ? gt({ context: "placeholder of a conversation's message box" })`Go on`
+        : ask.question
+          ? gt`Type your answer`
+          : gt`Say what to do instead, and this will not run`;
+  const replyProblem = useReplyProblem();
   const [usageLimitsPanel, setUsageLimitsPanel] = useState<{
     readonly key: string;
     readonly threadKey: string;
@@ -1758,6 +1777,7 @@ function ThreadDetailBody(
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
   ) => {
+    if (askEntry && ask && props.queuedRunEdit === null) return sendToAsk(askEntry, ask);
     recordCrashBreadcrumb("send:start");
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
@@ -1835,50 +1855,42 @@ function ThreadDetailBody(
     // Runs only once the send path has validated the draft and is about to deliver it, so an
     // empty submit, a queued-message edit, or `/feedback` leaves approvals alone.
     const approvalsToDecline = props.activePendingApprovals;
-    const respondToApproval = askEntry ? respondThroughCard(askEntry) : props.onRespondToApproval;
-    const answerBeforeDispatch =
-      messageBoxAnswers === "question"
-        ? async () => (askEntry ? answerQuestionFromMessageBox(askEntry) : false)
-        : messageBoxAnswers === "approvals"
-          ? async (text: string, hasAttachmentsOrContext: boolean) => {
-              if (
-                scope.aborted ||
-                stillSendable?.() === false ||
-                props.respondingApprovalId !== null
-              )
-                return false;
-              const feedbackTarget = approvalsToDecline[0];
-              if (feedbackTarget?.supportsFeedback) {
-                if (hasAttachmentsOrContext) {
-                  Dialog.alert(
-                    gt`Approval feedback`,
-                    gt`Send approval feedback without attachments or added context.`,
-                  );
-                  return false;
-                }
-                return (await sendApprovalFeedback(feedbackTarget, text, respondToApproval))
-                  ? ("responded" as const)
-                  : false;
-              }
-              return (
-                props.respondingApprovalId === null &&
-                (await declinePendingApprovals(approvalsToDecline, respondToApproval)) &&
-                !scope.aborted &&
-                // A draft edited or pasted into during the decline isn't what the user sent.
-                stillSendable?.() !== false &&
-                // An approval that arrived during the decline would block the redirect; the draft
-                // stays so the next send declines it too.
-                !currentPendingApprovals().some(
-                  (approval) =>
-                    !approvalsToDecline.some(
-                      (declined) => declined.requestId === approval.requestId,
-                    ),
-                )
+    const answerBeforeDispatch = redirectsApproval
+      ? async (text: string, hasAttachmentsOrContext: boolean) => {
+          if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
+            return false;
+          const feedbackTarget = approvalsToDecline[0];
+          if (feedbackTarget?.supportsFeedback) {
+            if (hasAttachmentsOrContext) {
+              Dialog.alert(
+                gt`Approval feedback`,
+                gt`Send approval feedback without attachments or added context.`,
               );
+              return false;
             }
-          : undefined;
+            return (await sendApprovalFeedback(feedbackTarget, text, props.onRespondToApproval))
+              ? ("responded" as const)
+              : false;
+          }
+          return (
+            props.respondingApprovalId === null &&
+            (await declinePendingApprovals(approvalsToDecline, props.onRespondToApproval)) &&
+            !scope.aborted &&
+            // A draft edited or pasted into during the decline isn't what the user sent.
+            stillSendable?.() !== false &&
+            // An approval that arrived during the decline would block the redirect; the draft
+            // stays so the next send declines it too.
+            !currentPendingApprovals().some(
+              (approval) =>
+                !approvalsToDecline.some((declined) => declined.requestId === approval.requestId),
+            )
+          );
+        }
+      : undefined;
     let dismissingKeyboard = false;
-    const messageId = await props.onSendMessage(followUp, answerBeforeDispatch, () => {
+    // Words that answer nothing never end the turn that waits, as telling it now would.
+    const way = askWaits ? "queue" : followUp;
+    const messageId = await props.onSendMessage(way, answerBeforeDispatch, () => {
       if (
         scope.aborted ||
         Platform.OS !== "ios" ||
@@ -1890,6 +1902,10 @@ function ThreadDetailBody(
       setSendingWithKeyboard(true);
       dismissingKeyboard = true;
     });
+    if (messageId !== null && askEntry) {
+      releaseTarget(askEntry, null);
+      markReplyReturned(targetThreadKey, false);
+    }
     if (messageId === null || scope.aborted) {
       return messageId;
     }
@@ -1933,32 +1949,13 @@ function ThreadDetailBody(
     return messageId;
   };
 
-  const answerQuestionFromMessageBox = async (entry: HomeWaitingEntry) => {
-    const question = questionForMessageBox(entry);
-    if (question === null) return false;
-    if (getComposerDraftSnapshot(entry.key).context !== undefined) {
-      Dialog.alert(gt`Your answer`, gt`Send the answer without added context.`);
-      return false;
-    }
-    switch (await answerFromMessageBox(entry, question)) {
-      case "taken":
-        return "responded" as const;
-      case "failed":
-        Dialog.alert(gt`It did not go through. Your text is kept, try again.`);
-        return false;
-      case "takes no text":
-        Dialog.alert(gt`Pick one of the choices above`);
-        return false;
-      case "too many attachments":
-        Dialog.alert(gt`Too many attachments`);
-        return false;
-      case "still uploading":
-        Dialog.alert(
-          gt`Attachments are not ready`,
-          gt`Wait for uploads to finish, or retry failed uploads.`,
-        );
-        return false;
-    }
+  /** Goes to the request the box spoke to when Send was pressed, whatever waits by now. */
+  const sendToAsk = async (entry: HomeWaitingEntry, { request, question }: AskTarget) => {
+    const outcome = await sendTypedReply(entry, request, question?.id ?? null);
+    if (outcome === "sent") releaseTarget(entry, request.key);
+    const problem = replyProblem(outcome);
+    if (problem !== null) Dialog.alert(gt`Your answer`, problem);
+    return null;
   };
 
   const handleEditPendingMessage = async (message: QueuedThreadMessage) => {
@@ -1995,7 +1992,10 @@ function ThreadDetailBody(
     pendingSendOwnerKey !== props.composerDraftKey;
   const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
     if (!canCiteAssistantText || props.composerDraftKey === null) return;
-    const target = captureComposerDraftInsertion(props.composerDraftKey);
+    // A quote is part of a message; an answer goes out as plain words.
+    if (ask && askEntry) aimAtConversation(askEntry);
+    const draftKey = ask ? selectedThreadKey : props.composerDraftKey;
+    const target = captureComposerDraftInsertion(draftKey);
     const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
     const value = `${prefix}${serializeAssistantCitation(citation)} `;
     const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
@@ -2006,7 +2006,7 @@ function ThreadDetailBody(
       );
       return;
     }
-    insertComposerDraftText(props.composerDraftKey, value, target);
+    insertComposerDraftText(draftKey, value, target);
     composerEditorRef.current?.focus();
   });
 
@@ -2099,6 +2099,21 @@ function ThreadDetailBody(
 
   const [queuedNote, setQueuedNote] = useState(0);
   const focusMessageBox = () => composerEditorRef.current?.focus();
+  const sayToConversation = () => {
+    if (askEntry) aimAtConversation(askEntry);
+    focusMessageBox();
+  };
+  const askCards = useRef(new Map<string, ComponentRef<typeof View>>());
+  const goToAsk = (requestKey: string | null) => {
+    const card = requestKey === null ? undefined : askCards.current.get(requestKey);
+    const list = listRef.current;
+    if (!card || !list) return handleScrollToEnd();
+    void Haptics.selectionAsync();
+    card.measureInWindow((_x, y) => {
+      const offset = list.getState().scroll + y - navigationHeaderHeight - 12;
+      void list.scrollToOffset({ offset: Math.max(0, offset), animated: !reduceMotion });
+    });
+  };
   const windowsHost = props.serverConfig?.environment.platform.os === "windows";
   const managedMode = {
     supportedRuntimeModes: props.serverConfig?.providers.find(
@@ -2152,7 +2167,7 @@ function ThreadDetailBody(
           threadRef: props.selectedThreadDetailRef,
           askEntry,
           atEnd: isAtEnd,
-          onGoToEnd: handleScrollToEnd,
+          onGoToAsk: goToAsk,
           canOperate: props.canOperateThread,
           windowsHost,
           busy: props.activeThreadBusy && stopStatus === null,
@@ -2219,8 +2234,16 @@ function ThreadDetailBody(
           {askEntry ? (
             <ThreadAsks
               entry={askEntry}
+              openDraftKey={ask?.draftKey ?? null}
               workspaceRoot={props.threadCwd}
-              onSay={focusMessageBox}
+              onReply={({ request, questionId }) => {
+                aimAtRequest(askEntry, request, questionId ?? null);
+                focusMessageBox();
+              }}
+              cardRef={(key, card) => {
+                if (card) askCards.current.set(key, card);
+                else askCards.current.delete(key);
+              }}
               onOpenThread={(thread) =>
                 openLinkedThread({
                   environmentId: String(thread.environmentId),
@@ -2320,7 +2343,7 @@ function ThreadDetailBody(
               />
             )}
           >
-            <ThreadAskContext value={askEntry && { entry: askEntry, onSay: focusMessageBox }}>
+            <ThreadAskContext value={askEntry && { entry: askEntry, onSay: sayToConversation }}>
               <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
                 <ColumnWidth width={columnWidth}>
                   <McpServerIconsProvider environmentId={props.environmentId}>
@@ -2750,7 +2773,13 @@ function ThreadDetailBody(
                         serverConfig={props.serverConfig}
                         queueCount={props.selectedThreadQueueCount}
                         activeThreadBusy={props.activeThreadBusy}
-                        redirectsApproval={messageBoxAnswers !== null}
+                        redirectsApproval={redirectsApproval || ask !== null}
+                        targetChip={
+                          askEntry && props.queuedRunEdit === null ? (
+                            <AskTargetChip thread={askEntry} ask={ask} />
+                          ) : null
+                        }
+                        settingsDraftKey={props.settingsDraftKey ?? undefined}
                         canStopThread={props.canStopThread}
                         environmentId={props.environmentId}
                         projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
@@ -2767,10 +2796,8 @@ function ThreadDetailBody(
                         }
                         interactionLocked={props.draftMode?.interactionLocked}
                         draftKey={props.composerDraftKey ?? undefined}
-                        followUpBehavior={
-                          messageBoxAnswers === null ? props.followUpBehavior : "steer"
-                        }
-                        canSteerActiveTurn={props.canSteerActiveTurn}
+                        followUpBehavior={redirectsApproval ? "steer" : props.followUpBehavior}
+                        canSteerActiveTurn={props.canSteerActiveTurn && !askWaits}
                         canRestartActiveTurn={props.canRestartActiveTurn === true}
                         onQueued={() => setQueuedNote((count) => count + 1)}
                         // Told in place of the message box while that is away.
@@ -2788,7 +2815,13 @@ function ThreadDetailBody(
                         bottomInset={composerBottomInset}
                         rowRef={composerRowRef}
                         rowHeight={composerRowHeight}
-                        onChangeDraftMessage={props.onChangeDraftMessage}
+                        onChangeDraftMessage={(value) => {
+                          if (askEntry) {
+                            holdTarget(askEntry);
+                            if (value === "") markReplyReturned(selectedThreadKey, false);
+                          }
+                          props.onChangeDraftMessage(value);
+                        }}
                         onPickDraftMedia={props.onPickDraftMedia}
                         onPickDraftFiles={props.onPickDraftFiles}
                         onNativePasteImages={props.onNativePasteImages}

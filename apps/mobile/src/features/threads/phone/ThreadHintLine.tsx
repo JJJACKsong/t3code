@@ -47,7 +47,8 @@ export interface ThreadHintFacts {
   readonly askEntry: HomeWaitingEntry | null;
   /** The end of the conversation, where it asks, is in view. */
   readonly atEnd: boolean;
-  readonly onGoToEnd: () => void;
+  /** Scrolls to the card of a request, or to the end where it has none. */
+  readonly onGoToAsk: (requestKey: string | null) => void;
   readonly canOperate: boolean;
   readonly windowsHost: boolean;
   readonly busy: boolean;
@@ -300,17 +301,7 @@ function useProgressHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> {
   const words = useReadAloudWords();
   const { askEntry, queued, thread, windowsHost } = facts;
   const open = useAtomValue(
-    threadAsksAtom(
-      askEntry ?? {
-        key: "",
-        environmentId: thread.environmentId,
-        threadId: thread.id,
-        room: null,
-        thread,
-        request: "approval",
-        sinceMs: null,
-      },
-    ),
+    threadAsksAtom({ environmentId: thread.environmentId, threadId: thread.id }),
   );
   const asks = askEntry ? (open.get(askEntry.key)?.requests ?? []) : [];
   const [first] = asks;
@@ -341,7 +332,8 @@ function useProgressHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> {
             actions: [
               {
                 label: gt({ context: "button, scrolls to what the agent asks" })`Go there`,
-                onPress: facts.onGoToEnd,
+                onPress: () =>
+                  facts.onGoToAsk(first?.kind === "plan" ? null : (first?.key ?? null)),
               },
             ],
           },
