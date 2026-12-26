@@ -1,7 +1,10 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, PlanId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import type { RoomId } from "@t3tools/contracts/room";
 import * as DateTime from "effect/DateTime";
@@ -29,6 +32,18 @@ export type HomeEnvironmentLink = "live" | "syncing" | "offline";
 export interface HomeEnvironment {
   readonly environmentId: EnvironmentId;
   readonly link: HomeEnvironmentLink;
+}
+
+/** Only `live` may read as finished: retries after a failure and stale threads are not. */
+export function homeEnvironmentLink(input: {
+  readonly connected: boolean;
+  readonly connecting: boolean;
+  readonly failed: boolean;
+  /** The machine has confirmed the threads this client shows. */
+  readonly current: boolean;
+}): HomeEnvironmentLink {
+  if (input.connected) return input.current ? "live" : "syncing";
+  return input.connecting && !input.failed ? "syncing" : "offline";
 }
 
 /** `plan` is a proposed plan to confirm; the others are what `resolveThreadRequest` names. */
@@ -69,6 +84,8 @@ export type HomeStanding = "waiting" | "unreachable" | "syncing" | "clear";
 
 export interface HomeOverview {
   readonly standing: HomeStanding;
+  /** How things stand apart from what waits. */
+  readonly restStanding: Exclude<HomeStanding, "waiting">;
   /** Longest wait first. */
   readonly waiting: ReadonlyArray<HomeWaitingEntry>;
   readonly running: ReadonlyArray<HomeRunningEntry>;
@@ -81,7 +98,8 @@ export interface HomeOverview {
 
 const RUNNING_STATUSES: ReadonlySet<string> = new Set(["preparing", "working", "waiting"]);
 
-function homeRequest(thread: EnvironmentThreadShell): HomeRequestKind | null {
+/** What the thread asks of the user, a finished plan included. */
+export function homeRequest(thread: EnvironmentThreadShell): HomeRequestKind | null {
   const request = resolveThreadRequest(thread);
   if (request !== null) return request;
   return isThreadPlanReady(thread) &&
@@ -235,15 +253,16 @@ export function projectHomeOverview(input: {
     .filter((item) => item.link === "offline")
     .map((item) => item.environmentId);
 
+  const restStanding =
+    unreachableEnvironmentIds.length > 0
+      ? "unreachable"
+      : scoped.some((item) => item.link === "syncing")
+        ? "syncing"
+        : "clear";
+
   return {
-    standing:
-      waiting.length > 0
-        ? "waiting"
-        : unreachableEnvironmentIds.length > 0
-          ? "unreachable"
-          : scoped.some((item) => item.link === "syncing")
-            ? "syncing"
-            : "clear",
+    standing: waiting.length > 0 ? "waiting" : restStanding,
+    restStanding,
     waiting,
     running: running
       .filter((entry) => {
@@ -259,6 +278,54 @@ export function projectHomeOverview(input: {
     finished: finished.sort((a, b) => newestFirst(a.finishedMs, b.finishedMs) || byKey(a, b)),
     unreachableEnvironmentIds,
     attentionEnvironmentIds: new Set(allWaiting.map((entry) => entry.environmentId)),
+  };
+}
+
+/** What the user did with a request here, until its machine reports the same. */
+export interface HomeAnswer {
+  /** The `HomeActiveRequest` key answered. */
+  readonly requestKey: string;
+  readonly request: HomeRequestKind | null;
+  /** The thread goes on with its work. */
+  readonly resumes: boolean;
+}
+
+/**
+ * Takes requests answered on this client out of the waiting list before their machines catch up.
+ * `activeRequestKeys` has the request each thread now shows, so a thread that asks again waits.
+ */
+export function applyHomeAnswers(
+  overview: HomeOverview,
+  answers: ReadonlyMap<string, HomeAnswer>,
+  activeRequestKeys: ReadonlyMap<string, string>,
+): HomeOverview {
+  const answered = (entry: HomeWaitingEntry) => {
+    const answer = answers.get(entry.key);
+    if (answer === undefined || answer.request !== entry.request) return null;
+    const active = activeRequestKeys.get(entry.key);
+    return active === undefined || active === answer.requestKey ? answer : null;
+  };
+  const waiting = overview.waiting.filter((entry) => answered(entry) === null);
+  if (waiting.length === overview.waiting.length) return overview;
+  const resumed = overview.waiting.flatMap((entry): HomeRunningEntry[] =>
+    entry.thread !== null && answered(entry)?.resumes
+      ? [
+          {
+            key: entry.key,
+            environmentId: entry.environmentId,
+            threadId: entry.threadId,
+            room: entry.room,
+            thread: entry.thread,
+            startedMs: null,
+          },
+        ]
+      : [],
+  );
+  return {
+    ...overview,
+    standing: waiting.length > 0 ? "waiting" : overview.restStanding,
+    waiting,
+    running: [...resumed, ...overview.running],
   };
 }
 
@@ -283,7 +350,28 @@ export type HomeActiveRequest = {
 } & (
   | { readonly kind: "approval"; readonly approval: ThreadPendingApproval }
   | { readonly kind: "question"; readonly question: ThreadPendingUserInput }
+  | { readonly kind: "plan"; readonly plan: HomeProposedPlan }
 );
+
+export interface HomeProposedPlan {
+  readonly planId: PlanId;
+  readonly markdown: string;
+}
+
+/** The plan a thread waits to have confirmed. */
+export function activeProposedPlan(
+  projection: Pick<OrchestrationV2ThreadProjection, "plans" | "visibleTurnItems">,
+): HomeProposedPlan | null {
+  const plan = projection.plans.findLast(
+    (item) => item.kind === "proposed_plan" && item.status === "active",
+  );
+  if (plan?.kind !== "proposed_plan") return null;
+  if (!plan.detailInTurnItem) return { planId: plan.id, markdown: plan.markdown };
+  const written = projection.visibleTurnItems.findLast(
+    ({ item }) => item.type === "proposed_plan" && item.planId === plan.id,
+  )?.item;
+  return written?.type === "proposed_plan" ? { planId: plan.id, markdown: written.markdown } : null;
+}
 
 export function homeActiveRequest(input: {
   readonly thread: ScopedThreadRef;
@@ -291,6 +379,8 @@ export function homeActiveRequest(input: {
   readonly pending: PendingThreadRequests | null;
   /** Approvals its subagents wait for; each is answered in the subagent's own thread. */
   readonly children: ReadonlyArray<ChildThreadApproval>;
+  /** Set only while the plan is what the thread waits for. */
+  readonly plan: HomeProposedPlan | null;
 }): HomeActiveRequest | null {
   const keyOf = (thread: ScopedThreadRef, requestId: string) =>
     `${thread.environmentId}:${thread.threadId}:${requestId}`;
@@ -304,14 +394,16 @@ export function homeActiveRequest(input: {
     return { kind: "question", key: keyOf(thread, question.requestId), thread, question };
   }
   const child = input.children[0];
-  return child
-    ? {
-        kind: "approval",
-        key: keyOf(child.thread, child.approval.requestId),
-        thread: child.thread,
-        approval: child.approval,
-      }
-    : null;
+  if (child) {
+    return {
+      kind: "approval",
+      key: keyOf(child.thread, child.approval.requestId),
+      thread: child.thread,
+      approval: child.approval,
+    };
+  }
+  const { plan } = input;
+  return plan ? { kind: "plan", key: keyOf(thread, plan.planId), thread, plan } : null;
 }
 
 /** What a yes and a no on the home card may send. A yes covers this one request, never a rule. */

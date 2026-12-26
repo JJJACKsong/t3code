@@ -1,8 +1,9 @@
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, PlanId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { RoomId } from "@t3tools/contracts/room";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  applyHomeAnswers,
   homeActiveRequest,
   homeApprovalChoices,
   homeJustCleared,
@@ -227,6 +228,20 @@ describe("projectHomeOverview", () => {
   });
 });
 
+it("drops an answered request at once, and lists the thread again when it asks once more", () => {
+  const before = overview([thread("asks", { hasPendingApprovals: true })], { mini: "offline" });
+  const answers = new Map([
+    ["mac:asks", { requestKey: "mac:asks:1", request: "approval" as const, resumes: true }],
+  ]);
+  const answered = applyHomeAnswers(before, answers, new Map([["mac:asks", "mac:asks:1"]]));
+  // The other machine cannot say whether something waits there.
+  expect(answered.standing).toBe("unreachable");
+  expect(answered.waiting).toEqual([]);
+  expect(ids(answered.running)).toEqual(["asks"]);
+  const again = applyHomeAnswers(before, answers, new Map([["mac:asks", "mac:asks:2"]]));
+  expect(ids(again.waiting)).toEqual(["asks"]);
+});
+
 describe("homeActiveRequest", () => {
   const approval = (requestId: string) => ({
     requestId: RuntimeRequestId.make(requestId),
@@ -238,18 +253,32 @@ describe("homeActiveRequest", () => {
   const child = { environmentId: MINI, threadId: ThreadId.make("subagent") };
 
   it("answers in the thread that asked, on its own machine", () => {
+    const plan = { planId: PlanId.make("p"), markdown: "# Plan" };
     const children = [{ thread: child, title: "subagent", approval: approval("1") }];
     expect(
-      homeActiveRequest({ thread: parent, pending: { approvals: [], userInputs: [] }, children }),
+      homeActiveRequest({
+        thread: parent,
+        pending: { approvals: [], userInputs: [] },
+        children,
+        plan,
+      }),
     ).toMatchObject({ thread: child, key: "mini:subagent:1" });
     expect(
       homeActiveRequest({
         thread: parent,
         pending: { approvals: [approval("1")], userInputs: [] },
         children,
+        plan,
       }),
     ).toMatchObject({ thread: parent, key: "mac:lead:1" });
-    expect(homeActiveRequest({ thread: parent, pending: null, children: [] })).toBeNull();
+    expect(homeActiveRequest({ thread: parent, pending: null, children: [], plan })).toMatchObject({
+      kind: "plan",
+      thread: parent,
+      key: "mac:lead:p",
+    });
+    expect(
+      homeActiveRequest({ thread: parent, pending: null, children: [], plan: null }),
+    ).toBeNull();
   });
 
   it("only ever allows once", () => {
