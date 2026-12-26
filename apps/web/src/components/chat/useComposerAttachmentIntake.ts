@@ -51,6 +51,10 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
+import {
+  roomAttachmentLimitMessage,
+  roomAttachmentLimitExceeded,
+} from "@t3tools/client-runtime/room-inbox";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
   inheritComposerImageThumbnail,
@@ -83,6 +87,7 @@ export interface LocalFilePathFallbackEntry {
  * their inline chips, folds large pastes into text attachments, and confirms removing a referenced image.
  */
 export function useComposerAttachmentIntake(input: {
+  readonly room?: boolean;
   readonly activeThreadId: ChatComposerProps["activeThreadId"];
   readonly activePendingProgress: PendingUserInputProgress | null;
   readonly activePendingIsResponding: boolean;
@@ -282,6 +287,16 @@ export function useComposerAttachmentIntake(input: {
                 }),
             )
           : undefined;
+      if (
+        input.room &&
+        roomAttachmentLimitExceeded(
+          [{ type: attachmentKind, sizeBytes: file.size }],
+          matchingReattachMarker ? 0 : reservedCount,
+        )
+      ) {
+        toastManager.add({ type: "warning", title: m(roomAttachmentLimitMessage) });
+        return notStaged;
+      }
       let localFallbackPath: string | null = null;
       // A direct route would upload a file past the usual cap; its path avoids the copy. A pick
       // that restores a needs-reattach marker uploads, or the marker would stay broken.
@@ -522,7 +537,7 @@ export function useComposerAttachmentIntake(input: {
       // A rejection must still reach the cleanup below: a leaked
       // placeholder would block sending from this draft for good.
       const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
-        resize: readResizeImageAttachments(),
+        resize: !input.room && readResizeImageAttachments(),
       }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
       if (!result.ok) {
         compressionErrors.set(

@@ -1,3 +1,4 @@
+import { peerAttachmentFailure } from "../room/RoomAttachmentFailure.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -75,6 +76,7 @@ const layerFixedPeerLink = (
             lastError: null,
           },
           url: "https://peer.example",
+          pairingId: "fixture-id",
           token: "fixture",
           capabilities: box.capabilities,
         }),
@@ -88,6 +90,7 @@ const layerFixedPeerLink = (
 const probeThrough = Effect.fn(function* (
   http: HttpClient.HttpClient,
   links: Partial<PeerLinks.PeerLinks["Service"]> = {},
+  expectedPairingId?: string,
 ) {
   const box = descriptorOf("environment-box", "Box");
   const context = yield* Layer.build(
@@ -104,6 +107,7 @@ const probeThrough = Effect.fn(function* (
   return Context.get(context, PeerMcpClient.PeerMcpClient).call({
     environmentId: box.environmentId,
     tool: "probe",
+    ...(expectedPairingId ? { expectedPairingId } : {}),
     arguments: {},
     limits: { runtimeMode: "approval-required", interactionMode: "plan" },
     success: Result,
@@ -384,5 +388,50 @@ it.effect.each([
     for (const said of failure.says) expect(failed.message).toMatch(said);
     // A lost transport says nothing lasting about the link, so the listing stays clean.
     expect(outcomes).toEqual([]);
+  }),
+);
+
+it.effect(
+  "checks pairing again before contacting the peer and distinguishes expired access from disabled links",
+  () =>
+    Effect.gen(function* () {
+      const stale = yield* probeThrough(answering([]), {}, "replaced");
+      expect((yield* Effect.flip(stale)).linkReason).toBe("pairing_changed");
+      for (const [status, reason] of [
+        [401, "pairing_rejected"],
+        [403, "disabled"],
+      ] as const) {
+        for (const responses of [[status], [200, 202, status]]) {
+          const probe = yield* probeThrough(answering(responses));
+          expect((yield* Effect.flip(probe)).linkReason).toBe(reason);
+        }
+      }
+    }),
+);
+
+it.effect("keeps attachment claims for ambiguous JSON-RPC errors only", () =>
+  Effect.gen(function* () {
+    for (const code of [-32603, -32000, -32601, -32602]) {
+      const probe = yield* probeThrough(
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ error: { code, message: "RPC failed" } }), {
+                headers: { "mcp-session-id": "session", "content-type": "application/json" },
+              }),
+            ),
+          ),
+        ),
+      );
+      const failed = yield* Effect.flip(probe);
+      expect(failed.code).toBe("invalid_request");
+      const claim = { keep: true };
+      const unknown = code === -32603 || code === -32000;
+      expect(peerAttachmentFailure(failed, claim).attachmentFailure).toBe(
+        unknown ? "unconfirmed" : "rejected",
+      );
+      expect(claim.keep).toBe(unknown);
+    }
   }),
 );

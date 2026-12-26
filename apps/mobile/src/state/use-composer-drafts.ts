@@ -1,7 +1,8 @@
 import {
   RoomSelection,
   roomDraftBody,
-  RoomSendAttempt,
+  type RoomSendAttempt,
+  RoomDraftSend,
   beginRoomSend,
   roomSendAttempt,
   savedRoomRequest,
@@ -532,7 +533,7 @@ const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError)
 export interface ComposerDraft {
   readonly roomSelection?: RoomSelection | undefined;
   readonly roomVersion?: string | undefined;
-  readonly roomSend?: RoomSendAttempt | undefined;
+  readonly roomSend?: RoomDraftSend | undefined;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
@@ -613,7 +614,7 @@ const PersistedComposerContextSchema = Schema.Struct({
 const ComposerDraftSchema = Schema.Struct({
   roomSelection: Schema.optional(RoomSelection),
   roomVersion: Schema.optional(Schema.String),
-  roomSend: ForwardCompatibleOptional(RoomSendAttempt),
+  roomSend: ForwardCompatibleOptional(RoomDraftSend),
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
@@ -866,6 +867,8 @@ function withComposerDraft(
   draftKey: string,
   draft: ComposerDraft,
 ): Record<string, ComposerDraft> {
+  if (!draft.text.trim() && !draft.attachments.length && draft.roomSend)
+    draft = { ...draft, roomSend: undefined };
   if (isEmptyDraft(draft) && draft.project === undefined) {
     const next = { ...current };
     delete next[draftKey];
@@ -1692,14 +1695,14 @@ export async function prepareRoomSend(draftKey: string, roomId: string, seatId: 
   return attempt;
 }
 
-export function updateRoomSend(key: string, id: string, failure?: unknown) {
+export function updateRoomSend(key: string, id: string | null, failure?: unknown) {
   updateComposerDrafts((current) => {
     const draft = current[key];
     return draft?.roomSend?.id === id
       ? withComposerDraft(current, key, {
           ...draft,
-          ...(failure === undefined
-            ? editRoomDraft(draft, newDraftId)
+          ...(failure === undefined || draft.roomSend.id === null
+            ? editRoomDraft(draft, newDraftId, false)
             : { roomSend: retryAfterRoomMismatch(draft.roomSend, failure, newDraftId) }),
         })
       : current;
@@ -1731,7 +1734,7 @@ export function setRoomSelection(key: string, roomSelection: RoomSelection | und
     const draft = normalizeDraft(current[key]);
     return withComposerDraft(current, key, {
       ...draft,
-      ...editRoomDraft(draft, newDraftId),
+      ...editRoomDraft(draft, newDraftId, false),
       roomSelection,
     });
   });
@@ -2671,6 +2674,13 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
     ensureComposerDraftsLoaded();
   }, []);
   return settings;
+}
+
+const hasRoomAttachmentsAtom = Atom.family((key: string | null) =>
+  Atom.make((get) => !!key && get(composerDraftAtom(key)).attachments.length > 0),
+);
+export function useHasRoomAttachments(key: string | null) {
+  return useAtomValue(hasRoomAttachmentsAtom(key));
 }
 
 const roomSendAtom = Atom.family((key: string | null) =>

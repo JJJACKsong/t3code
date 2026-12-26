@@ -548,6 +548,37 @@ it("falls back to local file paths when files exceed attachment limits", async (
     />,
   );
 
+  let roomIntake!: Intake;
+  const original = new File(["abc"], "notes.txt", { type: "text/plain" });
+  await using _roomScreen = await render(
+    <Harness
+      input={{
+        ...input,
+        room: true,
+        countReservedAttachments: () => 8,
+        composerFilesRef: {
+          current: [
+            {
+              id: "missing",
+              type: "file",
+              name: original.name,
+              mimeType: original.type,
+              sizeBytes: original.size,
+              file: null,
+            },
+          ],
+        },
+      }}
+      ready={(value) => {
+        roomIntake = value;
+      }}
+    />,
+  );
+  await act(() => roomIntake.stageComposerAttachments([original]));
+  expect(addComposerFilesToDraft).toHaveBeenCalledOnce();
+  addComposerFilesToDraft.mockClear();
+  await act(() => roomIntake.stageComposerAttachments([original, original]));
+  expect(addComposerFilesToDraft).not.toHaveBeenCalled();
   // Oversized local archives and >50 MB images route to local path insertion; 10-50 MB WebP stays compressible.
   const archive = oversizedFile("Fight Night Round 3 (USA).7z", limit + 1);
   const hugePng = oversizedFile("panorama.png", MAX_COMPRESSIBLE_SOURCE_BYTES + 1, "image/png");

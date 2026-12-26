@@ -228,6 +228,67 @@ export type AttachmentClaimPlan =
     }
   | { readonly ok: false; readonly reason: string };
 
+function roomLinkPlan(attachmentsDir: string, attachment: ChatAttachment) {
+  if (parseThreadSegmentFromAttachmentId(attachment.id) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
+    throw new Error("Invalid upload identifier");
+  const retained = { ...attachment, id: attachment.id.replace(/^pending-/i, "room-") };
+  const path = resolveAttachmentPath({ attachmentsDir, attachment: retained });
+  if (!path) throw new Error("Invalid attachment path");
+  const info = NodeFS.lstatSync(path, { throwIfNoEntry: false });
+  const source = info
+    ? null
+    : resolveAttachmentPathById({ attachmentsDir, attachmentId: attachment.id });
+  if (source && source !== resolveAttachmentPath({ attachmentsDir, attachment }))
+    throw new Error("Attachment type mismatch");
+  const stat = info ?? (source && NodeFS.lstatSync(source, { throwIfNoEntry: false }));
+  if (!stat) return null;
+  if (!stat.isFile() || stat.size !== attachment.sizeBytes)
+    throw new Error("Attachment metadata mismatch");
+  return { retained, path, source };
+}
+
+// Two sends can share an upload. Only links created here and never accepted are disposable.
+const pendingRoomLinks = new Map<string, { users: number; keep: boolean }>();
+export function claimRoomAttachments(attachmentsDir: string, items: readonly ChatAttachment[]) {
+  const plans = [];
+  for (const item of items) {
+    const plan = roomLinkPlan(attachmentsDir, item);
+    if (!plan) return null;
+    plans.push(plan);
+  }
+  const paths = new Set<string>();
+  const release = (keep: boolean) => {
+    for (const path of paths) {
+      const link = pendingRoomLinks.get(path);
+      if (!link) continue;
+      link.keep ||= keep;
+      if (--link.users === 0) {
+        pendingRoomLinks.delete(path);
+        if (!link.keep) NodeFS.rmSync(path, { force: true });
+      }
+    }
+    paths.clear();
+  };
+  try {
+    for (const { path, source } of plans) {
+      if (paths.has(path)) continue;
+      if (source) {
+        NodeFS.linkSync(source, path);
+        pendingRoomLinks.set(path, { users: 0, keep: false });
+      }
+      const link = pendingRoomLinks.get(path);
+      if (link) {
+        link.users++;
+        paths.add(path);
+      }
+    }
+    return { attachments: plans.map((p) => p.retained), release };
+  } catch (error) {
+    release(false);
+    throw error;
+  }
+}
+
 export function planAttachmentClaim(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;

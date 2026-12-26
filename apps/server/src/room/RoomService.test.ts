@@ -1,3 +1,8 @@
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ServerConfig from "../config.ts";
+import { createPendingAttachmentId } from "../attachmentStore.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import {
@@ -5,6 +10,7 @@ import {
   firstRoomUnread,
 } from "../../../../packages/client-runtime/src/room-inbox.ts";
 import { expect, it } from "@effect/vitest";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
 import {
   EnvironmentId,
@@ -44,6 +50,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { PeerLinkError } from "@t3tools/contracts/peerLink";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1447,12 +1454,33 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
       const SHARED_THREAD_ID = ThreadId.make("thread:same-id");
       const LEAD_A = ThreadId.make("thread:lead-a");
 
+      const localReceipts = new Map<string, string>();
       const sentLocal: Array<{ threadId: ThreadId; text: string; freshContext?: boolean }> = [];
       const peerCalls: Array<{
         tool: string;
         limits: PeerMcpClient.PeerCallLimits;
         arguments: Record<string, unknown>;
       }> = [];
+      const attachmentsDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "room-upload-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(attachmentsDir, { recursive: true })),
+      );
+      const received: string[] = [];
+      let duringUpload: Effect.Effect<void> = Effect.void;
+      let failAt = 2;
+      const acceptedUploads = new Set<string>();
+      let supportsMode = false;
+      const http = HttpClient.HttpClient.of({
+        execute: (req: HttpClientRequest.HttpClientRequest) =>
+          Effect.gen(function* () {
+            if (req.body._tag !== "Stream") throw new Error("expected a streaming POST");
+            received.push(
+              Buffer.concat(yield* Stream.runCollect(Stream.orDie(req.body.stream))).toString(),
+            );
+            yield* duringUpload;
+            return { status: received.length === failAt ? 500 : 204, text: Effect.succeed("") };
+          }),
+      } as never);
       const acceptedRemoteIds = new Set<string>();
       let failOwnerSend = false;
       let failRemoteBind = false;
@@ -1514,6 +1542,8 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         runtimeRequests: [],
       });
 
+      let pairingId = "original";
+      let linkFailure: PeerLinkError["reason"] = "unreachable";
       const fakePeerLinks = PeerLinks.PeerLinks.of({
         get: (envId: EnvironmentId) =>
           Effect.succeed(
@@ -1536,17 +1566,13 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         resolve: (envId: EnvironmentId) =>
           remoteOnline && envId === ENV_B
             ? Effect.succeed({
+                pairingId,
                 link: { environmentId: ENV_B, label: "Host B" },
                 url: "http://host-b.test",
                 token: "tok",
                 capabilities: {},
               })
-            : Effect.fail(
-                new ProjectRoomError({
-                  code: "orchestration_error",
-                  message: "Host B offline",
-                }),
-              ),
+            : Effect.fail(new PeerLinkError({ reason: linkFailure, message: "Host B offline" })),
       } as never);
 
       const fakePeerMcp = PeerMcpClient.PeerMcpClient.of({
@@ -1650,6 +1676,37 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                     : null,
               };
             }
+            if (input.tool === "t3_attachment_prepare_upload")
+              return {
+                attachmentId: createPendingAttachmentId(),
+                relativeUrl: "/api/attachments/upload/test",
+                expiresAt: 9999999999999,
+                supportsMode,
+              };
+            if (input.tool === "t3_thread_send_attachments") {
+              const id = String(input.arguments.clientRequestId);
+              if (id === "denied")
+                return yield* new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message: "Denied",
+                });
+              if (!acceptedUploads.has(id)) {
+                acceptedUploads.add(id);
+                if (id === "files")
+                  return yield* Object.assign(
+                    new OrchestratorMcpFailure({
+                      code: "invalid_request",
+                      message: "Internal error",
+                    }),
+                    { outcomeUnknown: true },
+                  );
+                return yield* new ProjectRoomError({
+                  code: "orchestration_error",
+                  message: "response timed out",
+                });
+              }
+              return { runId: "run:attachment", status: "queued" };
+            }
             if (input.tool === "t3_thread_send") {
               if (input.arguments.message === "accepted before timeout") {
                 const id = String(input.arguments.clientRequestId);
@@ -1691,6 +1748,9 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
       const testLayer = RoomService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            NodeFileSystem.layer,
+            Layer.succeed(HttpClient.HttpClient, http),
+            Layer.succeed(ServerConfig.ServerConfig, { attachmentsDir } as never),
             Layer.succeed(RoomStore, hostA.store),
             Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
               getEnvironmentId: Effect.succeed(ENV_A),
@@ -1717,6 +1777,19 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                   if (blockLocalSendDeferred !== null) {
                     yield* Deferred.await(blockLocalSendDeferred);
                   }
+                  if (input.commandId === "archived-local")
+                    return yield* new ThreadManagement.ThreadManagementThreadArchivedError({
+                      threadId: input.threadId,
+                    });
+                  if (input.commandId === "readback" && !localReceipts.has(input.commandId)) {
+                    localReceipts.set(input.commandId, input.attachments[0].id);
+                    return yield* new ThreadManagement.ThreadManagementDurableRunProjectionError({
+                      threadId: input.threadId,
+                      messageId: input.messageId,
+                    });
+                  }
+                  if (localReceipts.has(input.commandId))
+                    return { delivery: "queued", run: { id: "run:accepted" } };
                   sentLocal.push({
                     threadId: input.threadId,
                     text: input.text,
@@ -1878,6 +1951,161 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           peerSendsBefore + 2,
         );
 
+        const attachments = (["image", "file"] as const).map((type) => {
+          const id = createPendingAttachmentId();
+          NodeFS.writeFileSync(
+            NodePath.join(attachmentsDir, id + (type === "image" ? ".png" : ".bin")),
+            type,
+          );
+          return {
+            id,
+            type,
+            name: type,
+            mimeType: type === "image" ? "image/png" : "application/octet-stream",
+            sizeBytes: type.length,
+          };
+        });
+        const direct = {
+          roomId,
+          seatId: seatB.seatId,
+          attachments,
+          text: "",
+          clientRequestId: "files",
+        };
+        const localId = createPendingAttachmentId();
+        const source = NodePath.join(attachmentsDir, localId + ".png");
+        NodeFS.writeFileSync(source, "image");
+        const localSend = {
+          ...direct,
+          seatId: leadSeat.seatId,
+          clientRequestId: "readback",
+          attachments: [{ ...attachments[0]!, id: localId }],
+        };
+        const archived = yield* Effect.flip(
+          service.sendSeat({ ...localSend, clientRequestId: "archived-local" }),
+        );
+        expect(archived.attachmentFailure).toBe("thread_archived");
+        expect(
+          NodeFS.existsSync(source.replace(localId, localId.replace("pending-", "room-"))),
+        ).toBe(false);
+        const failure = yield* Effect.flip(service.sendSeat(localSend));
+        expect(failure.attachmentFailure).toBe("accepted");
+        NodeFS.unlinkSync(source);
+        const retainedPath = NodePath.join(attachmentsDir, localReceipts.get("readback") + ".png");
+        expect(NodeFS.readFileSync(retainedPath, "utf8")).toBe("image");
+        const retried = yield* service.sendSeat(localSend);
+        expect(retried.runId).toBe("run:accepted");
+        expect((yield* service.sendSeat(localSend)).entry?.id).toBe(retried.entry?.id);
+        expect(localReceipts.size).toBe(1);
+        expect(sentLocal).toHaveLength(localBefore);
+        const beforeInvalid = NodeFS.readdirSync(attachmentsDir);
+        const invalid = {
+          ...direct,
+          seatId: leadSeat.seatId,
+          attachments: [attachments[0]!, { ...attachments[1]!, id: createPendingAttachmentId() }],
+        };
+        expect((yield* Effect.flip(service.sendSeat(invalid))).attachmentFailure).toBe("missing");
+        expect(NodeFS.readdirSync(attachmentsDir)).toEqual(beforeInvalid);
+        expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upgrade");
+        expect(received).toEqual([]);
+        supportsMode = true;
+        expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upload");
+        expect(received).toEqual(["image", "file"]);
+        expect(peerCalls.some((c) => c.tool === "t3_thread_send_attachments")).toBe(false);
+        failAt = 0;
+        expect(NodeFS.readdirSync(attachmentsDir)).toEqual(beforeInvalid);
+        expect((yield* Effect.flip(service.sendSeat(direct))).attachmentFailure).toBe(
+          "unconfirmed",
+        );
+        expect(
+          NodeFS.readdirSync(attachmentsDir).filter((name) => name.startsWith("room-")),
+        ).toHaveLength(3);
+        for (const name of beforeInvalid.filter((n) => n.startsWith("pending-")))
+          NodeFS.unlinkSync(NodePath.join(attachmentsDir, name));
+        pairingId = "replacement";
+        const changed = yield* Effect.result(service.sendSeat(direct));
+        expect(changed._tag === "Failure" && changed.failure.attachmentFailure).toBe(
+          "pairing_changed",
+        );
+        expect(peerCalls.filter((c) => c.tool === "t3_thread_send_attachments")).toHaveLength(1);
+        pairingId = "original";
+        const [first, second] = yield* Effect.all(
+          [service.sendSeat(direct), service.sendSeat(direct)],
+          { concurrency: 2 },
+        );
+        expect(first.entry?.id).toBe(second.entry?.id);
+        expect(first.entry?.artifactRefs?.map((a) => a.label)).toEqual(["image", "file"]);
+        const sends = peerCalls.filter((c) => c.tool === "t3_thread_send_attachments");
+        expect(sends.map((c) => [c.arguments.mode, c.arguments.clientRequestId])).toEqual([
+          ["queue", "files"],
+          ["queue", "files"],
+        ]);
+        expect(sentLocal.length).toBe(localBefore);
+        const deniedId = createPendingAttachmentId();
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, deniedId + ".png"), "image");
+        const denied = yield* Effect.flip(
+          service.sendSeat({
+            ...direct,
+            clientRequestId: "denied",
+            attachments: [{ ...attachments[0]!, id: deniedId }],
+          }),
+        );
+        expect(denied.attachmentFailure).toBe("permission");
+        expect(
+          NodeFS.existsSync(
+            NodePath.join(attachmentsDir, deniedId.replace("pending-", "room-") + ".png"),
+          ),
+        ).toBe(false);
+        remoteOnline = false;
+        for (const [reason, expected] of [
+          ["expired", "pair_again"],
+          ["unknown_link", "pair_again"],
+          ["pairing_rejected", "pair_again"],
+          ["incompatible", "upgrade"],
+          ["disabled", "links_disabled"],
+          ["self", "pair_again"],
+          ["not_a_t3_environment", "pair_again"],
+          ["storage", "link_settings"],
+          ["unreachable", "offline"],
+        ] as const) {
+          linkFailure = reason;
+          expect(
+            (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: reason })))
+              .attachmentFailure,
+          ).toBe(expected);
+        }
+        expect(
+          (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "offline" }))).message,
+        ).toContain("offline");
+        remoteOnline = true;
+        expect(
+          (yield* Effect.flip(
+            service.sendSeat({
+              ...direct,
+              clientRequestId: "limit",
+              attachments: Array(9).fill(attachments[0]),
+            }),
+          )).code,
+        ).toBe("invalid_input");
+        for (const batch of [[attachments[0]!], [attachments[1]!], attachments]) {
+          const key = batch.map((a) => a.type).join("-");
+          const message = {
+            ...direct,
+            attachments: batch,
+            text: "with text",
+            clientRequestId: key,
+          };
+          acceptedUploads.add(key);
+          const remote = yield* service.sendSeat(message);
+          expect(remote.entry?.artifactRefs?.map((a) => a.label)).toEqual(batch.map((a) => a.name));
+          expect(remote.entry?.injectToDelta).toBe(false);
+          const local = yield* service.sendSeat({
+            ...message,
+            seatId: leadSeat.seatId,
+            clientRequestId: "local-" + key,
+          });
+          expect(local.entry?.artifactRefs?.map((a) => a.label)).toEqual(batch.map((a) => a.name));
+        }
         const post = {
           roomId,
           text: "retry",
@@ -2033,6 +2261,92 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(g2Lead.contextWatermark?.contextGeneration).toBe(2);
         expect(g2Lead.contextWatermark?.level).toBe("ok");
         expect(g2Lead.contextWatermark?.usedTokens).toBeNull();
+        yield* service.resumeRoom({ roomId });
+        const stoppedSend = {
+          ...direct,
+          clientRequestId: "stopped",
+          attachments: attachments.slice(0, 1),
+        };
+        const commits = () =>
+          peerCalls.filter((c) => c.tool === "t3_thread_send_attachments").length;
+        const beforeStop = commits();
+        duringUpload = service.stopRoom({ roomId }).pipe(Effect.orDie, Effect.asVoid);
+        expect((yield* Effect.flip(service.sendSeat(stoppedSend))).message).toContain(
+          "Room paused",
+        );
+        duringUpload = Effect.void;
+        const beforePaused = received.length;
+        expect((yield* Effect.flip(service.sendSeat(stoppedSend))).message).toContain(
+          "Room paused",
+        );
+        expect(received).toHaveLength(beforePaused);
+        expect(commits()).toBe(beforeStop);
+        yield* service.resumeRoom({ roomId });
+        const interrupted = { ...direct, clientRequestId: "stop-resume" };
+        duringUpload = service
+          .archiveRoom({ roomId, archived: true })
+          .pipe(
+            Effect.andThen(service.archiveRoom({ roomId, archived: false })),
+            Effect.orDie,
+            Effect.asVoid,
+          );
+        expect((yield* Effect.flip(service.sendSeat(interrupted))).attachmentFailure).toBe(
+          "archived",
+        );
+        duringUpload = service
+          .pauseRoom({ roomId })
+          .pipe(Effect.andThen(service.resumeRoom({ roomId })), Effect.orDie, Effect.asVoid);
+        expect((yield* Effect.flip(service.sendSeat(interrupted))).attachmentFailure).toBe(
+          "paused",
+        );
+        const beforeBytes = received.length;
+        duringUpload = service
+          .stopRoom({ roomId })
+          .pipe(Effect.andThen(service.resumeRoom({ roomId })), Effect.orDie, Effect.asVoid);
+        const stoppedCopies = yield* Effect.forEach(
+          [interrupted, interrupted],
+          (request) => Effect.flip(service.sendSeat(request)),
+          { concurrency: 2 },
+        );
+        expect(stoppedCopies.map((error) => error.attachmentFailure)).toEqual(["paused", "paused"]);
+        expect(received.length - beforeBytes).toBe(1);
+        expect(commits()).toBe(beforeStop);
+        duringUpload = Effect.void;
+        acceptedUploads.add("stop-resume");
+        yield* service.sendSeat(interrupted);
+        yield* service.sendSeat(interrupted);
+        expect(commits()).toBe(beforeStop + 1);
+        const expiring = createPendingAttachmentId();
+        const original = NodePath.join(attachmentsDir, expiring + ".png");
+        NodeFS.writeFileSync(original, "image");
+        duringUpload = Effect.sync(() => NodeFS.unlinkSync(original));
+        acceptedUploads.add("expiry");
+        const expired = yield* service.sendSeat({
+          ...direct,
+          clientRequestId: "expiry",
+          attachments: [{ ...attachments[0]!, id: expiring }],
+        });
+        expect(expired.entry?.artifactRefs?.[0]?.attachmentId).toBe(
+          expiring.replace("pending-", "room-"),
+        );
+        duringUpload = hostA.store
+          .removeSeat({ roomId, seatId: seatB.seatId, now: NOW })
+          .pipe(Effect.orDie, Effect.asVoid);
+        const beforeRemoval = peerCalls.filter(
+          (c) => c.tool === "t3_thread_send_attachments",
+        ).length;
+        expect(
+          (yield* Effect.flip(
+            service.sendSeat({
+              ...direct,
+              attachments: attachments.slice(0, 1),
+              clientRequestId: "removed",
+            }),
+          )).message,
+        ).toContain("Seat removed");
+        expect(peerCalls.filter((c) => c.tool === "t3_thread_send_attachments")).toHaveLength(
+          beforeRemoval,
+        );
         expect(
           g2Snap.entries.some(
             (e) => e.kind === "watermark" && e.fromHandle === "lead" && e.text.includes("G2"),
@@ -3269,6 +3583,7 @@ it.effect(
         commandId: string;
         messageId: string;
         text: string;
+        attachments?: readonly unknown[];
         mode: "auto" | "queue" | "steer";
         freshContext?: boolean;
       }> = [];
@@ -3362,10 +3677,14 @@ it.effect(
         runtimeRequests: [],
       });
 
+      const attachmentsDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "waiter-"));
+      const waitingId = createPendingAttachmentId("txt"),
+        imageId = createPendingAttachmentId();
       const testLayer = RoomService.layer.pipe(
         Layer.provideMerge(Layer.succeed(RoomStore, wrappedStore)),
         Layer.provide(
           Layer.mergeAll(
+            Layer.succeed(ServerConfig.ServerConfig, { attachmentsDir } as never),
             Layer.succeed(EventSink.EventSinkV2, {
               latestSequence: () => Effect.succeed(1),
               stream: () =>
@@ -3394,6 +3713,7 @@ it.effect(
                     commandId: input.commandId,
                     messageId: input.messageId,
                     text: input.text,
+                    attachments: input.attachments,
                     mode: input.mode,
                     freshContext: input.freshContext,
                   });
@@ -3608,16 +3928,63 @@ it.effect(
 
           // `editor` has no scopePath -> overlaps `content/a` and `content/b` -> MUST wait in write-lock queue (NOT dispatched immediately!).
           const sentCountBeforeEditor = sentCalls.length;
-          yield* service.agentSendSeat({
+          NodeFS.writeFileSync(NodePath.join(attachmentsDir, waitingId + ".txt"), "wait");
+          const waiting = {
             roomId,
-            callerThreadId: leadThread,
-            targetHandle: "editor",
-            text: "后期合成",
-          });
+            seatId: editorSeat.seatId,
+            text: "",
+            attachments: [
+              {
+                type: "file" as const,
+                id: waitingId,
+                name: "wait.txt",
+                mimeType: "text/plain",
+                sizeBytes: 4,
+              },
+            ],
+          };
+          yield* service.sendSeat(waiting);
+          NodeFS.unlinkSync(NodePath.join(attachmentsDir, waitingId + ".txt"));
+          const retainedId = waitingId.replace("pending-", "room-");
+          expect(
+            NodeFS.readFileSync(NodePath.join(attachmentsDir, retainedId + ".txt"), "utf8"),
+          ).toBe("wait");
           expect(sentCalls.length).toBe(sentCountBeforeEditor);
           expect(sharedLocalWriteLockArbitrator.listWaiters().length).toBe(1);
           expect(sharedLocalWriteLockArbitrator.listWaiters()[0]!.seatId).toBe(editorSeat.seatId);
 
+          threadRecords.get(writerAThread)!.runs.at(-1)!.status = "completed";
+          threadRecords.get(writerBThread)!.runs.at(-1)!.status = "completed";
+          yield* store.markSeatDispatchesReported({
+            roomId,
+            seatId: writerASeat.seatId,
+            runId: writeARunId,
+          });
+          yield* store.markSeatDispatchesReported({
+            roomId,
+            seatId: writerBSeat.seatId,
+            runId: threadRecords.get(writerBThread)!.runs.at(-1)!.id,
+          });
+          const drained = yield* Deferred.make<void>();
+          observerMilestone = { target: 9, done: drained };
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 9,
+            event: {
+              type: "run.updated",
+              threadId: writerAThread,
+              payload: { id: writeARunId, status: "completed" },
+            },
+          });
+          yield* Deferred.await(drained);
+          observerMilestone = null;
+          expect(sentCalls.find((c) => c.threadId === editorThread && c.text === "")).toMatchObject(
+            { mode: "queue", attachments: [{ ...waiting.attachments[0], id: retainedId }] },
+          );
+          expect(
+            sharedLocalWriteLockArbitrator
+              .listWaiters()
+              .filter((w) => w.seatId === editorSeat.seatId),
+          ).toHaveLength(0);
           // Explicit `deliveryMode: "queue"` strictly queues even when no conflict.
           sharedLocalWriteLockArbitrator.clear();
           yield* service.agentSendSeat({
@@ -3889,6 +4256,7 @@ it.effect(
           expect(Exit.isFailure(staleWbExit)).toBe(true);
 
           // 9. Attachments in sendSeat and postUserMessage persist into entry.artifactRefs.
+          NodeFS.writeFileSync(NodePath.join(attachmentsDir, imageId + ".png"), Buffer.alloc(1234));
           const sendWithAtt = yield* service.sendSeat({
             roomId,
             seatId: editorSeat.seatId,
@@ -3896,7 +4264,7 @@ it.effect(
             attachments: [
               {
                 type: "image",
-                id: "att_img_1" as any,
+                id: imageId,
                 name: "cover.png",
                 mimeType: "image/png",
                 sizeBytes: 1234,
@@ -3907,7 +4275,7 @@ it.effect(
             {
               label: "cover.png",
               type: "image",
-              attachmentId: "att_img_1",
+              attachmentId: imageId.replace("pending-", "room-"),
               mimeType: "image/png",
               sizeBytes: 1234,
             },
@@ -3942,7 +4310,13 @@ it.effect(
           for (const prev of threadRecords.get(roThread)!.runs) {
             prev.status = "completed";
           }
+          sharedLocalWriteLockArbitrator.clear();
+          yield* service.sendSeat({ roomId, seatId: writerASeat.seatId, text: "hold" });
+          yield* service.sendSeat({ ...waiting, text: "must never start" });
+          expect(sharedLocalWriteLockArbitrator.listWaiters()).toHaveLength(1);
           const stopRes = yield* service.stopRoom({ roomId });
+          expect(sharedLocalWriteLockArbitrator.listWaiters()).toHaveLength(0);
+          expect(sentCalls.some((c) => c.text === "must never start")).toBe(false);
           expect(stopRes.snapshot.room.pausedAt).not.toBeNull();
           expect(stopRes.allStopped).toBe(true);
           const roStop = stopRes.results?.find((r) => r.seatId === roSeat.seatId);
@@ -3964,6 +4338,7 @@ it.effect(
           void writerBSeat;
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       } finally {
+        NodeFS.rmSync(attachmentsDir, { recursive: true, force: true });
         sharedLocalWriteLockArbitrator.clear();
         db.close();
       }

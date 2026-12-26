@@ -7,6 +7,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { extractedTextPath } from "./attachmentPaths.ts";
 import {
+  claimRoomAttachments,
+  createPendingAttachmentId,
   chatAttachmentStableKey,
   createAttachmentId,
   createDeterministicAttachmentId,
@@ -17,6 +19,34 @@ import {
 } from "./attachmentStore.ts";
 
 describe("attachmentStore", () => {
+  it("releases only new room links unused by concurrent sends or history", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "room-links-"));
+    try {
+      const item = {
+        type: "image" as const,
+        id: createPendingAttachmentId(),
+        name: "a.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+      };
+      NodeFS.writeFileSync(NodePath.join(dir, item.id + ".png"), "a");
+      const first = claimRoomAttachments(dir, [item])!;
+      const second = claimRoomAttachments(dir, [item])!;
+      const path = NodePath.join(dir, first.attachments[0]!.id + ".png");
+      first.release(false);
+      expect(NodeFS.existsSync(path)).toBe(true);
+      second.release(false);
+      expect(NodeFS.existsSync(path)).toBe(false);
+      const success = claimRoomAttachments(dir, [item])!;
+      const failed = claimRoomAttachments(dir, [item])!;
+      success.release(true);
+      failed.release(false);
+      claimRoomAttachments(dir, [item])!.release(false);
+      expect(NodeFS.readFileSync(path, "utf8")).toBe("a");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it("derives stable attachment ids for idempotent message retries", () => {
     const first = createDeterministicAttachmentId("thread-1", "message-1:0");
     const retry = createDeterministicAttachmentId("thread-1", "message-1:0");

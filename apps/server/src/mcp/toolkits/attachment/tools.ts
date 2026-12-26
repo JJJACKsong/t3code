@@ -1,3 +1,4 @@
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { McpAttachmentInput } from "./input.ts";
 import {
   AgentAttachmentCreateUploadUrlInput,
@@ -37,16 +38,17 @@ const shared = {
 const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
   ...shared,
   description:
-    "Get an upload URL. POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send via `t3_thread_send_attachments` with the returned `attachmentId`.",
+    "POST exact bytes to uploadUrl or relativeUrl. Pass attachmentId to t3_thread_send_attachments.",
   parameters: Schema.Struct({ upload: AgentAttachmentCreateUploadUrlInput }),
   success: Schema.Struct({
     ...AttachmentCreateUploadUrlResult.fields,
+    supportsMode: Schema.optionalKey(Schema.Boolean),
     uploadUrl: Schema.optionalKey(Schema.String),
   }),
 }).annotate(Tool.Destructive, true);
 const AttachmentDiscardTool = Tool.make("t3_attachment_discard", {
   ...shared,
-  description: "Discard a pending upload (not a sent attachment).",
+  description: "Discard an unsent upload.",
   parameters: AttachmentDeleteInput,
   success: Schema.Struct({}),
 }).annotate(Tool.Destructive, true);
@@ -54,10 +56,14 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   ...shared,
   dependencies: [...shared.dependencies, DocumentText.DocumentText, Digest.Digest],
   description:
-    "Send attachments to a thread within your mode limits. Retry with the same `clientRequestId`. Success confirms T3 accepted it.",
+    "Send within mode limits. Retry with the same clientRequestId. Success means accepted.",
   parameters: Schema.Struct({
     threadId: Schema.optional(ThreadId),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+    mode: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
+    sourceAttachmentIds: Schema.optionalKey(
+      Schema.Array(ChatAttachmentId).check(Schema.isMaxLength(8)),
+    ),
     message: Schema.optional(Schema.String.check(Schema.isMaxLength(120000))),
     attachments: Schema.Array(McpAttachmentInput).check(
       Schema.isMinLength(1),

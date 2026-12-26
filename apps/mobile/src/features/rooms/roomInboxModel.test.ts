@@ -1,3 +1,5 @@
+import { roomAttachmentFailure } from "@t3tools/client-runtime/room-inbox";
+import { msg as roomMsg } from "gt-react-native";
 import { roomEntryTarget, roomRequestSeat } from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -246,4 +248,48 @@ it("refuses a room approval when only its thread id or seat id matches", () => {
   expect(
     roomRequestSeat({ ...request, threadId: ThreadId.make("different") }, [remote]),
   ).toBeUndefined();
+});
+
+it("distinguishes attachment failure reasons without parsing server text", () => {
+  const failure = (attachmentFailure: string) =>
+    roomAttachmentFailure({ attachmentFailure, message: "not found" });
+  expect(failure("accepted")).toEqual(
+    roomMsg("Message accepted. Retry this draft to refresh room history."),
+  );
+  expect(failure("permission")).toEqual(roomMsg("Check your permission to send to this thread."));
+  expect(failure("thread_missing")).toEqual(roomMsg("Thread not found. Choose another recipient."));
+  expect(failure("rejected")).toEqual(
+    roomMsg("Message rejected. Check the recipient and edit the message before sending again."),
+  );
+  expect(failure("thread_archived")).toEqual(
+    roomMsg("Archived threads can't receive messages. Unarchive the thread to send this."),
+  );
+  expect(failure("unconfirmed")).toEqual(
+    roomMsg("Delivery unconfirmed. Check the other thread before retrying."),
+  );
+  expect(failure("pairing_changed")).toEqual(
+    roomMsg(
+      "Pairing changed. Check the other thread first. If the message is missing, edit this draft and send it as a new message.",
+    ),
+  );
+  expect(failure("pair_again")).toEqual(roomMsg("Check the target machine and pair it again."));
+  expect(failure("links_disabled")).toEqual(
+    roomMsg("Linked environments are disabled. Check settings on both machines."),
+  );
+  expect(failure("link_settings")).toEqual(
+    roomMsg("Check the linked environment settings and try again."),
+  );
+  expect(failure("offline")).toEqual(
+    roomMsg("The other machine is offline. Try again when it reconnects."),
+  );
+  expect(failure("upgrade")).toEqual(
+    roomMsg("Update T3 Code on the other machine before sending attachments."),
+  );
+  expect(failure("paused")).toEqual(roomMsg("Room paused. Message not sent."));
+  expect(failure("archived")).toEqual(roomMsg("Room archived. Restore it before sending."));
+  expect(failure("removed")).toEqual(roomMsg("Seat removed. Choose another recipient."));
+  expect(failure("changed")).toEqual(
+    roomMsg("Seat conversation changed. Check the recipient before retrying."),
+  );
+  expect(failure("missing")).toEqual(roomMsg("Attachment unavailable. Choose the file again."));
 });

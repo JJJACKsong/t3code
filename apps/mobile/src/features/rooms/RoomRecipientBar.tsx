@@ -4,11 +4,13 @@ import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
+import { useHasRoomAttachments } from "../../state/use-composer-drafts";
 import { AppText } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { formatMobileRecipientBadge, resolveRoomDirectSendTarget } from "./roomInboxModel";
 
 export function RoomRecipientBar(props: {
+  readonly draftKey: string | null;
   readonly activeEnvironmentId: EnvironmentId;
   readonly activeThreadId: ThreadId;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
@@ -18,7 +20,8 @@ export function RoomRecipientBar(props: {
   readonly leading?: ReactNode;
 }) {
   const gt = useGT();
-  if (props.seats.length <= 1) return null;
+  const attachments = useHasRoomAttachments(props.draftKey);
+  if (props.seats.length <= 1 && props.selectedSeatId === null) return null;
 
   const activeTarget = resolveRoomDirectSendTarget({
     activeEnvironmentId: props.activeEnvironmentId,
@@ -97,7 +100,9 @@ export function RoomRecipientBar(props: {
                   <AppText className="text-3xs text-foreground-muted">{gt`Local`}</AppText>
                 ) : null}
                 {isOffline ? (
-                  <AppText className="text-3xs text-danger-foreground">{gt`Offline`}</AppText>
+                  <AppText className="text-3xs text-danger-foreground">
+                    {attachments ? gt`Unavailable` : gt`Offline`}
+                  </AppText>
                 ) : null}
               </Pressable>
             );
@@ -106,7 +111,7 @@ export function RoomRecipientBar(props: {
       </View>
       {activeTarget !== null && activeTarget.isRedirected ? (
         <AppText numberOfLines={1} className="px-4 text-3xs text-foreground-muted">
-          {activeTarget.environmentStatus === "offline"
+          {!attachments && activeTarget.environmentStatus === "offline"
             ? `${formatMobileRecipientBadge(activeTarget)} · ${gt`Target machine is offline; sending will fail and keep your draft`}`
             : activeSeat?.role === "lead"
               ? `${gt`Direct to`} ${formatMobileRecipientBadge(activeTarget)} (${gt`does not wake lead`})`

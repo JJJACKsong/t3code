@@ -21,7 +21,7 @@ import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 // These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
-function dispatchWasNotAccepted(
+export function dispatchWasNotAccepted(
   error: Orchestrator.OrchestratorV2Error | ThreadManagement.ThreadManagementError,
 ) {
   switch (error._tag) {
@@ -337,18 +337,21 @@ const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
 
 export const makeAttachmentSender = Effect.gen(function* () {
   const sends = yield* KeyedLock.make<CommandId>();
-  return Effect.fn("ThreadMessageIntake.sendAttachments")(function* ({
-    retryable,
-    ...input
-  }: ThreadManagement.ThreadManagementSendInput & { readonly retryable: boolean }) {
-    if (!retryable) return yield* sendToThread(input);
+  return Effect.fn("ThreadMessageIntake.sendAttachments")(function* <E = never>(
+    {
+      retryable,
+      ...input
+    }: ThreadManagement.ThreadManagementSendInput & { readonly retryable: boolean },
+    validate: Effect.Effect<void, E> = Effect.void,
+  ) {
+    const send = Effect.andThen(validate, sendToThread(input));
+    if (!retryable) return yield* send;
     // Claims happen before dispatch takes the thread lock. Only the first call needs the pending files.
     return yield* sends.withLock(
       input.commandId,
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
-        if (!(yield* threads.hasAcceptedReceipt(input.commandId)))
-          return yield* sendToThread(input);
+        if (!(yield* threads.hasAcceptedReceipt(input.commandId))) return yield* send;
         const { runs } = yield* threads.getProjectThreadRecords(input, ["runs"], {
           runForMessageId: input.messageId,
         });

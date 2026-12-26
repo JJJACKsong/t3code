@@ -1,4 +1,12 @@
-import { roomProcessHistoryStep } from "@t3tools/client-runtime/room-inbox";
+import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
+import { AppText } from "../../components/ui/AppText";
+import {
+  roomAttachmentState,
+  roomTransferMessage,
+  roomAttachmentLimitMessage,
+  roomAttachmentFailure,
+  roomProcessHistoryStep,
+} from "@t3tools/client-runtime/room-inbox";
 import { useRoomApprovals } from "../rooms/PendingRoomRequestItem";
 import { recordCrashBreadcrumb } from "../../lib/fatalCrashGuard";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
@@ -629,7 +637,7 @@ function ThreadDetailBody(
       : (pendingRoomSend?.seatId ?? null);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const activeRoomTarget =
-    !props.draftMode && roomDetail !== null && roomSeats.length > 1
+    !props.draftMode && roomDetail !== null && (roomSeats.length > 1 || selectedRoomSeatId !== null)
       ? resolveRoomDirectSendTarget({
           activeThreadId: props.selectedThread.id,
           activeEnvironmentId: props.environmentId,
@@ -637,6 +645,13 @@ function ThreadDetailBody(
           selectedSeatId: selectedRoomSeatId,
         })
       : null;
+  const [transfer, setTransfer] = useState<string | null>(null);
+  const roomActions = useComposerAttachmentActions({
+    room: true,
+    draftKey: props.composerDraftKey,
+    serverConfig: props.serverConfig,
+    locked: transfer !== null,
+  });
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
   const devicePreviewCount = useThreadDevicePreviewCount({
@@ -1695,7 +1710,9 @@ function ThreadDetailBody(
     ) {
       Dialog.alert(
         gt`Direct send failed`,
-        gt`Could not deliver to the target seat. Your draft was kept.`,
+        roomDetail && !activeRoomTarget
+          ? messages(roomAttachmentFailure({ attachmentFailure: "removed" }))
+          : gt`Could not deliver to the target seat. Your draft was kept.`,
       );
       return null;
     }
@@ -1706,21 +1723,17 @@ function ThreadDetailBody(
       props.composerDraftKey !== null
     ) {
       const draft = getComposerDraftSnapshot(props.composerDraftKey);
-      if (draft.attachments.length > 0 && activeRoomTarget.isRemote) {
+      const state = roomAttachmentState(draft.attachments, props.environmentId);
+      if (state !== "ready") {
         Dialog.alert(
-          gt`Cannot send attachments directly`,
-          gt`Remote seats do not support direct attachments yet. Open the seat thread to attach files. Your draft was kept.`,
+          gt`Direct send failed`,
+          state === "limit"
+            ? messages(roomAttachmentLimitMessage)
+            : gt`Wait for attachments to finish uploading, or remove failed uploads.`,
         );
         return null;
       }
-      if (draft.attachments.length > 0) {
-        Dialog.alert(
-          gt`Cannot send attachments directly`,
-          gt`Open the target seat thread to attach files. Your draft was kept.`,
-        );
-        return null;
-      }
-      if (activeRoomTarget.environmentStatus === "offline") {
+      if (!draft.attachments.length && activeRoomTarget.environmentStatus === "offline") {
         Dialog.alert(
           gt`Remote seat offline`,
           gt`The target machine is offline. Your draft was kept.`,
@@ -1728,7 +1741,8 @@ function ThreadDetailBody(
         return null;
       }
       const trimmed = draft.text.trim();
-      if (trimmed.length === 0) return null;
+      if (!trimmed && !draft.attachments.length) return null;
+      if (draft.attachments.length) setTransfer(activeRoomTarget.name || activeRoomTarget.handle);
       await sendRoomDraft(
         props.composerDraftKey,
         roomDetail.room.id,
@@ -1740,17 +1754,23 @@ function ThreadDetailBody(
               roomId: roomDetail.room.id,
               seatId: attempt.seatId,
               text: attempt.text,
+              attachments: attempt.payload,
               clientRequestId: attempt.id,
             },
           });
           if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+          if (!result.value.delivered) throw new Error("Missing room delivery receipt");
         },
-      ).catch(() => {
-        Dialog.alert(
-          gt`Direct send failed`,
-          gt`Could not deliver to the target seat. Your draft was kept.`,
-        );
-      });
+      )
+        .catch((error) => {
+          Dialog.alert(
+            draft.attachments.length ? "@" + activeRoomTarget.handle : gt`Direct send failed`,
+            draft.attachments.length
+              ? messages(roomAttachmentFailure(error))
+              : gt`Could not deliver to the target seat. Your draft was kept.`,
+          );
+        })
+        .finally(() => setTransfer(null));
       return null;
     }
     const hasUserMessage =
@@ -2479,27 +2499,33 @@ function ThreadDetailBody(
                   ) : (
                     <>
                       {!props.draftMode ? (
-                        <RoomComposerBar
-                          environmentId={props.environmentId}
-                          activeThreadId={props.selectedThread.id}
-                          detail={roomDetail}
-                          archivedRoom={archivedRoom}
-                          seats={roomSeats}
-                          selectedSeatId={selectedRoomSeatId}
-                          onSelectSeatId={(seatId) => {
-                            if (
-                              props.composerDraftKey &&
-                              pendingRoomSend &&
-                              seatId !== pendingRoomSend.seatId
-                            )
-                              updateRoomSend(props.composerDraftKey, pendingRoomSend.id);
-                            setRoomSelection({ key: props.composerDraftKey, seatId });
-                          }}
-                          onOpenInbox={() => {
-                            Keyboard.dismiss();
-                            setRoomInboxOpen(true);
-                          }}
-                        />
+                        <>
+                          <AppText className={transfer ? "text-center text-primary" : "hidden"}>
+                            {transfer ? messages(roomTransferMessage(transfer)) : null}
+                          </AppText>
+                          <RoomComposerBar
+                            draftKey={props.composerDraftKey}
+                            environmentId={props.environmentId}
+                            activeThreadId={props.selectedThread.id}
+                            detail={roomDetail}
+                            archivedRoom={archivedRoom}
+                            seats={roomSeats}
+                            selectedSeatId={selectedRoomSeatId}
+                            onSelectSeatId={(seatId) => {
+                              if (
+                                props.composerDraftKey &&
+                                pendingRoomSend &&
+                                seatId !== pendingRoomSend.seatId
+                              )
+                                updateRoomSend(props.composerDraftKey, pendingRoomSend.id);
+                              setRoomSelection({ key: props.composerDraftKey, seatId });
+                            }}
+                            onOpenInbox={() => {
+                              Keyboard.dismiss();
+                              setRoomInboxOpen(true);
+                            }}
+                          />
+                        </>
                       ) : null}
                       {!props.draftMode ? (
                         <ThreadContextWindowPill
@@ -2595,10 +2621,26 @@ function ThreadDetailBody(
                         rowRef={composerRowRef}
                         rowHeight={composerRowHeight}
                         onChangeDraftMessage={props.onChangeDraftMessage}
-                        onPickDraftMedia={props.onPickDraftMedia}
-                        onPickDraftFiles={props.onPickDraftFiles}
-                        onNativePasteImages={props.onNativePasteImages}
-                        onNativePasteText={props.onNativePasteText}
+                        onPickDraftMedia={
+                          activeRoomTarget?.isRedirected
+                            ? roomActions.onPickDraftMedia
+                            : props.onPickDraftMedia
+                        }
+                        onPickDraftFiles={
+                          activeRoomTarget?.isRedirected
+                            ? roomActions.onPickDraftFiles
+                            : props.onPickDraftFiles
+                        }
+                        onNativePasteImages={
+                          activeRoomTarget?.isRedirected
+                            ? roomActions.onNativePasteImages
+                            : props.onNativePasteImages
+                        }
+                        onNativePasteText={
+                          activeRoomTarget?.isRedirected
+                            ? roomActions.onNativePasteText
+                            : props.onNativePasteText
+                        }
                         onRemoveDraftImage={props.onRemoveDraftImage}
                         onStopThread={props.onStopThread}
                         onResumeQueue={props.onResumeQueue}

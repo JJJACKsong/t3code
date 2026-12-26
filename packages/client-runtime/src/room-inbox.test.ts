@@ -21,6 +21,7 @@ import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
   roomChatKey,
+  roomAttachmentLimitExceeded,
   roomSeatMode,
   activeRoomMembers,
   roomChatPresentation,
@@ -1076,4 +1077,13 @@ it("loads missing process history and stops when a run cannot be located", () =>
   expect(roomProcessHistoryStep(null, history, 0)).toBe("earlier");
   expect(roomProcessHistoryStep(null, history, 1)).toBe("missing");
   expect(roomProcessHistoryStep("run", { hasMoreHistory: false, gaps: [] }, 1)).toBe("missing");
+});
+
+it("checks room attachment limits before sending without dropping excess picks", () => {
+  const image = { type: "image", sizeBytes: 10 * 1024 ** 2 };
+  const file = { type: "file", sizeBytes: 50 * 1024 ** 2 };
+  expect(roomAttachmentLimitExceeded([image, file], 6)).toBe(false);
+  expect(roomAttachmentLimitExceeded([image, file], 7)).toBe(true);
+  for (const item of [image, file])
+    expect(roomAttachmentLimitExceeded([{ ...item, sizeBytes: item.sizeBytes + 1 }])).toBe(true);
 });

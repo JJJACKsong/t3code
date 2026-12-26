@@ -12,7 +12,11 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { ChatAttachment } from "./chatAttachment.ts";
+import {
+  ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "./chatAttachment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
@@ -577,6 +581,22 @@ export const ProjectRoomArchiveInput = Schema.Struct({
 });
 export type ProjectRoomArchiveInput = typeof ProjectRoomArchiveInput.Type;
 
+export function roomAttachmentLimitExceeded(
+  items: readonly { readonly type: string; readonly sizeBytes: number }[],
+  existing = 0,
+) {
+  return (
+    existing + items.length > 8 ||
+    items.some(
+      (a) =>
+        a.sizeBytes >
+        (a.type === "image"
+          ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+          : PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+    )
+  );
+}
+
 export const ProjectRoomSendSeatInput = Schema.Struct({
   roomId: RoomId,
   seatId: RoomSeatId,
@@ -623,6 +643,29 @@ export const ProjectRoomHandoffSeatResult = Schema.Struct({
 export type ProjectRoomHandoffSeatResult = typeof ProjectRoomHandoffSeatResult.Type;
 
 export class ProjectRoomError extends Schema.TaggedError<ProjectRoomError>()("ProjectRoomError", {
+  attachmentFailure: Schema.optionalKey(
+    Schema.Literals([
+      "paused",
+      "archived",
+      "removed",
+      "changed",
+      "missing",
+      "limit",
+      "offline",
+      "pairing_changed",
+      "pair_again",
+      "links_disabled",
+      "link_settings",
+      "upgrade",
+      "upload",
+      "rejected",
+      "unconfirmed",
+      "thread_archived",
+      "permission",
+      "thread_missing",
+      "accepted",
+    ]),
+  ),
   requestMismatch: Schema.optional(Schema.Boolean),
   code: Schema.Literals([
     "not_found",

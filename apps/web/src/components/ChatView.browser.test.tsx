@@ -1,3 +1,5 @@
+import { roomAttachmentFailure } from "@t3tools/client-runtime/room-inbox";
+import { msg as roomMsg } from "gt-react";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -1665,16 +1667,36 @@ it("sends a seat reply through the real composer after switching to execution de
   await page.getByText("Execution details", { exact: true }).click();
   await userEvent.click(page.getByTestId("composer-editor"));
   await expect.element(page.getByText("Replying to API")).toBeVisible();
+  using _uploads = acceptAttachmentUploads();
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  page
+    .getByTestId("composer-editor")
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  const image = page.getByRole("img", { name: "shot.png" });
+  await expect.element(image).toBeVisible();
+  const withImage = useComposerDraftStore.getState().draftsByThreadKey[key]!.prompt;
+  expect(withImage).toContain("keep target");
+  const post = vi.fn(() => Effect.die("Unexpected room post"));
+  using _post = answerRpc(WS_METHODS.projectRoomPostMessage, post);
   const before = dispatchedCommands().length;
   {
     using _failed = answerRpc(WS_METHODS.projectRoomSendSeat, (input: unknown) => {
       failedInput = input;
-      return Effect.fail(new ProjectRoomError({ code: "conflict", message: "retry this seat" }));
+      return Effect.fail(
+        new ProjectRoomError({
+          code: "policy_blocked",
+          attachmentFailure: "paused",
+          message: "Stopped",
+        }),
+      );
     });
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByText("retry this seat")).toBeVisible();
+    await expect.element(page.getByText("Room paused. Message not sent.")).toBeVisible();
+    await expect.element(image).toBeVisible();
     expect(useComposerDraftStore.getState().draftsByThreadKey[key]).toMatchObject({
-      prompt: "keep target",
+      prompt: withImage,
       roomReply: { seatId: api.seatId },
     });
   }
@@ -1682,21 +1704,67 @@ it("sends a seat reply through the real composer after switching to execution de
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
   await _app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
-  expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt).toBe("keep target");
+  expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt).toBe(withImage);
   ack.resolve();
   await vi.waitFor(() =>
     expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.roomReply).toBeFalsy(),
   );
   expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt ?? "").toBe("");
   expect(failedInput).toMatchObject({ clientRequestId: expect.any(String) });
+  expect(post).not.toHaveBeenCalled();
   expect(send.mock.calls[0]?.[0]).toEqual(failedInput);
   expect(send.mock.calls[0]?.[0]).toMatchObject({
     seatId: api.seatId,
-    text: "> API: Event 1\n\nkeep target",
+    text: `> API: Event 1\n\n${withImage}`,
+    attachments: [{ id: "upload-1" }],
   });
   expect(
     dispatchedCommands()
       .slice(before)
       .some((cmd) => cmd.type === "message.dispatch"),
   ).toBe(false);
+});
+
+it("distinguishes attachment failure reasons without parsing server text", () => {
+  const failure = (attachmentFailure: string) =>
+    roomAttachmentFailure({ attachmentFailure, message: "not found" });
+  expect(failure("accepted")).toEqual(
+    roomMsg("Message accepted. Retry this draft to refresh room history."),
+  );
+  expect(failure("permission")).toEqual(roomMsg("Check your permission to send to this thread."));
+  expect(failure("thread_missing")).toEqual(roomMsg("Thread not found. Choose another recipient."));
+  expect(failure("rejected")).toEqual(
+    roomMsg("Message rejected. Check the recipient and edit the message before sending again."),
+  );
+  expect(failure("thread_archived")).toEqual(
+    roomMsg("Archived threads can't receive messages. Unarchive the thread to send this."),
+  );
+  expect(failure("unconfirmed")).toEqual(
+    roomMsg("Delivery unconfirmed. Check the other thread before retrying."),
+  );
+  expect(failure("pairing_changed")).toEqual(
+    roomMsg(
+      "Pairing changed. Check the other thread first. If the message is missing, edit this draft and send it as a new message.",
+    ),
+  );
+  expect(failure("pair_again")).toEqual(roomMsg("Check the target machine and pair it again."));
+  expect(failure("links_disabled")).toEqual(
+    roomMsg("Linked environments are disabled. Check settings on both machines."),
+  );
+  expect(failure("link_settings")).toEqual(
+    roomMsg("Check the linked environment settings and try again."),
+  );
+  expect(failure("offline")).toEqual(
+    roomMsg("The other machine is offline. Try again when it reconnects."),
+  );
+  expect(failure("upgrade")).toEqual(
+    roomMsg("Update T3 Code on the other machine before sending attachments."),
+  );
+  expect(failure("paused")).toEqual(roomMsg("Room paused. Message not sent."));
+  expect(failure("archived")).toEqual(roomMsg("Room archived. Restore it before sending."));
+  expect(failure("removed")).toEqual(roomMsg("Seat removed. Choose another recipient."));
+  expect(failure("changed")).toEqual(
+    roomMsg("Seat conversation changed. Check the recipient before retrying."),
+  );
+  expect(failure("missing")).toEqual(roomMsg("Attachment unavailable. Choose the file again."));
 });

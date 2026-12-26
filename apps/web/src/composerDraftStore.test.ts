@@ -563,6 +563,36 @@ describe("composerDraftStore context persistence", () => {
 
   beforeEach(resetComposerDraftStore);
 
+  it("forgets the failed recipient after removing the only attachment", () => {
+    const store = useComposerDraftStore.getState();
+    const file = makeFile("report");
+    store.addFiles(threadRef, [file], { appendReference: true });
+    const seatId = RoomSeatId.make("b");
+    expect(
+      saveRoomSend(threadRef, {
+        id: "failed",
+        version: "v1",
+        roomId: "r",
+        seatId,
+        text: "",
+        payload: [
+          {
+            type: "file",
+            id: "uploaded",
+            name: file.name,
+            mimeType: file.mimeType,
+            sizeBytes: file.sizeBytes,
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(store.getComposerDraft(threadRef)?.roomSend?.seatId).toBe(seatId);
+    store.removeFile(threadRef, file.id);
+    expect(store.getComposerDraft(threadRef)?.prompt.trim() ?? "").toBe("");
+    store.setPrompt(threadRef, "new message");
+    expect(store.getComposerDraft(threadRef)?.roomSend).toBeUndefined();
+  });
+
   it("restores a room send until its draft changes", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(threadRef, "retry");
@@ -583,8 +613,19 @@ describe("composerDraftStore context persistence", () => {
       useComposerDraftStore.getInitialState(),
     );
     expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.roomSend).toEqual(attempt);
+    useComposerDraftStore.setState(hydrated);
+    store.setPrompt(threadRef, "edited");
+    expect(store.getComposerDraft(threadRef)?.roomSend?.seatId).toBe(attempt.seatId);
+    expect(settleRoomSend(threadRef, attempt.id)).toBe(false);
+    store.addFiles(threadRef, [makeFile("added")]);
+    store.setPrompt(threadRef, "");
+    expect(store.getComposerDraft(threadRef)?.roomSend?.seatId).toBe(attempt.seatId);
+    store.setPrompt(threadRef, "caption");
+    store.removeFile(threadRef, "added");
+    expect(store.getComposerDraft(threadRef)?.roomSend?.seatId).toBe(attempt.seatId);
     store.setPrompt(threadRef, "");
     store.setPrompt(threadRef, "retry");
+    expect(store.getComposerDraft(threadRef)?.roomSend).toBeUndefined();
     expect(settleRoomSend(threadRef, attempt.id)).toBe(false);
     expect(store.getComposerDraft(threadRef)?.prompt).toBe("retry");
     expect(saveRoomSend(threadRef, { ...attempt, id: "second" })).toBe(true);

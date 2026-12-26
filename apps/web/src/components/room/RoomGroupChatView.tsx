@@ -299,7 +299,9 @@ function TimelineBubble(props: {
                 index={index}
                 gallery={gallery}
                 artifactRef={ref}
-                environmentId={targetEnvironmentId}
+                environmentId={
+                  isOwner && ref.attachmentId ? fallbackEnvironmentId : targetEnvironmentId
+                }
                 sourceThreadId={item.sourceThreadId}
                 onPreviewImage={onPreviewImage}
               />
@@ -325,7 +327,7 @@ function TimelineBubble(props: {
                     data-testid="room-chat-file-chip"
                     aria-label={label}
                     onClick={() => {
-                      if (onOpenFile) onOpenFile(ref, source);
+                      if (onOpenFile) onOpenFile(ref, isOwner && ref.attachmentId ? null : source);
                       else if (source) onOpenThread(source);
                     }}
                     className="inline-flex max-w-56 cursor-pointer items-center gap-1 truncate rounded-md border border-border bg-muted/40 px-2 py-0.5 text-3xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"

@@ -2,6 +2,8 @@ import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestra
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 
+import { msg } from "gt-i18n";
+import { roomAttachmentLimitExceeded } from "@t3tools/contracts/room";
 import { RoomSeatId } from "@t3tools/contracts/room";
 import type {
   ProviderApprovalDecision,
@@ -29,6 +31,86 @@ import { foldSearchText } from "@t3tools/shared/path";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./state/threadSort.ts";
 import { resolveThreadListRowStatus } from "./state/threadStatus.ts";
+
+export { roomAttachmentLimitExceeded };
+
+export const roomAttachmentLimitMessage = msg(
+  "Images up to 10 MB, files up to 50 MB, and 8 attachments per message. For larger files, share the NAS location.",
+);
+export const roomTransferMessage = (name: string) => msg`Sending attachments to ${{ name }}…`;
+export const roomOfflineMessage = msg(
+  "The other machine is offline. Try again when it reconnects.",
+);
+const roomPermissionMessage = msg("Check your permission to send to this thread.");
+export function roomAttachmentFailure(error: unknown) {
+  const failure = typeof error === "object" && error !== null ? error : {};
+  const reason = "attachmentFailure" in failure ? failure.attachmentFailure : undefined;
+  if ("_tag" in failure && failure._tag === "EnvironmentAuthorizationError")
+    return roomPermissionMessage;
+  switch (reason) {
+    case "paused":
+      return msg("Room paused. Message not sent.");
+    case "archived":
+      return msg("Room archived. Restore it before sending.");
+    case "removed":
+      return msg("Seat removed. Choose another recipient.");
+    case "changed":
+      return msg("Seat conversation changed. Check the recipient before retrying.");
+    case "missing":
+      return msg("Attachment unavailable. Choose the file again.");
+    case "thread_archived":
+      return msg("Archived threads can't receive messages. Unarchive the thread to send this.");
+    case "permission":
+      return roomPermissionMessage;
+    case "thread_missing":
+      return msg("Thread not found. Choose another recipient.");
+    case "accepted":
+      return msg("Message accepted. Retry this draft to refresh room history.");
+    case "rejected":
+      return msg(
+        "Message rejected. Check the recipient and edit the message before sending again.",
+      );
+    case "pair_again":
+      return msg("Check the target machine and pair it again.");
+    case "pairing_changed":
+      return msg(
+        "Pairing changed. Check the other thread first. If the message is missing, edit this draft and send it as a new message.",
+      );
+    case "links_disabled":
+      return msg("Linked environments are disabled. Check settings on both machines.");
+    case "link_settings":
+      return msg("Check the linked environment settings and try again.");
+    case "unconfirmed":
+      return msg("Delivery unconfirmed. Check the other thread before retrying.");
+    case "upgrade":
+      return msg("Update T3 Code on the other machine before sending attachments.");
+    case "offline":
+      return roomOfflineMessage;
+    case "limit":
+      return roomAttachmentLimitMessage;
+    case "upload":
+      return msg("Attachment upload failed. Your draft was kept. Try again.");
+    default:
+      if ("_tag" in failure && failure._tag === "ProjectRoomError")
+        return msg("Could not send. Check the room and retry this draft.");
+      return msg("Delivery unconfirmed. Check the other thread before retrying.");
+  }
+}
+
+export function roomAttachmentState(
+  items: readonly {
+    type: string;
+    sizeBytes: number;
+    uploadedAttachmentId?: string;
+    uploadEnvironmentId?: EnvironmentId;
+  }[],
+  host: EnvironmentId,
+) {
+  if (roomAttachmentLimitExceeded(items)) return "limit";
+  if (items.some((a) => !a.uploadedAttachmentId || a.uploadEnvironmentId !== host))
+    return "pending";
+  return "ready";
+}
 
 const SEAT_STATE_PRIORITY: Readonly<Record<RoomSeatState, number>> = {
   waiting_owner: 0,
@@ -389,7 +471,16 @@ export function roomReplyFor(
   };
 }
 
-export function canReplyToRoomSeat(seat: Pick<ProjectRoomSeatView, "environmentStatus" | "state">) {
+export function canReplyToRoomSeat(
+  seat: Pick<ProjectRoomSeatView, "environmentStatus" | "state">,
+  hasAttachments = false,
+) {
+  // An unavailable peer is also shown as paused. Only a fresh link resolution can say why.
+  if (
+    hasAttachments &&
+    (seat.environmentStatus === "offline" || seat.environmentStatus === "connecting")
+  )
+    return true;
   return (
     seat.state !== "paused" &&
     seat.state !== "error" &&
@@ -833,14 +924,38 @@ export const RoomSendAttempt = Schema.Struct({
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue"])),
 });
 export type RoomSendAttempt = typeof RoomSendAttempt.Type;
+export const RoomDraftSend = Schema.Union([
+  RoomSendAttempt,
+  Schema.Struct({
+    roomId: Schema.String,
+    seatId: RoomSeatId,
+    id: Schema.Null,
+    version: Schema.Null,
+  }),
+]);
+export type RoomDraftSend = typeof RoomDraftSend.Type;
 type RoomDraftOwnership = {
+  readonly roomSelection?: RoomSelection | undefined;
   readonly roomVersion?: string | undefined;
-  readonly roomSend?: RoomSendAttempt | undefined;
+  readonly roomSend?: RoomDraftSend | undefined;
 };
 
 // Only drafts that have entered room delivery need a revision.
-export function editRoomDraft(draft: RoomDraftOwnership, newId: () => string) {
-  return draft.roomVersion === undefined ? {} : { roomVersion: newId(), roomSend: undefined };
+export function editRoomDraft(
+  draft: RoomDraftOwnership,
+  newId: () => string,
+  keepRecipient = true,
+) {
+  if (draft.roomVersion === undefined) return {};
+  const sent = draft.roomSend;
+  // Group drafts with a selection already persist their recipient separately.
+  return {
+    roomVersion: newId(),
+    roomSend:
+      keepRecipient && sent && !draft.roomSelection
+        ? { roomId: sent.roomId, seatId: sent.seatId, id: null, version: null }
+        : undefined,
+  };
 }
 
 export function savedRoomRequest(
@@ -850,6 +965,7 @@ export function savedRoomRequest(
 ) {
   const sent = draft?.roomSend;
   return sent &&
+    sent.id !== null &&
     sent.version === draft?.roomVersion &&
     sent.roomId === roomId &&
     sent.seatId === seatId
@@ -857,7 +973,7 @@ export function savedRoomRequest(
     : undefined;
 }
 export function roomSendAttempt(
-  previous: RoomSendAttempt | undefined,
+  previous: RoomDraftSend | undefined,
   input: {
     version?: string | undefined;
     roomId: string;
@@ -910,13 +1026,24 @@ function isRoomSendMismatch(error: unknown) {
 }
 
 const sendingDrafts = new Set<string>();
+const sendListeners = new Set<() => void>();
+export function subscribeRoomSends(listener: () => void) {
+  sendListeners.add(listener);
+  return () => {
+    sendListeners.delete(listener);
+  };
+}
 export function isRoomSending(key: string) {
   return sendingDrafts.has(key);
 }
 export function beginRoomSend(key: string) {
   if (sendingDrafts.has(key)) return null;
   sendingDrafts.add(key);
-  return () => sendingDrafts.delete(key);
+  for (const listener of sendListeners) listener();
+  return () => {
+    sendingDrafts.delete(key);
+    for (const listener of sendListeners) listener();
+  };
 }
 
 export function roomEntryTarget(
