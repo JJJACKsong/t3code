@@ -122,7 +122,10 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import type { DraftComposerFileAttachment } from "../../lib/composerImages";
 import {
+  appendComposerDraftAttachments,
+  clearComposerDraftContent,
   getComposerDraftSnapshot,
   setComposerDraftAttachmentUpload,
   setComposerDraftText,
@@ -309,4 +312,70 @@ it("sends the text an input method commits as Send is tapped", async () => {
   await act(async () => screen.sendButton().click());
   expect(send.mock.calls[0]![0].input.text).toBe("你好");
   expect(getComposerDraftSnapshot(key).text).toBe("");
+});
+
+const uploaded = (id: string): DraftComposerFileAttachment => ({
+  type: "file",
+  id,
+  name: `${id}.txt`,
+  mimeType: "text/plain",
+  sizeBytes: 3,
+  fileUri: `file:///${id}.txt`,
+  uploadedAttachmentId: `uploaded-${id}`,
+  uploadEnvironmentId: host,
+});
+
+it.each(["image", "text"])(
+  "keeps the draft unsent when Return is pressed during an over-limit %s paste",
+  async (kind) => {
+    await using _screen = await renderComposer();
+    const full = Array.from({ length: 8 }, (_, index) => uploaded(`file-${index}`));
+    await act(async () => {
+      setComposerDraftText(key, "look");
+      appendComposerDraftAttachments(key, full);
+    });
+    const imported = Promise.withResolvers<void>();
+    convertImages.mockImplementationOnce(async () => {
+      await imported.promise;
+      return { attachments: [uploaded("extra")], error: null };
+    });
+    createText.mockImplementationOnce(async () => {
+      await imported.promise;
+      return uploaded("extra");
+    });
+    await act(async () => {
+      if (kind === "image") native.props!.onPasteImages!(["file:///clipboard.png"]);
+      else
+        native.props!.onPasteText!({
+          value: "look",
+          text: "x".repeat(40_000),
+          eventCount: 1,
+          selection: { start: 4, end: 4 },
+        });
+    });
+    await act(async () => native.props!.onSubmit!(false));
+    await act(async () => imported.resolve());
+    expect(send).not.toHaveBeenCalled();
+    expect(getComposerDraftSnapshot(key)).toMatchObject({ text: "look", attachments: full });
+    await act(async () => clearComposerDraftContent(key));
+    convertImages.mockReset();
+    createText.mockReset();
+  },
+);
+
+it("sends once with the pasted attachment when Return is pressed during a paste", async () => {
+  await using _screen = await renderComposer();
+  await act(async () => setComposerDraftText(key, "look"));
+  const imported = Promise.withResolvers<object>();
+  convertImages.mockReturnValueOnce(imported.promise);
+  send.mockResolvedValueOnce({ _tag: "Success", value: { delivered: true } });
+  await act(async () => native.props!.onPasteImages!(["file:///clipboard.png"]));
+  await act(async () => native.props!.onSubmit!(false));
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => imported.resolve({ attachments: [uploaded("pasted")], error: null }));
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0]![0].input).toMatchObject({
+    text: "look",
+    attachments: [{ id: "uploaded-pasted" }],
+  });
 });
