@@ -22,12 +22,7 @@ import {
   PauseIcon,
   PlayIcon,
 } from "lucide-react";
-import {
-  firstRoomUnread,
-  roomDayBreaks,
-  roomReplyFor,
-  type RoomReply,
-} from "@t3tools/client-runtime/room-inbox";
+import { roomDayBreaks, roomReplyFor, type RoomReply } from "@t3tools/client-runtime/room-inbox";
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { formatShortTimestamp } from "~/timestampFormat";
@@ -57,7 +52,6 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   isImageArtifactRef,
-  projectRoomTimeline,
   selectRunningSeats,
   type RoomTimelineBubbleItem,
 } from "./roomInbox.logic";
@@ -479,8 +473,8 @@ function RoomConversation(props: RoomGroupChatProps) {
     }
   }
   const history = useRoomHistory(environmentId, detail, scrollContainerRef, props.background);
-  const { entryRead, entryLatest, generation, missingHistory, ready } = history;
-  const items = projectRoomTimeline(history.entries).map((item) => {
+  const { unread, generation, ready } = history;
+  const items = history.items.map((item) => {
     if (item.type === "system_line") return item;
     const reply =
       item.kind === "turn_summary" &&
@@ -494,7 +488,6 @@ function RoomConversation(props: RoomGroupChatProps) {
     return reply ? { ...item, text: reply } : item;
   });
   const days = roomDayBreaks(items, new Date(useNowMinuteMs()));
-  const unread = firstRoomUnread(items, entryRead, entryLatest);
   const find = useRoomFind({
     environmentId,
     detail,
@@ -716,7 +709,7 @@ function RoomConversation(props: RoomGroupChatProps) {
                         : day.toLocaleDateString()}
                   </div>
                 ) : null}
-                {item.seq === unread && !missingHistory ? (
+                {item.seq === unread ? (
                   <div
                     ref={divider}
                     data-testid="room-unread"

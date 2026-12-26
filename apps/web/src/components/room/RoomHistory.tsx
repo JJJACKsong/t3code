@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomEntry, ProjectRoomSnapshot } from "@t3tools/contracts/room";
-import { roomReadingWindow } from "@t3tools/client-runtime/room-inbox";
+import { roomUnreadBoundary, roomReadingWindow } from "@t3tools/client-runtime/room-inbox";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import {
@@ -24,7 +24,7 @@ import {
   threadFindStoreOf,
 } from "../chat/threadFindStore";
 import { Button } from "../ui/button";
-import type { RoomTimelineItem } from "./roomInbox.logic";
+import { projectRoomTimeline, type RoomTimelineItem } from "./roomInbox.logic";
 
 const PAGE_SIZE = 100;
 type Scroller = RefObject<HTMLDivElement | null>;
@@ -49,17 +49,17 @@ export function useRoomHistory(
   // disjoint snapshot (reconnect) resets the cursor rather than hiding a gap.
   if (history.live !== detail.entries) {
     const reading = roomReadingWindow(detail, history.reading);
-    const unreadAfter = reading.unread ? reading.read : null;
+    const keepFrom = reading.firstUnread === undefined ? reading.read + 1 : reading.firstUnread;
     if (reading.generation !== history.reading.generation) setStatus("idle");
     const boundary = detail.entries[0]?.seq;
     const split = history.entries.findIndex((entry) => entry.seq === boundary);
     const retain =
       split >= 0 &&
       (history.reachedStart ||
-        (unreadAfter !== null &&
+        (keepFrom !== null &&
           boundary !== undefined &&
-          boundary > unreadAfter &&
-          history.entries[0]!.seq <= unreadAfter + 1) ||
+          boundary > keepFrom &&
+          history.entries[0]!.seq <= keepFrom) ||
         history.entries.length > history.live.length ||
         status === "loading");
     setHistory({
@@ -142,8 +142,13 @@ export function useRoomHistory(
           : gt`Load earlier turns`}
     </Button>
   ) : null;
-  const { read: entryRead, latest: entryLatest, unread } = history.reading;
-  const missingHistory = unread && canLoad && first > entryRead + 1;
+  const { latest: entryLatest } = history.reading;
+  const items = projectRoomTimeline(entries);
+  const { unread, missingHistory } = roomUnreadBoundary(
+    items,
+    history.reading,
+    canLoad ? first : undefined,
+  );
   const loadEarlier = useEffectEvent(load);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- page to the read cursor even when a user takes over scrolling
   useEffect(() => {
@@ -156,7 +161,7 @@ export function useRoomHistory(
     !background &&
     !missingHistory &&
     (entryLatest === 0 || (entries.at(-1)?.seq ?? 0) >= entryLatest);
-  return { entries, loadButton, entryRead, entryLatest, generation, missingHistory, ready };
+  return { items, loadButton, unread, generation, ready };
 }
 
 export function useRoomFind(input: {

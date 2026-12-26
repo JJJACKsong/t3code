@@ -1942,7 +1942,7 @@ export const layer: Layer.Layer<
         pendingRequests.push(...built.pendingRefs);
       }
       // Read entries/cursors AFTER remote sync so newly persisted summaries & watermarks are returned immediately.
-      const [entries, latestSeq, ownerUnreadCount] = yield* Effect.all([
+      const [entries, latestSeq, ownerUnread] = yield* Effect.all([
         store.listEntries({
           roomId,
           afterSeq: options?.afterSeq ?? 0,
@@ -1951,7 +1951,7 @@ export const layer: Layer.Layer<
           latest: options?.afterSeq === undefined,
         }),
         store.getLatestSeq(roomId),
-        store.countUnreadForOwner({ roomId, ownerLastReadSeq: room.ownerLastReadSeq }),
+        store.ownerUnreadWindow({ roomId, ownerLastReadSeq: room.ownerLastReadSeq }),
       ]);
       const seats = seatViews;
 
@@ -1962,7 +1962,7 @@ export const layer: Layer.Layer<
         entries: [...entries],
         pendingRequests,
         latestSeq,
-        ownerUnreadCount,
+        ...ownerUnread,
         leadUnreadCount: leadView?.unreadCount ?? 0,
       };
     });
@@ -1972,10 +1972,10 @@ export const layer: Layer.Layer<
       if (cached !== undefined && cached.room.updatedAt === room.updatedAt) {
         return cached;
       }
-      const [seats, latestSeq, ownerUnreadCount] = yield* Effect.all([
+      const [seats, latestSeq, { ownerUnreadCount }] = yield* Effect.all([
         store.listSeats(room.id),
         store.getLatestSeq(room.id),
-        store.countUnreadForOwner({ roomId: room.id, ownerLastReadSeq: room.ownerLastReadSeq }),
+        store.ownerUnreadWindow({ roomId: room.id, ownerLastReadSeq: room.ownerLastReadSeq }),
       ]);
       let workingCount = 0;
       let attentionCount = 0;

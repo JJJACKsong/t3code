@@ -408,9 +408,10 @@ it.effect("enforces delta hard budget, private visibility, and turn_summary idem
           now: NOW,
         });
       }
-      expect(yield* store.countUnreadForOwner({ roomId: room.id, ownerLastReadSeq: cursor })).toBe(
-        2,
-      );
+      expect(
+        (yield* store.ownerUnreadWindow({ roomId: room.id, ownerLastReadSeq: cursor }))
+          .ownerUnreadCount,
+      ).toBe(2);
 
       expect(visible).toHaveLength(12);
       expect(visible.at(-1)?.text).toBe("agent_post");
@@ -458,8 +459,8 @@ it.effect("enforces delta hard budget, private visibility, and turn_summary idem
       const afterPost = yield* store.getLatestSeq(room.id);
       yield* store.appendTurnSummaryOnce({ ...sameRun, runStatus: "completed", text: "Automatic" });
       expect(
-        yield* store.countUnreadForOwner({ roomId: room.id, ownerLastReadSeq: afterPost }),
-      ).toBe(0);
+        yield* store.ownerUnreadWindow({ roomId: room.id, ownerLastReadSeq: afterPost }),
+      ).toEqual({ ownerUnreadCount: 0 });
       yield* store.appendEntry({
         ...sameRun,
         kind: "turn_summary",
@@ -482,8 +483,8 @@ it.effect("enforces delta hard budget, private visibility, and turn_summary idem
         const visible = timeline.filter(
           (item) => firstRoomUnread([item], read, item.seq) !== undefined,
         );
-        expect(yield* store.countUnreadForOwner({ roomId: room.id, ownerLastReadSeq: read })).toBe(
-          visible.length,
+        expect(yield* store.ownerUnreadWindow({ roomId: room.id, ownerLastReadSeq: read })).toEqual(
+          { ownerUnreadCount: visible.length, ownerFirstUnreadSeq: visible[0]?.seq },
         );
       }
     } finally {

@@ -290,8 +290,17 @@ export function roomDayBreaks(items: readonly RoomTimelineItem[], now: Date, tim
 }
 
 export function roomReadingWindow(
-  snapshot: Pick<ProjectRoomSnapshot, "ownerUnreadCount" | "entries" | "latestSeq" | "room">,
-  previous?: { latest: number; read: number; tail: number; generation: number; unread: boolean },
+  snapshot: Pick<
+    ProjectRoomSnapshot,
+    "ownerUnreadCount" | "ownerFirstUnreadSeq" | "entries" | "latestSeq" | "room"
+  >,
+  previous?: {
+    latest: number;
+    read: number;
+    tail: number;
+    generation: number;
+    firstUnread: number | null | undefined;
+  },
 ) {
   const first = snapshot.entries[0]?.seq;
   const tail = snapshot.entries.at(-1)?.seq;
@@ -299,7 +308,7 @@ export function roomReadingWindow(
     return { ...previous, tail: tail ?? previous.tail };
   }
   return {
-    unread: snapshot.ownerUnreadCount > 0,
+    firstUnread: snapshot.ownerUnreadCount === 0 ? null : snapshot.ownerFirstUnreadSeq,
     latest: snapshot.latestSeq,
     read: snapshot.room.ownerLastReadSeq,
     tail: tail ?? 0,
@@ -307,11 +316,27 @@ export function roomReadingWindow(
   };
 }
 
-export function firstRoomUnread(
+/** A missing sequence on an older server requires looking behind a possible automatic summary. */
+export function roomUnreadBoundary(
   items: readonly RoomTimelineItem[],
-  readSeq: number,
-  latestSeq: number,
+  reading: ReturnType<typeof roomReadingWindow>,
+  before: number | undefined,
 ) {
+  const { firstUnread, read, latest } = reading;
+  if (firstUnread === null) return { unread: undefined, missingHistory: false };
+  if (firstUnread !== undefined)
+    return { unread: firstUnread, missingHistory: before !== undefined && before > firstUnread };
+  const candidate = firstUnreadItem(items, read, latest);
+  const missingHistory =
+    before !== undefined &&
+    (before > read + 1 ||
+      (candidate?.type === "member_bubble" &&
+        candidate.kind === "turn_summary" &&
+        candidate.sourceRunId !== null));
+  return { unread: missingHistory ? undefined : candidate?.seq, missingHistory };
+}
+
+function firstUnreadItem(items: readonly RoomTimelineItem[], readSeq: number, latestSeq: number) {
   return items.find(
     (item) =>
       item.seq > readSeq &&
@@ -319,7 +344,15 @@ export function firstRoomUnread(
       item.type === "member_bubble" &&
       item.kind !== "system" &&
       (item.text.trim() || item.artifactRefs.length),
-  )?.seq;
+  );
+}
+
+export function firstRoomUnread(
+  items: readonly RoomTimelineItem[],
+  readSeq: number,
+  latestSeq: number,
+) {
+  return firstUnreadItem(items, readSeq, latestSeq)?.seq;
 }
 
 export type RoomReply = {

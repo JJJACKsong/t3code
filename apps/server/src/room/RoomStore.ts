@@ -869,10 +869,13 @@ export interface RoomStoreShape {
     readonly roomId: RoomId;
     readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle" | "lastSeenSeq">;
   }) => Effect.Effect<number, ProjectRoomError>;
-  readonly countUnreadForOwner: (input: {
+  readonly ownerUnreadWindow: (input: {
     readonly roomId: RoomId;
     readonly ownerLastReadSeq: number;
-  }) => Effect.Effect<number, ProjectRoomError>;
+  }) => Effect.Effect<
+    { readonly ownerUnreadCount: number; readonly ownerFirstUnreadSeq?: number },
+    ProjectRoomError
+  >;
   /** Advances ONLY `owner_last_read_seq`; never mutates any seat or lead cursor. */
   readonly markOwnerRead: (input: {
     readonly roomId: RoomId;
@@ -2436,11 +2439,11 @@ export function makeRoomStoreFromDatabase(
         return count;
       }),
 
-    countUnreadForOwner: (input) =>
-      runSync("countUnreadForOwner", () => {
+    ownerUnreadWindow: (input) =>
+      runSync("ownerUnreadWindow", () => {
         // Match projectRoomTimeline even when the explicit post is behind the read cursor.
         const row = db
-          .prepare(`SELECT COUNT(*) AS cnt FROM project_room_entries AS e
+          .prepare(`SELECT COUNT(*) AS cnt, MIN(e.seq) AS first_seq FROM project_room_entries AS e
              WHERE e.room_id = ? AND e.seq > ?
                AND e.kind NOT IN ('owner_message','system','watermark')
                AND lower(e.from_handle) <> 'owner'
@@ -2453,8 +2456,14 @@ export function makeRoomStoreFromDatabase(
                    AND coalesce(post.from_seat_id, lower(post.from_handle)) =
                        coalesce(e.from_seat_id, lower(e.from_handle))
                ))`)
-          .get(input.roomId, input.ownerLastReadSeq) as { readonly cnt: number };
-        return row.cnt;
+          .get(input.roomId, input.ownerLastReadSeq) as {
+          readonly cnt: number;
+          readonly first_seq: number | null;
+        };
+        return {
+          ownerUnreadCount: row.cnt,
+          ...(row.first_seq === null ? {} : { ownerFirstUnreadSeq: row.first_seq }),
+        };
       }),
 
     markOwnerRead: (input) =>

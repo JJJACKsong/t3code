@@ -585,3 +585,68 @@ it("keeps the reader's chosen message in place during automatic paging", async (
   await expect.element(screen.getByTestId("room-unread")).toBeVisible();
   expect(Math.abs(row.getBoundingClientRect().top - before)).toBeLessThan(2);
 });
+
+const boundaryRun = RunId.make("boundary");
+function boundarySnapshot(read: number, systemOnly = false) {
+  const summary = { ...member(read + 1), kind: "turn_summary" as const, sourceRunId: boundaryRun };
+  const tail = Array.from({ length: 99 }, (_, i) => (systemOnly ? entry : member)(read + 2 + i));
+  return {
+    ...makeSnapshot({ ownerLastReadSeq: read, latestSeq: read + 100, entries: [summary, ...tail] }),
+    ownerUnreadCount: systemOnly ? 0 : 99,
+  };
+}
+it("uses the server's first unread across the page boundary without fetching a read post", async () => {
+  using history = pages();
+  const detail = { ...boundarySnapshot(1), ownerFirstUnreadSeq: 3 };
+  await using screen = await render(conversation(detail));
+  expect(
+    screen.getByTestId("room-unread").element().nextElementSibling?.getAttribute("data-room-seq"),
+  ).toBe("3");
+  expect(history).not.toHaveBeenCalled();
+});
+it("shows no divider for a duplicate boundary summary followed only by system entries", async () => {
+  using history = pages();
+  await using screen = await render(conversation(boundarySnapshot(1, true)));
+  expect(screen.container.querySelector('[data-testid="room-unread"]')).toBeNull();
+  expect(history).not.toHaveBeenCalled();
+});
+it("resolves a legacy boundary summary even across a full page of other seats", async () => {
+  using history = pages();
+  const older = Array.from({ length: 100 }, (_, i) => ({
+    ...member(i + 2),
+    fromSeatId: RoomSeatId.make("other"),
+    fromHandle: "other",
+  }));
+  history
+    .mockReturnValueOnce(Effect.succeed(makeSnapshot({ entries: older })))
+    .mockReturnValueOnce(
+      Effect.succeed(makeSnapshot({ entries: [{ ...member(1), sourceRunId: boundaryRun }] })),
+    );
+  await using screen = await render(conversation(boundarySnapshot(101)));
+  await expect.element(screen.getByTestId("room-unread")).toBeVisible();
+  expect(
+    screen.getByTestId("room-unread").element().nextElementSibling?.getAttribute("data-room-seq"),
+  ).toBe("103");
+  expect(history.mock.calls.map((call) => call[1].input.beforeSeq)).toEqual([102, 2]);
+});
+it("stops at an empty legacy page when the boundary summary is unique", async () => {
+  using history = pages();
+  history.mockReturnValue(Effect.succeed(makeSnapshot()));
+  await using screen = await render(
+    conversation({ ...boundarySnapshot(5), ownerUnreadCount: 100 }),
+  );
+  await expect.element(screen.getByTestId("room-unread")).toBeVisible();
+  expect(history).toHaveBeenCalledOnce();
+  expect(
+    screen.getByTestId("room-unread").element().nextElementSibling?.getAttribute("data-room-seq"),
+  ).toBe("6");
+});
+
+it("does not fetch read pages for an unambiguous legacy post", async () => {
+  using history = pages();
+  await using screen = await render(conversation(windowEnding(101, 1)));
+  expect(
+    screen.getByTestId("room-unread").element().nextElementSibling?.getAttribute("data-room-seq"),
+  ).toBe("2");
+  expect(history).not.toHaveBeenCalled();
+});
