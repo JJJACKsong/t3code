@@ -1,3 +1,5 @@
+import { roomAttachmentFailure } from "@t3tools/client-runtime/room-inbox";
+import { msg as roomMsg } from "gt-react";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -1683,7 +1685,11 @@ it("sends a seat reply through the real composer after switching to execution de
     using _failed = answerRpc(WS_METHODS.projectRoomSendSeat, (input: unknown) => {
       failedInput = input;
       return Effect.fail(
-        new ProjectRoomError({ code: "policy_blocked", message: "Room paused. Message not sent." }),
+        new ProjectRoomError({
+          code: "policy_blocked",
+          attachmentFailure: "paused",
+          message: "Stopped",
+        }),
       );
     });
     await userEvent.keyboard("{Enter}");
@@ -1717,4 +1723,16 @@ it("sends a seat reply through the real composer after switching to execution de
       .slice(before)
       .some((cmd) => cmd.type === "message.dispatch"),
   ).toBe(false);
+});
+
+it("distinguishes attachment failure reasons without parsing server text", () => {
+  const failure = (attachmentFailure: string) =>
+    roomAttachmentFailure({ attachmentFailure, message: "not found" });
+  expect(failure("paused")).toEqual(roomMsg("Room paused. Message not sent."));
+  expect(failure("archived")).toEqual(roomMsg("Room archived. Restore it before sending."));
+  expect(failure("removed")).toEqual(roomMsg("Seat removed. Choose another recipient."));
+  expect(failure("changed")).toEqual(
+    roomMsg("Seat conversation changed. Check the recipient before retrying."),
+  );
+  expect(failure("missing")).toEqual(roomMsg("Attachment unavailable. Choose the file again."));
 });

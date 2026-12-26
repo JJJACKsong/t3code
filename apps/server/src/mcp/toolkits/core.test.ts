@@ -1274,7 +1274,7 @@ it.effect("replays an attachment send after the client loses the reply", () => {
         .structuredContent,
     ).toMatchObject({ runId: records.runs[0]!.id, messageId: records.messages[0]!.id });
     expect(declaredFailure(yield* send({ ...input, clientRequestId: "archived" }))).toMatchObject({
-      code: "thread_not_sendable",
+      code: "thread_archived",
     });
   }).pipe(
     Effect.provide(

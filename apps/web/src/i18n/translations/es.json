@@ -13659,5 +13659,8 @@
   "276d1ac63efe48f5": "Error al subir el adjunto. Se conservó el borrador. Inténtalo de nuevo.",
   "989324efd4d62148": "Entrega sin confirmar. Vuelve a intentarlo.",
   "5ddf0a477d6389ba": "Sala en pausa. No se envió el mensaje.",
+  "99502097f3304808": "Sala archivada. Restáurala antes de enviar.",
+  "46eaad1d375faba4": "Se eliminó el puesto. Elige otro destinatario.",
+  "2dad3c6b4db226a7": "Cambió la conversación del puesto. Comprueba el destinatario antes de reintentar.",
   "758c8f730c4e347f": "Los hilos archivados no pueden recibir mensajes. Desarchiva el hilo para enviar esto."
 }

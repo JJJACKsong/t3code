@@ -14446,5 +14446,8 @@
   "276d1ac63efe48f5": "Przesyłanie nie powiodło się. Zachowano szkic. Spróbuj ponownie.",
   "989324efd4d62148": "Nie potwierdzono dostarczenia. Spróbuj ponownie.",
   "5ddf0a477d6389ba": "Pokój jest wstrzymany. Nie wysłano wiadomości.",
+  "99502097f3304808": "Pokój jest zarchiwizowany. Przywróć go przed wysłaniem.",
+  "46eaad1d375faba4": "Miejsce usunięto. Wybierz innego odbiorcę.",
+  "2dad3c6b4db226a7": "Rozmowa przypisana do miejsca zmieniła się. Sprawdź odbiorcę przed ponowną próbą.",
   "758c8f730c4e347f": "Zarchiwizowane wątki nie mogą otrzymywać wiadomości. Przywróć wątek z archiwum, aby to wysłać."
 }

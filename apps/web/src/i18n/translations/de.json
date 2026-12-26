@@ -13913,5 +13913,8 @@
   "276d1ac63efe48f5": "Upload fehlgeschlagen. Dein Entwurf bleibt erhalten. Versuche es erneut.",
   "989324efd4d62148": "Zustellung unbestätigt. Erneut versuchen.",
   "5ddf0a477d6389ba": "Raum pausiert. Nachricht nicht gesendet.",
+  "99502097f3304808": "Raum archiviert. Vor dem Senden wiederherstellen.",
+  "46eaad1d375faba4": "Platz entfernt. Wähle einen anderen Empfänger.",
+  "2dad3c6b4db226a7": "Die Unterhaltung des Platzes hat sich geändert. Prüfe vor dem erneuten Senden den Empfänger.",
   "758c8f730c4e347f": "Archivierte Threads können keine Nachrichten empfangen. Hole den Thread aus dem Archiv, um dies zu senden."
 }

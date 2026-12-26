@@ -143,7 +143,7 @@ export const layer = McpToolAccess.toLayer(
               yield* assertSendableThread(projection.thread, caller?.id);
               if (projection.thread.archivedAt !== null)
                 return yield* new OrchestratorMcpFailure({
-                  code: "thread_not_sendable",
+                  code: "thread_archived",
                   message: "Unarchive the target thread before sending attachments.",
                 });
             });

@@ -108,7 +108,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as FileSystem from "effect/FileSystem";
 import { AttachmentCreateUploadUrlResult } from "@t3tools/contracts/assets";
 import { uploadAttachment } from "../peer/uploadAttachment.ts";
-import { roomAttachmentId, roomAttachment, resolveAttachmentPathById } from "../attachmentStore.ts";
+import { claimRoomAttachments, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -659,36 +659,38 @@ export const layer: Layer.Layer<
 
     const http = yield* Effect.serviceOption(HttpClient.HttpClient);
     const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+    type Invalidation = { reason: "paused" | "archived" };
+    const invalidations = new Map<RoomId, Invalidation>();
+    const attachmentError = (
+      attachmentFailure: NonNullable<ProjectRoomError["attachmentFailure"]>,
+      message: string,
+      code: ProjectRoomError["code"] = "invalid_input",
+    ) => new ProjectRoomError({ code, message, attachmentFailure });
+    const pausedError = () =>
+      attachmentError("paused", "Room paused. Message not sent.", "policy_blocked");
     const prepareAttachments = Effect.fn("RoomService.prepareAttachments")(function* (
       items: readonly ChatAttachment[] = [],
-      retain = true,
     ) {
       if (roomAttachmentLimitExceeded(items))
-        return yield* new ProjectRoomError({
-          code: "invalid_input",
-          message:
-            "Maximum 8 attachments, 10 MB per image and 50 MB per file. Share a NAS location for larger files.",
-        });
-      if (Option.isNone(serverConfigOpt)) return items;
-      const { attachmentsDir } = serverConfigOpt.value;
-      const prepare = (retainLinks: boolean) =>
-        Effect.forEach(items, (a) =>
-          Effect.try({
-            try: () => roomAttachment(attachmentsDir, a, retainLinks),
-            catch: (cause) => toOrchestrationError("Cannot retain room attachment", cause),
-          }).pipe(
-            Effect.filterOrFail(
-              (saved) => saved !== null,
-              () =>
-                new ProjectRoomError({
-                  code: "invalid_input",
-                  message: "Attachment unavailable. Select the file again.",
-                }),
-            ),
-          ),
+        return yield* attachmentError(
+          "limit",
+          "Maximum 8 attachments, 10 MB per image and 50 MB per file. Share a NAS location for larger files.",
         );
-      if (retain && items.length > 1) yield* prepare(false);
-      return yield* prepare(retain);
+      const dir = Option.getOrUndefined(serverConfigOpt)?.attachmentsDir;
+      if (!dir || !items.length) return { attachments: items, keep: false };
+      return yield* Effect.acquireRelease(
+        Effect.try({
+          try: () => claimRoomAttachments(dir, items),
+          catch: () => attachmentError("upload", "Cannot retain room attachment", "storage_error"),
+        }).pipe(
+          Effect.filterOrFail(
+            (saved) => saved !== null,
+            () => attachmentError("missing", "Attachment unavailable. Select the file again."),
+          ),
+          Effect.map((saved) => ({ ...saved, keep: false })),
+        ),
+        (claim) => Effect.sync(() => claim.release(claim.keep)),
+      );
     });
 
     const attachmentsToArtifactRefs = (
@@ -758,6 +760,10 @@ export const layer: Layer.Layer<
     const summaryCache = new Map<RoomId, ProjectRoomSummary>();
 
     const deliverToSeat = Effect.fn("RoomService.deliverToSeat")(function* (input: {
+      readonly transfer?: {
+        claim: { keep: boolean };
+        epoch: Invalidation | undefined;
+      };
       readonly seat: ProjectRoomSeat;
       readonly text: string;
       readonly mode: "auto" | "queue";
@@ -776,42 +782,40 @@ export const layer: Layer.Layer<
       const checkTarget = Effect.gen(function* () {
         const { roomId, seatId, threadId, environmentId } = input.seat;
         const room = yield* store.getRoom(roomId);
-        if (environmentId !== localEnvironmentId && room?.pausedAt != null)
-          return yield* new ProjectRoomError({
-            code: "policy_blocked",
-            message: "Room paused. Message not sent.",
-          });
         const current = (yield* store.listSeats(roomId)).find((s) => s.seatId === seatId);
+        const epoch = invalidations.get(roomId);
+        const cancelled =
+          environmentId !== localEnvironmentId && epoch !== input.transfer?.epoch
+            ? epoch?.reason
+            : undefined;
+        if (!room || room.archivedAt !== null || cancelled === "archived")
+          return yield* attachmentError("archived", "Room archived.");
         if (
-          !room ||
-          room.archivedAt !== null ||
-          current?.threadId !== threadId ||
-          current.environmentId !== environmentId
+          environmentId !== localEnvironmentId &&
+          (room.pausedAt != null || cancelled === "paused")
         )
-          return yield* new ProjectRoomError({
-            code: "invalid_input",
-            message: "Attachment delivery rejected. Room archived or seat changed.",
-          });
+          return yield* pausedError();
+        if (!current) return yield* attachmentError("removed", "Seat removed.", "not_found");
+        if (current.threadId !== threadId || current.environmentId !== environmentId)
+          return yield* attachmentError("changed", "Seat conversation changed.");
       });
       if (input.seat.environmentId !== localEnvironmentId) {
-        if (input.attachments?.length) yield* checkTarget;
         const { links, mcp } = yield* requirePeerServices();
         const resolved = yield* links
           .resolve(input.seat.environmentId)
           .pipe(
             Effect.mapError((cause) =>
-              toOrchestrationError(
-                `Remote environment for @${input.seat.handle} is offline`,
-                cause,
-              ),
+              input.transfer
+                ? attachmentError("offline", "Peer offline", "orchestration_error")
+                : toOrchestrationError(
+                    `Remote environment for @${input.seat.handle} is offline`,
+                    cause,
+                  ),
             ),
           );
         if (input.attachments?.length) {
           if (Option.isNone(http) || Option.isNone(fs) || Option.isNone(serverConfigOpt))
-            return yield* new ProjectRoomError({
-              code: "orchestration_error",
-              message: "Attachment upload unavailable.",
-            });
+            return yield* attachmentError("upload", "Attachment upload unavailable.");
           const client = http.value,
             fileSystem = fs.value,
             { attachmentsDir } = serverConfigOpt.value;
@@ -821,12 +825,9 @@ export const layer: Layer.Layer<
           };
           const staged: ChatAttachment[] = [];
           for (const { id, type, name, mimeType, sizeBytes } of input.attachments) {
+            yield* checkTarget;
             const path = resolveAttachmentPathById({ attachmentsDir, attachmentId: id });
-            if (!path)
-              return yield* new ProjectRoomError({
-                code: "invalid_input",
-                message: "Attachment not found.",
-              });
+            if (!path) return yield* attachmentError("missing", "Attachment not found.");
             const upload = { type, name, mimeType, sizeBytes };
             const prepared = yield* mcp
               .call({
@@ -840,16 +841,14 @@ export const layer: Layer.Layer<
               })
               .pipe(
                 Effect.timeout("30 seconds"),
-                Effect.mapError((cause) =>
-                  toOrchestrationError("Cannot prepare attachment upload", cause),
-                ),
+                Effect.mapError(() => attachmentError("upload", "Cannot prepare upload")),
               );
             if (!prepared.supportsMode)
-              return yield* new ProjectRoomError({
-                code: "invalid_input",
-                message:
-                  "Please upgrade the remote machine to send attachments with queue support.",
-              });
+              return yield* attachmentError(
+                "upgrade",
+                "Please upgrade the remote machine to send attachments with queue support.",
+              );
+            yield* checkTarget;
             yield* uploadAttachment(
               client,
               fileSystem,
@@ -859,11 +858,14 @@ export const layer: Layer.Layer<
               sizeBytes,
             ).pipe(
               Effect.timeout("5 minutes"),
-              Effect.mapError((cause) => toOrchestrationError("Attachment upload failed", cause)),
+              Effect.mapError(() =>
+                attachmentError("upload", "Attachment upload failed", "orchestration_error"),
+              ),
             );
             staged.push({ ...upload, id: prepared.attachmentId });
           }
           yield* checkTarget;
+          if (input.transfer) input.transfer.claim.keep = true;
           const result = yield* mcp
             .call({
               ...peer,
@@ -874,20 +876,25 @@ export const layer: Layer.Layer<
                 mode: input.mode,
                 clientRequestId: input.clientRequestId,
                 attachments: staged,
-                sourceAttachmentIds: input.attachments.map((a) => roomAttachmentId(a.id)),
+                sourceAttachmentIds: input.attachments.map((a) => a.id),
               },
               success: Schema.Struct({ runId: Schema.String, status: Schema.String }),
             })
             .pipe(
               Effect.timeout("1 minute"),
-              Effect.mapError((cause) =>
-                toOrchestrationError(
-                  "code" in cause && cause.code !== "orchestration_error"
-                    ? "Attachment delivery rejected"
-                    : "Remote attachment delivery unconfirmed",
-                  cause,
-                ),
-              ),
+              Effect.mapError((cause) => {
+                if (!("code" in cause) || cause.code === "orchestration_error")
+                  return attachmentError(
+                    "unconfirmed",
+                    "Remote attachment delivery unconfirmed",
+                    "orchestration_error",
+                  );
+                if (input.transfer) input.transfer.claim.keep = false;
+                return attachmentError(
+                  cause.code === "thread_archived" ? "thread_archived" : "rejected",
+                  cause.message,
+                );
+              }),
             );
           return {
             delivery: result.status === "queued" ? "queued" : "started",
@@ -2858,6 +2865,7 @@ export const layer: Layer.Layer<
           pauseReason: reason,
           now,
         });
+        invalidations.set(room.id, { reason: "paused" });
         yield* store.appendEntry({
           roomId: input.roomId,
           kind: "system",
@@ -2950,6 +2958,7 @@ export const layer: Layer.Layer<
           pauseReason: pauseReasonUpdate,
           now,
         });
+        if (input.paused) invalidations.set(input.roomId, { reason: "paused" });
         if (isAutoProduction) {
           yield* store
             .updateSeat({
@@ -3727,6 +3736,7 @@ export const layer: Layer.Layer<
           pauseReason: room.pauseReason ?? "紧急全停",
           now: pauseNow,
         });
+        invalidations.set(room.id, { reason: "paused" });
         const seats = yield* store.listSeats(room.id);
         const removedWaiters = writeLocks.removeWaitersForRoom(room.id);
         const removedWaiterCountBySeat = new Map<RoomSeatId, number>();
@@ -4039,6 +4049,7 @@ export const layer: Layer.Layer<
           archivedAt: input.archived ? now : null,
           now,
         });
+        if (input.archived) invalidations.set(room.id, { reason: "archived" });
         if (input.archived) {
           for (const remoteSeat of remoteSeats) {
             yield* setRemoteSeatBindingActiveOnPeer({ seat: remoteSeat, isActive: false }).pipe(
@@ -4059,8 +4070,9 @@ export const layer: Layer.Layer<
       },
     );
 
-    const sendSeat: RoomServiceShape["sendSeat"] = Effect.fn("RoomService.sendSeat")(function* (
-      input,
+    const sendSeatAttempt = Effect.fn("RoomService.sendSeat")(function* (
+      input: ProjectRoomSendSeatInput,
+      epoch: Invalidation | undefined,
     ) {
       const room = yield* store.getRoom(input.roomId);
       if (room === null) {
@@ -4074,6 +4086,7 @@ export const layer: Layer.Layer<
       if (seat === undefined) {
         return yield* new ProjectRoomError({
           code: "not_found",
+          attachmentFailure: "removed",
           message: `Seat ${input.seatId} not found in room ${room.id}.`,
         });
       }
@@ -4114,12 +4127,16 @@ export const layer: Layer.Layer<
         }
       }
       if (input.attachments?.length && room.archivedAt !== null)
-        return yield* new ProjectRoomError({
-          code: "invalid_input",
-          message: "Attachment delivery rejected. Room archived.",
-        });
-      const remote = seat.environmentId !== localEnvironmentId;
-      const attachments = yield* prepareAttachments(input.attachments, !remote);
+        return yield* attachmentError("archived", "Room archived.");
+      if (
+        input.attachments?.length &&
+        seat.environmentId !== localEnvironmentId &&
+        room.pausedAt != null
+      )
+        return yield* pausedError();
+      const claim = yield* prepareAttachments(input.attachments);
+      const { attachments } = claim;
+      const attachmentRefs = attachmentsToArtifactRefs(attachments);
       // Check idle/cross-day rotation BEFORE updating `lastActiveAt`.
       yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
       const dispatchMode = attachments.length
@@ -4132,14 +4149,13 @@ export const layer: Layer.Layer<
           text: input.text,
           mode: dispatchMode,
           attachments,
+          ...(attachments.length ? { transfer: { claim, epoch } } : {}),
           createdBy: "user",
           creationSource: "web",
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
         }));
       if (clientRequestId) rememberReceipt(receiptKey, digest, delivered.runId);
-      const attachmentRefs = attachmentsToArtifactRefs(
-        remote ? yield* prepareAttachments(input.attachments) : attachments,
-      );
+      claim.keep = true;
       const now = yield* nowIso;
       // Owner direct message resets hop budget and updates lastActiveAt after delivery.
       yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now }).pipe(Effect.ignore);
@@ -4173,7 +4189,12 @@ export const layer: Layer.Layer<
         runId: delivered.runId,
         entry,
       };
-    }, serializeOwnerSend);
+    }, Effect.scoped);
+    // Concurrent copies of one request must observe stops that happen while waiting for its lock.
+    const sendSeat: RoomServiceShape["sendSeat"] = (input) =>
+      Effect.suspend(() =>
+        serializeOwnerSend(sendSeatAttempt(input, invalidations.get(input.roomId)), input),
+      );
 
     const handoffSeat: RoomServiceShape["handoffSeat"] = Effect.fn("RoomService.handoffSeat")(
       function* (input) {

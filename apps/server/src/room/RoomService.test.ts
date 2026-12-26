@@ -1951,7 +1951,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           seatId: leadSeat.seatId,
           attachments: [attachments[0]!, { ...attachments[1]!, id: createPendingAttachmentId() }],
         };
-        expect((yield* Effect.flip(service.sendSeat(invalid))).code).toBe("invalid_input");
+        expect((yield* Effect.flip(service.sendSeat(invalid))).attachmentFailure).toBe("missing");
         expect(NodeFS.readdirSync(attachmentsDir)).toEqual(beforeInvalid);
         expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upgrade");
         expect(received).toEqual([]);
@@ -1960,7 +1960,12 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(received).toEqual(["image", "file"]);
         expect(peerCalls.some((c) => c.tool === "t3_thread_send_attachments")).toBe(false);
         failAt = 0;
+        expect(NodeFS.readdirSync(attachmentsDir)).toEqual(beforeInvalid);
         yield* Effect.flip(service.sendSeat(direct));
+        expect(
+          NodeFS.readdirSync(attachmentsDir).filter((name) => name.startsWith("room-")),
+        ).toHaveLength(2);
+        for (const name of beforeInvalid) NodeFS.unlinkSync(NodePath.join(attachmentsDir, name));
         const [first, second] = yield* Effect.all(
           [service.sendSeat(direct), service.sendSeat(direct)],
           { concurrency: 2 },
@@ -2182,6 +2187,53 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(received).toHaveLength(beforePaused);
         expect(commits()).toBe(beforeStop);
         yield* service.resumeRoom({ roomId });
+        const interrupted = { ...direct, clientRequestId: "stop-resume" };
+        duringUpload = service
+          .archiveRoom({ roomId, archived: true })
+          .pipe(
+            Effect.andThen(service.archiveRoom({ roomId, archived: false })),
+            Effect.orDie,
+            Effect.asVoid,
+          );
+        expect((yield* Effect.flip(service.sendSeat(interrupted))).attachmentFailure).toBe(
+          "archived",
+        );
+        duringUpload = service
+          .pauseRoom({ roomId })
+          .pipe(Effect.andThen(service.resumeRoom({ roomId })), Effect.orDie, Effect.asVoid);
+        expect((yield* Effect.flip(service.sendSeat(interrupted))).attachmentFailure).toBe(
+          "paused",
+        );
+        const beforeBytes = received.length;
+        duringUpload = service
+          .stopRoom({ roomId })
+          .pipe(Effect.andThen(service.resumeRoom({ roomId })), Effect.orDie, Effect.asVoid);
+        const stoppedCopies = yield* Effect.forEach(
+          [interrupted, interrupted],
+          (request) => Effect.flip(service.sendSeat(request)),
+          { concurrency: 2 },
+        );
+        expect(stoppedCopies.map((error) => error.attachmentFailure)).toEqual(["paused", "paused"]);
+        expect(received.length - beforeBytes).toBe(1);
+        expect(commits()).toBe(beforeStop);
+        duringUpload = Effect.void;
+        acceptedUploads.add("stop-resume");
+        yield* service.sendSeat(interrupted);
+        yield* service.sendSeat(interrupted);
+        expect(commits()).toBe(beforeStop + 1);
+        const expiring = createPendingAttachmentId();
+        const original = NodePath.join(attachmentsDir, expiring + ".png");
+        NodeFS.writeFileSync(original, "image");
+        duringUpload = Effect.sync(() => NodeFS.unlinkSync(original));
+        acceptedUploads.add("expiry");
+        const expired = yield* service.sendSeat({
+          ...direct,
+          clientRequestId: "expiry",
+          attachments: [{ ...attachments[0]!, id: expiring }],
+        });
+        expect(expired.entry?.artifactRefs?.[0]?.attachmentId).toBe(
+          expiring.replace("pending-", "room-"),
+        );
         duringUpload = hostA.store
           .removeSeat({ roomId, seatId: seatB.seatId, now: NOW })
           .pipe(Effect.orDie, Effect.asVoid);
@@ -2196,7 +2248,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
               clientRequestId: "removed",
             }),
           )).message,
-        ).toContain("seat changed");
+        ).toContain("Seat removed");
         expect(peerCalls.filter((c) => c.tool === "t3_thread_send_attachments")).toHaveLength(
           beforeRemoval,
         );

@@ -42,25 +42,36 @@ export const roomOfflineMessage = msg(
   "The other machine is offline. Try again when it reconnects.",
 );
 export function roomAttachmentFailure(error: unknown) {
-  const detail =
-    typeof error === "object" && error !== null && "message" in error
-      ? String(error.message)
-      : String(error);
-  if (detail.includes("delivery unconfirmed"))
-    return msg("Delivery unconfirmed. Retry this message.");
-  if (detail.includes("Room paused")) return msg("Room paused. Message not sent.");
-  if (detail.includes("Unarchive the target thread"))
-    return msg("Archived threads can't receive messages. Unarchive the thread to send this.");
-  if (detail.includes("delivery rejected")) return msg("Failed");
-  if (detail.includes("upgrade"))
-    return msg("Update T3 Code on the other machine before sending attachments.");
-  if (detail.includes("offline")) return roomOfflineMessage;
-  if (detail.includes("Maximum 8")) return roomAttachmentLimitMessage;
-  if (detail.includes("unavailable") || detail.includes("not found"))
-    return msg("Attachment unavailable. Choose the file again.");
-  if (detail.includes("upload"))
-    return msg("Attachment upload failed. Your draft was kept. Try again.");
-  return msg("Delivery unconfirmed. Retry this message.");
+  const reason =
+    typeof error === "object" && error !== null && "attachmentFailure" in error
+      ? error.attachmentFailure
+      : undefined;
+  switch (reason) {
+    case "paused":
+      return msg("Room paused. Message not sent.");
+    case "archived":
+      return msg("Room archived. Restore it before sending.");
+    case "removed":
+      return msg("Seat removed. Choose another recipient.");
+    case "changed":
+      return msg("Seat conversation changed. Check the recipient before retrying.");
+    case "missing":
+      return msg("Attachment unavailable. Choose the file again.");
+    case "thread_archived":
+      return msg("Archived threads can't receive messages. Unarchive the thread to send this.");
+    case "rejected":
+      return msg("Failed");
+    case "upgrade":
+      return msg("Update T3 Code on the other machine before sending attachments.");
+    case "offline":
+      return roomOfflineMessage;
+    case "limit":
+      return roomAttachmentLimitMessage;
+    case "upload":
+      return msg("Attachment upload failed. Your draft was kept. Try again.");
+    default:
+      return msg("Delivery unconfirmed. Retry this message.");
+  }
 }
 
 export function roomAttachmentState(

@@ -13718,5 +13718,8 @@
   "276d1ac63efe48f5": "Échec du transfert. Le brouillon a été conservé. Réessayez.",
   "989324efd4d62148": "Envoi non confirmé. Réessayez.",
   "5ddf0a477d6389ba": "Salon en pause. Message non envoyé.",
+  "99502097f3304808": "Salon archivé. Restaurez-le avant l’envoi.",
+  "46eaad1d375faba4": "Place supprimée. Choisissez un autre destinataire.",
+  "2dad3c6b4db226a7": "La conversation de cette place a changé. Vérifiez le destinataire avant de réessayer.",
   "758c8f730c4e347f": "Les fils archivés ne peuvent pas recevoir de messages. Désarchivez le fil pour envoyer ceci."
 }

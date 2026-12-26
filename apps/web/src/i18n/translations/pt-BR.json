@@ -13619,5 +13619,8 @@
   "276d1ac63efe48f5": "Falha no envio. Seu rascunho foi mantido. Tente novamente.",
   "989324efd4d62148": "Entrega não confirmada. Tente novamente.",
   "5ddf0a477d6389ba": "Sala pausada. A mensagem não foi enviada.",
+  "99502097f3304808": "Sala arquivada. Restaure-a antes de enviar.",
+  "46eaad1d375faba4": "O lugar foi removido. Escolha outro destinatário.",
+  "2dad3c6b4db226a7": "A conversa do lugar mudou. Confira o destinatário antes de tentar novamente.",
   "758c8f730c4e347f": "Threads arquivadas não podem receber mensagens. Desarquive a thread para enviar isto."
 }

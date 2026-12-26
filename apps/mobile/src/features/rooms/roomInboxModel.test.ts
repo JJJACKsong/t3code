@@ -1,3 +1,5 @@
+import { roomAttachmentFailure } from "@t3tools/client-runtime/room-inbox";
+import { msg as roomMsg } from "gt-react-native";
 import { roomEntryTarget, roomRequestSeat } from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -246,4 +248,16 @@ it("refuses a room approval when only its thread id or seat id matches", () => {
   expect(
     roomRequestSeat({ ...request, threadId: ThreadId.make("different") }, [remote]),
   ).toBeUndefined();
+});
+
+it("distinguishes attachment failure reasons without parsing server text", () => {
+  const failure = (attachmentFailure: string) =>
+    roomAttachmentFailure({ attachmentFailure, message: "not found" });
+  expect(failure("paused")).toEqual(roomMsg("Room paused. Message not sent."));
+  expect(failure("archived")).toEqual(roomMsg("Room archived. Restore it before sending."));
+  expect(failure("removed")).toEqual(roomMsg("Seat removed. Choose another recipient."));
+  expect(failure("changed")).toEqual(
+    roomMsg("Seat conversation changed. Check the recipient before retrying."),
+  );
+  expect(failure("missing")).toEqual(roomMsg("Attachment unavailable. Choose the file again."));
 });

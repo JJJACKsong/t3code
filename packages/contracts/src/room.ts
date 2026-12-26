@@ -643,6 +643,22 @@ export const ProjectRoomHandoffSeatResult = Schema.Struct({
 export type ProjectRoomHandoffSeatResult = typeof ProjectRoomHandoffSeatResult.Type;
 
 export class ProjectRoomError extends Schema.TaggedError<ProjectRoomError>()("ProjectRoomError", {
+  attachmentFailure: Schema.optionalKey(
+    Schema.Literals([
+      "paused",
+      "archived",
+      "removed",
+      "changed",
+      "missing",
+      "limit",
+      "offline",
+      "upgrade",
+      "upload",
+      "rejected",
+      "unconfirmed",
+      "thread_archived",
+    ]),
+  ),
   requestMismatch: Schema.optional(Schema.Boolean),
   code: Schema.Literals([
     "not_found",

@@ -13399,5 +13399,8 @@
   "276d1ac63efe48f5": "Uppladdningen misslyckades. Utkastet har sparats. Försök igen.",
   "989324efd4d62148": "Leveransen är inte bekräftad. Försök igen.",
   "5ddf0a477d6389ba": "Rummet är pausat. Meddelandet skickades inte.",
+  "99502097f3304808": "Rummet är arkiverat. Återställ det innan du skickar.",
+  "46eaad1d375faba4": "Platsen har tagits bort. Välj en annan mottagare.",
+  "2dad3c6b4db226a7": "Platsens konversation har ändrats. Kontrollera mottagaren innan du försöker igen.",
   "758c8f730c4e347f": "Arkiverade trådar kan inte ta emot meddelanden. Avarkivera tråden för att skicka detta."
 }
