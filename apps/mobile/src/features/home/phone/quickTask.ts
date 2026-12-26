@@ -1,15 +1,16 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
 
 import { uuidv4 } from "../../../lib/uuid";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { readNewThreadProject } from "../../../state/new-thread-project";
 import { mobilePreferencesAtom } from "../../../state/preferences";
 import {
+  composerDraftsAtom,
   createNewTaskDraft,
   getComposerDraftSnapshot,
   retargetNewTaskDraft,
+  type ComposerDraft,
 } from "../../../state/use-composer-drafts";
 import { newTaskDestination } from "../../threads/new-task-project-selection";
 
@@ -22,28 +23,49 @@ export interface QuickTask {
 
 type ProjectTarget = Pick<EnvironmentProject, "environmentId" | "id">;
 
-/** The drafts written in the sheet, last opened first. A foldable drops Home when it opens. */
-const quickDraftIdsAtom = Atom.make<ReadonlyArray<string>>([]).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:quick-draft-ids"),
-);
+const contentOf = (draft: ComposerDraft) =>
+  [draft.text, ...draft.attachments.map(({ id }) => id)].join("\0");
+
+/** Every draft opened in the sheet, with what it holds and when that last changed, as a count. */
+const quickDrafts = new Map<string, { readonly content: string; readonly changed: number }>();
+let changes = 0;
+
+// Only writing makes a draft the latest one; the full page writes into the same drafts.
+appAtomRegistry.subscribe(composerDraftsAtom, (drafts) => {
+  for (const [id, known] of quickDrafts) {
+    const draft = drafts[id];
+    // A sent draft lost its project along with its text.
+    if (!draft?.project) quickDrafts.delete(id);
+    else if (contentOf(draft) !== known.content) {
+      changes += 1;
+      quickDrafts.set(id, { content: contentOf(draft), changed: changes });
+    }
+  }
+});
 
 const newFlowKey = () => `quick-task:${uuidv4()}`;
 
 const openDraft = (draftId: string): QuickTask => {
-  appAtomRegistry.update(quickDraftIdsAtom, (ids) => [
-    draftId,
-    ...ids.filter((id) => id !== draftId),
-  ]);
+  if (!quickDrafts.has(draftId)) {
+    const content = contentOf(getComposerDraftSnapshot(draftId));
+    quickDrafts.set(draftId, { content, changed: 0 });
+  }
   return { flowKey: newFlowKey(), draftId };
 };
 
-/** A sent draft lost its project along with its text. */
+const isWritten = (draft: ComposerDraft) =>
+  draft.text.trim() !== "" || draft.attachments.length > 0;
+
+/** Those that say something first, and of these the one written to last. */
 const keptDrafts = () =>
-  appAtomRegistry.get(quickDraftIdsAtom).flatMap((id) => {
-    const draft = getComposerDraftSnapshot(id);
-    return draft.project ? [{ id, draft, project: draft.project }] : [];
-  });
+  [...quickDrafts]
+    .flatMap(([id, { changed }]) => {
+      const draft = getComposerDraftSnapshot(id);
+      return draft.project
+        ? [{ id, changed, written: isWritten(draft), project: draft.project }]
+        : [];
+    })
+    .sort((a, b) => Number(b.written) - Number(a.written) || b.changed - a.changed);
 
 /** Opens what was written for a project before, or a new draft; those of others stay as they are. */
 export function openQuickTaskIn(project: ProjectTarget): QuickTask {
@@ -74,9 +96,7 @@ export function continueQuickTask(task: QuickTask): QuickTask {
 
 /** Goes back to what was written last; with nothing written, the last used project is preset. */
 export function openQuickTask(projects: ReadonlyArray<EnvironmentProject>): QuickTask {
-  const written = keptDrafts().find(
-    ({ draft }) => draft.text.trim() !== "" || draft.attachments.length > 0,
-  );
+  const written = keptDrafts().find((draft) => draft.written);
   if (written) return openDraft(written.id);
   const flowKey = newFlowKey();
   const preferences = appAtomRegistry.get(mobilePreferencesAtom);
