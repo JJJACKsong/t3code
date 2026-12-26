@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+import { type M, msg, T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -346,6 +347,7 @@ import {
 import { SidebarRoomLinkRow } from "./sidebar/SidebarRoomRows";
 import {
   roomThreadSection,
+  roomTitleByLeadKey,
   scopeSidebarRooms,
   sidebarRoomRowId,
   sidebarSeatRowId,
@@ -1104,6 +1106,7 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useLocale();
   const localId = useAtomValue(localEnvironmentIdAtom);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const allEnvironmentIdentities = useEnvironmentIdentities();
@@ -3581,7 +3584,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (clicked.value !== "delete") return;
-      if (confirmThreadDelete) {
+      const titleByLeadKey = roomTitleByLeadKey(roomsByEnvironment);
+      const ledRooms = threadKeys.flatMap((key) => titleByLeadKey.get(key) ?? []);
+      if (confirmThreadDelete || ledRooms.length > 0) {
         const confirmed = await settlePromise(() =>
           api.dialogs.confirm(
             [
@@ -3593,6 +3598,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 },
               )}`,
               gt`This permanently clears conversation history for these threads.`,
+              ...(ledRooms.length > 0
+                ? [
+                    "",
+                    gt`The selection includes the lead's thread of these rooms: ${{ rooms: formatConjunctionList(ledRooms, locale, messages) }}. Without it, a room stays, but its chat can never be opened again.`,
+                  ]
+                : []),
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -3730,6 +3741,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const isRegeneratingTitle = thread.titleRegeneration != null;
         // A room's rows go by the room's names and never sit in a thread group.
         const inRoom = !fromSearch && roomThreadByKey.has(threadKey);
+        const ledRoom = roomTitleByLeadKey(roomsByEnvironment).get(threadKey);
         const isSettled = sectionByThreadKeyRef.current.get(threadKey) === "settled";
         const isSnoozed = sectionByThreadKeyRef.current.get(threadKey) === "snoozed";
         const isPinned = thread.pinnedAt != null;
@@ -3785,6 +3797,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 },
                 snoozePresets,
                 confirmsDelete: confirmThreadDelete,
+                leadsRoom: ledRoom !== undefined,
               },
               messages,
             ),
@@ -3915,9 +3928,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
           case "archive": {
-            if (confirmThreadArchive) {
+            if (confirmThreadArchive || ledRoom !== undefined) {
               const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(gt`Archive thread "${{ title: thread.title }}"?`),
+                api.dialogs.confirm(
+                  ledRoom === undefined
+                    ? gt`Archive thread "${{ title: thread.title }}"?`
+                    : [
+                        gt`Archive the lead's thread "${{ title: thread.title }}"?`,
+                        gt`The room "${{ room: ledRoom }}" and its other members stay, but its chat does not open until you restore this thread in Settings → Archive.`,
+                        gt`To put the whole room away, open it and choose Archive room.`,
+                      ].join("\n"),
+                ),
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
@@ -3943,12 +3964,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "delete": {
-            if (confirmThreadDelete) {
+            if (confirmThreadDelete || ledRoom !== undefined) {
               const confirmed = await settlePromise(() =>
                 api.dialogs.confirm(
                   [
-                    gt`Delete thread "${{ title: thread.title }}"?`,
+                    ledRoom === undefined
+                      ? gt`Delete thread "${{ title: thread.title }}"?`
+                      : gt`Delete the lead's thread "${{ title: thread.title }}"?`,
                     gt`This permanently clears conversation history for this thread.`,
+                    ...(ledRoom === undefined
+                      ? []
+                      : [
+                          gt`The room "${{ room: ledRoom }}" and its other members stay, but its chat can never be opened again.`,
+                          gt`To put the whole room away, open it and choose Archive room.`,
+                        ]),
                   ].join("\n"),
                   { variant: "destructive" },
                 ),

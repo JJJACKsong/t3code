@@ -62,6 +62,19 @@ export function scopeSidebarRooms(input: {
   };
 }
 
+/** A room's chat opens on its lead's thread, so losing that thread closes the chat for good. */
+export function roomTitleByLeadKey(
+  roomsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>,
+): ReadonlyMap<string, string> {
+  return new Map(
+    [...roomsByEnvironment].flatMap(([environmentId, summaries]) =>
+      summaries
+        .filter(({ room }) => room.archivedAt === null)
+        .map(({ room, leadThreadId }) => [`${environmentId}:${leadThreadId}`, room.title] as const),
+    ),
+  );
+}
+
 export type SidebarRoomSeatState =
   | { readonly kind: "waiting"; readonly request: HomeRequestKind | null }
   | { readonly kind: "running"; readonly startedMs: number | null }

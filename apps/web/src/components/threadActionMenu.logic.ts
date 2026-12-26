@@ -157,6 +157,8 @@ export type SidebarThreadMenuState = Omit<
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
   readonly confirmsDelete: boolean;
+  /** The menu stands on a room's row, so Archive and Delete say that they take the lead's thread. */
+  readonly leadsRoom?: boolean;
 };
 
 /**
@@ -519,14 +521,18 @@ export function buildSidebarThreadMenuItems(
     [
       {
         id: "archive",
-        label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
+        label: state.leadsRoom
+          ? resolve(msg("Archive lead's thread…"))
+          : resolve(msg({ context: "verb, archive the thread" })`Archive`),
         disabled: state.isRunning,
       },
       {
         id: "delete",
-        label: state.confirmsDelete
-          ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
-          : resolve(msg({ context: "verb, delete the thread" })`Delete`),
+        label: state.leadsRoom
+          ? resolve(msg("Delete lead's thread…"))
+          : state.confirmsDelete
+            ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
+            : resolve(msg({ context: "verb, delete the thread" })`Delete`),
         destructive: true,
       },
     ],

@@ -34,6 +34,8 @@ The lead and the members show only here, not in project folders, groups, or the 
 
 A room's menu acts on its lead's thread. If you settle or snooze it, the room moves behind **Show more** until something in it runs or waits on you; reopen or wake it from the same menu. **Rename** changes the name of the room, or of the member when you use it on a member.
 
+**Archive lead's thread** and **Delete lead's thread** do not archive or delete the room. The room and its other members stay, but the room's chat needs its lead's thread: after you archive that thread, the chat does not open until you restore it in **Settings → Archive**, and after you delete it, the chat can never be opened again. T3 Code always asks first, also when you delete several threads at once. To put the whole room away, open it and choose **Archive room**.
+
 ## Start a thread
 
 - **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.

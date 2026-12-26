@@ -52,11 +52,12 @@ import { appAtomRegistry, AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { roomSummariesByEnvironmentAtom } from "../state/rooms";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
-import { useEnvironmentScope } from "../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { readLocalApi } from "../localApi";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
@@ -1155,6 +1156,53 @@ describe("a thread listed at the top and again in its open project", () => {
       await userEvent.keyboard("{ArrowLeft}");
       await vi.waitFor(() => expect(list.row(seatRow(keyOf(b)))).toBeNull());
       expect(list.row(seatRow(keyOf(a)))).not.toBeNull();
+    });
+
+    it("says that Archive and Delete take the lead's thread, and asks whatever the settings say", async () => {
+      await using stack = new AsyncDisposableStack();
+      const list = await openRoom(stack);
+      stack.use(
+        clientSettings({
+          ...getClientSettings(),
+          confirmThreadArchive: false,
+          confirmThreadDelete: false,
+        }),
+      );
+      const show = vi.fn();
+      const confirm = vi.fn().mockResolvedValue(false);
+      const localApi = vi
+        .mocked(readLocalApi)
+        .mockReturnValue({ contextMenu: { show }, dialogs: { confirm } } as never);
+      const scope = vi.mocked(readEnvironmentScope).mockReturnValue(true);
+      stack.defer(() => {
+        localApi.mockReset();
+        scope.mockReset();
+      });
+      const choose = async (rowId: string, action: string) => {
+        show.mockReset().mockResolvedValue(action);
+        confirm.mockClear();
+        await userEvent.click(page.elementLocator(list.row(rowId)), {
+          button: "right",
+          position: { x: 40, y: 8 },
+        });
+        await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+        return confirm.mock.calls[0]![0] as string;
+      };
+
+      const archives = await choose(roomRow, "archive");
+      expect(archives).toContain(`Archive the lead's thread "${x.title}"?`);
+      expect(archives).toContain('The room "Covers" and its other members stay');
+      const labels = show.mock.calls[0]![0].map((item: { label: string }) => item.label);
+      expect(labels.slice(-2)).toEqual(["Archive lead's thread…", "Delete lead's thread…"]);
+      const deletes = await choose(roomRow, "delete");
+      expect(deletes).toContain(`Delete the lead's thread "${x.title}"?`);
+      expect(deletes).toContain("its chat can never be opened again");
+
+      await list.click(roomRow, [modifier]);
+      await list.click(keyOf(c), [modifier]);
+      expect(list.selected()).toEqual([keyOf(x), keyOf(c)].toSorted());
+      expect(await choose(keyOf(c), "delete")).toContain("lead's thread of these rooms: Covers.");
+      expect(list.settled()).toEqual([]);
     });
 
     it("selects and settles from a member's row without touching the rows around it", async () => {
