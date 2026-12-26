@@ -24,6 +24,21 @@ Style with Tailwind classes in the component that renders the element.
   runtime are fine.
 - Theme-only rules use `@variant dark` and `@variant light`, not `.dark` selectors.
 
+## Native desktop look
+
+The desktop app looks like a macOS or a Windows app. The web and Linux share the default look.
+
+- [`desktopLook.ts`](../../apps/web/src/lib/desktopLook.ts) marks the root with the platform, and
+  [`platform-look.css`](../../apps/web/src/platform-look.css) turns that into variables. Components
+  read the variables. Do not test for the platform in a component to change how it looks.
+- The main window is see-through while the app shell is mounted, so the system material shows behind
+  the sidebar. A page rendered in the shell must paint its own background or sit in a `SidebarInset`,
+  or the desktop shows through it. Page containers inside `SidebarInset` use `bg-workspace`: on
+  Windows the inset is one translucent layer, and a second fill would hide it.
+- The splash, the boot screen, full-page errors and thread pop-outs stay opaque. So must anything
+  behind a webview, whose guest page is transparent until it paints.
+- Large areas use the system material only. Keep `backdrop-filter` to small floating surfaces.
+
 ## Text direction
 
 Names, titles and comments can be right to left in any interface language. `truncate`,
