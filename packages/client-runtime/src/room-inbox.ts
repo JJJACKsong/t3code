@@ -30,6 +30,11 @@ import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { foldSearchText } from "@t3tools/shared/path";
 
+import {
+  createRequestGate,
+  type RequestAvailability,
+  type RequestGateState,
+} from "./request-gate.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./state/threadSort.ts";
 import { resolveThreadListRowStatus } from "./state/threadStatus.ts";
@@ -1200,7 +1205,6 @@ export function roomRequestSeat(
   );
 }
 
-type DecisionState = "sending" | "sent" | "failed";
 type ApprovalDetail = {
   live: boolean;
   requests: readonly Pick<OrchestrationV2RuntimeRequest, "id" | "status">[];
@@ -1208,7 +1212,7 @@ type ApprovalDetail = {
 
 export function roomApprovalStatus(
   request: ProjectRoomPendingRequestRef,
-  states: ReadonlyMap<string, DecisionState>,
+  states: ReadonlyMap<string, RequestGateState>,
   detail: ApprovalDetail | undefined,
 ) {
   const action = states.get(roomRequestKey(request));
@@ -1249,7 +1253,7 @@ export function roomApprovalOptions(
 export function roomApprovalHint(
   requests: readonly ProjectRoomPendingRequestRef[],
   visible: ReadonlySet<string>,
-  states: ReadonlyMap<string, DecisionState>,
+  states: ReadonlyMap<string, RequestGateState>,
   detailFor?: (request: ProjectRoomPendingRequestRef) => ApprovalDetail | undefined,
 ) {
   const hidden = requests.filter((request) => {
@@ -1271,28 +1275,12 @@ export function roomApprovalHint(
 }
 
 export function createRoomApprovalGate() {
-  let states = new Map<string, DecisionState>();
-  const listeners = new Set<() => void>();
-  const publish = (next: Map<string, DecisionState>) => {
-    states = next;
-    for (const listener of listeners) listener();
-  };
-  const pending = new Map<string, symbol>();
-  function retain(requests: readonly ProjectRoomPendingRequestRef[]) {
-    const keys = new Set(requests.map(roomRequestKey));
-    const next = new Map(states);
-    for (const key of states.keys())
-      if (!keys.has(key)) {
-        next.delete(key);
-        pending.delete(key);
-      }
-    if (next.size !== states.size) publish(next);
-  }
+  const gate = createRequestGate();
   async function submit<T extends { _tag: "Success" | "Failure" }>(
     request: ProjectRoomPendingRequestRef,
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
-    available: () => "offline" | "resolved" | "live",
+    available: () => RequestAvailability,
     send: (command: {
       environmentId: EnvironmentId;
       input: {
@@ -1303,44 +1291,19 @@ export function createRoomApprovalGate() {
     }) => Promise<T>,
   ) {
     if (request.kind !== "approval" || request.requestId !== requestId) return "resolved";
-    const key = roomRequestKey(request);
-    if (pending.has(key)) return "busy";
-    if (states.get(key) === "sent") return "sent";
-    const status = available();
-    if (status !== "live") return status;
-    const token = Symbol();
-    pending.set(key, token);
-    const finish = (state: DecisionState) => {
-      if (pending.get(key) === token) {
-        pending.delete(key);
-        publish(new Map(states).set(key, state));
-      }
-      return state;
-    };
-
-    publish(new Map(states).set(key, "sending"));
-    try {
-      const result = await send({
+    return gate.submit(roomRequestKey(request), available, () =>
+      send({
         environmentId: request.environmentId,
         input: { threadId: request.threadId, requestId, decision },
-      });
-      if (result._tag === "Success") return finish("sent");
-      finish("failed");
-      return available() === "resolved" ? "resolved" : "failed";
-    } catch {
-      return finish("failed");
-    }
+      }),
+    );
   }
   return {
     submit,
-    retain,
-    snapshot: () => states as ReadonlyMap<string, DecisionState>,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    retain: (requests: readonly ProjectRoomPendingRequestRef[]) =>
+      gate.retain(new Set(requests.map(roomRequestKey))),
+    snapshot: gate.snapshot,
+    subscribe: gate.subscribe,
   };
 }
 
