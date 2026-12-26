@@ -1,4 +1,4 @@
-import { roomEntryTarget } from "@t3tools/client-runtime/room-inbox";
+import { roomEntryTarget, roomRequestSeat } from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   RoomEntryId,
@@ -233,4 +233,17 @@ it("opens summaries only on a uniquely identified machine", () => {
     remote,
   );
   expect(roomEntryTarget({ ...summary, sourceEnvironmentId: ENV_REMOTE }, [local])).toBeUndefined();
+});
+
+it("refuses a room approval when only its thread id or seat id matches", () => {
+  const local = seat({});
+  const remote = seat({ environmentId: ENV_REMOTE, seatId: RoomSeatId.make("remote") });
+  const request = { ...remote, kind: "approval" as const, requestId: "req", title: "Run?" };
+  expect(roomRequestSeat(request, [local, remote])).toBe(remote);
+  expect(
+    roomRequestSeat({ ...request, environmentId: ENV_LOCAL }, [local, remote]),
+  ).toBeUndefined();
+  expect(
+    roomRequestSeat({ ...request, threadId: ThreadId.make("different") }, [remote]),
+  ).toBeUndefined();
 });

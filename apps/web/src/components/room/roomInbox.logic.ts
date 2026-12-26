@@ -3,10 +3,10 @@ import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
 export {
   countOwnerUnreadSummaries,
   isImageArtifactRef,
-  projectRoomTimeline,
   projectSidebarRoomGrouping,
   promptContainsRoomMention,
   resolveRoomDirectSendTarget,
+  selectRunningSeats,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
   type DirectSendTarget,
@@ -24,11 +24,4 @@ export function selectFailedSeats(seats: ReadonlyArray<ProjectRoomSeatView>) {
 /** Seats whose run the user stopped, which is not a fault. */
 export function selectStoppedSeats(seats: ReadonlyArray<ProjectRoomSeatView>) {
   return seats.filter((seat) => seat.state === "paused");
-}
-
-/** Seats with a run in progress, the lead first. */
-export function selectRunningSeats(seats: ReadonlyArray<ProjectRoomSeatView>) {
-  return seats
-    .filter((seat) => seat.state === "working" || seat.state === "cooking")
-    .toSorted((a, b) => Number(b.role === "lead") - Number(a.role === "lead"));
 }

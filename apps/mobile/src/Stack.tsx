@@ -1,3 +1,4 @@
+import { RoomChatScreen } from "./features/rooms/RoomChatScreen";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
@@ -739,6 +740,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: IssueFilterSearchScreen,
       options: SEARCH_SHEET_ROUTE,
     }),
+    RoomChat: createNativeStackScreen({ screen: RoomChatScreen, options: pageRoute() }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,
       linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },

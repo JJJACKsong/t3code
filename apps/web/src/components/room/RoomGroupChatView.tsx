@@ -1,4 +1,3 @@
-import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
@@ -22,7 +21,14 @@ import {
   PauseIcon,
   PlayIcon,
 } from "lucide-react";
-import { roomDayBreaks, roomReplyFor, type RoomReply } from "@t3tools/client-runtime/room-inbox";
+import {
+  buildArtifactAssetResource,
+  canMarkRoomRead,
+  ROOM_READ_DELAY_MS,
+  roomDayBreaks,
+  roomReplyFor,
+  type RoomReply,
+} from "@t3tools/client-runtime/room-inbox";
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { formatShortTimestamp } from "~/timestampFormat";
@@ -62,30 +68,6 @@ const pendingRequestKey = (request: ProjectRoomPendingRequestRef) =>
   `${request.environmentId}:${request.threadId}:${request.requestId}`;
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 80;
-const AUTO_READ_DEBOUNCE_MS = 300;
-
-function buildArtifactAssetResource(
-  ref: ProjectRoomArtifactRef,
-  sourceThreadId: ThreadId | null,
-): AssetResource | null {
-  if (ref.attachmentId && ref.attachmentId.trim().length > 0) {
-    return {
-      _tag: "attachment",
-      attachmentId: ref.attachmentId.trim(),
-      ...(ref.label && ref.label.trim().length > 0 ? { fileName: ref.label.trim() } : {}),
-      ...(ref.mimeType && ref.mimeType.trim().length > 0 ? { mimeType: ref.mimeType.trim() } : {}),
-      disposition: "inline",
-    };
-  }
-  if (sourceThreadId !== null && ref.path.trim().length > 0) {
-    return {
-      _tag: "media-file",
-      threadId: sourceThreadId,
-      path: ref.path.trim(),
-    };
-  }
-  return null;
-}
 
 // Keep the message order even when thumbnails become available out of order.
 export function roomImagePreview(
@@ -569,20 +551,13 @@ function RoomConversation(props: RoomGroupChatProps) {
   });
   const readBlocked =
     !ready || !canOperate || props.background || find.open || lightboxPreview !== null;
+  const eligible = canMarkRoomRead(detail, !readBlocked, isNearBottom);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acknowledge only after the foreground viewport stays at the end
   useEffect(() => {
     const el = scrollContainerRef.current;
     const doc = el?.ownerDocument;
     const view = doc?.defaultView;
-    if (
-      !el ||
-      !doc ||
-      !view ||
-      readBlocked ||
-      !isNearBottom ||
-      detail.latestSeq <= detail.room.ownerLastReadSeq
-    )
-      return;
+    if (!el || !doc || !view || !eligible) return;
     const visibleAtEnd = () =>
       doc.visibilityState === "visible" &&
       doc.hasFocus() &&
@@ -596,7 +571,7 @@ function RoomConversation(props: RoomGroupChatProps) {
       if (!visibleAtEnd()) return;
       timer = view.setTimeout(() => {
         if (visibleAtEnd()) acknowledge(detail.latestSeq);
-      }, AUTO_READ_DEBOUNCE_MS);
+      }, ROOM_READ_DELAY_MS);
     };
     // Modal dialogs can cover the chat without blurring the window.
     const observer = new view.MutationObserver(schedule);
@@ -616,7 +591,7 @@ function RoomConversation(props: RoomGroupChatProps) {
       doc.removeEventListener("visibilitychange", schedule);
       el.removeEventListener("scroll", schedule);
     };
-  }, [readBlocked, isNearBottom, detail.latestSeq, detail.room.ownerLastReadSeq]);
+  }, [eligible, detail.latestSeq]);
 
   const takeScrollControl = () => {
     if (positioned.current !== generation) {

@@ -3,6 +3,7 @@ import {
   IsoDateTime,
   ProjectId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
@@ -20,6 +21,13 @@ import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
   roomSendAttempt,
+  canMarkRoomRead,
+  createRoomApprovalGate,
+  initialRoomHistory,
+  prependRoomPage,
+  roomHistoryView,
+  syncRoomHistory,
+  validRoomPage,
   beginRoomSend,
   retryAfterRoomMismatch,
   ownsRoomSend,
@@ -692,4 +700,124 @@ it("replays the original uploaded image after a refresh", () => {
     () => "two",
   );
   expect(retry).toEqual(first);
+});
+
+it("preserves the unread anchor through paging and live rollover and rejects stale reconnect pages", () => {
+  const { room } = makeRoomSummary({ leadThreadId: ThreadId.make("lead"), seatThreadIds: [] });
+  const snapshot = (first: number) => ({
+    room,
+    seats: [],
+    pendingRequests: [],
+    leadUnreadCount: 0,
+    ownerUnreadCount: 1,
+    ownerFirstUnreadSeq: 42,
+    latestSeq: first + 99,
+    entries: Array.from({ length: 100 }, (_, i) => makeEntry({ seq: first + i })),
+  });
+  const live = snapshot(101);
+  const initial = initialRoomHistory(live);
+  expect(roomHistoryView(initial)).toMatchObject({
+    ready: false,
+    missingHistory: true,
+    first: 101,
+  });
+  const growing = syncRoomHistory(initial, snapshot(102), true);
+  expect(growing.entries[0]?.id).toBe(initial.entries[0]?.id);
+  const page = snapshot(1);
+  expect(validRoomPage(page, ARCHIVED_ROOM_ID, 101)).toBe(false);
+  expect(validRoomPage(page, ROOM_ID, 101)).toBe(true);
+  const older = prependRoomPage(growing, page, 101, 0);
+  expect(roomHistoryView(older)).toMatchObject({ ready: true, unread: 42, first: 1 });
+  const updated = syncRoomHistory(older, { ...snapshot(103), ownerUnreadCount: 0 }, false);
+  expect(roomHistoryView(updated).unread).toBe(42);
+  expect(updated.entries.at(-1)?.seq).toBe(202);
+  const reconnect = syncRoomHistory(updated, { ...snapshot(401), ownerFirstUnreadSeq: 410 }, false);
+  expect(roomHistoryView(reconnect)).toMatchObject({ generation: 1, unread: 410 });
+  expect(prependRoomPage(reconnect, page, 101, 0)).toBe(reconnect);
+  const switched = syncRoomHistory(
+    older,
+    {
+      ...live,
+      room: { ...room, id: ARCHIVED_ROOM_ID },
+      entries: live.entries.map((item) => ({ ...item, roomId: ARCHIVED_ROOM_ID })),
+      ownerUnreadCount: 0,
+    },
+    false,
+  );
+  expect(roomHistoryView(switched)).toMatchObject({ first: 101, generation: 1, unread: undefined });
+  expect(prependRoomPage(switched, page, 101, 1)).toBe(switched);
+  expect(canMarkRoomRead(live, false, true)).toBe(false);
+  expect(canMarkRoomRead(live, true, false)).toBe(false);
+  expect(canMarkRoomRead(live, true, true)).toBe(true);
+  expect(
+    canMarkRoomRead({ ...live, room: { ...room, ownerLastReadSeq: live.latestSeq } }, true, true),
+  ).toBe(false);
+});
+
+it("routes decisions to the exact environment and rejects repeated, offline and settled approvals", async () => {
+  const submit = createRoomApprovalGate();
+  const request = {
+    environmentId: ENV_ID,
+    threadId: ThreadId.make("same"),
+    seatId: RoomSeatId.make("s"),
+    requestId: "req",
+    kind: "approval" as const,
+    name: "Editor",
+    handle: RoomHandle.make("editor"),
+    title: "Run?",
+  };
+  const remote = { ...request, environmentId: EnvironmentId.make("remote") };
+  const id = RuntimeRequestId.make("req");
+  const calls: string[] = [];
+  const run = (
+    target: typeof request,
+    decision: "accept" | "decline",
+    state: "live" | "resolved" | "offline" = "live",
+  ) =>
+    submit(
+      target,
+      id,
+      decision,
+      () => state,
+      async (command) => {
+        calls.push(
+          [
+            command.environmentId,
+            command.input.threadId,
+            command.input.requestId,
+            command.input.decision,
+          ].join("/"),
+        );
+        return { _tag: "Success" as const };
+      },
+    );
+  const first = run(request, "accept");
+  const duplicate = run(request, "decline");
+  const other = run(remote, "decline");
+  expect(await Promise.all([first, duplicate, other])).toEqual(["sent", "busy", "sent"]);
+  expect(await run(remote, "decline", "resolved")).toBe("resolved");
+  expect(await run(request, "accept", "offline")).toBe("offline");
+  expect(calls).toEqual(["env:local/same/req/accept", "remote/same/req/decline"]);
+  expect(
+    await submit(
+      request,
+      id,
+      "decline",
+      () => "live",
+      async () => ({ _tag: "Failure" as const }),
+    ),
+  ).toBe("failed");
+  let live = true;
+  expect(
+    await submit(
+      remote,
+      id,
+      "accept",
+      () => (live ? "live" : "resolved"),
+      async () => {
+        live = false;
+        return { _tag: "Failure" as const };
+      },
+    ),
+  ).toBe("resolved");
 });
