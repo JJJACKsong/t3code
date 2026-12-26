@@ -6,14 +6,12 @@ import {
 import {
   homeRequestRef,
   projectHomeOverview,
-  type HomeActiveRequest,
+  type HomeAnswerableRequest,
 } from "@t3tools/client-runtime/home-overview";
 import {
   markThreadUnread,
   respondToThreadApproval,
   respondToThreadUserInput,
-  settleThread,
-  unsettleThread,
   visitThread,
 } from "@t3tools/client-runtime/operations";
 import { RpcPermissionGuard, type RpcSession } from "@t3tools/client-runtime/rpc";
@@ -22,7 +20,7 @@ import {
   derivePendingThreadRequests,
   makeThreadRequestsResolvedAnnouncer,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
@@ -41,7 +39,6 @@ import {
   v2Projection,
   v2ThreadShell,
 } from "../../../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
-import type { HomeTypedRequest } from "./homeRequests";
 
 const MAC = EnvironmentId.make("mac");
 const time = (minute: number) =>
@@ -49,8 +46,6 @@ const time = (minute: number) =>
 
 const START = {
   projection: v2Projection,
-  running: false,
-  settled: false,
   finishedAt: 5,
   visitedAt: 5,
 };
@@ -91,10 +86,6 @@ function carriedOut(thread: Thread, command: OrchestrationV2Command): Thread | n
         ? resolved(thread, asked.id, answers ? { answers } : { decision, feedback })
         : null;
     }
-    case "thread.settle":
-      return thread.running ? null : { ...thread, settled: true };
-    case "thread.unsettle":
-      return { ...thread, settled: false };
     case "thread.visit": {
       const visitedAt = new Date(command.visitedAt).getUTCMinutes();
       return { ...thread, visitedAt: Math.max(thread.visitedAt, visitedAt) };
@@ -279,8 +270,6 @@ vi.mock("../../../state/threads", () => {
     threadEnvironment: {
       respondToApproval: command("approval", respondToThreadApproval),
       respondToUserInput: command("answer", respondToThreadUserInput),
-      settle: command("settle", settleThread),
-      unsettle: command("unsettle", unsettleThread),
       visit: command("visit", visitThread),
       markUnread: command("unread", markThreadUnread),
     },
@@ -322,31 +311,6 @@ const resolved = (thread: Thread, id: string, how: object) =>
   });
 const inMode = (thread: Thread, interactionMode: Mode) =>
   patch(thread, { thread: { ...thread.projection.thread, interactionMode } });
-const plans = (thread: Thread, id: string) => ({
-  ...patch(inMode(thread, "plan"), {
-    plans: [
-      ...thread.projection.plans.map((plan) => ({ ...plan, status: "superseded" })),
-      { id, kind: "proposed_plan", status: "active", runId: `run ${id}`, markdown: `# ${id}` },
-    ],
-    messages: [
-      ...thread.projection.messages,
-      { id: `written ${id}`, role: "assistant", runId: `run ${id}`, text: id },
-    ],
-  }),
-  running: false,
-});
-const said = (thread: Thread, text: string, planId?: string) => ({
-  ...patch(thread, {
-    plans: thread.projection.plans.map((plan) =>
-      plan.id === planId ? { ...plan, status: "completed" } : plan,
-    ),
-    messages: [
-      ...thread.projection.messages,
-      { id: `said ${text}`, role: "user", runId: "later", text },
-    ],
-  }),
-  running: true,
-});
 
 // A started app knows nothing until its machine has answered.
 const connectedAtom = Atom.make(false).pipe(Atom.keepAlive);
@@ -362,12 +326,10 @@ const shellAtom = Atom.map(phoneAtom, (thread) => {
     ...v2ThreadShell,
     interactionMode: projection.thread.interactionMode,
     latestRunId: "run" as never,
-    activeRunId: thread.running ? ("run" as never) : null,
-    status: thread.running ? "running" : "completed",
+    activeRunId: null,
+    status: "completed",
     pendingRuntimeRequest: pending ?? null,
-    hasActionableProposedPlan: projection.plans.some((plan) => plan.status === "active"),
-    settledOverride: thread.settled ? "settled" : null,
-    latestRunCompletedAt: thread.running ? null : time(thread.finishedAt),
+    latestRunCompletedAt: time(thread.finishedAt),
     updatedAt: time(thread.finishedAt),
     lastVisitedAt: time(thread.visitedAt),
   });
@@ -414,9 +376,9 @@ async function boot() {
   const card = () => {
     const entry = overview().waiting[0];
     if (!entry) return null;
+    const [first] = registry.get(sends.homeRequestsOf([entry])).get(entry.key)!.requests;
     const asked =
-      registry.get(sends.homeSendingAtom).get(entry.key) ??
-      registry.get(sends.homeRequestsOf([entry])).get(entry.key)!.requests[0]!;
+      registry.get(sends.homeSendingAtom).get(entry.key) ?? (first as HomeAnswerableRequest);
     return { entry, asked };
   };
   const shown = card();
@@ -449,7 +411,7 @@ async function boot() {
       const draft = drafts.getComposerDraftSnapshot(`${MAC}:${v2ThreadShell.id}`).text;
       return [...kept, ...(draft ? [`chat: ${draft}`] : [])].join(" + ") || "nowhere";
     },
-    type(asked: HomeTypedRequest, text: string) {
+    type(asked: HomeAnswerableRequest, text: string) {
       sends.showHomeReply(asked);
       sends.typedHomeReply(asked, asked.kind === "question" ? "q" : null).store(text);
     },
@@ -507,20 +469,7 @@ interface Action {
   readonly sends: string;
 }
 
-type Asked<K extends HomeActiveRequest["kind"]> = Extract<HomeActiveRequest, { kind: K }>;
-
-/** Settles or restores a thread, as the thread list does for the page. */
-async function send(action: "settle" | "unsettle", environmentId: EnvironmentId, id: ThreadId) {
-  const { threadEnvironment } = await import("../../../state/threads");
-  const target = { environmentId, input: { threadId: id } };
-  const result = await (action === "settle"
-    ? app.sends.run(threadEnvironment.settle, target)
-    : app.sends.run(threadEnvironment.unsettle, {
-        environmentId,
-        input: { ...target.input, reason: "user" as const },
-      }));
-  return result._tag === "Success";
-}
+type Asked<K extends HomeAnswerableRequest["kind"]> = Extract<HomeAnswerableRequest, { kind: K }>;
 
 const ACTIONS = {
   approve: {
@@ -548,16 +497,6 @@ const ACTIONS = {
     next: (thread) => asks(thread, "q2", "user_input"),
     sends: "mac answer q1 words",
   },
-  "put plan away": {
-    start: (thread) => plans(thread, "p1"),
-    press: ({ entry, asked }) =>
-      app.sends.putHomePlanAway(entry, asked as Asked<"plan">, ({ environmentId, id }) =>
-        send("settle", environmentId, id),
-      ),
-    elsewhere: (thread) => said(inMode(thread, "default"), "go", "p1"),
-    next: (thread) => plans(thread, "p2"),
-    sends: "mac settle",
-  },
   "put result away": {
     start: (thread) => ({ ...thread, visitedAt: 4 }),
     press: ({ entry }) => app.results.putHomeResultAway(entry as never),
@@ -578,14 +517,12 @@ const TABLE = {
     approve: [["mac accept a1"], "nothing", "nowhere"],
     decline: [["mac decline a1 words"], "nothing", "nowhere"],
     answer: [["mac answer q1 words"], "nothing", "nowhere"],
-    "put plan away": [["mac settle"], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
   "is accepted before the phone sees it": {
     approve: [["mac accept a1"], "nothing", "nowhere"],
     decline: [["mac decline a1 words"], "nothing", "nowhere"],
     answer: [["mac answer q1 words"], "nothing", "nowhere"],
-    "put plan away": [["mac settle"], "nothing", "nowhere"],
     // Nothing holds a second visit back; it changes nothing.
     "put result away": [["mac visit", "mac visit"], "nothing", "nowhere"],
   },
@@ -593,84 +530,72 @@ const TABLE = {
     approve: [[], "a1 asks", "nowhere"],
     decline: [[], "a1 asks", "reply: words"],
     answer: [[], "q1 asks", "reply: words"],
-    "put plan away": [[], "p1 asks", "nowhere"],
     "put result away": [[], "result there", "nowhere"],
   },
   "is refused by the machine": {
     approve: [["mac accept a1 (refused)"], "a1 failed", "nowhere"],
     decline: [["mac decline a1 words (refused)"], "a1 failed", "reply: words"],
     answer: [["mac answer q1 words (refused)"], "q1 failed", "reply: words"],
-    "put plan away": [["mac settle (refused)"], "p1 failed", "nowhere"],
     "put result away": [["mac visit (refused)"], "result there", "nowhere"],
   },
   "was dealt with elsewhere before": {
     approve: [[], "nothing", "nowhere"],
     decline: [[], "nothing", "chat: words"],
     answer: [[], "nothing", "chat: words"],
-    "put plan away": [[], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
   "is dealt with elsewhere on its way": {
     approve: [["mac accept a1 (refused)"], "nothing", "nowhere"],
     decline: [["mac decline a1 words (refused)"], "nothing", "chat: words"],
     answer: [["mac answer q1 words (refused)"], "nothing", "chat: words"],
-    "put plan away": [["mac settle (refused)"], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
   "is refused before the phone sees that it was dealt with elsewhere": {
     approve: [["mac accept a1 (refused)"], "nothing", "nowhere"],
     decline: [["mac decline a1 words (refused)"], "nothing", "chat: words"],
     answer: [["mac answer q1 words (refused)"], "nothing", "chat: words"],
-    "put plan away": [["mac settle (refused)"], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
   "belongs to a request the next one replaced": {
     approve: [[], "a2 asks", "nowhere"],
     decline: [[], "a2 asks", "chat: words"],
     answer: [[], "q2 asks", "chat: words"],
-    "put plan away": [[], "p2 asks", "nowhere"],
     "put result away": [["mac visit"], "result there", "nowhere"],
   },
   "comes after another client switched the mode": {
     approve: [["mac accept a1"], "nothing", "nowhere"],
     decline: [["mac decline a1 words"], "nothing", "nowhere"],
     answer: [["mac answer q1 words"], "nothing", "nowhere"],
-    "put plan away": [[], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
   "loses the connection before it arrives": {
     approve: [[], "a1 failed", "nowhere"],
     decline: [[], "a1 failed", "reply: words"],
     answer: [[], "q1 failed", "reply: words"],
-    "put plan away": [[], "p1 failed", "nowhere"],
     "put result away": [[], "result there", "nowhere"],
   },
   "arrives, but the connection is lost before the phone knows": {
     approve: [["mac accept a1"], "nothing", "nowhere"],
     decline: [["mac decline a1 words"], "nothing", "nowhere"],
     answer: [["mac answer q1 words"], "nothing", "nowhere"],
-    "put plan away": [["mac settle"], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
   "goes out while the sheet gets more text and closes": {
     approve: [["mac accept a1"], "nothing", "nowhere"],
     decline: [["mac decline a1 words"], "nothing", "chat: and more"],
     answer: [["mac answer q1 words"], "nothing", "chat: and more"],
-    "put plan away": [["mac settle"], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
   "fails while another screen covers Home": {
     approve: [["mac accept a1 (refused)"], "a1 failed", "nowhere"],
     decline: [["mac decline a1 words (refused)"], "a1 failed", "reply: words"],
     answer: [["mac answer q1 words (refused)"], "q1 failed", "reply: words"],
-    "put plan away": [["mac settle (refused)"], "p1 failed", "nowhere"],
     "put result away": [["mac visit (refused)"], "result there", "nowhere"],
   },
   "is on its way when the system ends the app in the background": {
     approve: [[], "a1 asks", "nowhere"],
     decline: [[], "a1 asks", "reply: words"],
     answer: [[], "q1 asks", "reply: words"],
-    "put plan away": [[], "p1 asks", "nowhere"],
     "put result away": [[], "result there", "nowhere"],
   },
 } satisfies Record<string, Record<ActionName, Cell>>;
@@ -681,7 +606,7 @@ const becomes = (cell: Cell) => vi.waitFor(() => expect(observe()).toEqual(cell)
 const begin = async (action: Action) => {
   await open(action.start);
   const shown = app.card() ?? { entry: app.result() };
-  if (action.text && "asked" in shown) app.type(shown.asked as HomeTypedRequest, action.text);
+  if (action.text && "asked" in shown) app.type(shown.asked, action.text);
   return shown as Card;
 };
 /** Presses, and holds the command on its way until told how the machine takes it. */
@@ -789,7 +714,7 @@ const SITUATIONS: Record<keyof typeof TABLE, (action: Action) => Promise<void>> 
   "goes out while the sheet gets more text and closes": async (action) => {
     const shown = await begin(action);
     const { land, done } = await pressAndHold(action, shown);
-    if (action.text) app.type(shown.asked as HomeTypedRequest, "words and more");
+    if (action.text) app.type(shown.asked, "words and more");
     app.closeSheet();
     land("ok");
     await done;
@@ -836,16 +761,6 @@ it("asks again when an accepted answer never shows on its machine", async () => 
   expect(app.page()).toBe("a1 failed");
 });
 
-it("takes a plan off the page again after it was brought back", async () => {
-  const shown = await begin(ACTIONS["put plan away"]);
-  await ACTIONS["put plan away"].press(shown);
-  await becomes([["mac settle"], "nothing", "nowhere"]);
-  await send("unsettle", MAC, v2ThreadShell.id);
-  await becomes([["mac settle", "mac unsettle"], "p1 asks", "nowhere"]);
-  await ACTIONS["put plan away"].press(app.card()!);
-  await becomes([["mac settle", "mac unsettle", "mac settle"], "nothing", "nowhere"]);
-});
-
 it("shows a result again once it is unread, here or anywhere", async () => {
   await begin(ACTIONS["put result away"]);
   const entry = app.result();
@@ -881,7 +796,7 @@ describe.each(ORDERS)("typed text of a question the agent stopped asking, once %
     const { asked } = await begin(ACTIONS.answer);
     world.announcesLast = last;
     change((thread) => resolved(thread, "q1", {}));
-    app.type(asked as HomeTypedRequest, "words and more");
+    app.type(asked, "words and more");
     app.closeSheet();
     expect(app.text()).toBe("chat: words\n\nand more");
   });
@@ -901,7 +816,7 @@ it.each(["decline", "answer"] as const)(
     const shown = await begin(ACTIONS[name]);
     world.replies = ["lost"];
     await ACTIONS[name].press(shown);
-    app.type(shown.asked as HomeTypedRequest, "words and more");
+    app.type(shown.asked, "words and more");
     app.closeSheet();
     connection(true);
     await becomes([[ACTIONS[name].sends], "nothing", "chat: and more"]);

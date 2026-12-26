@@ -1,6 +1,7 @@
 import {
   homeApprovalChoices,
   type HomeActiveRequest,
+  type HomeAnswerableRequest,
   type HomeEnvironmentLink,
   type HomeWaitingEntry,
 } from "@t3tools/client-runtime/home-overview";
@@ -24,7 +25,6 @@ import Animated, { type EntryExitAnimationFunction } from "react-native-reanimat
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { useEnvironmentScope } from "../../../state/session";
 import type { FullText } from "./FullTextSheet";
-import type { HomeTypedRequest } from "./homeRequests";
 import { collapse, REFLOW, useEntering } from "./motion";
 import { CardButton, CardButtons, CardQuestion, useAnswerLabels } from "./CardParts";
 import { PhoneText } from "./PhoneText";
@@ -35,7 +35,7 @@ import type { HomeRequests } from "./useHomeRequests";
 /** A reply the user types for a request, sent from the sheet. */
 export interface ReplyTarget {
   readonly entry: HomeWaitingEntry;
-  readonly request: HomeTypedRequest;
+  readonly request: HomeAnswerableRequest;
   /** Set when the reply answers one question of several. */
   readonly questionId?: string;
 }
@@ -352,8 +352,7 @@ function Plan(
 ) {
   const gt = useGT();
   const labels = useAnswerLabels();
-  const { entry, request, requests } = props;
-  const { markdown } = request.plan;
+  const { markdown } = props.request.plan;
   const title = proposedPlanTitle(markdown);
   return (
     <>
@@ -367,11 +366,6 @@ function Plan(
       />
       <CardButtons>
         <CardButton primary label={labels.open} onPress={props.onOpen} />
-        <CardButton
-          label={labels.no}
-          disabled={props.disabled}
-          onPress={() => void requests.putPlanAway(entry, request)}
-        />
       </CardButtons>
     </>
   );

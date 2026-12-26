@@ -1,12 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import {
-  homeJustCleared,
-  type HomeFinishedEntry,
-  type HomeRunningEntry,
-  type HomeStanding,
-  type HomeWaitingEntry,
-} from "@t3tools/client-runtime/home-overview";
-import type { RoomCard } from "@t3tools/client-runtime/room-inbox";
+import { homeJustCleared, type HomeStanding } from "@t3tools/client-runtime/home-overview";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
@@ -27,6 +20,7 @@ import {
 } from "../../layout/adaptive-workspace-context";
 import { WorkspaceTabsContext } from "../../layout/workspace/WorkspaceTabsContext";
 import { useSelectWorkspaceDetail } from "../../layout/workspace/useSelectWorkspaceDetail";
+import type { WorkspaceDetail } from "../../layout/workspace/workspace-detail-selection";
 import { openSettings } from "../../settings/settings-navigation";
 import { TaskboardScreen } from "../../taskboard/TaskboardScreen";
 import { useThreadListShelfPreferences } from "../../threads/use-thread-list-shelf-preferences";
@@ -49,6 +43,7 @@ import { continueQuickTask, openQuickTask, type QuickTask } from "./quickTask";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
 import { useHomeOverview } from "./useHomeOverview";
+import { homeEntryDetail, roomDetail, type HomeEntry } from "./homeEntryDetail";
 import { showHomeReply } from "./homeRequests";
 import { useHomeRequests } from "./useHomeRequests";
 import { useHomeResults } from "./useHomeResults";
@@ -124,7 +119,6 @@ export function PhoneHome() {
   const requests = useHomeRequests(overview, {
     visible,
     shown: page.name === "now",
-    settleThread: source.actions.settleThread,
   });
   const { leaving, markSeen } = useHomeResults();
   const taskboardEnvironmentId = useDefaultTaskboardEnvironmentId(environmentId);
@@ -224,24 +218,15 @@ export function PhoneHome() {
   };
   const list = { ...source, startNewTask: newTask };
 
-  const openRoom = (room: Pick<RoomCard, "environmentId" | "roomId" | "title">) => {
+  const openDetail = (detail: WorkspaceDetail) => {
     rememberQuery(query);
-    selectDetail({
-      name: "RoomChat",
-      params: {
-        environmentId: String(room.environmentId),
-        roomId: String(room.roomId),
-        title: room.title,
-      },
-    });
+    selectDetail(detail);
   };
   const openAsking = ({ environmentId, threadId }: ScopedThreadRef) =>
     source.openThread({ environmentId: String(environmentId), threadId: String(threadId) });
-  // A card names its room, a row names its thread; each opens what it names.
-  const open = (entry: HomeWaitingEntry | HomeRunningEntry | HomeFinishedEntry) => {
+  const open = (entry: HomeEntry) => {
     if ("finishedMs" in entry) void markSeen(entry, { quiet: true });
-    if ("request" in entry && entry.room !== null) return openRoom(entry.room);
-    openAsking(entry);
+    openDetail(homeEntryDetail(entry));
   };
   const openEnvironments = () =>
     source.catalogState.hasConnections
@@ -358,7 +343,7 @@ export function PhoneHome() {
                       view={page.name === "folders" ? "workspaces" : "conversations"}
                       arrival={page.arrival}
                       paddingBottom={clearance}
-                      onOpenRoom={openRoom}
+                      onOpenRoom={(room) => openDetail(roomDetail(room))}
                       rowOpenRef={rowOpenRef}
                     />
                   )}

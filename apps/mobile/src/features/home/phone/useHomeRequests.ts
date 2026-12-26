@@ -1,10 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  HomeActiveRequest,
-  HomeOverview,
-  HomeWaitingEntry,
-} from "@t3tools/client-runtime/home-overview";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { HomeActiveRequest, HomeOverview } from "@t3tools/client-runtime/home-overview";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { useAtomValueWhileVisible } from "../home-route-visibility";
@@ -17,7 +12,6 @@ import {
   homeRequestsOf,
   homeSendingAtom,
   homeSends,
-  putHomePlanAway,
 } from "./homeRequests";
 
 /** Requests answerable on the page. Each keeps its thread loaded, so the rest only open theirs. */
@@ -37,7 +31,6 @@ export function useHomeRequests(
     readonly visible: boolean;
     /** While false nothing new loads, and answers on their way still count. */
     readonly shown: boolean;
-    readonly settleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   },
 ) {
   const sending = useAtomValue(homeSendingAtom);
@@ -63,8 +56,6 @@ export function useHomeRequests(
     decide: decideHomeRequest,
     answer: answerHomeQuestions,
     dismiss: dismissHomeQuestions,
-    putPlanAway: (entry: HomeWaitingEntry, request: Extract<HomeActiveRequest, { kind: "plan" }>) =>
-      putHomePlanAway(entry, request, options.settleThread),
   };
 }
 

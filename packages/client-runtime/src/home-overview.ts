@@ -378,53 +378,20 @@ export function homeOpenRequests(input: {
   ];
 }
 
+/** What can be answered from a home card. A plan is confirmed in its conversation. */
+export type HomeAnswerableRequest = Exclude<HomeActiveRequest, { kind: "plan" }>;
+
 /** Names a request without what it asks, so it can still be named once it is gone. */
 export interface HomeRequestRef {
-  readonly kind: HomeActiveRequest["kind"];
+  readonly kind: HomeAnswerableRequest["kind"];
   readonly thread: ScopedThreadRef;
   readonly id: string;
 }
 
-export function homeRequestRef(request: HomeActiveRequest): HomeRequestRef {
+export function homeRequestRef(request: HomeAnswerableRequest): HomeRequestRef {
   const { kind, thread } = request;
-  switch (kind) {
-    case "approval":
-      return { kind, thread, id: request.approval.requestId };
-    case "question":
-      return { kind, thread, id: request.question.requestId };
-    case "plan":
-      return { kind, thread, id: request.plan.planId };
-  }
-}
-
-/** A thread as its machine reports it now, not from a cache. */
-export interface HomeThreadState {
-  readonly pending: PendingThreadRequests;
-  readonly projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "plans" | "runtimeRequests" | "visibleTurnItems"
-  >;
-  readonly shell: EnvironmentThreadShell | null;
-}
-
-/** Whether the machine still waits for an answer to this request. */
-export function homeRequestWaits(
-  { kind, id }: Pick<HomeRequestRef, "kind" | "id">,
-  { pending, projection, shell }: HomeThreadState,
-): boolean {
-  switch (kind) {
-    case "approval":
-      return pending.approvals.some((item) => item.requestId === id);
-    case "question":
-      return pending.userInputs.some((item) => item.requestId === id);
-    case "plan":
-      return (
-        shell !== null &&
-        shell.settledOverride !== "settled" &&
-        activeProposedPlan(projection)?.planId === id &&
-        homeRequest(shell) === "plan"
-      );
-  }
+  const { requestId } = kind === "approval" ? request.approval : request.question;
+  return { kind, thread, id: requestId };
 }
 
 /** Whether the machine has this reply, for a send whose outcome never arrived. */

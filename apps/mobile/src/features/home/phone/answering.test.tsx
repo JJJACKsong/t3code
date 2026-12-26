@@ -1,6 +1,10 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
 import { RegistryContext } from "@effect/atom-react";
-import type { HomeActiveRequest, HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
+import type {
+  HomeActiveRequest,
+  HomeAnswerableRequest,
+  HomeWaitingEntry,
+} from "@t3tools/client-runtime/home-overview";
 import {
   EnvironmentId,
   ProjectId,
@@ -112,7 +116,6 @@ vi.mock("../../threads/useRememberThreadProject", () => ({ useRememberThreadProj
 
 import { makeThreadShellFixture } from "../../../test-fixtures";
 import { AskCard, type ReplyTarget } from "./AskCard";
-import type { HomeTypedRequest } from "./homeRequests";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
 import type { HomeRequests } from "./useHomeRequests";
@@ -248,9 +251,8 @@ it("names the machine and thread that run the command, and who handed it over", 
   expect(lines()).toContain("Runs on MacBook");
 });
 
-it("shows how a plan starts, and leaves saying yes to its conversation", async () => {
+it("shows how a plan starts, and leaves the answer to its conversation", async () => {
   using page = mount();
-  const putPlanAway = vi.fn();
   const plan = {
     kind: "plan",
     key: "mac:lead:p",
@@ -258,11 +260,9 @@ it("shows how a plan starts, and leaves saying yes to its conversation", async (
     child: null,
     plan: { planId: "p", markdown: "# Ship it\n\nFirst the tests." },
   } as unknown as HomeActiveRequest;
-  await page.render(card(requestsOf(plan, { putPlanAway })));
+  await page.render(card(requestsOf(plan)));
   const labels = [...page.container.querySelectorAll("button")].map((item) => item.textContent);
-  expect(labels.slice(1)).toEqual(["Ship itFirst the tests.", "Take a look", "Not now"]);
-  await page.press(page.button("Not now"));
-  expect(putPlanAway).toHaveBeenCalledExactlyOnceWith(entry, plan);
+  expect(labels.slice(1)).toEqual(["Ship itFirst the tests.", "Take a look"]);
 });
 
 const question = {
@@ -277,7 +277,7 @@ const question = {
 } as unknown as Extract<HomeActiveRequest, { kind: "question" }>;
 
 /** The sheet for a reply that is on its way until `land`. */
-function replySheet(request: HomeTypedRequest) {
+function replySheet(request: HomeAnswerableRequest) {
   let land = (_result: "sent" | "failed") => {};
   const send = () =>
     new Promise<"sent" | "failed">((resolve) => {

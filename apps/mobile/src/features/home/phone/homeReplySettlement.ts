@@ -1,9 +1,4 @@
-import {
-  homeReplyArrived,
-  homeRequestKey,
-  homeRequestWaits,
-  type HomeThreadState,
-} from "@t3tools/client-runtime/home-overview";
+import { homeReplyArrived, homeRequestKey } from "@t3tools/client-runtime/home-overview";
 import {
   textAddedSince,
   type ThreadUserInputQuestion,
@@ -43,7 +38,7 @@ type Settlement = { readonly reply: HomeReply } & (
   | {
       readonly action: "leave";
       readonly shown: boolean;
-      readonly projection: HomeThreadState["projection"];
+      readonly projection: Parameters<typeof homeReplyArrived>[2];
     }
   | { readonly action: "show"; readonly question: ThreadUserInputQuestion }
 );
@@ -61,10 +56,10 @@ const settlementsAtom = Atom.make((get): ReadonlyArray<Settlement> => {
     }
     const state = liveThread(get, request.thread);
     if (state === null) return [];
-    if (homeRequestWaits(request, state)) {
-      const question = state.pending.userInputs
-        .find((item) => item.requestId === request.id)
-        ?.questions.find((item) => item.id === questionId);
+    const { approvals, userInputs } = state.pending;
+    const asked = userInputs.find((item) => item.requestId === request.id);
+    if (asked || approvals.some((item) => item.requestId === request.id)) {
+      const question = asked?.questions.find((item) => item.id === questionId);
       // The conversation keeps its answers in memory only, so a restart lost them there.
       return question !== undefined && answers[answerDraftKey(request)]?.[question.id] === undefined
         ? [{ reply, action: "show", question }]
@@ -116,6 +111,8 @@ function settleHomeReplies() {
       }
     }
   }
+  // What the conversation moved only matters while a reply to it is still stored here.
+  if (read(homeRepliesAtom).length === 0) returnedUserInputDrafts.clear();
 }
 
 /** Follows answers edited or replaced by an option in the conversation or on the card. */
