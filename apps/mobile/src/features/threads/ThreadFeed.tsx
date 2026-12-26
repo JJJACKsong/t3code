@@ -2491,6 +2491,7 @@ function renderFeedEntry(
           onToggle={props.onToggleTurnFold}
           onOpenAgents={props.onOpenAgents}
           agentsLabel={agentsLabel}
+          wraps={props.workRowSizing.fixedRowHeight === undefined}
         >
           {setupChip}
         </ThreadProcessPill>

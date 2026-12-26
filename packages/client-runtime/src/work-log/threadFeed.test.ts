@@ -18,8 +18,12 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
-import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
+import {
+  mergeOlderHistoryIntoProjection,
+  type ThreadHistoryRow,
+} from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
@@ -1406,6 +1410,151 @@ describe("buildThreadFeed", () => {
     );
     expect(settled.find((row) => row.type === "run-fold")).toMatchObject({
       work: { failed: 1, elapsedMs: 4_000, part: "whole" },
+    });
+  });
+
+  describe("the one line that tells what a turn did", () => {
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const running = { runId, status: "running" as const, startedAt, completedAt: null };
+    const settled = {
+      runId,
+      status: "completed" as const,
+      startedAt,
+      completedAt: "2026-06-20T00:00:20.000Z",
+    };
+    const step = (id: string, status: "completed" | "failed" | "running" = "completed") => ({
+      ...command(),
+      id: TurnItemId.make(id),
+      status,
+      exitCode: status === "failed" ? 1 : 0,
+      ...(status === "running" ? { completedAt: null } : {}),
+    });
+    const approval: OrchestrationV2TurnItem = {
+      ...base("item-approval", "2026-06-20T00:00:05.000Z", 5),
+      type: "approval_request",
+      requestId: RuntimeRequestId.make("request"),
+      requestKind: "command",
+      prompt: "npm publish",
+      status: "waiting",
+      completedAt: null,
+    };
+    const steer = {
+      ...userMessage("2026-06-20T00:00:06.000Z"),
+      id: TurnItemId.make("item-steer"),
+      messageId: MessageId.make("message-steer"),
+      inputIntent: "steer" as const,
+    };
+    const rowsOf = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      items.map((item, index) => projected(item, index));
+    const present = (
+      rows: ReadonlyArray<ThreadHistoryRow>,
+      latestRun: ThreadFeedLatestRun,
+      { expanded = false, toolCallVisibility = "showAll" as ToolCallVisibility } = {},
+    ) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(rows),
+        latestRun,
+        new Set(expanded ? [runId] : []),
+        new Set(),
+        latestRun.status === "running" ? startedAt : null,
+        false,
+        undefined,
+        { toolCallVisibility, revealedMessageId: null, summarizesWork: true },
+      );
+    const folds = (rows: ReadonlyArray<ThreadFeedEntry>) =>
+      rows.flatMap((row) => (row.type === "run-fold" ? [row] : []));
+    const listed = (rows: ReadonlyArray<ThreadFeedEntry>) =>
+      rows.flatMap((row) =>
+        row.type === "activity-group"
+          ? [row.activities.map(({ projectedItem }) => projectedItem.sourceItemId).join()]
+          : row.type === "work-toggle" || row.type === "thinking"
+            ? [row.type]
+            : [],
+      );
+
+    it("keeps its steps and failures while the turn waits for an answer", () => {
+      const done = [userMessage(), step("one"), step("two", "failed")];
+      const [asking] = folds(present(rowsOf([...done, approval]), running));
+      expect(asking?.work).toMatchObject({ steps: 2, failed: 1, doing: "Waiting for you" });
+      const answered = { ...approval, status: "completed" as const };
+      const [after] = folds(present(rowsOf([...done, answered]), running));
+      expect(after?.work).toMatchObject({ steps: 2, failed: 1 });
+      expect(listed(present(rowsOf([...done, approval]), running))).toEqual([]);
+    });
+
+    it("tells no number while steps are on the server, and all of them once they are loaded", () => {
+      const anchor = {
+        ...step("anchor"),
+        deferredWork: { cursor: "old-work", itemCount: 9, lastOrdinal: 9 },
+      };
+      const [partly] = folds(present(rowsOf([userMessage(), anchor, step("new")]), running));
+      expect(partly).toMatchObject({ deferredWorkItemIds: ["anchor"], work: { steps: null } });
+      const loaded: ReadonlyArray<ThreadHistoryRow> = rowsOf([
+        userMessage(),
+        step("old", "failed"),
+        step("anchor"),
+        step("new"),
+      ]).map((row, index) =>
+        index === 1 || index === 2 ? { ...row, workAnchorId: TurnItemId.make("anchor") } : row,
+      );
+      for (const latestRun of [running, settled]) {
+        const rows = present(loaded, latestRun);
+        expect(folds(rows)).toMatchObject([{ work: { steps: 3, failed: 1 } }]);
+        expect(listed(rows)).toEqual([]);
+      }
+    });
+
+    it("counts the same whatever is folded, hidden, cut up by a card or steered", () => {
+      const plan = {
+        ...base("plan", "2026-06-20T00:00:03.000Z", 3),
+        type: "proposed_plan",
+        planId: "plan",
+        markdown: "Do it",
+        streaming: false,
+      } as OrchestrationV2TurnItem;
+      const items = [userMessage(), step("one"), plan, step("two", "failed"), steer, step("three")];
+      for (const latestRun of [running, settled]) {
+        const rows = rowsOf(
+          latestRun === settled ? [...items, assistantMessage("2026-06-20T00:00:20.000Z")] : items,
+        );
+        for (const expanded of [false, true]) {
+          for (const toolCallVisibility of ["showAll", "hideSuccessful"] as const) {
+            expect(folds(present(rows, latestRun, { expanded, toolCallVisibility }))).toMatchObject(
+              [{ expanded, work: { steps: 3, failed: 1 } }],
+            );
+          }
+        }
+      }
+    });
+
+    it("does not count the stop as a step", () => {
+      const stop: OrchestrationV2TurnItem = {
+        ...base("stop", "2026-06-20T00:00:06.000Z", 3),
+        type: "run_interrupt_result",
+        status: "interrupted",
+        message: "Stopped by user",
+      };
+      const next = { ...settled, runId: RunId.make("run-2") };
+      const [fold] = folds(present(rowsOf([userMessage(), step("one"), stop]), next));
+      expect(fold?.work).toMatchObject({ steps: 1, part: "stopped" });
+    });
+
+    it("lists every step when it is opened, with no fold in between", () => {
+      const items = [userMessage(), step("one"), step("two", "failed"), step("three", "running")];
+      const live = present(rowsOf(items), running, { expanded: true });
+      expect(listed(live)).toEqual(["one", "two", "three"]);
+      const ended = [
+        ...items.slice(0, 3),
+        step("three"),
+        assistantMessage("2026-06-20T00:00:20.000Z"),
+      ];
+      const rows = present(rowsOf(ended), settled, { expanded: true });
+      expect(listed(rows)).toEqual(["one", "two", "three"]);
+      expect(
+        rows.flatMap((row) =>
+          row.type === "activity-group" ? row.activities.map(({ status }) => status) : [],
+        ),
+      ).toEqual(["success", "failure", "success"]);
     });
   });
 

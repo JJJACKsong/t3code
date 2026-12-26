@@ -72,6 +72,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
 import {
@@ -1061,6 +1062,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const { row, expanded } = props;
   const gt = useGT();
   const messages = useMessages();
+  const phone = useAndroidPhone();
   const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
   const openLinkedThread = useOpenLinkedThread();
   const readTarget = threadReadTarget(row.projectedItem.item, props.environmentId);
@@ -1526,7 +1528,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               {mcpSignedIn ? <T>Signed in</T> : mcpTurnedOff ? <T>Turned off</T> : <T>Sign in</T>}
             </Text>
           ) : null}
-          {failed && toolIcon !== undefined ? (
+          {phone && failed ? (
+            <Text className="pr-1 font-t3-medium text-sm text-danger-foreground">
+              <T>Failed</T>
+            </Text>
+          ) : failed && toolIcon !== undefined ? (
             <View
               className="h-4 w-4 items-center justify-center"
               accessibilityElementsHidden

@@ -33,6 +33,8 @@ export function ThreadProcessPill(props: {
   readonly onToggle: (runId: RunId) => void;
   readonly onOpenAgents: (() => void) | undefined;
   readonly agentsLabel: string | null;
+  /** Lets large text take a second line; the row is measured then instead of assumed. */
+  readonly wraps: boolean;
   /** Something else that goes on beside the turn. */
   readonly children?: ReactNode;
 }) {
@@ -52,7 +54,7 @@ export function ThreadProcessPill(props: {
       }}
     >
       {props.work ? (
-        <Pill expanded={entry.expanded} busy={loading} onPress={toggle}>
+        <Pill expanded={entry.expanded} busy={loading} wraps={props.wraps} onPress={toggle}>
           {entry.workingSince ? (
             <LiveWords
               environmentId={props.environmentId}
@@ -115,6 +117,7 @@ function Pill(props: {
   readonly accessibilityLabel?: string;
   readonly expanded?: boolean;
   readonly busy?: boolean;
+  readonly wraps?: boolean;
   readonly onPress: () => void;
   readonly children: ReactNode;
 }) {
@@ -136,8 +139,10 @@ function Pill(props: {
         minHeight: PILL_HEIGHT,
         minWidth: 48,
         flexDirection: "row",
-        gap: 6,
+        flexWrap: props.wraps ? "wrap" : "nowrap",
+        columnGap: 6,
         paddingHorizontal: 14,
+        paddingVertical: 4,
       }}
     >
       {props.children}
@@ -167,7 +172,7 @@ function useCounts(work: ThreadFeedWorkSummary): ReadonlyArray<string> {
   return [
     ...(steps
       ? [
-          gt`${plural({ steps }, { one: part`${{ steps }} step`, other: part`${{ steps }} steps` })}`,
+          gt`${plural({ count: steps }, { one: part`${{ count: steps }} step`, other: part`${{ count: steps }} steps` })}`,
         ]
       : []),
     ...(failed > 0 ? [gt`${{ failed }} failed`] : []),
@@ -210,5 +215,11 @@ function SettledWords(props: {
         })`Worked for ${{ duration: formatDuration(elapsedMs, messages) }}`
       : props.label;
   const counts = useCounts(props.work);
-  return <Words shrinks>{joined([lead, ...(props.problem ? [props.problem] : counts)])}</Words>;
+  if (props.problem) return <Words shrinks>{joined([lead, props.problem])}</Words>;
+  return (
+    <>
+      <Words shrinks>{lead}</Words>
+      {counts.length > 0 ? <Words>{`· ${joined(counts)}`}</Words> : null}
+    </>
+  );
 }
