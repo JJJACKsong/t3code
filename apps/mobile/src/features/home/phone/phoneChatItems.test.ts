@@ -10,6 +10,7 @@ import { partitionRoomThreads, type HomeListRowItem } from "../homeGroupFirstLis
 import { buildPhoneChatItems } from "./phoneChatItems";
 
 const ENV = EnvironmentId.make("env-a");
+const OTHER = EnvironmentId.make("env-b");
 const at = (minute: number) => `2026-06-02T12:0${minute}:00.000Z`;
 
 function thread(id: string, overrides: Partial<EnvironmentThreadShell> = {}) {
@@ -52,10 +53,15 @@ const ROOM: ProjectRoomSummary = {
 
 function build(
   threads: ReadonlyArray<EnvironmentThreadShell>,
-  search: { readonly searchQuery?: string; readonly seatHitKeys?: ReadonlySet<string> } = {},
+  search: {
+    readonly searchQuery?: string;
+    readonly seatHitKeys?: ReadonlySet<string>;
+    readonly environmentId?: EnvironmentId;
+  } = {},
+  summary: ProjectRoomSummary = ROOM,
 ) {
   const cards = projectRoomCards({
-    roomsByEnvironment: new Map([[ENV, [ROOM]]]),
+    roomsByEnvironment: new Map([[ENV, [summary]]]),
     threads,
     projectTitleByKey: new Map(),
   });
@@ -114,4 +120,26 @@ it("shows the member a search hit, not only its room", () => {
   expect(
     outline(build(threads, { searchQuery: "writer", seatHitKeys: new Set([`${ENV}:writer`]) })),
   ).toEqual(["Covers", "writer in Covers"]);
+});
+
+it("leaves a room's members on another machine out of a search on this one", () => {
+  const threads = [thread("lead"), thread("writer", { environmentId: OTHER })];
+  const [lead, writer] = threads.map((item) => ({
+    environmentId: item.environmentId,
+    threadId: item.id,
+  }));
+  const spread = { ...ROOM, seatThreadRefs: [lead!, writer!] };
+  const search = {
+    searchQuery: "e",
+    seatHitKeys: new Set([`${ENV}:lead`, `${OTHER}:writer`]),
+  };
+  expect(outline(build(threads, search, spread))).toEqual([
+    "Covers",
+    "lead in Covers",
+    "writer in Covers",
+  ]);
+  expect(outline(build(threads, { ...search, environmentId: ENV }, spread))).toEqual([
+    "Covers",
+    "lead in Covers",
+  ]);
 });

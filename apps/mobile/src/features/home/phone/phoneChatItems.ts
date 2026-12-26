@@ -125,11 +125,13 @@ export function buildPhoneChatItems(
     queuedThreadKeys: input.queuedThreadKeys,
     timeLabel: createThreadListTimeLabelResolver(resolve),
   };
+  // A search that hit a member shows that thread, or its room would match for no visible reason.
+  const hitSeats = searching ? listedRoomSeats(input.cards, input, roomCardSeats) : [];
   const cards = filterRoomCards(input.cards, {
     environmentId: input.environmentId,
     projectKeys: input.projectKeys,
     searchQuery: input.searchQuery,
-    searchHitKeys: input.seatHitKeys,
+    searchHitKeys: new Set(hitSeats.map(({ seat }) => seat.key)),
   });
   const shelfAt = input.baseItems.findIndex(
     (item) => item.type === "list-snoozed-shelf" || item.type === "list-settled-shelf",
@@ -144,13 +146,8 @@ export function buildPhoneChatItems(
     timeLabel: roomTimeLabel(card, resolve),
     cardGroupPosition: "solo",
   });
-  // A search that hit a member shows that thread, or its room would match for no visible reason.
   const shownSeats = searching
-    ? cards.flatMap((card) =>
-        roomCardSeats(card)
-          .filter((seat) => input.seatHitKeys.has(seat.key))
-          .map((seat) => ({ card, seat })),
-      )
+    ? hitSeats
     : input.showRoomSeats
       ? listedRoomSeats(cards, input)
       : [];

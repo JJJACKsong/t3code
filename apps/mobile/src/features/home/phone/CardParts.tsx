@@ -1,11 +1,11 @@
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { PhoneText } from "./PhoneText";
 import { PressMorph } from "./PressMorph";
-import { usePhoneColors } from "./phoneTheme";
+import { usePhoneColors, usePhoneTextSize } from "./phoneTheme";
 
 export function CardQuestion(props: { readonly children: string }) {
   const colors = usePhoneColors();
@@ -21,8 +21,20 @@ export function CardQuestion(props: { readonly children: string }) {
   );
 }
 
+/** Buttons side by side; one whose label no longer fits next to the others takes its own line. */
 export function CardButtons(props: { readonly children: ReactNode }) {
-  return <View style={{ flexDirection: "row", gap: 6 }}>{props.children}</View>;
+  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{props.children}</View>;
+}
+
+const LABEL_SIZE = 15;
+const LABEL_PADDING = 6;
+
+/** Room a label needs on one line, on the safe side: CJK characters are as wide as they are tall. */
+function useLabelWidth(label: string) {
+  const { fontScale } = useWindowDimensions();
+  const { fontSize } = usePhoneTextSize()(LABEL_SIZE);
+  const ems = [...label].reduce((sum, char) => sum + (char >= "\u2e80" ? 1 : 0.62), 0);
+  return ems * fontSize * fontScale + 2 * LABEL_PADDING;
 }
 
 export function CardButton(props: {
@@ -32,6 +44,7 @@ export function CardButton(props: {
   readonly onPress: () => void;
 }) {
   const colors = usePhoneColors();
+  const minWidth = useLabelWidth(props.label);
   return (
     <PressMorph
       backgroundColor={props.primary ? colors.primary : themeColorWithAlpha(colors.onAccent, 0.13)}
@@ -40,14 +53,14 @@ export function CardButton(props: {
       grow={props.primary ? [1.5, 2] : [1, 1.4]}
       disabled={props.disabled}
       onPress={props.onPress}
-      contentStyle={{ minHeight: 50, paddingHorizontal: 6 }}
+      style={{ minWidth, maxWidth: "100%" }}
+      contentStyle={{ minHeight: 50, paddingHorizontal: LABEL_PADDING, paddingVertical: 6 }}
     >
       <PhoneText
-        size={15}
+        size={LABEL_SIZE}
         weight="bold"
-        inControl
-        numberOfLines={1}
         color={props.primary ? colors.onPrimary : colors.onAccent}
+        style={{ textAlign: "center" }}
       >
         {props.label}
       </PhoneText>

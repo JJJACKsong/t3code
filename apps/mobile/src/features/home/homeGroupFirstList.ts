@@ -231,14 +231,15 @@ export interface HomeListContext extends HomeScope {
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }
 
-/** The rooms' member seats a list shows apart from their cards. */
+/** The room seats in scope a list shows apart from their cards: the members, unless told others. */
 export function listedRoomSeats(
   cards: ReadonlyArray<RoomCard>,
   input: HomeScope & Pick<HomeListContext, "searchQuery" | "seatHitKeys">,
+  seatsOf: (card: RoomCard) => ReadonlyArray<RoomCardSeat> = (card) => card.members,
 ): ReadonlyArray<{ readonly card: RoomCard; readonly seat: RoomCardSeat }> {
   const searching = input.searchQuery.trim().length > 0;
   return cards.flatMap((card) =>
-    card.members
+    seatsOf(card)
       .filter(
         (seat) =>
           seat.thread?.archivedAt == null &&
