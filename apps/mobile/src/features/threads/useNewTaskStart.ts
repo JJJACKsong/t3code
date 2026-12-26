@@ -6,7 +6,7 @@ import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttac
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
@@ -22,26 +22,23 @@ import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
-import { abortComposerDraftOperations } from "../../state/composerDraftOperations";
 import { useEnvironmentServerConfig } from "../../state/entities";
+import { sendNewTaskDraft } from "../../state/new-task-sends";
 import { readEnvironmentScope } from "../../state/session";
 import { enqueueThreadOutboxMessage, type QueuedThreadMessage } from "../../state/thread-outbox";
 import {
-  clearComposerDraftContent,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
-  scheduleUnusedComposerAttachmentCleanup,
 } from "../../state/use-composer-drafts";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 
-/** Sends the draft of the enclosing new-task flow to the project it shows. One draft per mount. */
+/** Sends the draft of the enclosing new-task flow to the project it shows. One task per mount. */
 export function useNewTaskStart() {
   const gt = useGT();
   const m = useMessages();
   const flow = useNewTaskFlow();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
-  const starting = useRef(false);
   const { selectedProject } = flow;
   const environmentId = selectedProject?.environmentId ?? null;
   const connected = useRemoteEnvironmentRuntime(environmentId)?.connectionState === "connected";
@@ -80,7 +77,7 @@ export function useNewTaskStart() {
     onQueued?: (message: QueuedThreadMessage) => void,
   ): Promise<QueuedThreadMessage | null> => {
     const draftKey = flow.draftKey;
-    if (!selectedProject || !draftKey || starting.current) return null;
+    if (!selectedProject || !draftKey) return null;
     if (
       connected &&
       !readEnvironmentScope(selectedProject.environmentId, AuthOrchestrationOperateScope)
@@ -155,11 +152,10 @@ export function useNewTaskStart() {
     });
     if (!message) return null;
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
-    starting.current = true;
-    flow.setSubmitting(true);
-    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
-    flow.setSubmitting(false);
-    starting.current = false;
+    flow.holdForSend();
+    const queued = await settlePromise(() =>
+      sendNewTaskDraft(draftKey, message, enqueueThreadOutboxMessage, () => onQueued?.(message)),
+    );
     if (AsyncResult.isFailure(queued)) {
       const error = squashAtomCommandFailure(queued);
       Dialog.alert(
@@ -168,18 +164,7 @@ export function useNewTaskStart() {
       );
       return null;
     }
-    onQueued?.(message);
-    // A pick still converting would otherwise resurrect this draft.
-    abortComposerDraftOperations(draftKey);
-    const draftSnapshot = getComposerDraftSnapshot(draftKey);
-    // The queued message owns the attachments now, so the sweep is deferred
-    // until the write confirms it.
-    clearComposerDraftContent(draftKey, {
-      clearModelSelection: true,
-      clearWorkspaceSelection: true,
-      deferAttachmentCleanup: true,
-    });
-    scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
+    if (!queued.value) return null;
     return message;
   };
 

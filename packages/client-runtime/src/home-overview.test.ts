@@ -4,9 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyHomeAnswers,
-  homeActiveRequest,
+  homeAnswerKeys,
   homeApprovalChoices,
   homeJustCleared,
+  homeNamedRequestKeys,
+  homeOpenRequests,
   mergeHomeConversations,
   messageHeadline,
   projectHomeOverview,
@@ -237,57 +239,121 @@ describe("projectHomeOverview", () => {
   });
 });
 
-it("drops an answered request at once, and lists the thread again when it asks once more", () => {
-  const before = overview([thread("asks", { hasPendingApprovals: true })], { mini: "offline" });
-  const answers = new Map([
-    ["mac:asks", { requestKey: "mac:asks:1", request: "approval" as const, resumes: true }],
-  ]);
-  const answered = applyHomeAnswers(before, answers, new Map([["mac:asks", "mac:asks:1"]]));
-  // The other machine cannot say whether something waits there.
-  expect(answered.standing).toBe("unreachable");
-  expect(answered.waiting).toEqual([]);
-  expect(ids(answered.running)).toEqual(["asks"]);
-  const again = applyHomeAnswers(before, answers, new Map([["mac:asks", "mac:asks:2"]]));
-  expect(ids(again.waiting)).toEqual(["asks"]);
+const approval = (requestId: string) => ({
+  requestId: RuntimeRequestId.make(requestId),
+  requestKind: "command" as const,
+  createdAt: at(1),
+  responseCapability: "live" as const,
+});
+const ref = (item: EnvironmentThreadShell) => ({
+  environmentId: item.environmentId,
+  threadId: item.id,
+});
+const asking = (id: string, requestId: string, overrides: Partial<EnvironmentThreadShell> = {}) =>
+  thread(id, {
+    hasPendingApprovals: true,
+    source: { pendingRuntimeRequest: { id: requestId, kind: "command", createdAt: at(1) } },
+    ...overrides,
+  } as unknown as Partial<EnvironmentThreadShell>);
+
+describe("applyHomeAnswers", () => {
+  const answer = { entryKey: "mac:lead", resumes: true };
+  const child = asking("child", "2", { environmentId: MINI });
+  const apply = (
+    lead: EnvironmentThreadShell,
+    answered: ReadonlyArray<string>,
+    children: ReadonlyArray<EnvironmentThreadShell>,
+    loaded: Partial<Parameters<typeof homeOpenRequests>[0]> = {},
+  ) =>
+    applyHomeAnswers(
+      overview([lead], { mini: "offline" }),
+      new Map(answered.map((key) => [key, answer])),
+      new Map([
+        [
+          "mac:lead",
+          {
+            requests: homeOpenRequests({
+              thread: ref(lead),
+              pending: null,
+              children: [],
+              plan: null,
+              ...loaded,
+            }),
+            named: homeNamedRequestKeys(lead, children),
+          },
+        ],
+      ]),
+    );
+
+  it("drops an answered request at once, and lists the thread again when it asks once more", () => {
+    const answered = apply(asking("lead", "1"), ["mac:lead:1"], []);
+    // The other machine cannot say whether something waits there.
+    expect(answered).toMatchObject({ standing: "unreachable", waiting: [] });
+    expect(ids(answered.running)).toEqual(["lead"]);
+    expect(ids(apply(asking("lead", "2"), ["mac:lead:1"], []).waiting)).toEqual(["lead"]);
+    // The thread already loaded its next request; its shell is a step behind.
+    const pending = { approvals: [approval("2")], userInputs: [] };
+    expect(ids(apply(asking("lead", "1"), ["mac:lead:1"], [], { pending }).waiting)).toEqual([
+      "lead",
+    ]);
+  });
+
+  it("keeps the thread listed while a subagent asks, loaded or not", () => {
+    const lead = thread("lead", { pendingSubagentRequest: "approval" });
+    expect(apply(lead, ["mac:lead:1"], [child])).toMatchObject({
+      standing: "waiting",
+      waiting: [{ threadId: "lead" }],
+    });
+    expect(apply(asking("lead", "1"), ["mac:lead:1"], [child]).standing).toBe("waiting");
+    expect(apply(lead, ["mini:child:2"], [child]).waiting).toEqual([]);
+    const question = thread("lead", { hasPendingUserInput: true });
+    expect(apply(question, ["mac:lead:1"], []).standing).toBe("waiting");
+  });
+
+  it("hides an answered plan until another run writes one", () => {
+    const plan = { planId: PlanId.make("p"), markdown: "# Plan" };
+    const planned = (runId: string) =>
+      thread("lead", {
+        interactionMode: "plan",
+        hasActionableProposedPlan: true,
+        latestRun: { runId, status: "completed", completedAt: at(1) },
+      } as unknown as Partial<EnvironmentThreadShell>);
+    const entry = overview([planned("one")]).waiting[0]!;
+    const [request] = homeOpenRequests({
+      thread: ref(planned("one")),
+      pending: null,
+      children: [],
+      plan,
+    });
+    const keys = homeAnswerKeys(entry, request!);
+    expect(apply(planned("one"), keys, [], { plan }).waiting).toEqual([]);
+    expect(apply(planned("one"), keys, []).waiting).toEqual([]);
+    expect(ids(apply(planned("two"), keys, []).waiting)).toEqual(["lead"]);
+  });
 });
 
-describe("homeActiveRequest", () => {
-  const approval = (requestId: string) => ({
-    requestId: RuntimeRequestId.make(requestId),
-    requestKind: "command" as const,
-    createdAt: at(1),
-    responseCapability: "live" as const,
-  });
-  const parent = { environmentId: MAC, threadId: ThreadId.make("lead") };
-  const child = { environmentId: MINI, threadId: ThreadId.make("subagent") };
-
-  it("answers in the thread that asked, on its own machine", () => {
+describe("homeOpenRequests", () => {
+  it("lists a thread's own requests first and names the subagent that asks", () => {
+    const lead = { environmentId: MAC, threadId: ThreadId.make("lead") };
+    const child = { environmentId: MINI, threadId: ThreadId.make("subagent") };
     const plan = { planId: PlanId.make("p"), markdown: "# Plan" };
-    const children = [{ thread: child, title: "subagent", approval: approval("1") }];
-    expect(
-      homeActiveRequest({
-        thread: parent,
-        pending: { approvals: [], userInputs: [] },
-        children,
-        plan,
-      }),
-    ).toMatchObject({ thread: child, key: "mini:subagent:1" });
-    expect(
-      homeActiveRequest({
-        thread: parent,
-        pending: { approvals: [approval("1")], userInputs: [] },
-        children,
-        plan,
-      }),
-    ).toMatchObject({ thread: parent, key: "mac:lead:1" });
-    expect(homeActiveRequest({ thread: parent, pending: null, children: [], plan })).toMatchObject({
-      kind: "plan",
-      thread: parent,
-      key: "mac:lead:p",
-    });
-    expect(
-      homeActiveRequest({ thread: parent, pending: null, children: [], plan: null }),
-    ).toBeNull();
+    const input = {
+      thread: lead,
+      pending: { approvals: [approval("1")], userInputs: [] },
+      children: [{ thread: child, title: "Run the tests", approval: approval("1") }],
+      plan,
+    };
+    expect(homeOpenRequests(input)).toMatchObject([
+      { kind: "approval", key: "mac:lead:1", thread: lead, child: null },
+      {
+        kind: "approval",
+        key: "mini:subagent:1",
+        thread: child,
+        child: { title: "Run the tests" },
+      },
+      { kind: "plan", key: "mac:lead:p", thread: lead, child: null },
+    ]);
+    expect(homeOpenRequests({ ...input, pending: null, children: [], plan: null })).toEqual([]);
   });
 
   it("only ever allows once", () => {
@@ -352,12 +418,33 @@ it("merges rooms and threads with those waiting on top, then the pins as ordered
       { threads: [old, recent], pinned: false },
       { threads: [asks], pinned: false },
     ],
+    NOW,
   );
   expect(
     merged.map((entry) =>
       entry.type === "room" ? entry.card.title : entry.item.threads.map((item) => item.id).join(),
     ),
   ).toEqual(["asks", "pinned-old", "pinned-new", "old,recent", "Covers"]);
+});
+
+it("puts a room on top while a member's plan waits, until the user puts it away", () => {
+  const plan = (overrides: Partial<EnvironmentThreadShell> = {}) =>
+    thread("planner", {
+      ...finishedRun(at(3)),
+      interactionMode: "plan",
+      hasActionableProposedPlan: true,
+      ...overrides,
+    });
+  const first = (member: EnvironmentThreadShell) => {
+    const recent = { threads: [thread("recent", { latestUserMessageAt: at(9) })], pinned: false };
+    return mergeHomeConversations([room("Covers", [thread("lead"), member])], [recent], NOW)[0]!
+      .type;
+  };
+  expect(first(plan())).toBe("room");
+  expect(first(plan({ settledOverride: "settled" }))).toBe("threads");
+  expect(first(plan({ snoozedAt: at(4), snoozedUntil: "2026-01-03T09:00:00.000Z" }))).toBe(
+    "threads",
+  );
 });
 
 it("reads the first line that says something out of a message", () => {

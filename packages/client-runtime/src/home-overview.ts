@@ -9,7 +9,7 @@ import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy
 import type { RoomId } from "@t3tools/contracts/room";
 import * as DateTime from "effect/DateTime";
 
-import { roomCardSeats, type RoomCard } from "./room-inbox.ts";
+import { roomCardSeats, type RoomCard, type RoomCardSeat } from "./room-inbox.ts";
 import { resolveThreadWorkingStartedAt, type EnvironmentThreadShell } from "./state/models.ts";
 import type {
   ChildThreadApproval,
@@ -282,34 +282,43 @@ export function projectHomeOverview(input: {
   };
 }
 
-/** What the user did with a request here, until its machine reports the same. */
+/** A request the user dealt with here, kept until its machine reports the same. */
 export interface HomeAnswer {
-  /** The `HomeActiveRequest` key answered. */
-  readonly requestKey: string;
-  readonly request: HomeRequestKind | null;
+  /** The waiting entry the request was answered on. */
+  readonly entryKey: string;
   /** The thread goes on with its work. */
   readonly resumes: boolean;
 }
 
+/** All a client knows of what one waiting entry asks. */
+export interface HomeEntryRequests {
+  /** From `homeOpenRequests`; empty while the thread is not loaded. */
+  readonly requests: ReadonlyArray<HomeActiveRequest>;
+  /** From `homeNamedRequestKeys`. */
+  readonly named: ReadonlyArray<string>;
+}
+
 /**
- * Takes requests answered on this client out of the waiting list before their machines catch up.
- * `activeRequestKeys` has the request each thread now shows, so a thread that asks again waits.
+ * Takes entries off the waiting list once everything they ask was answered on this client, ahead
+ * of their machines. One answer never hides another request, such as the next one of a subagent.
  */
 export function applyHomeAnswers(
   overview: HomeOverview,
+  /** By request key; see `homeAnswerKeys`. */
   answers: ReadonlyMap<string, HomeAnswer>,
-  activeRequestKeys: ReadonlyMap<string, string>,
+  known: ReadonlyMap<string, HomeEntryRequests>,
 ): HomeOverview {
-  const answered = (entry: HomeWaitingEntry) => {
-    const answer = answers.get(entry.key);
-    if (answer === undefined || answer.request !== entry.request) return null;
-    const active = activeRequestKeys.get(entry.key);
-    return active === undefined || active === answer.requestKey ? answer : null;
+  const answersOf = (entry: HomeWaitingEntry): ReadonlyArray<HomeAnswer> | null => {
+    const asks = known.get(entry.key);
+    if (asks === undefined) return null;
+    const keys = new Set([...asks.requests.map((request) => request.key), ...asks.named]);
+    const given = [...keys].flatMap((key) => answers.get(key) ?? []);
+    return keys.size > 0 && given.length === keys.size ? given : null;
   };
-  const waiting = overview.waiting.filter((entry) => answered(entry) === null);
+  const waiting = overview.waiting.filter((entry) => answersOf(entry) === null);
   if (waiting.length === overview.waiting.length) return overview;
   const resumed = overview.waiting.flatMap((entry): HomeRunningEntry[] =>
-    entry.thread !== null && answered(entry)?.resumes
+    entry.thread !== null && answersOf(entry)?.some((answer) => answer.resumes)
       ? [
           {
             key: entry.key,
@@ -343,11 +352,13 @@ export function homeJustCleared(
   );
 }
 
-/** The one request a home card answers, with the thread its answer has to reach. */
+/** A request a home card answers, with the thread its answer has to reach. */
 export type HomeActiveRequest = {
   /** Unique across machines and threads, as a `createRequestGate` key. */
   readonly key: string;
   readonly thread: ScopedThreadRef;
+  /** Set when a thread the entry handed work to asks, maybe on another machine. */
+  readonly child: { readonly title: string } | null;
 } & (
   | { readonly kind: "approval"; readonly approval: ThreadPendingApproval }
   | { readonly kind: "question"; readonly question: ThreadPendingUserInput }
@@ -374,7 +385,18 @@ export function activeProposedPlan(
   return written?.type === "proposed_plan" ? { planId: plan.id, markdown: written.markdown } : null;
 }
 
-export function homeActiveRequest(input: {
+const requestKey = (thread: ScopedThreadRef, requestId: string) =>
+  `${thread.environmentId}:${thread.threadId}:${requestId}`;
+
+// A shell says that a plan is ready and which run wrote it, but not which plan.
+const planRunKey = (thread: EnvironmentThreadShell) =>
+  requestKey(
+    { environmentId: thread.environmentId, threadId: thread.id },
+    `plan-of:${thread.latestRun?.runId}`,
+  );
+
+/** What a loaded thread and its subagents ask, in the order a card goes through it. */
+export function homeOpenRequests(input: {
   readonly thread: ScopedThreadRef;
   /** Null while the thread's requests are not loaded. */
   readonly pending: PendingThreadRequests | null;
@@ -382,29 +404,74 @@ export function homeActiveRequest(input: {
   readonly children: ReadonlyArray<ChildThreadApproval>;
   /** Set only while the plan is what the thread waits for. */
   readonly plan: HomeProposedPlan | null;
-}): HomeActiveRequest | null {
-  const keyOf = (thread: ScopedThreadRef, requestId: string) =>
-    `${thread.environmentId}:${thread.threadId}:${requestId}`;
-  const { thread, pending } = input;
-  const approval = pending?.approvals[0];
-  if (approval) {
-    return { kind: "approval", key: keyOf(thread, approval.requestId), thread, approval };
-  }
-  const question = pending?.userInputs[0];
-  if (question) {
-    return { kind: "question", key: keyOf(thread, question.requestId), thread, question };
-  }
-  const child = input.children[0];
-  if (child) {
-    return {
-      kind: "approval",
-      key: keyOf(child.thread, child.approval.requestId),
-      thread: child.thread,
-      approval: child.approval,
-    };
-  }
-  const { plan } = input;
-  return plan ? { kind: "plan", key: keyOf(thread, plan.planId), thread, plan } : null;
+}): ReadonlyArray<HomeActiveRequest> {
+  const { thread, pending, plan } = input;
+  return [
+    ...(pending?.approvals ?? []).map((approval) => ({
+      kind: "approval" as const,
+      key: requestKey(thread, approval.requestId),
+      thread,
+      child: null,
+      approval,
+    })),
+    ...(pending?.userInputs ?? []).map((question) => ({
+      kind: "question" as const,
+      key: requestKey(thread, question.requestId),
+      thread,
+      child: null,
+      question,
+    })),
+    ...input.children.map(({ thread: asking, title, approval }) => ({
+      kind: "approval" as const,
+      key: requestKey(asking, approval.requestId),
+      thread: asking,
+      child: { title },
+      approval,
+    })),
+    ...(plan
+      ? [
+          {
+            kind: "plan" as const,
+            key: requestKey(thread, plan.planId),
+            thread,
+            child: null,
+            plan,
+          },
+        ]
+      : []),
+  ];
+}
+
+/**
+ * Keys of what the shells say a thread waits for, its own requests and those of `children`, the
+ * subagents below it that ask. They cover what is not loaded. A key without a request to answer
+ * here, such as a guest's message, matches no answer.
+ */
+export function homeNamedRequestKeys(
+  thread: EnvironmentThreadShell,
+  children: ReadonlyArray<EnvironmentThreadShell>,
+): ReadonlyArray<string> {
+  const keyOf = (shell: EnvironmentThreadShell, id: string) =>
+    requestKey({ environmentId: shell.environmentId, threadId: shell.id }, id);
+  return [
+    ...[thread, ...children].flatMap((shell) =>
+      shell.hasPendingApprovals || shell.hasPendingUserInput
+        ? [keyOf(shell, shell.source.pendingRuntimeRequest?.id ?? "unnamed")]
+        : [],
+    ),
+    ...((thread.pendingGuestMessageCount ?? 0) > 0 ? [keyOf(thread, "guest")] : []),
+    ...(homeRequest(thread) === "plan" ? [planRunKey(thread)] : []),
+  ];
+}
+
+/** Every key an answer to `request` settles, for `applyHomeAnswers`. */
+export function homeAnswerKeys(
+  entry: HomeWaitingEntry,
+  request: HomeActiveRequest,
+): ReadonlyArray<string> {
+  return request.kind === "plan" && entry.thread !== null
+    ? [request.key, planRunKey(entry.thread)]
+    : [request.key];
 }
 
 /** What a yes and a no on the home card may send. A yes covers this one request, never a rule. */
@@ -439,6 +506,18 @@ export function homeResultSeenAt(thread: EnvironmentThreadShell): string {
     : thread.updatedAt;
 }
 
+/** Whether a room member asks for something the user did not put off. Its tone leaves out plans. */
+export function seatNeedsUser(seat: RoomCardSeat, now: string): boolean {
+  const { thread } = seat;
+  if (thread === null) return seat.tone === "attention";
+  if (effectiveSnoozed(thread, { now })) return false;
+  const request = homeRequest(thread);
+  return request !== null && !(request === "plan" && thread.settledOverride === "settled");
+}
+
+export const roomNeedsUser = (card: RoomCard, now: string): boolean =>
+  roomCardSeats(card).some((seat) => seatNeedsUser(seat, now));
+
 export type HomeConversation<T> =
   | { readonly type: "room"; readonly card: RoomCard }
   | { readonly type: "threads"; readonly item: T };
@@ -449,11 +528,15 @@ export type HomeConversation<T> =
  */
 export function mergeHomeConversations<
   T extends { readonly threads: ReadonlyArray<EnvironmentThreadShell>; readonly pinned: boolean },
->(cards: ReadonlyArray<RoomCard>, items: ReadonlyArray<T>): ReadonlyArray<HomeConversation<T>> {
+>(
+  cards: ReadonlyArray<RoomCard>,
+  items: ReadonlyArray<T>,
+  now: string,
+): ReadonlyArray<HomeConversation<T>> {
   const ranked = [
     ...cards.map((card) => ({
       conversation: { type: "room" as const, card },
-      rank: card.status === "attention" ? 0 : 2,
+      rank: roomNeedsUser(card, now) ? 0 : 2,
       activityMs: card.latestActivityMs,
     })),
     ...items.map((item) => ({

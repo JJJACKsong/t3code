@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/relative-time";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
@@ -19,7 +20,7 @@ import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import type { PendingQueuedTask } from "../../../state/use-pending-new-tasks";
-import { AskCard, useWaitingLine, type ReplyTarget } from "./AskCard";
+import { AskCard, entryName, useWaitingLine, type ReplyTarget } from "./AskCard";
 import type { FullText } from "./FullTextSheet";
 import { HomeHero } from "./HomeHero";
 import { HomeRow, ProgressWave, ROW_GAP, SectionTitle } from "./HomeRow";
@@ -52,7 +53,7 @@ export interface NowPageProps {
   readonly onOpen: (entry: HomeWaitingEntry | HomeRunningEntry | HomeFinishedEntry) => void;
   readonly onOpenUnsent: (task: PendingQueuedTask) => void;
   readonly onOpenEnvironments: () => void;
-  readonly onPutAway: (thread: EnvironmentThreadShell) => void;
+  readonly onOpenThread: (thread: ScopedThreadRef) => void;
   readonly onSeen: (entry: HomeFinishedEntry) => void;
   readonly onReply: (target: ReplyTarget) => void;
   readonly onShowText: (content: FullText) => void;
@@ -83,11 +84,17 @@ export function NowPage(props: NowPageProps) {
 function NowContent(props: NowPageProps) {
   const gt = useGT();
   const { arrival, overview, requests, results, unsent } = props;
-  const [limits, setLimits] = useState({ running: PAGE_ROWS, results: PAGE_ROWS });
+  const [limits, setLimits] = useState({
+    waiting: PAGE_ROWS,
+    running: PAGE_ROWS,
+    results: PAGE_ROWS,
+  });
   const slide = (index: number) => (arrival === null ? undefined : slideIn(arrival, index));
   const cards = overview.waiting.filter((entry) => requests.requests.has(entry.key));
   const cardKeys = new Set(cards.map((entry) => entry.key));
-  const rest = overview.waiting.filter((entry) => !cardKeys.has(entry.key));
+  const others = overview.waiting.filter((entry) => !cardKeys.has(entry.key));
+  const rest = others.slice(0, limits.waiting);
+  const hiddenWaiting = others.length - rest.length;
   const running = overview.running.slice(0, limits.running);
   const shownResults = results.slice(0, limits.results);
   const hiddenRunning = overview.running.length - running.length;
@@ -105,15 +112,13 @@ function NowContent(props: NowPageProps) {
           key={entry.key}
           entry={entry}
           requests={requests}
-          link={props.machineLink(
-            requests.requests.get(entry.key)?.request?.thread.environmentId ?? entry.environmentId,
-          )}
-          machine={props.machineName(entry.environmentId)}
+          machineName={props.machineName}
+          machineLink={props.machineLink}
           showsMachine={showsMachine}
           nowMs={props.nowMs}
           entering={slide(1 + index)}
           onOpen={() => props.onOpen(entry)}
-          onPutAway={props.onPutAway}
+          onOpenThread={props.onOpenThread}
           onReply={props.onReply}
           onShowText={props.onShowText}
         />
@@ -132,6 +137,12 @@ function NowContent(props: NowPageProps) {
             />
           ))}
         </Animated.View>
+      ) : null}
+      {hiddenWaiting > 0 ? (
+        <ShowMore
+          count={hiddenWaiting}
+          onPress={() => setLimits({ ...limits, waiting: limits.waiting + PAGE_ROWS })}
+        />
       ) : null}
       {running.length + unsent.length > 0 ? (
         <>
@@ -315,7 +326,7 @@ function WaitingRow(props: {
   readonly onPress: () => void;
 }) {
   const { entry } = props;
-  const line = useWaitingLine(entry, props.nowMs, props.machine);
+  const line = useWaitingLine(entryName(entry), props.machine, entry.sinceMs, props.nowMs);
   return (
     <HomeRow
       tone="accent"

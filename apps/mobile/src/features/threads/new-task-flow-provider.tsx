@@ -39,6 +39,7 @@ import {
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { newTaskSendingAtom } from "../../state/new-task-sends";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -230,7 +231,8 @@ type NewTaskFlowContextValue = {
   ) => number;
   readonly removeAttachment: (imageId: string) => void;
   readonly clearAttachments: () => void;
-  readonly setSubmitting: (value: boolean) => void;
+  /** Binds the draft to the flow and drops a machine switch still waiting, as a send begins. */
+  readonly holdForSend: () => void;
   readonly loadBranches: () => void;
   readonly setRuntimeMode: (value: RuntimeMode) => void;
   readonly setSelectedModelOptions: (
@@ -312,7 +314,6 @@ export function NewTaskFlowProvider(
     environmentId: selectedEnvironmentIdOverride,
     projectKey: selectedProjectKey,
     draftKey: activeDraftKey,
-    submitting,
     expandedProvider,
   } = flowState;
   // Continuations read the flow at use time, with the route's draft applied.
@@ -384,6 +385,7 @@ export function NewTaskFlowProvider(
   // A bound draft keeps its content while it waits for its project to be picked again.
   const selectedProjectDraftKey =
     selectedProject || routeDraftAwaitsProject ? activeDraftKey : null;
+  const submitting = useAtomValue(newTaskSendingAtom(selectedProjectDraftKey ?? ""));
   const activePendingKey =
     props.active === false
       ? null
@@ -1047,13 +1049,10 @@ export function NewTaskFlowProvider(
     appendAttachments,
     removeAttachment,
     clearAttachments,
-    setSubmitting: (value: boolean) => {
-      // A send takes the draft as it is, so a machine switch still waiting is dropped.
-      if (value) {
-        latestSwitchRef.current = null;
-        setSwitchingToEnvironmentId(null);
-      }
-      updateFlow({ submitting: value });
+    holdForSend: () => {
+      latestSwitchRef.current = null;
+      setSwitchingToEnvironmentId(null);
+      updateFlow({});
     },
     loadBranches,
     setRuntimeMode,

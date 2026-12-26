@@ -19,19 +19,26 @@ import type { HomeRequests } from "./useHomeRequests";
 
 type QuestionRequest = Extract<HomeActiveRequest, { kind: "question" }>;
 
-/** Types an answer in the user's own words. The text stays until it was sent. */
+interface ReplyDraft {
+  readonly text: string;
+  /** Why the last try did not go out. */
+  readonly failure: string | null;
+}
+
+/**
+ * Types an answer in the user's own words. The text stays until it was sent. A reply can still be
+ * on its way when the sheet opens for another request, so its outcome only touches its own.
+ */
 export function ReplySheet(props: {
   readonly target: ReplyTarget | null;
   readonly open: boolean;
   readonly requests: HomeRequests;
   readonly onClose: () => void;
+  readonly onSent: (target: ReplyTarget) => void;
 }) {
   const gt = useGT();
   const { target, requests } = props;
-  const [texts, setTexts] = useState<Readonly<Record<string, string>>>({});
-  const [failure, setFailure] = useState<{ readonly key: string; readonly text: string } | null>(
-    null,
-  );
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, ReplyDraft>>(() => new Map());
   const answers = useAtomValue(userInputDraftsByRequestKeyAtom);
   const request = target?.request;
   const key = request?.key ?? "";
@@ -43,12 +50,12 @@ export function ReplySheet(props: {
     request?.kind === "question" && question
       ? (seedUserInputDraftAnswers([question], answers[draftKeyOf(request)] ?? {})[question.id]
           ?.customAnswer ?? "")
-      : (texts[key] ?? "");
+      : (drafts.get(key)?.text ?? "");
   const change = (value: string) => {
     if (request?.kind === "question" && question) {
       setUserInputDraftCustomAnswer(draftKeyOf(request), question, value);
     } else {
-      setTexts({ ...texts, [key]: value });
+      setDrafts((current) => new Map(current).set(key, { text: value, failure: null }));
     }
   };
   const several = request?.kind === "question" && request.question.questions.length > 1;
@@ -60,27 +67,30 @@ export function ReplySheet(props: {
       props.onClose();
       return;
     }
-    setFailure(null);
+    const settle = (failure: string | null) =>
+      setDrafts((current) =>
+        new Map(current).set(key, { text: current.get(key)?.text ?? "", failure }),
+      );
+    settle(null);
     const result = await (request.kind === "question"
       ? requests.answer(target.entry, request)
       : request.kind === "approval"
         ? requests.decide(target.entry, request, "decline", text.trim())
         : requests.answerPlan(target.entry, request, text.trim()));
     if (result === "sent") {
-      setTexts({ ...texts, [key]: "" });
-      props.onClose();
+      setDrafts((current) => new Map([...current].filter(([other]) => other !== key)));
+      props.onSent(target);
     } else if (result !== "busy") {
-      setFailure({
-        key,
-        text:
-          result === "resolved"
-            ? gt`This was already dealt with somewhere else.`
-            : result === "offline"
-              ? gt`Not connected to that machine. Your text is kept.`
-              : gt`It did not go through. Your text is kept, try again.`,
-      });
+      settle(
+        result === "resolved"
+          ? gt`This was already dealt with somewhere else.`
+          : result === "offline"
+            ? gt`Not connected to that machine. Your text is kept.`
+            : gt`It did not go through. Your text is kept, try again.`,
+      );
     }
   };
+  const failure = drafts.get(key)?.failure ?? null;
   const title =
     question?.question ??
     (request?.kind === "plan"
@@ -97,7 +107,7 @@ export function ReplySheet(props: {
         accessibilityLabel={gt`Your answer`}
         onChangeText={change}
       />
-      {failure?.key === key ? <SheetError>{failure.text}</SheetError> : null}
+      {failure === null ? null : <SheetError>{failure}</SheetError>}
       <SheetAction
         label={
           several

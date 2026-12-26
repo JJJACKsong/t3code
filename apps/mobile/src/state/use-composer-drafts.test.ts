@@ -186,7 +186,8 @@ import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
-import { threadOutboxManager } from "./thread-outbox";
+import { newTaskSendingAtom, sendNewTaskDraft } from "./new-task-sends";
+import { threadOutboxManager, type QueuedThreadMessage } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
   removeComposerDraftAttachment,
@@ -1447,6 +1448,44 @@ describe("mobile composer drafts", () => {
     clearComposerDraftContent(first, { clearModelSelection: true, clearWorkspaceSelection: true });
     expect(appAtomRegistry.get(composerDraftsAtom)[first]).toBeUndefined();
     expect(getComposerDraftSnapshot(second).text).toBe("second idea");
+  });
+
+  it("sends a new task once however many screens show it, and keeps words added on the way", async () => {
+    const project = {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+    };
+    const key = createNewTaskDraft(project);
+    setComposerDraftText(key, "fix the login");
+    const message = (id: string) =>
+      ({ messageId: MessageId.make(id) }) as unknown as QueuedThreadMessage;
+    let land = () => {};
+    const queued: QueuedThreadMessage[] = [];
+    const enqueue = (item: QueuedThreadMessage) => {
+      queued.push(item);
+      return new Promise<void>((resolve) => {
+        land = resolve;
+      });
+    };
+    const first = sendNewTaskDraft(key, message("first"), enqueue);
+    expect(appAtomRegistry.get(newTaskSendingAtom(key))).toBe(true);
+    // The sheet was closed and opened again, and sent once more.
+    expect(await sendNewTaskDraft(key, message("second"), enqueue)).toBe(false);
+    setComposerDraftText(key, "fix the login\nand the signup");
+    land();
+    expect(await first).toBe(true);
+    expect(queued.map((item) => item.messageId)).toEqual(["first"]);
+    expect(getComposerDraftSnapshot(key)).toMatchObject({ text: "and the signup", project });
+
+    const failing = sendNewTaskDraft(key, message("third"), async () => {
+      throw new Error("disk full");
+    });
+    await expect(failing).rejects.toThrow("disk full");
+    expect(getComposerDraftSnapshot(key).text).toBe("and the signup");
+    const last = sendNewTaskDraft(key, message("fourth"), enqueue);
+    land();
+    expect(await last).toBe(true);
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
   });
 
   it("retargets a new-task draft to another project, keeping only a pull request workspace", () => {

@@ -3,13 +3,17 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   activeProposedPlan,
   applyHomeAnswers,
-  homeActiveRequest,
+  homeAnswerKeys,
+  homeNamedRequestKeys,
+  homeOpenRequests,
   type HomeActiveRequest,
   type HomeAnswer,
+  type HomeEntryRequests,
   type HomeOverview,
   type HomeWaitingEntry,
 } from "@t3tools/client-runtime/home-overview";
 import { createRequestGate, type RequestAvailability } from "@t3tools/client-runtime/request-gate";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   questionAnswerModel,
@@ -36,6 +40,7 @@ import { readEnvironmentScope } from "../../../state/session";
 import {
   childThreadApprovalsAtom,
   environmentThreadDetails,
+  environmentThreadShells,
   threadEnvironment,
   unconfirmedEnvironmentAtom,
 } from "../../../state/threads";
@@ -53,8 +58,15 @@ const ANSWERABLE = 3;
 const gate = createRequestGate();
 
 type LoadKey = readonly [EnvironmentId, ThreadId, boolean];
+interface LoadedThread {
+  readonly loaded: boolean;
+  readonly requests: ReadonlyArray<HomeActiveRequest>;
+  /** The subagents below it that ask, whose own requests may not be loaded. */
+  readonly asking: ReadonlyArray<EnvironmentThreadShell>;
+}
 export interface LoadedHomeRequest {
   readonly loaded: boolean;
+  /** What the card asks now: the first request not answered here. */
   readonly request: HomeActiveRequest | null;
 }
 
@@ -72,7 +84,7 @@ const homeRequestsAtom = Atom.family((key: string) => {
     },
   );
   return Atom.make(
-    (get): ReadonlyMap<string, LoadedHomeRequest> =>
+    (get): ReadonlyMap<string, LoadedThread> =>
       new Map(
         threads.map(({ thread, plan }) => {
           const pending = get(environmentThreadDetails.pendingRequestsAtom(thread));
@@ -80,12 +92,21 @@ const homeRequestsAtom = Atom.family((key: string) => {
             `${thread.environmentId}:${thread.threadId}`,
             {
               loaded: pending !== null,
-              request: homeActiveRequest({
+              requests: homeOpenRequests({
                 thread,
                 pending,
                 children: get(childThreadApprovalsAtom(thread)),
                 plan: plan === null ? null : get(plan),
               }),
+              // The list keeps its rows while only their request changes, so each is read by itself.
+              asking: get(environmentThreadShells.childThreadInputsAtom(thread)).map(
+                (child) =>
+                  get(
+                    environmentThreadShells.threadShellAtom(
+                      scopeThreadRef(child.environmentId, child.id),
+                    ),
+                  ) ?? child,
+              ),
             },
           ] as const;
         }),
@@ -123,23 +144,34 @@ function availability(request: HomeActiveRequest): RequestAvailability {
 
 /**
  * The requests behind the first waiting entries, and the ways to answer them. Every answer goes to
- * the thread and machine the request itself names, whatever the page shows by then.
+ * the request it was given to, in the thread and on the machine that request names, whatever the
+ * page shows by then; one that is gone is not sent.
  */
-export function useHomeRequests(overview: HomeOverview) {
+export function useHomeRequests(
+  overview: HomeOverview,
+  options: {
+    /** While false nothing new loads, and answers on their way still count. */
+    readonly shown: boolean;
+    readonly settleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
+  },
+) {
   const [answers, setAnswers] = useState<ReadonlyMap<string, HomeAnswer>>(() => new Map());
   // The message each thread showed when the user let it go on; the next one replaces the note.
   const [nods, setNods] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   const waitingKeys = new Set(overview.waiting.map((entry) => entry.key));
-  if ([...answers.keys()].some((key) => !waitingKeys.has(key))) {
-    setAnswers(new Map([...answers].filter(([key]) => waitingKeys.has(key))));
+  if ([...answers.values()].some((answer) => !waitingKeys.has(answer.entryKey))) {
+    setAnswers(new Map([...answers].filter(([, answer]) => waitingKeys.has(answer.entryKey))));
   }
 
+  const answeredEntries = new Set([...answers.values()].map((answer) => answer.entryKey));
   const loadable = overview.waiting.filter((entry) => entry.thread !== null);
   const loading = [
-    ...loadable.filter((entry) => answers.has(entry.key)),
-    ...loadable.filter((entry) => !answers.has(entry.key)).slice(0, ANSWERABLE),
+    ...loadable.filter((entry) => answeredEntries.has(entry.key)),
+    ...(options.shown
+      ? loadable.filter((entry) => !answeredEntries.has(entry.key)).slice(0, ANSWERABLE)
+      : []),
   ];
-  const requests = useAtomValue(
+  const threads = useAtomValue(
     homeRequestsAtom(
       JSON.stringify(
         loading.map((entry) => [entry.environmentId, entry.threadId, entry.request === "plan"]),
@@ -170,12 +202,13 @@ export function useHomeRequests(overview: HomeOverview) {
   ) => {
     const result = await gate.submit(request.key, () => availability(request), send);
     if (result === "sent" || result === "resolved") {
-      setAnswers((current) =>
-        new Map(current).set(entry.key, {
-          requestKey: request.key,
-          request: entry.request,
-          resumes: result === "sent" && resumes,
-        }),
+      const answer = { entryKey: entry.key, resumes: result === "sent" && resumes };
+      setAnswers(
+        (current) =>
+          new Map([
+            ...current,
+            ...homeAnswerKeys(entry, request).map((key) => [key, answer] as const),
+          ]),
       );
     }
     if (result === "sent" && resumes) {
@@ -291,11 +324,40 @@ export function useHomeRequests(overview: HomeOverview) {
     });
   };
 
-  const activeKeys = new Map(
-    [...requests].flatMap(([key, { request }]) => (request ? [[key, request.key] as const] : [])),
+  /** Takes a plan off the page without an answer. */
+  const putPlanAway = async (
+    entry: HomeWaitingEntry,
+    request: Extract<HomeActiveRequest, { kind: "plan" }>,
+  ) => {
+    if (entry.thread !== null && availability(request) === "live") {
+      await options.settleThread(entry.thread);
+    }
+  };
+
+  const known = new Map(
+    loading.flatMap((entry): ReadonlyArray<readonly [string, HomeEntryRequests]> => {
+      const thread = threads.get(entry.key);
+      return thread && entry.thread
+        ? [
+            [
+              entry.key,
+              {
+                requests: thread.requests,
+                named: homeNamedRequestKeys(entry.thread, thread.asking),
+              },
+            ],
+          ]
+        : [];
+    }),
+  );
+  const requests = new Map(
+    [...threads].map(([key, { loaded, requests: open }]): [string, LoadedHomeRequest] => [
+      key,
+      { loaded, request: open.find((item) => !answers.has(item.key)) ?? open[0] ?? null },
+    ]),
   );
   return {
-    overview: applyHomeAnswers(overview, answers, activeKeys),
+    overview: applyHomeAnswers(overview, answers, known),
     nods,
     requests,
     states,
@@ -303,6 +365,7 @@ export function useHomeRequests(overview: HomeOverview) {
     answer,
     dismiss,
     answerPlan,
+    putPlanAway,
   };
 }
 

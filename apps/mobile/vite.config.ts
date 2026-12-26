@@ -64,6 +64,7 @@ const reactTests = [
   "src/features/taskboard/TaskboardScreen.test.tsx",
   "src/features/home/home-list-options.test.tsx",
   "src/features/home/home-route-visibility.test.tsx",
+  "src/features/home/phone/answering.test.tsx",
   "src/i18n/I18nProvider.test.tsx",
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",
   "src/features/devices/device-stream.browser.test.ts",

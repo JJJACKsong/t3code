@@ -1,5 +1,5 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { homeRequest, messageHeadline } from "@t3tools/client-runtime/home-overview";
+import { homeRequest, messageHeadline, seatNeedsUser } from "@t3tools/client-runtime/home-overview";
 import {
   roomCardSeats,
   type RoomCard,
@@ -195,16 +195,17 @@ const activityOf = (seat: RoomCardSeat) =>
   (seat.thread && resolveThreadActivityTimestamp(seat.thread)) ?? "";
 
 /** The seat a room's line speaks for: one that waits, else the one that moved last. */
-function speakingSeat(card: RoomCard): RoomCardSeat {
+function speakingSeat(card: RoomCard, now: string): RoomCardSeat {
   const seats = roomCardSeats(card);
   return (
-    seats.find((seat) => seat.tone === "attention") ??
+    seats.find((seat) => seatNeedsUser(seat, now)) ??
     seats.reduce((latest, seat) => (activityOf(seat) > activityOf(latest) ? seat : latest))
   );
 }
 
 export const ChatRoomRow = memo(function ChatRoomRow(props: {
   readonly card: RoomCard;
+  readonly now: string;
   readonly timeLabel: string;
   readonly cardGroupPosition: ThreadListCardGroupPosition;
   readonly onOpen: (card: RoomCard) => void;
@@ -213,14 +214,14 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
   const gt = useGT();
   const colors = usePhoneColors();
   const { card } = props;
-  const seat = speakingSeat(card);
+  const seat = speakingSeat(card, props.now);
   const said = messageHeadline(seat.thread?.source.latestVisibleMessage?.text ?? "");
   const detail = !said
     ? card.projectTitles.join(" · ")
     : seat.name
       ? gt`${{ name: seat.name }}: ${{ text: said }}`
       : said;
-  const waits = card.status === "attention";
+  const waits = seatNeedsUser(seat, props.now);
   const time =
     card.status === "paused"
       ? gt({ context: "room status" })`Paused`

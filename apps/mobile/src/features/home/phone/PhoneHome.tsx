@@ -17,6 +17,7 @@ import { scopedProjectKey } from "../../../lib/scopedEntities";
 import type { QueuedThreadMessage } from "../../../state/thread-outbox";
 import { useDefaultTaskboardEnvironmentId } from "../../../state/taskboard";
 import { useThreadListOnScreen } from "../../../state/threads";
+import { getComposerDraftSnapshot } from "../../../state/use-composer-drafts";
 import { reviewPrompt } from "../../app-store/reviewPrompt";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import {
@@ -43,14 +44,15 @@ import { NowPage } from "./NowPage";
 import { MoreButton, PhoneHeader } from "./PhoneHeader";
 import { PHONE_TABS, PhoneTabBar, usePhoneTabBarClearance, type PhoneTab } from "./PhoneTabBar";
 import { usePhoneColors } from "./phoneTheme";
-import { openQuickTask, type QuickTask } from "./quickTask";
+import { continueQuickTask, openQuickTask, type QuickTask } from "./quickTask";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
 import { useHomeOverview } from "./useHomeOverview";
 import { useHomeRequests } from "./useHomeRequests";
 import { useHomeResults } from "./useHomeResults";
 
-type Sheet = "more" | "filter" | "task" | "reply" | "text";
+/** A reply sheet is the request it answers, so a late outcome cannot close the next one. */
+type Sheet = "more" | "filter" | "task" | "text" | ReplyTarget;
 
 interface Page {
   /** Folders open from the More sheet and belong to no tab. */
@@ -84,7 +86,13 @@ export function PhoneHome() {
     arrival: null,
   }));
   const [searchOpen, setSearchOpen] = useState(query !== "");
-  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [sheet, setSheetState] = useState<Sheet | null>(null);
+  // Sends finish long after the render that started them, so they ask what is open by then.
+  const openSheet = useRef<Sheet | null>(null);
+  const setSheet = (next: Sheet | null) => {
+    openSheet.current = next;
+    setSheetState(next);
+  };
   const [reply, setReply] = useState<ReplyTarget | null>(null);
   const [fullText, setFullText] = useState<FullText | null>(null);
   const [task, setTask] = useState<QuickTask | null>(null);
@@ -110,7 +118,10 @@ export function PhoneHome() {
   });
   const environmentId = source.selectedEnvironmentId;
   const { overview: live, environments, nowMs } = useHomeOverview(visible, environmentId);
-  const requests = useHomeRequests(live);
+  const requests = useHomeRequests(live, {
+    shown: page.name === "now",
+    settleThread: source.actions.settleThread,
+  });
   const { overview } = requests;
   const { results, markSeen } = useHomeResults(overview.finished);
   const taskboardEnvironmentId = useDefaultTaskboardEnvironmentId(environmentId);
@@ -196,9 +207,15 @@ export function PhoneHome() {
     setTask(openQuickTask(task, source.projects));
     setSheet("task");
   };
-  const taskSent = (message: QueuedThreadMessage) => {
-    closeSheet();
+  const taskSent = (sent: QuickTask, message: QueuedThreadMessage) => {
     setLaunchedKey(`${message.environmentId}:${message.threadId}`);
+    // Closed while the task was still on its way: the user went on to something else.
+    if (openSheet.current !== "task") return;
+    if (sent.draftId !== null && getComposerDraftSnapshot(sent.draftId).project) {
+      setTask(continueQuickTask(sent));
+      return;
+    }
+    closeSheet();
     if (environmentId !== null && environmentId !== message.environmentId) changeEnvironment(null);
     showPage("now");
   };
@@ -321,11 +338,16 @@ export function PhoneHome() {
                       onOpen={open}
                       onOpenUnsent={source.openPendingTask}
                       onOpenEnvironments={openEnvironments}
-                      onPutAway={(thread) => void source.actions.settleThread(thread)}
+                      onOpenThread={(thread) =>
+                        source.openThread({
+                          environmentId: String(thread.environmentId),
+                          threadId: String(thread.threadId),
+                        })
+                      }
                       onSeen={(entry) => void markSeen(entry)}
                       onReply={(target) => {
                         setReply(target);
-                        setSheet("reply");
+                        setSheet(target);
                       }}
                       onShowText={(content) => {
                         setFullText(content);
@@ -401,10 +423,13 @@ export function PhoneHome() {
           }}
         />
         <ReplySheet
-          open={sheet === "reply"}
+          open={reply !== null && sheet === reply}
           target={reply}
           requests={requests}
           onClose={closeSheet}
+          onSent={(target) => {
+            if (openSheet.current === target) closeSheet();
+          }}
         />
         <FullTextSheet open={sheet === "text"} content={fullText} onClose={closeSheet} />
       </View>

@@ -2410,6 +2410,32 @@ export function clearComposerDraftContent(
   }
 }
 
+/**
+ * Leaves in a draft only what was added after `sent` went out, with the settings it was written
+ * under. False when nothing was. Text the user changed instead of continuing stays whole.
+ */
+export function keepComposerDraftAdditions(draftKey: string, sent: ComposerDraft): boolean {
+  const draft = getComposerDraftSnapshot(draftKey);
+  const continued = draft.text.startsWith(sent.text);
+  const text = continued ? draft.text.slice(sent.text.length).trimStart() : draft.text;
+  const sentIds = new Set(sent.attachments.map((attachment) => attachment.id));
+  const attachments = continued
+    ? draft.attachments.filter((attachment) => !sentIds.has(attachment.id))
+    : draft.attachments;
+  if (text.trim() === "" && attachments.length === 0) return false;
+  if (!continued) return true;
+  markComposerDraftReset(draftKey);
+  updateComposerDrafts((current) =>
+    withComposerDraft(current, draftKey, {
+      ...draft,
+      text,
+      attachments,
+      context: referencedComposerContext(text, draft.context),
+    }),
+  );
+  return true;
+}
+
 export function clearComposerDraft(
   draftKey: string,
   options?: { readonly deferAttachmentCleanup?: boolean },

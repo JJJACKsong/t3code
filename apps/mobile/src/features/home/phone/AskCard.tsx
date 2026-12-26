@@ -12,10 +12,12 @@ import {
   pushHooksApprovalRows,
   type ThreadPendingApproval,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
 import { useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
 import { Pressable } from "react-native";
 import Animated, { type EntryExitAnimationFunction } from "react-native-reanimated";
 
@@ -40,15 +42,14 @@ export interface ReplyTarget {
 export interface AskCardProps {
   readonly entry: HomeWaitingEntry;
   readonly requests: HomeRequests;
-  readonly link: HomeEnvironmentLink;
-  readonly machine: string;
+  readonly machineName: (environmentId: EnvironmentId) => string;
+  readonly machineLink: (environmentId: EnvironmentId) => HomeEnvironmentLink;
   /** Names the machine on the card, where several are shown together. */
   readonly showsMachine: boolean;
   readonly nowMs: number;
   readonly entering?: EntryExitAnimationFunction;
   readonly onOpen: () => void;
-  /** Takes a plan off the page without an answer. */
-  readonly onPutAway: (thread: EnvironmentThreadShell) => void;
+  readonly onOpenThread: (thread: ScopedThreadRef) => void;
   readonly onReply: (target: ReplyTarget) => void;
   readonly onShowText: (content: FullText) => void;
 }
@@ -58,13 +59,31 @@ export function entryName(entry: HomeWaitingEntry): string {
   return [entry.room.title, entry.room.seatName].filter(Boolean).join(" · ");
 }
 
-export function useWaitingLine(entry: HomeWaitingEntry, nowMs: number, machine: string | null) {
+export function useWaitingLine(
+  name: string,
+  machine: string | null,
+  sinceMs: number | null,
+  nowMs: number,
+) {
   const gt = useGT();
   const m = useMessages();
-  const name = [entryName(entry), machine].filter(Boolean).join(" · ");
-  if (entry.sinceMs === null || nowMs - entry.sinceMs < 60_000) return gt`${{ name }}, just now`;
-  const elapsed = formatElapsedDurationLabel(new Date(entry.sinceMs).toISOString(), nowMs, m);
-  return gt`${{ name }}, waiting ${{ elapsed }}`;
+  const who = [name, machine].filter(Boolean).join(" · ");
+  if (sinceMs === null || nowMs - sinceMs < 60_000) return gt`${{ name: who }}, just now`;
+  const elapsed = formatElapsedDurationLabel(new Date(sinceMs).toISOString(), nowMs, m);
+  return gt`${{ name: who }}, waiting ${{ elapsed }}`;
+}
+
+/**
+ * Whether the card showed another request before and lost it to an answer given elsewhere, so the
+ * user does not take this one for the one they were reading.
+ */
+function useReplacedElsewhere(request: HomeActiveRequest | null, states: HomeRequests["states"]) {
+  const [shown, setShown] = useState({ key: request?.key ?? null, replaced: false });
+  if (request === null || request.key === shown.key) return shown.replaced;
+  const state = shown.key === null ? "sent" : states.get(shown.key);
+  const replaced = state !== "sent" && state !== "sending";
+  setShown({ key: request.key, replaced });
+  return replaced;
 }
 
 /** One thing that waits on the user, with the ways to deal with it right there. */
@@ -74,17 +93,32 @@ export function AskCard(props: AskCardProps) {
   const { entry, requests } = props;
   const loaded = requests.requests.get(entry.key);
   const request = loaded?.request ?? null;
-  const environmentId = request?.thread.environmentId ?? entry.environmentId;
+  // The card speaks for the thread an answer reaches, which may be a subagent on another machine.
+  const { environmentId } = request?.thread ?? entry;
+  const child = request?.child ?? null;
+  const machine = props.machineName(environmentId);
+  const link = props.machineLink(environmentId);
   const permitted = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const state = request ? requests.states.get(request.key) : undefined;
-  const who = useWaitingLine(entry, props.nowMs, props.showsMachine ? props.machine : null);
-  const online = props.link === "live";
+  const elsewhere = environmentId !== entry.environmentId;
+  const who = useWaitingLine(
+    child === null ? entryName(entry) : child.title,
+    props.showsMachine || elsewhere ? machine : null,
+    child !== null && request?.kind === "approval"
+      ? Date.parse(request.approval.createdAt)
+      : entry.sinceMs,
+    props.nowMs,
+  );
+  const replaced = useReplacedElsewhere(request, requests.states);
+  const onOpen = () =>
+    child !== null && request !== null ? props.onOpenThread(request.thread) : props.onOpen();
+  const online = link === "live";
   const sending = state === "sending" || state === "sent";
   const disabled = !online || !permitted || sending;
   const note = !online
-    ? props.link === "syncing"
-      ? gt`Connecting to ${{ machine: props.machine }}…`
-      : gt`${{ machine: props.machine }} is not connected. You can answer once it is back.`
+    ? link === "syncing"
+      ? gt`Connecting to ${{ machine }}…`
+      : gt`${{ machine }} is not connected. You can answer once it is back.`
     : !permitted && request !== null
       ? gt`This connection cannot answer for you.`
       : state === "failed"
@@ -106,28 +140,41 @@ export function AskCard(props: AskCardProps) {
       <Pressable
         accessibilityRole="button"
         accessibilityHint={gt`Opens the conversation`}
-        onPress={props.onOpen}
+        onPress={onOpen}
       >
         <PhoneText size={13} numberOfLines={2} color={colors.onAccent} style={{ opacity: 0.85 }}>
           {who}
         </PhoneText>
+        {child === null ? null : (
+          <PhoneText size={13} numberOfLines={2} color={colors.onAccent} style={{ opacity: 0.85 }}>
+            {elsewhere
+              ? gt`Handed over by ${{ name: entryName(entry) }} on ${{ machine: props.machineName(entry.environmentId) }}`
+              : gt`Handed over by ${{ name: entryName(entry) }}`}
+          </PhoneText>
+        )}
       </Pressable>
-      {request?.kind === "question" ? (
-        <QuestionSteps
-          key={request.key}
-          entry={entry}
-          request={request}
-          requests={requests}
-          disabled={disabled}
-          onOpen={props.onOpen}
-          onReply={(questionId) => props.onReply({ entry, request, questionId })}
-        />
-      ) : request?.kind === "approval" ? (
-        <Approval {...props} request={request} disabled={disabled} />
-      ) : request?.kind === "plan" ? (
-        <Plan {...props} request={request} disabled={disabled} />
+      {replaced ? (
+        <PhoneText
+          size={13}
+          weight="bold"
+          accessibilityLiveRegion="polite"
+          color={colors.onAccent}
+          style={{ marginTop: 6 }}
+        >
+          {gt`The last one was already dealt with. This is a new one.`}
+        </PhoneText>
+      ) : null}
+      {request === null ? (
+        <Unanswerable entry={entry} loading={loaded?.loaded === false} onOpen={onOpen} />
       ) : (
-        <Unanswerable entry={entry} loading={loaded?.loaded === false} onOpen={props.onOpen} />
+        // Keyed, so a press that began on one request never ends on the next.
+        <Answer
+          key={request.key}
+          {...props}
+          onOpen={onOpen}
+          request={request}
+          disabled={disabled}
+        />
       )}
       {note ? (
         <PhoneText
@@ -143,6 +190,32 @@ export function AskCard(props: AskCardProps) {
       ) : null}
     </Animated.View>
   );
+}
+
+interface AnswerProps extends AskCardProps {
+  readonly request: HomeActiveRequest;
+  readonly disabled: boolean;
+}
+
+function Answer(props: AnswerProps) {
+  const { entry, request } = props;
+  switch (request.kind) {
+    case "question":
+      return (
+        <QuestionSteps
+          entry={entry}
+          request={request}
+          requests={props.requests}
+          disabled={props.disabled}
+          onOpen={props.onOpen}
+          onReply={(questionId) => props.onReply({ entry, request, questionId })}
+        />
+      );
+    case "approval":
+      return <Approval {...props} request={request} />;
+    case "plan":
+      return <Plan {...props} request={request} />;
+  }
 }
 
 function useApprovalQuestion(approval: ThreadPendingApproval) {
@@ -167,10 +240,7 @@ const PREVIEW = { length: 600, namedRuns: 40, tailLength: 0, tailNamedRuns: 0 };
 const FITS_PREVIEW = 90;
 
 function Approval(
-  props: AskCardProps & {
-    readonly request: Extract<HomeActiveRequest, { kind: "approval" }>;
-    readonly disabled: boolean;
-  },
+  props: AnswerProps & { readonly request: Extract<HomeActiveRequest, { kind: "approval" }> },
 ) {
   const gt = useGT();
   const m = useMessages();
@@ -243,10 +313,7 @@ function Approval(
 }
 
 function Plan(
-  props: AskCardProps & {
-    readonly request: Extract<HomeActiveRequest, { kind: "plan" }>;
-    readonly disabled: boolean;
-  },
+  props: AnswerProps & { readonly request: Extract<HomeActiveRequest, { kind: "plan" }> },
 ) {
   const gt = useGT();
   const labels = useAnswerLabels();
@@ -273,9 +340,7 @@ function Plan(
         <CardButton
           label={labels.no}
           disabled={props.disabled}
-          onPress={() => {
-            if (entry.thread) props.onPutAway(entry.thread);
-          }}
+          onPress={() => void requests.putPlanAway(entry, request)}
         />
         <CardButton
           label={labels.reply}

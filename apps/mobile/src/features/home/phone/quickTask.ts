@@ -19,6 +19,8 @@ export interface QuickTask {
   readonly draftId: string | null;
 }
 
+const newFlowKey = () => `quick-task:${uuidv4()}`;
+
 /** Points the task's draft at a project, taking its text along. */
 export function pointQuickTask(
   task: QuickTask,
@@ -30,12 +32,17 @@ export function pointQuickTask(
   return task;
 }
 
+/** Goes on with what was added to a task after it was sent; each send needs an opening of its own. */
+export function continueQuickTask(task: QuickTask): QuickTask {
+  return { ...task, flowKey: newFlowKey() };
+}
+
 /** Text left from last time stays with its project; otherwise the last used project is preset. */
 export function openQuickTask(
   previous: QuickTask | null,
   projects: ReadonlyArray<EnvironmentProject>,
 ): QuickTask {
-  const flowKey = `quick-task:${uuidv4()}`;
+  const flowKey = newFlowKey();
   const draft = previous?.draftId ? getComposerDraftSnapshot(previous.draftId) : null;
   // A sent draft is gone, and its id with it.
   const task = { flowKey, draftId: draft?.project ? previous!.draftId : null };

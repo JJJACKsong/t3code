@@ -155,6 +155,7 @@ export function ChatsPage(props: {
       item.type === "home-room" ? (
         <ChatRoomRow
           card={item.card}
+          now={data.now}
           timeLabel={item.timeLabel}
           cardGroupPosition={item.cardGroupPosition}
           onOpen={props.onOpenRoom}

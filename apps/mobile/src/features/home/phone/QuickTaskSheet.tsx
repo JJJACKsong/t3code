@@ -15,6 +15,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { ComposerAttachmentStrip } from "../../../components/ComposerAttachmentStrip";
 import { scopedProjectKey } from "../../../lib/scopedEntities";
 import { useProjectClone } from "../../../state/projectClones";
 import type { QueuedThreadMessage } from "../../../state/thread-outbox";
@@ -38,7 +39,7 @@ export function QuickTaskSheet(props: {
   readonly onClose: () => void;
   /** The draft got its first project, or a new one for a project that is gone. */
   readonly onTaskChange: (task: QuickTask) => void;
-  readonly onSent: (message: QueuedThreadMessage) => void;
+  readonly onSent: (task: QuickTask, message: QueuedThreadMessage) => void;
   readonly onMoreOptions: (draftId: string, project: EnvironmentProject) => void;
 }) {
   const gt = useGT();
@@ -143,7 +144,7 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
     setFailure(blocked);
     if (blocked !== null) return;
     const message = await start();
-    if (message) props.onSent(message);
+    if (message) props.onSent(props.task, message);
     else setFailure(gt`It was not sent. Your text is kept; check its settings under More options.`);
   };
   return (
@@ -174,10 +175,14 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
           }}
         >
           <PhoneText size={14} weight="semibold" numberOfLines={2} color={colors.onAccent}>
-            {props.machineCount > 1
-              ? gt`Goes to ${{ project: name }} on ${{ machine }}, tap to change`
-              : gt`Goes to ${{ project: name }}, tap to change`}
+            {gt`Goes to ${{ project: name }}, tap to change`}
           </PhoneText>
+          {props.machineCount > 1 ? (
+            // On a line of its own, so no project name is long enough to push it out.
+            <PhoneText size={13} color={colors.onAccent}>
+              {gt({ context: "the computer a task runs on" })`On ${{ machine }}`}
+            </PhoneText>
+          ) : null}
         </Pressable>
       </Animated.View>
       <PhoneTextArea
@@ -191,6 +196,22 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
           flow.setPrompt(text);
         }}
       />
+      {flow.attachments.length > 0 ? (
+        <View style={{ marginHorizontal: 6, marginBottom: 10 }}>
+          <ComposerAttachmentStrip
+            environmentId={project.environmentId}
+            attachments={flow.attachments}
+            imageBorderRadius={16}
+            imageSize={60}
+            removeButtonPlacement="gutter"
+            onRemove={(id) => {
+              if (flow.submitting) return;
+              setFailure(null);
+              flow.removeAttachment(id);
+            }}
+          />
+        </View>
+      ) : null}
       {failure ? (
         <SheetError>{failure}</SheetError>
       ) : connection !== "connected" ? (
@@ -203,7 +224,11 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
         </PhoneText>
       ) : null}
       <SheetAction
-        label={gt({ context: "button, sends a new task off to an agent" })`Send off`}
+        label={
+          flow.submitting
+            ? gt({ context: "button while a new task is on its way" })`Sending…`
+            : gt({ context: "button, sends a new task off to an agent" })`Send off`
+        }
         disabled={flow.submitting}
         onPress={() => void send()}
       />

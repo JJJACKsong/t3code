@@ -187,7 +187,7 @@ export function buildPhoneChatItems(
         ...cards.map((card) => ({ type: "room" as const, card })),
         ...[...seats, ...threads].map((item) => ({ type: "threads" as const, item })),
       ]
-    : mergeHomeConversations(cards, [...threads, ...seats]);
+    : mergeHomeConversations(cards, [...threads, ...seats], input.now);
 
   // A row right below a group would otherwise read as one more of its threads.
   const breaks = new Set<string>();
