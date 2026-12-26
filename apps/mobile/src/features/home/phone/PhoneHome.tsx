@@ -49,6 +49,7 @@ import { continueQuickTask, openQuickTask, type QuickTask } from "./quickTask";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
 import { useHomeOverview } from "./useHomeOverview";
+import { showHomeReply } from "./homeRequests";
 import { useHomeRequests } from "./useHomeRequests";
 import { useHomeResults } from "./useHomeResults";
 
@@ -92,6 +93,7 @@ export function PhoneHome() {
   const openSheet = useRef<Sheet | null>(null);
   const setSheet = (next: Sheet | null) => {
     openSheet.current = next;
+    showHomeReply(typeof next === "object" ? (next?.request ?? null) : null);
     setSheetState(next);
   };
   const [reply, setReply] = useState<ReplyTarget | null>(null);
@@ -118,14 +120,13 @@ export function PhoneHome() {
     roomSeats: { shown: showRoomSeats, toggle: toggleShowRoomSeats },
   });
   const environmentId = source.selectedEnvironmentId;
-  const { overview: live, environments, nowMs } = useHomeOverview(visible, environmentId);
-  const requests = useHomeRequests(live, {
+  const { overview, environments, nowMs } = useHomeOverview(visible, environmentId);
+  const requests = useHomeRequests(overview, {
     visible,
     shown: page.name === "now",
     settleThread: source.actions.settleThread,
   });
-  const { overview } = requests;
-  const { results, markSeen } = useHomeResults(overview.finished);
+  const { leaving, markSeen } = useHomeResults();
   const taskboardEnvironmentId = useDefaultTaskboardEnvironmentId(environmentId);
   const greeting = useGreeting(nowMs);
 
@@ -161,7 +162,7 @@ export function PhoneHome() {
     [source.projects],
   );
   const environmentIds = source.environments.map((environment) => environment.environmentId);
-  const runningKeys = new Set(live.running.map((entry) => entry.key));
+  const runningKeys = new Set(overview.running.map((entry) => entry.key));
   const unsent = source.pendingTasks.flatMap((pending) =>
     pending.kind === "pending" &&
     (environmentId === null || pending.environmentId === environmentId) &&
@@ -320,7 +321,7 @@ export function PhoneHome() {
                     <NowPage
                       overview={overview}
                       requests={requests}
-                      results={results}
+                      leaving={leaving}
                       unsent={unsent}
                       environmentId={environmentId}
                       machineName={machineName}

@@ -7,6 +7,7 @@ import {
   type ExitAnimationsValues,
 } from "react-native-reanimated";
 
+import { useReduceMotionEnabled } from "../../../lib/appState";
 import { COLLAPSE_SPRING, DISMISS_SPRING, FAST_SPRING, SLOW_SPRING } from "./phoneTheme";
 
 const transition = (spring: { mass: number; stiffness: number; damping: number }) =>
@@ -18,7 +19,12 @@ const transition = (spring: { mass: number; stiffness: number; damping: number }
 /** Rows closing the gap a card or row left. */
 export const REFLOW = transition(COLLAPSE_SPRING);
 export const RESIZE = transition(FAST_SPRING);
-export const APPEAR = FadeIn.duration(160);
+const APPEAR = FadeIn.duration(160);
+
+/** How a block appears: its own way or a short fade, and at once when the system asks for less motion. */
+export function useEntering(entering?: EntryExitAnimationFunction) {
+  return useReduceMotionEnabled() ? undefined : (entering ?? APPEAR);
+}
 
 const TAB_SHIFT = 44;
 const TAB_STAGGER_MS = 26;

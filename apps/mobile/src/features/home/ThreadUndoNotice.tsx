@@ -141,7 +141,9 @@ export function ThreadUndoNotice(props: {
           ? gt`Settled thread`
           : notice.action === "Snoozed"
             ? gt`Snoozed thread`
-            : gt`Unpinned thread`;
+            : notice.action === "PutAway"
+              ? gt`Result put away`
+              : gt`Unpinned thread`;
   return (
     <View
       key={hasSelectionBar ? "selection-bar" : instance.key}

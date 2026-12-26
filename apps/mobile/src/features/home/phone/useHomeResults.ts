@@ -1,39 +1,34 @@
-import { homeResultSeenAt, type HomeFinishedEntry } from "@t3tools/client-runtime/home-overview";
+import { useAtomValue } from "@effect/atom-react";
+import type { HomeFinishedEntry } from "@t3tools/client-runtime/home-overview";
+import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
 
 import * as Dialog from "../../../components/ui/Dialog";
-import { threadEnvironment } from "../../../state/threads";
-import { useAtomCommand } from "../../../state/use-atom-command";
+import { showThreadUndoNotice } from "../thread-undo-notice";
+import { bringHomeResultBack, homeResultsLeavingAtom, putHomeResultAway } from "./homeResults";
 
-// A later run of the same thread is a new result.
-const resultKey = (entry: HomeFinishedEntry) => `${entry.key}:${entry.finishedMs}`;
-
-/** Results leave the page as they are opened or put away, and come back if that did not reach their machine. */
-export function useHomeResults(finished: ReadonlyArray<HomeFinishedEntry>) {
+export function useHomeResults() {
   const gt = useGT();
-  const visit = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
-  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+  const leaving = useAtomValue(homeResultsLeavingAtom);
   const markSeen = async (entry: HomeFinishedEntry, options?: { readonly quiet?: boolean }) => {
-    const key = resultKey(entry);
-    if (seen.has(key)) return;
-    setSeen((current) => new Set(current).add(key));
-    const result = await visit({
-      environmentId: entry.environmentId,
-      input: { threadId: entry.threadId, visitedAt: homeResultSeenAt(entry.thread) },
-    });
-    if (result._tag === "Success") return;
-    setSeen((current) => {
-      const next = new Set(current);
-      next.delete(key);
-      return next;
-    });
-    if (!options?.quiet) {
-      Dialog.alert(
-        gt`Could not put this away`,
-        gt`Check the connection to its machine and try again.`,
-      );
+    const sequence = ThreadUndo.nextSequence();
+    const result = await putHomeResultAway(entry);
+    if (options?.quiet || result === "busy") return;
+    const retry = gt`Check the connection to its machine and try again.`;
+    if (result === "failed") {
+      Dialog.alert(gt`Could not put this away`, retry);
+      return;
     }
+    showThreadUndoNotice({
+      action: "PutAway",
+      sequence,
+      claim: ThreadUndo.begin("visit", entry.key),
+      undo: async () => {
+        if (!(await bringHomeResultBack(entry))) {
+          Dialog.alert(gt`Could not bring this back`, retry);
+        }
+      },
+    });
   };
-  return { results: finished.filter((entry) => !seen.has(resultKey(entry))), markSeen };
+  return { leaving, markSeen };
 }

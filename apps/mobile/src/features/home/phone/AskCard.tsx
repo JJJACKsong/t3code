@@ -17,14 +17,14 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable } from "react-native";
 import Animated, { type EntryExitAnimationFunction } from "react-native-reanimated";
 
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { useEnvironmentScope } from "../../../state/session";
 import type { FullText } from "./FullTextSheet";
-import { APPEAR, collapse, REFLOW } from "./motion";
+import { collapse, REFLOW, useEntering } from "./motion";
 import { CardButton, CardButtons, CardQuestion, useAnswerLabels } from "./CardParts";
 import { PhoneText } from "./PhoneText";
 import { usePhoneColors } from "./phoneTheme";
@@ -88,10 +88,13 @@ function useReplacedElsewhere(request: HomeActiveRequest | null, states: HomeReq
   return replaced;
 }
 
+const SENDING_NOTE_MS = 500;
+
 /** One thing that waits on the user, with the ways to deal with it right there. */
 export function AskCard(props: AskCardProps) {
   const gt = useGT();
   const colors = usePhoneColors();
+  const entering = useEntering(props.entering);
   const { entry, requests } = props;
   const loaded = requests.requests.get(entry.key);
   const request = loaded?.request ?? null;
@@ -105,7 +108,7 @@ export function AskCard(props: AskCardProps) {
   const elsewhere = environmentId !== entry.environmentId;
   const who = useWaitingLine(
     child === null ? entryName(entry) : child.title,
-    props.showsMachine && !elsewhere ? machine : null,
+    null,
     child !== null && request?.kind === "approval"
       ? Date.parse(request.approval.createdAt)
       : entry.sinceMs,
@@ -115,7 +118,7 @@ export function AskCard(props: AskCardProps) {
   const onOpen = () =>
     child !== null && request !== null ? props.onOpenThread(request.thread) : props.onOpen();
   const online = link === "live";
-  const sending = state === "sending" || state === "sent";
+  const sending = state === "sending";
   const disabled = !online || !permitted || sending;
   const note = !online
     ? link === "syncing"
@@ -129,7 +132,7 @@ export function AskCard(props: AskCardProps) {
   return (
     <Animated.View
       layout={REFLOW}
-      entering={props.entering ?? APPEAR}
+      entering={entering}
       exiting={collapse}
       style={{
         backgroundColor: colors.accent,
@@ -147,7 +150,7 @@ export function AskCard(props: AskCardProps) {
         <PhoneText size={13} numberOfLines={2} color={colors.onAccent} style={{ opacity: 0.85 }}>
           {who}
         </PhoneText>
-        {elsewhere ? (
+        {props.showsMachine || elsewhere ? (
           <PhoneText size={13} weight="bold" color={colors.onAccent}>
             {gt`Runs on ${{ machine }}`}
           </PhoneText>
@@ -183,6 +186,7 @@ export function AskCard(props: AskCardProps) {
           disabled={disabled}
         />
       )}
+      {sending ? <SendingNote /> : null}
       {note ? (
         <PhoneText
           size={13}
@@ -197,6 +201,28 @@ export function AskCard(props: AskCardProps) {
       ) : null}
     </Animated.View>
   );
+}
+
+/** Says that an answer is on its way, once it takes long enough to wonder. */
+function SendingNote() {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const [late, setLate] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits on the clock, so an answer that lands at once does not make the card jump
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), SENDING_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return late ? (
+    <PhoneText
+      size={13}
+      accessibilityLiveRegion="polite"
+      color={colors.onAccent}
+      style={{ marginTop: 10 }}
+    >
+      {gt`Sending…`}
+    </PhoneText>
+  ) : null;
 }
 
 interface AnswerProps extends AskCardProps {
@@ -342,7 +368,7 @@ function Plan(
           primary
           label={labels.yes}
           disabled={props.disabled}
-          onPress={() => void requests.answerPlan(entry, request)}
+          onPress={() => void requests.approvePlan(entry, request)}
         />
         <CardButton
           label={labels.no}

@@ -18,6 +18,7 @@ import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 
+import { useReduceMotionEnabled } from "../../../lib/appState";
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import type { PendingQueuedTask } from "../../../state/use-pending-new-tasks";
 import { AskCard, entryName, useWaitingLine, type ReplyTarget } from "./AskCard";
@@ -35,7 +36,8 @@ const PAGE_ROWS = 20;
 export interface NowPageProps {
   readonly overview: HomeOverview;
   readonly requests: HomeRequests;
-  readonly results: ReadonlyArray<HomeFinishedEntry>;
+  /** Results on their way off the page, by `env:thread`. */
+  readonly leaving: ReadonlySet<string>;
   /** Tasks sent from here that their machine does not have yet. */
   readonly unsent: ReadonlyArray<PendingQueuedTask>;
   readonly environmentId: EnvironmentId | null;
@@ -83,13 +85,16 @@ export function NowPage(props: NowPageProps) {
 
 function NowContent(props: NowPageProps) {
   const gt = useGT();
-  const { arrival, overview, requests, results } = props;
+  const { arrival, overview, requests } = props;
+  const results = overview.finished;
+  const still = useReduceMotionEnabled();
   const [limits, setLimits] = useState({
     waiting: PAGE_ROWS,
     running: PAGE_ROWS,
     results: PAGE_ROWS,
   });
-  const slide = (index: number) => (arrival === null ? undefined : slideIn(arrival, index));
+  const slide = (index: number) =>
+    arrival === null || still ? undefined : slideIn(arrival, index);
   const cards = overview.waiting.filter((entry) => requests.requests.has(entry.key));
   const cardKeys = new Set(cards.map((entry) => entry.key));
   const others = overview.waiting.filter((entry) => !cardKeys.has(entry.key));
@@ -209,6 +214,7 @@ function NowContent(props: NowPageProps) {
               <ResultRow
                 key={`${entry.key}:${entry.finishedMs}`}
                 entry={entry}
+                leaving={props.leaving.has(entry.key)}
                 nowMs={props.nowMs}
                 first={index === 0}
                 last={index === shownResults.length - 1}
@@ -248,7 +254,8 @@ function Hero(props: NowPageProps) {
               other: part`${{ count: offline.length }} machines are not connected`,
             },
           )}`;
-  const calm = offlineLine === null && props.results.every((entry) => entry.outcome !== "failed");
+  const calm =
+    offlineLine === null && overview.finished.every((entry) => entry.outcome !== "failed");
   const runningLine =
     running === 0
       ? gt`Nothing running`
@@ -395,6 +402,7 @@ function RunningRow(props: {
 
 function ResultRow(props: {
   readonly entry: HomeFinishedEntry;
+  readonly leaving: boolean;
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
@@ -424,6 +432,7 @@ function ResultRow(props: {
           backgroundColor={themeColorWithAlpha(colors.onTertiary, 0.13)}
           radius={20}
           pressedRadius={11}
+          disabled={props.leaving}
           onPress={props.onSeen}
           contentStyle={{ minHeight: 40, paddingHorizontal: 14 }}
         >

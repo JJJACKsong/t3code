@@ -7,6 +7,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -14,8 +15,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   flow: {} as Record<string, unknown>,
-  setAnswer: vi.fn(),
-  setComposerDraftText: vi.fn(),
 }));
 
 vi.mock("react-native", () => ({
@@ -44,7 +43,18 @@ vi.mock("react-native-reanimated", () => ({
   withSpring: () => 0,
   withTiming: () => 0,
 }));
-vi.mock("./motion", () => ({ APPEAR: undefined, collapse: undefined, REFLOW: undefined }));
+vi.mock("./motion", () => ({ collapse: undefined, REFLOW: undefined, useEntering: () => {} }));
+vi.mock("./homeReplies", () => ({
+  readHomeReply: (key: string) => registry.get(typedAtom)[key]?.text ?? "",
+}));
+vi.mock("./homeRequests", () => ({
+  answerDraftKey: () => "",
+  homeStandingAtom: () => standingAtom,
+  typedHomeReply: (request: HomeActiveRequest) => ({
+    key: request.key,
+    store: (text: string) => store(request.key, text),
+  }),
+}));
 vi.mock("./phoneTheme", () => ({
   tapHaptic: () => {},
   usePhoneColors: () => ({ onAccent: "#000000" }),
@@ -78,24 +88,18 @@ vi.mock("../../../components/ComposerAttachmentStrip", () => ({
       createElement("button", { key: item.id, onClick: () => props.onRemove(item.id) }, item.name),
     ),
 }));
-vi.mock("../../../lib/scopedEntities", () => ({
-  scopedThreadKey: (environmentId: string, threadId: string) => `${environmentId}:${threadId}`,
-}));
 vi.mock("../../../state/projectClones", () => ({ useProjectClone: () => null }));
 vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../../state/use-remote-environment-registry", () => ({
   useRemoteEnvironmentRuntime: () => ({ connectionState: "connected" }),
 }));
-vi.mock("../../../state/use-selected-thread-requests", async () => {
-  const { make } = await import("effect/reactivity/Atom");
-  return {
-    setUserInputDraftCustomAnswer: mocks.setAnswer,
-    userInputDraftsByRequestKeyAtom: make({}),
-  };
-});
+vi.mock("../../../state/use-selected-thread-requests", () => ({
+  userInputDraftsByRequestKeyAtom: Atom.make({}),
+}));
 vi.mock("../../../state/use-composer-drafts", () => ({
-  getComposerDraftSnapshot: () => ({ text: "Written before" }),
-  setComposerDraftText: mocks.setComposerDraftText,
+  get composerDraftsAtom() {
+    return typedAtom;
+  },
 }));
 vi.mock("../../threads/new-task-flow-provider", () => ({
   NewTaskFlowProvider: ({ children }: { readonly children?: ReactNode }) => children,
@@ -107,11 +111,16 @@ vi.mock("../../threads/useNewTaskStart", () => ({
 vi.mock("../../threads/useRememberThreadProject", () => ({ useRememberThreadProject: () => {} }));
 
 import { makeThreadShellFixture } from "../../../test-fixtures";
-import { userInputDraftsByRequestKeyAtom } from "../../../state/use-selected-thread-requests";
-import { AskCard } from "./AskCard";
+import { AskCard, type ReplyTarget } from "./AskCard";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
 import type { HomeRequests } from "./useHomeRequests";
+
+const registry = AtomRegistry.make();
+const typedAtom = Atom.make<Record<string, { readonly text: string }>>({}).pipe(Atom.keepAlive);
+const standingAtom = Atom.make<"live" | "resolved">("live").pipe(Atom.keepAlive);
+const store = (key: string, text: string) =>
+  registry.update(typedAtom, (all) => ({ ...all, [key]: { text } }));
 
 const MAC = EnvironmentId.make("mac");
 const MINI = EnvironmentId.make("mini");
@@ -164,7 +173,10 @@ function mount() {
   const root = createRoot(container);
   return {
     container,
-    render: (node: ReactNode) => act(async () => root.render(node)),
+    render: (node: ReactNode) =>
+      act(async () =>
+        root.render(<RegistryContext.Provider value={registry}>{node}</RegistryContext.Provider>),
+      ),
     button: (label: string) =>
       [...container.querySelectorAll("button")].find((item) => item.textContent === label)!,
     press: (target: HTMLElement) => act(async () => target.click()),
@@ -185,14 +197,14 @@ function mount() {
   };
 }
 
-function card(requests: HomeRequests) {
+function card(requests: HomeRequests, showsMachine = false) {
   return (
     <AskCard
       entry={entry}
       requests={requests}
       machineName={machineName}
       machineLink={() => "live"}
-      showsMachine={false}
+      showsMachine={showsMachine}
       last
       nowMs={Date.parse("2026-01-02T12:00:00.000Z")}
       onOpen={() => {}}
@@ -229,44 +241,10 @@ it("names the machine and thread that run the command, and who handed it over", 
     /^Run the tests, waiting .*Handed over by Ship the release on MacBook/,
   );
   // A line of its own, so a long title never pushes the machine out of sight.
-  expect([...page.container.querySelectorAll("p")].map((line) => line.textContent)).toContain(
-    "Runs on Mac mini",
-  );
-});
-
-it("leaves the next reply alone when the one before it arrives", async () => {
-  using page = mount();
-  let land = (_result: "sent") => {};
-  const requests = requestsOf(approval("one"), {
-    decide: () =>
-      new Promise<"sent">((resolve) => {
-        land = resolve;
-      }),
-  });
-  const onClose = vi.fn();
-  const isShown = vi.fn(() => false);
-  const targets = [approval("one"), approval("two")].map((request) => ({ entry, request }));
-  const sheet = (index: number) => (
-    <ReplySheet
-      open
-      target={targets[index]!}
-      requests={requests}
-      onClose={onClose}
-      isShown={isShown}
-      onOpenThread={() => {}}
-    />
-  );
-  await page.render(sheet(0));
-  await page.type("use the other branch");
-  await page.press(page.button("Send"));
-  await page.render(sheet(1));
-  await page.type("not this one either");
-  await act(async () => land("sent"));
-  expect(page.container.querySelector("textarea")!.value).toBe("not this one either");
-  expect(isShown).toHaveBeenCalledExactlyOnceWith(targets[0]);
-  expect(onClose).not.toHaveBeenCalled();
-  await page.render(sheet(0));
-  expect(page.container.querySelector("textarea")!.value).toBe("");
+  const lines = () => [...page.container.querySelectorAll("p")].map((line) => line.textContent);
+  expect(lines()).toContain("Runs on Mac mini");
+  await page.render(card(requestsOf(approval("one")), true));
+  expect(lines()).toContain("Runs on MacBook");
 });
 
 const question = {
@@ -278,64 +256,95 @@ const question = {
     requestId: RuntimeRequestId.make("ask"),
     questions: [{ id: "q", question: "Which branch?", options: [] }],
   },
-} as unknown as HomeActiveRequest;
+} as unknown as Extract<HomeActiveRequest, { kind: "question" }>;
+
+/** The sheet for a reply that is on its way until `land`. */
+function replySheet(request: HomeActiveRequest) {
+  let land = (_result: "sent" | "failed") => {};
+  const send = () =>
+    new Promise<"sent" | "failed">((resolve) => {
+      land = resolve;
+    });
+  registry.set(typedAtom, {});
+  registry.set(standingAtom, "live");
+  const onClose = vi.fn();
+  const onOpenThread = vi.fn();
+  const requests = requestsOf(request, { decide: send, answer: send });
+  let shown: ReplyTarget | null = null;
+  const sheet = (target: ReplyTarget) => {
+    shown = target;
+    return (
+      <ReplySheet
+        open
+        target={target}
+        requests={requests}
+        onClose={onClose}
+        isShown={(asked) => asked === shown}
+        onOpenThread={onOpenThread}
+      />
+    );
+  };
+  return {
+    onClose,
+    onOpenThread,
+    sheet,
+    /** The machine took `sent`, so the store keeps the rest. */
+    land: (result: "sent" | "failed", rest = "") =>
+      act(async () => {
+        if (result === "sent") store(request.key, rest);
+        land(result);
+      }),
+  };
+}
+
+it("leaves the next reply alone when the one before it arrives", async () => {
+  using page = mount();
+  const targets = [approval("one"), approval("two")].map((request) => ({ entry, request }));
+  const { land, onClose, sheet } = replySheet(targets[0]!.request);
+  await page.render(sheet(targets[0]!));
+  await page.type("use the other branch");
+  await page.press(page.button("Send"));
+  await page.render(sheet(targets[1]!));
+  await page.type("not this one either");
+  await land("sent");
+  expect(page.container.querySelector("textarea")!.value).toBe("not this one either");
+  expect(onClose).not.toHaveBeenCalled();
+});
 
 it.each([
   ["an approval", approval("one")],
   ["a question", question],
 ])("keeps what is added to the reply to %s while it goes out", async (_name, request) => {
   using page = mount();
-  mocks.setComposerDraftText.mockClear();
-  let land = (_result: "sent") => {};
-  const send = () =>
-    new Promise<"sent">((resolve) => {
-      land = resolve;
-    });
-  const onClose = vi.fn();
-  const onOpenThread = vi.fn();
-  const registry = AtomRegistry.make();
-  let shown = true;
-  const sheet = (
-    <RegistryContext.Provider value={registry}>
-      <ReplySheet
-        open
-        target={{ entry, request }}
-        requests={requestsOf(request, { decide: send, answer: send })}
-        onClose={onClose}
-        isShown={() => shown}
-        onOpenThread={onOpenThread}
-      />
-    </RegistryContext.Provider>
+  const { land, onClose, onOpenThread, sheet } = replySheet(request);
+  await page.render(
+    sheet({ entry, request, ...(request.kind === "question" ? { questionId: "q" } : {}) }),
   );
-  const reply = async () => {
-    await page.type("use the other branch");
-    await page.press(page.button("Send"));
-    await page.type("use the other branch and run the tests");
-    await act(async () => {
-      registry.set(userInputDraftsByRequestKeyAtom, {});
-      land("sent");
-    });
-  };
-  await page.render(sheet);
-  mocks.setAnswer.mockImplementation((key, { id }, customAnswer) =>
-    registry.set(userInputDraftsByRequestKeyAtom, { [key]: { [id]: { customAnswer } } }),
-  );
-  await reply();
+  await page.type("use the other branch");
+  await page.press(page.button("Send"));
+  await page.type("use the other branch and run the tests");
+  await land("sent", "and run the tests");
   expect(page.container.querySelector("textarea")!.value).toBe("and run the tests");
+  expect(page.container.textContent).toContain("added after the answer went out");
   expect(onClose).not.toHaveBeenCalled();
-
-  // The request takes nothing more, so the rest goes on in its conversation.
   await page.press(page.button("Take a look"));
-  const kept = ["mac:lead", "Written before\n\nand run the tests"];
-  expect(mocks.setComposerDraftText.mock.calls).toEqual([kept]);
   expect(onClose).toHaveBeenCalledOnce();
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(request.thread);
+});
 
-  // Closed before it landed: there is no sheet left to keep the rest in.
-  shown = false;
-  await reply();
-  expect(mocks.setComposerDraftText.mock.calls).toEqual([kept, kept]);
-  expect(onClose).toHaveBeenCalledOnce();
+it("keeps the text on screen and says why when the request is dealt with elsewhere", async () => {
+  using page = mount();
+  const { land, onClose, sheet } = replySheet(question);
+  await page.render(sheet({ entry, request: question, questionId: "q" }));
+  await page.type("use the other branch");
+  await page.press(page.button("Send"));
+  await land("failed");
+  expect(page.container.textContent).toContain("Your text is kept, try again.");
+  await act(async () => registry.set(standingAtom, "resolved"));
+  expect(page.container.querySelector("textarea")!.value).toBe("use the other branch");
+  expect(page.container.textContent).toContain("so your text was not sent");
+  expect(page.button("Send")).toBeUndefined();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it("shows what is attached to a new task and lets it go", async () => {

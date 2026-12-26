@@ -3,12 +3,10 @@ import { RoomId } from "@t3tools/contracts/room";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  applyHomeAnswers,
-  homeAnswerKeys,
   homeApprovalChoices,
   homeJustCleared,
-  homeNamedRequestKeys,
   homeOpenRequests,
+  homeReplyArrived,
   mergeHomeConversations,
   messageHeadline,
   projectHomeOverview,
@@ -245,90 +243,30 @@ const approval = (requestId: string) => ({
   createdAt: at(1),
   responseCapability: "live" as const,
 });
-const ref = (item: EnvironmentThreadShell) => ({
-  environmentId: item.environmentId,
-  threadId: item.id,
-});
-const asking = (id: string, requestId: string, overrides: Partial<EnvironmentThreadShell> = {}) =>
-  thread(id, {
-    hasPendingApprovals: true,
-    source: { pendingRuntimeRequest: { id: requestId, kind: "command", createdAt: at(1) } },
-    ...overrides,
-  } as unknown as Partial<EnvironmentThreadShell>);
-
-describe("applyHomeAnswers", () => {
-  const answer = { entryKey: "mac:lead", resumes: true };
-  const child = asking("child", "2", { environmentId: MINI });
-  const apply = (
-    lead: EnvironmentThreadShell,
-    answered: ReadonlyArray<string>,
-    children: ReadonlyArray<EnvironmentThreadShell>,
-    loaded: Partial<Parameters<typeof homeOpenRequests>[0]> = {},
-  ) =>
-    applyHomeAnswers(
-      overview([lead], { mini: "offline" }),
-      new Map(answered.map((key) => [key, answer])),
-      new Map([
-        [
-          "mac:lead",
-          {
-            requests: homeOpenRequests({
-              thread: ref(lead),
-              pending: null,
-              children: [],
-              plan: null,
-              ...loaded,
-            }),
-            named: homeNamedRequestKeys(lead, children),
-          },
-        ],
-      ]),
-    );
-
-  it("drops an answered request at once, and lists the thread again when it asks once more", () => {
-    const answered = apply(asking("lead", "1"), ["mac:lead:1"], []);
-    // The other machine cannot say whether something waits there.
-    expect(answered).toMatchObject({ standing: "unreachable", waiting: [] });
-    expect(ids(answered.running)).toEqual(["lead"]);
-    expect(ids(apply(asking("lead", "2"), ["mac:lead:1"], []).waiting)).toEqual(["lead"]);
-    // The thread already loaded its next request; its shell is a step behind.
-    const pending = { approvals: [approval("2")], userInputs: [] };
-    expect(ids(apply(asking("lead", "1"), ["mac:lead:1"], [], { pending }).waiting)).toEqual([
-      "lead",
-    ]);
-  });
-
-  it("keeps the thread listed while a subagent asks, loaded or not", () => {
-    const lead = thread("lead", { pendingSubagentRequest: "approval" });
-    expect(apply(lead, ["mac:lead:1"], [child])).toMatchObject({
-      standing: "waiting",
-      waiting: [{ threadId: "lead" }],
-    });
-    expect(apply(asking("lead", "1"), ["mac:lead:1"], [child]).standing).toBe("waiting");
-    expect(apply(lead, ["mini:child:2"], [child]).waiting).toEqual([]);
-    const question = thread("lead", { hasPendingUserInput: true });
-    expect(apply(question, ["mac:lead:1"], []).standing).toBe("waiting");
-  });
-
-  it("hides an answered plan until another run writes one", () => {
-    const plan = { planId: PlanId.make("p"), markdown: "# Plan" };
-    const planned = (runId: string) =>
-      thread("lead", {
-        interactionMode: "plan",
-        hasActionableProposedPlan: true,
-        latestRun: { runId, status: "completed", completedAt: at(1) },
-      } as unknown as Partial<EnvironmentThreadShell>);
-    const entry = overview([planned("one")]).waiting[0]!;
-    const [request] = homeOpenRequests({
-      thread: ref(planned("one")),
-      pending: null,
-      children: [],
-      plan,
-    });
-    const keys = homeAnswerKeys(entry, request!);
-    expect(apply(planned("one"), keys, [], { plan }).waiting).toEqual([]);
-    expect(apply(planned("one"), keys, []).waiting).toEqual([]);
-    expect(ids(apply(planned("two"), keys, []).waiting)).toEqual(["lead"]);
+describe("homeReplyArrived", () => {
+  const projection = {
+    runtimeRequests: [
+      { id: "a", feedback: "not this one" },
+      { id: "q", answers: { one: "main", many: ["main", "both of them"] } },
+    ],
+    plans: [{ id: "p", kind: "proposed_plan", runId: "planned" }],
+    messages: [
+      { role: "user", runId: "planned", text: "shorter" },
+      { role: "assistant", runId: "planned", text: "# Plan" },
+      { role: "user", runId: "next", text: "smaller steps " },
+    ],
+  } as unknown as Parameters<typeof homeReplyArrived>[2];
+  it.each([
+    ["approval", "a", null, " not this one", true],
+    ["approval", "a", null, "not", false],
+    ["question", "q", "one", "main", true],
+    ["question", "q", "many", "both of them", true],
+    ["question", "q", "one", "both of them", false],
+    ["plan", "p", null, "smaller steps", true],
+    // Said before the plan was written, so it cannot be the reply to it.
+    ["plan", "p", null, "shorter", false],
+  ] as const)("%s %s %s: %s", (kind, id, questionId, text, arrived) => {
+    expect(homeReplyArrived({ kind, id }, { questionId, text }, projection)).toBe(arrived);
   });
 });
 

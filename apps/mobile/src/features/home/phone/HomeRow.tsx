@@ -11,7 +11,7 @@ import Animated, {
 import Svg, { Path } from "react-native-svg";
 
 import { WAVE_PERIOD, WAVE_WIDTH, wavePath } from "./expressiveShapes";
-import { APPEAR, putAway, REFLOW } from "./motion";
+import { putAway, REFLOW, useEntering } from "./motion";
 import { PhoneText } from "./PhoneText";
 import { SLOW_SPRING, usePhoneColors } from "./phoneTheme";
 
@@ -43,6 +43,7 @@ export function HomeRow(props: {
   readonly trailing?: ReactNode;
 }) {
   const colors = usePhoneColors();
+  const entering = useEntering(props.entering);
   const tone = props.tone ?? "plain";
   const fill = tone === "plain" ? colors.card : tone === "accent" ? colors.accent : colors.tertiary;
   const text =
@@ -50,7 +51,7 @@ export function HomeRow(props: {
   return (
     <Animated.View
       layout={REFLOW}
-      entering={props.entering ?? APPEAR}
+      entering={entering}
       exiting={putAway}
       style={[
         {
@@ -137,8 +138,9 @@ export function SectionTitle(props: {
   readonly entering?: EntryExitAnimationFunction;
 }) {
   const colors = usePhoneColors();
+  const entering = useEntering(props.entering);
   return (
-    <Animated.View layout={REFLOW} entering={props.entering ?? APPEAR}>
+    <Animated.View layout={REFLOW} entering={entering}>
       <PhoneText
         size={14}
         weight="bold"
