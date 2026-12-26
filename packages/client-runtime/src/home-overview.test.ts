@@ -53,7 +53,9 @@ const working = (startedAt: string, blocked = false) =>
     blockedOnThreadWait: blocked,
   }) as unknown as Partial<EnvironmentThreadShell>;
 const finishedRun = (completedAt: string, status = "completed") =>
-  ({ latestRun: { status, completedAt } }) as unknown as Partial<EnvironmentThreadShell>;
+  ({
+    latestRun: { runId: "run", status, completedAt },
+  }) as unknown as Partial<EnvironmentThreadShell>;
 
 function room(title: string, threads: ReadonlyArray<EnvironmentThreadShell>): RoomCard {
   const seats = threads.map((item, index): RoomCardSeat => ({
@@ -130,6 +132,29 @@ describe("projectHomeOverview", () => {
       ["failed", "failed"],
       ["done", "completed"],
     ]);
+  });
+
+  it("asks for a plan until it is confirmed, put away or worked on", () => {
+    const plan = (overrides: Partial<EnvironmentThreadShell> = {}) =>
+      thread("plan", {
+        ...finishedRun(at(15)),
+        interactionMode: "plan",
+        hasActionableProposedPlan: true,
+        lastVisitedAt: at(20),
+        ...overrides,
+      });
+    const waiting = overview([plan()]).waiting;
+    expect(waiting).toMatchObject([{ request: "plan", sinceMs: Date.parse(at(15)) }]);
+    expect(overview([plan({ interactionMode: "default" })]).standing).toBe("clear");
+    expect(overview([plan({ settledOverride: "settled" })]).standing).toBe("clear");
+    const revising = overview([
+      plan({
+        ...working(at(30)),
+        latestRun: { runId: "run", status: "running", completedAt: null },
+      } as unknown as Partial<EnvironmentThreadShell>),
+    ]);
+    expect(revising.waiting).toEqual([]);
+    expect(ids(revising.running)).toEqual(["plan"]);
   });
 
   it("names the room of its members and lists shared work once", () => {
