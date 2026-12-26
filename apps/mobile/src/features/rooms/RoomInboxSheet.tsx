@@ -1,15 +1,13 @@
-import { roomEntryTarget } from "@t3tools/client-runtime/room-inbox";
-import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { roomEntryTarget, roomRequestKey } from "@t3tools/client-runtime/room-inbox";
+import { PendingRoomRequestItem, useRoomApprovals } from "./PendingRoomRequestItem";
+
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProjectRoomEntry,
-  ProjectRoomPendingRequestRef,
   ProjectRoomSeatView,
   ProjectRoomSnapshot,
   ProjectRoomSummary,
@@ -26,10 +24,9 @@ import * as Dialog from "../../components/ui/Dialog";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
 import { roomsEnvironment } from "../../state/rooms";
-import { useEnvironmentScope } from "../../state/session";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+
 import { useAtomCommand } from "../../state/use-atom-command";
-import { PendingApprovalCard } from "../threads/PendingApprovalCard";
+
 import {
   countOwnerUnreadSummaries,
   formatWatermarkBadge,
@@ -59,93 +56,6 @@ function formatEntryKindLabel(
     case "system":
       return gt`System`;
   }
-}
-
-function PendingRoomRequestItem(props: {
-  readonly request: ProjectRoomPendingRequestRef;
-  readonly onOpenThread: (target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-  }) => void;
-}) {
-  const gt = useGT();
-  const threadRef = scopeThreadRef(props.request.environmentId, props.request.threadId);
-  const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
-  const canRespond = useEnvironmentScope(
-    props.request.environmentId,
-    AuthOrchestrationOperateScope,
-  );
-  const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
-  const [respondingId, setRespondingId] = useState<RuntimeRequestId | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const matchingApproval =
-    props.request.kind === "approval"
-      ? (pendingRequests?.approvals.find(
-          (approval) => approval.requestId === props.request.requestId,
-        ) ?? null)
-      : null;
-
-  return (
-    <View className="gap-2 rounded-xl border border-warning-border bg-warning/60 p-3">
-      <View className="flex-row items-center justify-between gap-2">
-        <AppText numberOfLines={1} className="flex-1 text-xs font-t3-semibold text-foreground">
-          {`@${props.request.name || props.request.handle} · ${
-            props.request.kind === "approval" ? gt`Approval` : gt`Question`
-          }`}
-        </AppText>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() =>
-            props.onOpenThread({
-              environmentId: props.request.environmentId,
-              threadId: props.request.threadId,
-            })
-          }
-          hitSlop={6}
-          className="rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-75"
-        >
-          <AppText className="text-3xs font-t3-medium text-foreground">{gt`Open thread`}</AppText>
-        </Pressable>
-      </View>
-      {matchingApproval !== null ? (
-        <PendingApprovalCard
-          environmentId={props.request.environmentId}
-          canOperateThread={canRespond}
-          approval={matchingApproval}
-          respondingApprovalId={respondingId}
-          onRespond={async (requestId, decision) => {
-            if (!canRespond || respondingId !== null) return;
-            setRespondingId(requestId);
-            setError(null);
-            const result = await respond({
-              environmentId: props.request.environmentId,
-              input: {
-                threadId: props.request.threadId,
-                requestId,
-                decision,
-              },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const failure = squashAtomCommandFailure(result);
-              setError(failure instanceof Error ? failure.message : gt`Approval failed.`);
-            }
-            setRespondingId(null);
-            return result;
-          }}
-        />
-      ) : (
-        <AppText numberOfLines={2} className="text-xs text-foreground-muted">
-          {props.request.title}
-        </AppText>
-      )}
-      {error !== null ? (
-        <AppText accessibilityRole="alert" className="text-xs text-danger-foreground">
-          {error}
-        </AppText>
-      ) : null}
-    </View>
-  );
 }
 
 function SeatRow(props: {
@@ -293,6 +203,7 @@ export function RoomInboxSheet(props: {
   const [handoffMode, setHandoffMode] = useState<"handoff" | "clean">("handoff");
 
   const detail = props.detail;
+  const approvals = useRoomApprovals(detail?.pendingRequests ?? []);
   const archivedRoom = props.archivedRoom;
   const activeRoom = detail?.room ?? archivedRoom?.room ?? null;
   const isArchived = detail !== null ? detail.room.archivedAt !== null : archivedRoom !== null;
@@ -577,7 +488,10 @@ export function RoomInboxSheet(props: {
                     </AppText>
                     {detail.pendingRequests.map((request) => (
                       <PendingRoomRequestItem
-                        key={`${request.environmentId}:${request.threadId}:${request.requestId}`}
+                        key={roomRequestKey(request)}
+                        approvals={approvals}
+                        seats={detail.seats}
+                        host={props.environmentId}
                         request={request}
                         onOpenThread={runOpenThread}
                       />

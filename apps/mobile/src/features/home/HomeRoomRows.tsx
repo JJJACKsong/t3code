@@ -1,3 +1,4 @@
+import { StackActions, useNavigation } from "@react-navigation/native";
 import {
   roomCardSeats,
   type RoomCard,
@@ -227,6 +228,16 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
   const gt = useGT();
   const m = useMessages();
   const { card, expanded, timeLabel } = props;
+  const navigation = useNavigation();
+  const chatLabel = gt`View group chat`;
+  const openChat = () =>
+    navigation.dispatch(
+      StackActions.push("RoomChat", {
+        environmentId: card.environmentId,
+        roomId: card.roomId,
+        title: card.title,
+      }),
+    );
   const frame = useThreadListCardFrame(props.cardGroupPosition, card.status === "attention");
   const look = CARD_LOOKS[card.status];
   const summary = TONE_ORDER.flatMap((tone) =>
@@ -251,8 +262,12 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
           .filter(Boolean)
           .join(", ")}
         // VoiceOver cannot focus the toggle inside the accessible row.
-        accessibilityActions={seatCount > 1 ? [{ name: "toggleSeats", label: toggleLabel }] : []}
+        accessibilityActions={[
+          { name: "openChat", label: chatLabel },
+          ...(seatCount > 1 ? [{ name: "toggleSeats", label: toggleLabel }] : []),
+        ]}
         onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "openChat") openChat();
           if (event.nativeEvent.actionName === "toggleSeats") toggle();
         }}
         onPress={() => props.onOpenSeat(card.lead)}
@@ -287,6 +302,13 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
             >
               {[...summary, look ? timeLabel : ""].filter(Boolean).join(" · ")}
             </AppText>
+            <Pressable
+              accessibilityRole="button"
+              onPress={openChat}
+              className="-my-2.5 px-2 py-2.5 active:opacity-60"
+            >
+              <AppText className="text-xs font-t3-medium text-primary">{chatLabel}</AppText>
+            </Pressable>
             {seatCount > 1 ? (
               <Pressable
                 testID={`home-room-toggle-${card.key}`}

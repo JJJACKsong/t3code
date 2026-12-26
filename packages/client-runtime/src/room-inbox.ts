@@ -1,9 +1,16 @@
+import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 
 import { RoomSeatId } from "@t3tools/contracts/room";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
+import type { EnvironmentId, ThreadId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProjectRoomArtifactRef,
+  ProjectRoomPendingRequestRef,
   ProjectRoomContextWatermark,
   ProjectRoomEntry,
   ProjectRoomSeatSummary,
@@ -240,6 +247,7 @@ export interface RoomTimelineBubbleItem {
   readonly toHandles: ReadonlyArray<string>;
   readonly artifactRefs: ReadonlyArray<ProjectRoomArtifactRef>;
   readonly sourceThreadId: ThreadId | null;
+  readonly sourceEnvironmentId?: EnvironmentId | undefined;
   readonly sourceRunId: ProjectRoomEntry["sourceRunId"];
   readonly visibility: ProjectRoomEntry["visibility"];
   readonly runStatus: ProjectRoomEntry["runStatus"];
@@ -320,7 +328,7 @@ export function roomReadingWindow(
 }
 
 /** A missing sequence on an older server requires looking behind a possible automatic summary. */
-export function roomUnreadBoundary(
+function roomUnreadBoundary(
   items: readonly RoomTimelineItem[],
   reading: ReturnType<typeof roomReadingWindow>,
   before: number | undefined,
@@ -443,6 +451,7 @@ export function projectRoomTimeline(
       toHandles: entry.toHandles,
       artifactRefs: entry.artifactRefs ?? [],
       sourceThreadId: entry.sourceThreadId,
+      sourceEnvironmentId: entry.sourceEnvironmentId,
       sourceRunId: entry.sourceRunId,
       visibility: entry.visibility,
       runStatus: entry.runStatus,
@@ -592,6 +601,7 @@ export interface RoomCardSeat {
 }
 
 export interface RoomCard {
+  readonly roomId: RoomId;
   /** `${environmentId}:${roomId}`; room ids are only unique within the machine that hosts them. */
   readonly key: string;
   readonly environmentId: EnvironmentId;
@@ -732,6 +742,7 @@ export function projectRoomCards(input: {
         seats.find((seat) => seat.isLead) ??
         toSeat({ environmentId, threadId: summary.leadThreadId }, undefined);
       cards.push({
+        roomId: summary.room.id,
         key: `${environmentId}:${summary.room.id}`,
         environmentId,
         title: summary.room.title,
@@ -907,7 +918,10 @@ export function beginRoomSend(key: string) {
   return () => sendingDrafts.delete(key);
 }
 
-export function roomEntryTarget(entry: ProjectRoomEntry, seats: readonly ProjectRoomSeatView[]) {
+export function roomEntryTarget(
+  entry: Pick<ProjectRoomEntry, "sourceThreadId" | "sourceEnvironmentId" | "fromSeatId">,
+  seats: readonly ProjectRoomSeatView[],
+) {
   const matches = seats.filter(
     (s) =>
       s.threadId === entry.sourceThreadId &&
@@ -920,6 +934,7 @@ export function roomEntryTarget(entry: ProjectRoomEntry, seats: readonly Project
 export const ROOM_HISTORY_PAGE_SIZE = 100;
 export function initialRoomHistory(detail: ProjectRoomSnapshot) {
   return {
+    roomId: detail.room.id,
     reading: roomReadingWindow(detail),
     live: detail.entries,
     entries: detail.entries as readonly ProjectRoomEntry[],
@@ -934,6 +949,10 @@ export function syncRoomHistory(
   detail: ProjectRoomSnapshot,
   loading: boolean,
 ): RoomHistoryState {
+  if (history.roomId !== detail.room.id) {
+    const next = initialRoomHistory(detail);
+    return { ...next, reading: { ...next.reading, generation: history.reading.generation + 1 } };
+  }
   const reading = roomReadingWindow(detail, history.reading);
   const keepFrom = reading.firstUnread === undefined ? reading.read + 1 : reading.firstUnread;
 
@@ -949,13 +968,14 @@ export function syncRoomHistory(
       history.entries.length > history.live.length ||
       loading);
   return {
+    roomId: detail.room.id,
     reading,
     live: detail.entries,
     entries: retain ? [...history.entries.slice(0, split), ...detail.entries] : detail.entries,
     reachedStart: retain && history.reachedStart,
   };
 }
-export function roomHistoryCursor(history: RoomHistoryState) {
+function roomHistoryCursor(history: RoomHistoryState) {
   const first = history.entries[0]?.seq;
   return {
     first,
@@ -970,7 +990,12 @@ export function roomHistoryCursor(history: RoomHistoryState) {
 export function validRoomPage(page: ProjectRoomSnapshot, roomId: RoomId, first: number) {
   return (
     page.room.id === roomId &&
-    page.entries.every((entry) => entry.roomId === roomId && entry.seq < first)
+    page.entries.every(
+      (entry, index) =>
+        entry.roomId === roomId &&
+        entry.seq < first &&
+        (index === 0 || entry.seq > page.entries[index - 1]!.seq),
+    )
   );
 }
 export function prependRoomPage(
@@ -979,11 +1004,235 @@ export function prependRoomPage(
   first: number,
   generation: number,
 ): RoomHistoryState {
-  if (history.reading.generation !== generation || history.entries[0]?.seq !== first)
+  if (
+    page.room.id !== history.roomId ||
+    history.reading.generation !== generation ||
+    history.entries[0]?.seq !== first
+  )
     return history;
   return {
     ...history,
     reachedStart: page.entries.length < ROOM_HISTORY_PAGE_SIZE,
     entries: [...page.entries, ...history.entries],
   };
+}
+
+/** Seats with a run in progress, the lead first. */
+export function selectRunningSeats(seats: ReadonlyArray<ProjectRoomSeatView>) {
+  return seats
+    .filter((seat) => seat.state === "working" || seat.state === "cooking")
+    .sort((a, b) => Number(b.role === "lead") - Number(a.role === "lead"));
+}
+
+export const ROOM_READ_DELAY_MS = 300;
+
+export function roomHistoryView(history: RoomHistoryState) {
+  const cursor = roomHistoryCursor(history);
+  const items = projectRoomTimeline(history.entries);
+  const boundary = roomUnreadBoundary(
+    items,
+    history.reading,
+    cursor.canLoad ? cursor.first : undefined,
+  );
+  const ready =
+    !boundary.missingHistory && (history.entries.at(-1)?.seq ?? 0) >= history.reading.latest;
+  return { ...cursor, ...boundary, items, ready };
+}
+
+export function canMarkRoomRead(
+  detail: Pick<ProjectRoomSnapshot, "latestSeq" | "room">,
+  foreground: boolean,
+  atEnd: boolean,
+) {
+  return foreground && atEnd && detail.latestSeq > detail.room.ownerLastReadSeq;
+}
+
+export function roomMessageBody(item: RoomTimelineBubbleItem) {
+  const match = item.type === "owner_bubble" && /^> ([^\n]+)\n\n/u.exec(item.text);
+  return match
+    ? { quote: match[1], text: item.text.slice(match[0].length) }
+    : { quote: null, text: item.text };
+}
+
+export function roomRequestKey(request: ProjectRoomPendingRequestRef) {
+  return JSON.stringify([request.environmentId, request.threadId, request.requestId]);
+}
+
+export function roomRequestSeat(
+  request: ProjectRoomPendingRequestRef,
+  seats: readonly ProjectRoomSeatView[],
+) {
+  return seats.find(
+    (seat) =>
+      seat.seatId === request.seatId &&
+      seat.threadId === request.threadId &&
+      seat.environmentId === request.environmentId,
+  );
+}
+
+type DecisionState = "sending" | "sent" | "failed";
+type ApprovalDetail = {
+  live: boolean;
+  requests: readonly Pick<OrchestrationV2RuntimeRequest, "id" | "status">[];
+};
+
+export function roomApprovalStatus(
+  request: ProjectRoomPendingRequestRef,
+  states: ReadonlyMap<string, DecisionState>,
+  detail: ApprovalDetail | undefined,
+) {
+  const action = states.get(roomRequestKey(request));
+  if (action === "sending" || action === "sent") return action;
+  const record = detail?.live ? detail.requests.find((r) => r.id === request.requestId) : undefined;
+  // Room and thread streams have independent cursors. Even a live thread can
+  // precede this request, so only a matching terminal record proves settlement.
+  if (!record) return "loading";
+  if (record.status !== "pending") return "resolved";
+  return action ?? "pending";
+}
+
+export function roomApprovalOptions(
+  options: readonly ProviderApprovalOption[] | undefined,
+  deny: string,
+  allow: string,
+  session: string,
+): readonly ProviderApprovalOption[] {
+  if (!options)
+    return [
+      { decision: "decline", label: deny },
+      { decision: "accept", label: allow },
+      { decision: "acceptForSession", label: session },
+    ];
+  const rank = (option: ProviderApprovalOption) =>
+    option.decision === "decline" ? 0 : option.decision === "accept" ? 1 : 2;
+  return [...options]
+    .sort((a, b) => rank(a) - rank(b))
+    .map((option) =>
+      option.decision === "decline"
+        ? { ...option, label: deny }
+        : option.decision === "accept"
+          ? { ...option, label: allow }
+          : option,
+    );
+}
+
+export function roomApprovalHint(
+  requests: readonly ProjectRoomPendingRequestRef[],
+  visible: ReadonlySet<string>,
+  states: ReadonlyMap<string, DecisionState>,
+  detailFor?: (request: ProjectRoomPendingRequestRef) => ApprovalDetail | undefined,
+) {
+  const hidden = requests.filter((request) => {
+    if (request.kind !== "approval" || visible.has(roomRequestKey(request))) return false;
+    const status = roomApprovalStatus(request, states, detailFor?.(request));
+    return status === "pending" || status === "failed" || status === "loading";
+  });
+  const first = hidden[0];
+  if (!first) return null;
+  return {
+    key: roomRequestKey(first),
+    name: first.name || first.handle,
+    count: hidden.length,
+    failed: hidden.some((request) => {
+      const state = states.get(roomRequestKey(request));
+      return state === "failed";
+    }),
+  };
+}
+
+export function createRoomApprovalGate() {
+  let states = new Map<string, DecisionState>();
+  const listeners = new Set<() => void>();
+  const publish = (next: Map<string, DecisionState>) => {
+    states = next;
+    for (const listener of listeners) listener();
+  };
+  const pending = new Map<string, symbol>();
+  function retain(requests: readonly ProjectRoomPendingRequestRef[]) {
+    const keys = new Set(requests.map(roomRequestKey));
+    const next = new Map(states);
+    for (const key of states.keys())
+      if (!keys.has(key)) {
+        next.delete(key);
+        pending.delete(key);
+      }
+    if (next.size !== states.size) publish(next);
+  }
+  async function submit<T extends { _tag: "Success" | "Failure" }>(
+    request: ProjectRoomPendingRequestRef,
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+    available: () => "offline" | "resolved" | "live",
+    send: (command: {
+      environmentId: EnvironmentId;
+      input: {
+        threadId: ThreadId;
+        requestId: RuntimeRequestId;
+        decision: ProviderApprovalDecision;
+      };
+    }) => Promise<T>,
+  ) {
+    if (request.kind !== "approval" || request.requestId !== requestId) return "resolved";
+    const key = roomRequestKey(request);
+    if (pending.has(key)) return "busy";
+    if (states.get(key) === "sent") return "sent";
+    const status = available();
+    if (status !== "live") return status;
+    const token = Symbol();
+    pending.set(key, token);
+    const finish = (state: DecisionState) => {
+      if (pending.get(key) === token) {
+        pending.delete(key);
+        publish(new Map(states).set(key, state));
+      }
+      return state;
+    };
+
+    publish(new Map(states).set(key, "sending"));
+    try {
+      const result = await send({
+        environmentId: request.environmentId,
+        input: { threadId: request.threadId, requestId, decision },
+      });
+      if (result._tag === "Success") return finish("sent");
+      finish("failed");
+      return available() === "resolved" ? "resolved" : "failed";
+    } catch {
+      return finish("failed");
+    }
+  }
+  return {
+    submit,
+    retain,
+    snapshot: () => states as ReadonlyMap<string, DecisionState>,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export function buildArtifactAssetResource(
+  ref: ProjectRoomArtifactRef,
+  sourceThreadId: ThreadId | null,
+): AssetResource | null {
+  if (ref.attachmentId && ref.attachmentId.trim().length > 0) {
+    return {
+      _tag: "attachment",
+      attachmentId: ref.attachmentId.trim(),
+      ...(ref.label && ref.label.trim().length > 0 ? { fileName: ref.label.trim() } : {}),
+      ...(ref.mimeType && ref.mimeType.trim().length > 0 ? { mimeType: ref.mimeType.trim() } : {}),
+      disposition: "inline",
+    };
+  }
+  if (sourceThreadId !== null && ref.path.trim().length > 0) {
+    return {
+      _tag: "media-file",
+      threadId: sourceThreadId,
+      path: ref.path.trim(),
+    };
+  }
+  return null;
 }

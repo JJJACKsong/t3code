@@ -3,6 +3,7 @@ import {
   IsoDateTime,
   ProjectId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
@@ -20,6 +21,17 @@ import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
   roomSendAttempt,
+  canMarkRoomRead,
+  createRoomApprovalGate,
+  roomApprovalHint,
+  roomApprovalStatus,
+  roomApprovalOptions,
+  roomRequestKey,
+  initialRoomHistory,
+  prependRoomPage,
+  roomHistoryView,
+  syncRoomHistory,
+  validRoomPage,
   beginRoomSend,
   retryAfterRoomMismatch,
   ownsRoomSend,
@@ -692,4 +704,252 @@ it("replays the original uploaded image after a refresh", () => {
     () => "two",
   );
   expect(retry).toEqual(first);
+});
+
+it("preserves the unread anchor through paging and live rollover and rejects stale reconnect pages", () => {
+  const { room } = makeRoomSummary({ leadThreadId: ThreadId.make("lead"), seatThreadIds: [] });
+  const snapshot = (first: number) => ({
+    room,
+    seats: [],
+    pendingRequests: [],
+    leadUnreadCount: 0,
+    ownerUnreadCount: 1,
+    ownerFirstUnreadSeq: 42,
+    latestSeq: first + 99,
+    entries: Array.from({ length: 100 }, (_, i) => makeEntry({ seq: first + i })),
+  });
+  const live = snapshot(101);
+  const initial = initialRoomHistory(live);
+  expect(roomHistoryView(initial)).toMatchObject({
+    ready: false,
+    missingHistory: true,
+    first: 101,
+  });
+  const growing = syncRoomHistory(initial, snapshot(102), true);
+  expect(growing.entries[0]?.id).toBe(initial.entries[0]?.id);
+  const page = snapshot(1);
+  expect(validRoomPage(page, ARCHIVED_ROOM_ID, 101)).toBe(false);
+  expect(validRoomPage(page, ROOM_ID, 101)).toBe(true);
+  const older = prependRoomPage(growing, page, 101, 0);
+  expect(roomHistoryView(older)).toMatchObject({ ready: true, unread: 42, first: 1 });
+  const updated = syncRoomHistory(older, { ...snapshot(103), ownerUnreadCount: 0 }, false);
+  expect(roomHistoryView(updated).unread).toBe(42);
+  expect(updated.entries.at(-1)?.seq).toBe(202);
+  const reconnect = syncRoomHistory(updated, { ...snapshot(401), ownerFirstUnreadSeq: 410 }, false);
+  expect(roomHistoryView(reconnect)).toMatchObject({ generation: 1, unread: 410 });
+  expect(prependRoomPage(reconnect, page, 101, 0)).toBe(reconnect);
+  const switched = syncRoomHistory(
+    older,
+    {
+      ...live,
+      room: { ...room, id: ARCHIVED_ROOM_ID },
+      entries: live.entries.map((item) => ({ ...item, roomId: ARCHIVED_ROOM_ID })),
+      ownerUnreadCount: 0,
+    },
+    false,
+  );
+  expect(roomHistoryView(switched)).toMatchObject({ first: 101, generation: 1, unread: undefined });
+  expect(prependRoomPage(switched, page, 101, 1)).toBe(switched);
+  expect(canMarkRoomRead(live, false, true)).toBe(false);
+  expect(canMarkRoomRead(live, true, false)).toBe(false);
+  expect(canMarkRoomRead(live, true, true)).toBe(true);
+  expect(
+    canMarkRoomRead({ ...live, room: { ...room, ownerLastReadSeq: live.latestSeq } }, true, true),
+  ).toBe(false);
+});
+
+it("routes decisions to the exact environment and rejects repeated, offline and settled approvals", async () => {
+  const { submit, retain } = createRoomApprovalGate();
+  const request = {
+    environmentId: ENV_ID,
+    threadId: ThreadId.make("same"),
+    seatId: RoomSeatId.make("s"),
+    requestId: "req",
+    kind: "approval" as const,
+    name: "Editor",
+    handle: RoomHandle.make("editor"),
+    title: "Run?",
+  };
+  const remote = { ...request, environmentId: EnvironmentId.make("remote") };
+  const id = RuntimeRequestId.make("req");
+  const calls: string[] = [];
+  const run = (
+    target: typeof request,
+    decision: "accept" | "decline",
+    state: "live" | "resolved" | "offline" = "live",
+  ) =>
+    submit(
+      target,
+      id,
+      decision,
+      () => state,
+      async (command) => {
+        calls.push(
+          [
+            command.environmentId,
+            command.input.threadId,
+            command.input.requestId,
+            command.input.decision,
+          ].join("/"),
+        );
+        return { _tag: "Success" as const };
+      },
+    );
+  const first = run(request, "accept");
+  const duplicate = run(request, "decline");
+  const other = run(remote, "decline");
+  expect(await Promise.all([first, duplicate, other])).toEqual(["sent", "busy", "sent"]);
+  retain([]);
+  expect(await run(remote, "decline", "resolved")).toBe("resolved");
+  expect(await run(request, "accept", "offline")).toBe("offline");
+  expect(calls).toEqual(["env:local/same/req/accept", "remote/same/req/decline"]);
+  expect(
+    await submit(
+      request,
+      id,
+      "decline",
+      () => "live",
+      async () => ({ _tag: "Failure" as const }),
+    ),
+  ).toBe("failed");
+  let live = true;
+  expect(
+    await submit(
+      remote,
+      id,
+      "accept",
+      () => (live ? "live" : "resolved"),
+      async () => {
+        live = false;
+        return { _tag: "Failure" as const };
+      },
+    ),
+  ).toBe("resolved");
+});
+
+const approvalRef = {
+  environmentId: ENV_ID,
+  threadId: ThreadId.make("t"),
+  seatId: RoomSeatId.make("s"),
+  requestId: "req",
+  kind: "approval" as const,
+  name: "Editor",
+  handle: RoomHandle.make("editor"),
+  title: "Run?",
+};
+it("keeps the outcome while an approval row unmounts and ignores late replies after removal", async () => {
+  const gate = createRoomApprovalGate();
+  const key = roomRequestKey(approvalRef);
+  const submit = () =>
+    gate.submit(
+      approvalRef,
+      RuntimeRequestId.make("req"),
+      "accept",
+      () => "live",
+      async () => ({ _tag: "Failure" as const }),
+    );
+  const pending = submit();
+  expect(gate.snapshot().get(key)).toBe("sending");
+  expect(await submit()).toBe("busy");
+  await pending;
+  expect(gate.snapshot().get(key)).toBe("failed");
+  const retry = submit();
+  gate.retain([]);
+  await retry;
+  expect(gate.snapshot().size).toBe(0);
+});
+it("keeps session and provider choices alongside primary room decisions", () => {
+  const session = { decision: "acceptForSession" as const, label: "Session" };
+  expect(roomApprovalOptions(undefined, "Deny", "Allow", "Session").map((o) => o.decision)).toEqual(
+    ["decline", "accept", "acceptForSession"],
+  );
+  expect(roomApprovalOptions([session], "Deny", "Allow", "Session")).toEqual([session]);
+});
+it("points to hidden approvals and signals failed decisions without counting questions", () => {
+  const other = { ...approvalRef, environmentId: EnvironmentId.make("remote") };
+  const statuses = new Map([[roomRequestKey(other), "failed" as const]]);
+  const requests = [{ ...approvalRef, kind: "user_input" as const }, approvalRef, other];
+  expect(roomApprovalHint(requests, new Set(), statuses)).toMatchObject({
+    count: 2,
+    key: roomRequestKey(approvalRef),
+    failed: true,
+  });
+  expect(
+    roomApprovalHint(requests, new Set([roomRequestKey(approvalRef)]), statuses),
+  ).toMatchObject({ count: 1, key: roomRequestKey(other), failed: true });
+  expect(roomApprovalHint([other], new Set([roomRequestKey(other)]), statuses)).toBeNull();
+});
+
+const approvalId = RuntimeRequestId.make("req");
+const waiting = { live: true, requests: [{ id: approvalId, status: "pending" as const }] };
+const finished = { live: true, requests: [{ id: approvalId, status: "resolved" as const }] };
+const behind = { live: true, requests: [] };
+it("does not latch a missing approval when the room arrives before its thread", async () => {
+  const gate = createRoomApprovalGate();
+  await gate.submit(
+    approvalRef,
+    approvalId,
+    "accept",
+    () => "resolved",
+    async () => ({ _tag: "Success" as const }),
+  );
+  expect(gate.snapshot().size).toBe(0);
+  expect(roomApprovalHint([approvalRef], new Set(), gate.snapshot(), () => waiting)?.count).toBe(1);
+  expect(roomApprovalStatus(approvalRef, gate.snapshot(), behind)).toBe("loading");
+  expect(roomApprovalStatus(approvalRef, gate.snapshot(), waiting)).toBe("pending");
+});
+it("shows a thread-first approval only after its room request arrives", () => {
+  const states = new Map();
+  expect(roomApprovalHint([], new Set(), states, () => waiting)).toBeNull();
+  expect(roomApprovalStatus(approvalRef, states, waiting)).toBe("pending");
+  expect(roomApprovalHint([approvalRef], new Set(), states, () => waiting)?.count).toBe(1);
+});
+it("ignores stale details across disconnect and rechecks the current projection", () => {
+  const states = new Map();
+  for (const detail of [undefined, { ...finished, live: false }, behind]) {
+    expect(roomApprovalStatus(approvalRef, states, detail)).toBe("loading");
+    expect(roomApprovalHint([approvalRef], new Set(), states, () => detail)?.count).toBe(1);
+  }
+  expect(roomApprovalStatus(approvalRef, states, waiting)).toBe("pending");
+});
+it("hides a remotely resolved approval only with current evidence", () => {
+  const states = new Map();
+  expect(roomApprovalHint([approvalRef], new Set(), states, () => finished)).toBeNull();
+  expect(roomApprovalStatus(approvalRef, states, finished)).toBe("resolved");
+});
+it("never reopens a locally accepted approval during snapshot lag", async () => {
+  const gate = createRoomApprovalGate();
+  await gate.submit(
+    approvalRef,
+    approvalId,
+    "accept",
+    () => "live",
+    async () => ({ _tag: "Success" as const }),
+  );
+  expect(roomApprovalStatus(approvalRef, gate.snapshot(), waiting)).toBe("sent");
+  expect(
+    await gate.submit(
+      approvalRef,
+      approvalId,
+      "accept",
+      () => "live",
+      async () => ({ _tag: "Failure" as const }),
+    ),
+  ).toBe("sent");
+  expect(roomApprovalHint([approvalRef], new Set(), gate.snapshot(), () => waiting)).toBeNull();
+});
+it("distinguishes consecutive approvals on the same seat", () => {
+  const next = { ...approvalRef, requestId: "next" };
+  const detail = {
+    live: true,
+    requests: [
+      ...finished.requests,
+      { id: RuntimeRequestId.make("next"), status: "pending" as const },
+    ],
+  };
+  expect(roomApprovalHint([approvalRef, next], new Set(), new Map(), () => detail)).toMatchObject({
+    count: 1,
+    key: roomRequestKey(next),
+  });
+  expect(roomApprovalStatus(next, new Map(), detail)).toBe("pending");
 });

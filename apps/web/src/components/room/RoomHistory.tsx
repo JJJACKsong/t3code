@@ -1,11 +1,10 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSnapshot } from "@t3tools/contracts/room";
 import {
-  roomUnreadBoundary,
+  roomHistoryView,
   ROOM_HISTORY_PAGE_SIZE,
   initialRoomHistory,
   syncRoomHistory,
-  roomHistoryCursor,
   validRoomPage,
   prependRoomPage,
 } from "@t3tools/client-runtime/room-inbox";
@@ -32,7 +31,7 @@ import {
   threadFindStoreOf,
 } from "../chat/threadFindStore";
 import { Button } from "../ui/button";
-import { projectRoomTimeline, type RoomTimelineItem } from "./roomInbox.logic";
+import { type RoomTimelineItem } from "./roomInbox.logic";
 
 type Scroller = RefObject<HTMLDivElement | null>;
 
@@ -52,8 +51,8 @@ export function useRoomHistory(
     if (next.reading.generation !== history.reading.generation) setStatus("idle");
     setHistory(next);
   }
-  const { entries } = history;
-  const { first, canLoad, generation } = roomHistoryCursor(history);
+  const { first, canLoad, generation, items, unread, missingHistory, ready } =
+    roomHistoryView(history);
   const gt = useGT();
   // Pin the first visible message rather than the scrollbar: image heights and dedupe can change.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserve the viewport across a history prepend
@@ -111,13 +110,6 @@ export function useRoomHistory(
           : gt`Load earlier turns`}
     </Button>
   ) : null;
-  const { latest: entryLatest } = history.reading;
-  const items = projectRoomTimeline(entries);
-  const { unread, missingHistory } = roomUnreadBoundary(
-    items,
-    history.reading,
-    canLoad ? first : undefined,
-  );
   const loadEarlier = useEffectEvent(load);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- page to the read cursor even when a user takes over scrolling
   useEffect(() => {
@@ -126,11 +118,7 @@ export function useRoomHistory(
     const frame = view.requestAnimationFrame(() => void loadEarlier());
     return () => view.cancelAnimationFrame(frame);
   }, [background, missingHistory, status, first, scroller]);
-  const ready =
-    !background &&
-    !missingHistory &&
-    (entryLatest === 0 || (entries.at(-1)?.seq ?? 0) >= entryLatest);
-  return { items, loadButton, unread, generation, ready };
+  return { items, loadButton, unread, generation, ready: ready && !background };
 }
 
 export function useRoomFind(input: {

@@ -162,6 +162,7 @@ import {
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
+  resolveRoomDraftConflict,
   saveRoomSend,
   settleRoomSend,
   useComposerThreadDraft,
@@ -872,6 +873,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
+  const draftConflict = useComposerDraftStore((state) =>
+    state.hasRoomDraftConflict(composerDraftTarget),
+  );
+  const resolveConflict = (choice: "latest" | "keep") => {
+    if (!resolveRoomDraftConflict(composerDraftTarget, choice))
+      toastManager.add({ type: "error", title: gt`Could not reload this draft. Try again.` });
+  };
   const [sendingRoomDrafts, setSendingRoomDrafts] = useState<ReadonlySet<string>>(new Set());
   const isSendBusy = nativeSendBusy || sendingRoomDrafts.has(composerDraftTargetKey);
   const {
@@ -3338,9 +3346,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const clientRequestId = attempt.id;
         const finish = beginRoomSend(composerDraftTargetKey);
         if (!finish) return false;
-        if (!saveRoomSend(composerDraftTarget, attempt)) {
+        let conflict = false;
+        if (
+          !saveRoomSend(composerDraftTarget, attempt, () => {
+            conflict = true;
+          })
+        ) {
           finish();
-          toastManager.add({ type: "error", title: m(msg("Failed to send message.")) });
+          if (!conflict)
+            toastManager.add({ type: "error", title: m(msg("Failed to send message.")) });
           return true;
         }
         const recipientChoice = roomRecipient.beginSend();
@@ -5414,6 +5428,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {draftConflict ? (
+            <ComposerBanner.Attachment>
+              <ComposerBanner.Root variant="warning">
+                <div role="alert" className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
+                  <span className="grow">
+                    {gt`This draft was updated in another tab.`}{" "}
+                    {gt`Autosave is paused. Choose which draft to keep.`}
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => resolveConflict("keep")}
+                  >{gt`Keep this draft`}</Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    onClick={() => resolveConflict("latest")}
+                  >{gt`Load latest draft`}</Button>
+                </div>
+              </ComposerBanner.Root>
+            </ComposerBanner.Attachment>
+          ) : null}
           <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
