@@ -1,27 +1,17 @@
-import type { ReactNode } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 
 import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { PhoneRowLayout } from "../phone/PhoneRowLayout";
 import { AppText } from "./AppText";
-import { SymbolView, type AppSymbolName } from "./AppSymbol";
+import { SymbolView } from "./AppSymbol";
+import type { ListRowLayoutProps } from "./ListRowLayout.types";
 
-export interface ListRowContentProps {
-  readonly icon?: AppSymbolName;
-  /** Drawn in the icon column for marks a single symbol can't express. */
-  readonly leading?: ReactNode;
-  readonly label: string;
-  readonly description?: string;
-  /** Why the row's last action failed, in the failure color. */
-  readonly problem?: string | undefined;
-  readonly detail?: string;
-  /** Rich secondary content under the description, such as scores with emphasized values. */
-  readonly meta?: ReactNode;
-  readonly disabled?: boolean;
-  /** Keeps what is under the label to one line, for a row that shows all of it when tapped. */
-  readonly oneLine?: boolean;
+export function ListRowLayout(props: ListRowLayoutProps) {
+  return useAndroidPhone() ? <PhoneRowLayout {...props} /> : <PlainRowLayout {...props} />;
 }
 
-export function ListRowLayout({
+function PlainRowLayout({
   icon,
   leading,
   label,
@@ -33,7 +23,7 @@ export function ListRowLayout({
   oneLine,
   accessory,
   tone = "default",
-}: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
+}: ListRowLayoutProps) {
   const { fontScale } = useWindowDimensions();
   const stackDetail = fontScale >= 1.5;
   return (

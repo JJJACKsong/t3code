@@ -1,7 +1,7 @@
 import { useState, type Ref } from "react";
 import type { TextInputInstance } from "react-native";
 
-import { AppTextInput } from "../../../components/ui/AppText";
+import { AppTextInput } from "../ui/AppText";
 import { usePhoneColors, usePhoneTextSize } from "./phoneTheme";
 
 export function PhoneTextArea({

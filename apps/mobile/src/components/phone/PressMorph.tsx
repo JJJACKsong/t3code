@@ -1,17 +1,14 @@
 import type { ReactNode } from "react";
 import { Pressable, type AccessibilityState, type StyleProp, type ViewStyle } from "react-native";
-import Animated, {
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from "react-native-reanimated";
+import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 
-import { FAST_SPRING, tapHaptic } from "./phoneTheme";
+import { tapHaptic } from "./phoneTheme";
+import { usePressMorph } from "./usePressMorph";
 
 /** A filled control that squeezes under the finger and springs back. */
 export function PressMorph(props: {
   readonly accessibilityLabel?: string;
+  readonly accessibilityHint?: string;
   readonly accessibilityRole?: "button" | "checkbox";
   readonly accessibilityState?: AccessibilityState;
   readonly backgroundColor: string;
@@ -26,16 +23,16 @@ export function PressMorph(props: {
   readonly onPress: () => void;
   readonly children: ReactNode;
 }) {
-  const { grow, pressedRadius, radius } = props;
-  const pressed = useSharedValue(0);
+  const { grow } = props;
+  const press = usePressMorph(props.radius, props.pressedRadius);
+  const { pressed } = press;
   const restGrow = grow?.[0];
   const pressedGrow = grow?.[1];
-  const morph = useAnimatedStyle(() => ({
-    borderRadius: Math.max(0, interpolate(pressed.get(), [0, 1], [radius, pressedRadius])),
-    ...(restGrow === undefined || pressedGrow === undefined
+  const share = useAnimatedStyle(() =>
+    restGrow === undefined || pressedGrow === undefined
       ? {}
-      : { flexGrow: Math.max(0.1, interpolate(pressed.get(), [0, 1], [restGrow, pressedGrow])) }),
-  }));
+      : { flexGrow: Math.max(0.1, interpolate(pressed.get(), [0, 1], [restGrow, pressedGrow])) },
+  );
   return (
     <Animated.View
       style={[
@@ -43,17 +40,19 @@ export function PressMorph(props: {
         grow ? { flexBasis: 0, minWidth: 0 } : null,
         props.disabled ? { opacity: 0.5 } : null,
         props.style,
-        morph,
+        press.style,
+        share,
       ]}
     >
       <Pressable
         testID={props.testID}
         accessibilityLabel={props.accessibilityLabel}
+        accessibilityHint={props.accessibilityHint}
         accessibilityRole={props.accessibilityRole ?? "button"}
         accessibilityState={{ disabled: props.disabled === true, ...props.accessibilityState }}
         disabled={props.disabled}
-        onPressIn={() => pressed.set(withSpring(1, FAST_SPRING))}
-        onPressOut={() => pressed.set(withSpring(0, FAST_SPRING))}
+        onPressIn={press.onPressIn}
+        onPressOut={press.onPressOut}
         onPress={() => {
           tapHaptic();
           props.onPress();

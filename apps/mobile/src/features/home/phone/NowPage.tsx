@@ -27,13 +27,13 @@ import {
   useWaitingQuestion,
   type ReplyTarget,
 } from "./AskCard";
-import type { FullText } from "./FullTextSheet";
+import type { FullText } from "../../../components/phone/FullTextSheet";
 import { HomeHero } from "./HomeHero";
-import { HomeRow, ProgressWave, ROW_GAP, SectionTitle } from "./HomeRow";
-import { landFrom, REFLOW, slideIn } from "./motion";
-import { PhoneText } from "./PhoneText";
-import { PressMorph } from "./PressMorph";
-import { usePhoneColors } from "./phoneTheme";
+import { PhoneRow, ProgressWave, SectionTitle } from "../../../components/phone/PhoneRow";
+import { landFrom, REFLOW, slideIn } from "../../../components/phone/motion";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { PressMorph } from "../../../components/phone/PressMorph";
+import { ROW_GAP, usePhoneColors } from "../../../components/phone/phoneTheme";
 import type { HomeRequests } from "./useHomeRequests";
 
 const PAGE_ROWS = 20;
@@ -166,7 +166,7 @@ function NowContent(props: NowPageProps) {
           })`In progress`}</SectionTitle>
           <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
             {unsent.map((task, index) => (
-              <HomeRow
+              <PhoneRow
                 key={task.key}
                 title={task.title}
                 detail={
@@ -342,7 +342,7 @@ function WaitingRow(props: {
   const line = useWaitingLine(entryName(entry), props.machine, entry.sinceMs, props.nowMs);
   const asks = useWaitingQuestion(entry.request);
   return (
-    <HomeRow
+    <PhoneRow
       tone="accent"
       title={line}
       detail={entry.thread?.source.replySummary ?? asks}
@@ -381,7 +381,7 @@ function RunningRow(props: {
       ? gt`just now`
       : formatElapsedDurationLabel(new Date(entry.startedMs).toISOString(), props.nowMs, m);
   return (
-    <HomeRow
+    <PhoneRow
       title={thread.title}
       detail={detail}
       first={props.first}
@@ -417,9 +417,12 @@ function ResultRow(props: {
   const { entry } = props;
   const ago = formatRelativeTimeLabel(new Date(entry.finishedMs).toISOString(), m, props.nowMs);
   const line =
-    entry.outcome === "failed" ? gt`Stopped with an error` : entry.thread.source.replySummary;
+    entry.outcome === "failed"
+      ? gt`Stopped with an error`
+      : (entry.thread.source.replySummary ??
+        gt({ context: "what a thread that finished its work says" })`Done`);
   return (
-    <HomeRow
+    <PhoneRow
       tone="tertiary"
       title={entry.thread.title}
       detail={[entry.room?.title, line, ago].filter(Boolean).join(" · ")}

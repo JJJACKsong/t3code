@@ -33,6 +33,7 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../features/layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
 vi.mock("./useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ scale: 1, mediumIconSize: 24 }),
 }));

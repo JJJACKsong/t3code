@@ -15,10 +15,16 @@ import { View } from "react-native";
 
 import { useControlTheme } from "./useControlTheme";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
-import type { ButtonProps } from "./Button";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { PhoneButton } from "../phone/PhoneButton";
+import type { ButtonProps } from "./Button.types";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
 export function Button(props: ButtonProps) {
+  return useAndroidPhone() ? <PhoneButton {...props} /> : <ComposeToneButton {...props} />;
+}
+
+function ComposeToneButton(props: ButtonProps) {
   const { colors } = useControlTheme();
   const typography = useScaledTextRole("footnote");
   const { scale, mediumIconSize } = useAndroidControlSizing();

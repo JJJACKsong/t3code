@@ -1,6 +1,8 @@
 export type ProgressProps = {
   readonly label?: string;
   readonly className?: string;
+  /** A thin line on every device, for the edge of a page. */
+  readonly thin?: boolean;
 } & (
   | { readonly value?: number; readonly percent?: never }
   | { readonly value?: never; readonly percent?: number }

@@ -44,7 +44,11 @@ vi.mock("react-native-reanimated", () => ({
   withSpring: () => 0,
   withTiming: () => 0,
 }));
-vi.mock("./motion", () => ({ collapse: undefined, REFLOW: undefined, useEntering: () => {} }));
+vi.mock("../../../components/phone/motion", () => ({
+  collapse: undefined,
+  REFLOW: undefined,
+  useEntering: () => {},
+}));
 vi.mock("./homeReplies", () => ({
   readHomeReply: (key: string) => registry.get(typedAtom)[key]?.text ?? "",
 }));
@@ -56,16 +60,16 @@ vi.mock("./homeRequests", () => ({
     store: (text: string) => store(request.key, text),
   }),
 }));
-vi.mock("./phoneTheme", () => ({
+vi.mock("../../../components/phone/phoneTheme", () => ({
   tapHaptic: () => {},
   usePhoneColors: () => ({ onAccent: "#000000" }),
   usePhoneTextSize: () => (size: number) => ({ fontSize: size }),
 }));
-vi.mock("./PhoneText", () => ({
+vi.mock("../../../components/phone/PhoneText", () => ({
   PhoneText: ({ children }: { readonly children?: ReactNode }) =>
     createElement("p", null, children),
 }));
-vi.mock("./PhoneTextArea", () => ({
+vi.mock("../../../components/phone/PhoneTextArea", () => ({
   PhoneTextArea: (props: { readonly value: string; readonly onChangeText: (t: string) => void }) =>
     createElement("textarea", {
       value: props.value,
@@ -73,12 +77,15 @@ vi.mock("./PhoneTextArea", () => ({
         props.onChangeText(event.target.value),
     }),
 }));
-vi.mock("./PhoneSheet", () => ({
+vi.mock("../../../components/phone/PhoneSheet", () => ({
   PhoneSheet: ({ children }: { readonly children?: ReactNode }) =>
     createElement("section", null, children),
 }));
 vi.mock("./QuestionSteps", () => ({ QuestionSteps: () => null }));
-vi.mock("./SheetList", () => ({ SheetList: () => null, SheetScroll: () => null }));
+vi.mock("../../../components/phone/SheetList", () => ({
+  SheetList: () => null,
+  SheetScroll: () => null,
+}));
 vi.mock("./quickTask", () => ({ pointQuickTask: () => null }));
 vi.mock("../../../components/ComposerAttachmentStrip", () => ({
   ComposerAttachmentStrip: (props: {

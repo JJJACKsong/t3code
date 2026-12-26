@@ -1,16 +1,11 @@
 import { useGT } from "gt-react-native";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, {
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useHardwareBack } from "../../../lib/backHandler";
+import { useHardwareBack } from "../../lib/backHandler";
 import { DISMISS_SPRING, SLOW_SPRING, usePhoneColors } from "./phoneTheme";
 
 const GAP = 8;
@@ -19,38 +14,53 @@ const GAP = 8;
  * A card that springs up from the bottom edge. It stays in the page instead of a native modal, so
  * its height, the keyboard and the page behind it move together.
  */
-export function PhoneSheet(props: {
+interface PhoneSheetProps {
   readonly open: boolean;
   readonly label: string;
   readonly onClose: () => void;
+  /** The sheet has left the screen. */
+  readonly onClosed?: () => void;
   readonly children: ReactNode;
-}) {
+}
+
+export function PhoneSheet(props: PhoneSheetProps) {
+  useHardwareBack(props.open, () => {
+    props.onClose();
+    return true;
+  });
+  return <PhoneSheetLayer {...props} />;
+}
+
+/** `PhoneSheet` for a place outside the navigator, whose owner handles back. */
+export function PhoneSheetLayer(props: PhoneSheetProps) {
   const [mounted, setMounted] = useState(props.open);
   if (props.open && !mounted) setMounted(true);
   if (!mounted) return null;
-  return <SheetBody {...props} onClosed={() => setMounted(false)} />;
+  return (
+    <SheetBody
+      {...props}
+      onClosed={() => {
+        setMounted(false);
+        props.onClosed?.();
+      }}
+    />
+  );
 }
 
-function SheetBody(props: {
-  readonly open: boolean;
-  readonly label: string;
-  readonly onClose: () => void;
-  readonly onClosed: () => void;
-  readonly children: ReactNode;
-}) {
+/** Longer than `DISMISS_SPRING` takes. A timer, as an animation cut short never reports its end. */
+const LEAVE_MS = 240;
+
+function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
   const gt = useGT();
   const colors = usePhoneColors();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
-  const { open, onClosed } = props;
+  const { open } = props;
+  const leave = useEffectEvent(props.onClosed);
   const shown = useSharedValue(0);
   const height = useSharedValue(window.height);
   const bottom = Math.max(insets.bottom, GAP);
-  useHardwareBack(open, () => {
-    props.onClose();
-    return true;
-  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the native spring from the open flag and unmounts the sheet once it has left the screen
   useEffect(() => {
     if (open) {
@@ -58,13 +68,10 @@ function SheetBody(props: {
       return;
     }
     Keyboard.dismiss();
-    shown.set(
-      withSpring(0, DISMISS_SPRING, (finished) => {
-        "worklet";
-        if (finished) runOnJS(onClosed)();
-      }),
-    );
-  }, [open, onClosed, shown]);
+    shown.set(withSpring(0, DISMISS_SPRING));
+    const timer = setTimeout(leave, LEAVE_MS);
+    return () => clearTimeout(timer);
+  }, [open, shown]);
   const scrim = useAnimatedStyle(() => ({ opacity: Math.min(1, Math.max(0, shown.get())) }));
   const card = useAnimatedStyle(() => {
     const progress = shown.get();

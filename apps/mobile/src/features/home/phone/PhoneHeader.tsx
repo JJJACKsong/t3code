@@ -3,43 +3,22 @@ import type { RefObject } from "react";
 import { View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SymbolView, type AppSymbolName } from "../../../components/ui/AppSymbol";
 import { SearchField } from "../../../components/ui/SearchField";
 import { WorkspaceConnectionTitle } from "../WorkspaceConnectionTitle";
-import { PhoneText } from "./PhoneText";
-import { PressMorph } from "./PressMorph";
-import { usePhoneColors } from "./phoneTheme";
-
-const BUTTON = 42;
-
-function HeaderButton(props: {
-  readonly label: string;
-  readonly icon: AppSymbolName;
-  readonly highlighted?: boolean;
-  readonly onPress: () => void;
-}) {
-  const colors = usePhoneColors();
-  return (
-    <PressMorph
-      accessibilityLabel={props.label}
-      backgroundColor={props.highlighted ? colors.accent : colors.raised}
-      radius={15}
-      pressedRadius={21}
-      onPress={props.onPress}
-      contentStyle={{ width: BUTTON, height: BUTTON }}
-    >
-      <SymbolView
-        name={props.icon}
-        size={20}
-        tintColor={props.highlighted ? colors.onAccent : colors.text}
-      />
-    </PressMorph>
-  );
-}
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
+import { usePhoneColors } from "../../../components/phone/phoneTheme";
 
 export function MoreButton(props: { readonly onPress: () => void }) {
   const gt = useGT();
-  return <HeaderButton label={gt`More`} icon="ellipsis" onPress={props.onPress} />;
+  return (
+    <PhoneIconButton
+      variant="tonal"
+      accessibilityLabel={gt`More`}
+      icon="ellipsis"
+      onPress={props.onPress}
+    />
+  );
 }
 
 export interface PhoneHeaderSearch {
@@ -96,9 +75,19 @@ export function PhoneHeader(props: {
       }}
     >
       {searching ? (
-        <HeaderButton label={gt`Close search`} icon="chevron.left" onPress={search.onClose} />
+        <PhoneIconButton
+          variant="tonal"
+          accessibilityLabel={gt`Close search`}
+          icon="chevron.left"
+          onPress={search.onClose}
+        />
       ) : props.onBack ? (
-        <HeaderButton label={gt`Back`} icon="chevron.left" onPress={props.onBack} />
+        <PhoneIconButton
+          variant="tonal"
+          accessibilityLabel={gt`Back`}
+          icon="chevron.left"
+          onPress={props.onBack}
+        />
       ) : null}
       {searching ? (
         <SearchField
@@ -121,9 +110,10 @@ export function PhoneHeader(props: {
         title
       )}
       {props.onOpenFilter ? (
-        <HeaderButton
-          highlighted
-          label={gt({
+        <PhoneIconButton
+          selected
+          variant="tonal"
+          accessibilityLabel={gt({
             context: "menu entry and sheet title, narrows the list of conversations",
           })`Filter`}
           icon="line.3.horizontal.decrease"
@@ -131,7 +121,12 @@ export function PhoneHeader(props: {
         />
       ) : null}
       {search && !searching ? (
-        <HeaderButton label={gt`Search chats`} icon="magnifyingglass" onPress={search.onOpen} />
+        <PhoneIconButton
+          variant="tonal"
+          accessibilityLabel={gt`Search chats`}
+          icon="magnifyingglass"
+          onPress={search.onOpen}
+        />
       ) : null}
       {searching ? null : <MoreButton onPress={props.onOpenMore} />}
     </View>

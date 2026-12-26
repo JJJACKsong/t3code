@@ -17,6 +17,8 @@ import {
   deriveMenuVerticalPlacement,
 } from "../../lib/menu-placement";
 import { WindowHingeContext } from "../../native/window-hinge-context";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { PhoneMenu } from "../phone/PhoneMenu";
 import { OverlayPortal } from "./OverlayPortal";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { MenuPopup } from "./MenuPopup";
@@ -153,6 +155,62 @@ function extractTriggerAccessibility(
 }
 
 export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
+  return useAndroidPhone() ? <SheetMenu {...props} /> : <PopupMenu {...props} />;
+}
+
+const pressEvent = (id: string) =>
+  ({ nativeEvent: { event: id } }) as Parameters<
+    NonNullable<MenuComponentProps["onPressAction"]>
+  >[0];
+
+function SheetMenu(props: AndroidAnchoredMenuProps) {
+  const [menu, setMenu] = useState<{ readonly open: boolean; readonly inPage: boolean } | null>(
+    null,
+  );
+  const [path, setPath] = useState<readonly MenuAction[]>([]);
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const close = () => setMenu((current) => current && { ...current, open: false });
+  const back = () => setPath((current) => current.slice(0, -1));
+  // A window of its own hears back itself.
+  useHardwareBack(menu?.open === true && menu.inPage, () => {
+    if (path.length > 0) back();
+    else close();
+    return true;
+  });
+  return (
+    <>
+      <MenuTrigger
+        menu={props}
+        onOpen={() => {
+          setPath([]);
+          setMenu({ open: true, inPage: keyboardVisible });
+        }}
+      />
+      {menu ? (
+        <PhoneMenu
+          open={menu.open}
+          inPage={menu.inPage}
+          title={props.title}
+          actions={props.actions}
+          parent={path[path.length - 1] ?? null}
+          onBack={back}
+          onClose={close}
+          onClosed={() => setMenu(null)}
+          onPress={(action) => {
+            if (action.subactions?.length) {
+              setPath((current) => [...current, action]);
+              return;
+            }
+            close();
+            if (action.id !== undefined) props.onPressAction?.(pressEvent(action.id));
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function PopupMenu(props: AndroidAnchoredMenuProps) {
   const { scale, menuWidth: desiredMenuWidth, menuItemHeight } = useAndroidControlSizing();
   const [anchor, setAnchor] = useState<AnchorSnapshot | null>(null);
   const [path, setPath] = useState<readonly MenuAction[]>([]);
@@ -244,9 +302,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
     }
     close();
     if (action.id !== undefined) {
-      props.onPressAction?.({
-        nativeEvent: { event: action.id },
-      } as Parameters<NonNullable<MenuComponentProps["onPressAction"]>>[0]);
+      props.onPressAction?.(pressEvent(action.id));
     }
   };
 
@@ -272,50 +328,9 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
       />
     );
 
-  const triggerAccessibility =
-    typeof props.children === "function" ? {} : extractTriggerAccessibility(props.children);
-  const triggerLabel =
-    props.accessibilityLabel ?? triggerAccessibility.accessibilityLabel ?? props.title;
-  const triggerHint = props.accessibilityHint ?? triggerAccessibility.accessibilityHint;
-  const triggerState = props.accessibilityState ?? triggerAccessibility.accessibilityState;
-  const triggerHitSlop = props.hitSlop ?? triggerAccessibility.hitSlop;
-
   return (
     <>
-      {typeof props.children === "function" ? (
-        <View
-          ref={setAnchorNode}
-          collapsable={false}
-          className={props.className}
-          style={props.style}
-        >
-          {props.children(open)}
-          {nativePopup}
-        </View>
-      ) : (
-        <Pressable
-          ref={setAnchorNode}
-          accessibilityRole="button"
-          accessibilityLabel={triggerLabel}
-          accessibilityHint={triggerHint}
-          accessibilityState={triggerState}
-          hitSlop={triggerHitSlop}
-          className={props.className}
-          collapsable={false}
-          style={props.style}
-          onPress={open}
-        >
-          <View
-            pointerEvents="none"
-            accessible={false}
-            importantForAccessibility="no-hide-descendants"
-            accessibilityElementsHidden
-          >
-            {stripTriggerAccessibility(props.children)}
-          </View>
-          {nativePopup}
-        </Pressable>
-      )}
+      <MenuTrigger menu={props} onOpen={open} onAnchor={setAnchorNode} popup={nativePopup} />
       {anchor === null ? null : (
         <OverlayPortal>
           <View
@@ -363,5 +378,52 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
         </OverlayPortal>
       )}
     </>
+  );
+}
+
+function MenuTrigger(props: {
+  readonly menu: AndroidAnchoredMenuProps;
+  readonly onOpen: () => void;
+  readonly onAnchor?: (node: ViewInstance | null) => void;
+  /** Drawn inside the trigger, so it moves along. */
+  readonly popup?: ReactNode;
+}) {
+  const { menu, onAnchor, onOpen, popup } = props;
+  const triggerAccessibility =
+    typeof menu.children === "function" ? {} : extractTriggerAccessibility(menu.children);
+  const triggerLabel =
+    menu.accessibilityLabel ?? triggerAccessibility.accessibilityLabel ?? menu.title;
+  const triggerHint = menu.accessibilityHint ?? triggerAccessibility.accessibilityHint;
+  const triggerState = menu.accessibilityState ?? triggerAccessibility.accessibilityState;
+  const triggerHitSlop = menu.hitSlop ?? triggerAccessibility.hitSlop;
+
+  return typeof menu.children === "function" ? (
+    <View ref={onAnchor} collapsable={false} className={menu.className} style={menu.style}>
+      {menu.children(onOpen)}
+      {popup}
+    </View>
+  ) : (
+    <Pressable
+      ref={onAnchor}
+      accessibilityRole="button"
+      accessibilityLabel={triggerLabel}
+      accessibilityHint={triggerHint}
+      accessibilityState={triggerState}
+      hitSlop={triggerHitSlop}
+      className={menu.className}
+      collapsable={false}
+      style={menu.style}
+      onPress={onOpen}
+    >
+      <View
+        pointerEvents="none"
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden
+      >
+        {stripTriggerAccessibility(menu.children)}
+      </View>
+      {popup}
+    </Pressable>
   );
 }

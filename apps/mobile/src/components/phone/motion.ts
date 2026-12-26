@@ -7,7 +7,7 @@ import {
   type ExitAnimationsValues,
 } from "react-native-reanimated";
 
-import { useReduceMotionEnabled } from "../../../lib/appState";
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { COLLAPSE_SPRING, DISMISS_SPRING, FAST_SPRING, SLOW_SPRING } from "./phoneTheme";
 
 const transition = (spring: { mass: number; stiffness: number; damping: number }) =>

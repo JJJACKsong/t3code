@@ -25,7 +25,7 @@ import type { HomeListSource } from "../useHomeListSource";
 import { useHomeThreadData } from "../useHomeThreadData";
 import { useHomeThreadRows } from "../useHomeThreadRows";
 import { ChatRoomRow, ChatSeatRow, useChatRowFace } from "./chatRows";
-import { slideIn } from "./motion";
+import { slideIn } from "../../../components/phone/motion";
 import { buildPhoneChatItems } from "./phoneChatItems";
 
 const ESTIMATED_ROW_HEIGHT = 62;

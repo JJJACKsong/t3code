@@ -24,33 +24,18 @@ import Animated, {
   type EntryAnimationsValues,
 } from "react-native-reanimated";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { PhoneSnackbar } from "../phone/PhoneSnackbar";
 import { AppText } from "./AppText";
 import { Button } from "./Button";
 import { GlassSurface } from "./GlassSurface";
 import { useControlTheme } from "./useControlTheme";
 import { IconButton } from "./IconButton";
 import { AppActivityIndicator } from "./AppActivityIndicator";
-import { type AppSymbolName, SymbolView } from "./AppSymbol";
+import { SymbolView } from "./AppSymbol";
+import type { ToastProps } from "./Toast.types";
 
-export type ToastProps = {
-  readonly message: string;
-  readonly description?: string;
-  readonly singleLine?: boolean;
-  readonly tone?: "default" | "success" | "warning" | "danger";
-  /** Replaces the icon the tone gives. */
-  readonly icon?: AppSymbolName;
-  readonly busy?: boolean;
-  readonly action?: { readonly label: string; readonly onPress: () => void };
-  /** Details a chevron beside the message reveals below it while `expanded`. */
-  readonly children?: ReactNode;
-  readonly expanded?: boolean;
-  readonly onExpandedChange?: (expanded: boolean) => void;
-  /** The toast's height without its details, which stays put while they animate open. */
-  readonly onCollapsedHeightChange?: (height: number) => void;
-} & (
-  | { readonly dismissMode: "swipe"; readonly onDismiss: () => void }
-  | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
-);
+export type { ToastProps } from "./Toast.types";
 
 export function Toast(props: ToastProps) {
   return props.dismissMode === "swipe" ? (
@@ -60,7 +45,18 @@ export function Toast(props: ToastProps) {
   );
 }
 
-function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
+type ToastContentProps = ToastProps & { readonly glassReady?: boolean };
+
+function ToastContent(props: ToastContentProps) {
+  // Details that open below the message are drawn for the page's own colors.
+  return useAndroidPhone() && !props.children ? (
+    <PhoneSnackbar {...props} />
+  ) : (
+    <GlassToastContent {...props} />
+  );
+}
+
+function GlassToastContent(props: ToastContentProps) {
   const gt = useGT();
   const { fontScale } = useWindowDimensions();
   const { colorScheme } = useControlTheme();

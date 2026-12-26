@@ -23,13 +23,13 @@ import { useRemoteEnvironmentRuntime } from "../../../state/use-remote-environme
 import { NewTaskFlowProvider, useNewTaskFlow } from "../../threads/new-task-flow-provider";
 import { useNewTaskStart } from "../../threads/useNewTaskStart";
 import { useRememberThreadProject } from "../../threads/useRememberThreadProject";
-import { PhoneSheet } from "./PhoneSheet";
-import { PhoneText } from "./PhoneText";
-import { PhoneTextArea } from "./PhoneTextArea";
-import { FAST_SPRING, tapHaptic, usePhoneColors } from "./phoneTheme";
+import { PhoneSheet } from "../../../components/phone/PhoneSheet";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { PhoneTextArea } from "../../../components/phone/PhoneTextArea";
+import { FAST_SPRING, tapHaptic, usePhoneColors } from "../../../components/phone/phoneTheme";
 import { pointQuickTask, type QuickTask } from "./quickTask";
-import { SheetAction, SheetError, SheetTitle } from "./SheetAction";
-import { SheetList, SheetScroll } from "./SheetList";
+import { SheetAction, SheetError, SheetTitle } from "../../../components/phone/SheetAction";
+import { SheetList, SheetScroll } from "../../../components/phone/SheetList";
 
 export function QuickTaskSheet(props: {
   readonly open: boolean;
@@ -97,7 +97,6 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
         ) : (
           <SheetScroll>
             <SheetList
-              choices
               rows={choices.map((choice) => ({
                 key: scopedProjectKey(choice.project.environmentId, choice.project.id),
                 title: choice.title,

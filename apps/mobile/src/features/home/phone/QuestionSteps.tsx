@@ -23,10 +23,15 @@ import {
   chooseUserInputOption,
   userInputDraftsByRequestKeyAtom,
 } from "../../../state/use-selected-thread-requests";
-import { CardButton, CardButtons, CardQuestion, useAnswerLabels } from "./CardParts";
-import { PhoneText } from "./PhoneText";
-import { PressMorph } from "./PressMorph";
-import { usePhoneColors } from "./phoneTheme";
+import {
+  CardButton,
+  CardButtons,
+  CardQuestion,
+  useAnswerLabels,
+} from "../../../components/phone/CardParts";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { PressMorph } from "../../../components/phone/PressMorph";
+import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import type { HomeRequests } from "./useHomeRequests";
 
 /** The agent's questions, one at a time. The last answer sends them all. */

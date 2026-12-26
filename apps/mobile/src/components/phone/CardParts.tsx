@@ -2,7 +2,7 @@ import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useWindowDimensions, View } from "react-native";
 
-import { themeColorWithAlpha } from "../../../lib/mobileTheme";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { PhoneText } from "./PhoneText";
 import { PressMorph } from "./PressMorph";
 import { usePhoneColors, usePhoneTextSize } from "./phoneTheme";

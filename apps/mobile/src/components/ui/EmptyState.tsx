@@ -1,17 +1,33 @@
 import { View } from "react-native";
 import type { ReactNode } from "react";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { PhoneState } from "../phone/PhoneState";
+import type { AppSymbolName } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
 import { Button } from "./Button";
 
-export function EmptyState(props: {
+interface EmptyStateProps {
   readonly title: string;
   readonly detail: string;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
   readonly action?: ReactNode;
   readonly variant?: "card" | "plain";
-}) {
+  /** Phones: what the shape above the words says. */
+  readonly tone?: "empty" | "error";
+  readonly icon?: AppSymbolName;
+}
+
+export function EmptyState(props: EmptyStateProps) {
+  return useAndroidPhone() ? (
+    <PhoneState {...props} card={props.variant !== "plain"} />
+  ) : (
+    <PlainEmptyState {...props} />
+  );
+}
+
+function PlainEmptyState(props: EmptyStateProps) {
   if (props.variant === "plain") {
     return (
       <View className="items-center px-8 py-8">

@@ -24,11 +24,16 @@ import Animated, { type EntryExitAnimationFunction } from "react-native-reanimat
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { useEnvironmentServerConfig } from "../../../state/entities";
 import { useEnvironmentScope } from "../../../state/session";
-import type { FullText } from "./FullTextSheet";
-import { collapse, REFLOW, useEntering } from "./motion";
-import { CardButton, CardButtons, CardQuestion, useAnswerLabels } from "./CardParts";
-import { PhoneText } from "./PhoneText";
-import { usePhoneColors } from "./phoneTheme";
+import type { FullText } from "../../../components/phone/FullTextSheet";
+import { collapse, REFLOW, useEntering } from "../../../components/phone/motion";
+import {
+  CardButton,
+  CardButtons,
+  CardQuestion,
+  useAnswerLabels,
+} from "../../../components/phone/CardParts";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { QuestionSteps } from "./QuestionSteps";
 import type { HomeRequests } from "./useHomeRequests";
 

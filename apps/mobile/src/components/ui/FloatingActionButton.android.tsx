@@ -10,11 +10,17 @@ import {
 import { defaultMinSize, height, size, width } from "@expo/ui/jetpack-compose/modifiers";
 import { View } from "react-native";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { PhoneFab } from "../phone/PhoneFab";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 import { SymbolView } from "./AppSymbol";
 
 export function FloatingActionButton(props: FloatingActionButtonProps) {
+  return useAndroidPhone() ? <PhoneFab {...props} /> : <MaterialFab {...props} />;
+}
+
+function MaterialFab(props: FloatingActionButtonProps) {
   const { themeVariables: colors } = useAppearancePreferences();
   const typography = useScaledTextRole("footnote");
   const { scale, iconSize: standardIconSize, fabSize, largeFabSize } = useAndroidControlSizing();

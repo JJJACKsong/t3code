@@ -1,8 +1,11 @@
 import { Platform, View } from "react-native";
 
 import { useResolveClassNames } from "uniwind";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { SelectedCheck } from "../phone/SelectedCheck";
 import { SymbolView } from "./AppSymbol";
-import { ListRowLayout, type ListRowContentProps } from "./ListRowLayout";
+import { ListRowLayout } from "./ListRowLayout";
+import type { ListRowContentProps } from "./ListRowLayout.types";
 import { RadioIndicator } from "./RadioIndicator";
 import { RowPressable } from "./RowPressable";
 
@@ -15,6 +18,7 @@ export function ListRow(
   },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
+  const phone = useAndroidPhone();
   return (
     <RowPressable
       accessibilityRole="button"
@@ -33,9 +37,12 @@ export function ListRow(
     >
       <ListRowLayout
         {...props}
+        selected={phone && props.selected === true}
         accessory={
           <View className="flex-row items-center gap-3">
-            {props.selected === undefined ? null : (
+            {props.selected === undefined || (phone && !props.selected) ? null : phone ? (
+              <SelectedCheck />
+            ) : (
               <View
                 accessibilityElementsHidden
                 importantForAccessibility="no-hide-descendants"
@@ -57,7 +64,9 @@ export function ListRow(
             <SymbolView
               name="chevron.right"
               size={16}
-              tintColorClassName="accent-chevron"
+              tintColorClassName={
+                phone && props.selected ? "accent-update-foreground" : "accent-chevron"
+              }
               type="monochrome"
               weight="semibold"
             />

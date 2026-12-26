@@ -8,11 +8,17 @@ import {
 import { semantics, size } from "@expo/ui/jetpack-compose/modifiers";
 import { View } from "react-native";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { PhoneIconButton } from "../phone/PhoneIconButton";
 import { useControlTheme } from "./useControlTheme";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { SymbolView } from "./AppSymbol";
 
 export function IconButton(props: IconButtonProps) {
+  return useAndroidPhone() ? <PhoneIconButton {...props} /> : <MaterialIconButton {...props} />;
+}
+
+function MaterialIconButton(props: IconButtonProps) {
   const { colors } = useControlTheme();
   const { iconSize, buttonSize } = useAndroidControlSizing();
   const variant = props.variant ?? "standard";

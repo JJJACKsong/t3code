@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { Pressable, View, type ViewStyle } from "react-native";
+import { Pressable, View } from "react-native";
 import Animated, {
   useAnimatedProps,
   useSharedValue,
@@ -13,25 +13,10 @@ import Svg, { Path } from "react-native-svg";
 import { WAVE_PERIOD, WAVE_WIDTH, wavePath } from "./expressiveShapes";
 import { putAway, REFLOW, useEntering } from "./motion";
 import { PhoneText } from "./PhoneText";
-import { SLOW_SPRING, usePhoneColors } from "./phoneTheme";
-
-export const ROW_GAP = 3;
-const INNER_RADIUS = 6;
-const OUTER_RADIUS = 22;
-
-export function rowCorners(first: boolean, last: boolean): ViewStyle {
-  const top = first ? OUTER_RADIUS : INNER_RADIUS;
-  const bottom = last ? OUTER_RADIUS : INNER_RADIUS;
-  return {
-    borderTopLeftRadius: top,
-    borderTopRightRadius: top,
-    borderBottomLeftRadius: bottom,
-    borderBottomRightRadius: bottom,
-  };
-}
+import { rowCorners, SLOW_SPRING, usePhoneColors } from "./phoneTheme";
 
 /** One line of what goes on: a title, a sentence, and something at the end. */
-export function HomeRow(props: {
+export function PhoneRow(props: {
   readonly title: string;
   readonly detail: string;
   readonly tone?: "plain" | "accent" | "tertiary";
@@ -117,7 +102,7 @@ export function ProgressWave(props: { readonly progressKey: string }) {
     shown.current = progressKey;
     shift.set(withSequence(withTiming(0, { duration: 0 }), withSpring(WAVE_PERIOD, SLOW_SPRING)));
   }, [progressKey, shift]);
-  const wave = useAnimatedProps(() => ({ d: wavePath(shift.get()) }));
+  const wave = useAnimatedProps(() => ({ d: wavePath(shift.get(), WAVE_WIDTH) }));
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <Svg width={WAVE_WIDTH} height={14} viewBox={`0 0 ${WAVE_WIDTH} 14`}>

@@ -1,0 +1,176 @@
+import { argbFromHex, Hct, hexFromArgb } from "@material/material-color-utilities";
+
+import {
+  flattenThemeColor,
+  isDarkThemeColor,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+  type MobileThemeVariables,
+} from "./mobileTheme";
+
+export interface PhoneColors {
+  readonly surface: string;
+  readonly card: string;
+  readonly raised: string;
+  readonly text: string;
+  readonly textMuted: string;
+  readonly primary: string;
+  readonly onPrimary: string;
+  /** The primary color as text on the page and its cards. */
+  readonly primaryText: string;
+  /** Filled areas that belong to the primary color: what waits, the chosen machine. */
+  readonly accent: string;
+  readonly onAccent: string;
+  readonly tertiary: string;
+  readonly onTertiary: string;
+  readonly danger: string;
+  readonly scrim: string;
+  readonly shadow: string;
+}
+
+const HEX = /^#[\da-f]{6}$/iu;
+
+/** Themes other than the wallpaper palette name no container colors, so these come from their primary. */
+function containersOf(primary: string, dark: boolean) {
+  if (!HEX.test(primary)) return null;
+  const source = Hct.fromInt(argbFromHex(primary));
+  const pair = (hue: number, maxChroma: number) => {
+    const tone = (value: number) =>
+      hexFromArgb(Hct.from(hue, Math.min(source.chroma, maxChroma), value).toInt());
+    return dark ? { fill: tone(30), text: tone(92) } : { fill: tone(90), text: tone(12) };
+  };
+  return { accent: pair(source.hue, 40), tertiary: pair(source.hue + 60, 28) };
+}
+
+export function resolvePhoneColors(
+  theme: MobileThemeVariables,
+  systemPalette: boolean,
+): PhoneColors {
+  const surface = flattenThemeColor(theme["--color-screen"], "#000000");
+  const on = (color: string, below = surface) => flattenThemeColor(color, below);
+  const card = on(theme["--color-grouped-card"]);
+  const text = on(theme["--color-foreground"]);
+  // One step past the card in every theme; some name a raised color between the page and its cards.
+  const raised = on(themeColorWithAlpha(text, 0.07), card);
+  const primary = on(theme["--color-primary"]);
+  const containers = systemPalette ? null : containersOf(primary, isDarkThemeColor(surface));
+  const accent = containers?.accent.fill ?? on(theme["--color-update"]);
+  const tertiary =
+    containers?.tertiary.fill ??
+    on(themeColorWithAlpha(theme["--color-inline-skill-background"], 1));
+  const readable = (color: string, fill: string) => themeColorWithContrast(color, fill, 4.5);
+  return {
+    surface,
+    card,
+    raised,
+    text,
+    textMuted: themeColorWithContrast(on(theme["--color-foreground-secondary"]), [
+      surface,
+      card,
+      raised,
+    ]),
+    primary,
+    onPrimary: on(theme["--color-primary-foreground"], primary),
+    primaryText: themeColorWithContrast(on(theme["--color-primary-text"]), [surface, card, raised]),
+    accent,
+    onAccent: readable(
+      containers?.accent.text ?? on(theme["--color-update-foreground"], accent),
+      accent,
+    ),
+    tertiary,
+    onTertiary: readable(
+      containers?.tertiary.text ?? on(theme["--color-inline-skill-foreground"], tertiary),
+      tertiary,
+    ),
+    danger: themeColorWithContrast(on(theme["--color-danger-foreground"]), [surface, card, raised]),
+    scrim: "rgba(0, 0, 0, 0.45)",
+    shadow: "0px 6px 18px rgba(0, 0, 0, 0.22)",
+  };
+}
+
+/**
+ * The theme's own variables as the phone design uses them: one page color without a frame around
+ * it, cards one step off the page, controls another step, and no outlines. Resolving
+ * `PhoneColors` from the result gives the same colors again.
+ */
+export function phoneThemeVariables(
+  theme: MobileThemeVariables,
+  systemPalette: boolean,
+): MobileThemeVariables {
+  const colors = resolvePhoneColors(theme, systemPalette);
+  const { accent, card, onAccent, onPrimary, primary, raised, surface, text, textMuted } = colors;
+  const onAccentMuted = themeColorWithAlpha(onAccent, 0.82);
+  return {
+    ...theme,
+    "--color-sheet": surface,
+    "--color-sheet-solid": surface,
+    "--color-thread-canvas": surface,
+    "--color-status-bar": surface,
+    "--color-header": surface,
+    "--color-header-foreground": text,
+    "--color-header-border": themeColorWithAlpha(text, 0),
+    "--color-drawer": surface,
+    "--color-drawer-foreground": text,
+    "--color-drawer-foreground-muted": textMuted,
+    "--color-drawer-border": themeColorWithAlpha(text, 0),
+    "--color-card": card,
+    "--color-card-alt": card,
+    "--color-card-translucent": card,
+    "--color-grouped-card": card,
+    "--color-composer-panel": surface,
+    "--color-composer-surface": card,
+    "--color-composer-border": themeColorWithAlpha(text, 0),
+    "--color-glass-surface": raised,
+    "--color-glass-fallback": raised,
+    "--color-sidebar-search": card,
+    "--color-border": raised,
+    "--color-border-subtle": raised,
+    "--color-separator": raised,
+    "--color-subtle": themeColorWithAlpha(text, 0.07),
+    "--color-subtle-strong": themeColorWithAlpha(text, 0.12),
+    "--color-row-hover": raised,
+    "--color-thread-hover": raised,
+    "--color-thread-selected": accent,
+    "--color-thread-selected-foreground": onAccent,
+    "--color-thread-selected-foreground-muted": onAccentMuted,
+    "--color-foreground-secondary": textMuted,
+    "--color-foreground-muted": textMuted,
+    "--color-foreground-tertiary": textMuted,
+    "--color-placeholder": textMuted,
+    "--color-icon": text,
+    "--color-icon-muted": textMuted,
+    "--color-icon-subtle": textMuted,
+    "--color-chevron": themeColorWithAlpha(textMuted, 0.7),
+    "--color-secondary": raised,
+    "--color-secondary-foreground": text,
+    "--color-secondary-border": raised,
+    "--color-prominent-action": primary,
+    "--color-prominent-action-foreground": onPrimary,
+    "--color-update": accent,
+    "--color-update-foreground": onAccent,
+    "--color-input": raised,
+    "--color-input-border": raised,
+    "--color-switch-active-track": primary,
+    "--color-switch-active-thumb": onPrimary,
+    "--color-switch-inactive-track": raised,
+    "--color-switch-inactive-thumb": textMuted,
+    "--color-user-bubble": accent,
+    "--color-user-bubble-foreground": onAccent,
+    "--color-user-bubble-foreground-muted": onAccentMuted,
+    "--color-user-bubble-skill-foreground": onAccent,
+    "--color-md-code-bg": card,
+    "--color-md-blockquote-bg": card,
+    "--color-md-user-code-text": onAccent,
+    "--color-md-user-fence-text": onAccent,
+    "--color-backdrop": colors.scrim,
+  };
+}
+
+/** What Tailwind's corner classes come to on a phone, so pages follow without naming a radius. */
+export const PHONE_RADII = {
+  "--radius-md": 10,
+  "--radius-lg": 14,
+  "--radius-xl": 18,
+  "--radius-2xl": 22,
+  "--radius-3xl": 28,
+} as const;

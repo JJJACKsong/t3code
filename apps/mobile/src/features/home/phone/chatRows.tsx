@@ -14,10 +14,9 @@ import Svg, { Path } from "react-native-svg";
 import { Menu } from "../../../components/ui/Menu";
 import type { ThreadRowFace, ThreadRowFaceContentProps } from "../../threads/thread-list-items";
 import type { ThreadListCardGroupPosition } from "../../threads/thread-list-row-appearance";
-import { ROOM_AVATAR_PATH, THREAD_AVATAR_PATH } from "./expressiveShapes";
-import { ROW_GAP, rowCorners } from "./HomeRow";
-import { PhoneText } from "./PhoneText";
-import { usePhoneColors } from "./phoneTheme";
+import { ROOM_AVATAR_PATH, THREAD_AVATAR_PATH } from "../../../components/phone/expressiveShapes";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { ROW_GAP, rowCorners, usePhoneColors } from "../../../components/phone/phoneTheme";
 
 const AVATAR = 42;
 

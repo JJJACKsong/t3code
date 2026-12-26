@@ -41,6 +41,8 @@ vi.mock("../../features/layout/adaptive-workspace-context", () => ({
 vi.mock("./useToolbarLayout", () => ({
   useToolbarLayout: () => ({ height: 48, paddingTop: 0, paddingBottom: 0 }),
 }));
+vi.mock("../../features/layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
+vi.mock("../phone/PhoneBar", () => ({ BAR_GAP: 8, PhoneBarTitle: () => null }));
 vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
 vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({

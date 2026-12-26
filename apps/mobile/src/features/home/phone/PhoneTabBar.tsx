@@ -11,9 +11,9 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 
-import { RESIZE } from "./motion";
-import { PhoneText } from "./PhoneText";
-import { FAST_SPRING, tapHaptic, usePhoneColors } from "./phoneTheme";
+import { RESIZE } from "../../../components/phone/motion";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { FAST_SPRING, tapHaptic, usePhoneColors } from "../../../components/phone/phoneTheme";
 
 export type PhoneTab = "now" | "chats" | "tasks";
 export const PHONE_TABS: ReadonlyArray<PhoneTab> = ["now", "chats", "tasks"];

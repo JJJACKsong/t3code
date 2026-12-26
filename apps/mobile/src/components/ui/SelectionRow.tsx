@@ -1,13 +1,18 @@
 import type { ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
+import { ROW_GAP, rowCorners } from "../phone/phoneTheme";
+import { SelectedCheck } from "../phone/SelectedCheck";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
+import { ListRowLayout } from "./ListRowLayout";
 import { NavigationRow } from "./NavigationRow";
 
 /** A picker row in a grouped list; the first and last rows round the group's corners. */
-export function SelectionRow(props: {
+interface SelectionRowProps {
   readonly icon?: AppSymbolName;
   /** Drawn where the icon goes, for marks a symbol can't express (a label's color dot). */
   readonly leading?: ReactNode;
@@ -20,7 +25,45 @@ export function SelectionRow(props: {
   readonly isLast?: boolean;
   readonly subtitle?: string;
   readonly title: string;
-}) {
+}
+
+export function SelectionRow(props: SelectionRowProps) {
+  return useAndroidPhone() ? <PhoneSelectionRow {...props} /> : <PlainSelectionRow {...props} />;
+}
+
+function PhoneSelectionRow(props: SelectionRowProps) {
+  const { themeVariables } = useAppearancePreferences();
+  return (
+    <View
+      className="overflow-hidden bg-grouped-card"
+      style={[
+        rowCorners(props.isFirst === true, props.isLast === true),
+        props.isLast ? null : { marginBottom: ROW_GAP },
+      ]}
+    >
+      <Pressable
+        accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
+        accessibilityRole={props.role ?? "radio"}
+        accessibilityState={{ checked: props.selected, disabled: props.disabled === true }}
+        android_ripple={{ color: themeVariables["--color-subtle-strong"] }}
+        disabled={props.disabled}
+        onPress={props.onPress}
+      >
+        <ListRowLayout
+          label={props.title}
+          selected={props.selected}
+          {...(props.icon ? { icon: props.icon } : {})}
+          {...(props.leading === undefined ? {} : { leading: props.leading })}
+          {...(props.subtitle ? { description: props.subtitle } : {})}
+          {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+          accessory={props.selected ? <SelectedCheck /> : null}
+        />
+      </Pressable>
+    </View>
+  );
+}
+
+function PlainSelectionRow(props: SelectionRowProps) {
   const role = props.role ?? "radio";
   const row =
     Platform.OS === "android" ? (

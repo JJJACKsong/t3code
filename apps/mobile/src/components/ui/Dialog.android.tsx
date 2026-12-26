@@ -2,6 +2,7 @@ import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
   AlertDialog,
   Button,
+  FilledTonalButton,
   OutlinedButton,
   Icon,
   FlowRow,
@@ -12,6 +13,7 @@ import {
 } from "@expo/ui/jetpack-compose";
 import { verticalScroll } from "@expo/ui/jetpack-compose/modifiers";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 
@@ -170,6 +172,7 @@ export function Host() {
 function DialogPresentation(props: DialogPresentationProps) {
   const gt = useGT();
   const { themeVariables: colors } = useAppearancePreferences();
+  const phone = useAndroidPhone();
   const titleTypography = useScaledTextRole("title");
   const bodyTypography = useScaledTextRole("footnote");
   const inputTypography = useScaledTextRole("body");
@@ -192,21 +195,27 @@ function DialogPresentation(props: DialogPresentationProps) {
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
   const renderAction = (action: AlertButton, index: number) => {
     const isDestructive = action.style === "destructive";
-    const isPrimary = isDestructive || index === actions.length - 1;
-    const Component = isPrimary ? Button : OutlinedButton;
+    // A phone warns with red words; the filled button stays for what is safe to press.
+    const last = index === actions.length - 1;
+    const filled = isDestructive ? !phone : last;
+    const Component = filled ? Button : phone ? FilledTonalButton : OutlinedButton;
     return (
       <Component
         key={index}
         onClick={() => (props.alertActions ? props.onAlertAction?.(action) : action.onPress?.())}
         colors={{
-          containerColor: isDestructive
-            ? destructiveFill
-            : isPrimary
-              ? colors["--color-prominent-action"]
-              : "#00000000",
+          containerColor: !filled
+            ? phone
+              ? colors["--color-secondary"]
+              : "#00000000"
+            : isDestructive
+              ? destructiveFill
+              : colors["--color-prominent-action"],
           contentColor: isDestructive
-            ? "#ffffff"
-            : isPrimary
+            ? phone
+              ? colors["--color-danger-foreground"]
+              : "#ffffff"
+            : filled
               ? colors["--color-prominent-action-foreground"]
               : colors["--color-foreground"],
         }}

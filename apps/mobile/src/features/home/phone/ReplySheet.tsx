@@ -8,12 +8,12 @@ import { useState } from "react";
 import { composerDraftsAtom } from "../../../state/use-composer-drafts";
 import { userInputDraftsByRequestKeyAtom } from "../../../state/use-selected-thread-requests";
 import type { ReplyTarget } from "./AskCard";
-import { useAnswerLabels } from "./CardParts";
+import { useAnswerLabels } from "../../../components/phone/CardParts";
 import { readHomeReply } from "./homeReplies";
 import { answerDraftKey, homeStandingAtom, typedHomeReply } from "./homeRequests";
-import { PhoneSheet } from "./PhoneSheet";
-import { PhoneTextArea } from "./PhoneTextArea";
-import { SheetAction, SheetError, SheetTitle } from "./SheetAction";
+import { PhoneSheet } from "../../../components/phone/PhoneSheet";
+import { PhoneTextArea } from "../../../components/phone/PhoneTextArea";
+import { SheetAction, SheetError, SheetTitle } from "../../../components/phone/SheetAction";
 import type { HomeRequests } from "./useHomeRequests";
 
 /**

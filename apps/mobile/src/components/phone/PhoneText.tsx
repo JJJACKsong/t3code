@@ -1,5 +1,5 @@
-import { AppText, type AppTextProps } from "../../../components/ui/AppText";
-import { cn } from "../../../lib/cn";
+import { AppText, type AppTextProps } from "../ui/AppText";
+import { cn } from "../../lib/cn";
 import { CONTROL_FONT_SCALE, usePhoneTextSize } from "./phoneTheme";
 
 const WEIGHTS = {

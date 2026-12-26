@@ -21,6 +21,8 @@ import { useState } from "react";
 import { Pressable } from "react-native";
 
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { PhoneSplitButton } from "../phone/PhoneSplitButton";
 import { SymbolView } from "./AppSymbol";
 import { Button } from "./Button";
 import { MenuPopupItems } from "./MenuPopup.android";
@@ -30,11 +32,16 @@ import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useControlTheme } from "./useControlTheme";
 
 export function SplitButton(props: SplitButtonProps) {
+  const phone = useAndroidPhone();
+  if (props.actions.length === 0) return <Button {...props} tone="primary" fullWidth />;
+  return phone ? <PhoneSplitButton {...props} /> : <MaterialSplitButton {...props} />;
+}
+
+function MaterialSplitButton(props: SplitButtonProps) {
   const { colors } = useControlTheme();
   const typography = useScaledTextRole("footnote");
   const { scale, iconSize, mediumIconSize, menuWidth } = useAndroidControlSizing();
   const [expanded, setExpanded] = useState(false);
-  if (props.actions.length === 0) return <Button {...props} tone="primary" fullWidth />;
   const enabled = !props.disabled && !props.loading;
   const menuEnabled = props.actions.some((action) => !action.attributes?.disabled);
   const buttonColors = {

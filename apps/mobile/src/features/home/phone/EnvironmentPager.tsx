@@ -12,7 +12,7 @@ import {
   resolveEnvironmentSwipeDirection,
   stepEnvironmentScopeFromRef,
 } from "../environment-swipe";
-import { FAST_SPRING, SLOW_SPRING } from "./phoneTheme";
+import { FAST_SPRING, SLOW_SPRING } from "../../../components/phone/phoneTheme";
 
 const ARRIVE_FROM = 230;
 const BACK_GESTURE_EDGE = 32;

@@ -41,10 +41,10 @@ export const WAVE_PERIOD = 2 * Math.PI * WAVE_STRETCH;
 export const WAVE_WIDTH = 52;
 
 /** The wave after it traveled `shift`. Its ends stay put, so both keep their round caps. */
-export function wavePath(shift: number): string {
+export function wavePath(shift: number, width: number): string {
   "worklet";
   let path = "";
-  for (let x = 2; x <= WAVE_WIDTH - 2; x += 2) {
+  for (let x = 2; x <= width - 2; x += 2) {
     path += `${x === 2 ? "M" : "L"}${x} ${(7 + 3.4 * Math.sin((x + shift) / WAVE_STRETCH)).toFixed(2)}`;
   }
   return path;

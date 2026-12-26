@@ -12,11 +12,11 @@ import {
 } from "../../layout/workspace/navigation-tab-order";
 import { useSelectWorkspaceTab } from "../../layout/workspace/useSelectWorkspaceTab";
 import { pushSettingsPage } from "../../settings/settings-navigation";
-import { PhoneSheet } from "./PhoneSheet";
-import { PhoneText } from "./PhoneText";
-import { usePhoneColors } from "./phoneTheme";
-import { SheetTitle } from "./SheetAction";
-import { SheetList, SheetScroll, type SheetListRow } from "./SheetList";
+import { PhoneSheet } from "../../../components/phone/PhoneSheet";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { SheetTitle } from "../../../components/phone/SheetAction";
+import { SheetList, SheetScroll, type SheetListRow } from "../../../components/phone/SheetList";
 
 /** Everything that has no place in the bar. */
 export function MoreSheet(props: {
@@ -133,7 +133,7 @@ export function FilterSheet(props: {
               >
                 {group.title}
               </PhoneText>
-              <SheetList choices rows={group.items.flatMap(rowOf)} />
+              <SheetList rows={group.items.flatMap(rowOf)} />
             </View>
           ) : null,
         )}

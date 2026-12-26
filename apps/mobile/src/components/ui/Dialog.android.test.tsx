@@ -35,6 +35,7 @@ vi.mock("./NativeThemeHost.android", () => ({
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
+vi.mock("../../features/layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
 vi.mock("../../features/settings/appearance/useScaledTextRole", () => ({
   useScaledTextRole: () => ({}),
 }));

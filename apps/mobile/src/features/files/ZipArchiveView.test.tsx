@@ -133,6 +133,19 @@ vi.mock("../../components/ui/useBarInset", () => ({
   useContentBottomInset: () => 0,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/EmptyState", () => ({
+  EmptyState: (props: {
+    readonly title: string;
+    readonly detail: string;
+    readonly action?: ReactNode;
+  }) => (
+    <>
+      {props.title}
+      {props.detail}
+      {props.action}
+    </>
+  ),
+}));
 vi.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
 vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));

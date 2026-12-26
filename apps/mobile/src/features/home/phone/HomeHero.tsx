@@ -12,10 +12,15 @@ import Animated, {
 import Svg, { Path } from "react-native-svg";
 
 import { useReduceMotionEnabled } from "../../../lib/appState";
-import { BURST_SHAPE, CLEAR_SHAPE, shapePath, WAITING_SHAPE } from "./expressiveShapes";
-import { landFrom } from "./motion";
-import { PhoneText } from "./PhoneText";
-import { FAST_SPRING, MORPH_SPRING, usePhoneColors } from "./phoneTheme";
+import {
+  BURST_SHAPE,
+  CLEAR_SHAPE,
+  shapePath,
+  WAITING_SHAPE,
+} from "../../../components/phone/expressiveShapes";
+import { landFrom } from "../../../components/phone/motion";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { FAST_SPRING, MORPH_SPRING, usePhoneColors } from "../../../components/phone/phoneTheme";
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const SIZE = 108;

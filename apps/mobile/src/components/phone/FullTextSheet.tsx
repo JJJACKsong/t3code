@@ -3,7 +3,7 @@ import { useGT } from "gt-react-native";
 import { useWindowDimensions, View } from "react-native";
 import { FlatList } from "react-native-gesture-handler";
 
-import { AppText } from "../../../components/ui/AppText";
+import { AppText } from "../ui/AppText";
 import { PhoneSheet } from "./PhoneSheet";
 import { PhoneText } from "./PhoneText";
 import { PressMorph } from "./PressMorph";

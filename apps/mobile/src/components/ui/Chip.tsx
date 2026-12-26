@@ -2,8 +2,10 @@ import { GlassView } from "expo-glass-effect";
 import { Pressable, View } from "react-native";
 import { withUniwind } from "uniwind";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
 import { cn } from "../../lib/cn";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
+import { PhoneChip } from "../phone/PhoneChip";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 
@@ -12,7 +14,7 @@ const ChipGlass = withUniwind(GlassView, {
   tintColor: { fromClassName: "tintColorClassName", styleProperty: "accentColor" },
 });
 
-export function Chip(props: {
+interface ChipProps {
   readonly label: string;
   readonly selected?: boolean;
   readonly icon?: AppSymbolName;
@@ -23,7 +25,26 @@ export function Chip(props: {
   readonly onPress?: () => void;
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
-}) {
+}
+
+export function Chip(props: ChipProps) {
+  // The small size is a tag on something else, not a choice.
+  return useAndroidPhone() && props.size !== "small" ? (
+    <PhoneChip
+      label={props.label}
+      accessibilityLabel={props.accessibilityLabel}
+      icon={props.icon}
+      trailingIcon={props.trailingIcon}
+      selected={props.selected}
+      disabled={props.disabled}
+      onPress={props.onPress}
+    />
+  ) : (
+    <PlainChip {...props} />
+  );
+}
+
+function PlainChip(props: ChipProps) {
   const small = props.size === "small";
   const layout = cn(
     "flex-row items-center gap-1.5 rounded-2xl px-3",
