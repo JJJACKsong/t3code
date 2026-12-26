@@ -515,7 +515,7 @@ export function seatNeedsUser(seat: RoomCardSeat, now: string): boolean {
   return request !== null && !(request === "plan" && thread.settledOverride === "settled");
 }
 
-export const roomNeedsUser = (card: RoomCard, now: string): boolean =>
+const roomNeedsUser = (card: RoomCard, now: string): boolean =>
   roomCardSeats(card).some((seat) => seatNeedsUser(seat, now));
 
 export type HomeConversation<T> =
