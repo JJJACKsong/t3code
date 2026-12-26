@@ -466,6 +466,7 @@ async function boot() {
         ? [homeRequestRef(ask.request).id, ask.question?.id].filter(Boolean).join(" ")
         : "chat";
     },
+    wordsOnly: () => registry.get(box).ask?.wordsOnly,
     /** Presses "say something" on the card of a request. */
     say(id: string, questionId: string | null = null) {
       const asked = openRequests().find((item) => homeRequestRef(item).id === id)!;
@@ -1119,6 +1120,7 @@ describe("words for one of several requests", () => {
       say(id);
       app.chat.write(WORDS);
       expect(app.chat.speaksTo()).toMatch(new RegExp(`^${id}`));
+      expect(app.chat.wordsOnly()).toBe(!id.startsWith("q") && takesWords);
       expect(app.chat.message()).toBe(message);
       if (happening === "the page is left and opened again") {
         app.chat.leave();

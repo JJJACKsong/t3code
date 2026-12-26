@@ -25,6 +25,8 @@ export interface AskTarget {
   readonly request: AskedInWords;
   /** Null when the request takes one text. */
   readonly question: ThreadUserInputQuestion | null;
+  /** The words go into the refusal itself, which holds nothing else. */
+  readonly wordsOnly: boolean;
   readonly draftKey: string;
 }
 
@@ -53,15 +55,15 @@ const isBlank = (draft: ComposerDraft | undefined) =>
 function targetIn(request: AskedInWords, step: number): AskTarget | null {
   const ref = homeRequestRef(request);
   if (request.kind === "approval") {
-    return request.approval.responseCapability === "live" &&
-      homeApprovalChoices(request.approval).decline !== null
-      ? { request, question: null, draftKey: homeReplyKey(ref, null) }
+    const { decline, takesFeedback } = homeApprovalChoices(request.approval);
+    return request.approval.responseCapability === "live" && decline !== null
+      ? { request, question: null, wordsOnly: takesFeedback, draftKey: homeReplyKey(ref, null) }
       : null;
   }
   const { questions, responseCapability } = request.question;
   const question = questions[Math.min(step, questions.length - 1)];
   return question && question.allowCustomAnswer !== false && responseCapability !== "not_resumable"
-    ? { request, question, draftKey: homeReplyKey(ref, question.id) }
+    ? { request, question, wordsOnly: false, draftKey: homeReplyKey(ref, question.id) }
     : null;
 }
 

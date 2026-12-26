@@ -125,6 +125,15 @@ export function CompactChip(
   );
 }
 
+export function ComposerChipNote(props: { readonly children: string }) {
+  const colors = usePhoneColors();
+  return (
+    <PhoneText size={13} numberOfLines={2} color={colors.textMuted} style={{ flex: 1 }}>
+      {props.children}
+    </PhoneText>
+  );
+}
+
 const FOLLOW_UP_ORDER: ReadonlyArray<ActiveTurnComposerAction> = ["steer", "queue", "restart"];
 
 /** How a message reaches an agent at work. Each press goes on to the next way it can. */
@@ -134,7 +143,6 @@ export function FollowUpChip(props: {
   readonly onChoose: (choice: ActiveTurnComposerAction) => void;
 }) {
   const gt = useGT();
-  const colors = usePhoneColors();
   const label = {
     steer: gt({ context: "how a message reaches an agent at work" })`Tell it now`,
     queue: gt({ context: "how a message reaches an agent at work" })`Tell it when it's done`,
@@ -142,11 +150,7 @@ export function FollowUpChip(props: {
   } satisfies Record<ActiveTurnComposerAction, string>;
   const ways = FOLLOW_UP_ORDER.filter((choice) => props.choices.includes(choice));
   if (ways.length < 2) {
-    return (
-      <PhoneText size={13} numberOfLines={2} color={colors.textMuted} style={{ flex: 1 }}>
-        {gt`It can't be told now, only when it's done`}
-      </PhoneText>
-    );
+    return <ComposerChipNote>{gt`It can't be told now, only when it's done`}</ComposerChipNote>;
   }
   const next = ways[(ways.indexOf(props.chosen) + 1) % ways.length] ?? props.chosen;
   return (

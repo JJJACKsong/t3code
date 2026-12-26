@@ -43,7 +43,7 @@ export function AskTargetChip(props: {
           ? gt`Answer to: ${{ question: question.question }}`
           : approval && homeApprovalChoices(approval).takesFeedback
             ? gt`Not this one, and tell it what to do instead:`
-            : gt`Not this one. What you write goes out right after as an ordinary message.`
+            : gt`Not this one, and tell it. What you write goes out right after as an ordinary message:`
       }
       detail={sending ? gt`Sending…` : (approval?.detail ?? approval?.reason ?? null)}
       closeLabel={gt`Write an ordinary message instead`}

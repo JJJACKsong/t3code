@@ -138,7 +138,9 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
           label={
             several
               ? gt({ context: "button, keeps the typed answer" })`Done`
-              : gt({ context: "button, sends the answers" })`Send`
+              : wordsFollow
+                ? labels.refuseAndTell
+                : gt({ context: "button, sends the answers" })`Send`
           }
           disabled={sending || !written}
           onPress={() => void send()}

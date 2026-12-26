@@ -75,6 +75,9 @@ export function useAnswerLabels() {
     startPlan: gt({ context: "button, starts the work the agent's plan describes" })`Do it`,
     no: gt({ context: "button, turns the agent's request down" })`Not now`,
     reply: gt({ context: "button, types an answer to the agent" })`Reply`,
+    refuseAndTell: gt({
+      context: "button, turns the agent's request down and types a message to it",
+    })`Not this one, and tell it`,
     open: gt({ context: "button, opens the conversation that waits" })`Take a look`,
   };
 }

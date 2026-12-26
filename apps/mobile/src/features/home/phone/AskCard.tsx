@@ -448,7 +448,7 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
         )}
         {inThread && request.child === null && choices.decline === null ? null : (
           <CardButton
-            label={labels.reply}
+            label={takesReply && !choices.takesFeedback ? labels.refuseAndTell : labels.reply}
             disabled={takesReply && disabled}
             onPress={() => (takesReply ? props.onReply({ entry, request }) : props.onOpen())}
           />

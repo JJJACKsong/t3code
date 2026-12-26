@@ -308,6 +308,21 @@ it("keeps the ways to allow more apart from yes, and shows the whole command in 
   expect(onReply).not.toHaveBeenCalled();
 });
 
+it.each([true, false])(
+  "says where a request takes no words that telling it something refuses it, in chat: %s",
+  async (inThread) => {
+    using page = mount();
+    const onReply = vi.fn();
+    const asking = approval("one");
+    const wordless = { ...asking, approval: { ...asking.approval, supportsFeedback: false } };
+    await page.render(answer(wordless, inThread, { onReply }));
+    await page.press(page.button("Not this one, and tell it"));
+    expect(onReply).toHaveBeenCalledOnce();
+    await page.render(answer(asking, inThread, { onReply }));
+    expect(labelsIn(page)).toContain("Reply");
+  },
+);
+
 it.each([
   ["Home", false, `echo start && ${"x".repeat(400)} && rm -rf end`],
   ["Home", false, `echo start\n${"\n".repeat(20)}rm -rf end`],

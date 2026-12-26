@@ -1451,6 +1451,7 @@ function ThreadDetailBody(
   const panelUserInput = askEntry ? null : props.activePendingUserInput;
   const activeUserInputRequestId = panelUserInput?.requestId ?? null;
   const ask = (askEntry && props.messageTarget?.ask) ?? null;
+  const wordsOnly = ask?.wordsOnly === true && props.queuedRunEdit === null;
   const askWaits = askEntry !== null && props.messageTarget?.waits === true;
   const redirectsApproval =
     askEntry === null && props.activePendingApprovals.length > 0 && panelUserInput === null;
@@ -2332,6 +2333,7 @@ function ThreadDetailBody(
       !isProviderSubagent &&
       !composerSlotHidden &&
       !props.isSavingQueuedEdit &&
+      !wordsOnly &&
       props.composerDraftKey !== null
         ? props.onAttachPreviewFile
         : undefined,
@@ -2810,6 +2812,7 @@ function ThreadDetailBody(
                         queueCount={props.selectedThreadQueueCount}
                         activeThreadBusy={props.activeThreadBusy}
                         redirectsApproval={redirectsApproval || ask !== null}
+                        wordsOnly={wordsOnly}
                         targetChip={
                           askEntry && props.queuedRunEdit === null ? (
                             <AskTargetChip thread={askEntry} ask={ask} />

@@ -141,7 +141,13 @@ import {
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
 import { usePhoneColors } from "../../components/phone/phoneTheme";
-import { ComposerChipRow, CompactChip, FollowUpChip, ModelChip } from "./phone/ComposerChips";
+import {
+  ComposerChipNote,
+  ComposerChipRow,
+  CompactChip,
+  FollowUpChip,
+  ModelChip,
+} from "./phone/ComposerChips";
 import { ThreadHints, type ThreadHint } from "./phone/ThreadHints";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
@@ -213,6 +219,8 @@ export interface ThreadComposerProps {
   readonly redirectsApproval: boolean;
   /** Names what the words go to, where that is one request and not the conversation. */
   readonly targetChip?: ReactNode;
+  /** Set while the words go where nothing can go with them. */
+  readonly wordsOnly?: boolean;
   readonly canStopThread: boolean;
   readonly environmentId: EnvironmentId;
   readonly projectCwd: string | null;
@@ -477,6 +485,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   // An answer is neither queued nor steers: it goes to what waits for it.
   const answersRequest = phone && props.redirectsApproval;
+  const wordsOnly = props.wordsOnly === true;
+  const wordsOnlyNote = gt`Only words can go here`;
   const sendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
@@ -1244,7 +1254,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               <View className="flex-row items-end">
                 <ComposerAttachmentButton
                   size={controlSize}
-                  disabled={isEditorLocked}
+                  disabled={isEditorLocked || wordsOnly}
+                  hint={wordsOnly ? wordsOnlyNote : undefined}
                   supportsFiles={
                     props.serverConfig?.environment.capabilities.fileAttachments !== undefined
                   }
@@ -1351,6 +1362,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }}
                     onPasteImages={(uris) => {
                       if (isEditorLocked) return;
+                      if (wordsOnly) {
+                        Dialog.alert(wordsOnlyNote);
+                        return;
+                      }
                       void nativePasteSubmit.pasteImages(uris);
                     }}
                     onPasteImagesPending={nativePasteSubmit.imagesPending}
@@ -1386,6 +1401,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                           ? 0
                           : keptQueuedEditAttachments(queuedEdit.edit, retained.context).length;
                       const canAttach =
+                        !wordsOnly &&
                         maxBytes !== null &&
                         retained.attachments.length + keptCount <
                           PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
@@ -1540,6 +1556,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             <ComposerChipRow>
               <ModelChip {...modelInput} surfaceColor={phoneColors.raised} onPress={openSettings} />
               {compactInput ? <CompactChip {...compactInput} /> : null}
+              {wordsOnly ? <ComposerChipNote>{wordsOnlyNote}</ComposerChipNote> : null}
               {hasContent && sendPresentation.action !== null && !props.redirectsApproval ? (
                 <FollowUpChip
                   choices={sendPresentation.choices}
