@@ -35,15 +35,17 @@ const THREAD_AVATAR = lobedShape(4, 0, 54);
 export const ROOM_AVATAR_PATH = shapePath(ROOM_AVATAR, ROOM_AVATAR, 1);
 export const THREAD_AVATAR_PATH = shapePath(THREAD_AVATAR, THREAD_AVATAR, 1);
 
-const WAVE_LENGTH = 2 * Math.PI * 4.2;
+const WAVE_STRETCH = 4.2;
 /** How far the wave travels to look the same again. */
-export const WAVE_PERIOD = WAVE_LENGTH;
+export const WAVE_PERIOD = 2 * Math.PI * WAVE_STRETCH;
+export const WAVE_WIDTH = 52;
 
-/** One period more than `width`, so sliding it by a period shows no end. */
-export function wavePath(width: number): string {
-  let path = "M-2 7";
-  for (let x = 0; x <= width + WAVE_LENGTH + 2; x += 2) {
-    path += `L${x} ${(7 + 3.4 * Math.sin(x / 4.2)).toFixed(2)}`;
+/** The wave after it traveled `shift`. Its ends stay put, so both keep their round caps. */
+export function wavePath(shift: number): string {
+  "worklet";
+  let path = "";
+  for (let x = 2; x <= WAVE_WIDTH - 2; x += 2) {
+    path += `${x === 2 ? "M" : "L"}${x} ${(7 + 3.4 * Math.sin((x + shift) / WAVE_STRETCH)).toFixed(2)}`;
   }
   return path;
 }

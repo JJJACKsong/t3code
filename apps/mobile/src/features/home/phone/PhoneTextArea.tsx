@@ -40,8 +40,9 @@ export function PhoneTextArea({
           minHeight: 112,
           maxHeight: 220,
           marginVertical: 10,
-          paddingHorizontal: 16,
-          paddingVertical: 14,
+          // With the border the text sits 16 and 14 from the edge.
+          paddingHorizontal: 14,
+          paddingVertical: 12,
           borderRadius: 24,
           borderWidth: 2,
           borderColor: focused ? colors.primary : colors.card,

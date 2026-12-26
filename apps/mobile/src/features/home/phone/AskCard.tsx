@@ -46,6 +46,8 @@ export interface AskCardProps {
   readonly machineLink: (environmentId: EnvironmentId) => HomeEnvironmentLink;
   /** Names the machine on the card, where several are shown together. */
   readonly showsMachine: boolean;
+  /** Nothing else that waits comes after it. */
+  readonly last: boolean;
   readonly nowMs: number;
   readonly entering?: EntryExitAnimationFunction;
   readonly onOpen: () => void;
@@ -133,7 +135,7 @@ export function AskCard(props: AskCardProps) {
         backgroundColor: colors.accent,
         borderRadius: 28,
         padding: 16,
-        marginBottom: 8,
+        marginBottom: props.last ? 0 : 8,
         overflow: "hidden",
       }}
     >

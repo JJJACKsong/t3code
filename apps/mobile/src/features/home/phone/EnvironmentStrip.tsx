@@ -37,7 +37,7 @@ export function EnvironmentStrip(props: {
       keyboardShouldPersistTaps="handled"
       accessibilityLabel={gt`Environments`}
       style={{ flexGrow: 0 }}
-      contentContainerStyle={{ gap: 6, paddingHorizontal: 16, paddingBottom: 4 }}
+      contentContainerStyle={{ gap: 6, paddingHorizontal: 16, paddingBottom: 8 }}
     >
       <Pill
         label={gt({ context: "every machine" })`All`}

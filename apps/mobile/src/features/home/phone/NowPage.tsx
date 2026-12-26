@@ -117,6 +117,7 @@ function NowContent(props: NowPageProps) {
           machineName={props.machineName}
           machineLink={props.machineLink}
           showsMachine={showsMachine}
+          last={rest.length === 0 && index === cards.length - 1}
           nowMs={props.nowMs}
           entering={slide(1 + index)}
           onOpen={() => props.onOpen(entry)}

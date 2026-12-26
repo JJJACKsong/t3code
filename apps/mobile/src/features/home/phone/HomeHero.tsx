@@ -113,14 +113,16 @@ export function HomeHero(props: {
           </PhoneText>
         </Animated.View>
       </View>
-      <Animated.View key={props.title} entering={landFrom(14, 1)} style={{ flex: 1, minWidth: 0 }}>
-        <PhoneText size={22} lineHeight={1.3} weight="bold" color={colors.text}>
-          {props.title}
-        </PhoneText>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Animated.View key={props.title} entering={landFrom(14, 1)}>
+          <PhoneText size={22} lineHeight={1.3} weight="bold" color={colors.text}>
+            {props.title}
+          </PhoneText>
+        </Animated.View>
         <PhoneText size={14} color={colors.textMuted} style={{ marginTop: 4 }}>
           {props.detail}
         </PhoneText>
-      </Animated.View>
+      </View>
     </Pressable>
   );
 }

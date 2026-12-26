@@ -92,7 +92,7 @@ export function PhoneHeader(props: {
         paddingTop: insets.top + 10,
         paddingBottom: 12,
         paddingLeft: insets.left + (props.onBack || searching ? 12 : 22),
-        paddingRight: insets.right + 16,
+        paddingRight: insets.right + 22,
       }}
     >
       {searching ? (

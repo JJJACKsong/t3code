@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Pressable, View, type ViewStyle } from "react-native";
 import Animated, {
-  useAnimatedStyle,
+  useAnimatedProps,
   useSharedValue,
   withSequence,
   withSpring,
@@ -10,7 +10,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 
-import { WAVE_PERIOD, wavePath } from "./expressiveShapes";
+import { WAVE_PERIOD, WAVE_WIDTH, wavePath } from "./expressiveShapes";
 import { APPEAR, putAway, REFLOW } from "./motion";
 import { PhoneText } from "./PhoneText";
 import { SLOW_SPRING, usePhoneColors } from "./phoneTheme";
@@ -102,39 +102,32 @@ export function HomeRow(props: {
   );
 }
 
-const WAVE_WIDTH = 52;
-const WAVE_PATH = wavePath(WAVE_WIDTH);
+const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 /** Rests, and rolls on by one wave when the work has something new to show. */
 export function ProgressWave(props: { readonly progressKey: string }) {
   const colors = usePhoneColors();
   const { progressKey } = props;
-  const x = useSharedValue(0);
+  const shift = useSharedValue(0);
   const shown = useRef(progressKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rolls the native wave once when the thread reports progress
   useEffect(() => {
     if (shown.current === progressKey) return;
     shown.current = progressKey;
-    x.set(withSequence(withTiming(0, { duration: 0 }), withSpring(-WAVE_PERIOD, SLOW_SPRING)));
-  }, [progressKey, x]);
-  const roll = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
+    shift.set(withSequence(withTiming(0, { duration: 0 }), withSpring(WAVE_PERIOD, SLOW_SPRING)));
+  }, [progressKey, shift]);
+  const wave = useAnimatedProps(() => ({ d: wavePath(shift.get()) }));
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{ width: WAVE_WIDTH, height: 14, overflow: "hidden" }}
-    >
-      <Animated.View style={[{ width: WAVE_WIDTH * 2, height: 14 }, roll]}>
-        <Svg width={WAVE_WIDTH * 2} height={14}>
-          <Path
-            d={WAVE_PATH}
-            fill="none"
-            stroke={colors.primary}
-            strokeWidth={3.5}
-            strokeLinecap="round"
-          />
-        </Svg>
-      </Animated.View>
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Svg width={WAVE_WIDTH} height={14} viewBox={`0 0 ${WAVE_WIDTH} 14`}>
+        <AnimatedPath
+          animatedProps={wave}
+          fill="none"
+          stroke={colors.primary}
+          strokeWidth={3.5}
+          strokeLinecap="round"
+        />
+      </Svg>
     </View>
   );
 }

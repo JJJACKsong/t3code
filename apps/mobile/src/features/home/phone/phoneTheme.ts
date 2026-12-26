@@ -52,6 +52,9 @@ export function resolvePhoneColors(
   const surface = flattenThemeColor(theme["--color-screen"], "#000000");
   const on = (color: string, below = surface) => flattenThemeColor(color, below);
   const card = on(theme["--color-grouped-card"]);
+  const text = on(theme["--color-foreground"]);
+  // One step past the card in every theme; some name a raised color between the page and its cards.
+  const raised = on(themeColorWithAlpha(text, 0.07), card);
   const primary = on(theme["--color-primary"]);
   const containers = systemPalette ? null : containersOf(primary, isDarkThemeColor(surface));
   const accent = containers?.accent.fill ?? on(theme["--color-update"]);
@@ -62,9 +65,13 @@ export function resolvePhoneColors(
   return {
     surface,
     card,
-    raised: on(theme["--color-subtle-strong"], card),
-    text: on(theme["--color-foreground"]),
-    textMuted: on(theme["--color-foreground-secondary"]),
+    raised,
+    text,
+    textMuted: themeColorWithContrast(on(theme["--color-foreground-secondary"]), [
+      surface,
+      card,
+      raised,
+    ]),
     primary,
     onPrimary: on(theme["--color-primary-foreground"], primary),
     accent,

@@ -77,7 +77,7 @@ export function EnvironmentPager(props: {
         x.set(withSpring(0, FAST_SPRING));
         return;
       }
-      x.set(direction * ARRIVE_FROM + event.translationX);
+      x.set(direction * ARRIVE_FROM);
       opacity.set(0);
       runOnJS(commit)(direction);
     })
