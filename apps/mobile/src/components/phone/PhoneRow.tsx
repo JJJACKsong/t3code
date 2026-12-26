@@ -61,6 +61,8 @@ export function RowText(props: {
 
 /** One line of what goes on: a title, a sentence, and something at the end. */
 export function PhoneRow(props: {
+  /** A button of its own at the start, 48 wide with its drawing in the middle. */
+  readonly control?: ReactNode;
   readonly leading?: ReactNode;
   readonly overline?: string | undefined;
   readonly title: string;
@@ -95,6 +97,7 @@ export function PhoneRow(props: {
         rowCorners(props.first, props.last),
       ]}
     >
+      {props.control ? <View style={{ marginLeft: 9 }}>{props.control}</View> : null}
       <Pressable
         accessibilityRole={props.onPress ? "button" : undefined}
         accessibilityLabel={props.accessibilityLabel}
@@ -108,7 +111,7 @@ export function PhoneRow(props: {
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
-          paddingLeft: ROW_PADDING.horizontal,
+          paddingLeft: props.control ? 5 : ROW_PADDING.horizontal,
           paddingRight: props.trailing ? 12 : ROW_PADDING.horizontal,
           paddingVertical: ROW_PADDING.vertical,
         }}

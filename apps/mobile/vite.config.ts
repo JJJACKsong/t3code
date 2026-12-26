@@ -63,6 +63,7 @@ const reactTests = [
   "src/features/threads/EnvironmentScopeBar.test.tsx",
   "src/features/usage/ThreadTokenAnalyticsScreen.test.tsx",
   "src/features/taskboard/TaskboardScreen.test.tsx",
+  "src/features/taskboard/phone/useMarkDone.test.tsx",
   "src/features/home/home-list-options.test.tsx",
   "src/features/home/home-route-visibility.test.tsx",
   "src/features/home/phone/answering.test.tsx",

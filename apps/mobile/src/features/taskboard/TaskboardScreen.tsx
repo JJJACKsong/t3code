@@ -1,32 +1,15 @@
-import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type {
   TaskboardEvent,
   TaskboardLinkedTask,
   TaskboardSnapshot,
   TaskboardTask,
 } from "@t3tools/contracts/taskboard";
-import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, useGT, useMessages } from "gt-react-native";
-import {
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useImperativeHandle,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type Ref,
-} from "react";
+import { useGT, useMessages } from "gt-react-native";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View, type ScrollViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -42,7 +25,6 @@ import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
@@ -53,43 +35,31 @@ import { ScreenScrollView, ScreenScrollViewSurface } from "../../components/ui/S
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
-import { uuidv4 } from "../../lib/uuid";
-import { useProjects, useThreadShells } from "../../state/entities";
-import { projectEnvironment } from "../../state/projects";
+import { useThreadShells } from "../../state/entities";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import {
   taskboardEnvironment,
   useDefaultTaskboardEnvironmentId,
   useTaskboardPeerHosts,
 } from "../../state/taskboard";
-import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  createNewTaskDraft,
-  setComposerDraftText,
-  waitForComposerDraftsLoaded,
-} from "../../state/use-composer-drafts";
 import { resolveEnvironmentSwipeDirection } from "../home/environment-swipe";
-import { linkedThreadRouteParams } from "../threads/linkedThreadRoute";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { PhoneTaskboardScreen } from "./phone/PhoneTaskboardScreen";
 import { TaskboardDetailModal } from "./TaskboardDetailModal";
 import { TaskboardDoneModal } from "./TaskboardDoneModal";
 import { TaskboardListRow } from "./TaskboardListRow";
 import { TaskboardQuickCreateModal } from "./TaskboardQuickCreateModal";
 import {
-  buildTaskRelayPrompt,
   indexTaskThreads,
-  taskWaitingForUser,
-  buildTaskThreadTitle,
   computeTaskboardSummary,
   mergeTaskboardEnvironmentOptions,
-  parseMobileQuickEntry,
   resolveActiveTaskboardEnvironment,
-  resolveTargetProjectForTask,
   type TaskboardEnvironmentOption,
 } from "@t3tools/client-runtime/taskboard";
-import { useTaskWorkspace } from "./useTaskWorkspace";
 import {
   buildMobileTaskboardSections,
   computeActiveRepoCounts,
+  lookupTaskThread,
   reconcileTaskboardManualRefresh,
   resolveMobileTaskboardPermissions,
   selectVisibleDirectEnvironments,
@@ -99,120 +69,35 @@ import {
   type TaskboardFilterTab,
   type TaskboardManualRefreshState,
   type TaskboardSectionKey,
+  type TaskboardParams,
 } from "./taskboard-mobile";
+import { useCreateTask } from "./useCreateTask";
+import { useTaskThreads } from "./useTaskThreads";
 
 const MANUAL_REFRESH_TIMEOUT_MS = 10_000;
-
-export type TaskboardParams = {
-  readonly environmentId?: string;
-  readonly targetEnvironmentId?: string;
-  readonly taskId?: number;
-};
 
 const EMPTY_DIRECT_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<TaskboardSnapshot, never>()).pipe(
   Atom.withLabel("mobile-taskboard:screen-empty-snapshot"),
 );
 
-async function prepareTaskDraftParams(input: {
-  readonly task: TaskboardTask;
-  readonly events: ReadonlyArray<TaskboardEvent>;
-  readonly links?: ReadonlyArray<TaskboardLinkedTask>;
-  readonly environmentId: EnvironmentId;
-  readonly projects: ReadonlyArray<ReturnType<typeof useProjects>[number]>;
-  readonly openScratch: (args: {
-    readonly environmentId: EnvironmentId;
-    readonly input: Record<string, never>;
-  }) => Promise<
-    | { readonly _tag: "Success"; readonly value: ReturnType<typeof useProjects>[number] }
-    | { readonly _tag: "Failure" }
-  >;
-}): Promise<
-  | {
-      readonly ok: true;
-      readonly draft: NonNullable<ReactNavigation.RootParamList["Thread"]>["draft"];
-    }
-  | { readonly ok: false; readonly reason: "no_project" | "error"; readonly message?: string }
-> {
-  try {
-    let targetProject = resolveTargetProjectForTask(
-      input.task,
-      input.projects,
-      input.environmentId,
-    );
-    if (!targetProject) {
-      const scratchResult = await input.openScratch({
-        environmentId: input.environmentId,
-        input: {},
-      });
-      if (scratchResult._tag === "Success") {
-        targetProject = scratchResult.value;
-      } else {
-        targetProject =
-          input.projects.find((candidate) => candidate.environmentId === input.environmentId) ??
-          null;
-      }
-    }
-    if (!targetProject) {
-      return { ok: false, reason: "no_project" };
-    }
-    await waitForComposerDraftsLoaded();
-    const draftId = createNewTaskDraft({
-      environmentId: input.environmentId,
-      projectId: targetProject.id,
-    });
-    setComposerDraftText(
-      draftId,
-      buildTaskRelayPrompt(input.task, input.events, { links: input.links ?? [] }),
-    );
-    return {
-      ok: true,
-      draft: {
-        requestId: uuidv4(),
-        environmentId: String(input.environmentId),
-        projectId: String(targetProject.id),
-        title: buildTaskThreadTitle(input.task),
-        draftId,
-      },
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      reason: "error",
-      message: error instanceof Error ? error.message : undefined,
-    };
-  }
+export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | undefined>) {
+  return useAndroidPhone() ? (
+    <PhoneTaskboardScreen {...route.params} />
+  ) : (
+    <WideTaskboard params={route.params} />
+  );
 }
 
-export function TaskboardScreen({
-  route,
-  headerTrailing,
-  bottomClearance,
-  scrollerRef,
-}: StaticScreenProps<TaskboardParams | undefined> & {
-  readonly headerTrailing?: ReactNode;
-  /** Set where a bar floats over the board: how far above the edge its content has to end. */
-  readonly bottomClearance?: number;
-  readonly scrollerRef?: Ref<{ readonly toTop: () => void }>;
-}) {
+function WideTaskboard({ params }: { readonly params: TaskboardParams | undefined }) {
   const gt = useGT();
-  const m = useMessages();
   const resolve = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const bottomInset = bottomClearance ?? insets.bottom;
   const barOverlap = useBarOverlap();
   const taskList = useRef<ScrollViewInstance>(null);
-  useImperativeHandle(
-    scrollerRef,
-    () => ({ toTop: () => taskList.current?.scrollTo({ y: 0, animated: true }) }),
-    [],
-  );
   const showFirstResult = () => taskList.current?.scrollTo({ y: 0, animated: false });
-  const registry = useContext(RegistryContext);
   const nowMs = useNowMinuteMs();
-  const projects = useProjects();
   const threadShells = useThreadShells();
-  const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
 
   const { directEnvironments, reconnectingDirectEnvironments, peerHosts, peerListsLoading } =
     useTaskboardPeerHosts();
@@ -224,13 +109,12 @@ export function TaskboardScreen({
   } | null>(null);
   const [pinnedTarget, setPinnedTarget] = useState<TaskboardEnvironmentOption | null>(null);
 
-  const requestedEnv =
-    selectedEnv?.env ?? route.params?.targetEnvironmentId ?? route.params?.environmentId;
+  const requestedEnv = selectedEnv?.env ?? params?.targetEnvironmentId ?? params?.environmentId;
   const requestedVia =
     selectedEnv !== null
       ? selectedEnv.via
-      : route.params?.targetEnvironmentId
-        ? route.params?.environmentId
+      : params?.targetEnvironmentId
+        ? params?.environmentId
         : undefined;
 
   const visibleDirectEnvironments = selectVisibleDirectEnvironments({
@@ -298,8 +182,8 @@ export function TaskboardScreen({
 
   const [manualRefresh, setManualRefresh] = useState<TaskboardManualRefreshState | null>(null);
   const refreshTokenRef = useRef(0);
-  const quickCreateSeqRef = useRef(0);
-  const launchSeqRef = useRef(0);
+  const creation = useCreateTask();
+  const threads = useTaskThreads();
 
   const reconciledRefresh = reconcileTaskboardManualRefresh(manualRefresh, {
     activeEnvKey,
@@ -323,15 +207,6 @@ export function TaskboardScreen({
     return () => clearTimeout(timer);
   }, [refreshToken]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate in-flight async handlers when TaskboardScreen unmounts
-  useEffect(
-    () => () => {
-      quickCreateSeqRef.current += 1;
-      launchSeqRef.current += 1;
-    },
-    [],
-  );
-
   const snapshot =
     activeTarget?.kind === "peer"
       ? peerListQuery.data
@@ -354,9 +229,6 @@ export function TaskboardScreen({
   const [searchText, setSearchText] = useState("");
   const [repoFilter, setRepoFilter] = useState("");
   const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [quickSubmitting, setQuickSubmitting] = useState(false);
-  const [quickError, setQuickError] = useState<string | null>(null);
-  const [launchingTaskId, setLaunchingTaskId] = useState<number | null>(null);
   const [collapsedSections, setCollapsedSections] = useState<Record<TaskboardSectionKey, boolean>>({
     attention: false,
     doing: false,
@@ -371,10 +243,8 @@ export function TaskboardScreen({
   const [initialTaskConsumed, setInitialTaskConsumed] = useState(false);
   const [doneModalEnvKey, setDoneModalEnvKey] = useState<string | null>(null);
 
-  const routeRequestedEnv = route.params?.targetEnvironmentId ?? route.params?.environmentId;
-  const routeRequestedVia = route.params?.targetEnvironmentId
-    ? route.params?.environmentId
-    : undefined;
+  const routeRequestedEnv = params?.targetEnvironmentId ?? params?.environmentId;
+  const routeRequestedVia = params?.targetEnvironmentId ? params?.environmentId : undefined;
   const routeEnvMatches =
     activeTarget !== null &&
     (routeRequestedEnv === undefined ||
@@ -386,8 +256,8 @@ export function TaskboardScreen({
     !initialTaskConsumed &&
     routeEnvMatches &&
     activeEnvKey.length > 0 &&
-    route.params?.taskId !== undefined
-      ? route.params.taskId
+    params?.taskId !== undefined
+      ? params.taskId
       : null;
   const detailTaskId =
     detailSelection?.envKey === activeEnvKey ? detailSelection.taskId : routeTaskId;
@@ -405,10 +275,8 @@ export function TaskboardScreen({
 
   const selectEnvironmentOption = (option: TaskboardEnvironmentOption) => {
     showFirstResult();
-    quickCreateSeqRef.current += 1;
-    launchSeqRef.current += 1;
-    setQuickSubmitting(false);
-    setLaunchingTaskId(null);
+    creation.forget();
+    threads.forget();
     setManualRefresh(null);
     setPinnedTarget(option);
     setSelectedEnv({
@@ -417,7 +285,6 @@ export function TaskboardScreen({
     });
     setInitialTaskConsumed(true);
     setRepoFilter("");
-    setQuickError(null);
     setCreateModalOpen(false);
     setDetailSelection(null);
     setDoneModalEnvKey(null);
@@ -506,131 +373,38 @@ export function TaskboardScreen({
   const effectiveRepoFilter = repoFilter && snapshot?.repos.includes(repoFilter) ? repoFilter : "";
 
   const threadShellById = indexTaskThreads(threadShells);
-  const workspaceOf = useTaskWorkspace(threadShellById, activeTarget?.environmentId);
 
   const sections = buildMobileTaskboardSections(tasks, {
     repoFilter: effectiveRepoFilter,
     searchQuery: searchText,
     nowMs,
-    lookupThreadShell: (threadId) => {
-      const shell = threadShellById.get(threadId);
-      if (!shell) return null;
-      return taskWaitingForUser(shell) ||
-        (activeTarget?.kind === "direct" && shell.environmentId === activeTarget.environmentId)
-        ? shell
-        : null;
-    },
+    lookupThreadShell: (threadId) => lookupTaskThread(threadShellById, activeTarget, threadId),
     resolve,
   });
 
   const effectiveFilter: TaskboardFilterTab =
     activeFilter === "attention" && sections.counts.attention === 0 ? "all" : activeFilter;
 
-  const handleQuickCreate = async (rawInput: string, defaultRepo: string): Promise<boolean> => {
-    if (!rpcEnvironmentId || !permissions.canCreate || quickSubmitting) return false;
-    setQuickError(null);
-    const parsed = parseMobileQuickEntry(rawInput, defaultRepo);
-    if (!parsed.ok) {
-      setQuickError(gt`Task title cannot be empty`);
-      return false;
-    }
-    const requestSeq = quickCreateSeqRef.current + 1;
-    quickCreateSeqRef.current = requestSeq;
-    setQuickSubmitting(true);
-    const result = await runAtomCommand(
-      registry,
-      taskboardEnvironment.create,
-      {
-        environmentId: rpcEnvironmentId,
-        input: {
-          ...(targetEnvironmentId ? { targetEnvironmentId } : {}),
-          title: parsed.title,
-          ...(parsed.repo ? { repo: parsed.repo } : {}),
-          status: "todo",
-          actor: "user",
-          envId: targetEnvironmentId ?? rpcEnvironmentId,
-        },
-      },
-      { label: "taskboard:quick-create", reportFailure: false, reportDefect: true },
-    );
-    if (requestSeq !== quickCreateSeqRef.current) return false;
-    setQuickSubmitting(false);
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        setQuickError(
-          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg`Failed to create task`),
-        );
-      }
-      return false;
-    }
-    return true;
-  };
+  const handleQuickCreate = async (rawInput: string, defaultRepo: string): Promise<boolean> =>
+    activeTarget !== null &&
+    permissions.canCreate &&
+    (await creation.create(activeTarget, rawInput, defaultRepo)) === "created";
 
   const handleNavigateThread = (threadId: string, eventEnvId?: string) => {
-    const trimmedThreadId = threadId.trim();
-    const rawEnvId = eventEnvId?.trim() || activeTarget?.environmentId;
-    if (!trimmedThreadId || !rawEnvId) return;
+    if (!activeTarget) return;
     closeDetailModal();
     setDoneModalEnvKey(null);
-    const isDirectTarget = directEnvironments.some((env) => env.environmentId === rawEnvId);
-    if (!isDirectTarget && activeTarget?.kind === "peer") {
-      navigation.dispatch(
-        StackActions.push(
-          "LinkedThread",
-          linkedThreadRouteParams(
-            {
-              environmentId: EnvironmentId.make(rawEnvId),
-              threadId: ThreadId.make(trimmedThreadId),
-            },
-            {
-              viaEnvironmentId: activeTarget.hostEnvironmentId,
-              label: activeTarget.label,
-            },
-            null,
-          ),
-        ),
-      );
-      return;
-    }
-    navigation.dispatch(
-      StackActions.push("Thread", {
-        environmentId: rawEnvId,
-        threadId: trimmedThreadId,
-      }),
-    );
+    threads.open(activeTarget, threadId, eventEnvId);
   };
 
-  const handleLaunchTask = async (
+  const handleLaunchTask = (
     task: TaskboardTask,
-    events: ReadonlyArray<TaskboardEvent> = [],
-    links: ReadonlyArray<TaskboardLinkedTask> = [],
+    events?: ReadonlyArray<TaskboardEvent>,
+    links?: ReadonlyArray<TaskboardLinkedTask>,
   ) => {
-    if (!activeTarget || activeTarget.kind !== "direct" || launchingTaskId !== null) return;
-    const requestSeq = launchSeqRef.current + 1;
-    launchSeqRef.current = requestSeq;
-    setLaunchingTaskId(task.id);
-    const prepared = await prepareTaskDraftParams({
-      task,
-      events,
-      links,
-      environmentId: activeTarget.environmentId,
-      projects,
-      openScratch,
-    });
-    if (requestSeq !== launchSeqRef.current) return;
-    setLaunchingTaskId(null);
-    if (!prepared.ok) {
-      Dialog.alert(
-        gt`Could not start task thread`,
-        prepared.reason === "no_project"
-          ? gt`No project is available in this environment.`
-          : (prepared.message ?? gt`Failed to prepare draft thread.`),
-      );
-      return;
-    }
-    closeDetailModal();
-    navigation.dispatch(StackActions.push("Thread", { draft: prepared.draft }));
+    if (activeTarget) void threads.launch(activeTarget, task, { events, links }, closeDetailModal);
   };
+  const launchingTaskId = threads.launching?.taskId ?? null;
 
   const repoMenuItems: AppBarMenuItem[] =
     snapshot && snapshot.repos.length > 0
@@ -753,7 +527,6 @@ export function TaskboardScreen({
               <TaskboardListRow
                 key={entry.task.id}
                 task={entry.task}
-                workspace={workspaceOf(entry.task)}
                 live={entry.live}
                 environmentId={
                   threadShellById.get(entry.task.currentThreadId.trim())?.environmentId ??
@@ -764,7 +537,7 @@ export function TaskboardScreen({
                 permissions={permissions}
                 showTopDivider={index > 0}
                 onOpen={openDetailModal}
-                onLaunch={(selectedTask) => void handleLaunchTask(selectedTask)}
+                onLaunch={(selectedTask) => handleLaunchTask(selectedTask)}
                 onNavigateThread={handleNavigateThread}
               />
             ))}
@@ -956,7 +729,6 @@ export function TaskboardScreen({
               }
             : undefined
         }
-        trailing={headerTrailing}
         hideBottomBorder
       />
 
@@ -983,7 +755,7 @@ export function TaskboardScreen({
                   className="flex-1"
                   contentContainerClassName="gap-3.5 px-4 pt-3"
                   contentContainerStyle={{
-                    paddingBottom: Math.max(bottomInset, 20) + (permissions.canCreate ? 76 : 16),
+                    paddingBottom: Math.max(insets.bottom, 20) + (permissions.canCreate ? 76 : 16),
                   }}
                   refreshControl={
                     activeTarget ? (
@@ -1079,14 +851,14 @@ export function TaskboardScreen({
           style={{
             position: "absolute",
             right: 16,
-            bottom: Math.max(bottomInset, 16) + 8,
+            bottom: Math.max(insets.bottom, 16) + 8,
           }}
         >
           <FloatingActionButton
             icon="plus"
             label={gt({ context: "taskboard action" })`New`}
             onPress={() => {
-              setQuickError(null);
+              creation.clearError();
               setCreateModalOpen(true);
             }}
           />
@@ -1099,11 +871,11 @@ export function TaskboardScreen({
             visible={createModalOpen && permissions.canCreate}
             repos={snapshot?.repos ?? []}
             defaultRepo={effectiveRepoFilter}
-            submitting={quickSubmitting}
-            error={quickError}
-            onClearError={() => setQuickError(null)}
+            submitting={creation.submitting}
+            error={creation.error}
+            onClearError={() => creation.clearError()}
             onClose={() => {
-              setQuickError(null);
+              creation.clearError();
               setCreateModalOpen(false);
             }}
             onSubmit={handleQuickCreate}
@@ -1117,7 +889,7 @@ export function TaskboardScreen({
             launchingTaskId={launchingTaskId}
             onClose={closeDetailModal}
             onOpenTask={openDetailModal}
-            onLaunch={(task, events, links) => void handleLaunchTask(task, events, links)}
+            onLaunch={handleLaunchTask}
             onNavigateThread={handleNavigateThread}
           />
           <TaskboardDoneModal

@@ -48,10 +48,11 @@ export function filterAndSortDoneTasks(
 ): TaskboardTask[] {
   return tasks
     .filter((task) => task.status === "done" && matchesTaskSearchQuery(task, searchQuery))
-    .sort(
-      (a, b) => (b.closedAt ?? b.updatedAt).localeCompare(a.closedAt ?? a.updatedAt) || b.id - a.id,
-    );
+    .sort(newestDoneFirst);
 }
+
+const newestDoneFirst = (a: TaskboardTask, b: TaskboardTask) =>
+  (b.closedAt ?? b.updatedAt).localeCompare(a.closedAt ?? a.updatedAt) || b.id - a.id;
 
 export interface TaskboardDirectEnvironmentEntry {
   readonly environmentId: EnvironmentId;
@@ -480,6 +481,26 @@ function attentionUrgencyRank(visualState: MobileTaskVisualState): number {
   }
 }
 
+const byAttention = (a: MobileTaskRowEntry, b: MobileTaskRowEntry) =>
+  compareTaskAttention(a.live.visualState, b.live.visualState);
+const byUrgency = (a: MobileTaskRowEntry, b: MobileTaskRowEntry) =>
+  byAttention(a, b) ||
+  attentionUrgencyRank(a.live.visualState) - attentionUrgencyRank(b.live.visualState);
+
+/** The thread of a task, unless the board only knows it from another machine. */
+export function lookupTaskThread(
+  threads: ReadonlyMap<string, EnvironmentThreadShell | null>,
+  board: TaskboardEnvironmentOption | null,
+  threadId: string,
+): EnvironmentThreadShell | null {
+  const shell = threads.get(threadId.trim());
+  if (!shell) return null;
+  return taskWaitingForUser(shell) ||
+    (board?.kind === "direct" && shell.environmentId === board.environmentId)
+    ? shell
+    : null;
+}
+
 export function buildMobileTaskboardSections(
   tasks: ReadonlyArray<TaskboardTask>,
   input: {
@@ -517,17 +538,10 @@ export function buildMobileTaskboardSections(
     }
   }
 
-  const byAttention = (a: MobileTaskRowEntry, b: MobileTaskRowEntry) =>
-    compareTaskAttention(a.live.visualState, b.live.visualState);
   const bySortOrder = (a: MobileTaskRowEntry, b: MobileTaskRowEntry) =>
     a.task.sortOrder - b.task.sortOrder || a.task.id - b.task.id;
 
-  attention.sort(
-    (a, b) =>
-      byAttention(a, b) ||
-      attentionUrgencyRank(a.live.visualState) - attentionUrgencyRank(b.live.visualState) ||
-      bySortOrder(a, b),
-  );
+  attention.sort((a, b) => byUrgency(a, b) || bySortOrder(a, b));
   doing.sort(bySortOrder);
   const byPriority = (a: MobileTaskRowEntry, b: MobileTaskRowEntry) =>
     byAttention(a, b) || bySortOrder(a, b);
@@ -654,4 +668,132 @@ export function stepTaskboardEnvironmentOption(
   const baseIndex = index === -1 ? 0 : index;
   const nextIndex = (baseIndex + direction + options.length) % options.length;
   return options[nextIndex] ?? null;
+}
+
+export type TaskboardParams = {
+  readonly environmentId?: string;
+  readonly targetEnvironmentId?: string;
+  readonly taskId?: number;
+};
+
+/** Where the commands of a board go, and the machine they name when that is a linked one. */
+export function taskboardRoute(board: TaskboardEnvironmentOption) {
+  return board.kind === "peer"
+    ? {
+        environmentId: board.hostEnvironmentId,
+        target: { targetEnvironmentId: board.environmentId },
+      }
+    : { environmentId: board.environmentId, target: {} };
+}
+
+export interface TaskboardRow extends MobileTaskRowEntry {
+  /** Unique among all boards; two machines number their tasks alike. */
+  readonly key: string;
+  readonly board: TaskboardEnvironmentOption;
+}
+
+/** The boards of several machines as one. Each keeps its own order, and the most urgent go first. */
+export function mergeTaskboards(
+  boards: ReadonlyArray<{
+    readonly board: TaskboardEnvironmentOption;
+    readonly tasks: ReadonlyArray<TaskboardTask>;
+  }>,
+  input: {
+    readonly repoFilter: string;
+    readonly searchQuery: string;
+    readonly nowMs: number;
+    readonly threads: ReadonlyMap<string, EnvironmentThreadShell | null>;
+    readonly resolve: MessageResolver;
+  },
+) {
+  const parts = boards.map(({ board, tasks }) => {
+    const rowOf = (entry: MobileTaskRowEntry): TaskboardRow => ({
+      ...entry,
+      board,
+      key: `${board.environmentId}:${entry.task.id}`,
+    });
+    const sections = buildMobileTaskboardSections(tasks, {
+      ...input,
+      lookupThreadShell: (threadId) => lookupTaskThread(input.threads, board, threadId),
+    });
+    const repo = input.repoFilter;
+    const done = filterAndSortDoneTasks(
+      repo ? tasks.filter((task) => task.repo === repo) : tasks,
+      input.searchQuery,
+    ).map((task) => ({
+      task,
+      live: resolveMobileTaskLiveState(task, null, input.nowMs, input.resolve),
+    }));
+    return {
+      attention: sections.attention.map(rowOf),
+      doing: sections.doing.map(rowOf),
+      todo: sections.todo.map(rowOf),
+      parked: sections.parked.map(rowOf),
+      done: done.map(rowOf),
+    };
+  });
+  return {
+    attention: parts.flatMap((part) => part.attention).sort(byUrgency),
+    doing: parts.flatMap((part) => part.doing),
+    todo: parts.flatMap((part) => part.todo).sort(byAttention),
+    parked: parts.flatMap((part) => part.parked).sort(byAttention),
+    done: parts.flatMap((part) => part.done).sort((a, b) => newestDoneFirst(a.task, b.task)),
+  };
+}
+
+export type MergedTaskboard = ReturnType<typeof mergeTaskboards>;
+
+/** Closes a task without asking for anything; what an earlier close wrote down stays. */
+export function markDoneInput(task: TaskboardTask, summary: string) {
+  const threadId = task.currentThreadId.trim();
+  return {
+    id: task.id,
+    summary: task.closeSummary.trim() || summary,
+    prUrl: task.prUrl,
+    commitSha: task.closeCommit,
+    ...(threadId
+      ? { threadId, threadTitle: task.currentThreadTitle, expectedCurrentThreadId: threadId }
+      : {}),
+  };
+}
+
+/** What takes a task that was just marked done back to how it was. */
+export function undoMarkDone(task: TaskboardTask, board: TaskboardEnvironmentOption) {
+  const { id, status } = task;
+  if (board.kind === "direct") {
+    return {
+      command: "update",
+      input: {
+        id,
+        status,
+        parkReason: task.parkReason,
+        closeSummary: task.closeSummary,
+        prUrl: task.prUrl,
+        closeCommit: task.closeCommit,
+        closedThreadId: task.closedThreadId,
+      },
+    } as const;
+  }
+  // A linked machine takes no edits. What is left of the close shows nowhere until the next one.
+  return status === "parked"
+    ? ({ command: "park", input: { id, reason: task.parkReason } } as const)
+    : ({
+        command: "reopen",
+        input: { id, status: status === "doing" ? "doing" : "todo" },
+      } as const);
+}
+
+/** Whether a board answered since `before`. A live one keeps `waiting`, so only news counts. */
+export function taskboardAnswered(
+  before: AsyncResult.AsyncResult<TaskboardSnapshot, unknown>,
+  now: AsyncResult.AsyncResult<TaskboardSnapshot, unknown>,
+): boolean {
+  if (now === before || now._tag === "Initial") return false;
+  if (now._tag === "Failure") return !now.waiting;
+  return !(
+    now.waiting &&
+    before._tag === "Success" &&
+    now.value === before.value &&
+    now.timestamp === before.timestamp
+  );
 }

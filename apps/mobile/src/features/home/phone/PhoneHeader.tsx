@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -9,7 +9,7 @@ import { PhoneText } from "../../../components/phone/PhoneText";
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 
-export function MoreButton(props: { readonly onPress: () => void }) {
+function MoreButton(props: { readonly onPress: () => void }) {
   const gt = useGT();
   return (
     <PhoneIconButton
@@ -23,6 +23,8 @@ export function MoreButton(props: { readonly onPress: () => void }) {
 
 export interface PhoneHeaderSearch {
   readonly open: boolean;
+  /** Names what is searched. */
+  readonly label: string;
   readonly query: string;
   readonly inputRef: RefObject<TextInputInstance | null>;
   readonly onOpen: () => void;
@@ -36,7 +38,8 @@ export function PhoneHeader(props: {
   readonly onBack?: (() => void) | undefined;
   /** Set where the page has a list to search. */
   readonly search?: PhoneHeaderSearch | undefined;
-  readonly onOpenMore: () => void;
+  readonly actions?: ReactNode;
+  readonly onOpenMore?: (() => void) | undefined;
   readonly onOpenEnvironments: () => void;
 }) {
   const gt = useGT();
@@ -90,7 +93,7 @@ export function PhoneHeader(props: {
       {searching ? (
         <SearchField
           inputRef={search.inputRef}
-          accessibilityLabel={gt`Search chats`}
+          accessibilityLabel={search.label}
           clearAccessibilityLabel={gt`Clear search`}
           placeholder={gt({ context: "search field placeholder" })`Search`}
           value={search.query}
@@ -110,12 +113,13 @@ export function PhoneHeader(props: {
       {search && !searching ? (
         <PhoneIconButton
           variant="tonal"
-          accessibilityLabel={gt`Search chats`}
+          accessibilityLabel={search.label}
           icon="magnifyingglass"
           onPress={search.onOpen}
         />
       ) : null}
-      {searching ? null : <MoreButton onPress={props.onOpenMore} />}
+      {searching ? null : props.actions}
+      {searching || !props.onOpenMore ? null : <MoreButton onPress={props.onOpenMore} />}
     </View>
   );
 }

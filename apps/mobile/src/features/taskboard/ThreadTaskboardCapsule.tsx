@@ -25,6 +25,7 @@ import { cn } from "../../lib/cn";
 import { useProjects } from "../../state/entities";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { vcsEnvironment } from "../../state/vcs";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import {
   matchTaskForThread,
@@ -87,6 +88,7 @@ function ThreadTaskboardCapsuleContent(props: {
   const resolve = useMessages();
   const registry = useContext(RegistryContext);
   const navigation = useNavigation();
+  const phone = useAndroidPhone();
 
   const [closeOpen, setCloseOpen] = useState(false);
   const [summary, setSummary] = useState("");
@@ -228,7 +230,8 @@ function ThreadTaskboardCapsuleContent(props: {
       >
         <View
           className={cn(
-            "flex-row items-center gap-2 rounded-full border border-border-subtle bg-card py-1.5 pl-3",
+            "flex-row items-center gap-2 rounded-full",
+            phone ? "bg-grouped-card pl-4" : "border border-border-subtle bg-card py-1.5 pl-3",
             props.task.status === "done" ? "pr-3" : "pr-1.5",
           )}
         >
@@ -237,7 +240,10 @@ function ThreadTaskboardCapsuleContent(props: {
             accessibilityRole="button"
             accessibilityLabel={gt`Open task #${{ id: props.task.id }}`}
             onPress={handleOpenBoard}
-            className="min-w-0 flex-1 flex-row items-center gap-2 active:opacity-75"
+            className={cn(
+              "min-w-0 flex-1 flex-row items-center gap-2 active:opacity-75",
+              phone && "min-h-12",
+            )}
           >
             <View
               className={cn("h-2 w-2 shrink-0 rounded-full", statusDotClassName(props.task.status))}
@@ -260,7 +266,10 @@ function ThreadTaskboardCapsuleContent(props: {
               accessibilityLabel={gt`Close task`}
               onPress={() => void handleOpenCloseModal()}
               hitSlop={6}
-              className="flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
+              className={cn(
+                "flex-row items-center gap-1 rounded-full bg-subtle active:opacity-75",
+                phone ? "min-h-9 px-3.5" : "px-2.5 py-1",
+              )}
             >
               <SymbolView name="checkmark" size={12} tintColorClassName="accent-primary" />
               <Text className="text-xs font-t3-medium text-primary">{gt`Close`}</Text>

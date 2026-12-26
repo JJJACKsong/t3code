@@ -11,7 +11,6 @@ import { Keyboard, View, type TextInputInstance } from "react-native";
 
 import { useHardwareBack } from "../../../lib/backHandler";
 import type { QueuedThreadMessage } from "../../../state/thread-outbox";
-import { useDefaultTaskboardEnvironmentId } from "../../../state/taskboard";
 import { useThreadListOnScreen } from "../../../state/threads";
 import { getComposerDraftSnapshot } from "../../../state/use-composer-drafts";
 import type { PendingQueuedTask } from "../../../state/use-pending-new-tasks";
@@ -26,7 +25,7 @@ import { WorkspaceTabsContext } from "../../layout/workspace/WorkspaceTabsContex
 import { useSelectWorkspaceDetail } from "../../layout/workspace/useSelectWorkspaceDetail";
 import type { WorkspaceDetail } from "../../layout/workspace/workspace-detail-selection";
 import { openSettings } from "../../settings/settings-navigation";
-import { TaskboardScreen } from "../../taskboard/TaskboardScreen";
+import { PhoneTaskboard } from "../../taskboard/phone/PhoneTaskboard";
 import { useThreadListShelfPreferences } from "../../threads/use-thread-list-shelf-preferences";
 import { useHomeRouteVisible } from "../home-route-visibility";
 import { RecentSearchList } from "../RecentSearchList";
@@ -41,7 +40,7 @@ import { FilterChips, type FilterChip } from "./FilterChips";
 import { FullTextSheet, type FullText } from "../../../components/phone/FullTextSheet";
 import { FilterSheet, MoreSheet } from "./MoreSheet";
 import { NowPage } from "./NowPage";
-import { MoreButton, PhoneHeader } from "./PhoneHeader";
+import { PhoneHeader } from "./PhoneHeader";
 import { PHONE_TABS, PhoneTabBar, usePhoneTabBarClearance, type PhoneTab } from "./PhoneTabBar";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { continueQuickTask, openQuickTask, openQuickTaskIn, type QuickTask } from "./quickTask";
@@ -129,7 +128,6 @@ export function PhoneHome() {
     shown: page.name === "now",
   });
   const { leaving, markSeen } = useHomeResults();
-  const taskboardEnvironmentId = useDefaultTaskboardEnvironmentId(environmentId);
   const greeting = useGreeting(nowMs);
 
   const [shown, setShown] = useState<{
@@ -152,6 +150,11 @@ export function PhoneHome() {
   const machineLabels = new Map(
     source.environments.map((environment) => [environment.environmentId, environment.label]),
   );
+  const machines = source.environments.map(({ environmentId, label }) => ({
+    environmentId,
+    label,
+    offline: linkById.get(environmentId) === "offline",
+  }));
   const machineName = (id: EnvironmentId) => machineLabels.get(id) ?? gt`Unknown machine`;
   const workspaces = useAtomValue(workspacesAtom);
   const names = useWorkspaceNames(environmentId, source.environments);
@@ -279,15 +282,15 @@ export function PhoneHome() {
           importantForAccessibility={sheet === null ? "auto" : "no-hide-descendants"}
         >
           {page.name === "tasks" ? (
-            <TaskboardScreen
-              route={{
-                params: taskboardEnvironmentId
-                  ? { environmentId: String(taskboardEnvironmentId) }
-                  : undefined,
-              }}
-              headerTrailing={<MoreButton onPress={() => setSheet("more")} />}
-              bottomClearance={clearance}
+            <PhoneTaskboard
+              environments={machines}
+              environmentId={environmentId}
+              attentionEnvironmentIds={overview.attentionEnvironmentIds}
+              onEnvironmentChange={changeEnvironment}
+              paddingBottom={clearance}
               scrollerRef={scroller}
+              onOpenMore={() => setSheet("more")}
+              onOpenEnvironments={openEnvironments}
             />
           ) : (
             <>
@@ -304,6 +307,7 @@ export function PhoneHome() {
                   listsThreads
                     ? {
                         open: searching,
+                        label: gt`Search chats`,
                         query,
                         inputRef: searchInput,
                         onOpen: openSearch,
@@ -317,11 +321,7 @@ export function PhoneHome() {
                 onOpenEnvironments={openEnvironments}
               />
               <EnvironmentStrip
-                environments={source.environments.map(({ environmentId, label }) => ({
-                  environmentId,
-                  label,
-                  offline: linkById.get(environmentId) === "offline",
-                }))}
+                environments={machines}
                 selectedEnvironmentId={environmentId}
                 attentionEnvironmentIds={overview.attentionEnvironmentIds}
                 onSelect={changeEnvironment}

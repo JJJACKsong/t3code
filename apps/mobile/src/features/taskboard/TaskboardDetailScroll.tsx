@@ -9,10 +9,13 @@ import {
   type ScrollViewInstance,
 } from "react-native";
 
+import { PhoneChip } from "../../components/phone/PhoneChip";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { TaskboardCard } from "./TaskboardCard";
 
 type Section = "overview" | "fields" | "append" | "timeline";
 const TOP_GAP = 8;
@@ -26,6 +29,7 @@ export function TaskboardDetailScroll(props: {
   readonly children: ReactNode;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const reduceMotion = useReduceMotionEnabled();
   const scroll = useRef<ScrollViewInstance>(null);
   const [selected, setSelected] = useState<Section | null>("overview");
@@ -78,6 +82,7 @@ export function TaskboardDetailScroll(props: {
 
   function link(section: Section, label: string) {
     const active = selected === section;
+    if (phone) return <PhoneChip label={label} selected={active} onPress={() => jump(section)} />;
     return (
       <Pressable
         testID={`taskboard-jump-${section}`}
@@ -102,27 +107,45 @@ export function TaskboardDetailScroll(props: {
     );
   }
 
+  const links = (
+    <>
+      {link("overview", gt`Overview`)}
+      {link("fields", gt`Next step`)}
+      {props.append ? link("append", gt`Add update`) : null}
+      {link("timeline", gt`Timeline`)}
+      {props.hasEvents ? (
+        <Pressable
+          testID="taskboard-jump-latest"
+          accessibilityRole="button"
+          accessibilityLabel={gt`Jump to latest activity`}
+          className={cn(
+            "items-center justify-center active:opacity-70",
+            phone ? "size-12" : "size-11",
+          )}
+          onPress={() => jump("timeline", true)}
+        >
+          <SymbolView name="arrow.down.circle" size={20} tintColorClassName="accent-primary" />
+        </Pressable>
+      ) : null}
+    </>
+  );
   return (
     <>
-      {selected ? (
+      {!selected ? null : phone ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          className="grow-0"
+          contentContainerClassName="items-center gap-1.5 px-4"
+        >
+          {links}
+        </ScrollView>
+      ) : (
         <View className="flex-row items-center border-b border-border-subtle bg-screen px-3">
-          {link("overview", gt`Overview`)}
-          {link("fields", gt`Next step`)}
-          {props.append ? link("append", gt`Add update`) : null}
-          {link("timeline", gt`Timeline`)}
-          {props.hasEvents ? (
-            <Pressable
-              testID="taskboard-jump-latest"
-              accessibilityRole="button"
-              accessibilityLabel={gt`Jump to latest activity`}
-              className="size-11 items-center justify-center active:opacity-70"
-              onPress={() => jump("timeline", true)}
-            >
-              <SymbolView name="arrow.down.circle" size={20} tintColorClassName="accent-primary" />
-            </Pressable>
-          ) : null}
+          {links}
         </View>
-      ) : null}
+      )}
       <ScrollView
         ref={scroll}
         testID="taskboard-detail-scroll"
@@ -151,31 +174,31 @@ export function TaskboardDetailScroll(props: {
         }}
       >
         {props.overview}
-        <View
+        <TaskboardCard
           testID="taskboard-section-fields"
-          className="gap-3 rounded-xl border border-border-subtle bg-card p-3.5"
+          className="gap-3"
           onLayout={({ nativeEvent }) => {
             position.current.fields = nativeEvent.layout.y - TOP_GAP;
             syncSection();
           }}
         >
           {props.fields}
-        </View>
+        </TaskboardCard>
         {props.append ? (
-          <View
+          <TaskboardCard
             testID="taskboard-section-append"
-            className="gap-2.5 rounded-xl border border-border-subtle bg-card p-3.5"
+            className="gap-2.5"
             onLayout={({ nativeEvent }) => {
               position.current.append = nativeEvent.layout.y - TOP_GAP;
               syncSection();
             }}
           >
             {props.append}
-          </View>
+          </TaskboardCard>
         ) : null}
-        <View
+        <TaskboardCard
           testID="taskboard-section-timeline"
-          className="gap-3 rounded-xl border border-border-subtle bg-card p-3.5"
+          className="gap-3"
           onLayout={({ nativeEvent: { layout } }) => {
             position.current.timeline = layout.y - TOP_GAP;
             position.current.timelineEnd = layout.y + layout.height;
@@ -183,7 +206,7 @@ export function TaskboardDetailScroll(props: {
           }}
         >
           {props.timeline}
-        </View>
+        </TaskboardCard>
         {props.children}
       </ScrollView>
     </>

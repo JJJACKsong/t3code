@@ -30,6 +30,7 @@ import type { FullText } from "../../../components/phone/FullTextSheet";
 import { HomeHero } from "./HomeHero";
 import { PhoneRow, ProgressWave, SectionTitle } from "../../../components/phone/PhoneRow";
 import { landFrom, REFLOW, slideIn } from "../../../components/phone/motion";
+import { ShowMore } from "../../../components/phone/ShowMore";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { PressMorph } from "../../../components/phone/PressMorph";
 import { ROW_GAP, usePhoneColors } from "../../../components/phone/phoneTheme";
@@ -508,31 +509,5 @@ function ResultRow(props: {
         </PressMorph>
       }
     />
-  );
-}
-
-function ShowMore(props: { readonly count: number; readonly onPress: () => void }) {
-  const gt = useGT();
-  const colors = usePhoneColors();
-  return (
-    <View style={{ alignItems: "center", marginTop: 8 }}>
-      <PressMorph
-        backgroundColor={colors.card}
-        radius={20}
-        pressedRadius={11}
-        onPress={props.onPress}
-        contentStyle={{ minHeight: 40, paddingHorizontal: 18 }}
-      >
-        <PhoneText size={13} weight="semibold" color={colors.textMuted}>
-          {gt`${plural(
-            { count: props.count },
-            {
-              one: part`Show ${{ count: props.count }} more`,
-              other: part`Show ${{ count: props.count }} more`,
-            },
-          )}`}
-        </PhoneText>
-      </PressMorph>
-    </View>
   );
 }

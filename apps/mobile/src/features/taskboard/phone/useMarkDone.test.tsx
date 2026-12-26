@@ -1,0 +1,149 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- the hook runs without a native module or a machine
+import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { emptyTaskboardLinkSummary, type TaskboardTask } from "@t3tools/contracts/taskboard";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vite-plus/test";
+
+const mocks = vi.hoisted(() => ({ run: vi.fn() }));
+
+vi.mock("../../../components/phone/phoneTheme", () => ({
+  doneHaptic: () => {},
+  errorHaptic: () => {},
+}));
+vi.mock("../../../state/taskboard", () => ({
+  taskboardEnvironment: {
+    close: { label: "close" },
+    update: { label: "update" },
+    park: { label: "park" },
+    reopen: { label: "reopen" },
+  },
+}));
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  runAtomCommand: mocks.run,
+}));
+
+import type { TaskboardRow } from "../taskboard-mobile";
+import { useMarkDone } from "./useMarkDone";
+
+const MAC = EnvironmentId.make("mac");
+const task: TaskboardTask = {
+  id: 7,
+  title: "Water the plants",
+  description: "",
+  status: "doing",
+  repo: "garden",
+  projectId: "",
+  canvasId: null,
+  parkReason: "",
+  nextStep: "",
+  currentThreadId: "thread-1",
+  currentThreadTitle: "Watering",
+  closeSummary: "",
+  prUrl: "",
+  closeCommit: "",
+  closedThreadId: "",
+  sortOrder: 100,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T01:00:00.000Z",
+  closedAt: null,
+  relayCount: 0,
+  commitCount: 0,
+  linkSummary: emptyTaskboardLinkSummary(),
+};
+const row = {
+  key: "mac:7",
+  task,
+  board: { kind: "direct", environmentId: MAC, label: "Mac" },
+} as TaskboardRow;
+const closedAt = "2026-01-01T02:00:00.000Z";
+const answer = (updatedAt: string) => ({
+  _tag: "Success",
+  value: { task: { ...task, updatedAt }, events: [], links: [] },
+});
+
+function mountHook() {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  mocks.run.mockReset();
+  const page = {
+    latest: task as TaskboardTask | undefined,
+    hook: null as unknown as ReturnType<typeof useMarkDone>,
+  };
+  function Page() {
+    page.hook = useMarkDone(() => page.latest);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  act(() =>
+    root.render(
+      createElement(RegistryContext.Provider, { value: AtomRegistry.make() }, createElement(Page)),
+    ),
+  );
+  return {
+    page,
+    [Symbol.dispose]() {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    },
+  };
+}
+
+it("marks a task done once and puts it back as it was", async () => {
+  using mounted = mountHook();
+  const { page } = mounted;
+  let arrive = (_: unknown) => {};
+  mocks.run.mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
+  await act(async () => {
+    void page.hook.toggle(row);
+    void page.hook.toggle(row);
+  });
+  expect(mocks.run).toHaveBeenCalledTimes(1);
+  expect(mocks.run.mock.calls[0]![1].label).toBe("close");
+  expect(mocks.run.mock.calls[0]![2].input).toMatchObject({
+    id: 7,
+    expectedCurrentThreadId: "thread-1",
+  });
+  expect(page.hook.isDone(row)).toBe(true);
+  expect(page.hook.notice).toBeNull();
+
+  await act(async () => arrive(answer(closedAt)));
+  expect(page.hook.notice?.closed?.row).toBe(row);
+  // The board has not said so yet, and the shape stays filled.
+  expect(page.hook.isDone(row)).toBe(true);
+
+  mocks.run.mockResolvedValueOnce(answer("2026-01-01T02:00:01.000Z"));
+  await act(async () => void page.hook.undo());
+  expect(mocks.run.mock.calls[1]![1].label).toBe("update");
+  expect(mocks.run.mock.calls[1]![2].input).toMatchObject({
+    id: 7,
+    status: "doing",
+    closeSummary: "",
+    closedThreadId: "",
+  });
+  expect(page.hook.isDone(row)).toBe(false);
+  expect(page.hook.notice).toBeNull();
+});
+
+it("leaves a task alone that went on after it was marked done", async () => {
+  using mounted = mountHook();
+  const { page } = mounted;
+  mocks.run.mockResolvedValueOnce(answer(closedAt));
+  await act(async () => void page.hook.toggle(row));
+  page.latest = { ...task, status: "doing", updatedAt: "2026-01-01T03:00:00.000Z" };
+  await act(async () => void page.hook.undo());
+  expect(mocks.run).toHaveBeenCalledTimes(1);
+  expect(page.hook.notice?.closed).toBeUndefined();
+  expect(page.hook.notice?.message).toContain("stays as it is now");
+});
+
+it("opens the shape again and says so when the task could not be marked", async () => {
+  using mounted = mountHook();
+  const { page } = mounted;
+  mocks.run.mockResolvedValueOnce({ _tag: "Failure", cause: { reasons: [] } });
+  await act(async () => void page.hook.toggle(row));
+  expect(page.hook.isDone(row)).toBe(false);
+  expect(page.hook.notice?.failed).toBe(true);
+});

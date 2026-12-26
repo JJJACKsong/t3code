@@ -7,6 +7,7 @@ import { Linking, Pressable, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import {
@@ -60,6 +61,8 @@ export function TaskboardTimeline(props: {
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const phone = useAndroidPhone();
+  const tag = phone ? "min-h-9 rounded-full px-3" : "rounded-md border px-2 py-0.5";
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(ACTIVITY_PAGE_SIZE);
   const { ordered, roundByEventId } = projectTaskTimeline(props.task, props.events);
@@ -182,7 +185,10 @@ export function TaskboardTimeline(props: {
                     <Pressable
                       accessibilityRole="button"
                       onPress={() => void handleCopy(`sha:${event.id}`, event.commitSha)}
-                      className="flex-row items-center gap-1 rounded-md border border-border-subtle bg-screen px-2 py-0.5 active:opacity-70"
+                      className={cn(
+                        "flex-row items-center gap-1 border-border-subtle bg-screen active:opacity-70",
+                        tag,
+                      )}
                     >
                       <Text className="font-mono text-xs tabular-nums text-foreground">
                         {event.commitSha.slice(0, 7)}
@@ -199,7 +205,12 @@ export function TaskboardTimeline(props: {
                       <Pressable
                         accessibilityRole="link"
                         onPress={() => void Linking.openURL(event.prUrl.trim())}
-                        className="flex-row items-center gap-1 rounded-md bg-subtle px-2 py-0.5 active:opacity-70"
+                        className={cn(
+                          "flex-row items-center gap-1 active:opacity-70",
+                          phone
+                            ? "min-h-9 rounded-full bg-screen px-3"
+                            : "rounded-md bg-subtle px-2 py-0.5",
+                        )}
                       >
                         <SymbolView
                           name={PullRequestGlyph.pullRequest}
@@ -226,7 +237,10 @@ export function TaskboardTimeline(props: {
                       testID={`timeline-open-thread-${event.id}`}
                       accessibilityRole="button"
                       onPress={() => props.onNavigateThread(event.threadId, targetEnvId)}
-                      className="flex-row items-center gap-1 rounded-md border border-border-subtle bg-screen px-2 py-0.5 active:opacity-70"
+                      className={cn(
+                        "flex-row items-center gap-1 border-border-subtle bg-screen active:opacity-70",
+                        tag,
+                      )}
                     >
                       <Text
                         className="max-w-[160px] text-xs font-t3-medium text-primary"

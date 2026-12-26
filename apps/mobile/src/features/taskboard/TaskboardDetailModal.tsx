@@ -24,11 +24,14 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Notice } from "../../components/ui/Notice";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { PhoneChip } from "../../components/phone/PhoneChip";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
 import { useEnvironmentQuery } from "../../state/query";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { canTransitionTaskStatus, type MobileTaskboardPermissions } from "./taskboard-mobile";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { TaskboardCard } from "./TaskboardCard";
 import { TaskboardDetailScroll } from "./TaskboardDetailScroll";
 import { TaskboardTimeline } from "./TaskboardTimeline";
 
@@ -175,6 +178,7 @@ function TaskboardDetailContent(props: {
   const gt = useGT();
   const m = useMessages();
   const resolve = useMessages();
+  const phone = useAndroidPhone();
   const registry = useContext(RegistryContext);
   const { task, events, links } = props.detail;
   const { permissions } = props;
@@ -392,7 +396,7 @@ function TaskboardDetailContent(props: {
       ) : null}
 
       {/* Title + Status + Primary Launch */}
-      <View className="gap-3 rounded-xl border border-border-subtle bg-card p-3.5">
+      <TaskboardCard className="gap-3">
         {permissions.canEditFields ? (
           <TextInput
             testID="taskboard-detail-title-input"
@@ -415,6 +419,18 @@ function TaskboardDetailContent(props: {
           {STATUS_OPTIONS.map((option) => {
             const active = task.status === option.value;
             const check = canTransitionTaskStatus(task.status, option.value, permissions);
+            if (phone) {
+              return (
+                <PhoneChip
+                  key={option.value}
+                  label={resolve(option.label)}
+                  selected={active}
+                  disabled={busy}
+                  dimmed={!check.allowed}
+                  onPress={() => void handleSelectStatus(option.value)}
+                />
+              );
+            }
             return (
               <Pressable
                 key={option.value}
@@ -490,14 +506,11 @@ function TaskboardDetailContent(props: {
             ) : null}
           </View>
         )}
-      </View>
+      </TaskboardCard>
 
       {/* Park inline form */}
       {parkFormOpen && permissions.canParkAndClose ? (
-        <View
-          testID="taskboard-park-form"
-          className="gap-2.5 rounded-xl border border-warning-border bg-card p-3.5"
-        >
+        <TaskboardCard testID="taskboard-park-form" tone="warning" className="gap-2.5">
           <Text className="text-sm font-t3-semibold text-foreground">{gt`Park task`}</Text>
           <TextInput
             testID="taskboard-park-reason-input"
@@ -524,15 +537,12 @@ function TaskboardDetailContent(props: {
               onPress={() => setParkFormOpen(false)}
             />
           </View>
-        </View>
+        </TaskboardCard>
       ) : null}
 
       {/* Close / Archive inline form */}
       {closeFormOpen && permissions.canParkAndClose ? (
-        <View
-          testID="taskboard-close-form"
-          className="gap-2.5 rounded-xl border border-border bg-card p-3.5"
-        >
+        <TaskboardCard testID="taskboard-close-form" tone="strong" className="gap-2.5">
           <Text className="text-sm font-t3-semibold text-foreground">
             {gt`Close & archive task`}
           </Text>
@@ -582,7 +592,7 @@ function TaskboardDetailContent(props: {
               onPress={() => setCloseFormOpen(false)}
             />
           </View>
-        </View>
+        </TaskboardCard>
       ) : null}
     </>
   );
@@ -640,7 +650,10 @@ function TaskboardDetailContent(props: {
                 accessibilityRole="button"
                 disabled={!props.onOpenTask}
                 onPress={() => props.onOpenTask?.(link.taskId)}
-                className="flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-screen px-3 py-2 active:opacity-75"
+                className={cn(
+                  "flex-row items-center justify-between gap-2 rounded-xl bg-screen px-3 py-2 active:opacity-75",
+                  phone ? "min-h-12" : "border border-border-subtle",
+                )}
               >
                 <View className="min-w-0 flex-1 flex-row items-center gap-2">
                   <View className="rounded-md bg-subtle px-1.5 py-0.5">
@@ -813,7 +826,7 @@ function TaskboardDetailContent(props: {
         timeline={timeline}
         hasEvents={events.length > 0}
       >
-        <View className="gap-2 rounded-xl border border-border-subtle bg-card p-3.5">
+        <TaskboardCard className="gap-2">
           {!permissions.canDelete ? (
             <>
               <View testID="taskboard-delete-button">
@@ -868,7 +881,7 @@ function TaskboardDetailContent(props: {
               />
             </View>
           )}
-        </View>
+        </TaskboardCard>
       </TaskboardDetailScroll>
     </>
   );
