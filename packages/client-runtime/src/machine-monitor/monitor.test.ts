@@ -86,6 +86,7 @@ function fixture() {
     start,
     row: (h: Host) => rows.find((row) => row.id === h.id),
     raw: () => data,
+    unlink: (via: Host, peer: Host) => cache.unlink(via.id, peer.id),
     reload: async () => {
       await cache.flush();
       cache = createFleetCache(storage, Date.now);
@@ -123,6 +124,46 @@ it("keeps a peer and its source across host loss and restart until authoritative
   await fleet.reload();
   await fleet.start([{ ...a, connected: false }]);
   expect(fleet.row(b)).toBeUndefined();
+});
+
+it("unlinks while the page is closed, before the next discovery, even on a cold start", async () => {
+  const fleet = fixture();
+  const stop = await fleet.start([a], { discover: async () => [link(b), link(c)] });
+  stop();
+  await fleet.reload();
+  await fleet.unlink(a, b);
+  expect(fleet.raw()).not.toContain('"B"');
+  await fleet.reload();
+  await fleet.start([{ ...a, connected: false }]);
+  expect(fleet.row(b)).toBeUndefined();
+  expect(fleet.row(c)?.sample?.environmentId).toBe(c.id);
+});
+
+it("rejects stale discovery after unlink and preserves the alternate route", async () => {
+  const fleet = fixture();
+  const late = Promise.withResolvers<readonly MachineTarget[]>();
+  let repeat = false;
+  await fleet.start([a, c], {
+    discover: async (via) => (via === a && repeat ? late.promise : [link(b)]),
+  });
+  expect(fleet.row(b)?.source?.id).toBe(a.id);
+  repeat = true;
+  await tick(60000);
+  await fleet.unlink(a, b);
+  expect(fleet.row(b)?.via).toEqual([c]);
+  late.resolve([link(b)]);
+  await tick();
+  expect(fleet.row(b)?.via).toEqual([c]);
+  expect(fleet.row(b)?.source?.id).toBe(c.id);
+  await fleet.unlink(c, b);
+  expect(fleet.row(b)).toBeUndefined();
+});
+
+it("preserves a direct snapshot when the same device is unlinked from a relay", async () => {
+  const fleet = fixture();
+  await fleet.start([a, b]);
+  await fleet.unlink(a, b);
+  expect(fleet.row(b)).toMatchObject({ status: "online", via: [], source: { id: b.id } });
 });
 
 it("persists the first slow peer reading even after a faster local write", async () => {
@@ -243,6 +284,59 @@ it("finds a new fifth peer behind four stalled cold probes in the first refresh 
   });
   await tick(5000);
   expect(fleet.row(b)?.status).toBe("online");
+});
+
+it.each([false, true])(
+  "rotates five cached peers past four stalled probes, remount=%s",
+  async (remount) => {
+    const fleet = fixture();
+    const peers = [...["d", "e", "f", "g"].map(host), b];
+    const discover = async () => peers.map(link);
+    const warm = await fleet.start([a], { discover });
+    warm();
+    await fleet.reload();
+    const api: MonitorApi = {
+      discover,
+      query: async (_via, id) =>
+        id === a.id || id === b.id ? online(id) : new Promise<never>(() => {}),
+    };
+    const stop = await fleet.start([a], api);
+    if (remount) {
+      await tick(200);
+      stop();
+      await fleet.start([a], api);
+    } else await tick(5000);
+    expect(fleet.row(b)?.status).toBe("online");
+  },
+);
+
+it("retains retry deadlines and failure counts across page remounts, but allows new paths", async () => {
+  const fleet = fixture();
+  let reads = 0;
+  const api: MonitorApi = {
+    discover: async () => [link(b)],
+    query: async (via, id) => {
+      if (id !== b.id || via === c) return online(id);
+      reads++;
+      return { status: "offline" };
+    },
+  };
+  let stop = await fleet.start([a], api);
+  stop();
+  await tick(10000);
+  stop = await fleet.start([a], api);
+  expect(fleet.row(b)?.status).toBe("offline");
+  expect(reads).toBe(1);
+  await tick(20000);
+  expect(reads).toBe(2);
+  stop();
+  stop = await fleet.start([a], api);
+  await tick(59000);
+  expect(reads).toBe(2);
+  stop();
+  await fleet.start([a, c], api);
+  expect(fleet.row(b)?.source?.id).toBe(c.id);
+  expect(reads).toBe(2);
 });
 
 it("bounds a multi-route round and cancels its outstanding requests", async () => {

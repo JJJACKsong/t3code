@@ -57,7 +57,7 @@ export const cachedGpu = Effect.fn("MachineMonitor.cachedGpu")(function* (
       probe.pipe(
         Effect.map((result) => {
           const cards = result.status === "ok" ? parseNvidia(result.output) : [];
-          failures = cards.length ? 0 : failures + 1;
+          failures = cards.length || result.status === "missing" ? 0 : failures + 1;
           const seconds = cards.length
             ? 30
             : result.status === "missing"

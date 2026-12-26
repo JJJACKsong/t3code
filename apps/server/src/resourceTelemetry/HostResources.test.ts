@@ -232,7 +232,13 @@ describe("HostResources.layer", () => {
 
   it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
     Effect.gen(function* () {
+      const host = yield* HostResources.HostResources;
+      expect(yield* host.memoryOnly!).toBeNull();
       const snapshot = yield* read;
+      expect(yield* host.memoryOnly!).toEqual({
+        totalMemoryBytes: 4 * GiB,
+        availableMemoryBytes: 2 * GiB,
+      });
 
       // memory.max caps only the server; agents use the host's memory beside it.
       assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);

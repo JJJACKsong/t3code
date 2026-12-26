@@ -1,3 +1,4 @@
+import { machineCache } from "../../state/machineCache.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createMachineMonitorAtom,
@@ -19,7 +20,6 @@ import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
-import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
@@ -31,17 +31,11 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
-const key = "machine-load-v1.json";
 const machines = createMachineMonitorAtom(
   connectionAtomRuntime,
   environmentPresentations.presentationsAtom,
   environmentCatalog.catalogValueAtom,
-  {
-    read: async () => (await t3Platform().readCacheFile(key)) ?? null,
-    save: async (data) => {
-      await t3Platform().writeCacheFile(key, data);
-    },
-  },
+  machineCache,
 );
 const board = createTaskboardEnvironmentAtoms(connectionAtomRuntime);
 

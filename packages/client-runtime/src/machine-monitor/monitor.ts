@@ -29,11 +29,22 @@ export interface MonitorApi {
   query: (host: Host, id: EnvironmentId, signal: AbortSignal) => Promise<Reading>;
 }
 type Timer = ReturnType<typeof setTimeout>;
+interface ProbeState {
+  order: number;
+  failures: number;
+  retryAt: number;
+  failedPaths: Set<string>;
+}
+// Keep scheduling state across page visibility changes, without persisting it as a health signal.
+const schedules = new WeakMap<
+  FleetCache,
+  { sequence: number; probes: Map<EnvironmentId, ProbeState> }
+>();
 interface Device {
+  probe: ProbeState;
   row: MachineRow;
   attempted: Set<string>;
   terminal: Map<string, "unsupported" | "expired" | "forbidden">;
-  failures: number;
   running: boolean;
   timer: Timer | undefined;
 }
@@ -64,6 +75,12 @@ export function watchFleet(
   api: MonitorApi,
   emit: (rows: readonly MachineRow[]) => void,
 ) {
+  const scheduleState = schedules.get(cache) ?? {
+    sequence: 0,
+    probes: new Map<EnvironmentId, ProbeState>(),
+  };
+  schedules.set(cache, scheduleState);
+  const { probes } = scheduleState;
   const lifecycle = new AbortController();
   const { signal } = lifecycle;
   const timers = new Set<Timer>();
@@ -73,6 +90,7 @@ export function watchFleet(
   const direct = lane(2, signal),
     newDirect = lane(2, signal),
     healthy = lane(2, signal),
+    restoring = lane(3, signal),
     fresh = lane(3, signal),
     retries = lane(1, signal),
     discovery = lane(2, signal);
@@ -145,30 +163,45 @@ export function watchFleet(
       timers.delete(device.timer);
       device.timer = undefined;
     }
-    const warm = !!(row.sample || row.basic);
-    const queue =
-      device.failures && !untried(device)
-        ? retries
-        : row.direct?.connected
-          ? warm
-            ? direct
-            : newDirect
-          : warm
-            ? healthy
+    const { probe } = device;
+    const retry =
+      probe.failures > 0 &&
+      available(device).every((host) => probe.failedPaths.has(pathKey(host, row.id)));
+    const wait = probe.retryAt - Date.now();
+    if (retry && wait > 0) {
+      row.status = "offline";
+      device.timer = later(() => schedule(device), wait);
+      return;
+    }
+    const currentReading = row.status === "online" || row.status === "legacy";
+    const queue = retry
+      ? retries
+      : currentReading
+        ? row.direct?.connected
+          ? direct
+          : healthy
+        : row.sample || row.basic
+          ? restoring
+          : row.direct?.connected
+            ? newDirect
             : fresh;
     device.running = true;
     queue(async () => {
       if (!current(device)) return;
       const { id } = row;
-      const deadline = Date.now() + 10000;
+      probe.order = ++scheduleState.sequence;
+      const deadline = Date.now() + (queue === restoring ? 4500 : 10000);
       const tried = new Set<string>();
       let succeeded = false;
       while (current(device)) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) break;
-        const routes = available(device).filter((host) => !tried.has(pathKey(host, id)));
+        const routes = available(device).filter((host) => {
+          const key = pathKey(host, id);
+          return !tried.has(key) && !(probe.retryAt > Date.now() && probe.failedPaths.has(key));
+        });
         const rank = (h: Host) =>
-          !device.failures && h.id === row.source?.id
+          !probe.failures && h.id === row.source?.id
             ? 0
             : !device.attempted.has(pathKey(h, id))
               ? 1
@@ -218,8 +251,11 @@ export function watchFleet(
       if (!succeeded) row.status = unavailableStatus(device);
       publish();
       if (!retryable) return;
-      device.failures = succeeded ? 0 : device.failures + 1;
-      device.timer = later(() => schedule(device), retryDelay(device.failures));
+      probe.failures = succeeded ? 0 : probe.failures + 1;
+      const delay = retryDelay(probe.failures);
+      probe.retryAt = succeeded ? 0 : Date.now() + delay;
+      probe.failedPaths = succeeded ? new Set() : tried;
+      device.timer = later(() => schedule(device), delay);
     });
   };
   const sync = () => {
@@ -233,18 +269,28 @@ export function watchFleet(
         }
         devices.delete(id);
       }
+    for (const id of probes.keys()) if (!present.has(id)) probes.delete(id);
+    const pending: Device[] = [];
     for (const target of targets) {
       const entry = cache.readings.get(target.id);
       const existing = devices.get(target.id);
+      const probe = probes.get(target.id) ?? {
+        order: 0,
+        failures: 0,
+        retryAt: 0,
+        failedPaths: new Set<string>(),
+      };
+      probes.set(target.id, probe);
       const device: Device = existing ?? {
+        probe,
         row: { ...target, status: "loading" },
         terminal: new Map(),
         attempted: new Set(),
         running: false,
-        failures: 0,
         timer: undefined,
       };
       const row = device.row;
+      if (row.source && !entry) row.status = "offline";
       Object.assign(row, target);
       row.sample = entry?.sample;
       row.basic = entry?.basic;
@@ -260,14 +306,19 @@ export function watchFleet(
         untried(device) &&
         (!existing || (row.status !== "online" && row.status !== "legacy") || !entry)
       ) {
-        schedule(device);
+        pending.push(device);
       }
     }
+    // A cancelled first probe goes behind peers that never got a slot on the previous mount.
+    pending.sort((left, right) => left.probe.order - right.probe.order);
+    for (const device of pending) schedule(device);
     publish();
   };
   const discover = (host: Host, failures = 0) =>
     discovery(async () => {
-      const links = await bounded((abort) => api.discover(host, abort), 10000);
+      const previous = cache.directory.get(host.id);
+      const result = await bounded((abort) => api.discover(host, abort), 10000);
+      const links = cache.directory.get(host.id) === previous ? result : null;
       if (signal.aborted) return;
       if (links) {
         confirmed.add(host.id);
@@ -279,13 +330,16 @@ export function watchFleet(
         links ? 60000 : retryDelay(failures + 1),
       );
     });
+  let unsubscribe: (() => void) | undefined;
   void cache.hydrate().then(() => {
     if (signal.aborted) return;
+    unsubscribe = cache.onUnlink(sync);
     void cache.reconcile(hosts);
     sync();
     for (const host of hosts) if (host.discover && host.connected && host.enabled) discover(host);
   });
   return () => {
+    unsubscribe?.();
     lifecycle.abort();
     for (const request of requests) request.abort();
     for (const timer of timers) clearTimeout(timer);

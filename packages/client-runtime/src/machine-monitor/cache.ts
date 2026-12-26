@@ -46,6 +46,8 @@ function compact(entry: Reading): Reading {
 export function createFleetCache(storage: SnapshotStorage, now: () => number) {
   const directory = new Map<EnvironmentId, readonly MachineTarget[]>();
   const readings = new Map<EnvironmentId, Reading>();
+  const listeners = new Set<() => void>();
+  let hydrated = false;
   let dirty = false,
     firstReading = false,
     lastWrite = -Infinity;
@@ -61,7 +63,10 @@ export function createFleetCache(storage: SnapshotStorage, now: () => number) {
         for (const { host, links } of parsed.value.directory) directory.set(host, links);
         for (const entry of parsed.value.readings) readings.set(entry.id, compact(entry));
       })
-      .catch(() => undefined));
+      .catch(() => undefined)
+      .then(() => {
+        hydrated = true;
+      }));
   const flush = (force = false) => {
     const at = now();
     if (!dirty || (!force && !firstReading && at - lastWrite < 300000)) return pending;
@@ -134,6 +139,22 @@ export function createFleetCache(storage: SnapshotStorage, now: () => number) {
     // Link changes invalidate older pairings immediately, independently of the reading write limit.
     void flush(true);
   };
+  const unlink = async (via: EnvironmentId, id: EnvironmentId) => {
+    if (!hydrated) await hydrate();
+    // Replace the list even when empty so an older discovery cannot restore a revoked route.
+    const links = directory.get(via) ?? [];
+    const remaining = links.filter((link) => link.environmentId !== id);
+    directory.set(via, remaining);
+    if (readings.get(id)?.via === via) forget(id);
+    if (links.length !== remaining.length) dirty = true;
+    const saved = flush(true);
+    for (const sync of listeners) sync();
+    await saved;
+  };
+  const onUnlink = (sync: () => void) => {
+    listeners.add(sync);
+    return () => listeners.delete(sync);
+  };
   const remember = (entry: Omit<Reading, "receivedAt">) => {
     if (readings.size < 128 && !readings.has(entry.id)) firstReading = true;
     readings.delete(entry.id);
@@ -144,6 +165,17 @@ export function createFleetCache(storage: SnapshotStorage, now: () => number) {
     }
     dirty = true;
   };
-  return { hydrate, flush, remember, forget, reconcile, replace, directory, readings };
+  return {
+    hydrate,
+    flush,
+    unlink,
+    onUnlink,
+    remember,
+    forget,
+    reconcile,
+    replace,
+    directory,
+    readings,
+  };
 }
 export type FleetCache = ReturnType<typeof createFleetCache>;

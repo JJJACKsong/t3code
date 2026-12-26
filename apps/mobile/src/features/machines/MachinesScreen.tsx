@@ -1,3 +1,4 @@
+import { machineCache } from "../../state/machineCache";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation, useIsFocused } from "@react-navigation/native";
 import {
@@ -9,7 +10,6 @@ import {
   trendFields,
   type MachineRow,
 } from "@t3tools/client-runtime/machine-monitor";
-import { File, Paths } from "expo-file-system";
 import { useMessages } from "gt-react-native";
 import { useContext, useState, useSyncExternalStore } from "react";
 import { View, AppState, Pressable } from "react-native";
@@ -25,17 +25,11 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 
-const file = () => new File(Paths.cache, "machine-load-v1.json");
 const machines = createMachineMonitorAtom(
   connectionAtomRuntime,
   environmentPresentations.presentationsAtom,
   environmentCatalog.catalogValueAtom,
-  {
-    read: async () => (file().exists ? file().text() : null),
-    save: async (text) => {
-      file().write(text);
-    },
-  },
+  machineCache,
 );
 function subscribe(listener: () => void) {
   const sub = AppState.addEventListener("change", listener);

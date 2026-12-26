@@ -8,7 +8,7 @@ import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { offersLinkedEnvironments } from "../linkRequest.ts";
 import { createEnvironmentRpcQueryAtomFamily, executeAtomQuery } from "../state/runtime.ts";
 import { createEnvironmentSessionAtoms, sessionDeniesScope } from "../state/session.ts";
-import { createFleetCache, type SnapshotStorage } from "./cache.ts";
+import type { FleetCache, SnapshotStorage } from "./cache.ts";
 import type { Host } from "./targets.ts";
 import { readLegacy, watchFleet, type MachineRow } from "./monitor.ts";
 export type { MachineRow, SnapshotStorage };
@@ -20,7 +20,7 @@ export function createMachineMonitorAtom<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   presentations: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>,
   catalogState: Atom.Atom<{ readonly isReady: boolean }>,
-  storage: SnapshotStorage,
+  cache: FleetCache,
 ) {
   const sessions = createEnvironmentSessionAtoms(runtime);
   const config = { idleTtlMs: 0, staleTimeMs: 0 };
@@ -80,7 +80,6 @@ export function createMachineMonitorAtom<R, E>(
         ),
   );
 
-  const cache = createFleetCache(storage, Date.now);
   return Atom.make((get): readonly MachineRow[] => {
     const serialized = get(catalog);
     if (serialized === null) return [];

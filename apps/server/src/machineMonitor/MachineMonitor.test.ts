@@ -88,6 +88,27 @@ it.effect("shares GPU reads, backs off on failure, then resets on success", () =
     }
   }),
 );
+it.effect("starts at sixty seconds when a missing GPU tool becomes available but fails", () =>
+  Effect.gen(function* () {
+    const count = yield* Ref.make(0);
+    const read = yield* cachedGpu(
+      Ref.updateAndGet(count, (n) => n + 1).pipe(
+        Effect.map((n) =>
+          n === 1 ? { status: "missing" as const } : { status: "failed" as const },
+        ),
+      ),
+    );
+    yield* read;
+    yield* TestClock.adjust("601 seconds");
+    yield* read;
+    yield* TestClock.adjust("59 seconds");
+    yield* read;
+    expect(yield* Ref.get(count)).toBe(2);
+    yield* TestClock.adjust("2 seconds");
+    yield* read;
+    expect(yield* Ref.get(count)).toBe(3);
+  }),
+);
 it.effect("caches a missing GPU utility for ten minutes", () =>
   Effect.gen(function* () {
     const count = yield* Ref.make(0);

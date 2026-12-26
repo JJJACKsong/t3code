@@ -1,3 +1,4 @@
+import { machineCache } from "~/state/machineCache";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -20,26 +21,16 @@ import { environmentCatalog } from "~/connection/catalog";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import {
-  getLocalStorageItem,
-  setLocalStorageItem,
-  writeLocalStorageValue,
-} from "~/hooks/useLocalStorage";
+import { writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { readVisibleThreadShells, useProjects } from "~/state/entities";
 import { environmentPresentations } from "~/state/presentation";
 import { MachineCard } from "./MachineCard";
 
-const key = "t3.machines.last.v1";
 const machines = createMachineMonitorAtom(
   connectionAtomRuntime,
   environmentPresentations.presentationsAtom,
   environmentCatalog.catalogValueAtom,
-  {
-    read: async () => getLocalStorageItem(key, Schema.String),
-    save: async (data) => {
-      setLocalStorageItem(key, data, Schema.String);
-    },
-  },
+  machineCache,
 );
 const subscribe = (listener: () => void) => {
   document.addEventListener("visibilitychange", listener);

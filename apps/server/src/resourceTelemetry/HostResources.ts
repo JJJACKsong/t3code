@@ -1327,7 +1327,7 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const readDarwin = platform === "darwin" ? darwinMemoryReader() : () => null;
   // Agent scope discovery can start systemctl. Background reads reuse the last placement decision.
-  let agentsOutsideServer = false;
+  let agentsOutsideServer: boolean | undefined;
   const sampleMemory = Effect.fnUntraced(function* (cgroup: string | null, foreground: boolean) {
     let totalMemoryBytes = probes.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
@@ -1355,6 +1355,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       cgroup && !agentsOutsideServer
         ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
         : null;
+    if (memoryMax !== null && agentsOutsideServer === undefined) return null;
     const memoryCurrent =
       memoryMax === null
         ? null
