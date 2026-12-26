@@ -174,9 +174,16 @@ export function searchRoomSeats(input: {
   };
 }
 
-interface HomeScope {
+export interface HomeScope {
   readonly environmentId: EnvironmentId | null;
   readonly projectKeys: ReadonlySet<string> | null;
+}
+
+export function roomTimeLabel(card: RoomCard, resolve: MessageResolver): string {
+  const elapsedMs = Number.isFinite(card.latestActivityMs)
+    ? relativeTimeElapsedMs(card.latestActivityMs)
+    : null;
+  return elapsedMs === null ? "" : formatCompactRelativeElapsed(elapsedMs, resolve);
 }
 
 function threadInScope(thread: EnvironmentThreadShell, scope: HomeScope): boolean {
@@ -216,12 +223,32 @@ export function countHomeAttention(
   return rooms.length + threads.length;
 }
 
-interface HomeListContext extends HomeScope {
+export interface HomeListContext extends HomeScope {
   readonly searchQuery: string;
   /** Room seats the search matched (see `searchRoomSeats`). */
   readonly seatHitKeys: ReadonlySet<string>;
   readonly now: string;
   readonly queuedThreadKeys?: ReadonlySet<string>;
+}
+
+/** The rooms' member seats a list shows apart from their cards. */
+export function listedRoomSeats(
+  cards: ReadonlyArray<RoomCard>,
+  input: HomeScope & Pick<HomeListContext, "searchQuery" | "seatHitKeys">,
+): ReadonlyArray<{ readonly card: RoomCard; readonly seat: RoomCardSeat }> {
+  const searching = input.searchQuery.trim().length > 0;
+  return cards.flatMap((card) =>
+    card.members
+      .filter(
+        (seat) =>
+          seat.thread?.archivedAt == null &&
+          (seat.thread === null
+            ? input.environmentId === null || seat.environmentId === input.environmentId
+            : threadInScope(seat.thread, input)) &&
+          (!searching || input.seatHitKeys.has(seat.key)),
+      )
+      .map((seat) => ({ card, seat })),
+  );
 }
 
 /** Frames every thread as a card, as in-progress rows are, so the list never mixes two styles. */
@@ -279,13 +306,6 @@ export function buildHomeConversationItems(
           },
           false,
         );
-  const roomTimeLabel = (card: RoomCard) => {
-    const elapsedMs = Number.isFinite(card.latestActivityMs)
-      ? relativeTimeElapsedMs(card.latestActivityMs)
-      : null;
-    return elapsedMs === null ? "" : formatCompactRelativeElapsed(elapsedMs, resolve);
-  };
-
   const roomItems = cards.flatMap((card): HomeListRowItem[] => {
     const expanded = input.expandedRoomKeys.has(card.key);
     // The lead is listed too: the card's summary counts it, and it can be the seat that waits.
@@ -302,7 +322,7 @@ export function buildHomeConversationItems(
         key: `home-room:${card.key}`,
         card,
         expanded,
-        timeLabel: roomTimeLabel(card),
+        timeLabel: roomTimeLabel(card, resolve),
         cardGroupPosition: seats.length > 0 ? "first" : "solo",
       },
       ...seats.map((seat, index): HomeRoomSeatItem => ({
@@ -341,20 +361,7 @@ export function buildHomeConversationItems(
   );
   const shelfIndex = firstShelf < 0 ? standaloneItems.length : firstShelf;
 
-  const seats = !input.showRoomSeats
-    ? []
-    : cards.flatMap((card) =>
-        card.members
-          .filter(
-            (seat) =>
-              seat.thread?.archivedAt == null &&
-              (seat.thread === null
-                ? input.environmentId === null || seat.environmentId === input.environmentId
-                : threadInScope(seat.thread, input)) &&
-              (!searching || input.seatHitKeys.has(seat.key)),
-          )
-          .map((seat) => ({ card, seat })),
-      );
+  const seats = input.showRoomSeats ? listedRoomSeats(cards, input) : [];
   const seatItems = seats.map(({ card, seat }, index): HomeListRowItem => {
     const key = `home-seat-thread:${card.key}:${seat.key}`;
     return seat.thread === null

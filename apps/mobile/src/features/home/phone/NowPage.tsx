@@ -1,0 +1,449 @@
+import {
+  messageHeadline,
+  type HomeEnvironmentLink,
+  type HomeFinishedEntry,
+  type HomeOverview,
+  type HomeRunningEntry,
+  type HomeWaitingEntry,
+} from "@t3tools/client-runtime/home-overview";
+import {
+  formatElapsedDurationLabel,
+  formatRelativeTimeLabel,
+} from "@t3tools/client-runtime/relative-time";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { part, plural, useGT, useMessages } from "gt-react-native";
+import { useEffect, useState } from "react";
+import { ScrollView, View } from "react-native";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
+
+import { themeColorWithAlpha } from "../../../lib/mobileTheme";
+import type { PendingQueuedTask } from "../../../state/use-pending-new-tasks";
+import { AskCard, useWaitingLine, type ReplyTarget } from "./AskCard";
+import type { FullText } from "./FullTextSheet";
+import { HomeHero } from "./HomeHero";
+import { HomeRow, ProgressWave, ROW_GAP, SectionTitle } from "./HomeRow";
+import { landFrom, REFLOW, slideIn } from "./motion";
+import { PhoneText } from "./PhoneText";
+import { PressMorph } from "./PressMorph";
+import { usePhoneColors } from "./phoneTheme";
+import type { HomeRequests } from "./useHomeRequests";
+
+const PAGE_ROWS = 20;
+
+export interface NowPageProps {
+  readonly overview: HomeOverview;
+  readonly requests: HomeRequests;
+  readonly results: ReadonlyArray<HomeFinishedEntry>;
+  /** Tasks sent from here that their machine does not have yet. */
+  readonly unsent: ReadonlyArray<PendingQueuedTask>;
+  readonly environmentId: EnvironmentId | null;
+  readonly machineName: (environmentId: EnvironmentId) => string;
+  readonly machineLink: (environmentId: EnvironmentId) => HomeEnvironmentLink;
+  readonly machineCount: number;
+  readonly projectName: (thread: EnvironmentThreadShell) => string | null;
+  readonly nowMs: number;
+  /** The side this tab came from, or null when it was simply there. */
+  readonly arrival: 1 | -1 | null;
+  readonly celebration: number;
+  /** The task just sent from the sheet, `env:thread`. */
+  readonly launchedKey: string | null;
+  readonly paddingBottom: number;
+  readonly onOpen: (entry: HomeWaitingEntry | HomeRunningEntry | HomeFinishedEntry) => void;
+  readonly onOpenUnsent: (task: PendingQueuedTask) => void;
+  readonly onOpenEnvironments: () => void;
+  readonly onPutAway: (thread: EnvironmentThreadShell) => void;
+  readonly onSeen: (entry: HomeFinishedEntry) => void;
+  readonly onReply: (target: ReplyTarget) => void;
+  readonly onShowText: (content: FullText) => void;
+}
+
+export function NowPage(props: NowPageProps) {
+  const [arrived, setArrived] = useState(props.arrival === null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blocks mounted after the page's first frame must not slide in with it
+  useEffect(() => {
+    const timer = setTimeout(() => setArrived(true), 0);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: props.paddingBottom }}
+    >
+      {/* Keyed by machine: the page moves as a whole then, so its rows neither arrive nor leave. */}
+      <LayoutAnimationConfig key={props.environmentId ?? "all"} skipExiting skipEntering={arrived}>
+        <View>
+          <NowContent {...props} arrival={arrived ? null : props.arrival} />
+        </View>
+      </LayoutAnimationConfig>
+    </ScrollView>
+  );
+}
+
+function NowContent(props: NowPageProps) {
+  const gt = useGT();
+  const { arrival, overview, requests, results, unsent } = props;
+  const [limits, setLimits] = useState({ running: PAGE_ROWS, results: PAGE_ROWS });
+  const slide = (index: number) => (arrival === null ? undefined : slideIn(arrival, index));
+  const cards = overview.waiting.filter((entry) => requests.requests.has(entry.key));
+  const cardKeys = new Set(cards.map((entry) => entry.key));
+  const rest = overview.waiting.filter((entry) => !cardKeys.has(entry.key));
+  const running = overview.running.slice(0, limits.running);
+  const shownResults = results.slice(0, limits.results);
+  const hiddenRunning = overview.running.length - running.length;
+  const hiddenResults = results.length - shownResults.length;
+  const runningFrom = 1 + cards.length + rest.length;
+  const resultsFrom = runningFrom + 1 + unsent.length + running.length;
+  const showsMachine = props.environmentId === null && props.machineCount > 1;
+  return (
+    <>
+      <Animated.View layout={REFLOW} entering={slide(0)}>
+        <Hero {...props} />
+      </Animated.View>
+      {cards.map((entry, index) => (
+        <AskCard
+          key={entry.key}
+          entry={entry}
+          requests={requests}
+          link={props.machineLink(
+            requests.requests.get(entry.key)?.request?.thread.environmentId ?? entry.environmentId,
+          )}
+          machine={props.machineName(entry.environmentId)}
+          showsMachine={showsMachine}
+          nowMs={props.nowMs}
+          entering={slide(1 + index)}
+          onOpen={() => props.onOpen(entry)}
+          onPutAway={props.onPutAway}
+          onReply={props.onReply}
+          onShowText={props.onShowText}
+        />
+      ))}
+      {rest.length > 0 ? (
+        <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+          {rest.map((entry, index) => (
+            <WaitingRow
+              key={entry.key}
+              entry={entry}
+              first={index === 0}
+              last={index === rest.length - 1}
+              machine={showsMachine ? props.machineName(entry.environmentId) : null}
+              nowMs={props.nowMs}
+              onPress={() => props.onOpen(entry)}
+            />
+          ))}
+        </Animated.View>
+      ) : null}
+      {running.length + unsent.length > 0 ? (
+        <>
+          <SectionTitle entering={slide(runningFrom)}>{gt({
+            context: "heading over the work that runs right now",
+          })`In progress`}</SectionTitle>
+          <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+            {unsent.map((task, index) => (
+              <HomeRow
+                key={task.key}
+                title={task.title}
+                detail={
+                  props.machineLink(task.environmentId) === "live"
+                    ? gt`Not sent yet`
+                    : gt`Sends once ${{ machine: props.machineName(task.environmentId) }} is back`
+                }
+                first={index === 0}
+                last={index === unsent.length - 1 && running.length === 0}
+                entering={slide(runningFrom + 1 + index) ?? landFrom(30)}
+                onPress={() => props.onOpenUnsent(task)}
+              />
+            ))}
+            {running.map((entry, index) => (
+              <RunningRow
+                key={entry.key}
+                entry={entry}
+                nodded={
+                  requests.nods.has(entry.key) &&
+                  requests.nods.get(entry.key) ===
+                    (entry.thread.source.latestVisibleMessage?.id ?? null)
+                }
+                project={props.projectName(entry.thread)}
+                nowMs={props.nowMs}
+                first={index === 0 && unsent.length === 0}
+                last={index === running.length - 1}
+                entering={
+                  slide(runningFrom + 1 + unsent.length + index) ??
+                  (entry.key === props.launchedKey
+                    ? landFrom(30)
+                    : requests.nods.has(entry.key)
+                      ? landFrom(-26)
+                      : undefined)
+                }
+                onPress={() => props.onOpen(entry)}
+              />
+            ))}
+          </Animated.View>
+          {hiddenRunning > 0 ? (
+            <ShowMore
+              count={hiddenRunning}
+              onPress={() => setLimits({ ...limits, running: limits.running + PAGE_ROWS })}
+            />
+          ) : null}
+        </>
+      ) : null}
+      {shownResults.length > 0 ? (
+        <>
+          <SectionTitle entering={slide(resultsFrom)}>{gt`Just finished, no hurry`}</SectionTitle>
+          <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+            {shownResults.map((entry, index) => (
+              <ResultRow
+                key={`${entry.key}:${entry.finishedMs}`}
+                entry={entry}
+                nowMs={props.nowMs}
+                first={index === 0}
+                last={index === shownResults.length - 1}
+                entering={slide(resultsFrom + 1 + index)}
+                onPress={() => props.onOpen(entry)}
+                onSeen={() => props.onSeen(entry)}
+              />
+            ))}
+          </Animated.View>
+          {hiddenResults > 0 ? (
+            <ShowMore
+              count={hiddenResults}
+              onPress={() => setLimits({ ...limits, results: limits.results + PAGE_ROWS })}
+            />
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function Hero(props: NowPageProps) {
+  const gt = useGT();
+  const { overview } = props;
+  const waiting = overview.waiting.length;
+  const running = overview.running.length;
+  const offline = overview.unreachableEnvironmentIds;
+  const offlineLine =
+    offline.length === 0
+      ? null
+      : offline.length === 1
+        ? gt`${{ machine: props.machineName(offline[0]!) }} is not connected`
+        : gt`${plural(
+            { count: offline.length },
+            {
+              one: part`${{ count: offline.length }} machine is not connected`,
+              other: part`${{ count: offline.length }} machines are not connected`,
+            },
+          )}`;
+  const calm = offlineLine === null && props.results.every((entry) => entry.outcome !== "failed");
+  const runningLine =
+    running === 0
+      ? gt`Nothing running`
+      : calm
+        ? gt`${plural(
+            { count: running },
+            {
+              one: part`${{ count: running }} running, all fine`,
+              other: part`${{ count: running }} running, all fine`,
+            },
+          )}`
+        : gt({ context: "line under what waits: how much work runs" })`${plural(
+            { count: running },
+            {
+              one: part`${{ count: running }} running`,
+              other: part`${{ count: running }} running`,
+            },
+          )}`;
+  const shared = { standing: overview.standing, celebration: props.celebration };
+  if (props.machineCount === 0) {
+    return (
+      <HomeHero
+        {...shared}
+        standing="syncing"
+        mark="…"
+        title={gt`No machine yet`}
+        detail={gt`Connect one to see its work here.`}
+        onPress={props.onOpenEnvironments}
+      />
+    );
+  }
+  switch (overview.standing) {
+    case "waiting":
+      return (
+        <HomeHero
+          {...shared}
+          mark={String(waiting)}
+          title={gt`${plural(
+            { count: waiting },
+            {
+              one: part`${{ count: waiting }} thing waits for you`,
+              other: part`${{ count: waiting }} things wait for you`,
+            },
+          )}`}
+          detail={[runningLine, offlineLine].filter(Boolean).join(" · ")}
+        />
+      );
+    case "unreachable":
+      return (
+        <HomeHero
+          {...shared}
+          mark="?"
+          title={offlineLine ?? ""}
+          detail={gt`Whether something waits there shows once it is back.`}
+          onPress={props.onOpenEnvironments}
+        />
+      );
+    case "syncing":
+      return (
+        <HomeHero
+          {...shared}
+          mark="…"
+          title={gt`Connecting…`}
+          detail={gt`Checking whether something waits for you.`}
+        />
+      );
+    case "clear":
+      return <HomeHero {...shared} mark="✓" title={gt`All dealt with`} detail={runningLine} />;
+  }
+}
+
+function WaitingRow(props: {
+  readonly entry: HomeWaitingEntry;
+  readonly machine: string | null;
+  readonly nowMs: number;
+  readonly first: boolean;
+  readonly last: boolean;
+  readonly onPress: () => void;
+}) {
+  const { entry } = props;
+  const line = useWaitingLine(entry, props.nowMs, props.machine);
+  return (
+    <HomeRow
+      tone="accent"
+      title={line}
+      detail={messageHeadline(entry.thread?.source.latestVisibleMessage?.text ?? "")}
+      first={props.first}
+      last={props.last}
+      onPress={props.onPress}
+    />
+  );
+}
+
+/** What the agent last said, in a line; null while it has said nothing since the user did. */
+function agentLine(thread: EnvironmentThreadShell): string | null {
+  const message = thread.source.latestVisibleMessage;
+  return (message?.role === "assistant" && messageHeadline(message.text)) || null;
+}
+
+function RunningRow(props: {
+  readonly entry: HomeRunningEntry;
+  readonly nodded: boolean;
+  readonly project: string | null;
+  readonly nowMs: number;
+  readonly first: boolean;
+  readonly last: boolean;
+  readonly entering?: ReturnType<typeof landFrom> | undefined;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const colors = usePhoneColors();
+  const { entry, project } = props;
+  const { thread } = entry;
+  const line = props.nodded
+    ? gt`You just said yes, it is on it`
+    : (agentLine(thread) ??
+      (project === null ? gt`Just started` : gt`${{ project }}, just started`));
+  const detail = [entry.room?.title, line].filter(Boolean).join(" · ");
+  const time =
+    entry.startedMs === null
+      ? gt`just now`
+      : formatElapsedDurationLabel(new Date(entry.startedMs).toISOString(), props.nowMs, m);
+  return (
+    <HomeRow
+      title={thread.title}
+      detail={detail}
+      first={props.first}
+      last={props.last}
+      entering={props.entering}
+      accessibilityLabel={[thread.title, detail, time].join(", ")}
+      onPress={props.onPress}
+      trailing={
+        <>
+          <ProgressWave progressKey={thread.source.latestVisibleMessage?.id ?? ""} />
+          <PhoneText size={13} inControl color={colors.textMuted}>
+            {time}
+          </PhoneText>
+        </>
+      }
+    />
+  );
+}
+
+function ResultRow(props: {
+  readonly entry: HomeFinishedEntry;
+  readonly nowMs: number;
+  readonly first: boolean;
+  readonly last: boolean;
+  readonly entering?: ReturnType<typeof landFrom> | undefined;
+  readonly onPress: () => void;
+  readonly onSeen: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const colors = usePhoneColors();
+  const { entry } = props;
+  const said = agentLine(entry.thread);
+  const ago = formatRelativeTimeLabel(new Date(entry.finishedMs).toISOString(), m, props.nowMs);
+  const line = entry.outcome === "failed" ? gt`Stopped with an error` : said;
+  return (
+    <HomeRow
+      tone="tertiary"
+      title={entry.thread.title}
+      detail={[entry.room?.title, line, ago].filter(Boolean).join(" · ")}
+      first={props.first}
+      last={props.last}
+      entering={props.entering}
+      onPress={props.onPress}
+      trailing={
+        <PressMorph
+          accessibilityLabel={gt`Put away ${{ title: entry.thread.title }}`}
+          backgroundColor={themeColorWithAlpha(colors.onTertiary, 0.13)}
+          radius={20}
+          pressedRadius={11}
+          onPress={props.onSeen}
+          contentStyle={{ minHeight: 40, paddingHorizontal: 14 }}
+        >
+          <PhoneText size={13} weight="semibold" inControl color={colors.onTertiary}>
+            {gt({ context: "button, takes a finished result off the page" })`Put away`}
+          </PhoneText>
+        </PressMorph>
+      }
+    />
+  );
+}
+
+function ShowMore(props: { readonly count: number; readonly onPress: () => void }) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  return (
+    <View style={{ alignItems: "center", marginTop: 8 }}>
+      <PressMorph
+        backgroundColor={colors.card}
+        radius={20}
+        pressedRadius={11}
+        onPress={props.onPress}
+        contentStyle={{ minHeight: 40, paddingHorizontal: 18 }}
+      >
+        <PhoneText size={13} weight="semibold" color={colors.textMuted}>
+          {gt`${plural(
+            { count: props.count },
+            {
+              one: part`Show ${{ count: props.count }} more`,
+              other: part`Show ${{ count: props.count }} more`,
+            },
+          )}`}
+        </PhoneText>
+      </PressMorph>
+    </View>
+  );
+}

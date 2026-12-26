@@ -1,0 +1,226 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  groupProjectByMachine,
+  pickableProjectGroups,
+} from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useGT } from "gt-react-native";
+import { useRef, useState } from "react";
+import { Pressable, View, type TextInputInstance } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+
+import { scopedProjectKey } from "../../../lib/scopedEntities";
+import { useProjectClone } from "../../../state/projectClones";
+import type { QueuedThreadMessage } from "../../../state/thread-outbox";
+import { useRemoteEnvironmentRuntime } from "../../../state/use-remote-environment-registry";
+import { NewTaskFlowProvider, useNewTaskFlow } from "../../threads/new-task-flow-provider";
+import { useNewTaskStart } from "../../threads/useNewTaskStart";
+import { useRememberThreadProject } from "../../threads/useRememberThreadProject";
+import { PhoneSheet } from "./PhoneSheet";
+import { PhoneText } from "./PhoneText";
+import { PhoneTextArea } from "./PhoneTextArea";
+import { FAST_SPRING, tapHaptic, usePhoneColors } from "./phoneTheme";
+import { pointQuickTask, type QuickTask } from "./quickTask";
+import { SheetAction, SheetError, SheetTitle } from "./SheetAction";
+import { SheetList, SheetScroll } from "./SheetList";
+
+export function QuickTaskSheet(props: {
+  readonly open: boolean;
+  readonly task: QuickTask | null;
+  readonly machineName: (environmentId: EnvironmentId) => string;
+  readonly machineCount: number;
+  readonly onClose: () => void;
+  /** The draft got its first project, or a new one for a project that is gone. */
+  readonly onTaskChange: (task: QuickTask) => void;
+  readonly onSent: (message: QueuedThreadMessage) => void;
+  readonly onMoreOptions: (draftId: string, project: EnvironmentProject) => void;
+}) {
+  const gt = useGT();
+  const { task } = props;
+  return (
+    <PhoneSheet
+      open={props.open}
+      label={gt({ context: "button, hands a new piece of work to an agent" })`New task`}
+      onClose={props.onClose}
+    >
+      {task ? (
+        <NewTaskFlowProvider
+          key={task.flowKey}
+          active={props.open}
+          flowKey={task.flowKey}
+          routeDraftId={task.draftId ?? undefined}
+        >
+          <QuickTaskForm {...props} task={task} />
+        </NewTaskFlowProvider>
+      ) : null}
+    </PhoneSheet>
+  );
+}
+
+function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly task: QuickTask }) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const flow = useNewTaskFlow();
+  const { attachmentBlockReason, start, worktreeBlockReason } = useNewTaskStart();
+  const input = useRef<TextInputInstance>(null);
+  const [picking, setPicking] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  // Without a draft the flow falls back to some project nobody chose, so nothing is named yet.
+  const project = flow.draftKey === null ? null : flow.selectedProject;
+  useRememberThreadProject(project);
+  const connection = useRemoteEnvironmentRuntime(project?.environmentId ?? null)?.connectionState;
+  const clone = useProjectClone(
+    project ? { environmentId: project.environmentId, projectId: project.id } : null,
+  );
+  const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
+  const chip = useSharedValue(1);
+  const chipStyle = useAnimatedStyle(() => ({ transform: [{ scale: chip.get() }] }));
+
+  if (picking || project === null) {
+    const choices = pickableProjectGroups(flow.projectScopes).flatMap((scope) =>
+      groupProjectByMachine(scope.projects).map((project) => ({ title: scope.title, project })),
+    );
+    return (
+      <>
+        <SheetTitle>{gt`Which project?`}</SheetTitle>
+        {choices.length === 0 ? (
+          <PhoneText size={14} color={colors.textMuted} style={{ margin: 6 }}>
+            {gt`No project yet. Add one under More, in Settings.`}
+          </PhoneText>
+        ) : (
+          <SheetScroll>
+            <SheetList
+              choices
+              rows={choices.map((choice) => ({
+                key: scopedProjectKey(choice.project.environmentId, choice.project.id),
+                title: choice.title,
+                detail:
+                  props.machineCount > 1
+                    ? props.machineName(choice.project.environmentId)
+                    : undefined,
+                selected:
+                  project?.environmentId === choice.project.environmentId &&
+                  project.id === choice.project.id,
+                onPress: () => {
+                  if (project === null)
+                    props.onTaskChange(pointQuickTask(props.task, choice.project));
+                  else flow.setProject(choice.project);
+                  setFailure(null);
+                  setPicking(false);
+                  chip.set(
+                    withSequence(withTiming(0.93, { duration: 0 }), withSpring(1, FAST_SPRING)),
+                  );
+                },
+              }))}
+            />
+          </SheetScroll>
+        )}
+      </>
+    );
+  }
+
+  const name =
+    flow.projectScopes.find((scope) =>
+      scope.projectRefs.some(
+        (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
+      ),
+    )?.title ?? project.title;
+  const machine = props.machineName(project.environmentId);
+  const send = async () => {
+    if (flow.prompt.trim().length === 0 && flow.attachments.length === 0) {
+      input.current?.focus();
+      return;
+    }
+    const blocked = cloning
+      ? gt`Wait for the project clone to finish.`
+      : (attachmentBlockReason ?? worktreeBlockReason);
+    setFailure(blocked);
+    if (blocked !== null) return;
+    const message = await start();
+    if (message) props.onSent(message);
+    else setFailure(gt`It was not sent. Your text is kept; check its settings under More options.`);
+  };
+  return (
+    <>
+      <Animated.View
+        style={[
+          {
+            alignSelf: "flex-start",
+            maxWidth: "100%",
+            borderRadius: 12,
+            backgroundColor: colors.accent,
+          },
+          chipStyle,
+        ]}
+      >
+        <Pressable
+          accessibilityRole="button"
+          disabled={flow.submitting}
+          onPress={() => {
+            tapHaptic();
+            setPicking(true);
+          }}
+          style={{
+            minHeight: 38,
+            paddingHorizontal: 16,
+            paddingVertical: 6,
+            justifyContent: "center",
+          }}
+        >
+          <PhoneText size={14} weight="semibold" numberOfLines={2} color={colors.onAccent}>
+            {props.machineCount > 1
+              ? gt`Goes to ${{ project: name }} on ${{ machine }}, tap to change`
+              : gt`Goes to ${{ project: name }}, tap to change`}
+          </PhoneText>
+        </Pressable>
+      </Animated.View>
+      <PhoneTextArea
+        ref={input}
+        autoFocus
+        value={flow.prompt}
+        placeholder={gt`What do you want done? Just say it`}
+        accessibilityLabel={gt`What to do`}
+        onChangeText={(text) => {
+          setFailure(null);
+          flow.setPrompt(text);
+        }}
+      />
+      {failure ? (
+        <SheetError>{failure}</SheetError>
+      ) : connection !== "connected" ? (
+        <PhoneText
+          size={13}
+          color={colors.textMuted}
+          style={{ marginHorizontal: 6, marginBottom: 10 }}
+        >
+          {gt`${{ machine }} is not connected. This is sent once it is back.`}
+        </PhoneText>
+      ) : null}
+      <SheetAction
+        label={gt({ context: "button, sends a new task off to an agent" })`Send off`}
+        disabled={flow.submitting}
+        onPress={() => void send()}
+      />
+      <View style={{ alignItems: "center", marginTop: 4 }}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={flow.submitting}
+          onPress={() => {
+            if (flow.draftKey !== null) props.onMoreOptions(flow.draftKey, project);
+          }}
+          style={{ minHeight: 44, paddingHorizontal: 18, justifyContent: "center" }}
+        >
+          <PhoneText size={14} weight="semibold" color={colors.textMuted}>
+            {gt`More options`}
+          </PhoneText>
+        </Pressable>
+      </View>
+    </>
+  );
+}

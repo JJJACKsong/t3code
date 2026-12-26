@@ -113,6 +113,7 @@ vi.mock("../../../components/ui/NativeThemeHost.android", () => ({
 }));
 vi.mock("../../../state/workspace", () => ({
   useWorkspaceState: () => ({ state: { hasConnections: true } }),
+  useWorkspaceConnectionState: () => ({ hasConnections: true }),
 }));
 vi.mock("react-native", () => ({
   BackHandler: {
@@ -162,7 +163,10 @@ vi.mock("../AdaptiveWorkspaceLayout", () => ({
     startNewTask: () => undefined,
   }),
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
+vi.mock("@react-navigation/native", () => ({
+  useIsFocused: () => true,
+  useNavigation: () => ({}),
+}));
 vi.mock("../adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
 }));
@@ -199,7 +203,8 @@ vi.mock("../../../components/ui/ScreenContent", () => ({
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ fabClearance: 64, iconSize: 24, scale: 1, fabSize: 56 }),
 }));
-vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
+vi.mock("../../home/phone/PhoneHome", () => ({ PhoneHome: () => null }));
+vi.mock("./WorkspaceListEmptyDetail", () => ({ WorkspaceListEmptyDetail: () => null }));
 vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
   PullRequestFilterMenuProvider: ({ children }: { children: ReactNode }) =>
     createElement("div", null, children),
@@ -207,16 +212,8 @@ vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
 vi.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: () => null }));
 vi.mock("../../issues/IssuesScreen", () => ({ IssuesScreen: () => null }));
 vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null }));
-vi.mock("./AndroidWorkspaceNavigation", () => ({
-  AndroidWorkspaceNavigation: () => null,
-  FloatingWorkspaceTabs: () => null,
-}));
-vi.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
 vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
 vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));
-vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
-  WorkspaceAppBarScope: ({ children }: { children: ReactNode }) => children,
-}));
 
 function setup(split: boolean, floating: boolean, state = selected("usage")) {
   mocks.split = split;
@@ -289,7 +286,6 @@ it("aligns split-view floating compose FAB with listPaneWidth and avoids doublin
       createElement(
         AndroidHomeFabLayout,
         {
-          sidebar: true,
           paneWidth,
           reserveSafeAreaBottom: true,
           onStartNewTask: () => undefined,
@@ -357,7 +353,6 @@ it("hides the Android compose FAB while the soft keyboard is visible without dro
       createElement(
         AndroidHomeFabLayout,
         {
-          sidebar: true,
           paneWidth,
           reserveSafeAreaBottom: true,
           onStartNewTask: () => undefined,

@@ -16,7 +16,15 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Pressable, ScrollView, View, type ScrollViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -172,12 +180,21 @@ async function prepareTaskDraftParams(input: {
   }
 }
 
-export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | undefined>) {
+export function TaskboardScreen({
+  route,
+  headerTrailing,
+  bottomClearance,
+}: StaticScreenProps<TaskboardParams | undefined> & {
+  readonly headerTrailing?: ReactNode;
+  /** Set where a bar floats over the board: how far above the edge its content has to end. */
+  readonly bottomClearance?: number;
+}) {
   const gt = useGT();
   const m = useMessages();
   const resolve = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const bottomInset = bottomClearance ?? insets.bottom;
   const barOverlap = useBarOverlap();
   const taskList = useRef<ScrollViewInstance>(null);
   const showFirstResult = () => taskList.current?.scrollTo({ y: 0, animated: false });
@@ -927,6 +944,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
               }
             : undefined
         }
+        trailing={headerTrailing}
         hideBottomBorder
       />
 
@@ -953,7 +971,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                   className="flex-1"
                   contentContainerClassName="gap-3.5 px-4 pt-3"
                   contentContainerStyle={{
-                    paddingBottom: Math.max(insets.bottom, 20) + (permissions.canCreate ? 76 : 16),
+                    paddingBottom: Math.max(bottomInset, 20) + (permissions.canCreate ? 76 : 16),
                   }}
                   refreshControl={
                     activeTarget ? (
@@ -1049,7 +1067,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
           style={{
             position: "absolute",
             right: 16,
-            bottom: Math.max(insets.bottom, 16) + 8,
+            bottom: Math.max(bottomInset, 16) + 8,
           }}
         >
           <FloatingActionButton
