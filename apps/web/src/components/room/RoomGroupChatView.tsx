@@ -453,7 +453,8 @@ function RoomConversation(props: RoomGroupChatProps) {
   const positioned = useRef(-1);
   const divider = useRef<HTMLDivElement>(null);
   const lastSeenSeqRef = useRef(0);
-  const tailRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const contentHeight = useRef(0);
   const lastMarkedReadSeqRef = useRef(detail.room.ownerLastReadSeq);
 
   // Only reuse replies already visible in this lead thread. Never fetch other seats' private history.
@@ -547,21 +548,40 @@ function RoomConversation(props: RoomGroupChatProps) {
     }
   }, [ready, detail.latestSeq, find.open, generation]);
 
-  const followTail = useEffectEvent((grew: boolean) => {
+  const handleScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    if (isNearBottomRef.current && !find.open) el.scrollTop = el.scrollHeight;
-    else if (grew && pendingRequests.length > 0) setHasNewBelow(true);
+
+    // A queued scroll can see new layout before ResizeObserver reconciles the old bottom.
+    if (contentRef.current?.offsetHeight !== contentHeight.current) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distance <= SCROLL_BOTTOM_THRESHOLD_PX;
+    isNearBottomRef.current = near;
+    setIsNearBottom(near);
+    if (near) setHasNewBelow(false);
+  };
+
+  const followContent = useEffectEvent((delta: number) => {
+    const el = scrollContainerRef.current;
+    if (!el || !ready) return;
+    // The scroll offset can change before the corresponding scroll event reaches React.
+    const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+    if (!find.open && isNearBottomRef.current && gap <= Math.max(0, delta) + 2) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      handleScroll();
+      if (delta > 0 && pendingRequests.length > 0) setHasNewBelow(true);
+    }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the DOM scroll position at the end while approvals and live status come, load and go below the messages
-  useEffect(() => {
-    const tail = tailRef.current;
-    if (!tail) return;
-    let height = tail.offsetHeight;
-    return observeResize([tail], () => {
-      const previous = height;
-      height = tail.offsetHeight;
-      if (height !== previous) followTail(height > previous);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the viewport pinned when cards, media or approvals change height after render
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!content) return;
+    contentHeight.current = content.offsetHeight;
+    return observeResize(content, () => {
+      const previous = contentHeight.current;
+      contentHeight.current = content.offsetHeight;
+      if (contentHeight.current !== previous) followContent(contentHeight.current - previous);
     });
   }, []);
 
@@ -624,16 +644,6 @@ function RoomConversation(props: RoomGroupChatProps) {
       lastSeenSeqRef.current = detail.latestSeq;
     }
   };
-  const handleScroll = () => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const near = distance <= SCROLL_BOTTOM_THRESHOLD_PX;
-    isNearBottomRef.current = near;
-    setIsNearBottom(near);
-    if (near) setHasNewBelow(false);
-  };
 
   return (
     <div
@@ -687,107 +697,110 @@ function RoomConversation(props: RoomGroupChatProps) {
         }}
         onScroll={handleScroll}
         data-testid="room-chat-scroll-container"
-        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-1 pt-4"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-4"
         style={{ paddingBottom: Math.max(16, bottomInset + 16) }}
       >
-        {!find.open ? history.loadButton : null}
-        {items.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-            <T>No room messages yet. Send a message below to @lead or any seat.</T>
-          </div>
-        ) : (
-          items.flatMap((item) => {
-            const day = days.get(item.seq);
-            const before = (
-              <Fragment key={`before-${item.id}`}>
-                {day ? (
-                  <div className="text-center text-xs text-muted-foreground">
-                    {day === "today"
-                      ? gt`Today`
-                      : day === "yesterday"
-                        ? gt`Yesterday`
-                        : day.toLocaleDateString()}
-                  </div>
-                ) : null}
-                {item.seq === unread ? (
+        <div ref={contentRef} className="flex flex-auto shrink-0 flex-col gap-5">
+          {!find.open ? history.loadButton : null}
+          {items.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+              <T>No room messages yet. Send a message below to @lead or any seat.</T>
+            </div>
+          ) : (
+            items.flatMap((item) => {
+              const day = days.get(item.seq);
+              const before = (
+                <Fragment key={`before-${item.id}`}>
+                  {day ? (
+                    <div className="text-center text-xs text-muted-foreground">
+                      {day === "today"
+                        ? gt`Today`
+                        : day === "yesterday"
+                          ? gt`Yesterday`
+                          : day.toLocaleDateString()}
+                    </div>
+                  ) : null}
+                  {item.seq === unread ? (
+                    <div
+                      ref={divider}
+                      data-testid="room-unread"
+                      className="flex items-center gap-3 text-xs text-primary before:h-px before:flex-1 before:bg-primary/30 after:h-px after:flex-1 after:bg-primary/30"
+                    >{gt`New messages`}</div>
+                  ) : null}
+                </Fragment>
+              );
+              if (item.type === "system_line") {
+                return [
+                  before,
                   <div
-                    ref={divider}
-                    data-testid="room-unread"
-                    className="flex items-center gap-3 text-xs text-primary before:h-px before:flex-1 before:bg-primary/30 after:h-px after:flex-1 after:bg-primary/30"
-                  >{gt`New messages`}</div>
-                ) : null}
-              </Fragment>
-            );
-            if (item.type === "system_line") {
-              return [
-                before,
-                <div
-                  key={item.id}
-                  data-testid="room-chat-system-line"
-                  data-room-seq={item.seq}
-                  className={cn(
-                    "flex justify-center py-0.5",
-                    find.selected === item.seq && "rounded-md bg-primary/10 ring-2 ring-primary/60",
-                  )}
-                >
-                  <span
+                    key={item.id}
+                    data-testid="room-chat-system-line"
+                    data-room-seq={item.seq}
                     className={cn(
-                      "max-w-[90%] rounded-md bg-muted/60 px-2.5 py-0.5 text-3xs text-muted-foreground",
-                      find.selected === item.seq ? "break-words" : "truncate",
+                      "flex justify-center py-0.5",
+                      find.selected === item.seq &&
+                        "rounded-md bg-primary/10 ring-2 ring-primary/60",
                     )}
                   >
-                    {item.text}
-                  </span>
-                </div>,
+                    <span
+                      className={cn(
+                        "max-w-[90%] rounded-md bg-muted/60 px-2.5 py-0.5 text-3xs text-muted-foreground",
+                        find.selected === item.seq ? "break-words" : "truncate",
+                      )}
+                    >
+                      {item.text}
+                    </span>
+                  </div>,
+                ];
+              }
+              return [
+                before,
+                <TimelineBubble
+                  key={item.id}
+                  item={item}
+                  cards={cards.get(item.seq)}
+                  onReply={() => {
+                    const reply = roomReplyFor(item, detail.seats);
+                    if (!reply || isPaused)
+                      toastManager.add({
+                        type: "warning",
+                        title: gt`Room recipient unavailable. Select a recipient before sending.`,
+                      });
+                    else if (!props.onReply?.(reply))
+                      toastManager.add({ type: "warning", title: gt`The composer is not ready` });
+                  }}
+                  selected={find.selected === item.seq}
+                  seat={item.fromSeatId ? seatById.get(item.fromSeatId) : undefined}
+                  fallbackEnvironmentId={environmentId}
+                  onOpenThread={onOpenThread}
+                  onOpenFile={onOpenFile}
+                  onPreviewImage={setLightboxPreview}
+                />,
               ];
-            }
-            return [
-              before,
-              <TimelineBubble
-                key={item.id}
-                item={item}
-                cards={cards.get(item.seq)}
-                onReply={() => {
-                  const reply = roomReplyFor(item, detail.seats);
-                  if (!reply || isPaused)
-                    toastManager.add({
-                      type: "warning",
-                      title: gt`Room recipient unavailable. Select a recipient before sending.`,
-                    });
-                  else if (!props.onReply?.(reply))
-                    toastManager.add({ type: "warning", title: gt`The composer is not ready` });
-                }}
-                selected={find.selected === item.seq}
-                seat={item.fromSeatId ? seatById.get(item.fromSeatId) : undefined}
-                fallbackEnvironmentId={environmentId}
-                onOpenThread={onOpenThread}
-                onOpenFile={onOpenFile}
-                onPreviewImage={setLightboxPreview}
-              />,
-            ];
-          })
-        )}
-        <div ref={tailRef} className="flex flex-col gap-3 empty:hidden">
-          {pendingRequests.length > 0 ? (
-            <div
-              role="group"
-              aria-label={gt`Waiting for me`}
-              data-testid="room-chat-pending-requests"
-              className="flex flex-col gap-1.5"
-            >
-              {pendingRequests.map((request) => (
-                <PendingRequestItem
-                  key={pendingRequestKey(request)}
-                  requestRef={request}
-                  panelRef={{ environmentId, threadId: detail.room.leadThreadId }}
-                  operateDenied={!canOperate}
-                />
-              ))}
-            </div>
-          ) : null}
-          {runningSeats.length > 0 ? (
-            <RoomLiveStatus seats={runningSeats} onOpenThread={onOpenThread} />
-          ) : null}
+            })
+          )}
+          <div className="flex flex-col gap-3 empty:hidden">
+            {pendingRequests.length > 0 ? (
+              <div
+                role="group"
+                aria-label={gt`Waiting for me`}
+                data-testid="room-chat-pending-requests"
+                className="flex flex-col gap-1.5"
+              >
+                {pendingRequests.map((request) => (
+                  <PendingRequestItem
+                    key={pendingRequestKey(request)}
+                    requestRef={request}
+                    panelRef={{ environmentId, threadId: detail.room.leadThreadId }}
+                    operateDenied={!canOperate}
+                  />
+                ))}
+              </div>
+            ) : null}
+            {runningSeats.length > 0 ? (
+              <RoomLiveStatus seats={runningSeats} onOpenThread={onOpenThread} />
+            ) : null}
+          </div>
         </div>
       </div>
 
