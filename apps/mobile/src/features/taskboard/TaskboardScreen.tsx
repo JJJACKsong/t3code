@@ -5,7 +5,6 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   TaskboardEvent,
@@ -67,6 +66,8 @@ import { TaskboardListRow } from "./TaskboardListRow";
 import { TaskboardQuickCreateModal } from "./TaskboardQuickCreateModal";
 import {
   buildTaskRelayPrompt,
+  indexTaskThreads,
+  taskWaitingForUser,
   buildTaskThreadTitle,
   computeTaskboardSummary,
   mergeTaskboardEnvironmentOptions,
@@ -477,22 +478,20 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const activeRepoCounts = computeActiveRepoCounts(tasks);
   const effectiveRepoFilter = repoFilter && snapshot?.repos.includes(repoFilter) ? repoFilter : "";
 
-  const threadShellById = (() => {
-    const map = new Map<string, EnvironmentThreadShell>();
-    if (activeTarget?.kind !== "direct") return map;
-    for (const shell of threadShells) {
-      if (shell.environmentId === activeTarget.environmentId) {
-        map.set(String(shell.id), shell);
-      }
-    }
-    return map;
-  })();
+  const threadShellById = indexTaskThreads(threadShells);
 
   const sections = buildMobileTaskboardSections(tasks, {
     repoFilter: effectiveRepoFilter,
     searchQuery: searchText,
     nowMs,
-    lookupThreadShell: (threadId) => threadShellById.get(threadId) ?? null,
+    lookupThreadShell: (threadId) => {
+      const shell = threadShellById.get(threadId);
+      if (!shell) return null;
+      return taskWaitingForUser(shell) ||
+        (activeTarget?.kind === "direct" && shell.environmentId === activeTarget.environmentId)
+        ? shell
+        : null;
+    },
     resolve,
   });
 
@@ -727,7 +726,10 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                 key={entry.task.id}
                 task={entry.task}
                 live={entry.live}
-                environmentId={activeTarget.environmentId}
+                environmentId={
+                  threadShellById.get(entry.task.currentThreadId.trim())?.environmentId ??
+                  activeTarget.environmentId
+                }
                 nowMs={nowMs}
                 isLaunching={launchingTaskId === entry.task.id}
                 permissions={permissions}

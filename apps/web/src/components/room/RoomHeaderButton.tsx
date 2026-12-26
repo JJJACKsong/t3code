@@ -1,12 +1,13 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { normalizeRoomHandle, type RoomId, type RoomWorkspaceMode } from "@t3tools/contracts/room";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
   ArchiveIcon,
+  CheckIcon,
   ArrowLeftIcon,
   ListTreeIcon,
   MessagesSquareIcon,
@@ -41,6 +42,10 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { threadLinkMatcher } from "@t3tools/client-runtime/thread-link-picker";
+import { useThreadSearch } from "../../state/queries";
+import { Command, CommandInput, CommandList, CommandItem } from "../ui/command";
+import { PickerRowContent } from "../ui/picker-row-content";
 import { Input } from "../ui/input";
 import {
   Menu,
@@ -122,6 +127,7 @@ export function RoomHeaderButton(props: {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [seatSourceMode, setSeatSourceMode] = useState<"new" | "existing">("new");
+  const [threadQuery, setThreadQuery] = useState("");
   const [existingThreadId, setExistingThreadId] = useState<string>("");
   const [handleInput, setHandleInput] = useState("");
   const [responsibilityInput, setResponsibilityInput] = useState("");
@@ -166,6 +172,33 @@ export function RoomHeaderButton(props: {
       !existingSeatThreadKeys.has(`${thread.environmentId}:${thread.id}`),
   );
 
+  const search = useThreadSearch(
+    addOpen && seatSourceMode === "existing" ? [effectiveEnvId] : [],
+    threadQuery,
+    { titlesOnly: true },
+  );
+  const projectNames = new Map(
+    allProjects
+      .filter((project) => project.environmentId === effectiveEnvId)
+      .map((project) => [project.id, project.title]),
+  );
+  const machine =
+    linkedEnvironments.length === 0
+      ? null
+      : isRemoteSelected
+        ? (linkedEnvironments.find((env) => env.environmentId === effectiveEnvId)?.label ??
+          effectiveEnvId)
+        : gt`This machine`;
+  const matchesThread = threadLinkMatcher(threadQuery);
+  const candidates = attachableThreads
+    .map((thread) => ({
+      id: thread.id,
+      title: thread.title || gt`Untitled thread`,
+      project: projectNames.get(thread.projectId) || thread.projectId,
+    }))
+    .filter((thread) => matchesThread(thread.title + " " + thread.project));
+  const selectedThread = candidates.find((thread) => thread.id === existingThreadId);
+
   const workingCount = seats.filter(
     (seat) => seat.state === "cooking" || seat.state === "working",
   ).length;
@@ -199,6 +232,7 @@ export function RoomHeaderButton(props: {
   const resetAddForm = () => {
     setSeatSourceMode("new");
     setExistingThreadId("");
+    setThreadQuery("");
     setHandleInput("");
     setResponsibilityInput("");
     setTargetEnvironmentId("");
@@ -218,7 +252,7 @@ export function RoomHeaderButton(props: {
     }
 
     if (seatSourceMode === "existing") {
-      if (!existingThreadId) {
+      if (!selectedThread) {
         toastManager.add({ type: "warning", title: gt`Select an existing thread` });
         return;
       }
@@ -232,7 +266,7 @@ export function RoomHeaderButton(props: {
           name: rawHandle,
           ...(responsibilityInput.trim() ? { responsibility: responsibilityInput.trim() } : {}),
           ...(isRemoteSelected ? { environmentId: effectiveEnvId } : {}),
-          threadId: existingThreadId as ThreadId,
+          threadId: selectedThread.id,
           workspaceMode,
           ...(initialPrompt.trim() ? { initialPrompt: initialPrompt.trim() } : {}),
         },
@@ -386,7 +420,7 @@ export function RoomHeaderButton(props: {
   const canSubmit =
     !busy &&
     handleInput.trim().length > 0 &&
-    (seatSourceMode === "existing" ? existingThreadId.length > 0 : selectedModelChoice !== null);
+    (seatSourceMode === "existing" ? selectedThread !== undefined : selectedModelChoice !== null);
 
   const isLeadThread = detail.room.leadThreadId === threadRef.threadId;
   const isPaused = detail.room.pausedAt != null;
@@ -664,6 +698,7 @@ export function RoomHeaderButton(props: {
                       setTargetEnvironmentId(next === threadRef.environmentId ? "" : next);
                       setTargetProjectId("");
                       setExistingThreadId("");
+                      setThreadQuery("");
                       setProviderKey("");
                     }}
                   />
@@ -674,16 +709,62 @@ export function RoomHeaderButton(props: {
                   <span className="font-medium text-foreground">
                     <T>Thread</T>
                   </span>
-                  <RoomSelect<string>
-                    label={gt`Thread`}
-                    value={existingThreadId}
-                    placeholder={gt`Select an ordinary top-level thread`}
-                    options={attachableThreads.map((thread) => ({
-                      value: thread.id,
-                      label: thread.title,
-                    }))}
-                    onValueChange={setExistingThreadId}
-                  />
+                  <div className="rounded-lg border border-border">
+                    <Command
+                      mode="none"
+                      value={threadQuery}
+                      onValueChange={(query) => {
+                        setThreadQuery(query);
+                        setExistingThreadId("");
+                      }}
+                      aria-label={gt`Choose a thread`}
+                    >
+                      <CommandInput
+                        aria-label={gt`Select an ordinary top-level thread`}
+                        placeholder={gt`Search threads or projects...`}
+                      />
+                      <CommandList className="max-h-44 overflow-y-auto">
+                        {candidates.length === 0 ? (
+                          <div
+                            role="status"
+                            className="px-3 py-4 text-center text-muted-foreground"
+                          >
+                            {search.isPending
+                              ? gt`Searching…`
+                              : search.failed
+                                ? gt`Search failed`
+                                : gt`No threads found`}
+                          </div>
+                        ) : (
+                          candidates.map((thread) => (
+                            <CommandItem
+                              key={thread.id}
+                              value={thread.id}
+                              onClick={() => setExistingThreadId(thread.id)}
+                            >
+                              <PickerRowContent
+                                title={
+                                  <span className="truncate" dir="auto">
+                                    {thread.title}
+                                  </span>
+                                }
+                                description={
+                                  <span className="truncate text-xs text-muted-foreground">
+                                    {machine
+                                      ? [thread.project, machine].join(" · ")
+                                      : thread.project}
+                                  </span>
+                                }
+                              />
+                              {selectedThread?.id === thread.id ? (
+                                <CheckIcon className="size-4 shrink-0" />
+                              ) : null}
+                            </CommandItem>
+                          ))
+                        )}
+                      </CommandList>
+                    </Command>
+                  </div>
                 </div>
               ) : (
                 <>

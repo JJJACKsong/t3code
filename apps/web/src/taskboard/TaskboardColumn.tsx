@@ -1,5 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskboardActiveStatus, TaskboardTask } from "@t3tools/contracts/taskboard";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { taskMoveGroups } from "@t3tools/client-runtime/taskboard";
 import { T, useGT } from "gt-react";
 import { CircleDotIcon, PauseCircleIcon, PlayCircleIcon, PlusIcon } from "lucide-react";
 import { memo, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
@@ -13,6 +15,8 @@ import { resolveShiftBeforeTaskId } from "./taskboard.logic";
 
 interface TaskboardColumnProps {
   readonly status: typeof TaskboardActiveStatus.Type;
+  readonly waitingIds: ReadonlySet<number>;
+  readonly taskThreads?: ReadonlyMap<string, EnvironmentThreadShell | null>;
   readonly tasks: ReadonlyArray<TaskboardTask>;
   readonly repos?: ReadonlyArray<string>;
   readonly canvasTitleById: ReadonlyMap<number, string>;
@@ -61,6 +65,8 @@ interface TaskboardColumnProps {
 export const TaskboardColumn = memo(function TaskboardColumn({
   status,
   tasks,
+  taskThreads,
+  waitingIds,
   repos = [],
   canvasTitleById,
   onOpenCanvas,
@@ -108,12 +114,12 @@ export const TaskboardColumn = memo(function TaskboardColumn({
     inputRef.current?.focus();
   };
   const isDropTarget = canReorder && dropTargetStatus === status;
+  const { groupFor } = taskMoveGroups(
+    tasks.map((task) => task.id),
+    waitingIds,
+  );
   const handleShift = (taskId: number, direction: -1 | 1) => {
-    const target = resolveShiftBeforeTaskId(
-      tasks.map((task) => task.id),
-      taskId,
-      direction,
-    );
+    const target = resolveShiftBeforeTaskId(groupFor(taskId), taskId, direction);
     if (target) onMoveTask(taskId, status, target.beforeTaskId);
   };
 
@@ -264,7 +270,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
             )}
           </div>
         ) : (
-          tasks.map((task, index) => (
+          tasks.map((task) => (
             <TaskboardCard
               canvasTitle={
                 task.canvasId !== null ? (canvasTitleById.get(task.canvasId) ?? null) : null
@@ -273,12 +279,13 @@ export const TaskboardColumn = memo(function TaskboardColumn({
               onQuickAction={onQuickAction}
               key={task.id}
               task={task}
+              shell={taskThreads?.get(task.currentThreadId.trim()) ?? null}
               environmentId={environmentId}
               isDragging={draggingTaskId === task.id}
               isDropBefore={isDropTarget && dropBeforeTaskId === task.id}
               isLaunching={launchingTaskId === task.id}
-              isFirst={index === 0}
-              isLast={index === tasks.length - 1}
+              isFirst={groupFor(task.id)[0] === task.id}
+              isLast={groupFor(task.id).at(-1) === task.id}
               onMove={(taskId, nextStatus) => onMoveTask(taskId, nextStatus, null)}
               onShift={handleShift}
               canReorder={canReorder}

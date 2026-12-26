@@ -1,6 +1,8 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskboardActiveStatus, TaskboardTask } from "@t3tools/contracts/taskboard";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -39,7 +41,7 @@ import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { cn } from "~/lib/utils";
-import { useQuietThreadShell } from "~/state/entities";
+
 import {
   buildTaskRelayPrompt,
   formatTaskRelativeTime,
@@ -52,6 +54,7 @@ type ActiveStatus = typeof TaskboardActiveStatus.Type;
 const MOVE_TARGETS: ReadonlyArray<ActiveStatus> = ["todo", "doing", "parked"];
 
 interface TaskboardCardProps {
+  readonly shell: EnvironmentThreadShell | null;
   readonly task: TaskboardTask;
   readonly canvasTitle: string | null;
   readonly onOpenCanvas: (id: number) => void;
@@ -158,17 +161,15 @@ export function TaskThreadLinkView({
 }
 
 function TaskThreadLink({
+  shell,
   task,
   environmentId,
   onNavigateThread,
-}: Pick<TaskboardCardProps, "task" | "environmentId" | "onNavigateThread">) {
-  const tracked = task.status === "doing";
-  const shell = useQuietThreadShell(
-    tracked ? scopeThreadRef(environmentId, task.currentThreadId as ThreadId) : null,
-  );
+}: Pick<TaskboardCardProps, "shell" | "task" | "environmentId" | "onNavigateThread">) {
   const waiting = Boolean(
     shell?.hasPendingUserInput || shell?.hasPendingApprovals || shell?.pendingSubagentRequest,
   );
+  const tracked = task.status === "doing" || waiting;
   const running = threadRuntimeIsActive(shell?.runtime);
   const startedAtMs = Date.parse(shell?.runtime?.activityStartedAt ?? "");
 
@@ -179,12 +180,13 @@ function TaskThreadLink({
         !tracked ? null : !shell ? "unknown" : waiting ? "waiting" : running ? "running" : "idle"
       }
       runStartedAtMs={Number.isFinite(startedAtMs) ? startedAtMs : null}
-      onOpen={() => onNavigateThread(task.currentThreadId, environmentId)}
+      onOpen={() => onNavigateThread(task.currentThreadId, shell?.environmentId ?? environmentId)}
     />
   );
 }
 
 export const TaskboardCard = memo(function TaskboardCard({
+  shell,
   task,
   canvasTitle,
   onOpenCanvas,
@@ -383,6 +385,7 @@ export const TaskboardCard = memo(function TaskboardCard({
         <div className="flex min-w-28 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
           {hasThread ? (
             <TaskThreadLink
+              shell={shell}
               task={task}
               environmentId={environmentId}
               onNavigateThread={onNavigateThread}
