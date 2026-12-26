@@ -268,6 +268,7 @@ vi.mock("react-native-reanimated", () => {
     FadeInUp: transition,
   };
 });
+vi.mock("../features/threads/RequestCard", () => ({}));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
