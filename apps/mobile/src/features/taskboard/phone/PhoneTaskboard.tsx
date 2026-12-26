@@ -125,7 +125,6 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
         if (`${board.environmentId}:${task.id}` === key) return task;
     return undefined;
   };
-  const { dismissNotice, isDone, notice, toggle, undo } = useMarkDone(taskOf);
 
   // As a whole, so a row under the finger stays where it is.
   const current = { environmentId, repo, rows };
@@ -148,7 +147,13 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   const [openTask, setOpenTask] = useState<{
     readonly environmentId: EnvironmentId;
     readonly taskId: number;
+    readonly closing?: boolean;
   } | null>(null);
+  const { dismissNotice, isDone, notice, toggle, undo } = useMarkDone({
+    latest: taskOf,
+    onClose: ({ board, task }) =>
+      setOpenTask({ environmentId: board.environmentId, taskId: task.id, closing: true }),
+  });
   const [asked, setAsked] = useState(props.taskId ?? null);
   if (asked !== null && boards.length === 1 && environmentId !== null) {
     setAsked(null);
@@ -356,6 +361,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
       {detail && openTask ? (
         <TaskboardDetailModal
           taskId={openTask.taskId}
+          closing={openTask.closing === true}
           environmentId={taskboardRoute(detail.board).environmentId}
           targetEnvironmentId={taskboardRoute(detail.board).target.targetEnvironmentId}
           permissions={resolveMobileTaskboardPermissions(detail.board)}

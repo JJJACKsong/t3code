@@ -70,10 +70,11 @@ function mountHook() {
   mocks.run.mockReset();
   const page = {
     latest: task as TaskboardTask | undefined,
+    onClose: vi.fn(),
     hook: null as unknown as ReturnType<typeof useMarkDone>,
   };
   function Page() {
-    page.hook = useMarkDone(() => page.latest);
+    page.hook = useMarkDone({ latest: () => page.latest, onClose: page.onClose });
     return null;
   }
   const root = createRoot(document.createElement("div"));
@@ -146,4 +147,22 @@ it("opens the shape again and says so when the task could not be marked", async 
   await act(async () => void page.hook.toggle(row));
   expect(page.hook.isDone(row)).toBe(false);
   expect(page.hook.notice?.failed).toBe(true);
+});
+
+it("leaves closing a task of a linked machine to the user", async () => {
+  using mounted = mountHook();
+  const { page } = mounted;
+  const linked = {
+    ...row,
+    board: {
+      kind: "peer",
+      environmentId: EnvironmentId.make("mini"),
+      hostEnvironmentId: MAC,
+      label: "Mini",
+    },
+  } as TaskboardRow;
+  await act(async () => void page.hook.toggle(linked));
+  expect(mocks.run).not.toHaveBeenCalled();
+  expect(page.onClose).toHaveBeenCalledExactlyOnceWith(linked);
+  expect(page.hook.isDone(linked)).toBe(false);
 });

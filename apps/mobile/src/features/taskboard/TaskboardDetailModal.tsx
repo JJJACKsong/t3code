@@ -70,6 +70,8 @@ function mobileLinkStatusLabel(status: TaskboardStatus, gt: ReturnType<typeof us
 
 export function TaskboardDetailModal(props: {
   readonly taskId: number | null;
+  /** Opens with the step that closes the task. */
+  readonly closing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly targetEnvironmentId?: EnvironmentId | undefined;
   readonly permissions: MobileTaskboardPermissions;
@@ -125,6 +127,7 @@ export function TaskboardDetailModal(props: {
             {detail ? (
               <TaskboardDetailContent
                 key={`${props.environmentId}:${props.targetEnvironmentId ?? "local"}:${detail.task.id}`}
+                closing={props.closing === true}
                 environmentId={props.environmentId}
                 targetEnvironmentId={props.targetEnvironmentId}
                 permissions={props.permissions}
@@ -160,6 +163,7 @@ export function TaskboardDetailModal(props: {
 }
 
 function TaskboardDetailContent(props: {
+  readonly closing: boolean;
   readonly environmentId: EnvironmentId;
   readonly targetEnvironmentId: EnvironmentId | undefined;
   readonly permissions: MobileTaskboardPermissions;
@@ -192,7 +196,7 @@ function TaskboardDetailContent(props: {
 
   const [parkFormOpen, setParkFormOpen] = useState(false);
   const [parkReasonInput, setParkReasonInput] = useState(task.parkReason);
-  const [closeFormOpen, setCloseFormOpen] = useState(false);
+  const [closeFormOpen, setCloseFormOpen] = useState(props.closing);
   const [closeSummary, setCloseSummary] = useState(task.closeSummary);
   const [closePrUrl, setClosePrUrl] = useState(task.prUrl);
   const [closeCommit, setCloseCommit] = useState(task.closeCommit);

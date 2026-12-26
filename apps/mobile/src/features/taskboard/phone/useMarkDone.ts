@@ -36,10 +36,14 @@ interface Mark {
 }
 
 /**
- * Marks tasks done and takes that back, without a question either way. `latest` is what a task's
- * board shows of it now.
+ * Marks tasks done and takes that back, without a question either way. A linked machine keeps what
+ * a close wrote down even once it is taken back, so there the user closes the task themselves.
  */
-export function useMarkDone(latest: (key: string) => TaskboardTask | undefined) {
+export function useMarkDone(props: {
+  /** What a task's board shows of it now. */
+  readonly latest: (key: string) => TaskboardTask | undefined;
+  readonly onClose: (row: TaskboardRow) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const registry = useContext(RegistryContext);
@@ -109,19 +113,12 @@ export function useMarkDone(latest: (key: string) => TaskboardTask | undefined) 
     const closed = notice?.closed;
     if (!closed) return;
     const { at, row } = closed;
-    if ((latest(row.key)?.updatedAt ?? at) > at) {
+    if ((props.latest(row.key)?.updatedAt ?? at) > at) {
       show({ message: gt`This task went on since, so it stays as it is now.` });
       return;
     }
     show(null);
-    const back = undoMarkDone(row.task, row.board);
-    if (back.command === "update") {
-      await send(row, false, taskboardEnvironment.update, back.input);
-    } else if (back.command === "park") {
-      await send(row, false, taskboardEnvironment.park, back.input);
-    } else {
-      await send(row, false, taskboardEnvironment.reopen, back.input);
-    }
+    await send(row, false, taskboardEnvironment.update, undoMarkDone(row.task));
   };
 
   return {
@@ -140,6 +137,10 @@ export function useMarkDone(latest: (key: string) => TaskboardTask | undefined) 
         const input = { id: task.id, status: "todo" as const };
         if ((await send(row, false, taskboardEnvironment.reopen, input)) !== null)
           show({ message: gt`Back under not started` });
+        return;
+      }
+      if (row.board.kind === "peer") {
+        props.onClose(row);
         return;
       }
       const input = markDoneInput(task, gt`Marked done on the phone`);

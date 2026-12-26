@@ -661,42 +661,14 @@ describe("taskboard-mobile pure logic", () => {
       expectedCurrentThreadId: "thread-1",
     });
     expect(markDoneInput(makeTask(), "Marked done")).not.toHaveProperty("expectedCurrentThreadId");
-
-    const host = {
-      hostEnvironmentId: EnvironmentId.make("mac"),
-      hostLabel: "Mac",
-      links: [
-        {
-          environmentId: EnvironmentId.make("mini"),
-          label: "Mini",
-          access: "full-access" as const,
-          status: "reachable" as const,
-        },
-      ],
-    };
-    const [direct, linked] = mergeTaskboardEnvironmentOptions({
-      directEnvironments: [{ environmentId: EnvironmentId.make("mac"), label: "Mac" }],
-      peerHosts: [host],
-    });
-    expect(undoMarkDone(task, direct!)).toEqual({
-      command: "update",
-      input: {
-        id: 1,
-        status: "parked",
-        parkReason: "Waits for the parts",
-        closeSummary: "Shipped the first half",
-        prUrl: "https://example.com/pull/1",
-        closeCommit: "abc1234",
-        closedThreadId: "thread-0",
-      },
-    });
-    expect(undoMarkDone(task, linked!)).toEqual({
-      command: "park",
-      input: { id: 1, reason: "Waits for the parts" },
-    });
-    expect(undoMarkDone(makeTask({ status: "doing" }), linked!)).toEqual({
-      command: "reopen",
-      input: { id: 1, status: "doing" },
+    expect(undoMarkDone(task)).toEqual({
+      id: 1,
+      status: "parked",
+      parkReason: "Waits for the parts",
+      closeSummary: "Shipped the first half",
+      prUrl: "https://example.com/pull/1",
+      closeCommit: "abc1234",
+      closedThreadId: "thread-0",
     });
   });
 

@@ -758,29 +758,16 @@ export function markDoneInput(task: TaskboardTask, summary: string) {
 }
 
 /** What takes a task that was just marked done back to how it was. */
-export function undoMarkDone(task: TaskboardTask, board: TaskboardEnvironmentOption) {
-  const { id, status } = task;
-  if (board.kind === "direct") {
-    return {
-      command: "update",
-      input: {
-        id,
-        status,
-        parkReason: task.parkReason,
-        closeSummary: task.closeSummary,
-        prUrl: task.prUrl,
-        closeCommit: task.closeCommit,
-        closedThreadId: task.closedThreadId,
-      },
-    } as const;
-  }
-  // A linked machine takes no edits. What is left of the close shows nowhere until the next one.
-  return status === "parked"
-    ? ({ command: "park", input: { id, reason: task.parkReason } } as const)
-    : ({
-        command: "reopen",
-        input: { id, status: status === "doing" ? "doing" : "todo" },
-      } as const);
+export function undoMarkDone(task: TaskboardTask) {
+  return {
+    id: task.id,
+    status: task.status,
+    parkReason: task.parkReason,
+    closeSummary: task.closeSummary,
+    prUrl: task.prUrl,
+    closeCommit: task.closeCommit,
+    closedThreadId: task.closedThreadId,
+  };
 }
 
 /** Whether a board answered since `before`. A live one keeps `waiting`, so only news counts. */
