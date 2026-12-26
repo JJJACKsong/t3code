@@ -8019,6 +8019,18 @@
   "562eeedc0de805fe": "Brak innych repozytoriów",
   "3e5e787a575e7daf": "To już załatwiono, więc Twój tekst tam nie dotarł. Teraz to zwykła wiadomość.",
   "bb54504acbaefe15": "Rozumiem",
+  "836c0dfd4b6a5a2c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " pliki dodane do tamtej prośby nie mieszczą się w tej wiadomości. Dołączą, gdy tylko będzie tu miejsce."],
+        "many": [["count"], " plików dodanych do tamtej prośby nie mieści się w tej wiadomości. Dołączą, gdy tylko będzie tu miejsce."],
+        "one": [["count"], " plik dodany do tamtej prośby nie mieści się w tej wiadomości. Dołączy, gdy tylko będzie tu miejsce."],
+        "other": [["count"], " pliku dodanego do tamtej prośby nie mieści się w tej wiadomości. Dołączą, gdy tylko będzie tu miejsce."]
+      }
+    ]
+  ],
   "49159b06f296e893": ["Odpowiedź na: ", ["question"]],
   "d9e06bd531838a71": "Tego nie, i powiedz, co zrobić zamiast tego:",
   "3d44363ea79f17c0": "Nie to, i napisz. Twój tekst zostanie zaraz potem wysłany jako zwykła wiadomość:",

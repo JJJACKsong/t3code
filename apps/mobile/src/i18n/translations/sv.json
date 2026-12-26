@@ -7268,6 +7268,9 @@
   "562eeedc0de805fe": "Inga andra repon",
   "3e5e787a575e7daf": "Det var redan avklarat, så det fick inte det du skrev. Nu är det ett vanligt meddelande.",
   "bb54504acbaefe15": "Jag förstår",
+  "836c0dfd4b6a5a2c": [
+    ["count", "plural", { "one": [["count"], " fil som du lade till för det får inte plats i det här meddelandet. Den kommer med så snart det finns plats här."], "other": [["count"], " filer som du lade till för det får inte plats i det här meddelandet. De kommer med så snart det finns plats här."] }]
+  ],
   "49159b06f296e893": ["Svar på: ", ["question"]],
   "d9e06bd531838a71": "Inte det här, och säg vad den ska göra i stället:",
   "3d44363ea79f17c0": "Inte den här, och säg till. Det du skriver skickas direkt efteråt som ett vanligt meddelande:",

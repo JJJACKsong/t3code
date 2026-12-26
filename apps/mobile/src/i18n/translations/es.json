@@ -7504,6 +7504,17 @@
   "562eeedc0de805fe": "No hay otros repositorios",
   "3e5e787a575e7daf": "Eso ya estaba resuelto, así que no recibió lo que escribiste. Ahora es un mensaje normal.",
   "bb54504acbaefe15": "Entendido",
+  "836c0dfd4b6a5a2c": [
+    [
+      "count",
+      "plural",
+      {
+        "many": [["count"], " de archivos que añadiste para eso no caben en este mensaje. Se añadirán en cuanto haya sitio aquí."],
+        "one": [["count"], " archivo que añadiste para eso no cabe en este mensaje. Se añadirá en cuanto haya sitio aquí."],
+        "other": [["count"], " archivos que añadiste para eso no caben en este mensaje. Se añadirán en cuanto haya sitio aquí."]
+      }
+    ]
+  ],
   "49159b06f296e893": ["Respuesta a: ", ["question"]],
   "d9e06bd531838a71": "Esto no, y dile qué hacer en su lugar:",
   "3d44363ea79f17c0": "Esto no, y decírselo. Lo que escribas sale justo después como mensaje normal:",

@@ -276,7 +276,7 @@ import { SideChatsSheet } from "./phone/SideChatsSheet";
 import { ThreadHintLine } from "./phone/ThreadHintLine";
 import { ThreadHints, type ThreadHint } from "./phone/ThreadHints";
 import { UsageLimitsSheet } from "./phone/UsageLimitsSheet";
-import { markReplyReturned } from "../home/phone/homeReplies";
+import { markReplyReturned } from "../../state/returned-files";
 import { sendTypedReply } from "../home/phone/homeRequests";
 import { useReplyProblem } from "../home/phone/useReplyProblem";
 import type { HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";

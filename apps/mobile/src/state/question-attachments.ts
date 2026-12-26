@@ -16,6 +16,7 @@ export function questionAttachmentDraftKey(
 ): string {
   return `${questionAttachmentDraftPrefix(environmentId, threadId)}${encodeURIComponent(JSON.stringify([requestId, questionId]))}`;
 }
+export const isQuestionAttachmentDraftKey = (key: string) => /:question-%22.*?%22-/.test(key);
 export const questionAttachmentPreparationAtom = Atom.make<Record<string, number>>({}).pipe(
   Atom.keepAlive,
 );

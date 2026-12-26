@@ -40,7 +40,10 @@ import {
   threadEnvironment,
   unconfirmedEnvironmentAtom,
 } from "../../../state/threads";
-import { questionAttachmentDraftKey } from "../../../state/question-attachments";
+import {
+  questionAttachmentDraftKey,
+  questionAttachmentPreparationAtom,
+} from "../../../state/question-attachments";
 import {
   clearComposerDraft,
   composerDraftsAtom,
@@ -473,15 +476,22 @@ export async function sendTypedReply(
   const { environmentId, threadId } = request.thread;
   const step = questions.findIndex(({ id }) => id === questionId);
   if (step < 0) return "resolved";
-  const attached = questions.reduce(
-    (count, { id }) =>
-      count +
-      getComposerDraftSnapshot(questionAttachmentDraftKey(environmentId, threadId, requestId, id))
-        .attachments.length,
-    0,
-  );
-  if (attached > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return "too many attachments";
+  const preparing = read(questionAttachmentPreparationAtom);
+  const files = questions.map(({ id }) => {
+    const key = questionAttachmentDraftKey(environmentId, threadId, requestId, id);
+    const { attachments } = getComposerDraftSnapshot(key);
+    const ready =
+      !preparing[key] && attachments.every((attachment) => attachment.uploadedAttachmentId);
+    return { count: attachments.length, ready };
+  });
+  if (files.reduce((sum, { count }) => sum + count, 0) > PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
+    return "too many attachments";
   mirrorHomeReply(homeRequestRef(request), questionId, draft.text);
+  const unready = files.findIndex(({ ready }) => !ready);
+  if (step === questions.length - 1 && unready >= 0) {
+    appAtomRegistry.set(questionStepAtom(request.key), unready);
+    return "still uploading";
+  }
   appAtomRegistry.set(questionStepAtom(request.key), step);
   return (await advanceHomeQuestions(entry, request)) ?? "next";
 }

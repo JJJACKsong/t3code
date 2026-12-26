@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { homeApprovalChoices } from "@t3tools/client-runtime/home-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -9,8 +9,12 @@ import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
+import {
+  markReplyReturned,
+  returnedRepliesAtom,
+  waitingFileCountAtom,
+} from "../../../state/returned-files";
 import { useComposerDraft } from "../../../state/use-composer-drafts";
-import { markReplyReturned, returnedRepliesAtom } from "../../home/phone/homeReplies";
 import { homeSendStatesAtom } from "../../home/phone/homeRequests";
 import { aimAtConversation, type AskTarget } from "./messageTarget";
 
@@ -23,16 +27,35 @@ export function AskTargetChip(props: {
   const { ask, thread } = props;
   const threadKey = scopedThreadKey(thread.environmentId, thread.threadId);
   const returned = useAtomValue(returnedRepliesAtom).has(threadKey);
-  const written = useComposerDraft(threadKey).text !== "";
+  const draft = useComposerDraft(threadKey);
+  const written = draft.text !== "" || draft.attachments.length > 0;
+  const left = useAtomValue(waitingFileCountAtom(threadKey));
   const sending = useAtomValue(homeSendStatesAtom).get(ask?.request.key ?? "") === "sending";
   if (ask === null) {
-    return returned && written ? (
-      <Chip
-        text={gt`That was already dealt with, so it did not get what you wrote. This is an ordinary message now.`}
-        closeLabel={gt({ context: "closes a notice, button" })`Got it`}
-        onClose={() => markReplyReturned(threadKey, false)}
-      />
-    ) : null;
+    return (
+      <>
+        {returned && written ? (
+          <Chip
+            text={gt`That was already dealt with, so it did not get what you wrote. This is an ordinary message now.`}
+            closeLabel={gt({ context: "closes a notice, button" })`Got it`}
+            onClose={() => markReplyReturned(threadKey, false)}
+          />
+        ) : null}
+        {left > 0 ? (
+          <Chip
+            text={gt`${plural(
+              { count: left },
+              {
+                one: part`${{ count: left }} file you added for it does not fit in this message. It comes along as soon as there is room here.`,
+                other: part`${{ count: left }} files you added for it do not fit in this message. They come along as soon as there is room here.`,
+              },
+            )}`}
+            closeLabel=""
+            onClose={null}
+          />
+        ) : null}
+      </>
+    );
   }
   const { request, question } = ask;
   const approval = request.kind === "approval" ? request.approval : null;

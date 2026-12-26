@@ -7470,6 +7470,17 @@
   "562eeedc0de805fe": "Nenhum outro repositório",
   "3e5e787a575e7daf": "Isso já tinha sido resolvido, então não recebeu o que você escreveu. Agora é uma mensagem comum.",
   "bb54504acbaefe15": "Entendi",
+  "836c0dfd4b6a5a2c": [
+    [
+      "count",
+      "plural",
+      {
+        "many": [["count"], " de arquivos que você adicionou para isso não cabem nesta mensagem. Eles entram assim que houver espaço aqui."],
+        "one": [["count"], " arquivo que você adicionou para isso não cabe nesta mensagem. Ele entra assim que houver espaço aqui."],
+        "other": [["count"], " arquivos que você adicionou para isso não cabem nesta mensagem. Eles entram assim que houver espaço aqui."]
+      }
+    ]
+  ],
   "49159b06f296e893": ["Resposta a: ", ["question"]],
   "d9e06bd531838a71": "Isto não, e diga o que fazer no lugar:",
   "3d44363ea79f17c0": "Este não, e avisar. O que você escrever sai logo em seguida como mensagem comum:",

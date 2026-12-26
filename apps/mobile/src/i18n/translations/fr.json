@@ -7528,6 +7528,17 @@
   "562eeedc0de805fe": "Aucun autre dépôt",
   "3e5e787a575e7daf": "C'était déjà réglé, donc votre texte ne lui est pas parvenu. C'est maintenant un message ordinaire.",
   "bb54504acbaefe15": "Compris",
+  "836c0dfd4b6a5a2c": [
+    [
+      "count",
+      "plural",
+      {
+        "many": [["count"], " de fichiers ajoutés pour cela ne tiennent pas dans ce message. Ils suivront dès qu’il y aura de la place ici."],
+        "one": [["count"], " fichier ajouté pour cela ne tient pas dans ce message. Il suivra dès qu’il y aura de la place ici."],
+        "other": [["count"], " fichiers ajoutés pour cela ne tiennent pas dans ce message. Ils suivront dès qu’il y aura de la place ici."]
+      }
+    ]
+  ],
   "49159b06f296e893": ["Réponse à : ", ["question"]],
   "d9e06bd531838a71": "Pas ceci, et dites-lui quoi faire à la place :",
   "3d44363ea79f17c0": "Pas celle-ci, et le lui dire. Ce que vous écrivez part juste après comme message ordinaire :",

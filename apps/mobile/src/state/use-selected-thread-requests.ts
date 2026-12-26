@@ -8,15 +8,10 @@ import {
   questionAttachmentDraftPrefix,
   questionAttachmentPreparationAtom,
 } from "./question-attachments";
-import {
-  appendUnsentQuestionAttachments,
-  moveQuestionAttachmentsToThread,
-  resolveQuestionImagePreparations,
-} from "./question-attachment-preparation";
-import type { DraftComposerAttachment } from "../lib/composerImages";
+import { resolveQuestionImagePreparations } from "./question-attachment-preparation";
+import { moveQuestionAttachmentsToThread, returnFiles } from "./returned-files";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import {
-  clearComposerDraft,
   composerDraftsAtom,
   getComposerDraftSnapshot,
   questionAttachmentDraftsAtom,
@@ -175,7 +170,6 @@ function endQuestionDrafts(
   const attached = attachedQuestions(thread).filter(({ requestId }) => closed.has(requestId));
   const keys = new Set<string>();
   const texts: string[] = [];
-  const attachments: DraftComposerAttachment[] = [];
   for (const [requestId, taken] of closed) {
     const key = userInputDraftKey(environmentId, threadId, requestId);
     keys.add(key);
@@ -187,16 +181,15 @@ function endQuestionDrafts(
     });
     if (left.length > 0) returnedUserInputTexts.set(key, Object.fromEntries(left));
     texts.push(...left.map(([, text]) => text.trim()));
-    for (const question of attached) {
+    for (const { attachments = [], key: draftKey, ...question } of attached) {
       if (question.requestId !== requestId) continue;
       const { questionId } = question;
       const took =
         sent !== undefined &&
         taken !== undefined &&
         JSON.stringify(taken[questionId]) === JSON.stringify(sent.answers[questionId]);
-      attachments.push(
-        ...(question.attachments ?? []).filter(({ id }) => !(took && sent.attachmentIds.has(id))),
-      );
+      const unsent = attachments.filter(({ id }) => !(took && sent.attachmentIds.has(id)));
+      if (unsent.length < attachments.length) replaceComposerDraftAttachments(draftKey, unsent);
     }
   }
   if (texts.length > 0) {
@@ -205,7 +198,6 @@ function endQuestionDrafts(
       appendUnsentAnswers(getComposerDraftSnapshot(threadKey).text, texts),
     );
   }
-  if (attachments.length > 0) appendUnsentQuestionAttachments(threadKey, attachments);
 
   if (Object.keys(drafts).some((key) => keys.has(key))) {
     appAtomRegistry.set(
@@ -213,13 +205,10 @@ function endQuestionDrafts(
       Object.fromEntries(Object.entries(drafts).filter(([key]) => !keys.has(key))),
     );
   }
-  for (const { key, attachments: drafted } of attached) {
+  for (const { key } of attached) {
     // Nothing goes out while an image is being prepared, so no question took this one.
     resolveQuestionImagePreparations(key, threadKey);
-    if (!drafted) continue;
-    // Words that are drafted beside the files are settled with the reply they belong to.
-    if (getComposerDraftSnapshot(key).text === "") clearComposerDraft(key);
-    else replaceComposerDraftAttachments(key, []);
+    returnFiles(key, threadKey);
   }
   const preparing = appAtomRegistry.get(questionAttachmentPreparationAtom);
   if (attached.some(({ key }) => key in preparing)) {

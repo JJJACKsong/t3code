@@ -7664,6 +7664,7 @@
   "562eeedc0de805fe": "Keine weiteren Repositorys",
   "3e5e787a575e7daf": "Das war schon erledigt, deshalb hat es deinen Text nicht bekommen. Er ist jetzt eine normale Nachricht.",
   "bb54504acbaefe15": "Verstanden",
+  "836c0dfd4b6a5a2c": [["count", "plural", { "one": [["count"], " Datei, die du dafür hinzugefügt hast, passt nicht in diese Nachricht. Sie kommt dazu, sobald hier Platz ist."], "other": [["count"], " Dateien, die du dafür hinzugefügt hast, passen nicht in diese Nachricht. Sie kommen dazu, sobald hier Platz ist."] }]],
   "49159b06f296e893": ["Antwort auf: ", ["question"]],
   "d9e06bd531838a71": "Das hier nicht, und sag ihm, was es stattdessen tun soll:",
   "3d44363ea79f17c0": "Diesen nicht, und Bescheid geben. Was du schreibst, geht gleich danach als normale Nachricht raus:",

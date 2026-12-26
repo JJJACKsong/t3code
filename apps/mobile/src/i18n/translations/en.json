@@ -7016,6 +7016,7 @@
   "562eeedc0de805fe": "No other repositories",
   "3e5e787a575e7daf": "That was already dealt with, so it did not get what you wrote. This is an ordinary message now.",
   "bb54504acbaefe15": "Got it",
+  "836c0dfd4b6a5a2c": [["count", "plural", { "one": [["count"], " file you added for it does not fit in this message. It comes along as soon as there is room here."], "other": [["count"], " files you added for it do not fit in this message. They come along as soon as there is room here."] }]],
   "49159b06f296e893": ["Answer to: ", ["question"]],
   "d9e06bd531838a71": "Not this one, and tell it what to do instead:",
   "3d44363ea79f17c0": "Not this one, and tell it. What you write goes out right after as an ordinary message:",

@@ -185,7 +185,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
-import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
+import { moveQuestionAttachmentsToThread } from "./returned-files";
 import { newTaskSendingAtom, sendNewTaskDraft } from "./new-task-sends";
 import { threadOutboxManager, type QueuedThreadMessage } from "./thread-outbox";
 import {

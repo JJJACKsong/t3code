@@ -29,6 +29,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -36,6 +37,8 @@ import * as Option from "effect/Option";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Atom from "effect/reactivity/Atom";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -72,6 +75,8 @@ const world = vi.hoisted(() => ({
   replies: [] as Array<string | Promise<string>>,
   /** Whether the phone hears that a request is gone before or after it sees so. */
   announcesLast: false,
+  /** The pictures the user picks, once they are ready. */
+  picked: Promise.resolve([] as unknown[]),
   /** The phone cannot store the messages it is to send. */
   diskIsFull: false,
   publish: () => {},
@@ -235,16 +240,13 @@ vi.mock("../../../state/composer-attachment-uploads", async () => ({
   composerAttachmentsStillUploading: () => false,
   composerAttachmentUploadBlockReason: () => null,
 }));
-vi.mock("../../../state/question-attachment-preparation", async () => {
-  const { appendComposerDraftAttachments } = await import("../../../state/use-composer-drafts");
-  return {
-    appendUnsentQuestionAttachments: (key: string, files: ReadonlyArray<never>) =>
-      appendComposerDraftAttachments(key, files),
-    moveQuestionAttachmentsToThread: () => true,
-    resolveQuestionImagePreparations: () => {},
-  };
-});
+vi.mock("../../../lib/composerImages", () => ({
+  pickComposerMedia: async () => ({ attachments: await world.picked, error: null }),
+  removePersistedComposerAttachmentFile: async () => {},
+}));
+vi.mock("../../../state/preferences", () => ({ loadResizeImageAttachments: async () => false }));
 vi.mock("../../../state/thread-outbox", () => ({
+  threadOutboxManager: { load: async () => false },
   enqueueThreadOutboxMessage: async ({ text }: { text: string }) => {
     if (world.diskIsFull) throw new Error("disk is full");
     world.log.push(`message ${text}`);
@@ -305,6 +307,16 @@ vi.mock("../../../state/threads", () => {
       markUnread: command("unread", markThreadUnread),
     },
   };
+});
+
+const picture = (id: string) => ({
+  id,
+  type: "image" as const,
+  name: `${id}.png`,
+  mimeType: "image/png",
+  sizeBytes: 100 + Number(id.replace(/\D/g, "")),
+  fileUri: `file:///${id}.png`,
+  previewUri: `file:///${id}.png`,
 });
 
 interface Asking {
@@ -406,6 +418,8 @@ async function boot() {
     drafts,
     answers,
     target,
+    returned,
+    { useComposerAttachmentActions },
   ] = await Promise.all([
     import("../../../state/atom-registry"),
     import("./homeRequests"),
@@ -415,6 +429,8 @@ async function boot() {
     import("../../../state/use-composer-drafts"),
     import("../../../state/use-selected-thread-requests"),
     import("../../threads/phone/messageTarget"),
+    import("../../../state/returned-files"),
+    import("../../../state/use-composer-attachment-actions"),
   ]);
   const requests = await import("@t3tools/client-runtime/state/thread-requests");
   const announce = requests.makeThreadRequestsResolvedAnnouncer(
@@ -477,6 +493,35 @@ async function boot() {
     close: () => target.aimAtConversation(ref),
     text: () => drafts.getComposerDraftSnapshot(registry.get(box).ask?.draftKey ?? THREAD).text,
     message: () => drafts.getComposerDraftSnapshot(THREAD).text,
+    files: (key = registry.get(box).ask?.draftKey ?? THREAD) =>
+      drafts.getComposerDraftSnapshot(key).attachments.map(({ id }) => id),
+    /** Files with the message, as many as it takes but for `free`. */
+    fill: (free: number) =>
+      drafts.replaceComposerDraftAttachments(
+        THREAD,
+        Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - free }, (_, at) =>
+          picture(`m${at}`),
+        ),
+      ),
+    attach: (key: string, file: ReturnType<typeof picture>) =>
+      drafts.appendComposerDraftAttachments(key, [file]),
+    waitingFiles: () => registry.get(returned.waitingFileCountAtom(THREAD)),
+    /** Picks pictures for whatever the box speaks to now. */
+    async pick(...ids: string[]) {
+      world.picked = Promise.resolve(ids.map(picture));
+      let pick = async (_: "library") => {};
+      const Box = () => {
+        const { ask } = registry.get(box);
+        pick = useComposerAttachmentActions({
+          draftKey: ask?.draftKey ?? THREAD,
+          serverConfig: null,
+          plainText: ask !== null,
+        }).onPickDraftMedia;
+        return null;
+      };
+      renderToStaticMarkup(createElement(Box));
+      await pick("library");
+    },
     shows: () => registry.get(box),
     /** Types into the box as it was shown, which may be older than what waits by now. */
     write(text: string, { ask } = registry.get(box)) {
@@ -499,7 +544,7 @@ async function boot() {
         sends.questionStepAtom(openRequests().find((item) => homeRequestRef(item).id === id)!.key),
         step,
       ),
-    toldOfReturn: () => registry.get(replies.returnedRepliesAtom).has(THREAD),
+    toldOfReturn: () => registry.get(returned.returnedRepliesAtom).has(THREAD),
     leave: () => leaveChat(),
     enter: () => {
       leaveChat = registry.mount(box);
@@ -1222,6 +1267,17 @@ describe("words for one of several requests", () => {
     expect([app.chat.speaksTo(), app.chat.message()]).toEqual(["chat", "a message"]);
   });
 
+  it("say why they do not go out while a picture for an earlier question is on its way", async () => {
+    await open((thread) => asks(thread, "q1", "user_input", { questions: ["q", "r"] }));
+    const first = app.chat.shows().ask!.draftKey;
+    app.chat.write("first");
+    expect(await app.chat.press()()).toBe("next");
+    app.chat.write("second");
+    app.chat.attach(first, picture("p1"));
+    expect(await app.chat.press()()).toBe("still uploading");
+    expect([app.chat.speaksTo(), world.log]).toEqual(["q1 q", []]);
+  });
+
   it("come back as a message when a refusal went through but the phone could not store it", async () => {
     await open((thread) => asks(thread, "a1", "command", { takesWords: false }));
     app.chat.write(WORDS);
@@ -1290,5 +1346,59 @@ describe("the message box", () => {
     expect(app.chat.speaksTo()).toBe("a3");
     app.chat.say("a1");
     expect(app.chat.text()).toBe("for a1");
+  });
+});
+
+/** A question takes files; so does an approval whose refusal takes no words. */
+describe.each([
+  ["q1", (thread: Thread) => asks(thread, "q1", "user_input")],
+  ["a1", (thread: Thread) => asks(thread, "a1", "command", { takesWords: false })],
+] as const)("the files for %s, once it is dealt with elsewhere", (id, start) => {
+  const elsewhere = () =>
+    change((thread) =>
+      resolved(thread, id, id === "q1" ? { answers: { q: "no" } } : { decision: "accept" }),
+    );
+
+  it.each(["", "words for it"])('go to the message with "%s"', async (words) => {
+    await open(start);
+    if (words) app.chat.write(words);
+    await app.chat.pick("p1", "p2");
+    expect(app.chat.files()).toEqual(["p1", "p2"]);
+    elsewhere();
+    expect([app.chat.speaksTo(), app.chat.files()]).toEqual(["chat", ["p1", "p2"]]);
+    expect(app.chat.message()).toContain(words);
+    expect(app.chat.message().split("words for it")).toHaveLength(words ? 2 : 1);
+    expect(app.chat.toldOfReturn()).toBe(true);
+  });
+
+  it.each(["", "words for it"])(
+    'go there also when they are ready later, with "%s"',
+    async (words) => {
+      await open(start);
+      if (words) app.chat.write(words);
+      let ready = (_files: unknown[]) => {};
+      const picking = app.chat.pick();
+      world.picked = new Promise((resolve) => (ready = resolve));
+      elsewhere();
+      ready([picture("p1")]);
+      await picking;
+      await vi.waitFor(() => expect(app.chat.files()).toEqual(["p1"]));
+      expect(app.chat.message().split("words for it")).toHaveLength(words ? 2 : 1);
+    },
+  );
+
+  it("wait where they are until the message has room for all of them", async () => {
+    await open(start);
+    const key = app.chat.shows().ask!.draftKey;
+    await app.chat.pick("p1", "p2");
+    app.chat.fill(1);
+    elsewhere();
+    expect([app.chat.files(key), app.chat.waitingFiles()]).toEqual([["p1", "p2"], 2]);
+    await app.kill();
+    app = await boot();
+    expect([app.chat.files(key), app.chat.waitingFiles()]).toEqual([["p1", "p2"], 2]);
+    app.chat.fill(2);
+    expect(app.chat.files().slice(-2)).toEqual(["p1", "p2"]);
+    expect([app.chat.files(key), app.chat.waitingFiles()]).toEqual([[], 0]);
   });
 });

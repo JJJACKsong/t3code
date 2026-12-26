@@ -6,7 +6,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
-import { appAtomRegistry } from "../../../state/atom-registry";
 import { questionAttachmentDraftKey } from "../../../state/question-attachments";
 import {
   clearComposerDraft,
@@ -101,22 +100,6 @@ export function takeSentHomeReply(key: string, sent: string): void {
   sentAs.delete(key);
   const added = textAddedSince(sent, readHomeReply(key));
   storeHomeReply(key, added.trim() === "" ? "" : added);
-}
-
-/** Conversations whose message box got words back that their request never took. */
-export const returnedRepliesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:returned-replies"),
-);
-
-export function markReplyReturned(threadKey: string, returned: boolean): void {
-  if (appAtomRegistry.get(returnedRepliesAtom).has(threadKey) === returned) return;
-  appAtomRegistry.update(returnedRepliesAtom, (all) => {
-    const next = new Set(all);
-    if (returned) next.add(threadKey);
-    else next.delete(threadKey);
-    return next;
-  });
 }
 
 /** Text its request can no longer take waits in the message box of the thread that asked. */
