@@ -8,6 +8,7 @@ import {
   canReplyToRoomSeat,
   roomAddress,
   roomDraftBody,
+  roomMentionChoices,
   isRoomSending,
   subscribeRoomSends,
   roomChatKey,
@@ -59,6 +60,7 @@ import { SeatIdentity } from "./RoomSeats";
 import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
 import { usePhoneColors } from "../../components/phone/phoneTheme";
 import {
+  MentionChips,
   MessageSheet,
   RecipientSheet,
   RoomComposerLine,
@@ -230,6 +232,14 @@ export function RoomChatComposer(props: {
     if (seat !== target || selection?.reply || blocked)
       setRoomSelection(key, { recipient: roomAddress(seat) });
   };
+  const mention =
+    phone && !locked && caret.start === caret.end
+      ? roomMentionChoices(
+          draft.text,
+          caret.end,
+          seats.filter((seat) => canReplyToRoomSeat(seat, attachments)),
+        )
+      : null;
   const cancelReply = () =>
     setRoomSelection(key, selection?.recipient ? { recipient: selection.recipient } : undefined);
   const replyTo =
@@ -316,14 +326,23 @@ export function RoomChatComposer(props: {
       >
         {phone ? (
           <RoomComposerLine
+            recipient={label}
             problem={problem?.text ?? null}
             disabled={locked}
             onPickRecipient={openPicker}
           >
-            {sending && attachments
-              ? m(roomTransferMessage(label))
-              : (props.status ?? gt`Goes to ${{ name: label }}`)}
+            {sending && attachments ? m(roomTransferMessage(label)) : (props.status ?? null)}
           </RoomComposerLine>
+        ) : null}
+        {mention ? (
+          <MentionChips
+            seats={mention.seats}
+            onChoose={(seat) => {
+              if (!editable()) return;
+              setRoomSelection(key, { recipient: roomAddress(seat) });
+              insertComposerDraftText(key, `@${seat.handle} `, { text: draft.text, ...mention });
+            }}
+          />
         ) : null}
         {!selection?.reply ? null : phone ? (
           <RoomReplyLine

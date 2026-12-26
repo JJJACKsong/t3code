@@ -12,6 +12,7 @@ import {
   RoomId,
   RoomSeatId,
   type ProjectRoomEntry,
+  type ProjectRoomPendingRequestRef,
   type ProjectRoomSummary,
 } from "@t3tools/contracts/room";
 import * as DateTime from "effect/DateTime";
@@ -37,7 +38,9 @@ import {
   roomApprovalHint,
   roomApprovalStatus,
   roomApprovalOptions,
+  roomMentionChoices,
   roomRequestKey,
+  roomRequestsInOrder,
   initialRoomHistory,
   prependRoomPage,
   roomHistoryView,
@@ -1115,4 +1118,51 @@ it("shows all host tasks once and follows the closing thread when a task finishe
     { environmentId: ENV_ID, taskId: 2 },
   ]);
   expect(project([done]).get(2)?.[0]?.status).toBe("Done");
+});
+
+it("shows what waits in a room oldest first, and puts what comes later under it", () => {
+  const ask = (seat: string, requestId = seat): ProjectRoomPendingRequestRef => ({
+    environmentId: ENV_ID,
+    threadId: ThreadId.make(seat),
+    requestId,
+    seatId: RoomSeatId.make(seat),
+    handle: RoomHandle.make(seat),
+    name: seat,
+    kind: "approval",
+    title: "",
+  });
+  const asked: Record<string, number> = { a: 30, b: 10, c: 20 };
+  const order = (
+    requests: ReadonlyArray<ProjectRoomPendingRequestRef>,
+    shown: ReadonlyArray<ProjectRoomPendingRequestRef> = [],
+  ) =>
+    roomRequestsInOrder(
+      requests,
+      shown.map(roomRequestKey),
+      ({ threadId }) => asked[threadId] ?? null,
+    );
+  const names = (requests: ReadonlyArray<ProjectRoomPendingRequestRef>) =>
+    requests.map(({ requestId }) => requestId);
+  const first = order([ask("a"), ask("far"), ask("b")]);
+  expect(names(first)).toEqual(["b", "a", "far"]);
+  // The room lists its members in one order, so a new one comes in anywhere.
+  expect(names(order([ask("a"), ask("far"), ask("b", "b2"), ask("c")], first))).toEqual([
+    "a",
+    "far",
+    "b2",
+    "c",
+  ]);
+});
+
+it("offers the members a typed @ may mean", () => {
+  const seats = [
+    { handle: "alpha", name: "Writer" },
+    { handle: "beta", name: "Checker" },
+  ];
+  const found = (text: string) =>
+    roomMentionChoices(text, text.length, seats)?.seats.map(({ handle }) => handle) ?? null;
+  expect(found("ask @")).toEqual(["alpha", "beta"]);
+  expect(found("ask @check")).toEqual(["beta"]);
+  expect(found("ask @beta ")).toBeNull();
+  expect(found("me@beta")).toBeNull();
 });

@@ -28,6 +28,7 @@ import type {
 } from "@t3tools/contracts/room";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
+import { detectComposerTrigger } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
 
 import {
@@ -259,6 +260,23 @@ export function promptContainsRoomMention(prompt: string, handle: string): boole
     "iu",
   );
   return pattern.test(prompt);
+}
+
+/** The members that the `@` before the cursor may mean, and the text a choice replaces. */
+export function roomMentionChoices<T extends Pick<ProjectRoomSeatView, "handle" | "name">>(
+  text: string,
+  cursor: number,
+  seats: ReadonlyArray<T>,
+) {
+  const trigger = detectComposerTrigger(text, cursor);
+  if (trigger?.kind !== "path") return null;
+  const query = foldSearchText(trigger.query);
+  const found = seats.filter((seat) =>
+    [seat.handle, seat.name].some((name) => foldSearchText(name).includes(query)),
+  );
+  return found.length === 0
+    ? null
+    : { start: trigger.rangeStart, end: trigger.rangeEnd, seats: found };
 }
 
 /** A recovered draft has text, but no proof that its author chose a recipient.
@@ -1195,6 +1213,28 @@ export function roomMessageBody(item: RoomTimelineBubbleItem) {
 
 export function roomRequestKey(request: ProjectRoomPendingRequestRef) {
   return JSON.stringify([request.environmentId, request.threadId, request.requestId]);
+}
+
+/**
+ * What waits in a room, whoever asked first before the rest. The room lists it member by member.
+ * What is already on screen keeps its place, so nothing that comes later moves it.
+ */
+export function roomRequestsInOrder(
+  requests: readonly ProjectRoomPendingRequestRef[],
+  shown: readonly string[],
+  /** Null while this client does not know when it was asked. */
+  askedMs: (request: ProjectRoomPendingRequestRef) => number | null,
+): readonly ProjectRoomPendingRequestRef[] {
+  const place = (request: ProjectRoomPendingRequestRef) => {
+    const at = shown.indexOf(roomRequestKey(request));
+    return at < 0
+      ? ([shown.length, askedMs(request) ?? Number.MAX_VALUE] as const)
+      : ([at, 0] as const);
+  };
+  return requests
+    .map((request) => ({ request, place: place(request) }))
+    .sort((a, b) => a.place[0] - b.place[0] || a.place[1] - b.place[1])
+    .map(({ request }) => request);
 }
 
 export function roomRequestSeat(

@@ -9,13 +9,14 @@ import {
   roomDayBreaks,
   roomHistoryView,
   roomRequestKey,
+  roomRequestsInOrder,
   roomApprovalHint,
   type RoomTimelineItem,
   type RoomOutgoing,
   syncRoomHistory,
   validRoomPage,
 } from "@t3tools/client-runtime/room-inbox";
-import { roomRequestStates } from "@t3tools/client-runtime/home-overview";
+import { roomRequestStates, waitingSinceMs } from "@t3tools/client-runtime/home-overview";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useNowMinuteMs } from "../../lib/clock";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -205,11 +206,12 @@ function Timeline(
   const time = useMessageTimeFormatter();
   const now = useNowMinuteMs(foreground);
   const board = useAtomValue(taskboardEnvironment.snapshot(host));
+  const threads = useThreadShells();
   const cards = roomLinkCards(
     host,
     view.items,
     detail.seats,
-    useThreadShells(),
+    threads,
     AsyncResult.getOrElse(board, () => null)?.tasks ?? [],
     useMessages(),
   );
@@ -227,18 +229,33 @@ function Timeline(
     });
     return () => cancelAnimationFrame(frame);
   }, [loaded, props.jump]);
+  const [shownRequests, setShownRequests] = useState<ReadonlyArray<string>>([]);
+  const requests = phone
+    ? roomRequestsInOrder(detail.pendingRequests, shownRequests, (request) => {
+        const thread = threads.find(
+          (item) => item.id === request.threadId && item.environmentId === request.environmentId,
+        );
+        return thread?.source.pendingRuntimeRequest ? waitingSinceMs(thread) : null;
+      })
+    : detail.pendingRequests;
+  if (
+    phone &&
+    (requests.length !== shownRequests.length ||
+      requests.some((request, index) => roomRequestKey(request) !== shownRequests[index]))
+  )
+    setShownRequests(requests.map(roomRequestKey));
+  const firstRequest = requests[0] ? roomRequestKey(requests[0]) : null;
   const lastShown = useRef(props.showWaiting);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list when the page's menu asks for it
   useEffect(() => {
-    const first = detail.pendingRequests[0];
-    if (!loaded || !first || lastShown.current === props.showWaiting) return;
+    if (!loaded || firstRequest === null || lastShown.current === props.showWaiting) return;
     lastShown.current = props.showWaiting;
     void list.current?.scrollToKey({
-      key: roomRequestKey(first),
+      key: firstRequest,
       animated: true,
       viewPosition: 0,
     });
-  }, [loaded, props.showWaiting, detail.pendingRequests]);
+  }, [loaded, props.showWaiting, firstRequest]);
   const [seen, setSeen] = useState(detail.latestSeq);
   const states = phone
     ? roomRequestStates(detail.pendingRequests, answers)
@@ -259,7 +276,7 @@ function Timeline(
   }
   const rows = [
     ...view.items,
-    ...detail.pendingRequests.map((request) => ({
+    ...requests.map((request) => ({
       type: "request" as const,
       id: roomRequestKey(request),
       request,
@@ -267,7 +284,7 @@ function Timeline(
   ];
   const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
   const hint = roomApprovalHint(
-    detail.pendingRequests,
+    requests,
     visible,
     states,
     online ? mountedApprovalDetail : undefined,
@@ -349,10 +366,13 @@ function Timeline(
         keyExtractor={(item) => item.id}
         estimatedItemSize={112}
         maintainVisibleContentPosition
-        maintainScrollAtEnd={{
-          animated: false,
-          on: { dataChange: true, itemLayout: true, footerLayout: true, layout: true },
-        }}
+        // Following the end would move the card that is about to be pressed when another comes.
+        maintainScrollAtEnd={
+          !(phone && requests.length > 1) && {
+            animated: false,
+            on: { dataChange: true, itemLayout: true, footerLayout: true, layout: true },
+          }
+        }
         maintainScrollAtEndThreshold={0.02}
         {...(initialIndex >= 0
           ? { initialScrollIndex: initialIndex }

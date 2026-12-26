@@ -28,7 +28,7 @@ export function ComposerChipRow(props: { readonly children: ReactNode }) {
   );
 }
 
-function ComposerChip(props: {
+export function ComposerChip(props: {
   readonly label: string;
   readonly detail?: string;
   readonly accessibilityLabel?: string;

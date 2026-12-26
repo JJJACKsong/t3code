@@ -2,19 +2,21 @@ import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
 import { canReplyToRoomSeat } from "@t3tools/client-runtime/room-inbox";
 import { useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { PhoneSheetWindow } from "../../../components/phone/PhoneSheetWindow";
-import { PhoneSmallButton } from "../../../components/phone/PhoneSmallButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { SheetTitle } from "../../../components/phone/SheetAction";
 import { SheetList, SheetScroll, type SheetListRow } from "../../../components/phone/SheetList";
+import { ComposerChip } from "../../threads/phone/ComposerChips";
 import { useSeatWords } from "../RoomSeats";
 
-/** The line over a group message: what needs knowing before it goes out, and who gets it. */
+/** The line over a group message: who gets it, and what needs knowing before it goes out. */
 export function RoomComposerLine(props: {
+  /** Who gets the message, whatever else the line says. */
+  readonly recipient: string;
   readonly problem: string | null;
   /** Said when nothing is wrong. */
   readonly children: ReactNode;
@@ -29,12 +31,22 @@ export function RoomComposerLine(props: {
         minHeight: 48,
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
-        paddingLeft: 12,
-        paddingRight: 6,
+        gap: 10,
+        paddingHorizontal: 6,
       }}
     >
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <View style={{ flexShrink: 0, maxWidth: "55%" }}>
+        <ComposerChip
+          label={gt`Goes to ${{ name: props.recipient }}`}
+          accessibilityHint={gt({
+            context: "button, picks who a group message goes to",
+          })`Someone else`}
+          disabled={props.disabled}
+          opens
+          onPress={props.onPickRecipient}
+        />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, paddingRight: 6 }}>
         {props.problem !== null || typeof props.children === "string" ? (
           <PhoneText
             size={13}
@@ -47,12 +59,33 @@ export function RoomComposerLine(props: {
           props.children
         )}
       </View>
-      <PhoneSmallButton
-        label={gt({ context: "button, picks who a group message goes to" })`Someone else`}
-        disabled={props.disabled}
-        onPress={props.onPickRecipient}
-      />
     </View>
+  );
+}
+
+/** The members a typed `@` may mean. Choosing one also sends the message to them. */
+export function MentionChips(props: {
+  readonly seats: ReadonlyArray<ProjectRoomSeatView>;
+  readonly onChoose: (seat: ProjectRoomSeatView) => void;
+}) {
+  const gt = useGT();
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="always"
+      accessibilityLabel={gt`Send to`}
+      style={{ flexGrow: 0 }}
+      contentContainerStyle={{ gap: 6, paddingHorizontal: 6, paddingVertical: 8 }}
+    >
+      {props.seats.map((seat) => (
+        <ComposerChip
+          key={seat.seatId}
+          label={`@${seat.name || seat.handle}`}
+          onPress={() => props.onChoose(seat)}
+        />
+      ))}
+    </ScrollView>
   );
 }
 
@@ -106,7 +139,7 @@ export function RecipientSheet(props: {
             return {
               key: seat.seatId,
               title: seat.role === "lead" ? `${name} · ${gt`Group lead`}` : name,
-              detail: words.status(seat, props.hasAttachments),
+              detail: `${words.status(seat, props.hasAttachments)} · ${words.place(seat)}`,
               selected: seat === props.chosen,
               disabled: !canReplyToRoomSeat(seat, props.hasAttachments),
               onPress: () => {

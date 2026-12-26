@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { roomEntryTarget, selectRunningSeats } from "@t3tools/client-runtime/room-inbox";
+import { roomEntryTarget } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
+  ProjectRoomEntry,
   ProjectRoomSeatView,
   ProjectRoomSnapshot,
   ProjectRoomSummary,
@@ -28,7 +29,8 @@ import { useRoomActions } from "../useRoomActions";
 
 type Page =
   | { readonly kind: "more" | "members" | "whiteboard" | "add" | "updates" }
-  | { readonly kind: "member" | "handoff"; readonly seat: ProjectRoomSeatView };
+  | { readonly kind: "member" | "handoff"; readonly seat: ProjectRoomSeatView }
+  | { readonly kind: "update"; readonly entry: ProjectRoomEntry };
 
 const MORE: Page = { kind: "more" };
 
@@ -54,7 +56,9 @@ export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean })
         ? { kind: "members" }
         : page.kind === "handoff"
           ? { kind: "member", seat: page.seat }
-          : MORE;
+          : page.kind === "update"
+            ? { kind: "updates" }
+            : MORE;
   return (
     <PhoneSheetWindow
       open={props.open}
@@ -101,6 +105,8 @@ function RoomMore(
       return <AddMember {...inRoom} />;
     case "updates":
       return <Updates {...inRoom} />;
+    case "update":
+      return <Update {...inRoom} entry={page.entry} />;
   }
 }
 
@@ -121,7 +127,6 @@ function More(props: Shared) {
       seat.environmentId === props.environmentId &&
       seat.threadId === detail.room.leadThreadId,
   );
-  const running = detail ? selectRunningSeats(detail.seats).length : 0;
   const waiting = detail?.pendingRequests.length ?? 0;
   const look: ReadonlyArray<SheetListRow> = detail
     ? [
@@ -217,17 +222,24 @@ function More(props: Shared) {
                 title: gt`Have everyone take a break`,
                 detail: gt`What runs now goes on, and nothing new starts.`,
                 disabled: actions.busy,
-                onPress: () => void actions.setPaused(true),
+                onPress: () =>
+                  void Dialog.confirm({
+                    title: gt`Have everyone take a break?`,
+                    message: gt`What runs now goes on to its end. After that nobody starts anything, and nothing can be written here, until you let everyone go on.`,
+                    confirmText: gt`Have everyone take a break`,
+                    onConfirm: () => void actions.setPaused(true),
+                  }),
               },
           {
             key: "stop",
             icon: "stop.fill",
             title: gt`Stop all work`,
             danger: true,
-            disabled: actions.busy || running === 0,
+            disabled: actions.busy,
             onPress: () =>
               void Dialog.confirm({
                 title: gt`Stop all work in this room?`,
+                message: gt`Everyone stops at once, also those who wait for you, and what is queued for them is dropped. The group then takes a break until you let everyone go on.`,
                 confirmText: gt`Stop all work`,
                 destructive: true,
                 onConfirm: () => void actions.stopAll(),
@@ -482,7 +494,6 @@ function Updates(props: InRoom) {
         ) : (
           <SheetList
             rows={actions.summaryCards.map((entry) => {
-              const target = roomEntryTarget(entry, detail.seats);
               return {
                 key: entry.id,
                 title: entry.text,
@@ -490,15 +501,40 @@ function Updates(props: InRoom) {
                 ...(entry.seq > detail.room.ownerLastReadSeq
                   ? { icon: "circle.fill" as const, iconColor: colors.primary }
                   : {}),
-                disabled: target === undefined,
-                onPress: () => {
-                  if (target) props.openThread(target);
-                },
+                opens: true,
+                onPress: () => props.onPage({ kind: "update", entry }),
               };
             })}
           />
         )}
       </SheetScroll>
+    </>
+  );
+}
+
+function Update(props: InRoom & { readonly entry: ProjectRoomEntry }) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const { entry } = props;
+  const target = roomEntryTarget(entry, props.detail.seats);
+  return (
+    <>
+      <SheetTitle>{`@${entry.fromHandle} · ${formatEntryKindLabel(entry.kind, gt)}`}</SheetTitle>
+      <SheetScroll>
+        <View style={{ padding: 16, backgroundColor: colors.card }}>
+          <PhoneText selectable size={15} color={colors.text}>
+            {entry.text}
+          </PhoneText>
+        </View>
+      </SheetScroll>
+      {target ? (
+        <SheetAction
+          label={gt({
+            context: "button, opens the conversation it came from",
+          })`Open the conversation`}
+          onPress={() => props.openThread(target)}
+        />
+      ) : null}
     </>
   );
 }

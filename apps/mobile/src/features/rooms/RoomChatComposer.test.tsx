@@ -71,7 +71,8 @@ vi.mock("expo-file-system", () => ({
   Paths: { document: { uri: "file:///documents" } },
 }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+const confirm = vi.hoisted(() => vi.fn());
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn(), confirm }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: slot }));
 vi.mock("../../components/ui/Sheet", () => ({ Sheet: slot }));
 vi.mock("../../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
@@ -92,11 +93,49 @@ vi.mock("../threads/ComposerAttachmentButton", () => ({ ComposerAttachmentButton
 vi.mock("../settings/appearance/useScaledTextRole", () => ({
   useComposerTextRole: () => ({ fontSize: 16, lineHeight: 24 }),
 }));
-vi.mock("./RoomSeats", () => ({ SeatIdentity: () => null }));
+vi.mock("./RoomSeats", () => ({
+  SeatIdentity: () => null,
+  useAddSeat: () => null,
+  useSeatWords: () => ({ status: () => "", place: () => "" }),
+}));
+const stopAll = vi.hoisted(() => vi.fn());
+vi.mock("./useRoomActions", () => ({
+  useRoomActions: () => ({ busy: false, isPaused: false, summaryCards: [], stopAll }),
+}));
+vi.mock("./RoomInboxSheet", () => ({ formatEntryKindLabel: () => "" }));
+vi.mock("../../components/phone/PhoneSheetWindow", () => ({ PhoneSheetWindow: slot }));
+vi.mock("../../components/phone/PhoneButton", () => ({ PhoneButton: () => null }));
+vi.mock("../../components/phone/PhoneText", () => ({ PhoneText: slot }));
+vi.mock("../../components/phone/PhoneTextArea", () => ({ PhoneTextArea: () => null }));
+vi.mock("../../components/phone/SheetAction", () => ({
+  SheetAction: () => null,
+  SheetTitle: slot,
+}));
+vi.mock("../../components/ui/SearchField", () => ({ SearchField: () => null }));
+vi.mock("../../components/phone/SheetList", () => ({
+  SheetScroll: slot,
+  SheetList: (props: {
+    rows: ReadonlyArray<{ key: string; title: string; disabled?: boolean; onPress: () => void }>;
+  }) =>
+    props.rows.map((row) => (
+      <button key={row.key} disabled={row.disabled} onClick={row.onPress}>
+        {row.title}
+      </button>
+    )),
+}));
 vi.mock("./phone/RoomComposerParts", () => ({
   MessageSheet: () => null,
   RecipientSheet: () => null,
-  RoomComposerLine: slot,
+  RoomComposerLine: (props: { recipient: string }) => <output>{props.recipient}</output>,
+  MentionChips: (props: {
+    seats: ReadonlyArray<ProjectRoomSeatView>;
+    onChoose: (seat: ProjectRoomSeatView) => void;
+  }) =>
+    props.seats.map((seat) => (
+      <button key={seat.seatId} onClick={() => props.onChoose(seat)}>
+        {`@${seat.name}`}
+      </button>
+    )),
   RoomReplyLine: () => null,
 }));
 vi.mock("../../components/phone/phoneTheme", () => ({ usePhoneColors: () => ({}) }));
@@ -136,7 +175,11 @@ vi.mock("../../state/server", async () => {
   const environment = { capabilities: { fileAttachments: { maxUploadBytes: 50_000_000 } } };
   return { environmentServerConfigsAtom: Atom.make(new Map([["env", { environment }]])) };
 });
-vi.mock("../../state/rooms", () => ({ roomsEnvironment: { sendSeat: {} } }));
+vi.mock("../../state/rooms", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const permissionAtom = () => Atom.make(true);
+  return { roomsEnvironment: { sendSeat: {}, addSeat: { permissionAtom } } };
+});
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => send }));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => Symbol("rpc-command"),
@@ -153,6 +196,7 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
+import { RoomMoreSheet } from "./phone/RoomMoreSheet";
 import { RoomChatComposer } from "./RoomChatComposer";
 
 const host = EnvironmentId.make("env");
@@ -211,7 +255,7 @@ const detail: ProjectRoomSnapshot = {
 };
 const key = roomChatKey(host, roomId);
 
-async function renderComposer() {
+async function renderComposer(room = detail, status?: ReactNode) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await waitForComposerDraftsLoaded();
   native.flush = async () => true;
@@ -225,7 +269,8 @@ async function renderComposer() {
           <RoomChatComposer
             preview={() => {}}
             host={host}
-            detail={detail}
+            detail={room}
+            status={status}
             enabled
             picker={false}
             setPicker={() => {}}
@@ -241,6 +286,9 @@ async function renderComposer() {
   return {
     draw,
     sendButton: () => container.querySelector("button")!,
+    button: (label: string) =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === label),
+    recipient: () => container.querySelector("output")!.textContent,
     [Symbol.asyncDispose]: async () => act(() => root.unmount()),
   };
 }
@@ -420,4 +468,67 @@ it("sends once with the pasted attachment when Return is pressed during a paste"
     text: "look",
     attachments: [{ id: "uploaded-pasted" }],
   });
+});
+
+const beta: ProjectRoomSeatView = {
+  ...lead,
+  seatId: RoomSeatId.make("beta"),
+  handle: RoomHandle.make("beta"),
+  name: "Beta",
+  role: "seat",
+  threadId: ThreadId.make("beta"),
+};
+
+it("says who gets the message whatever happens, and lets a picked name change that", async () => {
+  fold.phone = true;
+  await using screen = await renderComposer({ ...detail, seats: [lead, beta] }, "Beta is working");
+  const type = (text: string) =>
+    act(async () => {
+      native.props!.onChangeText(text);
+      native.props!.onSelectionChange!({ start: text.length, end: text.length });
+    });
+  expect(screen.recipient()).toBe("Group lead");
+  await type("@be");
+  expect(screen.recipient()).toBe("Group lead");
+  await act(async () => screen.button("@Beta")!.click());
+  expect(screen.recipient()).toBe("Beta");
+  expect(getComposerDraftSnapshot(key).text).toBe("@beta ");
+  await type("@beta tell @lead ");
+  expect(screen.recipient()).toBe("Beta");
+  send.mockResolvedValueOnce({ _tag: "Success", value: { delivered: true } });
+  await act(async () => screen.button("Send")!.click());
+  fold.phone = false;
+  expect(send.mock.calls[0]![0].input).toMatchObject({ seatId: "beta", text: "@beta tell @lead" });
+});
+
+it("can stop a room where everyone waits for the user, and says what that does", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const waiting = { ...lead, state: "waiting_owner" as const, pendingRequestCount: 1 };
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <RoomMoreSheet
+          open
+          environmentId={host}
+          detail={{ ...detail, seats: [waiting] }}
+          archivedRoom={null}
+          blocked={false}
+          onClose={() => {}}
+          onOpenThread={() => {}}
+          onShowWaiting={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  const button = [...container.querySelectorAll("button")].find(
+    (item) => item.textContent === "Stop all work",
+  )!;
+  await act(async () => button.click());
+  expect(stopAll).not.toHaveBeenCalled();
+  const [asked] = confirm.mock.lastCall!;
+  expect(asked.message).toMatch(/queued for them is dropped.*takes a break/);
+  asked.onConfirm();
+  expect(stopAll).toHaveBeenCalledOnce();
+  await act(async () => root.unmount());
 });
