@@ -157,6 +157,7 @@ function queueWorkflowStatesEqual(
       (queued, index) =>
         queued.run === right.queuedRuns[index]!.run &&
         queued.stopBlocksPromotion === right.queuedRuns[index]!.stopBlocksPromotion &&
+        queued.stopsTurn === right.queuedRuns[index]!.stopsTurn &&
         queued.message === right.queuedRuns[index]!.message,
     )
   );

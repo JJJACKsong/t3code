@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
+  parseGoalCommand,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
@@ -47,6 +48,8 @@ export interface QueuedThreadRun {
   readonly stopBlocksPromotion: boolean;
   /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
   readonly startsOwnTurn: boolean;
+  /** Sending this `/goal` now stops the turn, which every other command waits for. */
+  readonly stopsTurn: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -273,6 +276,13 @@ export function deriveThreadQueueWorkflowState(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const runsGoals =
+    session?.driver === "codex" ||
+    session?.driver === "claudeAgent" ||
+    capabilities?.supportsNativeGoals === true;
+  const goalIsActive =
+    projection.providerThreads.find((thread) => thread.id === activeRun?.providerThreadId)?.goal
+      ?.status === "active";
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -280,6 +290,7 @@ export function deriveThreadQueueWorkflowState(
       left.ordinal - right.ordinal,
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const goal = message !== undefined && runsGoals ? parseGoalCommand(message) : null;
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
@@ -288,6 +299,10 @@ export function deriveThreadQueueWorkflowState(
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      stopsTurn:
+        goal?.type === "set" ||
+        goal?.type === "resume" ||
+        (goalIsActive && (goal?.type === "clear" || goal?.type === "pause")),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };

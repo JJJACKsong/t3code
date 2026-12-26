@@ -5,7 +5,12 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import {
+  composerFileLinksToPlainText,
+  SKILL_MENTION_PATTERN,
+} from "@t3tools/shared/composerInlineTokens";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import type { ThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = msg("Remove queued message");
 
@@ -56,6 +61,57 @@ export function resolveThreadQueueRowControls(input: {
         ).trim(),
     isEditing,
   };
+}
+
+/** What sending a queued message now does, as the server decides it. */
+export type QueuedMessageWay =
+  | "start"
+  | "skip-compaction"
+  | "restart"
+  | "live"
+  /** The turn is still starting, and takes the message as soon as it runs. */
+  | "when-ready"
+  /** Only its place changes: it waits for a turn of its own. */
+  | "first"
+  | "is-first";
+
+/** Null when nothing but waiting is possible. */
+export function queuedMessageWay(
+  workflow: Pick<
+    ThreadQueueWorkflowState,
+    | "activeRun"
+    | "canPromoteToSteer"
+    | "canSendNow"
+    | "promoteSkipsCompaction"
+    | "queuedRuns"
+    | "takesLive"
+  >,
+  index: number,
+  provider: {
+    /** The provider the message goes to, which may be another than the running turn's. */
+    readonly instanceId: string;
+    readonly skills: ReadonlyArray<{ readonly name: string }>;
+  },
+): QueuedMessageWay | null {
+  const { activeRun } = workflow;
+  const queued = workflow.queuedRuns[index];
+  if (queued === undefined) return null;
+  if (workflow.canSendNow) return "start";
+  if (workflow.promoteSkipsCompaction) return "skip-compaction";
+  if (activeRun === null || !workflow.canPromoteToSteer || queued.stopBlocksPromotion) return null;
+  if (queued.startsOwnTurn) return null;
+  if (queued.stopsTurn) return "restart";
+  const message = { text: queued.message?.text ?? queued.text, attachments: queued.attachments };
+  const names = new Set(provider.skills.map((skill) => skill.name));
+  const namesSkill = [...message.text.matchAll(SKILL_MENTION_PATTERN)].some((match) =>
+    names.has(match[2] ?? ""),
+  );
+  if (isSlashCommand(message) || namesSkill) return index === 0 ? "is-first" : "first";
+  if (activeRun.status !== "running") return "when-ready";
+  const live =
+    workflow.takesLive === "anything" ||
+    (workflow.takesLive === "words" && message.attachments.length === 0);
+  return live && provider.instanceId === activeRun.providerInstanceId ? "live" : "restart";
 }
 
 export function buildCancelQueuedRunCommand(input: {

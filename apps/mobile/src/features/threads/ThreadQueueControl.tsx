@@ -17,6 +17,7 @@ import {
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Atom from "effect/reactivity/Atom";
@@ -63,7 +64,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
   buildCancelQueuedRunCommand,
+  queuedMessageWay,
   resolveThreadQueueRowControls,
+  type QueuedMessageWay,
 } from "./threadQueueControlPresentation";
 
 const REMOVE_ACTION_WIDTH = 76;
@@ -74,6 +77,8 @@ const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
+
+const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
@@ -156,6 +161,21 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const threadShell = useQuietThreadShell(target);
   const workspaceMissing = useMissingWorkspace(threadShell) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
+  const providers = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => config?.providers ?? NO_PROVIDERS,
+  );
+  const wayLabels: Record<QueuedMessageWay, string> = {
+    start: gt`Send now`,
+    live: gt`Send now`,
+    "skip-compaction": gt`Skip compaction and send`,
+    restart: gt({ context: "how a message reaches an agent at work" })`Stop and start over`,
+    "when-ready": gt({
+      context: "button, the agent gets this message as soon as its turn has started",
+    })`Tell it once it starts`,
+    first: gt({ context: "button, moves a queued message" })`Move to the front`,
+    "is-first": gt({ context: "state of a queued message" })`Up next`,
+  };
   const editing = useQueuedRunEdit(threadKey);
   const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
@@ -340,16 +360,20 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           isGuestMessage: context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });
-        // Phones name what sending it now does to a turn that takes no messages.
-        const restarts =
-          phone &&
-          workflow?.activeRun?.status === "running" &&
-          !workflow.promoteSkipsCompaction &&
-          (workflow.takesLive === "nothing" ||
-            (workflow.takesLive === "words" && attachments.length > 0));
-        const sendNow = restarts
-          ? gt({ context: "how a message reaches an agent at work" })`Stop and start over`
-          : gt`Send now`;
+        const selection =
+          (message?.followsThreadSelection ? threadShell?.modelSelection : null) ??
+          run.modelSelection;
+        // Phones name what sending it now really does.
+        const way =
+          phone && workflow
+            ? queuedMessageWay(workflow, index, {
+                instanceId: selection.instanceId,
+                skills:
+                  providers.find((item) => item.instanceId === selection.instanceId)?.skills ?? [],
+              })
+            : "live";
+        const canSend = controls.canSend && way !== null && way !== "is-first";
+        const sendNow = way === null ? null : wayLabels[way];
         const title =
           composerModelMentionsToPlainText(
             controls.displayText,
@@ -368,12 +392,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...(sendNow !== null && (workflow?.canPromoteToSteer || workflow?.canSendNow)
                       ? [
                           {
                             id: "steer",
                             title: sendNow,
-                            attributes: { disabled: !controls.canSend },
+                            attributes: { disabled: !canSend },
                             image: "arrow.up",
                           },
                         ]
@@ -448,16 +472,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
+                {sendNow !== null && (workflow?.canPromoteToSteer || workflow?.canSendNow) ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={
-                      restarts
-                        ? gt`Stop and start over with queued message ${{ number: index + 1 }}`
+                      phone
+                        ? gt`${{ action: sendNow }}, queued message ${{ number: index + 1 }}`
                         : gt`Send now, queued message ${{ number: index + 1 }}`
                     }
-                    disabled={!controls.canSend}
+                    disabled={!canSend}
                     onPress={() => void act(run.id, "steer")}
                     className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
                   >
