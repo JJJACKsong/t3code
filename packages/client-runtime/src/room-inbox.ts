@@ -1,3 +1,5 @@
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import * as Equal from "effect/Equal";
 import { RoomSeatId } from "@t3tools/contracts/room";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -811,9 +813,12 @@ export function roomCardsAreEqual(previous: RoomCard, next: RoomCard): boolean {
 
 export const RoomSendAttempt = Schema.Struct({
   id: Schema.String,
-  signature: Schema.String,
-  seatId: RoomSeatId,
   roomId: Schema.String,
+  seatId: RoomSeatId,
+  text: Schema.String,
+  prompt: Schema.String,
+  attachments: Schema.Array(Schema.String),
+  payload: Schema.Array(ChatAttachment),
 });
 export type RoomSendAttempt = typeof RoomSendAttempt.Type;
 
@@ -823,19 +828,71 @@ export function roomSendAttempt(
     roomId: string;
     seatId: string;
     text: string;
+    prompt?: string;
     attachments: readonly string[];
+    payload?: readonly ChatAttachment[];
   },
   newId: () => string,
 ): RoomSendAttempt {
-  const signature = JSON.stringify([input.roomId, input.seatId, input.text, input.attachments]);
-  return previous?.signature === signature
-    ? previous
-    : {
-        signature,
-        roomId: input.roomId,
-        seatId: RoomSeatId.make(input.seatId),
-        id: `room_send:${newId()}`,
-      };
+  const request = {
+    roomId: input.roomId,
+    seatId: RoomSeatId.make(input.seatId),
+    text: input.text,
+    prompt: input.prompt ?? input.text,
+    attachments: input.attachments,
+    payload: input.payload ?? [],
+  };
+  if (previous && Equal.equals(previous, { ...request, id: previous.id })) return previous;
+  return { ...request, id: `room_send:${newId()}` };
+}
+
+export function ownsRoomSend(
+  attempt: RoomSendAttempt | undefined,
+  id: string,
+  prompt: string,
+  attachments: readonly string[],
+) {
+  return (
+    attempt?.id === id &&
+    attempt.prompt === prompt &&
+    Equal.equals(attempt.attachments, attachments)
+  );
+}
+
+export function retryAfterRoomMismatch(
+  attempt: RoomSendAttempt,
+  error: unknown,
+  newId: () => string,
+) {
+  return isRoomSendMismatch(error) ? { ...attempt, id: `room_send:${newId()}` } : attempt;
+}
+function isRoomSendMismatch(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "requestMismatch" in error &&
+    error.requestMismatch === true
+  );
+}
+
+const sendingDrafts = new Set<string>();
+export function isRoomSending(key: string) {
+  return sendingDrafts.has(key);
+}
+export function beginRoomSend(key: string) {
+  if (sendingDrafts.has(key)) return null;
+  sendingDrafts.add(key);
+  return () => sendingDrafts.delete(key);
+}
+
+export function roomEntryTarget(entry: ProjectRoomEntry, seats: readonly ProjectRoomSeatView[]) {
+  const matches = seats.filter(
+    (s) =>
+      s.threadId === entry.sourceThreadId &&
+      (entry.sourceEnvironmentId === undefined || s.environmentId === entry.sourceEnvironmentId) &&
+      (entry.fromSeatId === null || s.seatId === entry.fromSeatId),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 export const ROOM_HISTORY_PAGE_SIZE = 100;

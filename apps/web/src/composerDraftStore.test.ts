@@ -90,6 +90,7 @@ import {
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
   saveRoomSend,
+  settleRoomSend,
   queuedRunEditDraftId,
   useComposerDraftStore,
   DraftId,
@@ -565,7 +566,15 @@ describe("composerDraftStore context persistence", () => {
   it("restores a room send until its draft changes", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(threadRef, "retry");
-    const attempt = { id: "req", signature: "saved", roomId: "r", seatId: RoomSeatId.make("s") };
+    const attempt = {
+      id: "req",
+      text: "retry",
+      prompt: "retry",
+      attachments: [],
+      payload: [],
+      roomId: "r",
+      seatId: RoomSeatId.make("s"),
+    };
     expect(saveRoomSend(threadRef, attempt)).toBe(true);
     const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
     const hydrated = useComposerDraftStore.persist.getOptions().merge!(
@@ -573,6 +582,13 @@ describe("composerDraftStore context persistence", () => {
       useComposerDraftStore.getInitialState(),
     );
     expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.roomSend).toEqual(attempt);
+    store.setPrompt(threadRef, "");
+    store.setPrompt(threadRef, "retry");
+    expect(settleRoomSend(threadRef, attempt.id)).toBe(false);
+    expect(store.getComposerDraft(threadRef)?.prompt).toBe("retry");
+    expect(saveRoomSend(threadRef, { ...attempt, id: "second" })).toBe(true);
+    expect(settleRoomSend(threadRef, "second")).toBe(true);
+    expect(store.getComposerDraft(threadRef)?.prompt ?? "").toBe("");
     store.setPrompt(threadRef, "edit");
     expect(store.getComposerDraft(threadRef)?.roomSend).toBeUndefined();
   });
@@ -729,6 +745,44 @@ describe("composerDraftStore context persistence", () => {
       await vi.advanceTimersByTimeAsync(300);
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     };
+    it("retains the full request on failed cleanup and clears only its own attachments and reply", async () => {
+      const store = (await openStore()).getState();
+      const api = await import("./composerDraftStore");
+      await saveFirstImage(store);
+      const reply = {
+        roomId: RoomId.make("r"),
+        seatId: RoomSeatId.make("s"),
+        name: "seat",
+        quote: "quote",
+      };
+      store.setReplyTo(threadRef, reply);
+      const attempt = {
+        id: "request",
+        roomId: "r",
+        seatId: reply.seatId,
+        prompt: "uploader draft",
+        text: "> seat: quote",
+        attachments: [image.id],
+        payload: [],
+      };
+      expect(api.saveRoomSend(threadRef, attempt)).toBe(true);
+      vi.spyOn(sharedStorage, "setItem").mockImplementationOnce(() => {
+        throw new Error("quota");
+      });
+      expect(api.settleRoomSend(threadRef, attempt.id)).toBe(false);
+      expect(store.getComposerDraft(threadRef)).toMatchObject({
+        roomSend: attempt,
+        roomReply: reply,
+      });
+      expect(savedDraft().roomSend).toEqual(attempt);
+      store.setReplyTo(threadRef, { ...reply, quote: "different" });
+      expect(api.settleRoomSend(threadRef, attempt.id)).toBe(false);
+      expect(store.getComposerDraft(threadRef)?.images).toHaveLength(1);
+      expect(api.saveRoomSend(threadRef, { ...attempt, id: "second" })).toBe(true);
+      expect(api.settleRoomSend(threadRef, "second")).toBe(true);
+      expect(store.getComposerDraft(threadRef)?.images ?? []).toHaveLength(0);
+      expect(store.getComposerDraft(threadRef)?.roomReply).toBeFalsy();
+    });
     /** Both tabs load what `seed` saved. */
     const openTabs = async (seed: (uploader: DraftActions) => void) => {
       const uploader = (await openStore()).getState();

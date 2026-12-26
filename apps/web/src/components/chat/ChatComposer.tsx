@@ -163,6 +163,7 @@ import {
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
   saveRoomSend,
+  settleRoomSend,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
@@ -307,7 +308,13 @@ import {
 } from "./ExpandedImagePreview";
 import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
-import { roomSendAttempt, type RoomReply } from "@t3tools/client-runtime/room-inbox";
+import {
+  roomSendAttempt,
+  beginRoomSend,
+  isRoomSending,
+  retryAfterRoomMismatch,
+  type RoomReply,
+} from "@t3tools/client-runtime/room-inbox";
 import { useRoomRecipient } from "../room/useRoomRecipient";
 import { roomsEnvironment } from "../../state/rooms";
 import {
@@ -686,7 +693,6 @@ const LazyComposerAddProviderDialog = lazy(() =>
 );
 
 // The same draft can outlive the mounted editor or be visible in a second pane.
-const pendingRoomSends = new Set<string>();
 
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
@@ -3077,7 +3083,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       toastManager.add({ type: "warning", title: gt`Choose a recipient` });
       return false;
     }
-    if (!activePendingProgress && pendingRoomSends.has(composerDraftTargetKey)) {
+    if (!activePendingProgress && isRoomSending(composerDraftTargetKey)) {
       event?.preventDefault();
       toastManager.add({ type: "info", title: gt`Sending…` });
       return false;
@@ -3319,49 +3325,45 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             roomId: activeRoom.roomId,
             seatId: targetSeat.seatId,
             text: messageText,
+            prompt: directText,
+            payload: directAttachments,
             attachments: [...draftImages, ...draftFiles].map((a) => a.id),
           },
           randomUUID,
         );
         const clientRequestId = attempt.id;
+        const finish = beginRoomSend(composerDraftTargetKey);
+        if (!finish) return false;
         if (!saveRoomSend(composerDraftTarget, attempt)) {
+          finish();
           toastManager.add({ type: "error", title: m(msg("Failed to send message.")) });
           return true;
         }
         const recipientChoice = roomRecipient.beginSend();
         const onDirectSendSuccess = () => {
-          const ownsAttempt =
-            getComposerDraft(composerDraftTarget)?.roomSend?.id === clientRequestId;
-          // An acknowledgement may arrive after navigation, an edit or a different @selection.
-          const stillOwnsDraft =
+          const settled = settleRoomSend(composerDraftTarget, clientRequestId);
+          if (
+            settled &&
             composerMountedRef.current &&
             composerDraftTargetKeyRef.current === composerDraftTargetKey &&
-            attachmentTargetKeyRef.current === attachmentTargetKey &&
-            currentRoomSendTargetKey() === roomSendTargetKey &&
-            recipientChoice.isCurrent();
-          if (stillOwnsDraft && getComposerDraft(composerDraftTarget)?.prompt === directText) {
-            setComposerDraftPrompt(composerDraftTarget, "");
-            if (promptRef.current === directText) {
-              promptRef.current = "";
-              setComposerCursor(0);
-            }
+            recipientChoice.isCurrent()
+          ) {
+            promptRef.current = "";
+            setComposerCursor(0);
             recipientChoice.settle();
           }
-          if (stillOwnsDraft) {
-            for (const img of draftImages) {
-              removeComposerDraftImage(attachmentDraftTarget, img.id);
-            }
-            for (const file of draftFiles) {
-              removeComposerDraftFile(attachmentDraftTarget, file.id);
-            }
-          }
-          if (ownsAttempt) saveRoomSend(composerDraftTarget, undefined);
           toastManager.add({
             type: "info",
             title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
           });
         };
         const onDirectSendFailure = (failureCause: unknown) => {
+          const retry = retryAfterRoomMismatch(attempt, failureCause, randomUUID);
+          if (
+            retry !== attempt &&
+            getComposerDraft(composerDraftTarget)?.roomSend?.id === attempt.id
+          )
+            saveRoomSend(composerDraftTarget, retry);
           const detailMessage =
             failureCause instanceof Error
               ? failureCause.message
@@ -3376,15 +3378,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         };
         // Route room direct sends through projectRoom.sendSeat so both local and remote seats
         // (and group-chat sends to @lead) record an owner bubble without duplicating into delta.
-        pendingRoomSends.add(composerDraftTargetKey);
+
         setSendingRoomDrafts((prev) => new Set(prev).add(composerDraftTargetKey));
         void sendRoomSeat({
           environmentId,
           input: {
             roomId: activeRoom.roomId,
             seatId: targetSeat.seatId,
-            text: messageText,
-            ...(directAttachments.length > 0 ? { attachments: directAttachments } : {}),
+            text: attempt.text,
+            ...(attempt.payload.length > 0 ? { attachments: attempt.payload } : {}),
             dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
             clientRequestId,
           },
@@ -3394,7 +3396,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             else onDirectSendFailure(squashAtomCommandFailure(result));
           }, onDirectSendFailure)
           .finally(() => {
-            pendingRoomSends.delete(composerDraftTargetKey);
+            finish();
             setSendingRoomDrafts((prev) => {
               const next = new Set(prev);
               next.delete(composerDraftTargetKey);

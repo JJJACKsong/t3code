@@ -20,6 +20,9 @@ import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
   roomSendAttempt,
+  beginRoomSend,
+  retryAfterRoomMismatch,
+  ownsRoomSend,
   firstRoomUnread,
   roomDayBreaks,
   filterRoomCards,
@@ -642,4 +645,24 @@ it("reuses a persisted room request only for the same unsent draft", () => {
     expect(roomSendAttempt(saved, { ...input, ...change }, () => "two").id).not.toBe(first.id);
   }
   expect(roomSendAttempt(undefined, input, () => "two").id).not.toBe(first.id);
+});
+
+it("allows only one in-flight room send and replaces a rejected id only on mismatch", () => {
+  const finish = beginRoomSend("draft");
+  expect(beginRoomSend("draft")).toBeNull();
+  finish?.();
+  const second = beginRoomSend("draft");
+  expect(second).not.toBeNull();
+  second?.();
+  const attempt = roomSendAttempt(
+    undefined,
+    { roomId: "r", seatId: "s", text: "same", attachments: ["a"] },
+    () => "first",
+  );
+  expect(ownsRoomSend(attempt, attempt.id, "same", ["other"])).toBe(false);
+  expect(retryAfterRoomMismatch(attempt, { code: "conflict" }, () => "next")).toBe(attempt);
+  expect(retryAfterRoomMismatch(attempt, { requestMismatch: true }, () => "next")).toEqual({
+    ...attempt,
+    id: "room_send:next",
+  });
 });

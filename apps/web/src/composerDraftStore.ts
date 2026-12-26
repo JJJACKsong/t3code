@@ -1,4 +1,4 @@
-import { RoomSendAttempt } from "@t3tools/client-runtime/room-inbox";
+import { RoomSendAttempt, ownsRoomSend } from "@t3tools/client-runtime/room-inbox";
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -2490,7 +2490,9 @@ function normalizePersistedDraftsByThreadId(
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
-      ...(isRoomSendAttempt(draftCandidate.roomSend) ? { roomSend: draftCandidate.roomSend } : {}),
+      ...(isRoomSendAttempt(draftCandidate.roomSend)
+        ? { roomSend: draftCandidate.roomSend as Types.DeepMutable<RoomSendAttempt> }
+        : {}),
       ...(roomReply ? { roomReply } : {}),
       ...(replyTo ? { replyTo: replyTo as Types.DeepMutable<ResponseContextRecord> } : {}),
       ...(hasModelData
@@ -2693,7 +2695,7 @@ export function partializeComposerDraftStoreState(
       ...(draft.environmentContexts.length > 0
         ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
         : {}),
-      ...(draft.roomSend ? { roomSend: draft.roomSend } : {}),
+      ...(draft.roomSend ? { roomSend: draft.roomSend as Types.DeepMutable<RoomSendAttempt> } : {}),
       ...(draft.roomReply ? { roomReply: draft.roomReply } : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as Types.DeepMutable<ResponseContextRecord> }
@@ -3937,6 +3939,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...existing,
+                  roomSend: undefined,
                   images: [...existing.images, ...dedupedIncoming],
                 },
               },
@@ -3965,6 +3968,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
+              roomSend: undefined,
               prompt: removeInlineContextReference(
                 current.prompt,
                 toKindScopedComposerContextId("image", imageId),
@@ -4089,6 +4093,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...existing,
+                  roomSend: undefined,
                   prompt: options?.appendReference
                     ? ensureInlineContextReferences(
                         prompt,
@@ -4114,6 +4119,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft = {
               ...current,
+              roomSend: undefined,
               prompt: removeInlineContextReference(
                 current.prompt,
                 toKindScopedComposerContextId("file", fileId),
@@ -4138,6 +4144,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
+              roomSend: undefined,
               images: current.images.filter((image) => !ids.has(image.id)),
               files: current.files.filter((file) => !ids.has(file.id)),
               nonPersistedImageIds: current.nonPersistedImageIds.filter((id) => !ids.has(id)),
@@ -4471,8 +4478,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const nextDraft =
               response && "seatId" in response
-                ? { ...existing, roomReply: response, replyTo: null }
-                : { ...existing, replyTo: response, roomReply: null };
+                ? { ...existing, roomSend: undefined, roomReply: response, replyTo: null }
+                : { ...existing, roomSend: undefined, replyTo: response, roomReply: null };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
             else nextDraftsByThreadKey[threadKey] = nextDraft;
@@ -4883,6 +4890,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...current,
               roomReply: null,
+              roomSend: undefined,
               prompt: ensureInlineContextReferences("", [
                 ...current.terminalContexts.map(terminalContextReference),
                 ...current.reviewComments.map(reviewCommentContextReference),
@@ -5434,4 +5442,48 @@ export function saveRoomSend(target: ComposerThreadTarget, attempt: RoomSendAtte
     composerDebouncedStorage.flush() &&
     composerDraftLastWrite?.merged.draftsByThreadKey[key]?.roomSend?.id === attempt?.id
   );
+}
+
+export function settleRoomSend(target: ComposerThreadTarget, id: string) {
+  const state = useComposerDraftStore.getState();
+  const key = resolveComposerDraftKey(state, target);
+  if (!key) return false;
+  const draft = state.draftsByThreadKey[key];
+  if (
+    !draft ||
+    !ownsRoomSend(
+      draft.roomSend,
+      id,
+      draft.prompt,
+      [...draft.images, ...draft.files].map((a) => a.id),
+    )
+  )
+    return false;
+  const next = {
+    ...draft,
+    roomSend: undefined,
+    prompt: "",
+    roomReply: null,
+    images: [],
+    files: [],
+    persistedAttachments: [],
+    nonPersistedImageIds: [],
+  };
+  const drafts = { ...state.draftsByThreadKey };
+  if (shouldRemoveDraft(next)) delete drafts[key];
+  else drafts[key] = next;
+  composerDraftClearedKeys.add(key);
+  useComposerDraftStore.setState({ draftsByThreadKey: drafts });
+  if (
+    !composerDebouncedStorage.flush() ||
+    composerDraftLastWrite?.merged.draftsByThreadKey[key]?.roomSend?.id === id
+  ) {
+    composerDraftClearedKeys.delete(key);
+    useComposerDraftStore.setState({ draftsByThreadKey: state.draftsByThreadKey });
+    return false;
+  }
+  forgetComposerDraftEditorState(key);
+  forgetComposerDraftEditorState(composerTargetKey(target));
+  for (const image of draft.images) revokeObjectPreviewUrl(image.previewUrl);
+  return true;
 }

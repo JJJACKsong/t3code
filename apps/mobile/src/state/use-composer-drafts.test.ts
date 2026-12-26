@@ -207,6 +207,8 @@ import {
   findNewTaskDraftKeys,
   flushComposerDrafts,
   prepareRoomSend,
+  sendRoomDraft,
+  settleRoomSend,
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
@@ -1868,6 +1870,44 @@ describe("mobile composer drafts", () => {
     setComposerDraftText(key, "");
     setComposerDraftText(key, "retry");
     expect((await prepareRoomSend(key, "r", "s")).id).not.toBe(first.id);
+  });
+
+  it("keeps the original request if settling fails and ignores late acknowledgements", async () => {
+    const key = "env:thread";
+    setComposerDraftText(key, "same");
+    const first = await prepareRoomSend(key, "r", "s");
+    composerDraftFileMocks.setWriteError(new Error("full"));
+    await expect(settleRoomSend(key, first.id)).rejects.toBeDefined();
+    composerDraftFileMocks.setWriteError(null);
+    expect(await prepareRoomSend(key, "r", "s")).toEqual(first);
+    setComposerDraftText(key, "");
+    setComposerDraftText(key, "same");
+    await settleRoomSend(key, first.id);
+    expect(getComposerDraftSnapshot(key).text).toBe("same");
+    const next = await prepareRoomSend(key, "r", "s");
+    expect(next.id).not.toBe(first.id);
+    await settleRoomSend(key, next.id);
+    expect(getComposerDraftSnapshot(key).text).toBe("");
+  });
+
+  it("sends once on rapid taps and waits for another tap after a mismatch", async () => {
+    const key = "env:rapid";
+    setComposerDraftText(key, "text");
+    const conflict = { requestMismatch: true };
+    const deliver = vi.fn(async (_attempt: { id: string }) => {
+      throw conflict;
+    });
+    const first = sendRoomDraft(key, "r", "s", deliver);
+    await sendRoomDraft(key, "r", "s", deliver);
+    await expect(first).rejects.toBe(conflict);
+    expect(deliver).toHaveBeenCalledOnce();
+    const saved = getComposerDraftSnapshot(key);
+    expect(saved.text).toBe("text");
+    expect(saved.roomSend?.id).not.toBe(deliver.mock.calls[0]?.[0].id);
+    const sent = vi.fn(async () => {});
+    await sendRoomDraft(key, "r", "s", sent);
+    expect(sent).toHaveBeenCalledWith(saved.roomSend);
+    expect(getComposerDraftSnapshot(key).text).toBe("");
   });
 
   it("lands a still-debounced draft write when flushed", async () => {

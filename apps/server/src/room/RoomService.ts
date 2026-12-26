@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- compare persisted and pending request digests synchronously before delivery.
+import * as NodeCrypto from "node:crypto";
 import {
   CommandId,
   IsoDateTime,
@@ -2866,7 +2868,35 @@ export const layer: Layer.Layer<
       `direct:${roomId.length}:${roomId}:${id}`;
     const ownerLocks = new Map<string, { gate: Semaphore.Semaphore; users: number }>();
     // Hold a confirmed delivery until its room entry is durable, including across a failed write.
-    const pendingReceipts = new Map<string, { runId: string | null }>();
+    const pendingReceipts = new Map<string, { runId: string | null; digest: string }>();
+    function rememberReceipt(key: string, digest: string, runId: string | null) {
+      if (pendingReceipts.size >= 512 && !pendingReceipts.has(key)) {
+        const oldest = pendingReceipts.keys().next().value;
+        if (oldest !== undefined) pendingReceipts.delete(oldest);
+      }
+      pendingReceipts.set(key, { runId, digest });
+    }
+    function requestDigest(
+      target: readonly string[],
+      text: string,
+      attachments: readonly ProjectRoomArtifactRef[],
+    ) {
+      return NodeCrypto.createHash("sha256")
+        .update(
+          JSON.stringify([
+            target,
+            text,
+            attachments.map((a) => [a.attachmentId, a.label, a.mimeType, a.sizeBytes, a.type]),
+          ]),
+        )
+        .digest("hex");
+    }
+    const mismatch = () =>
+      new ProjectRoomError({
+        code: "conflict",
+        requestMismatch: true,
+        message: "This request ID belongs to a different room message.",
+      });
     function serializeOwnerSend<A>(
       effect: Effect.Effect<A, ProjectRoomError>,
       input: ProjectRoomPostMessageInput | ProjectRoomSendSeatInput,
@@ -2904,21 +2934,41 @@ export const layer: Layer.Layer<
 
       // Visibility != Wake: zero broadcast. Only explicit `toHandles` are woken.
       const clientRequestId = input.clientRequestId?.trim() || undefined;
+      if (clientRequestId && pendingReceipts.has(ownerRequestKey(room.id, clientRequestId)))
+        return yield* mismatch();
       const existing = clientRequestId
         ? yield* store.findEntryByClientRequestId(room.id, clientRequestId)
         : null;
-      if (existing && (existing.sourceThreadId !== null || existing.text !== input.text)) {
-        return yield* new ProjectRoomError({
-          code: "invalid_input",
-          message: "Request already used for a different message.",
-        });
-      }
-      const requested = new Set(
-        (existing?.toHandles ?? input.toHandles ?? []).map((h) => h.toLowerCase()),
-      );
+      const requested = new Set((input.toHandles ?? []).map((h) => h.toLowerCase()));
       const targetSeats = seats.filter((s) => requested.has(s.handle.toLowerCase()));
       const visibility: RoomVisibility = input.visibility ?? "room";
       const attachmentRefs = attachmentsToArtifactRefs(input.attachments);
+      const target = [
+        "post",
+        visibility,
+        String(requested.size),
+        ...[...requested].sort(),
+        ...targetSeats.map((s) => s.seatId).sort(),
+      ];
+      const digest = requestDigest(target, input.text, attachmentRefs);
+      if (
+        existing &&
+        (existing.sourceThreadId !== null ||
+          existing.visibility !== visibility ||
+          (existing.requestDigest ??
+            requestDigest(
+              [
+                "post",
+                visibility,
+                String(existing.toHandles.length),
+                ...existing.toHandles.map((h) => h.toLowerCase()).sort(),
+                ...targetSeats.map((s) => s.seatId).sort(),
+              ],
+              existing.text,
+              existing.artifactRefs ?? [],
+            )) !== digest)
+      )
+        return yield* mismatch();
       if ((input.attachments?.length ?? 0) > 0) {
         const remoteTarget = targetSeats.find((s) => s.environmentId !== localEnvironmentId);
         if (remoteTarget !== undefined) {
@@ -2934,6 +2984,7 @@ export const layer: Layer.Layer<
         existing ??
         (yield* store.appendEntry({
           clientRequestId,
+          requestDigest: clientRequestId ? digest : undefined,
           roomId: room.id,
           kind: "owner_message",
           fromHandle: "owner",
@@ -2978,7 +3029,7 @@ export const layer: Layer.Layer<
           skippedHandles.push(seat.handle);
           continue;
         }
-        if (deliveryId) pendingReceipts.set(deliveryId, delivered);
+        if (deliveryId) rememberReceipt(deliveryId, digest, delivered.runId);
         wokenHandles.push(seat.handle);
         const updated = yield* store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles });
         if (!updated)
@@ -3881,18 +3932,24 @@ export const layer: Layer.Layer<
         input.clientRequestId !== undefined && input.clientRequestId.trim().length > 0
           ? input.clientRequestId.trim()
           : undefined;
-      if (clientRequestId !== undefined) {
+      const attachmentRefs = attachmentsToArtifactRefs(input.attachments);
+      const target = ["direct", seat.seatId];
+      const digest = requestDigest(target, input.text, attachmentRefs);
+      const receiptKey = ownerRequestKey(room.id, clientRequestId ?? "");
+      const pending = pendingReceipts.get(receiptKey);
+      if (pending && pending.digest !== digest) return yield* mismatch();
+      if (clientRequestId) {
         const existingEntry = yield* store.findEntryByClientRequestId(room.id, clientRequestId);
-        if (existingEntry !== null) {
+        if (existingEntry) {
           if (
             existingEntry.sourceThreadId === null ||
-            !existingEntry.toHandles.includes(seat.handle) ||
-            existingEntry.text !== input.text
+            (existingEntry.requestDigest ??
+              (existingEntry.sourceThreadId === seat.threadId &&
+              existingEntry.toHandles.includes(seat.handle)
+                ? requestDigest(target, existingEntry.text, existingEntry.artifactRefs ?? [])
+                : null)) !== digest
           )
-            return yield* new ProjectRoomError({
-              code: "invalid_input",
-              message: "Request already used for a different message.",
-            });
+            return yield* mismatch();
           return {
             seatId: seat.seatId,
             environmentId: seat.environmentId,
@@ -3907,9 +3964,8 @@ export const layer: Layer.Layer<
       // Check idle/cross-day rotation BEFORE updating `lastActiveAt`.
       yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
       const dispatchMode = input.dispatchMode ?? (seat.letCook ? "queue" : "auto");
-      const receiptKey = ownerRequestKey(room.id, clientRequestId ?? "");
       const delivered =
-        pendingReceipts.get(receiptKey) ??
+        pending ??
         (yield* deliverToSeat({
           seat,
           text: input.text,
@@ -3919,14 +3975,13 @@ export const layer: Layer.Layer<
           creationSource: "web",
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
         }));
-      if (clientRequestId) pendingReceipts.set(receiptKey, delivered);
+      if (clientRequestId) rememberReceipt(receiptKey, digest, delivered.runId);
       const now = yield* nowIso;
       // Owner direct message resets hop budget and updates lastActiveAt after delivery.
       yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now }).pipe(Effect.ignore);
       yield* store
         .touchSeatLastActive({ roomId: room.id, seatId: seat.seatId, at: now })
         .pipe(Effect.ignore);
-      const attachmentRefs = attachmentsToArtifactRefs(input.attachments);
       const entry = yield* store.appendEntry({
         roomId: room.id,
         kind: "owner_message",
@@ -3939,6 +3994,7 @@ export const layer: Layer.Layer<
         injectToDelta: false,
         ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
         clientRequestId,
+        requestDigest: clientRequestId ? digest : undefined,
         text: input.text,
         now,
       });

@@ -1582,7 +1582,8 @@ it("a tool call's start and finish reach the timeline without rendering the chat
 it("sends a seat reply through the real composer after switching to execution details", async () => {
   await page.viewport(1280, 900);
   const thread = threadWithHistory("room-lead", 1);
-  using _environment = installFakeEnvironment([thread]);
+  const other = threadWithHistory("room-other", 1);
+  using _environment = installFakeEnvironment([thread, other]);
   const lead = {
     seatId: "lead",
     handle: "lead",
@@ -1632,7 +1633,14 @@ it("sends a seat reply through the real composer after switching to execution de
   using _room = answerRpc(WS_METHODS.projectRoomSubscribe, () =>
     Stream.make({ type: "snapshot", rooms: [], detail, archivedRoom: null }),
   );
-  const send = vi.fn((_input: unknown) => Effect.succeed({ ...api, delivered: true }));
+  let failedInput: unknown;
+  const ack = Promise.withResolvers<void>();
+  const send = vi.fn((_input: unknown) =>
+    Effect.promise(async () => {
+      await ack.promise;
+      return { ...api, delivered: true };
+    }),
+  );
   using _send = answerRpc(WS_METHODS.projectRoomSendSeat, send);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
 
@@ -1659,9 +1667,10 @@ it("sends a seat reply through the real composer after switching to execution de
   await expect.element(page.getByText("Replying to API")).toBeVisible();
   const before = dispatchedCommands().length;
   {
-    using _failed = answerRpc(WS_METHODS.projectRoomSendSeat, () =>
-      Effect.fail(new ProjectRoomError({ code: "conflict", message: "retry this seat" })),
-    );
+    using _failed = answerRpc(WS_METHODS.projectRoomSendSeat, (input: unknown) => {
+      failedInput = input;
+      return Effect.fail(new ProjectRoomError({ code: "conflict", message: "retry this seat" }));
+    });
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("retry this seat")).toBeVisible();
     expect(useComposerDraftStore.getState().draftsByThreadKey[key]).toMatchObject({
@@ -1672,10 +1681,15 @@ it("sends a seat reply through the real composer after switching to execution de
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await _app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
+  expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt).toBe("keep target");
+  ack.resolve();
   await vi.waitFor(() =>
     expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.roomReply).toBeFalsy(),
   );
   expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt ?? "").toBe("");
+  expect(failedInput).toMatchObject({ clientRequestId: expect.any(String) });
+  expect(send.mock.calls[0]?.[0]).toEqual(failedInput);
   expect(send.mock.calls[0]?.[0]).toMatchObject({
     seatId: api.seatId,
     text: "> API: Event 1\n\nkeep target",

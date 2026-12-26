@@ -1,4 +1,10 @@
-import { RoomSendAttempt, roomSendAttempt } from "@t3tools/client-runtime/room-inbox";
+import {
+  RoomSendAttempt,
+  beginRoomSend,
+  roomSendAttempt,
+  ownsRoomSend,
+  retryAfterRoomMismatch,
+} from "@t3tools/client-runtime/room-inbox";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
@@ -1617,6 +1623,28 @@ export function setStickyComposerModelSelection(modelSelection: ModelSelection):
   schedulePersistComposerState();
 }
 
+export async function sendRoomDraft(
+  key: string,
+  roomId: string,
+  seatId: string,
+  deliver: (attempt: RoomSendAttempt) => Promise<void>,
+) {
+  const finish = beginRoomSend(key);
+  if (!finish) return;
+  try {
+    const attempt = await prepareRoomSend(key, roomId, seatId);
+    try {
+      await deliver(attempt);
+    } catch (error) {
+      updateRoomSend(key, attempt.id, error);
+      throw error;
+    }
+    await settleRoomSend(key, attempt.id);
+  } finally {
+    finish();
+  }
+}
+
 export async function prepareRoomSend(draftKey: string, roomId: string, seatId: string) {
   const draft = getComposerDraftSnapshot(draftKey);
   const attempt = roomSendAttempt(
@@ -1631,6 +1659,43 @@ export async function prepareRoomSend(draftKey: string, roomId: string, seatId: 
   return attempt;
 }
 
+export function updateRoomSend(key: string, id: string, failure?: unknown) {
+  updateComposerDrafts((current) => {
+    const draft = current[key];
+    return draft?.roomSend?.id === id
+      ? withComposerDraft(current, key, {
+          ...draft,
+          roomSend:
+            failure === undefined
+              ? undefined
+              : retryAfterRoomMismatch(draft.roomSend, failure, newDraftId),
+        })
+      : current;
+  });
+}
+export async function settleRoomSend(key: string, id: string) {
+  const draft = getComposerDraftSnapshot(key);
+  if (
+    !ownsRoomSend(
+      draft.roomSend,
+      id,
+      draft.text,
+      draft.attachments.map((a) => a.id),
+    )
+  )
+    return false;
+  updateComposerDrafts((current) => clearComposerDraftContentState(current, key));
+  const cleared = appAtomRegistry.get(composerDraftsAtom)[key];
+  try {
+    await flushComposerDrafts();
+  } catch (error) {
+    updateComposerDrafts((current) =>
+      current[key] === cleared ? withComposerDraft(current, key, draft) : current,
+    );
+    throw error;
+  }
+  return true;
+}
 export function setComposerDraftText(draftKey: string, value: string): void {
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
@@ -2022,6 +2087,7 @@ export function clearComposerDraftContentState(
     return current;
   }
   const {
+    roomSend: _roomSend,
     importedShareIds: _importedShareIds,
     context: _context,
     modelSelection,

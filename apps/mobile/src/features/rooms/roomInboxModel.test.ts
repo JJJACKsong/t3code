@@ -1,3 +1,4 @@
+import { roomEntryTarget } from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   RoomEntryId,
@@ -221,4 +222,15 @@ it("distinguishes seats sharing a thread id across environments", () => {
   expect(
     resolveRoomDirectSendTarget({ ...input, selectedSeatId: remote.seatId })?.isRedirected,
   ).toBe(true);
+});
+
+it("opens summaries only on a uniquely identified machine", () => {
+  const local = seat({});
+  const remote = seat({ seatId: RoomSeatId.make("other"), environmentId: ENV_REMOTE });
+  const summary = { ...entry(1, "turn_summary", "test"), sourceThreadId: local.threadId };
+  expect(roomEntryTarget(summary, [local, remote])).toBeUndefined();
+  expect(roomEntryTarget({ ...summary, sourceEnvironmentId: ENV_REMOTE }, [local, remote])).toBe(
+    remote,
+  );
+  expect(roomEntryTarget({ ...summary, sourceEnvironmentId: ENV_REMOTE }, [local])).toBeUndefined();
 });

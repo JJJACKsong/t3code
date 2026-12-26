@@ -1,3 +1,4 @@
+import { roomEntryTarget } from "@t3tools/client-runtime/room-inbox";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -301,7 +302,6 @@ export function RoomInboxSheet(props: {
   const summaryCards = detail !== null ? selectTurnSummaryCards(detail.entries, 50) : [];
   const unreadCount =
     detail !== null ? countOwnerUnreadSummaries(summaryCards, detail.room.ownerLastReadSeq) : 0;
-  const seatByThreadId = new Map(sortedSeats.map((seat) => [seat.threadId, seat]));
 
   const runOpenThread = (target: {
     readonly environmentId: EnvironmentId;
@@ -650,21 +650,18 @@ export function RoomInboxSheet(props: {
                     ) : (
                       summaryCards.map((entry) => {
                         const isUnread = entry.seq > detail.room.ownerLastReadSeq;
-                        const targetSeat =
-                          entry.sourceThreadId !== null
-                            ? (seatByThreadId.get(entry.sourceThreadId) ?? null)
-                            : null;
+                        const targetSeat = roomEntryTarget(entry, sortedSeats);
                         const isWatermark = entry.kind === "watermark";
                         return (
                           <Pressable
                             key={entry.id}
                             accessibilityRole="button"
-                            disabled={entry.sourceThreadId === null}
+                            disabled={!targetSeat}
                             onPress={() => {
-                              if (entry.sourceThreadId === null) return;
+                              if (!targetSeat) return;
                               runOpenThread({
-                                environmentId: targetSeat?.environmentId ?? props.environmentId,
-                                threadId: entry.sourceThreadId,
+                                environmentId: targetSeat.environmentId,
+                                threadId: targetSeat.threadId,
                               });
                             }}
                             className={cn(
