@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import Animated, {
   interpolate,
@@ -18,6 +18,8 @@ export function PhoneChip(props: {
   readonly label: string;
   readonly accessibilityLabel?: string | undefined;
   readonly icon?: AppSymbolName | undefined;
+  /** Drawn in the icon's place. */
+  readonly leading?: ReactNode;
   readonly trailingIcon?: AppSymbolName | undefined;
   readonly selected?: boolean | undefined;
   readonly disabled?: boolean | undefined;
@@ -48,6 +50,7 @@ export function PhoneChip(props: {
   const color = selected ? colors.onAccent : colors.textMuted;
   const content = (
     <>
+      {props.leading}
       {props.icon ? <SymbolView name={props.icon} size={16} tintColor={color} /> : null}
       <PhoneText
         size={14}

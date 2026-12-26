@@ -54,6 +54,12 @@ import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
+import { DraftChips } from "./phone/DraftChips";
+import { PhoneText } from "../../components/phone/PhoneText";
+import { usePhoneColors } from "../../components/phone/phoneTheme";
+import { WorkspaceIcon } from "../../components/phone/WorkspaceIcon";
+import { threadWorkspaceKey, workspacesAtom } from "../../state/workspaces";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   useRemoteConnections,
   useRemoteEnvironmentRuntime,
@@ -148,6 +154,9 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const phone = useAndroidPhone();
+  const colors = usePhoneColors();
+  const workspaces = useAtomValue(workspacesAtom);
   const projects = useProjects();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
@@ -638,7 +647,20 @@ export function NewTaskDraftScreen(props: {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
-  const hero = flow.isScratchDraft ? (
+  const hero = phone ? (
+    <View style={{ gap: 12, paddingHorizontal: 24 }} testID="new-task-hero">
+      <PhoneText
+        size={29}
+        weight="bold"
+        color={colors.text}
+        accessibilityRole="header"
+        style={{ textAlign: "center" }}
+      >
+        {gt`What should we work on?`}
+      </PhoneText>
+      {shareUnavailableNotice}
+    </View>
+  ) : flow.isScratchDraft ? (
     <View className="items-center gap-2 px-6" testID="new-task-hero">
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
         <T>What should we work on?</T>
@@ -778,6 +800,14 @@ export function NewTaskDraftScreen(props: {
   const startsNewWorktree = flow.workspaceMode === "worktree";
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
+  const canChooseCheckout = flow.isGitRepo || flow.tracksGitRepositories;
+  const toggleWorkspaceMode = () =>
+    flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local");
+  const chooseRepositories = () => {
+    flow.refreshWorktreeRepositoryChoices();
+    openContextPicker("NewTaskRepositories");
+  };
+  const branchLabel = showBranchLoading ? gt`Loading branches…` : selectedBranchLabel;
   const workspaceControls = (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
       <ComposerInlineControl
@@ -787,7 +817,7 @@ export function NewTaskDraftScreen(props: {
             : gt`Switches to the current checkout`
         }
         accessibilityLabel={workspaceLabel}
-        disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
+        disabled={isComposerInteractionLocked || !canChooseCheckout}
         renderIcon={(size) => (
           <NewTaskWorkspaceIcon
             workspaceMode={flow.workspaceMode}
@@ -797,7 +827,7 @@ export function NewTaskDraftScreen(props: {
         )}
         label={workspaceLabel}
         maxWidth="100%"
-        onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
+        onPress={toggleWorkspaceMode}
         showChevron={false}
       />
 
@@ -811,10 +841,7 @@ export function NewTaskDraftScreen(props: {
             icon="folder.badge.plus"
             label={flow.worktreeRepositorySelection.label}
             maxWidth="100%"
-            onPress={() => {
-              flow.refreshWorktreeRepositoryChoices();
-              openContextPicker("NewTaskRepositories");
-            }}
+            onPress={chooseRepositories}
             {...(flow.worktreeRepositorySelection.needsChoice ? { tone: "warning" as const } : {})}
           />
         </View>
@@ -836,13 +863,62 @@ export function NewTaskDraftScreen(props: {
             chevronDirection="right"
             disabled={isComposerInteractionLocked || !flow.isGitRepo}
             icon="arrow.triangle.branch"
-            label={showBranchLoading ? gt`Loading branches…` : selectedBranchLabel}
+            label={branchLabel}
             maxWidth="100%"
             onPress={() => openContextPicker("NewTaskBranch")}
           />
         </View>
       )}
     </View>
+  );
+
+  const phoneChips = (
+    <DraftChips
+      disabled={isComposerInteractionLocked}
+      workspace={{
+        name: contextProjectLabel,
+        icon: (
+          <WorkspaceIcon
+            workspaceKey={threadWorkspaceKey(workspaces, {
+              environmentId: selectedProject.environmentId,
+              projectId: selectedProject.id,
+            })}
+            title={contextProjectLabel}
+            size={20}
+          />
+        ),
+        onPress: chooseProject,
+      }}
+      machine={{
+        name: selectedEnvironmentLabel,
+        kind: resolveEnvironmentMachineKind(selectedEnvironmentServerConfig),
+        connected: environmentConnected,
+        onPress: () => openContextPicker("NewTaskEnvironment"),
+      }}
+      checkout={
+        flow.canChooseWorkspace
+          ? {
+              label: workspaceLabel,
+              newWorktree: startsNewWorktree,
+              onToggle: canChooseCheckout ? toggleWorkspaceMode : null,
+              repositories: offersRepositoryChoice
+                ? {
+                    label: flow.worktreeRepositorySelection.label,
+                    missing: flow.worktreeRepositorySelection.needsChoice === true,
+                    onPress: chooseRepositories,
+                  }
+                : null,
+              branch:
+                startsNewWorktree && !flow.isGitRepo
+                  ? null
+                  : {
+                      label: branchLabel,
+                      onPress: flow.isGitRepo ? () => openContextPicker("NewTaskBranch") : null,
+                    },
+            }
+          : null
+      }
+    />
   );
 
   const draftControls = (viewportHeight: number) => (
@@ -871,8 +947,14 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-      {flow.canChooseWorkspace ? workspaceControls : null}
+      {phone ? (
+        phoneChips
+      ) : (
+        <>
+          {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+          {flow.canChooseWorkspace ? workspaceControls : null}
+        </>
+      )}
     </View>
   );
 
@@ -881,7 +963,7 @@ export function NewTaskDraftScreen(props: {
       <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
           <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
-            {environmentControl}
+            {phone ? phoneChips : environmentControl}
             <Text className="text-foreground-muted">
               {environmentConnected && selectedEnvironmentServerConfig ? (
                 <T>
