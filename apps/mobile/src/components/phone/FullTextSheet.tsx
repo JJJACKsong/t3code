@@ -14,6 +14,8 @@ export interface FullText {
   readonly title: string;
   readonly text: string;
   readonly code: boolean;
+  /** Told once the reader has put the text away. */
+  readonly onRead?: () => void;
 }
 
 const CHUNK = 3_000;
@@ -59,7 +61,12 @@ export function FullTextSheet(props: {
   const { content } = props;
   const Sheet = props.inWindow ? PhoneSheetWindow : PhoneSheet;
   return (
-    <Sheet open={props.open} label={content?.title ?? ""} onClose={props.onClose}>
+    <Sheet
+      open={props.open}
+      label={content?.title ?? ""}
+      onClose={props.onClose}
+      onClosed={() => content?.onRead?.()}
+    >
       <PhoneText
         size={18}
         weight="bold"

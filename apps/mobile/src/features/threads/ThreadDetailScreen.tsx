@@ -2473,16 +2473,20 @@ function ThreadDetailBody(
               >
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
                   {phone ? (
-                    queuedNote > 0 ? (
-                      <PassingNote
-                        key={queuedNote}
-                        lift={floatingControlLift}
-                        message={gt`In the queue. It gets this when it's done.`}
-                        onGone={() => setQueuedNote(0)}
-                      />
-                    ) : showScrollToEndButton ? (
-                      <BackToLatest lift={floatingControlLift} onPress={handleScrollToEnd} />
-                    ) : null
+                    <>
+                      {queuedNote > 0 ? (
+                        <PassingNote
+                          key={queuedNote}
+                          lift={floatingControlLift}
+                          abovePill={showScrollToEndButton}
+                          message={gt`In the queue. It gets this when it's done.`}
+                          onGone={() => setQueuedNote(0)}
+                        />
+                      ) : null}
+                      {showScrollToEndButton ? (
+                        <BackToLatest lift={floatingControlLift} onPress={handleScrollToEnd} />
+                      ) : null}
+                    </>
                   ) : (
                     <FloatingWorkingControl
                       colorScheme={isDarkMode ? "dark" : "light"}

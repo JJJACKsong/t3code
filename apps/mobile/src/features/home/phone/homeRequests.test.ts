@@ -9,6 +9,7 @@ import {
   type HomeActiveRequest,
 } from "@t3tools/client-runtime/home-overview";
 import {
+  dismissThreadUserInput,
   implementThreadPlan,
   markThreadUnread,
   respondToThreadApproval,
@@ -90,6 +91,8 @@ function carriedOut(thread: Thread, command: OrchestrationV2Command): Thread | n
         ? resolved(thread, asked.id, answers ? { answers } : { decision, feedback })
         : null;
     }
+    case "thread.user-input.dismiss":
+      return resolved(thread, command.requestId, { decision: "cancel" });
     case "thread.visit": {
       const visitedAt = new Date(command.visitedAt).getUTCMinutes();
       return { ...thread, visitedAt: Math.max(thread.visitedAt, visitedAt) };
@@ -296,6 +299,7 @@ vi.mock("../../../state/threads", () => {
     threadEnvironment: {
       respondToApproval: command("approval", respondToThreadApproval),
       respondToUserInput: command("answer", respondToThreadUserInput),
+      dismissUserInput: command("dismiss", dismissThreadUserInput),
       implementPlan: command("plan", implementThreadPlan),
       visit: command("visit", visitThread),
       markUnread: command("unread", markThreadUnread),
@@ -896,6 +900,28 @@ it("leaves a plan to its conversation when the machine cannot start it at once",
   await ACTIONS["confirm plan"].press(shown);
   expect(observe()).toEqual([[], "p1 asks", "nowhere"]);
   app.registry.set(serverConfigAtom, { environment: { capabilities: { planImplement: true } } });
+});
+
+it("puts away a question whose agent has stopped, but answers it no more", async () => {
+  await open((thread) => {
+    const asked = asks(thread, "q1", "user_input");
+    const { runtimeRequests } = asked.projection;
+    return patch(asked, {
+      runtimeRequests: runtimeRequests.map((item) => ({
+        ...item,
+        responseCapability: { type: "not_resumable", reason: "stopped" },
+      })),
+    });
+  });
+  const shown = app.card()!;
+  app.type(shown.asked, "words");
+  await ACTIONS.answer.press(shown);
+  connection(false);
+  await app.sends.dismissHomeQuestions(shown.entry, shown.asked as Asked<"question">);
+  expect(world.log).toEqual([]);
+  connection(true);
+  await app.sends.dismissHomeQuestions(shown.entry, shown.asked as Asked<"question">);
+  expect(world.log).toEqual(["mac user-input.dismiss"]);
 });
 
 it("asks again when an accepted answer never shows on its machine", async () => {

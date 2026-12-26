@@ -1,3 +1,4 @@
+import { useAtom } from "@effect/atom-react";
 import {
   homeApprovalChoices,
   type HomeActiveRequest,
@@ -10,13 +11,15 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
+  type ApprovalTextScan,
   type ThreadPendingApproval,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
-import { useGT, useMessages } from "gt-react-native";
+import * as Atom from "effect/reactivity/Atom";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable } from "react-native";
 import Animated, { type EntryExitAnimationFunction } from "react-native-reanimated";
@@ -330,10 +333,30 @@ function useApprovalQuestion(approval: ThreadPendingApproval) {
   }
 }
 
-const WHOLE = { length: 4_000, namedRuns: 200, tailLength: 0, tailNamedRuns: 0 };
-const PREVIEW = { length: 600, namedRuns: 40, tailLength: 0, tailNamedRuns: 0 };
-/** Past this a preview may be cut on a narrow phone, so the whole text is one tap away. */
-const FITS_PREVIEW = 90;
+const IN_THREAD = { length: 4_000, namedRuns: 200, tailLength: 1_000, tailNamedRuns: 50 };
+/** What Home's card shows of a text that is too long for it: how it begins and how it ends. */
+const BEGINNING = { length: 160, lines: 4 };
+const END = { length: 80, lines: 2 };
+
+function homeTextLimit(text: string) {
+  const lines = (part: string) => part.split("\n");
+  const length = BEGINNING.length + END.length;
+  const fits = text.length <= length && lines(text).length <= BEGINNING.lines + END.lines;
+  const beginning = lines(text.slice(0, BEGINNING.length)).slice(0, BEGINNING.lines);
+  const end = lines(text.slice(-END.length)).slice(-END.lines);
+  const tailLength = end.join("\n").length;
+  return {
+    length: fits ? length : beginning.join("\n").length + tailLength,
+    namedRuns: 20,
+    tailLength,
+    tailNamedRuns: 10,
+  };
+}
+
+/** The last text of a request that was opened in full, on Home or in its conversation. */
+const readTextAtom = Atom.family((_requestKey: string) =>
+  Atom.make<string | null>(null).pipe(Atom.keepAlive),
+);
 
 function Approval(props: AnswerProps<ApprovalRequest>) {
   const gt = useGT();
@@ -354,6 +377,20 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
     ? fullAccessOverrideExplanation(approval.fullAccessOverride, m)
     : null;
   const disabled = props.disabled || approval.responseCapability !== "live";
+  const [readText, setReadText] = useAtom(readTextAtom(request.key));
+  const scan = approvalTextParts(detail, inThread ? IN_THREAD : homeTextLimit(detail));
+  const seeAll = isCode ? gt`See the full command` : gt`See all of it`;
+  const showAll = () =>
+    props.onShowText({
+      title: question,
+      text: detail,
+      code: isCode,
+      onRead: () => setReadText(detail),
+    });
+  const offersMore = onMoreChoices !== undefined && choices.others.length > 0;
+  // Nothing is allowed on the strength of a text that was only shown in part.
+  const mustRead =
+    scan.hiddenLength > 0 && readText !== detail && (choices.accept !== null || offersMore);
   // The message box of a conversation speaks to that conversation, not to its subagents, and
   // where a refusal takes no words they follow as a message, which only that conversation gets.
   const takesReply =
@@ -364,11 +401,13 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
       <CardQuestion>{question}</CardQuestion>
       {detail ? (
         <TextPreview
-          text={detail}
           code={isCode}
-          whole={inThread}
-          moreLabel={isCode ? gt`See the full command` : gt`See all of it`}
-          onPress={() => props.onShowText({ title: question, text: detail, code: isCode })}
+          moreLabel={scan.hiddenLength > 0 && !mustRead ? seeAll : undefined}
+          hint={seeAll}
+          onPress={showAll}
+          text={wordsOf(scan.parts)}
+          leftOut={scan.hiddenLength}
+          end={wordsOf(scan.tail)}
         />
       ) : null}
       {[approval.reason, choices.acceptWarning, why].map((line) =>
@@ -386,7 +425,9 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
         </PhoneText>
       )}
       <CardButtons>
-        {choices.accept === null ? (
+        {mustRead ? (
+          <CardButton primary label={seeAll} onPress={showAll} />
+        ) : choices.accept === null ? (
           inThread ? null : (
             <CardButton primary label={labels.open} onPress={props.onOpen} />
           )
@@ -412,18 +453,20 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
             onPress={() => (takesReply ? props.onReply({ entry, request }) : props.onOpen())}
           />
         )}
-        {onMoreChoices && choices.others.length > 0 ? (
+        {offersMore && !mustRead ? (
           <CardButton
             primary={choices.accept === null}
             label={gt({ context: "button, shows further ways to allow a request" })`More choices`}
             disabled={disabled}
-            onPress={() => onMoreChoices(request)}
+            onPress={() => onMoreChoices?.(request)}
           />
         ) : null}
       </CardButtons>
     </>
   );
 }
+
+const PLAN = { length: 600, namedRuns: 40, tailLength: 0, tailNamedRuns: 0 };
 
 /** The card shows how a plan begins; all of it is in the conversation. */
 function Plan(props: AnswerProps<Extract<HomeActiveRequest, { kind: "plan" }>>) {
@@ -440,7 +483,8 @@ function Plan(props: AnswerProps<Extract<HomeActiveRequest, { kind: "plan" }>>) 
       <CardQuestion>{gt`The plan is ready. Take a look?`}</CardQuestion>
       <TextPreview
         title={title ?? gt`Proposed plan`}
-        text={stripDisplayedPlanMarkdown(markdown)}
+        text={wordsOf(approvalTextParts(stripDisplayedPlanMarkdown(markdown), PLAN).parts)}
+        lines={6}
         code={false}
         hint={gt`Opens the conversation`}
         onPress={props.onOpen}
@@ -478,26 +522,33 @@ function Unanswerable(props: {
   );
 }
 
+const wordsOf = (parts: ApprovalTextScan["parts"]) => parts.map((part) => part.text).join("");
+
 function TextPreview(props: {
   readonly title?: string;
   readonly text: string;
+  /** Characters missing between `text` and `end`. */
+  readonly leftOut?: number;
+  readonly end?: string;
   readonly code: boolean;
-  /** Shows as much of the text as a card can take, not just how it begins. */
-  readonly whole?: boolean;
-  /** Offered below a text that may not fit. */
-  readonly moreLabel?: string;
-  readonly hint?: string;
+  readonly lines?: number;
+  readonly moreLabel?: string | undefined;
+  readonly hint: string;
   readonly onPress: () => void;
 }) {
+  const gt = useGT();
   const colors = usePhoneColors();
-  const { text, whole } = props;
-  const { parts, hiddenLength } = approvalTextParts(text, whole ? WHOLE : PREVIEW);
-  const cut = whole ? hiddenLength > 0 : text.length > FITS_PREVIEW || text.includes("\n");
-  const moreLabel = cut ? props.moreLabel : undefined;
+  const { leftOut = 0, moreLabel, text } = props;
+  const words = {
+    size: 13,
+    lineHeight: 1.45,
+    className: props.code ? "font-mono" : undefined,
+    color: colors.onAccent,
+  } as const;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityHint={props.hint ?? moreLabel}
+      accessibilityHint={props.hint}
       onPress={props.onPress}
       style={{
         marginBottom: 14,
@@ -513,15 +564,28 @@ function TextPreview(props: {
         </PhoneText>
       ) : null}
       {text ? (
-        <PhoneText
-          size={13}
-          lineHeight={1.45}
-          numberOfLines={whole ? undefined : 6}
-          className={props.code ? "font-mono" : undefined}
-          color={colors.onAccent}
-        >
-          {parts.map((part) => part.text).join("")}
+        <PhoneText {...words} numberOfLines={props.lines}>
+          {text}
         </PhoneText>
+      ) : null}
+      {leftOut > 0 ? (
+        <>
+          <PhoneText
+            size={13}
+            weight="bold"
+            color={colors.onAccent}
+            style={{ marginVertical: 4, opacity: 0.85 }}
+          >
+            {gt`${plural(
+              { count: leftOut },
+              {
+                one: part`${{ count: leftOut }} character left out`,
+                other: part`${{ count: leftOut }} characters left out`,
+              },
+            )}`}
+          </PhoneText>
+          <PhoneText {...words}>{props.end}</PhoneText>
+        </>
       ) : null}
       {moreLabel ? (
         <PhoneText size={13} weight="bold" color={colors.onAccent} style={{ marginTop: 8 }}>

@@ -52,6 +52,7 @@ export function DraftChips(props: {
           leading={workspace.icon}
           label={workspace.name}
           accessibilityLabel={gt`Project: ${{ project: workspace.name }}`}
+          accessibilityHint={gt`Opens the project picker`}
           disabled={disabled}
           onPress={workspace.onPress}
         />
@@ -70,6 +71,11 @@ export function DraftChips(props: {
           <PhoneChip
             icon="arrow.triangle.branch"
             label={checkout.label}
+            accessibilityHint={
+              checkout.newWorktree
+                ? gt`Switches to the current checkout`
+                : gt`Switches to a new worktree`
+            }
             selected={checkout.newWorktree}
             disabled={disabled || checkout.onToggle === null}
             onPress={checkout.onToggle ?? (() => {})}
@@ -80,6 +86,7 @@ export function DraftChips(props: {
             icon="folder.badge.plus"
             label={checkout.repositories.label}
             accessibilityLabel={gt`Repositories in the new worktree: ${{ selection: checkout.repositories.label }}`}
+            accessibilityHint={gt`Chooses the repositories the new worktree holds`}
             dot={checkout.repositories.missing}
             disabled={disabled}
             onPress={checkout.repositories.onPress}

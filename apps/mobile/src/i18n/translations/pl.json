@@ -7795,6 +7795,7 @@
   "d1bd7ae1ff1c8943": "Więcej opcji",
   "daa28b8d7c5044b4": "Plan jest gotowy. Chcesz go zobaczyć?",
   "1383c45fa31008b9": "Wczytywanie pytania…",
+  "c743e6959cfdbdaa": [["count", "plural", { "few": ["Pominięto ", ["count"], " znaki"], "many": ["Pominięto ", ["count"], " znaków"], "one": ["Pominięto ", ["count"], " znak"], "other": ["Pominięto ", ["count"], " znaku"] }]],
   "eb0cae3d60d4a472": "Wiadomość gościa czeka na twoją zgodę.",
   "6b3b5d37280a0e27": "Jeden krok możesz wykonać tylko ty.",
   "658e971c01e154ca": "Potrzebna jest twoja odpowiedź.",

@@ -17,6 +17,7 @@ import { FAST_SPRING, tapHaptic, usePhoneColors } from "./phoneTheme";
 export function PhoneChip(props: {
   readonly label: string;
   readonly accessibilityLabel?: string | undefined;
+  readonly accessibilityHint?: string | undefined;
   readonly icon?: AppSymbolName | undefined;
   /** Drawn in the icon's place. */
   readonly leading?: ReactNode;
@@ -84,6 +85,7 @@ export function PhoneChip(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={props.accessibilityLabel}
+            accessibilityHint={props.accessibilityHint}
             accessibilityState={{ selected, disabled: props.disabled === true }}
             disabled={props.disabled === true}
             hitSlop={{ top: 6, bottom: 6 }}

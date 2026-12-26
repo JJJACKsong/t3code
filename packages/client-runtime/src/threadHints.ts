@@ -10,6 +10,8 @@ export type ThreadHintSource =
   | "mode-refused"
   | "model-missing"
   | "agent-broken"
+  | "usage-limit-failed"
+  | "feedback-failed"
   | "asks"
   | "child-asks"
   | "side-chat-asks"
@@ -36,13 +38,10 @@ export type ThreadHintSource =
   | "device-preview"
   | "browser-preview";
 
-/**
- * Lowest first. The message box is not for a new message while it edits a queued one, so that
- * goes before all else.
- */
+/** Lowest first. Without its machine nothing else here can be done, so that goes before all else. */
 const RANK: Readonly<Record<ThreadHintSource, number>> = {
-  "editing-queued": 0,
-  connection: 1,
+  connection: 0,
+  "editing-queued": 1,
   "creation-failed": 2,
   "send-failed": 2,
   "attachment-refused": 2,
@@ -51,6 +50,8 @@ const RANK: Readonly<Record<ThreadHintSource, number>> = {
   "mode-refused": 2,
   "model-missing": 2,
   "agent-broken": 2,
+  "usage-limit-failed": 2,
+  "feedback-failed": 2,
   asks: 3,
   "child-asks": 3,
   "side-chat-asks": 3,

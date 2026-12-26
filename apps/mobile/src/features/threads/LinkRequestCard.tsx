@@ -114,6 +114,8 @@ function PendingLinkRequest(props: {
   const [open, setOpen] = useState(false);
   const [declining, setDeclining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Two taps can both run before a re-render; this guard is synchronous.
+  const inFlight = useRef(false);
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "decline link request",
     reportFailure: false,
@@ -124,12 +126,14 @@ function PendingLinkRequest(props: {
   );
   const decline = async () => {
     const input = linkRequestAnswerInput(item, { type: "decline" });
-    if (input === null) return;
+    if (input === null || inFlight.current) return;
+    inFlight.current = true;
     setDeclining(true);
     setError(null);
-    const result = await answer({ environmentId: props.environmentId, input }).finally(() =>
-      setDeclining(false),
-    );
+    const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
+      inFlight.current = false;
+      setDeclining(false);
+    });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       setError(linkRequestFailureMessage(squashAtomCommandFailure(result), m));
     }

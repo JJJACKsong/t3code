@@ -51,11 +51,13 @@ vi.mock("../../../components/phone/motion", () => ({
   useEntering: () => {},
 }));
 vi.mock("./homeReplies", () => ({
+  homeReplyKey: () => "",
   readHomeReply: (key: string) => registry.get(typedAtom)[key]?.text ?? "",
 }));
 vi.mock("./homeRequests", () => ({
   answerDraftKey: () => "",
   homeStandingAtom: () => standingAtom,
+  questionStepAtom: () => stepAtom,
   typedHomeReply: (request: HomeActiveRequest) => ({
     key: request.key,
     store: (text: string) => store(request.key, text),
@@ -82,7 +84,6 @@ vi.mock("../../../components/phone/PhoneSheet", () => ({
   PhoneSheet: ({ children }: { readonly children?: ReactNode }) =>
     createElement("section", null, children),
 }));
-vi.mock("./QuestionSteps", () => ({ QuestionSteps: () => null }));
 vi.mock("../../../components/phone/SheetList", () => ({
   SheetList: () => null,
   SheetScroll: () => null,
@@ -109,6 +110,7 @@ vi.mock("../../../state/use-remote-environment-registry", () => ({
 }));
 vi.mock("../../../state/use-selected-thread-requests", () => ({
   userInputDraftsByRequestKeyAtom: Atom.make({}),
+  useUserInputDrafts: () => ({}),
 }));
 vi.mock("../../../state/use-composer-drafts", () => ({
   get composerDraftsAtom() {
@@ -125,6 +127,7 @@ vi.mock("../../threads/useNewTaskStart", () => ({
 vi.mock("../../threads/useRememberThreadProject", () => ({ useRememberThreadProject: () => {} }));
 
 import { makeThreadShellFixture } from "../../../test-fixtures";
+import type { FullText } from "../../../components/phone/FullTextSheet";
 import { Answer, AskCard, type ReplyTarget } from "./AskCard";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
@@ -133,6 +136,7 @@ import type { HomeRequests } from "./useHomeRequests";
 const registry = AtomRegistry.make();
 const typedAtom = Atom.make<Record<string, { readonly text: string }>>({}).pipe(Atom.keepAlive);
 const standingAtom = Atom.make<"live" | "resolved">("live").pipe(Atom.keepAlive);
+const stepAtom = Atom.make(0).pipe(Atom.keepAlive);
 const store = (key: string, text: string) =>
   registry.update(typedAtom, (all) => ({ ...all, [key]: { text } }));
 
@@ -262,32 +266,35 @@ it("names the machine and thread that run the command, and who handed it over", 
   expect(lines()).toContain("Runs on MacBook");
 });
 
-it("keeps the ways to allow more apart from yes, and shows the whole command in its conversation", async () => {
-  using page = mount();
-  const command = `run ${"long ".repeat(200)}end`;
-  const asking = approval("one");
-  const onMoreChoices = vi.fn();
-  const shown = (inThread: boolean, request = asking, replies = {}) => (
+function answer(request: HomeActiveRequest, inThread: boolean, more = {}) {
+  return (
     <Answer
       entry={entry}
-      request={{ ...request, approval: { ...request.approval, detail: command } }}
+      request={request}
       answers={requestsOf(request)}
       disabled={false}
       onOpen={() => {}}
       onReply={() => {}}
       onShowText={() => {}}
-      {...(inThread ? { renderMarkdown: (markdown: string) => markdown, onMoreChoices } : {})}
-      {...replies}
+      {...(inThread ? { renderMarkdown: (markdown: string) => <i>{markdown}</i> } : {})}
+      {...more}
     />
   );
-  const labels = () =>
-    [...page.container.querySelectorAll("button")].map((item) => item.textContent).slice(1);
-  await page.render(shown(false));
-  expect(page.container.textContent).not.toContain("end");
-  expect(labels()).toEqual(["Go ahead", "Not now", "Reply"]);
-  await page.render(shown(true));
-  expect(page.container.textContent).toContain(command);
-  expect(labels()).toEqual(["Go ahead", "Not now", "Reply", "More choices"]);
+}
+const running = (id: string, detail: string) => {
+  const request = approval(id);
+  return { ...request, approval: { ...request.approval, detail } };
+};
+const labelsIn = (page: ReturnType<typeof mount>) =>
+  [...page.container.querySelectorAll("button")].map((item) => item.textContent);
+
+it("keeps the ways to allow more apart from yes, and shows the whole command in its conversation", async () => {
+  using page = mount();
+  const command = `run ${"long ".repeat(200)}end`;
+  const onMoreChoices = vi.fn();
+  const asking = running("long", command);
+  await page.render(answer(asking, true, { onMoreChoices }));
+  expect(labelsIn(page)).toEqual([command, "Go ahead", "Not now", "Reply", "More choices"]);
   await page.press(page.button("More choices"));
   expect(onMoreChoices).toHaveBeenCalledOnce();
 
@@ -295,10 +302,83 @@ it("keeps the ways to allow more apart from yes, and shows the whole command in 
   const onOpen = vi.fn();
   const onReply = vi.fn();
   const child = approval("one", { child: { title: "Run the tests" } });
-  await page.render(shown(true, child, { onOpen, onReply }));
+  await page.render(answer(child, true, { onOpen, onReply }));
   await page.press(page.button("Reply"));
   expect(onOpen).toHaveBeenCalledOnce();
   expect(onReply).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["Home", false, `echo start && ${"x".repeat(400)} && rm -rf end`],
+  ["Home", false, `echo start\n${"\n".repeat(20)}rm -rf end`],
+  ["its conversation", true, `echo start && ${"x".repeat(5_000)} && rm -rf end`],
+])(
+  "lets a command %s shows in part run only after all of it was opened",
+  async (_, inThread, command) => {
+    using page = mount();
+    const id = `cut-${command.length}`;
+    let shown: FullText | null = null;
+    const more = {
+      onMoreChoices: () => {},
+      onShowText: (content: FullText) => {
+        shown = content;
+      },
+    };
+    await page.render(answer(running(id, command), inThread, more));
+    const [preview, ...buttons] = labelsIn(page);
+    const [, left] = /^echo start[^]*?(\d+) characters left out[^]*rm -rf end$/.exec(preview!)!;
+    const words = preview!.replace(`${left} characters left out`, "");
+    expect(words.length + Number(left)).toBe(command.length);
+    expect(buttons).toEqual(["See the full command", "Not now", "Reply"]);
+
+    await page.press(page.button("See the full command"));
+    expect(shown).toMatchObject({ text: command });
+    // Two quick taps must not open it and allow it: that waits until the sheet is gone.
+    expect(labelsIn(page).slice(1)).toEqual(buttons);
+    await act(async () => shown!.onRead!());
+    expect(labelsIn(page).slice(1)).toEqual(["Go ahead", "Not now", "Reply", "More choices"]);
+
+    // Read in one place is read in the other, but another command is not.
+    await page.render(answer(running(id, command), !inThread, more));
+    expect(labelsIn(page)).toContain("Go ahead");
+    await page.render(answer(running(id, `${command}!`), inThread, more));
+    expect(labelsIn(page)).not.toContain("Go ahead");
+  },
+);
+
+it("still shows what a stopped agent asked, and lets it be put away", async () => {
+  using page = mount();
+  const asked = (id: string, choices: ReadonlyArray<string>) => ({
+    id,
+    header: "Branch",
+    question: `Which ${id}?`,
+    multiSelect: false,
+    options: choices.map((label) => ({ label, description: label, preview: `about ${label}` })),
+  });
+  const stopped = {
+    ...question,
+    key: "mac:lead:stopped",
+    question: {
+      requestId: RuntimeRequestId.make("stopped"),
+      questions: [asked("branch", ["main", "next"]), asked("name", [])],
+      responseCapability: "not_resumable",
+      dismissible: true,
+    },
+  } as unknown as HomeActiveRequest;
+  const dismiss = vi.fn();
+  const answers = requestsOf(stopped, { dismiss });
+  await page.render(answer(stopped, true, { answers }));
+  expect(page.container.textContent).toContain("about next");
+  expect(page.container.textContent).toContain("The agent stopped before you answered.");
+  expect(page.button("main").disabled).toBe(true);
+  expect(labelsIn(page)).toEqual(["main", "next", "Next", "Not now"]);
+  await page.press(page.button("Next"));
+  expect(page.container.textContent).toContain("Which name?");
+  await page.press(page.button("Not now"));
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith(entry, stopped);
+  await page.press(page.button("Back"));
+  await page.render(answer(stopped, false, { answers }));
+  expect(labelsIn(page)).toEqual(["main", "next", "Take a look", "Next", "Not now"]);
 });
 
 it("starts a plan only on a machine that takes it as one step", async () => {

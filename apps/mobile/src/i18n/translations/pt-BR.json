@@ -7246,6 +7246,7 @@
   "d1bd7ae1ff1c8943": "Mais opções",
   "daa28b8d7c5044b4": "O plano está pronto. Quer dar uma olhada?",
   "1383c45fa31008b9": "Carregando o que ele pergunta…",
+  "c743e6959cfdbdaa": [["count", "plural", { "one": [["count"], " caractere omitido"], "other": [["count"], " caracteres omitidos"] }]],
   "eb0cae3d60d4a472": "A mensagem de um convidado espera sua aprovação.",
   "6b3b5d37280a0e27": "Há uma etapa que só você pode fazer.",
   "658e971c01e154ca": "Precisa de uma resposta sua.",

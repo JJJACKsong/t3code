@@ -9,6 +9,7 @@ describe("rankThreadHints", () => {
   it("gives the line to what matters most, whatever order the hints come in", () => {
     const order: ReadonlyArray<ThreadHintSource> = [
       "connection",
+      "editing-queued",
       "send-failed",
       "asks",
       "usage-limit",
@@ -26,6 +27,14 @@ describe("rankThreadHints", () => {
       expect(rankThreadHints(hints(...order.slice(index).toReversed())).shown?.source).toBe(source);
     }
   });
+
+  it.each(["usage-limit-failed", "feedback-failed"] as const)(
+    "tells of %s as of any error: after a lost machine, before what waits",
+    (source) => {
+      const { all } = rankThreadHints(hints("working", "asks", source, "connection"));
+      expect(all.map((hint) => hint.source)).toEqual(["connection", source, "asks", "working"]);
+    },
+  );
 
   it("keeps every hint, two of one kind included, in the order they came", () => {
     const given = hints("feedback", "guest", "working", "feedback", "side-chats", "goal");

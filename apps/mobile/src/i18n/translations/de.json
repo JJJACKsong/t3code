@@ -7440,6 +7440,7 @@
   "d1bd7ae1ff1c8943": "Weitere Optionen",
   "daa28b8d7c5044b4": "Der Plan ist fertig. Ansehen?",
   "1383c45fa31008b9": "Anfrage wird geladen…",
+  "c743e6959cfdbdaa": [["count", "plural", { "one": [["count"], " Zeichen ausgelassen"], "other": [["count"], " Zeichen ausgelassen"] }]],
   "eb0cae3d60d4a472": "Die Nachricht eines Gasts wartet auf deine Freigabe.",
   "6b3b5d37280a0e27": "Einen Schritt hier kannst nur du erledigen.",
   "658e971c01e154ca": "Hier wird eine Antwort von dir gebraucht.",

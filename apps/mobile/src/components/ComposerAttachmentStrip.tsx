@@ -14,6 +14,8 @@ import * as Atom from "effect/reactivity/Atom";
 import { Paths } from "expo-file-system";
 import { Image, Pressable, ScrollView, View } from "react-native";
 
+import { useAndroidPhone } from "../features/layout/useAndroidPhone";
+import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { MaterializedPreviewKey, materializedPreviewAtom } from "../lib/composerImagePreview";
@@ -318,14 +320,22 @@ function ComposerVideoAttachment(props: {
   );
 }
 
+const REMOVE_BADGE = "h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55";
+const REMOVE_ICON = (
+  <SymbolView name="xmark" size={9} tintColor="#ffffff" type="monochrome" weight="bold" />
+);
+/** Half of it lies beside the picture, so the middle of the picture still opens it. */
+const PHONE_REMOVE_SIZE = 48;
+
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const audio = gt`Audio`;
   const gallery = composerImageGallery(props.attachments);
   const size = props.imageSize ?? 72;
   const radius = props.imageBorderRadius ?? 16;
   const removeButtonPlacement = props.removeButtonPlacement ?? "overlay";
-  const removeButtonGutter = removeButtonPlacement === "gutter" ? 10 : 0;
+  const removeButtonGutter = removeButtonPlacement === "gutter" || phone ? 10 : 0;
 
   const pendingImageCount = props.pendingImageCount ?? 0;
   if (props.attachments.length === 0 && pendingImageCount === 0) {
@@ -340,14 +350,21 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
         keyboardShouldPersistTaps="always"
         className="grow-0"
       >
-        <View className="flex-row gap-2.5">
+        <View className={phone ? "flex-row" : "flex-row gap-2.5"}>
           {props.attachments.map((attachment) => (
             <View
               key={attachment.id}
               className="relative"
               style={{
                 paddingTop: removeButtonGutter,
-                paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
+                paddingRight:
+                  voiceMessageDuration(attachment) === null
+                    ? phone
+                      ? PHONE_REMOVE_SIZE / 2
+                      : removeButtonGutter
+                    : phone
+                      ? PHONE_REMOVE_SIZE
+                      : 28,
               }}
             >
               <ComposerAttachmentThumbnail
@@ -362,21 +379,19 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt`Remove ${{ name: voiceMessageDuration(attachment) === null ? attachment.name : audio }}`}
-                className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
-                style={{
-                  top: removeButtonPlacement === "gutter" ? 0 : 4,
-                  right: removeButtonPlacement === "gutter" ? 0 : 4,
-                }}
-                hitSlop={6}
+                className={phone ? "absolute items-center" : cn("absolute", REMOVE_BADGE)}
+                style={
+                  phone
+                    ? { top: 0, right: 0, width: PHONE_REMOVE_SIZE, height: PHONE_REMOVE_SIZE }
+                    : {
+                        top: removeButtonPlacement === "gutter" ? 0 : 4,
+                        right: removeButtonPlacement === "gutter" ? 0 : 4,
+                      }
+                }
+                hitSlop={phone ? undefined : 6}
                 onPress={() => props.onRemove(attachment.id)}
               >
-                <SymbolView
-                  name="xmark"
-                  size={9}
-                  tintColor="#ffffff"
-                  type="monochrome"
-                  weight="bold"
-                />
+                {phone ? <View className={REMOVE_BADGE}>{REMOVE_ICON}</View> : REMOVE_ICON}
               </Pressable>
             </View>
           ))}

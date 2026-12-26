@@ -97,6 +97,10 @@ export function liveThread(get: Read, thread: ScopedThreadRef) {
   return { pending, projection };
 }
 
+const mayAnswer = (thread: ScopedThreadRef) =>
+  liveThread(read, thread) !== null &&
+  readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+
 function standingOf(get: Read, ref: HomeRequestRef): RequestAvailability {
   const { thread } = ref;
   const state = liveThread(get, thread);
@@ -280,6 +284,8 @@ function submit(
   request: HomeActiveRequest,
   options: {
     readonly resumes: boolean;
+    /** Goes out as well when the agent that asked has stopped; the machine decides. */
+    readonly evenStopped?: boolean;
     /** The typed texts that go out, by the key they are stored under. */
     readonly typed?: ReadonlyArray<readonly [key: string, text: string]>;
     readonly send: () => Promise<SendResult>;
@@ -287,7 +293,12 @@ function submit(
 ): Promise<HomeSendOutcome> {
   const { key } = request;
   const { typed = [] } = options;
-  const standing = () => read(homeStandingAtom(request));
+  const standing = () => {
+    const now = read(homeStandingAtom(request));
+    return now === "offline" && options.evenStopped === true && mayAnswer(request.thread)
+      ? "live"
+      : now;
+  };
   return new Promise((resolve) => {
     void gate
       .submit(key, standing, async () => {
@@ -482,6 +493,7 @@ export function dismissHomeQuestions(
   const { environmentId, threadId } = request.thread;
   return submit(entry, request, {
     resumes: true,
+    evenStopped: true,
     send: () =>
       run(threadEnvironment.dismissUserInput, {
         environmentId,

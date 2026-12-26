@@ -7044,6 +7044,7 @@
   "d1bd7ae1ff1c8943": "Fler val",
   "daa28b8d7c5044b4": "Planen är klar. Vill du titta?",
   "1383c45fa31008b9": "Läser in vad den frågar…",
+  "c743e6959cfdbdaa": [["count", "plural", { "one": [["count"], " tecken utelämnat"], "other": [["count"], " tecken utelämnade"] }]],
   "eb0cae3d60d4a472": "Ett meddelande från en gäst väntar på ditt godkännande.",
   "6b3b5d37280a0e27": "Ett steg här kan bara du göra.",
   "658e971c01e154ca": "Den behöver ett svar från dig.",

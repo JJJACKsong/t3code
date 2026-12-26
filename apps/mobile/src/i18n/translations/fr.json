@@ -7304,6 +7304,7 @@
   "d1bd7ae1ff1c8943": "Autres choix",
   "daa28b8d7c5044b4": "Le plan est prêt. Vous y jetez un œil ?",
   "1383c45fa31008b9": "Chargement de la demande…",
+  "c743e6959cfdbdaa": [["count", "plural", { "one": [["count"], " caractère omis"], "other": [["count"], " caractères omis"] }]],
   "eb0cae3d60d4a472": "Le message d’un invité attend votre accord.",
   "6b3b5d37280a0e27": "Une étape ne peut être faite que par vous.",
   "658e971c01e154ca": "Une réponse de votre part est attendue.",

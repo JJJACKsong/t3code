@@ -225,7 +225,7 @@ function useNoticeHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> {
     ...(limit
       ? [
           {
-            source: "usage-limit" as const,
+            source: limit.error ? ("usage-limit-failed" as const) : ("usage-limit" as const),
             text: limit.error ?? (limit.chatGpt ? gt`ChatGPT usage limit reached` : limit.text),
             detail: [limit.error || limit.chatGpt ? limit.text : null, limit.resumes]
               .filter(Boolean)
@@ -271,7 +271,8 @@ function useNoticeHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> {
           : [];
       return [
         {
-          source: "feedback" as const,
+          source:
+            submission.status === "failed" ? ("feedback-failed" as const) : ("feedback" as const),
           key: submission.id,
           text: notice.title,
           detail: notice.description ?? null,

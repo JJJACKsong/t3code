@@ -57,15 +57,13 @@ export function QuestionSteps(props: {
   // Files attached to an answer show in the conversation, so it is sent from there too.
   const hasAttachments =
     !inThread && questions.some(({ id }) => (drafts[id]?.attachmentCount ?? 0) > 0);
-  if (!question || hasAttachments || request.question.responseCapability === "not_resumable") {
+  // It takes no answer any more, but what it asked can still be read and put away.
+  const stopped = request.question.responseCapability === "not_resumable";
+  if (!question || (hasAttachments && !stopped)) {
     return (
       <>
         <CardQuestion>{question?.question ?? gt`It needs an answer from you.`}</CardQuestion>
-        {inThread ? (
-          <PhoneText size={13} color={colors.onAccent}>
-            {gt`The agent stopped before you answered. Send it a message to start it again.`}
-          </PhoneText>
-        ) : (
+        {inThread ? null : (
           <CardButtons>
             <CardButton primary label={labels.open} onPress={props.onOpen} />
           </CardButtons>
@@ -74,6 +72,7 @@ export function QuestionSteps(props: {
     );
   }
 
+  const next = gt({ context: "button, goes to the next question" })`Next`;
   const last = step >= questions.length - 1;
   const answered = resolvePendingUserInputAnswer(question, drafts[question.id]) !== null;
   const advance = () => void answers.advance(entry, request);
@@ -130,7 +129,7 @@ export function QuestionSteps(props: {
                 drafts[question.id],
                 option.value ?? option.label.trim(),
               )}
-              disabled={props.disabled}
+              disabled={props.disabled || stopped}
               onPress={() => choose(option.value ?? option.label.trim())}
             />
           ))}
@@ -162,8 +161,19 @@ export function QuestionSteps(props: {
           )}`}
         </PhoneText>
       ) : null}
+      {stopped ? (
+        <PhoneText size={13} color={colors.onAccent} style={{ marginBottom: 10 }}>
+          {inThread
+            ? gt`The agent stopped before you answered. Send it a message to start it again.`
+            : gt`The agent stopped before you answered. Open the conversation to start it again.`}
+        </PhoneText>
+      ) : null}
       <CardButtons>
-        {offersNext ? (
+        {stopped && !inThread ? (
+          <CardButton primary label={labels.open} onPress={props.onOpen} />
+        ) : null}
+        {stopped && !last ? <CardButton label={next} onPress={() => setStep(step + 1)} /> : null}
+        {offersNext && !stopped ? (
           <CardButton
             primary
             label={
@@ -171,13 +181,13 @@ export function QuestionSteps(props: {
                 ? inThread && question.options.length > 0 && !written
                   ? gt({ context: "button, sends the choice that is marked" })`This one`
                   : gt({ context: "button, sends the answers" })`Send`
-                : gt({ context: "button, goes to the next question" })`Next`
+                : next
             }
             disabled={props.disabled || !(answered || optional)}
             onPress={advance}
           />
         ) : null}
-        {takesText ? (
+        {takesText && !stopped ? (
           <CardButton
             primary={question.options.length === 0 && !written}
             label={labels.reply}

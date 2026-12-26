@@ -18,9 +18,13 @@ import { CONTROL_OVERLAY_OFFSET } from "../floating-working-control";
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 const EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
 const NOTE_MS = 4_000;
+const PILL_HEIGHT = 48;
+const GAP = 8;
 
 function OverMessageBox(props: {
   readonly lift: SharedValue<number>;
+  /** Leaves the place right over the box to the way back to the newest message. */
+  readonly abovePill?: boolean;
   readonly children: ReactNode;
 }) {
   const { lift } = props;
@@ -33,7 +37,7 @@ function OverMessageBox(props: {
       style={{
         position: "absolute",
         zIndex: 20,
-        top: -CONTROL_OVERLAY_OFFSET,
+        top: -CONTROL_OVERLAY_OFFSET - (props.abovePill ? PILL_HEIGHT + GAP : 0),
         left: 12,
         right: 12,
         alignItems: "center",
@@ -47,6 +51,7 @@ function OverMessageBox(props: {
 /** Says once that something was done, and goes by itself. */
 export function PassingNote(props: {
   readonly lift: SharedValue<number>;
+  readonly abovePill: boolean;
   readonly message: string;
   readonly onGone: () => void;
 }) {
@@ -57,7 +62,7 @@ export function PassingNote(props: {
     return () => clearTimeout(timer);
   }, []);
   return (
-    <OverMessageBox lift={props.lift}>
+    <OverMessageBox lift={props.lift} abovePill={props.abovePill}>
       <PhoneSnackbar message={props.message} singleLine />
     </OverMessageBox>
   );
@@ -95,7 +100,7 @@ export function JumpPill(props: {
       pressedRadius={14}
       onPress={props.onPress}
       style={{ boxShadow: colors.shadow }}
-      contentStyle={{ minHeight: 48, flexDirection: "row", gap: 6, paddingHorizontal: 18 }}
+      contentStyle={{ minHeight: PILL_HEIGHT, flexDirection: "row", gap: 6, paddingHorizontal: 18 }}
     >
       <SymbolView name="arrow.down" size={16} type="monochrome" tintColor={colors.onAccent} />
       <PhoneText size={14} weight="semibold" inControl color={colors.onAccent}>

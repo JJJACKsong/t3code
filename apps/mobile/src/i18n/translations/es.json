@@ -7280,6 +7280,7 @@
   "d1bd7ae1ff1c8943": "Más opciones",
   "daa28b8d7c5044b4": "El plan está listo. ¿Le echas un vistazo?",
   "1383c45fa31008b9": "Cargando lo que pregunta…",
+  "c743e6959cfdbdaa": [["count", "plural", { "one": ["Se omitió ", ["count"], " carácter"], "other": ["Se omitieron ", ["count"], " caracteres"] }]],
   "eb0cae3d60d4a472": "El mensaje de un invitado espera tu aprobación.",
   "6b3b5d37280a0e27": "Hay un paso que solo puedes hacer tú.",
   "658e971c01e154ca": "Necesita una respuesta tuya.",
