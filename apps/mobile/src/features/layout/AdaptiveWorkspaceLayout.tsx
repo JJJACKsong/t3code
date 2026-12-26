@@ -6,7 +6,6 @@ import {
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AdaptiveWorkspaceContext,
   WorkspacePaneStateContext,
@@ -299,7 +298,6 @@ function AdaptiveWorkspaceLayoutContent(
   );
   // Settings and Usage occupy the workspace rather than a list/detail pair.
   const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
-  const safeAreaInsets = useSafeAreaInsets();
   const workspacePage =
     Platform.OS === "android" && (androidSettingsOpen || selectedTabUsesColumns === false);
   const navigation = useNavigation();
@@ -615,8 +613,6 @@ function AdaptiveWorkspaceLayoutContent(
     handleSelectDetail({ name: "Thread", params });
 
   const projects = useProjects();
-  const compactAndroidSettings =
-    Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = () => {
     const state = rootStackState(navigation);
@@ -697,6 +693,7 @@ function AdaptiveWorkspaceLayoutContent(
     layout.listPaneWidth !== null &&
     !workspacePage &&
     !sidebarFloats;
+  const splitPage = layout.usesSplitView && workspacePage;
   const sidebarSlotWidth = (layout.listPaneWidth ?? 0) + (layout.listPaneGap ?? 0);
   // The pane takes its new width in the commit that starts the sidebar moving, so it rewraps as
   // the strip starts to slide rather than after it lands.
@@ -1117,39 +1114,23 @@ function AdaptiveWorkspaceLayoutContent(
             <WorkspaceSettledContentWidthContext
               value={Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null}
             >
-              {/* Compact Settings keeps the bottom navigation under all of its pages. */}
-              <SafeAreaInsetsContext
-                value={
-                  compactAndroidSettings && !floatingTabsEnabled
-                    ? { ...safeAreaInsets, bottom: 0 }
-                    : safeAreaInsets
-                }
+              <AndroidHomeFabLayout
+                disabled={!splitPage}
+                paneWidth={layout.listPaneWidth ?? undefined}
+                reserveSafeAreaBottom={splitPage}
+                onStartNewTask={handleStartNewTask}
               >
-                <AndroidHomeFabLayout
-                  disabled={!(compactAndroidSettings || (layout.usesSplitView && workspacePage))}
-                  sidebar={layout.usesSplitView}
-                  paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  reserveSafeAreaBottom={
-                    compactAndroidSettings || (layout.usesSplitView && workspacePage)
-                  }
-                  onStartNewTask={handleStartNewTask}
-                >
-                  <View className="flex-1">
-                    <PaneContext value="content">
-                      <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
-                    </PaneContext>
-                  </View>
-                </AndroidHomeFabLayout>
-              </SafeAreaInsetsContext>
-              {floatingTabsEnabled &&
-              (compactAndroidSettings || (layout.usesSplitView && workspacePage)) ? (
+                <View className="flex-1">
+                  <PaneContext value="content">
+                    <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
+                  </PaneContext>
+                </View>
+              </AndroidHomeFabLayout>
+              {floatingTabsEnabled && splitPage ? (
                 <FloatingWorkspaceTabs
-                  paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  fillWidth={compactAndroidSettings}
+                  paneWidth={layout.listPaneWidth ?? undefined}
                   onNewThread={handleStartNewTask}
                 />
-              ) : compactAndroidSettings ? (
-                <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
               ) : null}
             </WorkspaceSettledContentWidthContext>
           </WorkspaceContentWidthContext>
