@@ -48,10 +48,13 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ChipRow } from "../../components/phone/ChipRow";
+import { PhoneChip } from "../../components/phone/PhoneChip";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -62,6 +65,7 @@ import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
+import { PhoneAway, PhoneNoUsage } from "./phone/PhoneUsageStates";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
@@ -79,6 +83,13 @@ const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
   { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
   { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
+] as const satisfies readonly { value: UsageView; label: string | Msg }[];
+
+/** On phones the limits lead, and each view is named after the question it answers. */
+const PHONE_VIEWS = [
+  { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
+  { value: "cost", label: msg({ context: "usage view chip" })`What it cost` },
+  { value: "tokens", label: msg({ context: "usage view chip" })`Tokens used` },
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
@@ -138,6 +149,7 @@ function UsageScreen(props: {
     label: m(option.label),
     accessibilityLabel: m(option.accessibilityLabel),
   }));
+  const phone = useAndroidPhone();
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
@@ -219,6 +231,11 @@ function UsageScreen(props: {
     },
     m,
   );
+  const filteredOut =
+    hiddenProviders.size > 0 &&
+    merged.providers.length === 0 &&
+    sourceMessages.length === 0 &&
+    progress.label === null;
   const selectWindow = (days: number) => {
     setWindowSelection({
       days,
@@ -301,12 +318,24 @@ function UsageScreen(props: {
       trailing={props.headerTrailing}
       workspaceRoot={props.workspace}
     >
+      {phone && !headerOnly ? (
+        <ChipRow accessibilityLabel={gt({ context: "screen title" })`Usage`}>
+          {PHONE_VIEWS.map((option) => (
+            <PhoneChip
+              key={option.value}
+              label={m(option.label)}
+              selected={view === option.value}
+              onPress={() => setView(option.value)}
+            />
+          ))}
+        </ChipRow>
+      ) : null}
       {headerOnly ? null : (
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}
           className="flex-1"
-          contentContainerClassName="px-5 pt-4"
+          contentContainerClassName={phone ? "px-4" : "px-5 pt-4"}
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
@@ -319,7 +348,9 @@ function UsageScreen(props: {
           }
         >
           <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
-            {wide ? (
+            {phone ? (
+              <PhoneAway environments={selectedEnvironments} limits={showingLimits} />
+            ) : wide ? (
               <View className="flex-row items-center gap-3">
                 {showingLimits ? (
                   <View className="flex-1" />
@@ -384,7 +415,18 @@ function UsageScreen(props: {
                       </T>
                     </Text>
                   ) : null}
-                  {isPending ? (
+                  {phone &&
+                  (isPending ||
+                    selectedEnvironments.length === 0 ||
+                    !canReadDiagnostics ||
+                    filteredOut) ? (
+                    <PhoneNoUsage
+                      pending={isPending}
+                      connected={environments.length > 0}
+                      environments={selectedEnvironments}
+                      onShowAll={filteredOut ? () => setHiddenProviders(new Set()) : undefined}
+                    />
+                  ) : isPending ? (
                     <Text className="py-16 text-center text-base text-foreground-muted">
                       <T>Scanning provider transcripts…</T>
                     </Text>
@@ -406,10 +448,7 @@ function UsageScreen(props: {
                         </Text>
                       ))}
                     </View>
-                  ) : hiddenProviders.size > 0 &&
-                    merged.providers.length === 0 &&
-                    sourceMessages.length === 0 &&
-                    progress.label === null ? (
+                  ) : filteredOut ? (
                     <Text className="py-16 text-center text-base text-foreground-muted">
                       <T>No activity matches these filters.</T>
                     </Text>

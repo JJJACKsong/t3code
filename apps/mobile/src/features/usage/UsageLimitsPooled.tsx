@@ -32,11 +32,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import type { MessageResolver } from "../../i18n/messages";
+import { TroubleBar } from "../../components/phone/OfflineBar";
+import { WaveProgress } from "../../components/phone/WaveProgress";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
+import { accountName, emailInitials } from "./limitAccountName";
+import { PhoneLimitPools } from "./phone/PhoneLimitPools";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
@@ -45,19 +50,6 @@ const PACE_LABEL = {
   on: msg("On pace"),
   under: msg("Under pace"),
 } as const;
-
-function accountName(account: LimitAccount, resolve: MessageResolver) {
-  if (account.displayName) return account.displayName;
-  if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
-  return (
-    emailInitials(account.email) || resolve(msg({ context: "fallback account name" })`Account`)
-  );
-}
-
-function emailInitials(email: string) {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
-}
 
 function accountHue(email: string) {
   let hash = 0;
@@ -587,18 +579,47 @@ export function UsageLimitsSection({
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
+  const phone = useAndroidPhone();
+  const nothing =
+    pools.length === 0 &&
+    notices.length === 0 &&
+    failedLabels.length === 0 &&
+    externalLinks.length === 0 &&
+    quotaSources.length === 0;
+  const nothingText =
+    selected.size === 0
+      ? gt`Select an environment to see limits.`
+      : gt`No provider on the selected environments reports subscription limits.`;
   return (
-    <View className="gap-4">
-      {pools.length === 0 &&
-      notices.length === 0 &&
-      failedLabels.length === 0 &&
-      externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
-        <Text className="py-12 text-center text-base text-foreground-muted">
-          {selected.size === 0
-            ? gt`Select an environment to see limits.`
-            : gt`No provider on the selected environments reports subscription limits.`}
-        </Text>
+    <View className={phone ? "gap-2.5" : "gap-4"}>
+      {!nothing ? null : phone ? (
+        <EmptyState
+          variant="plain"
+          icon="chart.bar.xaxis"
+          title={gt`No limits to show`}
+          detail={nothingText}
+        />
+      ) : (
+        <Text className="py-12 text-center text-base text-foreground-muted">{nothingText}</Text>
+      )}
+      {phone && (notices.length > 0 || failedLabels.length > 0) ? (
+        <View className="-mx-4">
+          {notices.map((notice) => (
+            <TroubleBar key={notice} text={notice} />
+          ))}
+          {failedLabels.length > 0 ? (
+            <TroubleBar
+              text={gt`${{ environments: failedLabels.join(", ") }} could not refresh limits. Showing the last known values.`}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {phone ? (
+        <PhoneLimitPools
+          pools={pools}
+          now={now}
+          environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
+        />
       ) : null}
       {quotaSources.map((source) => (
         <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
@@ -625,7 +646,7 @@ export function UsageLimitsSection({
           ))}
         </View>
       ))}
-      {pools.map((pool) => {
+      {(phone ? [] : pools).map((pool) => {
         const windows = displayLimitWindows(pool);
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
         const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
@@ -691,7 +712,11 @@ export function UsageLimitsSection({
       {externalLinks.map((link) => (
         <View
           key={`${link.driver}:${link.url}`}
-          className="gap-3 rounded-xl border border-border-subtle p-4"
+          className={
+            phone
+              ? "gap-2 rounded-[28px] bg-grouped-card px-5 py-4"
+              : "gap-3 rounded-xl border border-border-subtle p-4"
+          }
         >
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
           <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
@@ -709,7 +734,7 @@ export function UsageLimitsSection({
           </Pressable>
         </View>
       ))}
-      {notices.length > 0 || failedLabels.length > 0 ? (
+      {!phone && (notices.length > 0 || failedLabels.length > 0) ? (
         <View
           accessible
           accessibilityRole="alert"
@@ -771,6 +796,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const phone = useAndroidPhone();
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -824,6 +850,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 )}
               </Text>
+              {phone ? (
+                <WaveProgress
+                  height={20}
+                  fraction={usageLimitDisplayPercent(remainingPercent(window), showUsed) / 100}
+                />
+              ) : null}
               {window.resetsAt ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   <T>

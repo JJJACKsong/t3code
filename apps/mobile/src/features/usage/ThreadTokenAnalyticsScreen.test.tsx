@@ -134,6 +134,8 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
     ),
 }));
 
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
+
 vi.mock("./usageProviders", () => ({
   PROVIDER_LABEL: { codex: "Codex", claude: "Claude Code" },
   usageProviderKind: (driver: string) => (driver === "claudeAgent" ? "claude" : driver),

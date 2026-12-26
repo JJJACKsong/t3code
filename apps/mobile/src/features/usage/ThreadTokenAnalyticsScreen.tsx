@@ -40,6 +40,7 @@ import {
   type ThreadTokenAnalyticsScope,
   type VisibleTurnRow,
 } from "./thread-token-analytics";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { PROVIDER_LABEL, usageProviderKind, useUsageMixColors } from "./usageProviders";
 
 export type ThreadTokenAnalyticsParams = {
@@ -73,6 +74,11 @@ function providerDisplayName(driver: string): string {
   return kind ? PROVIDER_LABEL[kind] : driver;
 }
 
+const useCardClass = () =>
+  useAndroidPhone()
+    ? "gap-3 rounded-[28px] bg-card p-5"
+    : "gap-3 rounded-xl border border-border-subtle bg-card p-4";
+
 function MetricTile(props: {
   readonly label: string;
   readonly value: string;
@@ -102,6 +108,7 @@ function HeroContextCard(props: {
   readonly hasFocusedNode: boolean;
   readonly locale: string | undefined;
 }) {
+  const cardClass = useCardClass();
   const gt = useGT();
   const { hero, summary, locale } = props;
   const inputTotal = totalInputTokens(summary.totals);
@@ -119,10 +126,7 @@ function HeroContextCard(props: {
     : null;
 
   return (
-    <View
-      testID="thread-token-analytics-hero"
-      className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
-    >
+    <View testID="thread-token-analytics-hero" className={cardClass}>
       {hero ? (
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2">
@@ -207,15 +211,13 @@ function ModelBreakdownCard(props: {
   readonly models: ReadonlyArray<ThreadTokenModelBreakdown>;
   readonly locale: string | undefined;
 }) {
+  const cardClass = useCardClass();
   const gt = useGT();
   if (props.models.length === 0) return null;
   const maxTokens = Math.max(1, ...props.models.map((item) => item.totalTokens));
 
   return (
-    <View
-      testID="thread-token-analytics-models"
-      className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
-    >
+    <View testID="thread-token-analytics-models" className={cardClass}>
       <View className="flex-row items-center justify-between gap-2">
         <Text className="text-sm font-t3-semibold text-foreground">{gt`Models`}</Text>
         <Text className="text-xs tabular-nums text-foreground-muted">
@@ -271,21 +273,25 @@ function NodesBreakdownCard(props: {
   readonly onClearFilter: () => void;
   readonly locale: string | undefined;
 }) {
+  const cardClass = useCardClass();
+  const phone = useAndroidPhone();
   const gt = useGT();
   const resolve = useMessages();
 
   return (
-    <View
-      testID="thread-token-analytics-nodes"
-      className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
-    >
+    <View testID="thread-token-analytics-nodes" className={cardClass}>
       <View className="flex-row items-center justify-between gap-2">
         <Text className="text-sm font-t3-semibold text-foreground">{gt`Threads & subagents`}</Text>
         {props.focusedNodeId !== null ? (
           <Pressable
             accessibilityRole="button"
             onPress={props.onClearFilter}
-            className="rounded-md bg-subtle px-2 py-1 active:opacity-75"
+            hitSlop={phone ? 10 : undefined}
+            className={
+              phone
+                ? "min-h-8 justify-center rounded-full bg-subtle px-3 active:opacity-75"
+                : "rounded-md bg-subtle px-2 py-1 active:opacity-75"
+            }
           >
             <Text className="text-xs font-t3-medium text-foreground">{gt`Clear filter`}</Text>
           </Pressable>
@@ -306,8 +312,15 @@ function NodesBreakdownCard(props: {
               accessibilityState={{ selected }}
               onPress={() => props.onToggleNode(node.nodeId)}
               className={cn(
-                "flex-row items-center justify-between gap-3 rounded-lg border px-3 py-2.5 active:opacity-80",
-                selected ? "border-primary bg-subtle" : "border-border-subtle bg-screen",
+                "flex-row items-center justify-between gap-3 px-3 py-2.5 active:opacity-80",
+                phone ? "rounded-2xl" : "rounded-lg border",
+                phone
+                  ? selected
+                    ? "bg-subtle-strong"
+                    : "bg-subtle"
+                  : selected
+                    ? "border-primary bg-subtle"
+                    : "border-border-subtle bg-screen",
               )}
             >
               <View className="min-w-0 flex-1 gap-0.5">
@@ -343,6 +356,7 @@ function TurnBreakdownCard(props: {
   readonly showNodeTitles: boolean;
   readonly locale: string | undefined;
 }) {
+  const cardClass = useCardClass();
   const gt = useGT();
   const resolve = useMessages();
   const mixColors = useUsageMixColors();
@@ -356,10 +370,7 @@ function TurnBreakdownCard(props: {
   const hasMoreTurns = props.turns.length > INITIAL_VISIBLE_TURNS;
 
   return (
-    <View
-      testID="thread-token-analytics-turns"
-      className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
-    >
+    <View testID="thread-token-analytics-turns" className={cardClass}>
       <View className="flex-row items-center justify-between gap-2">
         <Text className="text-sm font-t3-semibold text-foreground">{gt`Turns`}</Text>
         <Text className="text-xs tabular-nums text-foreground-muted">

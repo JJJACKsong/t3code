@@ -29,6 +29,7 @@ export interface PhoneColors {
 }
 
 const HEX = /^#[\da-f]{6}$/iu;
+const FALLBACK_CHART_COLOR = "#6750a4";
 
 /** Themes other than the wallpaper palette name no container colors, so these come from their primary. */
 function containersOf(primary: string, dark: boolean) {
@@ -176,3 +177,27 @@ export const PHONE_RADII = {
   "--radius-2xl": 22,
   "--radius-3xl": 28,
 } as const;
+
+/** Parts of a chart, told apart by hue and lightness, all starting from the theme's own color. */
+export function phoneChartColors(primary: string, dark: boolean, count: number): readonly string[] {
+  const source = Hct.fromInt(argbFromHex(HEX.test(primary) ? primary : FALLBACK_CHART_COLOR));
+  const tones = dark ? [80, 62] : [42, 58];
+  return Array.from({ length: count }, (_, index) =>
+    hexFromArgb(
+      Hct.from(
+        (source.hue + (index * 360) / count) % 360,
+        Math.max(source.chroma, 36),
+        tones[index % 2]!,
+      ).toInt(),
+    ),
+  );
+}
+
+/** A gray as the theme's own color, as light or dark as it was. */
+export function tintedGray(gray: string, primary: string): string {
+  if (!HEX.test(primary)) return gray;
+  const source = Hct.fromInt(argbFromHex(primary));
+  return hexFromArgb(
+    Hct.from(source.hue, Math.min(source.chroma, 36), Hct.fromInt(argbFromHex(gray)).tone).toInt(),
+  );
+}
