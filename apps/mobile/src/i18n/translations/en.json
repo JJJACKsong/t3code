@@ -7925,5 +7925,9 @@
   "95ed84641b6776a0": "Attachment unavailable. Choose the file again.",
   "276d1ac63efe48f5": "Attachment upload failed. Your draft was kept. Try again.",
   "9b1d2322664df2d8": "Could not send. Check the room and retry this draft.",
-  "04cc8c241c47c990": "Wait for attachments to finish uploading, or remove failed uploads."
+  "04cc8c241c47c990": "Wait for attachments to finish uploading, or remove failed uploads.",
+  "42558e4258eb1462": "Linked task",
+  "71ccb8c8f4bf6f7d": "Current PR",
+  "7b0aa21dde485b57": "Open",
+  "d60b6b409d88cae5": "Merged"
 }

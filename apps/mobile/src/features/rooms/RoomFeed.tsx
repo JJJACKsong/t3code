@@ -5,6 +5,7 @@ import {
   prependRoomPage,
   ROOM_HISTORY_PAGE_SIZE,
   ROOM_READ_DELAY_MS,
+  roomLinkCards,
   roomDayBreaks,
   roomHistoryView,
   roomRequestKey,
@@ -30,7 +31,11 @@ import { useNavigation } from "@react-navigation/native";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSnapshot } from "@t3tools/contracts/room";
-import { useGT } from "gt-react-native";
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useThreadShells } from "../../state/entities";
+import { taskboardEnvironment } from "../../state/taskboard";
+import { useGT, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
@@ -172,6 +177,15 @@ function Timeline(
   const locale = useFormattingLocale();
   const time = useMessageTimeFormatter();
   const now = useNowMinuteMs(foreground);
+  const board = useAtomValue(taskboardEnvironment.snapshot(host));
+  const cards = roomLinkCards(
+    host,
+    view.items,
+    detail.seats,
+    useThreadShells(),
+    AsyncResult.getOrElse(board, () => null)?.tasks ?? [],
+    useMessages(),
+  );
   const dates = roomDayBreaks(view.items, new Date(now));
   const list = useRef<LegendListRef>(null);
   const navigation = useNavigation();
@@ -303,6 +317,7 @@ function Timeline(
           <AppText className="py-6 text-center text-foreground-muted">{gt`No messages yet.`}</AppText>
         }
         extraData={{
+          cards,
           approvals: props.approvals,
           dates,
           unread: view.unread,
@@ -347,6 +362,7 @@ function Timeline(
                 </View>
               ) : null}
               <RoomMessage
+                cards={cards.get(item.seq)}
                 host={host}
                 item={item}
                 actions={() => props.actions(item)}

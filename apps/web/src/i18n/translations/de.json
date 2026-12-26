@@ -13925,5 +13925,11 @@
   "fc8c94a03ab57122": "Kopplung geändert. Prüfe zuerst die andere Unterhaltung. Fehlt die Nachricht, bearbeite den Entwurf und sende ihn als neue Nachricht.",
   "5f06fe5822002a9a": "Verknüpfte Umgebungen sind deaktiviert. Prüfe die Einstellungen auf beiden Rechnern.",
   "67eafa0236074d1a": "Prüfe die Einstellungen der verknüpften Umgebung und versuche es erneut.",
-  "a1230a29c83f779b": "Zustellung unbestätigt. Prüfe vor dem erneuten Senden die andere Unterhaltung."
+  "a1230a29c83f779b": "Zustellung unbestätigt. Prüfe vor dem erneuten Senden die andere Unterhaltung.",
+  "d60b6b409d88cae5": "Zusammengeführt",
+  "5c1d2b6a4c2adc66": "Checks erfolgreich",
+  "157fff4c984665e4": "Checks fehlgeschlagen",
+  "0ebc3a7fd7185e43": "Checks ausstehend",
+  "42558e4258eb1462": "Verknüpfte Aufgabe",
+  "71ccb8c8f4bf6f7d": "Aktueller PR"
 }

@@ -1,3 +1,8 @@
+import { RegistryContext } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
 import {
   EnvironmentId,
   IsoDateTime,
@@ -301,7 +306,9 @@ it("renders image-only owner message without an empty text bubble and shows back
   const line = screen.getByTestId("room-unread").element();
   expect(
     Math.abs(
-      line.getBoundingClientRect().top - line.parentElement!.getBoundingClientRect().top - 12,
+      line.getBoundingClientRect().top -
+        screen.getByTestId("room-chat-scroll-container").element().getBoundingClientRect().top -
+        12,
     ),
   ).toBeLessThan(2);
   await screen.rerender(show("late", 25, fillerEntries));
@@ -544,7 +551,9 @@ it("reconnects across a disjoint window at the first unread", async () => {
   const line = screen.getByTestId("room-unread").element();
   expect(
     Math.abs(
-      line.getBoundingClientRect().top - line.parentElement!.getBoundingClientRect().top - 12,
+      line.getBoundingClientRect().top -
+        screen.getByTestId("room-chat-scroll-container").element().getBoundingClientRect().top -
+        12,
     ),
   ).toBeLessThan(2);
 });
@@ -650,3 +659,56 @@ it("does not fetch read pages for an unambiguous legacy post", async () => {
   ).toBe("2");
   expect(history).not.toHaveBeenCalled();
 });
+
+it.each([0, 24, 420, "search"] as const)(
+  "preserves the reading position when task cards arrive (offset in px or mode: %s)",
+  async (offset) => {
+    const tasks = [1, 2].map((id) => ({
+      id,
+      title: "Review " + id,
+      currentThreadId: LEAD_THREAD_ID,
+      status: "doing",
+    }));
+    const board = Atom.make<AsyncResult.AsyncResult<{ tasks: typeof tasks }>>(
+      AsyncResult.initial(),
+    );
+    using _snapshot = vi.spyOn(taskboardEnvironment, "snapshot").mockReturnValue(board as never);
+    const registry = AtomRegistry.make();
+    const detail = makeSnapshot({
+      entries: [...windowEnding(20, 20).entries, entry(21)],
+      latestSeq: 21,
+      ownerLastReadSeq: 21,
+    });
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>{conversation(detail)}</RegistryContext.Provider>,
+    );
+    const el = screen.getByTestId("room-chat-scroll-container").element();
+    const gap = () => el.scrollHeight - el.scrollTop - el.clientHeight;
+    await expect.element(screen.getByText("Event 21")).toBeVisible();
+    expect(gap()).toBeLessThanOrEqual(1);
+    if (offset === "search") {
+      await act(() =>
+        openThreadFind(scopedThreadKey({ environmentId: ENV_ID, threadId: LEAD_THREAD_ID })),
+      );
+      await expect.element(screen.getByRole("searchbox")).toBeVisible();
+      el.scrollTop = el.scrollHeight;
+    } else if (offset) {
+      el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -offset }));
+      el.scrollTop -= offset;
+    }
+    const before = el.scrollTop;
+    await act(() => registry.set(board, AsyncResult.success({ tasks })));
+    await expect.element(screen.getByText("Review 2")).toBeVisible();
+    if (offset) {
+      await expect.element(screen.getByRole("button", { name: "Back to bottom" })).toBeVisible();
+      expect(el.scrollTop).toBe(before);
+      if (offset === "search")
+        await userEvent.click(screen.getByRole("button", { name: "Close find" }));
+    } else {
+      await vi.waitFor(() => expect(gap()).toBeLessThanOrEqual(1));
+      expect(
+        screen.getByText("Event 21").element().getBoundingClientRect().bottom,
+      ).toBeLessThanOrEqual(el.getBoundingClientRect().bottom);
+    }
+  },
+);

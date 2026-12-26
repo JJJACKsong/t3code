@@ -1,9 +1,12 @@
-import { useNavigation } from "@react-navigation/native";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import {
   buildArtifactAssetResource,
   isImageArtifactRef,
   roomEntryTarget,
   roomMessageBody,
+  type RoomLinkCard,
   type RoomTimelineItem,
 } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -79,6 +82,7 @@ function Artifact(props: {
 }
 
 export function RoomMessage(props: {
+  cards: readonly RoomLinkCard[] | undefined;
   item: RoomTimelineItem;
   actions: () => void;
   seats: readonly ProjectRoomSeatView[];
@@ -86,6 +90,7 @@ export function RoomMessage(props: {
   time: string;
   preview: Preview;
 }) {
+  const navigation = useNavigation();
   const { item, seats } = props;
   const styles = useMarkdownPreviewStyles();
   const gt = useGT();
@@ -173,6 +178,32 @@ export function RoomMessage(props: {
               />
             )
           ) : null}
+          {props.cards?.map(({ target, label, title, status }) => (
+            <Pressable
+              key={"taskId" in target ? target.taskId : "pr"}
+              accessibilityRole="button"
+              accessibilityLabel={[label, title, status].join(", ")}
+              className="min-h-12 flex-row items-center gap-2 rounded-xl bg-card-alt px-3 py-2 active:opacity-70"
+              onPress={() => {
+                if ("taskId" in target) navigation.navigate("Taskboard", target);
+                else navigation.dispatch(StackActions.push("PullRequest", target));
+              }}
+            >
+              <SymbolView
+                name={"taskId" in target ? "square.grid.2x2" : PullRequestGlyph.pullRequest}
+                size={16}
+                tintColorClassName="accent-primary"
+              />
+              <View className="min-w-0 flex-1">
+                <AppText className="text-xs text-foreground-muted">
+                  {label} · {status}
+                </AppText>
+                <AppText numberOfLines={1} className="font-t3-medium text-foreground">
+                  {title}
+                </AppText>
+              </View>
+            </Pressable>
+          ))}
           {item.artifactRefs.map((file, index) => (
             <Artifact
               key={JSON.stringify([file.attachmentId, file.path, index])}

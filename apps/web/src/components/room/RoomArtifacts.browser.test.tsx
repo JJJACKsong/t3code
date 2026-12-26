@@ -1,3 +1,7 @@
+import { RegistryProvider } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
+import { environmentThreadShells } from "~/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSnapshot } from "@t3tools/contracts/room";
 import { expect, it, vi } from "vite-plus/test";
@@ -77,4 +81,103 @@ it("pages through available images in message order, skipping an unavailable thu
   await userEvent.click(page.getByRole("button", { name: "Previous media" }));
   await expect.poll(() => dialog.element().textContent).toContain("first.png");
   await userEvent.keyboard("{Escape}");
+});
+
+it("opens the room task and the remote PR from the latest member message", async () => {
+  const host = EnvironmentId.make("room-host");
+  const remote = EnvironmentId.make("remote");
+  const threadId = ThreadId.make("author");
+  const detail = {
+    room: { id: "cards", leadThreadId: "lead", whiteboard: "", ownerLastReadSeq: 2 },
+    seats: [{ seatId: "seat", name: "Mira", environmentId: remote, threadId }],
+    pendingRequests: [],
+    latestSeq: 2,
+    entries: ["I found the issue in the file preview.", "The fix is ready for review."].map(
+      (text, index) => ({
+        id: String(index),
+        seq: index + 1,
+        kind: "agent_post",
+        visibility: "room",
+        fromSeatId: "seat",
+        fromHandle: "mira",
+        toHandles: [],
+        text,
+        sourceThreadId: threadId,
+        sourceRunId: null,
+        createdAt: "2026-12-23T01:00:00Z",
+      }),
+    ),
+  } as unknown as ProjectRoomSnapshot;
+  const link = {
+    number: 42,
+    repository: "studio/editor",
+    host: "github.com",
+    source: "agent",
+    stack: null,
+    snapshot: {
+      title: "Keep file previews within the chat window",
+      state: "open",
+      checksState: "passing",
+    },
+  };
+  const task = {
+    id: 7,
+    currentThreadId: threadId,
+    status: "doing",
+    title: "Fix file previews on narrow screens",
+  };
+  using _threads = vi
+    .spyOn(environmentThreadShells.threadShellsAtom, "read")
+    .mockReturnValue([
+      { id: threadId, environmentId: remote, projectId: "editor", pullRequests: [link] },
+    ] as never);
+  await using screen = await render(
+    <RegistryProvider
+      initialValues={[
+        [
+          taskboardEnvironment.snapshot(host),
+          AsyncResult.success({ tasks: [task] }),
+          { skipInitialRun: true },
+        ],
+      ]}
+    >
+      <div className="h-screen bg-background p-4">
+        <RoomGroupChatView
+          environmentId={host}
+          detail={detail}
+          canOperate={false}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </RegistryProvider>,
+  );
+  const board = screen.getByRole("button", { name: /Linked task.*In progress/ });
+  const pr = screen.getByRole("button", { name: /Current PR.*Checks passing/ });
+  await expect.element(board).toBeVisible();
+  await expect.element(pr).toBeVisible();
+  for (const card of [board, pr])
+    expect(card.element().closest("[data-room-seq]")?.getAttribute("data-room-seq")).toBe("2");
+  for (const width of [900, 390]) {
+    await page.viewport(width, 440);
+    for (const card of [board, pr])
+      expect(card.element().getBoundingClientRect().right).toBeLessThanOrEqual(width);
+  }
+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  await userEvent.click(board);
+  expect(navigate).toHaveBeenCalledWith(
+    expect.objectContaining({ to: "/board", search: { env: host, taskId: 7 } }),
+  );
+  await userEvent.click(pr);
+  expect(navigate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      to: "/pull-requests",
+      search: expect.objectContaining({
+        selectedEnvironmentId: remote,
+        selectedProjectId: "editor",
+        selectedHost: link.host,
+        repository: link.repository,
+        number: 42,
+      }),
+    }),
+  );
 });
