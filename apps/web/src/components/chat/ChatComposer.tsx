@@ -162,6 +162,8 @@ import {
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
+  saveRoomSend,
+  settleRoomSend,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
@@ -306,7 +308,14 @@ import {
 } from "./ExpandedImagePreview";
 import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
-import type { RoomReply } from "@t3tools/client-runtime/room-inbox";
+import {
+  roomSendAttempt,
+  savedRoomRequest,
+  beginRoomSend,
+  isRoomSending,
+  retryAfterRoomMismatch,
+  type RoomReply,
+} from "@t3tools/client-runtime/room-inbox";
 import { useRoomRecipient } from "../room/useRoomRecipient";
 import { roomsEnvironment } from "../../state/rooms";
 import {
@@ -685,7 +694,6 @@ const LazyComposerAddProviderDialog = lazy(() =>
 );
 
 // The same draft can outlive the mounted editor or be visible in a second pane.
-const pendingRoomSends = new Set<string>();
 
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
@@ -3076,7 +3084,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       toastManager.add({ type: "warning", title: gt`Choose a recipient` });
       return false;
     }
-    if (!activePendingProgress && pendingRoomSends.has(composerDraftTargetKey)) {
+    if (!activePendingProgress && isRoomSending(composerDraftTargetKey)) {
       event?.preventDefault();
       toastManager.add({ type: "info", title: gt`Sending…` });
       return false;
@@ -3293,13 +3301,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         event?.preventDefault();
         const draftImages = [...composerImagesRef.current];
         const draftFiles = [...composerFilesRef.current];
+        const roomDraft = getComposerDraft(composerDraftTarget) ?? undefined;
+        const replay = roomDraft?.roomSend;
         const directAttachments =
-          draftImages.length === 0 && draftFiles.length === 0
+          savedRoomRequest(roomDraft, activeRoom.roomId, targetSeat.seatId)?.payload ??
+          (draftImages.length === 0 && draftFiles.length === 0
             ? []
             : getUploadedAttachments({
                 environmentId,
                 images: [...draftImages, ...draftFiles],
-              });
+              }));
         if (directAttachments === null) {
           toastManager.add({
             type: "warning",
@@ -3309,31 +3320,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         const directText = promptRef.current;
         const explicitMode = dispatchMode === "queue" ? "queue" : undefined;
-        const clientRequestId = `web_room_send:${activeRoom.roomId}:${targetSeat.seatId}:${randomUUID()}`;
+        const messageText = roomRecipient.reply
+          ? `> ${roomRecipient.reply.name}: ${roomRecipient.reply.quote}\n\n${directText}`
+          : directText;
+        const attempt = roomSendAttempt(
+          replay,
+          {
+            roomId: activeRoom.roomId,
+            seatId: targetSeat.seatId,
+            text: messageText,
+            version: roomDraft?.roomVersion,
+            dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
+            payload: directAttachments,
+          },
+          randomUUID,
+        );
+        const clientRequestId = attempt.id;
+        const finish = beginRoomSend(composerDraftTargetKey);
+        if (!finish) return false;
+        if (!saveRoomSend(composerDraftTarget, attempt)) {
+          finish();
+          toastManager.add({ type: "error", title: m(msg("Failed to send message.")) });
+          return true;
+        }
         const recipientChoice = roomRecipient.beginSend();
         const onDirectSendSuccess = () => {
-          // An acknowledgement may arrive after navigation, an edit or a different @selection.
-          const stillOwnsDraft =
+          const settled = settleRoomSend(composerDraftTarget, clientRequestId);
+          if (
+            settled &&
             composerMountedRef.current &&
             composerDraftTargetKeyRef.current === composerDraftTargetKey &&
-            attachmentTargetKeyRef.current === attachmentTargetKey &&
-            currentRoomSendTargetKey() === roomSendTargetKey &&
-            recipientChoice.isCurrent();
-          if (stillOwnsDraft && getComposerDraft(composerDraftTarget)?.prompt === directText) {
-            setComposerDraftPrompt(composerDraftTarget, "");
-            if (promptRef.current === directText) {
-              promptRef.current = "";
-              setComposerCursor(0);
-            }
+            recipientChoice.isCurrent()
+          ) {
+            promptRef.current = "";
+            setComposerCursor(0);
             recipientChoice.settle();
-          }
-          if (stillOwnsDraft) {
-            for (const img of draftImages) {
-              removeComposerDraftImage(attachmentDraftTarget, img.id);
-            }
-            for (const file of draftFiles) {
-              removeComposerDraftFile(attachmentDraftTarget, file.id);
-            }
           }
           toastManager.add({
             type: "info",
@@ -3341,6 +3362,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           });
         };
         const onDirectSendFailure = (failureCause: unknown) => {
+          const retry = retryAfterRoomMismatch(attempt, failureCause, randomUUID);
+          if (
+            retry !== attempt &&
+            getComposerDraft(composerDraftTarget)?.roomSend?.id === attempt.id
+          )
+            saveRoomSend(composerDraftTarget, retry);
           const detailMessage =
             failureCause instanceof Error
               ? failureCause.message
@@ -3350,23 +3377,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           toastManager.add({
             type: "error",
             title: m(msg("Failed to send message.")),
-            ...(detailMessage.trim().length > 0 ? { description: detailMessage.trim() } : {}),
+            ...(attempt.payload.length > 0 && retry === attempt
+              ? {
+                  description: gt`Delivery is unconfirmed. Check the conversation first. If the upload expired and the message did not arrive, remove the attachment, add it again, and resend.`,
+                }
+              : detailMessage.trim().length > 0
+                ? { description: detailMessage.trim() }
+                : {}),
           });
         };
         // Route room direct sends through projectRoom.sendSeat so both local and remote seats
         // (and group-chat sends to @lead) record an owner bubble without duplicating into delta.
-        pendingRoomSends.add(composerDraftTargetKey);
+
         setSendingRoomDrafts((prev) => new Set(prev).add(composerDraftTargetKey));
         void sendRoomSeat({
           environmentId,
           input: {
             roomId: activeRoom.roomId,
             seatId: targetSeat.seatId,
-            text: roomRecipient.reply
-              ? `> ${roomRecipient.reply.name}: ${roomRecipient.reply.quote}\n\n${directText}`
-              : directText,
-            ...(directAttachments.length > 0 ? { attachments: directAttachments } : {}),
-            dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
+            text: attempt.text,
+            ...(attempt.payload.length > 0 ? { attachments: attempt.payload } : {}),
+            dispatchMode: attempt.dispatchMode ?? "auto",
             clientRequestId,
           },
         })
@@ -3375,7 +3406,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             else onDirectSendFailure(squashAtomCommandFailure(result));
           }, onDirectSendFailure)
           .finally(() => {
-            pendingRoomSends.delete(composerDraftTargetKey);
+            finish();
             setSendingRoomDrafts((prev) => {
               const next = new Set(prev);
               next.delete(composerDraftTargetKey);

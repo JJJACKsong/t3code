@@ -206,6 +206,9 @@ import {
   type ComposerDraft,
   findNewTaskDraftKeys,
   flushComposerDrafts,
+  prepareRoomSend,
+  sendRoomDraft,
+  settleRoomSend,
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
@@ -1854,6 +1857,91 @@ describe("mobile composer drafts", () => {
       [`${retainedEnvironmentId}:thread-local`]: DRAFT,
       "new-task:local-draft": localDraft,
     });
+  });
+
+  it("restores an unacknowledged room send from disk before retrying", async () => {
+    const key = "environment-1:thread-1";
+    setComposerDraftText(key, "retry");
+    const first = await prepareRoomSend(key, "r", "s");
+    const saved = decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument()));
+    appAtomRegistry.set(composerDraftsAtom, saved.drafts);
+    expect(await prepareRoomSend(key, "r", "s")).toEqual(first);
+    expect((await prepareRoomSend(key, "r", "other")).id).not.toBe(first.id);
+    setComposerDraftText(key, "");
+    setComposerDraftText(key, "retry");
+    expect((await prepareRoomSend(key, "r", "s")).id).not.toBe(first.id);
+  });
+
+  it("replays uploaded mobile images after reload and invalidates sends on attachment edits", async () => {
+    const key = "environment-1:thread-1";
+    const image = {
+      id: "photo",
+      type: "image" as const,
+      name: "a.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+      dataUrl: "data:image/png;base64,YWJj",
+      previewUri: "file:///photo.png",
+      uploadedAttachmentId: "old",
+      uploadEnvironmentId: EnvironmentId.make("environment-1"),
+    };
+    setComposerDraftText(key, "hello");
+    appendComposerDraftAttachments(key, [image]);
+    const first = await prepareRoomSend(key, "r", "s");
+    expect(first.payload[0]?.id).toBe("old");
+    appAtomRegistry.set(composerDraftsAtom, {});
+    resetComposerDraftsLoadState();
+    await waitForComposerDraftsLoaded();
+    setComposerDraftAttachmentUpload(key, { ...image, uploadedAttachmentId: "new" });
+    expect(await prepareRoomSend(key, "r", "s")).toEqual(first);
+    replaceComposerDraftAttachments(key, [image, { ...image, id: "other" }]);
+    expect(await settleRoomSend(key, first.id)).toBe(false);
+    const second = await prepareRoomSend(key, "r", "s");
+    replaceComposerDraftAttachments(key, [{ ...image, id: "other" }, image]);
+    expect(await settleRoomSend(key, second.id)).toBe(false);
+    const reordered = await prepareRoomSend(key, "r", "s");
+    expect(reordered.version).not.toBe(second.version);
+    replaceComposerDraftAttachments(key, [image]);
+    expect(await settleRoomSend(key, reordered.id)).toBe(false);
+    expect((await prepareRoomSend(key, "r", "s")).id).not.toBe(first.id);
+  });
+
+  it("keeps the original request if settling fails and ignores late acknowledgements", async () => {
+    const key = "env:thread";
+    setComposerDraftText(key, "same");
+    const first = await prepareRoomSend(key, "r", "s");
+    composerDraftFileMocks.setWriteError(new Error("full"));
+    await expect(settleRoomSend(key, first.id)).rejects.toBeDefined();
+    composerDraftFileMocks.setWriteError(null);
+    expect(await prepareRoomSend(key, "r", "s")).toEqual(first);
+    setComposerDraftText(key, "");
+    setComposerDraftText(key, "same");
+    await settleRoomSend(key, first.id);
+    expect(getComposerDraftSnapshot(key).text).toBe("same");
+    const next = await prepareRoomSend(key, "r", "s");
+    expect(next.id).not.toBe(first.id);
+    await settleRoomSend(key, next.id);
+    expect(getComposerDraftSnapshot(key).text).toBe("");
+  });
+
+  it("sends once on rapid taps and waits for another tap after a mismatch", async () => {
+    const key = "env:rapid";
+    setComposerDraftText(key, "text");
+    const conflict = { requestMismatch: true };
+    const deliver = vi.fn(async (_attempt: { id: string }) => {
+      throw conflict;
+    });
+    const first = sendRoomDraft(key, "r", "s", deliver);
+    await sendRoomDraft(key, "r", "s", deliver);
+    await expect(first).rejects.toBe(conflict);
+    expect(deliver).toHaveBeenCalledOnce();
+    const saved = getComposerDraftSnapshot(key);
+    expect(saved.text).toBe("text");
+    expect(saved.roomSend?.id).not.toBe(deliver.mock.calls[0]?.[0].id);
+    const sent = vi.fn(async () => {});
+    await sendRoomDraft(key, "r", "s", sent);
+    expect(sent).toHaveBeenCalledWith(saved.roomSend);
+    expect(getComposerDraftSnapshot(key).text).toBe("");
   });
 
   it("lands a still-debounced draft write when flushed", async () => {

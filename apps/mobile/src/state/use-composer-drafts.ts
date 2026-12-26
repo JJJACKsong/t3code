@@ -1,3 +1,12 @@
+import {
+  RoomSendAttempt,
+  beginRoomSend,
+  roomSendAttempt,
+  savedRoomRequest,
+  ownsRoomSend,
+  editRoomDraft,
+  retryAfterRoomMismatch,
+} from "@t3tools/client-runtime/room-inbox";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
@@ -472,7 +481,7 @@ export function insertComposerDraftContext(
     if (!nextDraft) return current;
     inserted = true;
     removed = draft.attachments.filter((attachment) => !nextDraft.attachments.includes(attachment));
-    return { ...current, [draftKey]: nextDraft };
+    return { ...current, [draftKey]: { ...nextDraft, ...editRoomDraft(draft, newDraftId) } };
   });
   scheduleUnusedComposerAttachmentCleanup(inserted ? removed : (content.attachments ?? []));
   return inserted;
@@ -519,6 +528,8 @@ export class ComposerDraftPersistenceError extends Schema.TaggedError<ComposerDr
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
 
 export interface ComposerDraft {
+  readonly roomVersion?: string | undefined;
+  readonly roomSend?: RoomSendAttempt | undefined;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
@@ -597,6 +608,8 @@ const PersistedComposerContextSchema = Schema.Struct({
 });
 
 const ComposerDraftSchema = Schema.Struct({
+  roomVersion: Schema.optional(Schema.String),
+  roomSend: ForwardCompatibleOptional(RoomSendAttempt),
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
@@ -1614,6 +1627,99 @@ export function setStickyComposerModelSelection(modelSelection: ModelSelection):
   schedulePersistComposerState();
 }
 
+export async function sendRoomDraft(
+  key: string,
+  roomId: string,
+  seatId: string,
+  deliver: (attempt: RoomSendAttempt) => Promise<void>,
+) {
+  const finish = beginRoomSend(key);
+  if (!finish) return;
+  try {
+    const attempt = await prepareRoomSend(key, roomId, seatId);
+    try {
+      await deliver(attempt);
+    } catch (error) {
+      updateRoomSend(key, attempt.id, error);
+      throw error;
+    }
+    await settleRoomSend(key, attempt.id);
+  } finally {
+    finish();
+  }
+}
+
+export async function prepareRoomSend(draftKey: string, roomId: string, seatId: string) {
+  const draft = getComposerDraftSnapshot(draftKey);
+  const attempt = roomSendAttempt(
+    draft.roomSend,
+    {
+      roomId,
+      seatId,
+      version: draft.roomVersion,
+      text: draft.text,
+      payload:
+        savedRoomRequest(draft, roomId, seatId)?.payload ??
+        draft.attachments.map((a) => {
+          if (!a.uploadedAttachmentId) throw new Error("Attachments are not ready");
+          const fields = {
+            id: a.uploadedAttachmentId,
+            name: a.name,
+            mimeType: a.mimeType,
+            sizeBytes: a.sizeBytes,
+          };
+          return a.type === "image"
+            ? { ...fields, type: "image" as const, source: a.source }
+            : { ...fields, type: "file" as const, source: a.source };
+        }),
+    },
+    newDraftId,
+  );
+  updateComposerDrafts((current) =>
+    withComposerDraft(current, draftKey, {
+      ...draft,
+      roomVersion: attempt.version,
+      roomSend: attempt,
+    }),
+  );
+  await flushComposerDrafts();
+  return attempt;
+}
+
+export function updateRoomSend(key: string, id: string, failure?: unknown) {
+  updateComposerDrafts((current) => {
+    const draft = current[key];
+    return draft?.roomSend?.id === id
+      ? withComposerDraft(current, key, {
+          ...draft,
+          ...(failure === undefined
+            ? editRoomDraft(draft, newDraftId)
+            : { roomSend: retryAfterRoomMismatch(draft.roomSend, failure, newDraftId) }),
+        })
+      : current;
+  });
+}
+export async function settleRoomSend(key: string, id: string) {
+  const saved = await persistenceQueue.run(loadPersistedComposerState);
+  const draft = getComposerDraftSnapshot(key);
+  if (
+    !draft.roomVersion ||
+    !ownsRoomSend(saved.drafts[key], id, draft.roomVersion) ||
+    !ownsRoomSend(draft, id, draft.roomVersion)
+  )
+    return false;
+  updateComposerDrafts((current) => clearComposerDraftContentState(current, key));
+  const cleared = appAtomRegistry.get(composerDraftsAtom)[key];
+  try {
+    await flushComposerDrafts();
+  } catch (error) {
+    updateComposerDrafts((current) =>
+      current[key] === cleared ? withComposerDraft(current, key, draft) : current,
+    );
+    throw error;
+  }
+  return true;
+}
 export function setComposerDraftText(draftKey: string, value: string): void {
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
@@ -1621,7 +1727,11 @@ export function setComposerDraftText(draftKey: string, value: string): void {
     const context = referencedComposerContext(value, existing.context);
     const draft = withReferencedContextFiles(existing, value, context);
     removed = existing.attachments.filter((attachment) => !draft.attachments.includes(attachment));
-    return withComposerDraft(current, draftKey, draft);
+    return withComposerDraft(
+      current,
+      draftKey,
+      existing.text === value ? draft : { ...draft, ...editRoomDraft(existing, newDraftId) },
+    );
   });
   scheduleUnusedComposerAttachmentCleanup(removed);
 }
@@ -1646,6 +1756,7 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
       ...current,
       [draftKey]: {
         ...existing,
+        ...editRoomDraft(existing, newDraftId),
         text: `${existing.text}${value}`,
       },
     };
@@ -1741,7 +1852,11 @@ export function appendComposerDraftAttachments(
     if (accepted.length === 0 || (options?.allOrNothing && rejected.length > 0)) {
       return current;
     }
-    let draft = { ...existing, attachments: [...existing.attachments, ...accepted] };
+    let draft = {
+      ...existing,
+      ...editRoomDraft(existing, newDraftId),
+      attachments: [...existing.attachments, ...accepted],
+    };
     const referenced = accepted.filter(needsReference);
     if (referenced.length > 0) {
       const records = referenced.map((attachment) => attachmentContextRecord(attachment));
@@ -1791,6 +1906,7 @@ export function replaceComposerDraftAttachments(
     );
     const draft = {
       ...existing,
+      ...editRoomDraft(existing, newDraftId),
       text,
       context: referencedComposerContext(text, existing.context),
       attachments,
@@ -1816,6 +1932,7 @@ export function removeComposerDraftAttachment(draftKey: string, imageId: string)
     );
     const draft = {
       ...existing,
+      ...editRoomDraft(existing, newDraftId),
       text,
       context: referencedComposerContext(text, existing.context),
       attachments: existing.attachments.filter((image) => image.id !== imageId),
@@ -2001,6 +2118,8 @@ export function clearComposerDraftContentState(
     return current;
   }
   const {
+    roomVersion: _roomVersion,
+    roomSend: _roomSend,
     importedShareIds: _importedShareIds,
     context: _context,
     modelSelection,
@@ -2535,6 +2654,13 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
     ensureComposerDraftsLoaded();
   }, []);
   return settings;
+}
+
+const roomSendAtom = Atom.family((key: string | null) =>
+  Atom.make((get) => (key ? get(composerDraftAtom(key)).roomSend : undefined)),
+);
+export function usePendingRoomSend(key: string | null) {
+  return useAtomValue(roomSendAtom(key));
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {

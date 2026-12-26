@@ -277,6 +277,7 @@ export const ProjectRoomEntry = Schema.Struct({
   proposedWakeHandles: Schema.Array(Schema.String),
   proposalApprovedAt: Schema.NullOr(IsoDateTime),
   visibility: RoomVisibility,
+  sourceEnvironmentId: Schema.optional(EnvironmentId),
   sourceThreadId: Schema.NullOr(ThreadId),
   sourceRunId: Schema.NullOr(RunId),
   runStatus: Schema.NullOr(RoomRunStatus),
@@ -482,6 +483,7 @@ export const ProjectRoomMarkOwnerReadInput = Schema.Struct({
 export type ProjectRoomMarkOwnerReadInput = typeof ProjectRoomMarkOwnerReadInput.Type;
 
 export const ProjectRoomPostMessageInput = Schema.Struct({
+  clientRequestId: Schema.optional(Schema.String),
   roomId: RoomId,
   text: TrimmedNonEmptyString.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
@@ -621,6 +623,7 @@ export const ProjectRoomHandoffSeatResult = Schema.Struct({
 export type ProjectRoomHandoffSeatResult = typeof ProjectRoomHandoffSeatResult.Type;
 
 export class ProjectRoomError extends Schema.TaggedError<ProjectRoomError>()("ProjectRoomError", {
+  requestMismatch: Schema.optional(Schema.Boolean),
   code: Schema.Literals([
     "not_found",
     "conflict",

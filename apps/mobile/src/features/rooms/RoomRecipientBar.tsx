@@ -1,5 +1,5 @@
 import type { ProjectRoomSeatView, RoomSeatId } from "@t3tools/contracts/room";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -9,6 +9,7 @@ import { cn } from "../../lib/cn";
 import { formatMobileRecipientBadge, resolveRoomDirectSendTarget } from "./roomInboxModel";
 
 export function RoomRecipientBar(props: {
+  readonly activeEnvironmentId: EnvironmentId;
   readonly activeThreadId: ThreadId;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
   readonly selectedSeatId: RoomSeatId | null;
@@ -20,11 +21,16 @@ export function RoomRecipientBar(props: {
   if (props.seats.length <= 1) return null;
 
   const activeTarget = resolveRoomDirectSendTarget({
+    activeEnvironmentId: props.activeEnvironmentId,
     activeThreadId: props.activeThreadId,
     seats: props.seats,
     selectedSeatId: props.selectedSeatId,
   });
-  const activeSeat = props.seats.find((seat) => seat.threadId === props.activeThreadId) ?? null;
+  const activeSeat =
+    props.seats.find(
+      (seat) =>
+        seat.threadId === props.activeThreadId && seat.environmentId === props.activeEnvironmentId,
+    ) ?? null;
 
   return (
     <View testID="mobile-room-recipient-bar" className="gap-1 pb-1.5">
@@ -45,7 +51,7 @@ export function RoomRecipientBar(props: {
           <AppText className="text-3xs font-t3-medium text-foreground-muted">{gt`Send to`}</AppText>
           {props.seats.map((seat) => {
             const isSelected = activeTarget?.seatId === seat.seatId;
-            const isCurrentThread = seat.threadId === props.activeThreadId;
+            const isCurrentThread = seat === activeSeat;
             const isOffline = seat.environmentStatus === "offline";
             const label =
               seat.role === "lead"

@@ -19,6 +19,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.ts";
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
+  roomSendAttempt,
+  beginRoomSend,
+  retryAfterRoomMismatch,
+  ownsRoomSend,
   firstRoomUnread,
   roomDayBreaks,
   filterRoomCards,
@@ -626,3 +630,66 @@ describe("projectRoomCards", () => {
 
 // Keep RoomHandle import referenced for strict contract sanity check.
 void RoomHandle.make("lead");
+
+it("reuses a persisted room request only for the same unsent draft", () => {
+  const input = { roomId: "r", seatId: "s", text: "hello", version: "first" };
+  const first = roomSendAttempt(undefined, input, () => "one");
+  const saved = JSON.parse(JSON.stringify(first));
+  expect(roomSendAttempt(saved, input, () => "two")).toEqual(first);
+  for (const change of [
+    { text: "edit", version: "edited" },
+    { seatId: "other" },
+    { version: "new-attachment" },
+    { roomId: "other" },
+  ]) {
+    expect(roomSendAttempt(saved, { ...input, ...change }, () => "two").id).not.toBe(first.id);
+  }
+  expect(roomSendAttempt(undefined, input, () => "two").id).not.toBe(first.id);
+});
+
+it("allows only one in-flight room send and replaces a rejected id only on mismatch", () => {
+  const finish = beginRoomSend("draft");
+  expect(beginRoomSend("draft")).toBeNull();
+  finish?.();
+  const second = beginRoomSend("draft");
+  expect(second).not.toBeNull();
+  second?.();
+  const attempt = roomSendAttempt(
+    undefined,
+    { roomId: "r", seatId: "s", text: "same", version: "one" },
+    () => "first",
+  );
+  expect(
+    ownsRoomSend({ roomSend: attempt, roomVersion: "other" }, attempt.id, attempt.version),
+  ).toBe(false);
+  expect(retryAfterRoomMismatch(attempt, { code: "conflict" }, () => "next")).toBe(attempt);
+  expect(retryAfterRoomMismatch(attempt, { requestMismatch: true }, () => "next")).toEqual({
+    ...attempt,
+    id: "room_send:next",
+  });
+});
+
+it("replays the original uploaded image after a refresh", () => {
+  const image = {
+    id: "original",
+    type: "image" as const,
+    name: "a.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+  };
+  const input = {
+    roomId: "r",
+    seatId: "s",
+    version: "v1",
+    text: "hello",
+    attachments: ["local"],
+    payload: [image],
+  };
+  const first = roomSendAttempt(undefined, input, () => "one");
+  const retry = roomSendAttempt(
+    JSON.parse(JSON.stringify(first)),
+    { ...input, payload: [{ ...image, id: "reuploaded" }] },
+    () => "two",
+  );
+  expect(retry).toEqual(first);
+});

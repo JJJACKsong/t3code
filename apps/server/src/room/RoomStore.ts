@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS project_room_entries (
   inject_to_delta INTEGER,
   artifact_refs_json TEXT,
   client_request_id TEXT,
+  request_digest TEXT,
   text TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -347,6 +348,8 @@ export interface RemoteSeatBinding {
 }
 
 interface EntryRow {
+  readonly source_environment_id?: string | null;
+  readonly request_digest?: string | null;
   readonly seq: number;
   readonly id: string;
   readonly room_id: string;
@@ -580,6 +583,9 @@ function mapEntry(row: EntryRow): ProjectRoomEntry {
     proposalApprovedAt:
       row.proposal_approved_at === null ? null : (row.proposal_approved_at as IsoDateTime),
     visibility: row.visibility as RoomVisibility,
+    ...(row.source_environment_id
+      ? { sourceEnvironmentId: row.source_environment_id as EnvironmentId }
+      : {}),
     sourceThreadId: row.source_thread_id === null ? null : (row.source_thread_id as ThreadId),
     sourceRunId: row.source_run_id === null ? null : (row.source_run_id as RunId),
     runStatus: row.run_status === null ? null : (row.run_status as RoomRunStatus),
@@ -654,6 +660,7 @@ export interface AppendRoomEntryInput {
   readonly runStatus?: RoomRunStatus | null;
   readonly injectToDelta?: boolean | undefined;
   readonly artifactRefs?: ReadonlyArray<ProjectRoomArtifactRef> | undefined;
+  readonly requestDigest?: string | undefined;
   readonly clientRequestId?: string | undefined;
   readonly text: string;
   readonly now: IsoDateTime;
@@ -829,7 +836,10 @@ export interface RoomStoreShape {
   readonly findEntryByClientRequestId: (
     roomId: RoomId,
     clientRequestId: string,
-  ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
+  ) => Effect.Effect<
+    (ProjectRoomEntry & { requestDigest?: string | null | undefined }) | null,
+    ProjectRoomError
+  >;
   /** Idempotent write for `turn_summary` keyed by `(roomId, sourceEnvironmentId, sourceThreadId, sourceRunId)`. Returns `null` if duplicate. */
   readonly appendTurnSummaryOnce: (
     input: Omit<AppendRoomEntryInput, "kind"> & {
@@ -1313,6 +1323,8 @@ export function makeRoomStoreFromDatabase(
   if (!entryColumns.has("artifact_refs_json")) {
     db.exec("ALTER TABLE project_room_entries ADD COLUMN artifact_refs_json TEXT;");
   }
+  if (!entryColumns.has("request_digest"))
+    db.exec("ALTER TABLE project_room_entries ADD COLUMN request_digest TEXT;");
   if (!entryColumns.has("client_request_id")) {
     db.exec("ALTER TABLE project_room_entries ADD COLUMN client_request_id TEXT;");
   }
@@ -2182,8 +2194,8 @@ export function makeRoomStoreFromDatabase(
                 id, room_id, kind, from_seat_id, from_handle, to_handles_json,
                 woken_handles_json, proposed_wake_handles_json, visibility,
                 source_thread_id, source_run_id, run_status, inject_to_delta,
-                artifact_refs_json, client_request_id, text, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                artifact_refs_json, client_request_id, request_digest, text, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               RETURNING *`,
           )
           .get(
@@ -2204,6 +2216,7 @@ export function makeRoomStoreFromDatabase(
               ? JSON.stringify(input.artifactRefs)
               : null,
             input.clientRequestId ?? null,
+            input.requestDigest ?? null,
             input.text,
             input.now,
           ) as unknown as EntryRow;
@@ -2266,7 +2279,7 @@ export function makeRoomStoreFromDatabase(
             "SELECT * FROM project_room_entries WHERE room_id = ? AND client_request_id = ? LIMIT 1",
           )
           .get(roomId, clientRequestId) as EntryRow | undefined;
-        return row ? mapEntry(row) : null;
+        return row ? { ...mapEntry(row), requestDigest: row.request_digest } : null;
       }),
 
     appendTurnSummaryOnce: Effect.fn("RoomStore.appendTurnSummaryOnce")(function* (input) {
