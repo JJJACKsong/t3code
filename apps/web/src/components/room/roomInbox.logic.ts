@@ -3,7 +3,6 @@ import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
 export {
   countOwnerUnreadSummaries,
   isImageArtifactRef,
-  projectSidebarRoomGrouping,
   promptContainsRoomMention,
   resolveRoomDirectSendTarget,
   selectRunningSeats,
@@ -13,7 +12,6 @@ export {
   type RoomTimelineBubbleItem,
   type RoomTimelineItem,
   type RoomTimelineSystemItem,
-  type SidebarRoomGroupingProjection,
 } from "@t3tools/client-runtime/room-inbox";
 
 /** Seats that need a look because their run broke. */

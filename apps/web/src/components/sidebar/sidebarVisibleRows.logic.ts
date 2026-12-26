@@ -1,4 +1,3 @@
-import type { RoomId } from "@t3tools/contracts/room";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
@@ -15,6 +14,16 @@ import {
   type SidebarAttentionGroup,
   type SidebarAttentionRow,
 } from "./sidebarAttention.logic";
+import {
+  sidebarRoomRowId,
+  sidebarRoomSeats,
+  sidebarSeatRowId,
+  type SidebarRoom,
+  type SidebarRoomSeat,
+} from "./sidebarRooms.logic";
+
+/** Rooms listed before the rest wait behind "Show more". */
+const ROOM_PREVIEW_COUNT = 5;
 
 export interface SidebarProjectFolderRows {
   readonly group: SidebarProjectSnapshot;
@@ -32,38 +41,29 @@ export interface SidebarVisibleThreadRow {
   readonly folderKey?: string;
   /** A default-sidebar folder row, which a drag cannot move. */
   readonly pinnedInFolder?: true;
-  /** The room the row is a seat of. Its lead heads the room and is never one of its seats. */
-  readonly seatOf?: RoomId;
 }
 
 /** One line of the sidebar. The list draws these in order and the keyboard walks the same list. */
 export type SidebarVisibleRow =
   | SidebarVisibleThreadRow
-  | { readonly kind: "label"; readonly label: SidebarAttentionGroup | "folders" | "activity" }
+  | {
+      readonly kind: "label";
+      readonly label: SidebarAttentionGroup | "rooms" | "folders" | "activity";
+    }
   /** A thread among those that wait, run or just finished. An open folder can list it again. */
   | { readonly kind: "attention"; readonly row: SidebarAttentionRow }
   /** Names the machines whose threads may be waiting unseen. */
   | { readonly kind: "unreachable" }
+  /** A room, which stands for its lead. */
+  | { readonly kind: "room"; readonly room: SidebarRoom; readonly expanded: boolean }
+  /** A member under its room. */
+  | { readonly kind: "seat"; readonly room: SidebarRoom; readonly seat: SidebarRoomSeat }
+  | { readonly kind: "rooms-more"; readonly hiddenCount: number; readonly showsAll: boolean }
   | { readonly kind: "hybrid-folder"; readonly folder: HybridProjectFolder; collapsed: boolean }
   | { readonly kind: "project-folder"; readonly folder: SidebarProjectFolderRows }
   | { readonly kind: "project-folder-more"; readonly folder: SidebarProjectFolderRows }
   | { readonly kind: "group"; readonly key: string; readonly section: SidebarSection }
-  | {
-      readonly kind: "room";
-      readonly roomId: RoomId;
-      readonly leadKey: string;
-      /** The lead's row the room hangs under. */
-      readonly parentRowId: string;
-      readonly expanded: boolean;
-    }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
-
-export interface SidebarVisibleRoom {
-  readonly roomId: RoomId;
-  readonly leadKey: string;
-  readonly seatKeys: readonly string[];
-  readonly expanded: boolean;
-}
 
 interface SidebarVisibleRowsInput {
   /** What waits, runs or just finished. `items` hides these threads from the lists below. */
@@ -72,11 +72,11 @@ interface SidebarVisibleRowsInput {
   readonly unreachable: boolean;
   /** Pinned, active and shelf rows, in drag order. */
   readonly items: readonly SidebarListItem[];
-  /** Threads the open sections list. A room folds its seats only under a listed lead. */
-  readonly listedKeys: Pick<ReadonlySet<string>, "has">;
-  readonly sectionByKey: ReadonlyMap<string, SidebarSection>;
   readonly routeKey: string | null;
-  readonly rooms: readonly SidebarVisibleRoom[];
+  /** In list order. */
+  readonly rooms: readonly SidebarRoom[];
+  readonly expandedRoomKeys: ReadonlySet<string>;
+  readonly showsAllRooms: boolean;
   /** Set in the default sidebar, which lists project folders above the rest. */
   readonly hybridFolders:
     | readonly { readonly folder: HybridProjectFolder; collapsed: boolean }[]
@@ -85,22 +85,60 @@ interface SidebarVisibleRowsInput {
   readonly projectFolders: readonly SidebarProjectFolderRows[] | null;
 }
 
-function attentionRows(input: SidebarVisibleRowsInput): SidebarVisibleRow[] {
-  return (["waiting", "running", "finished"] as const).flatMap((group): SidebarVisibleRow[] => {
-    const rows = input.attention.filter((row) => row.group === group);
-    const unreachable = group === "waiting" && input.unreachable;
-    if (rows.length === 0 && !unreachable) return [];
-    return [
-      { kind: "label", label: group },
-      ...rows.map((row) => ({ kind: "attention" as const, row })),
-      ...(unreachable ? [{ kind: "unreachable" as const }] : []),
-    ];
-  });
+function attentionRows(
+  input: SidebarVisibleRowsInput,
+  group: SidebarAttentionGroup,
+): SidebarVisibleRow[] {
+  const rows = input.attention.filter((row) => row.group === group);
+  const unreachable = group === "waiting" && input.unreachable;
+  if (rows.length === 0 && !unreachable) return [];
+  return [
+    { kind: "label", label: group },
+    ...rows.map((row) => ({ kind: "attention" as const, row })),
+    ...(unreachable ? [{ kind: "unreachable" as const }] : []),
+  ];
 }
 
-function listRows(input: SidebarVisibleRowsInput): SidebarVisibleRow[] {
+function roomRows(input: SidebarVisibleRowsInput): SidebarVisibleRow[] {
+  const { expandedRoomKeys, rooms, routeKey, showsAllRooms } = input;
+  if (rooms.length === 0) return [];
+  // Who waits and where the user is must never sit behind "Show more".
+  const previewed = rooms.filter(
+    (room, index) =>
+      room.standing === "waiting" ||
+      sidebarRoomSeats(room).some((seat) => seat.key === routeKey) ||
+      (index < ROOM_PREVIEW_COUNT && room.standing !== "away"),
+  );
+  const hiddenCount = rooms.length - previewed.length;
+  return [
+    { kind: "label", label: "rooms" },
+    ...(showsAllRooms ? rooms : previewed).flatMap((room): SidebarVisibleRow[] => {
+      const expanded = expandedRoomKeys.has(room.key);
+      const waits = (seat: SidebarRoomSeat) => seat.state.kind === "waiting";
+      return [
+        { kind: "room", room, expanded },
+        ...[...room.members.filter(waits), ...room.members.filter((seat) => !waits(seat))]
+          // A closed room still lists the open member, so the user can see where they are.
+          .filter((seat) => expanded || seat.key === routeKey)
+          .map((seat) => ({ kind: "seat" as const, room, seat })),
+      ];
+    }),
+    ...(hiddenCount > 0
+      ? [{ kind: "rooms-more" as const, hiddenCount, showsAll: showsAllRooms }]
+      : []),
+  ];
+}
+
+export function buildSidebarVisibleRows(
+  input: SidebarVisibleRowsInput,
+): readonly SidebarVisibleRow[] {
   const { hybridFolders, items, projectFolders } = input;
-  const rows = attentionRows(input);
+  const rows = [
+    ...attentionRows(input, "waiting"),
+    ...roomRows(input),
+    ...attentionRows(input, "running"),
+    ...attentionRows(input, "finished"),
+  ];
   const placed = new Set<string>();
   if (hybridFolders !== null) {
     if (hybridFolders.length > 0) rows.push({ kind: "label", label: "folders" });
@@ -161,76 +199,36 @@ function listRows(input: SidebarVisibleRowsInput): SidebarVisibleRow[] {
   return [...rows, ...rest];
 }
 
-/** Moves every room's seats under its lead's row, wherever the list would have put them. */
-function foldRoomSeats(
-  rows: readonly SidebarVisibleRow[],
-  input: SidebarVisibleRowsInput,
-): readonly SidebarVisibleRow[] {
-  const listed = input.rooms.filter((room) => input.listedKeys.has(room.leadKey));
-  if (listed.length === 0) return rows;
-  const seatKeys = new Set(
-    listed.flatMap((room) => room.seatKeys.filter((key) => key !== room.leadKey)),
-  );
-  // A room whose lead sits in another room stays flat, so its seats keep a row.
-  const roomByLeadKey = new Map(
-    listed.filter((room) => !seatKeys.has(room.leadKey)).map((room) => [room.leadKey, room]),
-  );
-  const drawn = new Set(rows.flatMap((row) => (row.kind === "thread" ? [row.key] : [])));
-  const attentionKeys = new Set(input.attention.map((row) => row.key));
-  const hasRow = (key: string) => drawn.has(key) || attentionKeys.has(key);
-  const folded = new Set<string>();
-  for (const room of roomByLeadKey.values()) {
-    for (const key of room.seatKeys) {
-      // The open seat of a lead with no row, such as one in a closed group, keeps its own.
-      if (key !== room.leadKey && (hasRow(room.leadKey) || key !== input.routeKey)) {
-        folded.add(key);
-      }
-    }
-  }
-  const seated = new Set<string>();
-  return rows.flatMap((row): readonly SidebarVisibleRow[] => {
-    if (row.kind !== "thread" && row.kind !== "attention") return [row];
-    const key = row.kind === "thread" ? row.key : row.row.key;
-    if (row.kind === "thread" && folded.has(key)) return [];
-    const room = roomByLeadKey.get(key);
-    // A lead that asks or runs carries its room up with it, unless a list below still has its row.
-    if (room === undefined || (row.kind === "attention" && drawn.has(key))) return [row];
-    return [
-      row,
-      {
-        kind: "room",
-        roomId: room.roomId,
-        leadKey: room.leadKey,
-        parentRowId: row.kind === "attention" ? sidebarAttentionRowId(key) : key,
-        expanded: room.expanded,
-      },
-      ...room.seatKeys.flatMap((key): readonly SidebarVisibleRow[] => {
-        const section = input.sectionByKey.get(key);
-        // A closed room still lists the open seat, so the user can see where they are.
-        const shown = room.expanded || (key === input.routeKey && !attentionKeys.has(key));
-        if (section === undefined || !shown || !folded.has(key) || seated.has(key)) return [];
-        seated.add(key);
-        return [{ kind: "thread", key, section, seatOf: room.roomId }];
-      }),
-    ];
-  });
-}
-
-export function buildSidebarVisibleRows(
-  input: SidebarVisibleRowsInput,
-): readonly SidebarVisibleRow[] {
-  return foldRoomSeats(listRows(input), input);
-}
-
 /**
- * Every row that opens a thread, top to bottom. A thread at the top can have a second row in an
- * open folder, group or room, so ranges go by row; what has one place per thread drops repeats.
+ * Every row that acts on a thread this client holds, top to bottom. A thread at the top can have a
+ * second row in an open folder or group, and a member one per room, so ranges go by row; what has
+ * one place per thread drops repeats.
  */
-export function visibleThreadRows(rows: readonly SidebarVisibleRow[]): readonly ThreadRow[] {
-  return rows.flatMap((row) => {
-    if (row.kind === "thread") return [{ rowId: row.key, threadKey: row.key }];
-    if (row.kind !== "attention" || row.row.roomChat !== null) return [];
-    return [{ rowId: sidebarAttentionRowId(row.row.key), threadKey: row.row.key }];
+export function visibleThreadRows(
+  rows: readonly SidebarVisibleRow[],
+  roomThreads: Pick<ReadonlyMap<string, unknown>, "has">,
+): readonly ThreadRow[] {
+  return rows.flatMap((row): ThreadRow[] => {
+    switch (row.kind) {
+      case "thread":
+        return [{ rowId: row.key, threadKey: row.key }];
+      case "attention":
+        return [{ rowId: sidebarAttentionRowId(row.row.key), threadKey: row.row.key }];
+      case "room": {
+        const threadKey = row.room.lead.key;
+        return roomThreads.has(threadKey)
+          ? [{ rowId: sidebarRoomRowId(row.room.key), threadKey }]
+          : [];
+      }
+      case "seat": {
+        const threadKey = row.seat.key;
+        return roomThreads.has(threadKey)
+          ? [{ rowId: sidebarSeatRowId(row.room.key, threadKey), threadKey }]
+          : [];
+      }
+      default:
+        return [];
+    }
   });
 }
 
@@ -260,7 +258,7 @@ export function visibleRowsLayoutKey(rows: readonly SidebarVisibleRow[]): string
     .map((row) => {
       switch (row.kind) {
         case "thread":
-          return `${row.section}:${row.key}:${row.folderKey ?? row.seatOf ?? ""}`;
+          return `${row.section}:${row.key}:${row.folderKey ?? ""}`;
         case "label":
           return row.label;
         case "attention":
@@ -275,7 +273,11 @@ export function visibleRowsLayoutKey(rows: readonly SidebarVisibleRow[]): string
         case "group":
           return row.key;
         case "room":
-          return `room:${row.leadKey}`;
+          return sidebarRoomRowId(row.room.key);
+        case "seat":
+          return sidebarSeatRowId(row.room.key, row.seat.key);
+        case "rooms-more":
+          return `${row.kind}:${row.showsAll}`;
         case "marker":
           return row.marker;
       }

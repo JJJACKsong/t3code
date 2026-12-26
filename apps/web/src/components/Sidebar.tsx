@@ -172,6 +172,9 @@ import {
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
+import type { RoomSeatId } from "@t3tools/contracts/room";
+import { roomsEnvironment, roomSummariesByEnvironmentAtom } from "../state/rooms";
+import { useAtomCommand } from "../state/use-atom-command";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
@@ -340,15 +343,18 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { SidebarRoomLinkRow } from "./sidebar/SidebarRoomRows";
 import {
-  makeSidebarRoomSummariesAtom,
-  SidebarRoomLeadStrip,
+  roomThreadSection,
+  scopeSidebarRooms,
   sidebarRoomRowId,
-} from "./sidebar/SidebarRoomGroupBar";
-import { SidebarAttentionSeatRow, SidebarUnreachableRow } from "./sidebar/SidebarAttentionRows";
+  sidebarSeatRowId,
+  type SidebarRoom,
+  type SidebarRoomSeat,
+} from "./sidebar/sidebarRooms.logic";
+import { SidebarUnreachableRow } from "./sidebar/SidebarAttentionRows";
 import { sidebarAttentionRowId, type SidebarAttentionRow } from "./sidebar/sidebarAttention.logic";
 import { useSidebarAttention } from "./sidebar/useSidebarAttention";
-import { projectSidebarRoomGrouping } from "./room/roomInbox.logic";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -380,11 +386,6 @@ function sameSidebarProviderEntries(
   }
   return true;
 }
-
-const sidebarRoomEnvIdsAtom = Atom.make((get) => [
-  ...get(environmentPresentations.serverConfigsAtom).keys(),
-]);
-const sidebarRoomSummariesAtom = makeSidebarRoomSummariesAtom(sidebarRoomEnvIdsAtom);
 
 // Resolve providers per environment because default instance ids collide across environments.
 export const sidebarProviderEntriesAtom = Atom.make((get) => {
@@ -462,11 +463,48 @@ const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 const FIXED_ROW_ID_PREFIX = "fixed:";
 const REVEAL_ROW_CLASS_NAME =
   "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
+
+/** Shows the rows a list keeps back, or puts them away again once none are. */
+function SidebarRevealRow(props: {
+  readonly rowId: string;
+  readonly parentRowId?: string;
+  readonly hiddenCount: number;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  const { hiddenCount } = props;
+  return (
+    <li className="list-none">
+      <button
+        type="button"
+        data-sidebar-row={props.rowId}
+        data-sidebar-parent={props.parentRowId}
+        onClick={props.onToggle}
+        className={REVEAL_ROW_CLASS_NAME}
+      >
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-4 shrink-0", hiddenCount === 0 && "rotate-180")}
+        />
+        {hiddenCount > 0
+          ? gt`${plural(
+              { count: hiddenCount },
+              {
+                one: part`Show ${{ count: hiddenCount }} more`,
+                other: part`Show ${{ count: hiddenCount }} more`,
+              },
+            )}`
+          : gt`Show less`}
+      </button>
+    </li>
+  );
+}
+
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 const EXPANDED_ROOMS_KEY = "t3code:sidebar:expanded-rooms";
-const ExpandedRoomIdsSchema = Schema.Array(Schema.String);
+const ExpandedRoomKeysSchema = Schema.Array(Schema.String);
 const NO_EXPANDED_ROOMS: ReadonlyArray<string> = [];
 
 const inboxReturns = createInboxReturnTracker();
@@ -575,7 +613,8 @@ function routeThreadOnly(
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
 function useSidebarThreads(input: {
-  readonly allThreadsBeforeOriginFilter?: readonly EnvironmentThreadShell[] | undefined;
+  /** Set when the origin filter or the rooms keep some of these out of `threads`. */
+  readonly allThreadsBeforeFilter?: readonly EnvironmentThreadShell[] | undefined;
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
@@ -612,8 +651,8 @@ function useSidebarThreads(input: {
     inboxReturns.getSnapshot,
   );
   // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
-  // A thread the origin filter hides still wakes into the ones that wait on the user.
-  const snoozeWakeClock = useSnoozeWakeClock(input.allThreadsBeforeOriginFilter ?? threads);
+  // A thread the origin filter hides, or one in a room, still wakes into what waits on the user.
+  const snoozeWakeClock = useSnoozeWakeClock(input.allThreadsBeforeFilter ?? threads);
   const [settledShelfExpanded, setSettledShelfExpanded] = useLocalStorage(
     SETTLED_SHELF_EXPANDED_KEY,
     false,
@@ -680,7 +719,7 @@ function useSidebarThreads(input: {
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
     unloadedSettledCount: olderSettledShelf.unloadedCount(
-      input.allThreadsBeforeOriginFilter ?? partition.visibleThreads,
+      input.allThreadsBeforeFilter ?? partition.visibleThreads,
     ),
   });
   const olderSettledFailed = useOlderSettledShelfGrowth(
@@ -793,8 +832,6 @@ function useSidebarThreads(input: {
     listedThreadByKey: new Map(
       orderedThreads.map((thread) => [threadShellKey(thread), thread] as const),
     ),
-    settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
-    snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     sectionThreadByKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
@@ -1133,6 +1170,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
+  const updateRoom = useAtomCommand(roomsEnvironment.updateRoom, { reportFailure: false });
+  const updateSeat = useAtomCommand(roomsEnvironment.updateSeat, { reportFailure: false });
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -1241,7 +1280,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? scopedThreadKey(renamingThreadRef)
       : null;
   // An open project folder can draw a thread's row a second time; the title is edited in one.
-  const [renamingRowId, setRenamingRowId] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{
+    readonly rowId: string;
+    /** Set on a room's rows, which show and rename the room or the member, not the thread. */
+    readonly room: { readonly room: SidebarRoom; readonly seatId: RoomSeatId | null } | null;
+  } | null>(null);
   // The row last used to open a thread, since a thread can have two.
   const [openedRow, setOpenedRow] = useState<ThreadRow | null>(null);
   const [renamingTitle, setRenamingTitle] = useState("");
@@ -1334,6 +1377,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
+  const roomsByEnvironment = useAtomValue(roomSummariesByEnvironmentAtom);
+  const chosenRoomScope = scopeSidebarRooms({
+    roomsByEnvironment,
+    threads: allThreads,
+    scopedProjectKeys: chosenScopeProjectKeys,
+    environmentId: environmentScopeId,
+  });
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1363,9 +1413,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     isSearching: !showThreadList,
     scopedProjectKeys: chosenScopeProjectKeys,
     delegatedUnderParent,
-    // An unsent draft's key names no thread, so it never scans the list.
+    // An unsent draft's key names no thread, so it never scans the list. A room in scope lists its
+    // members whatever project they work in.
     findThread: (key) =>
-      key === routeRowThreadKey
+      key === routeRowThreadKey && !chosenRoomScope.threadByKey.has(key)
         ? threads.find((candidate) => threadShellKey(candidate) === key)
         : undefined,
   });
@@ -1418,6 +1469,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
+  const roomScope = revealWidensScope
+    ? scopeSidebarRooms({
+        roomsByEnvironment,
+        threads: allThreads,
+        scopedProjectKeys: null,
+        environmentId: environmentScopeId,
+      })
+    : chosenRoomScope;
+  const { threadByKey: roomThreadByKey } = roomScope;
+  // Rooms list their members' threads, so every other list holds single conversations only.
+  const singleThreads =
+    roomThreadByKey.size === 0
+      ? listedThreads
+      : listedThreads.filter((thread) => !roomThreadByKey.has(threadShellKey(thread)));
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -1543,7 +1608,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     inboxReturnAt,
     workingShelfEnabled,
     snoozeNow,
-    searchableThreads,
+    searchableThreads: searchableSingleThreads,
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -1566,19 +1631,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleWorkingThreads,
     listedThreadByKey,
     sectionThreadByKey,
-    settledThreadKeys,
-    snoozedThreadKeys,
-    sectionByThreadKey,
+    sectionByThreadKey: sectionBySingleKey,
     pinnedKeys,
     activeKeys,
   } = useSidebarThreads({
-    allThreadsBeforeOriginFilter: origin !== "all" ? environmentThreads : undefined,
+    allThreadsBeforeFilter:
+      origin !== "all" || roomThreadByKey.size > 0 ? environmentThreads : undefined,
     projectScopeKey,
     scopedProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: singleThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -1591,6 +1655,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
+
+  const sectionByThreadKey = new Map([
+    ...sectionBySingleKey,
+    ...[...roomThreadByKey].map(
+      ([key, thread]) => [key, roomThreadSection(thread, snoozeNow)] as const,
+    ),
+  ]);
+  const settledThreadKeys = new Set(
+    [...sectionByThreadKey].flatMap(([key, section]) => (section === "settled" ? [key] : [])),
+  );
+  const searchableThreads =
+    roomThreadByKey.size === 0
+      ? searchableSingleThreads
+      : [
+          ...searchableSingleThreads,
+          ...filterVisibleThreadListThreads(
+            threads.filter((thread) => roomThreadByKey.has(threadShellKey(thread))),
+            { scopedProjectKeys, delegatedUnderParent },
+          ),
+        ];
 
   const setThreadGroups = useSetThreadGroups();
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup } = useSidebarOutlines({
@@ -1755,40 +1839,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
-  const roomsByEnvironment = useAtomValue(sidebarRoomSummariesAtom);
-  const [storedExpandedRoomIds, setStoredExpandedRoomIds] = useLocalStorage(
+  const [storedExpandedRooms, setStoredExpandedRooms] = useLocalStorage(
     EXPANDED_ROOMS_KEY,
     NO_EXPANDED_ROOMS,
-    ExpandedRoomIdsSchema,
+    ExpandedRoomKeysSchema,
   );
-  const expandedRoomIds = new Set(storedExpandedRoomIds);
-  const toggleRoomExpanded = (roomId: string) => {
-    setStoredExpandedRoomIds((prev) =>
-      prev.includes(roomId) ? prev.filter((id) => id !== roomId) : [...prev, roomId].slice(-200),
+  const [showsAllRooms, setShowsAllRooms] = useState(false);
+  const toggleRoomExpanded = useStableCallback((roomKey: string) => {
+    setStoredExpandedRooms((prev) =>
+      prev.includes(roomKey)
+        ? prev.filter((key) => key !== roomKey)
+        : [...prev, roomKey].slice(-200),
     );
-  };
-  const roomGrouping = projectSidebarRoomGrouping({
-    roomsByEnvironment,
-    visibleThreadKeys: new Set(listedThreadByKey.keys()),
-    expandedRoomIds,
   });
-  const { attentionRows, pastFilterThreadByKey, unreachableEnvironmentIds, waitingEnvironmentIds } =
-    useSidebarAttention({
-      allThreads,
-      launchingThreadKeys: promotingDraftThreadKeys,
-      origin,
-      delegatedUnderParent,
-      scopedProjectKeys,
-      environmentId: environmentScopeId,
-      roomsByEnvironment,
-      now: snoozeNow,
-      routeKey: routeRowThreadKey,
-      sectionByKey: sectionByThreadKey,
-      workingThreads,
-    });
+  const roomRouteKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
+  const {
+    attentionRows,
+    pastFilterThreadByKey,
+    rooms,
+    unreachableEnvironmentIds,
+    waitingEnvironmentIds,
+  } = useSidebarAttention({
+    allThreads,
+    launchingThreadKeys: promotingDraftThreadKeys,
+    origin,
+    delegatedUnderParent,
+    scopedProjectKeys,
+    environmentId: environmentScopeId,
+    roomsByEnvironment,
+    roomScope,
+    now: snoozeNow,
+    routeKey: routeRowThreadKey,
+    sectionByKey: sectionBySingleKey,
+    workingThreads,
+  });
   const attentionKeys = new Set(attentionRows.map((row) => row.key));
-  const pastFilterDraggableKeys = resolveSidebarReorderableThreadKeys({
-    threads: [...pastFilterThreadByKey.values()],
+  const fixedDraggableKeys = resolveSidebarReorderableThreadKeys({
+    threads: [...pastFilterThreadByKey.values(), ...roomThreadByKey.values()],
     serverConfigs,
     connectedEnvironmentIds,
   });
@@ -1897,15 +1984,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     attention: attentionRows,
     unreachable: unreachableEnvironmentIds.length > 0,
     items: sidebarListItems,
-    listedKeys: listedThreadByKey,
-    sectionByKey: sectionByThreadKey,
-    routeKey: routeRowThreadKey,
-    rooms: [...roomGrouping.leadBadgeByKey].map(([leadKey, badge]) => ({
-      leadKey,
-      roomId: badge.roomId,
-      seatKeys: roomGrouping.memberKeysByLeadKey.get(leadKey) ?? [],
-      expanded: badge.expanded,
-    })),
+    routeKey: roomRouteKey,
+    rooms,
+    expandedRoomKeys: new Set(storedExpandedRooms),
+    showsAllRooms,
     hybridFolders: hybridModeEnabled
       ? hybridProjectFolders.map((folder) => ({
           folder,
@@ -1914,14 +1996,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     projectFolders,
   });
-  const threadRows = visibleThreadRows(visibleRows);
+  const threadRows = visibleThreadRows(visibleRows, roomThreadByKey);
   // Traversal and jumps visit a thread once, at its first row.
   const orderedThreadKeys = [...new Set(threadRows.map((row) => row.threadKey))];
-  // An expanded room also lists seats from closed shelves, and the attention groups threads the
-  // origin filter hides, so row handlers must find them.
+  // The rows at the top also list threads from closed shelves, from rooms and past the origin
+  // filter, so row handlers must find them.
   const threadByKey = new Map(listedThreadByKey);
   for (const key of orderedThreadKeys) {
-    const thread = sectionThreadByKey.get(key) ?? pastFilterThreadByKey.get(key);
+    const thread =
+      sectionThreadByKey.get(key) ?? roomThreadByKey.get(key) ?? pastFilterThreadByKey.get(key);
     if (thread !== undefined && !threadByKey.has(key)) threadByKey.set(key, thread);
   }
   const openThreadRows = threadRows.filter((row) => row.threadKey === routeRowThreadKey);
@@ -1929,16 +2012,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openThreadRows.find((row) => row.rowId === openedRow?.rowId) ?? openThreadRows[0]
   )?.rowId;
   // A row that moved while its title was edited passes the editor on to the row it has now.
-  const renamingInAttention =
-    renamingThreadKey !== null &&
-    attentionKeys.has(renamingThreadKey) &&
-    (renamingRowId !== renamingThreadKey ||
-      !visibleRows.some((row) => row.kind === "thread" && row.key === renamingThreadKey));
+  const renamingRows = threadRows.filter((row) => row.threadKey === renamingThreadKey);
+  const shownRenamingRowId = (
+    renamingRows.find((row) => row.rowId === renaming?.rowId) ?? renamingRows[0]
+  )?.rowId;
   const threadByKeyRef = useRef(threadByKey);
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
   const threadRowsRef = useRef(threadRows);
-  const settledThreadKeysRef = useRef(settledThreadKeys);
-  const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
   const { draftIds: scopedDraftIds, routeDraftComposer } = useSidebarDrafts(
     scopedProjectKeys,
@@ -2084,10 +2164,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // The ref write stops the compiler memoizing this, and every row receives it.
   const startThreadRename = useStableCallback(
-    (threadRef: ScopedThreadRef, title: string, rowId: string) => {
+    (threadRef: ScopedThreadRef, threadTitle: string, rowId: string) => {
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
+      const row = visibleRows.find(
+        (row) =>
+          (row.kind === "room" && sidebarRoomRowId(row.room.key) === rowId) ||
+          (row.kind === "seat" && sidebarSeatRowId(row.room.key, row.seat.key) === rowId),
+      );
+      const seat = row?.kind === "seat" && row.seat.seatId !== null ? row.seat : null;
+      const room = row?.kind === "room" || (row?.kind === "seat" && seat) ? row.room : null;
+      const title = seat?.name ?? room?.title ?? threadTitle;
       setRenamingThreadRef(threadRef);
-      setRenamingRowId(rowId);
+      setRenaming({ rowId, room: room && { room, seatId: seat?.seatId ?? null } });
       setRenamingTitle(title);
       renamingOriginalTitleRef.current = title;
     },
@@ -2095,25 +2183,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const cancelThreadRename = () => setRenamingThreadRef(null);
   const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
+    const target = renaming?.room ?? null;
     void (async () => {
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
       const trimmed = title.trim();
       setRenamingThreadRef(null);
       if (trimmed.length === 0) {
-        toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
+        toastManager.add({
+          type: "warning",
+          title: target ? gt`Name cannot be empty` : gt`Thread title cannot be empty`,
+        });
         return;
       }
       if (trimmed === originalTitle) return;
-      const result = await updateThreadMetadata({
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, title: trimmed },
-      });
+      const result = await (target === null
+        ? updateThreadMetadata({
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId, title: trimmed },
+          })
+        : target.seatId
+          ? updateSeat({
+              environmentId: target.room.environmentId,
+              input: { roomId: target.room.roomId, seatId: target.seatId, name: trimmed },
+            })
+          : updateRoom({
+              environmentId: target.room.environmentId,
+              input: { roomId: target.room.roomId, title: trimmed },
+            }));
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt`Failed to rename thread`,
+            title: target ? gt`Could not rename` : gt`Failed to rename thread`,
             description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
@@ -2193,8 +2295,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
     const orderedKeys = orderedThreadKeysRef.current;
-    const settledKeys = settledThreadKeysRef.current;
-    const snoozedKeys = snoozedThreadKeysRef.current;
+    const sections = sectionByThreadKeyRef.current;
     const anchorKey = routeThreadKey === threadKey ? routeRowThreadKey : null;
     const currentIndex = orderedKeys.indexOf(anchorKey ?? threadKey);
     const nextCardRefs =
@@ -2206,8 +2307,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ].flatMap((key) => {
             const thread = threadByKeyRef.current.get(key);
             return thread &&
-              !settledKeys.has(key) &&
-              !snoozedKeys.has(key) &&
+              sections.get(key) !== "settled" &&
+              sections.get(key) !== "snoozed" &&
               !coParkingKeys?.has(key)
               ? [scopeThreadRef(thread.environmentId, thread.id)]
               : [];
@@ -2534,8 +2635,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedThreadKeysRef.current = orderedThreadKeys;
     threadRowsRef.current = threadRows;
     threadByKeyRef.current = threadByKey;
-    settledThreadKeysRef.current = settledThreadKeys;
-    snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
   });
   const startActionSweep = useStableCallback(
@@ -2675,8 +2774,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const sortableId = String(event.active.id);
     const fixed = sortableId.startsWith(FIXED_ROW_ID_PREFIX);
     const activeKey = fixed
-      ? sortableId.slice(FIXED_ROW_ID_PREFIX.length).replace(/^attention:/, "")
+      ? threadRows.find((row) => FIXED_ROW_ID_PREFIX + row.rowId === sortableId)?.threadKey
       : sortableId;
+    if (activeKey === undefined) return;
     contextDragKeyRef.current = activeKey;
     // A group moves within its section only, so its drag shows no section labels.
     const draggedGroup = groupOutlines.has(activeKey);
@@ -2789,6 +2889,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     showThreadList &&
     draftIds.length === 0 &&
     attentionRows.length === 0 &&
+    rooms.length === 0 &&
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0;
   // Settled threads count only while the list has no Settled shelf to look in.
@@ -3627,8 +3728,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
         const isRegeneratingTitle = thread.titleRegeneration != null;
-        const isSettled = settledThreadKeysRef.current.has(threadKey);
-        const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
+        // A room's rows go by the room's names and never sit in a thread group.
+        const inRoom = !fromSearch && roomThreadByKey.has(threadKey);
+        const isSettled = sectionByThreadKeyRef.current.get(threadKey) === "settled";
+        const isSnoozed = sectionByThreadKeyRef.current.get(threadKey) === "snoozed";
         const isPinned = thread.pinnedAt != null;
         const snoozePresets = resolveSnoozePresets(
           new Date(),
@@ -3647,7 +3750,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   AuthOrchestrationOperateScope,
                 ),
                 canTriage: threadTriagePermitted(threadRef.environmentId),
-                ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
+                ...(readEnvironmentThreadGroupsEnabled(thread.environmentId) &&
+                (!inRoom || thread.group)
                   ? { grouped: !!thread.group }
                   : {}),
                 branch: thread.branch ?? null,
@@ -3677,7 +3781,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   settlement: configLoaded,
                   snooze: configLoaded,
                   pinning: configLoaded,
-                  titleRegeneration: configLoaded,
+                  titleRegeneration: configLoaded && !inRoom,
                 },
                 snoozePresets,
                 confirmsDelete: confirmThreadDelete,
@@ -4315,73 +4419,80 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         section,
                         folderKey,
                         pinnedInFolder,
-                        seatOf,
                         attention,
+                        room,
+                        seat,
+                        roomExpanded,
                       }: SidebarVisibleThreadRow & {
                         readonly attention?: SidebarAttentionRow;
+                        /** Set on a room's rows; `seat` on the ones under it. */
+                        readonly room?: SidebarRoom;
+                        readonly seat?: SidebarRoomSeat;
+                        readonly roomExpanded?: boolean;
                       }) => {
                         const thread = threadByKey.get(threadKey);
                         if (!thread) return null;
+                        const rowId = attention
+                          ? sidebarAttentionRowId(threadKey)
+                          : room && seat
+                            ? sidebarSeatRowId(room.key, threadKey)
+                            : room
+                              ? sidebarRoomRowId(room.key)
+                              : threadKey;
                         const isRenaming =
-                          renamingThreadKey === threadKey &&
-                          renamingInAttention === (attention !== undefined);
+                          renamingThreadKey === threadKey && shownRenamingRowId === rowId;
                         const isCard =
                           section === "active" || section === "pinned" || section === "working";
                         const parentRow =
-                          seatOf !== undefined
-                            ? sidebarRoomRowId(seatOf)
+                          room && seat
+                            ? sidebarRoomRowId(room.key)
                             : folderKey !== undefined
                               ? sidebarFolderRowId(folderKey)
                               : undefined;
-                        const rowId = attention ? sidebarAttentionRowId(threadKey) : threadKey;
-                        const fixed =
-                          pinnedInFolder === true ||
-                          seatOf !== undefined ||
-                          attention !== undefined;
-                        const seat =
-                          seatOf === undefined
-                            ? undefined
-                            : roomGrouping.seatSummaryByThreadKey.get(threadKey);
-                        const outline =
-                          seatOf === undefined && !attention ? outlines.get(threadKey) : undefined;
-                        const rowVariant = attention
-                          ? "attention"
-                          : outline
-                            ? "outline"
-                            : parentRow
-                              ? folderRowsMultiline && seatOf === undefined
-                                ? "folder-multiline"
-                                : "folder"
-                              : isCard
-                                ? "card"
-                                : "slim";
+                        // Rows at the top keep the order of what they show, so no drag sorts them.
+                        const atTop = attention !== undefined || room !== undefined;
+                        const outline = atTop ? undefined : outlines.get(threadKey);
+                        const rowVariant = seat
+                          ? "seat"
+                          : room
+                            ? "room"
+                            : attention
+                              ? "attention"
+                              : outline
+                                ? "outline"
+                                : parentRow
+                                  ? folderRowsMultiline
+                                    ? "folder-multiline"
+                                    : "folder"
+                                  : isCard
+                                    ? "card"
+                                    : "slim";
                         // The row at the top stays put while the one below is dragged.
                         const rowDrag =
-                          attention || dragState?.activeKey !== threadKey ? null : dragState;
+                          atTop || dragState?.activeKey !== threadKey ? null : dragState;
                         return (
                           <MemoSortableThreadRow
                             key={rowId}
-                            sortableId={fixed ? FIXED_ROW_ID_PREFIX + rowId : threadKey}
+                            rowId={rowId}
+                            sortableId={
+                              atTop || pinnedInFolder ? FIXED_ROW_ID_PREFIX + rowId : threadKey
+                            }
                             contextDrag={isContextDrag}
                             sortableDisabled={
                               isRenaming ||
                               !(
                                 draggableThreadKeys.has(threadKey) ||
-                                pastFilterDraggableKeys.has(threadKey)
+                                fixedDraggableKeys.has(threadKey)
                               ) ||
                               optimisticDrop !== null
                             }
                             thread={thread}
                             variant={rowVariant}
                             attention={attention}
-                            seatHandle={seat?.handle}
-                            seatContextPercent={
-                              seat?.contextRatio != null &&
-                              !seat.contextUsageUnknown &&
-                              (seat.contextLevel === "warn" || seat.contextLevel === "urgent")
-                                ? Math.round(seat.contextRatio * 100)
-                                : undefined
-                            }
+                            room={seat ? undefined : room}
+                            roomExpanded={roomExpanded}
+                            onToggleRoom={room && !seat ? toggleRoomExpanded : undefined}
+                            seat={seat}
                             lastInGroup={
                               outline?.collapsed === true || outline?.members.at(-1) === thread
                             }
@@ -4397,11 +4508,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
                             }
                             layout={rowLayout}
-                            section={attention ? undefined : section}
+                            section={atTop ? undefined : section}
                             navigationParent={
                               outline?.id ??
                               parentRow ??
-                              (!attention &&
+                              (!atTop &&
                               (section === "working" ||
                                 section === "snoozed" ||
                                 section === "settled")
@@ -4487,6 +4598,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       };
                       const sectionLabels = {
                         waiting: gt({ context: "sidebar section" })`Waiting on you`,
+                        rooms: gt({ context: "sidebar section, project rooms" })`Rooms`,
                         running: gt({ context: "sidebar section" })`In progress`,
                         finished: gt({ context: "sidebar section" })`Just finished`,
                         folders: gt`Projects`,
@@ -4519,20 +4631,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         if (row.kind === "attention") {
                           const { row: attention } = row;
                           items.push(
-                            attention.roomChat === null ? (
-                              renderThreadRow({
-                                kind: "thread",
-                                key: attention.key,
-                                section: sectionByThreadKey.get(attention.key) ?? "active",
-                                attention,
-                              })
-                            ) : (
-                              <SidebarAttentionSeatRow
-                                key={sidebarAttentionRowId(attention.key)}
-                                row={attention}
-                                onOpen={navigateToThread}
-                              />
-                            ),
+                            renderThreadRow({
+                              kind: "thread",
+                              key: attention.key,
+                              section: sectionByThreadKey.get(attention.key) ?? "active",
+                              attention,
+                            }),
                           );
                           continue;
                         }
@@ -4559,15 +4663,62 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           continue;
                         }
-                        if (row.kind === "room") {
-                          const badge = roomGrouping.leadBadgeByKey.get(row.leadKey);
-                          if (!badge) continue;
+                        if (row.kind === "room" || row.kind === "seat") {
+                          const { room } = row;
+                          const seat = row.kind === "seat" ? row.seat : undefined;
+                          const roomExpanded = row.kind === "room" && row.expanded;
+                          const { environmentId, key, threadId } = seat ?? room.lead;
+                          if (roomThreadByKey.has(key)) {
+                            items.push(
+                              renderThreadRow({
+                                kind: "thread",
+                                key,
+                                section: sectionByThreadKey.get(key) ?? "active",
+                                room,
+                                ...(seat ? { seat } : { roomExpanded }),
+                              }),
+                            );
+                            continue;
+                          }
+                          const reachable = allConnectedEnvironmentIds.includes(environmentId);
+                          const link = {
+                            room,
+                            isActive: routeRowThreadKey === key,
+                            opens:
+                              reachable || !seat
+                                ? { environmentId, threadId }
+                                : {
+                                    environmentId: room.lead.environmentId,
+                                    threadId: room.lead.threadId,
+                                  },
+                            onOpen: navigateToThread,
+                          };
                           items.push(
-                            <SidebarRoomLeadStrip
-                              key={`room:${row.leadKey}`}
-                              {...badge}
-                              parentRowId={row.parentRowId}
-                              onToggle={toggleRoomExpanded}
+                            seat ? (
+                              <SidebarRoomLinkRow
+                                key={sidebarSeatRowId(room.key, key)}
+                                {...link}
+                                seat={seat}
+                              />
+                            ) : (
+                              <SidebarRoomLinkRow
+                                key={sidebarRoomRowId(room.key)}
+                                {...link}
+                                seat={null}
+                                expanded={roomExpanded}
+                                onToggle={toggleRoomExpanded}
+                              />
+                            ),
+                          );
+                          continue;
+                        }
+                        if (row.kind === "rooms-more") {
+                          items.push(
+                            <SidebarRevealRow
+                              key="rooms-more"
+                              rowId="rooms:more"
+                              hiddenCount={row.showsAll ? 0 : row.hiddenCount}
+                              onToggle={() => setShowsAllRooms(!row.showsAll)}
                             />,
                           );
                           continue;
@@ -4613,32 +4764,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                           items.push(
-                            <li
+                            <SidebarRevealRow
                               key={`project-folder-more:${folder.group.projectKey}`}
-                              className="list-none"
-                            >
-                              <button
-                                type="button"
-                                data-sidebar-row={`${folderRow}:more`}
-                                data-sidebar-parent={folderRow}
-                                onClick={() => toggleProjectFolderShowAll(folder.group.projectKey)}
-                                className={REVEAL_ROW_CLASS_NAME}
-                              >
-                                <ChevronDownIcon
-                                  aria-hidden
-                                  className={cn("size-4 shrink-0", !showMore && "rotate-180")}
-                                />
-                                {showMore
-                                  ? gt`${plural(
-                                      { count: folder.hiddenThreads.length },
-                                      {
-                                        one: part`Show ${{ count: folder.hiddenThreads.length }} more`,
-                                        other: part`Show ${{ count: folder.hiddenThreads.length }} more`,
-                                      },
-                                    )}`
-                                  : gt`Show less`}
-                              </button>
-                            </li>,
+                              rowId={`${folderRow}:more`}
+                              parentRowId={folderRow}
+                              hiddenCount={showMore ? folder.hiddenThreads.length : 0}
+                              onToggle={() => toggleProjectFolderShowAll(folder.group.projectKey)}
+                            />,
                           );
                           continue;
                         }

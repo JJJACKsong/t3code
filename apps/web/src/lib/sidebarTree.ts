@@ -108,6 +108,10 @@ export function installSidebarTree(root: HTMLElement) {
     const rows = visibleRows();
     const index = rows.indexOf(row);
     if (index < 0) return;
+    // A row that opens something keeps the button that shows its children inside it.
+    const expander = row.hasAttribute("aria-expanded")
+      ? row
+      : row.querySelector<HTMLElement>("[data-sidebar-expander]");
     let target: HTMLElement | undefined;
     switch (event.key) {
       case "ArrowDown":
@@ -123,14 +127,14 @@ export function installSidebarTree(root: HTMLElement) {
         target = rows.at(-1);
         break;
       case "ArrowRight":
-        if (row.getAttribute("aria-expanded") === "false") row.click();
+        if (expander?.getAttribute("aria-expanded") === "false") expander.click();
         else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarParent === row.dataset.sidebarRow,
           );
         break;
       case "ArrowLeft":
-        if (row.getAttribute("aria-expanded") === "true") row.click();
+        if (expander?.getAttribute("aria-expanded") === "true") expander.click();
         else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarRow === row.dataset.sidebarParent,

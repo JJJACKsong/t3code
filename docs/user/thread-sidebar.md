@@ -10,15 +10,29 @@ The app remembers your choices on this device. New environments appear by defaul
 
 ## See what needs you
 
-On web and desktop, the top of the sidebar lists threads that wait on you, run, or just finished:
+On web and desktop, the top of the sidebar lists threads that wait on you, your project rooms, and threads that run or just finished:
 
 - **Waiting on you**: Each row says whether the thread needs an approval, an answer, or a plan confirmed.
+- **Rooms**: One row for each project room. See [Project rooms](#project-rooms).
 - **In progress**: Each row shows how long the thread has been running.
 - **Just finished**: Results you have not opened yet. Failed runs are marked. A thread leaves this list after you open it and move on.
 
 A thread in one of these lists does not repeat in the lists below, but it still shows inside an open project folder or thread group. Your project and environment filters apply here too. The filter for who started a thread covers **In progress** and **Just finished** only: **Waiting on you** always includes threads an agent started. With that filter on, an agent's thread leaves once it no longer waits on you. If you have it open, it stays until you open another thread. An environment you filtered out shows a dot on its button when something there waits on you.
 
 If T3 Code cannot reach an environment, the sidebar says so, since something there may be waiting. Click the notice to check the connection.
+
+### Project rooms
+
+On web and desktop, **Rooms** keeps rooms apart from single threads. It shows only when you have a room.
+
+- Click a room to open its chat. Click its arrow to list its members, then a member to open that member's own thread. If the member is on a machine you are not connected to, the room's chat opens.
+- A room that waits on you comes first and says who needs what, such as **Design needs approval**. Rooms with members at work come next, then a room you pinned, then the rest by recent activity.
+- With many rooms, **Show more** lists the rest. A room that waits on you, or that you have open, is always listed.
+- The filter for who started a thread never hides a room that waits on you. Your project and environment filters apply.
+
+The lead and the members show only here, not in project folders, groups, or the other lists. When you archive a room, or while its details cannot load, their threads return to those lists. Search finds the threads by their own titles.
+
+A room's menu acts on its lead's thread. If you settle or snooze it, the room moves behind **Show more** until something in it runs or waits on you; reopen or wake it from the same menu. **Rename** changes the name of the room, or of the member when you use it on a member.
 
 ## Start a thread
 

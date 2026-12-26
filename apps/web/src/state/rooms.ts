@@ -5,7 +5,13 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
 
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectRoomSummary } from "@t3tools/contracts/room";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+
 import { connectionAtomRuntime } from "../connection/runtime";
+import { environmentPresentations } from "./presentation";
 
 export const roomsEnvironment = {
   history: createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -92,3 +98,15 @@ export const roomsEnvironment = {
     idleTtlMs: 60_000,
   }),
 };
+
+/** The rooms of every machine that has some, over one subscription each. */
+export const roomSummariesByEnvironmentAtom = Atom.make((get) => {
+  const summaries = new Map<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>();
+  for (const environmentId of get(environmentPresentations.serverConfigsAtom).keys()) {
+    const result = get(roomsEnvironment.subscribe({ environmentId, input: {} }));
+    if (AsyncResult.isSuccess(result) && result.value.rooms.length > 0) {
+      summaries.set(environmentId, result.value.rooms);
+    }
+  }
+  return summaries as ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>;
+}).pipe(Atom.withLabel("room-summaries-by-environment"));
