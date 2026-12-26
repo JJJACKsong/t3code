@@ -13,7 +13,6 @@ import { runAtomCommand, type AtomCommand } from "@t3tools/client-runtime/state/
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   questionAnswerModel,
-  seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -38,9 +37,10 @@ import {
 } from "../../../state/threads";
 import { composerDraftsAtom } from "../../../state/use-composer-drafts";
 import {
-  collectAnsweredRequestDrafts,
+  readAnswerAttachments,
+  readUserInputDrafts,
+  sendUserInputAnswers,
   setUserInputDraftCustomAnswer,
-  userInputDraftsByRequestKeyAtom,
 } from "../../../state/use-selected-thread-requests";
 import {
   homeReplyKey,
@@ -261,7 +261,6 @@ function submit(
     /** The typed texts that go out, by the key they are stored under. */
     readonly typed?: ReadonlyArray<readonly [key: string, text: string]>;
     readonly send: () => Promise<SendResult>;
-    readonly onSent?: () => void;
   },
 ): Promise<HomeSendOutcome> {
   const { key } = request;
@@ -276,7 +275,6 @@ function submit(
           for (const [reply, text] of typed) recordSentHomeReply(reply, text);
           const result = await options.send();
           if (result._tag === "Failure") return result;
-          options.onSent?.();
           for (const [reply, text] of typed) takeSentHomeReply(reply, text);
           if (options.resumes) {
             const now = Date.now();
@@ -326,12 +324,10 @@ export function answerHomeQuestions(
 ) {
   const { environmentId, threadId } = request.thread;
   const { question } = request;
-  const drafts = seedUserInputDraftAnswers(
-    question.questions,
-    read(userInputDraftsByRequestKeyAtom)[answerDraftKey(homeRequestRef(request))] ?? {},
-  );
+  const drafts = readUserInputDrafts(request.thread, question);
   const answers = buildPendingUserInputAnswers(question.questions, drafts);
-  if (answers === null) return null;
+  const attachments = readAnswerAttachments(request.thread, question);
+  if (answers === null || attachments === null) return null;
   const pick = read(composerDraftsAtom)[scopedThreadKey(environmentId, threadId)]?.modelSelection;
   return submit(entry, request, {
     resumes: true,
@@ -340,16 +336,18 @@ export function answerHomeQuestions(
       return text ? [[typedReplyKey(request, id), text] as const] : [];
     }),
     send: () =>
-      run(threadEnvironment.respondToUserInput, {
-        environmentId,
-        input: {
-          threadId,
-          requestId: question.requestId,
-          answers,
-          ...questionAnswerModel(question, entry.thread?.modelSelection, pick),
-        },
-      }),
-    onSent: () => collectAnsweredRequestDrafts(environmentId, threadId, question.requestId),
+      sendUserInputAnswers({ ...request.thread, requestId: question.requestId }, answers, () =>
+        run(threadEnvironment.respondToUserInput, {
+          environmentId,
+          input: {
+            threadId,
+            requestId: question.requestId,
+            answers,
+            ...questionAnswerModel(question, entry.thread?.modelSelection, pick),
+            ...attachments,
+          },
+        }),
+      ),
   });
 }
 

@@ -212,10 +212,29 @@ describe("announcing resolved thread requests", () => {
       { id: second, status: "resolved", answers: { color: "Red" } },
     ]);
 
+    const none = new Map();
     expect(recorder.events).toEqual([
-      { environmentId, threadId, pendingRequestIds: [first], unansweredRequestIds: [] },
-      { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [first] },
-      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [first] },
+      {
+        environmentId,
+        threadId,
+        pendingRequestIds: [first],
+        unansweredRequestIds: [],
+        takenAnswers: none,
+      },
+      {
+        environmentId,
+        threadId,
+        pendingRequestIds: [second],
+        unansweredRequestIds: [first],
+        takenAnswers: none,
+      },
+      {
+        environmentId,
+        threadId,
+        pendingRequestIds: [],
+        unansweredRequestIds: [first],
+        takenAnswers: new Map([[second, { color: "Red" }]]),
+      },
     ]);
   });
 
@@ -235,6 +254,7 @@ describe("announcing resolved thread requests", () => {
       threadId,
       pendingRequestIds: [],
       unansweredRequestIds: [first],
+      takenAnswers: new Map([[second, { color: "Red" }]]),
     });
   });
 });

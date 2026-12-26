@@ -481,6 +481,20 @@ export interface ThreadRequestsResolved {
   readonly pendingRequestIds: ReadonlyArray<RuntimeRequestId>;
   /** Requests that closed without an answer (stopped, expired or dismissed), so typed drafts were never sent. */
   readonly unansweredRequestIds: ReadonlyArray<RuntimeRequestId>;
+  /** What each answered question took, wherever the answer came from. */
+  readonly takenAnswers: ReadonlyMap<RuntimeRequestId, ThreadUserInputAnswers>;
+}
+
+export type ThreadUserInputAnswers = NonNullable<OrchestrationV2RuntimeRequest["answers"]>;
+
+/** Whether a question took these very answers, and not some given elsewhere. */
+export function tookSentAnswers(
+  sent: ThreadUserInputAnswers,
+  taken: ThreadUserInputAnswers,
+): boolean {
+  return Object.entries(sent).every(
+    ([questionId, answer]) => JSON.stringify(taken[questionId]) === JSON.stringify(answer),
+  );
 }
 
 const threadRequestsResolvedListeners = new Set<(event: ThreadRequestsResolved) => void>();
@@ -545,6 +559,11 @@ export function makeThreadRequestsResolvedAnnouncer(
       threadId,
       pendingRequestIds,
       unansweredRequestIds,
+      takenAnswers: new Map(
+        runtimeRequests.flatMap((request) =>
+          request.answers === undefined ? [] : [[request.id, request.answers] as const],
+        ),
+      ),
     });
   };
 }

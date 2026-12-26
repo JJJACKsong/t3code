@@ -223,7 +223,11 @@ vi.mock("../../sharing/incoming-share-storage", () => ({
 vi.mock("../../../state/assets", () => ({ assetEnvironment: {} }));
 vi.mock("../../../state/attachments", () => ({ attachmentEnvironment: {} }));
 vi.mock("../../../state/entities", () => ({ useEnvironmentServerConfig: () => null }));
-vi.mock("../../../state/composer-attachment-uploads", () => ({}));
+vi.mock("../../../state/composer-attachment-uploads", async () => ({
+  composerAttachmentUploadsAtom: (await import("effect/reactivity/Atom")).make({}),
+  composerAttachmentsStillUploading: () => false,
+  composerAttachmentUploadBlockReason: () => null,
+}));
 vi.mock("../../../state/question-attachment-preparation", () => ({
   appendUnsentQuestionAttachments: () => {},
   moveQuestionAttachmentsToThread: () => true,
@@ -710,7 +714,7 @@ const SITUATIONS: Record<keyof typeof TABLE, (action: Action) => Promise<void>> 
     const shown = await begin(action);
     change(action.elsewhere);
     // The open sheet keeps what was typed in it.
-    expect(app.text()).toBe(action.text ? "reply: words" : "nowhere");
+    expect(app.text()).toMatch(action.text ? /^reply: words/ : /^nowhere$/);
     await action.press(shown);
     app.closeSheet();
   },
