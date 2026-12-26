@@ -6,8 +6,8 @@ import { useHomeRouteVisible } from "../home-route-visibility";
 const SCROLL_END_MS = 200;
 /** The list takes a touch over with a cancel right before it says that a drag began. */
 const TAKEN_OVER_MS = 50;
-/** A touch whose end never arrives, because its view went away, must not hold the page for good. */
-const LONGEST_HOLD_MS = 10_000;
+/** A finger or a scroll that goes on keeps reporting; one that says nothing for this long is over. */
+const SILENCE_MS = 2_000;
 
 /**
  * Keeps the last value while a finger is on the page or it still scrolls, so nothing moves under a
@@ -49,12 +49,12 @@ export function useHeldWhileTouched<T>(value: T) {
     gesture.current.timer = setTimeout(letGo, delayMs);
   };
   const hold = () => {
-    letGoAfter(LONGEST_HOLD_MS);
+    letGoAfter(SILENCE_MS);
     setHeld((current) => current ?? { value });
   };
   const release = () => {
     const { dragging, fingers, scrolled } = gesture.current;
-    if (fingers > 0 || dragging) return;
+    if (fingers > 0 || dragging) return letGoAfter(SILENCE_MS);
     if (scrolled) return letGoAfter(SCROLL_END_MS);
     letGo();
   };
@@ -62,8 +62,15 @@ export function useHeldWhileTouched<T>(value: T) {
     value: held === null ? value : held.value,
     touchProps: {
       onTouchStart: (event: GestureResponderEvent) => {
-        gesture.current.fingers = event.nativeEvent.touches.length;
+        const fingers = event.nativeEvent.touches.length;
+        // The first finger down: an earlier drag is over, though the system may have kept its end.
+        if (fingers === 1)
+          gesture.current = { ...gesture.current, dragging: false, scrolled: false };
+        gesture.current.fingers = fingers;
         hold();
+      },
+      onTouchMove: () => {
+        if (gesture.current.fingers > 0) letGoAfter(SILENCE_MS);
       },
       onTouchEnd: (event: GestureResponderEvent) => {
         gesture.current.fingers = event.nativeEvent.touches.length;

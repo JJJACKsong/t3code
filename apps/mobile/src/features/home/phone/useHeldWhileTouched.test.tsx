@@ -77,3 +77,19 @@ it("keeps still from the touch until the scroll it started has ended", async () 
   await act(() => vi.advanceTimersByTime(100));
   expect(page.value).toBe("new");
 });
+
+it("keeps still for as long as a drag goes on, and lets go once nothing is heard of it", async () => {
+  for (let step = 0; step < 15; step += 1) {
+    await act(() => vi.advanceTimersByTime(1_000));
+    await act(() => page.scrollProps.onScroll());
+    expect(page.value).toBe("old");
+  }
+  await act(() => vi.advanceTimersByTime(2_100));
+  expect(page.value).toBe("new");
+});
+
+it("lets a tap end the hold of a drag whose end never came", async () => {
+  await act(() => page.touchProps.onTouchStart(fingers(1)));
+  await act(() => page.touchProps.onTouchEnd(fingers(0)));
+  expect(page.value).toBe("new");
+});
