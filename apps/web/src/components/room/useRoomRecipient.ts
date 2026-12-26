@@ -1,5 +1,6 @@
 import {
   useComposerThreadDraft,
+  saveRoomSend,
   useComposerDraftStore,
   type ComposerThreadTarget,
 } from "~/composerDraftStore";
@@ -50,7 +51,10 @@ export function useRoomRecipient(input: {
       ? selection.seatId
       : null;
   const rememberedSeatId = useRememberedRoomRecipient(environmentId, groupChat ? roomId : null);
-  const selectedSeatId = draft.replyTo ? null : (reply?.seatId ?? chosenSeatId ?? rememberedSeatId);
+  const retrySeatId = draft.roomSend?.roomId === roomId ? draft.roomSend.seatId : null;
+  const selectedSeatId = draft.replyTo
+    ? null
+    : (reply?.seatId ?? chosenSeatId ?? retrySeatId ?? rememberedSeatId);
 
   const isActive = (seat: ProjectRoomSeatView) =>
     seat.threadId === activeThreadId && seat.environmentId === environmentId;
@@ -89,6 +93,7 @@ export function useRoomRecipient(input: {
       !draft.replyTo &&
       !reply &&
       chosenSeatId === null &&
+      retrySeatId === null &&
       roomDraftNeedsRecipient(text, seats, defaultSeatId),
     select: (seatId: RoomSeatId | null, mention: string | null = null) => {
       if (reply) {
@@ -96,6 +101,8 @@ export function useRoomRecipient(input: {
         cancelReply();
       }
       // A mention counts once it is sent; deleting it from the draft takes it back.
+      if (retrySeatId !== null && retrySeatId !== seatId)
+        saveRoomSend(input.draftTarget, undefined);
       if (mention === null) remember(seatId);
       setSelections((prev) => {
         const next = new Map(prev);

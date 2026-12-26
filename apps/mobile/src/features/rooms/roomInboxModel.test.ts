@@ -206,3 +206,19 @@ describe("mobile roomInboxModel", () => {
     });
   });
 });
+
+it("distinguishes seats sharing a thread id across environments", () => {
+  const local = seat({});
+  const remote = seat({ environmentId: ENV_REMOTE, seatId: RoomSeatId.make("seat:remote") });
+  const input = {
+    activeThreadId: local.threadId,
+    activeEnvironmentId: ENV_LOCAL,
+    seats: [remote, local],
+  };
+  expect(resolveRoomDirectSendTarget({ ...input, selectedSeatId: null })?.seatId).toBe(
+    local.seatId,
+  );
+  expect(
+    resolveRoomDirectSendTarget({ ...input, selectedSeatId: remote.seatId })?.isRedirected,
+  ).toBe(true);
+});

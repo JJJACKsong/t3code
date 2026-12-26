@@ -1,6 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectRoomEntry, ProjectRoomSnapshot } from "@t3tools/contracts/room";
-import { roomUnreadBoundary, roomReadingWindow } from "@t3tools/client-runtime/room-inbox";
+import type { ProjectRoomSnapshot } from "@t3tools/contracts/room";
+import {
+  roomUnreadBoundary,
+  ROOM_HISTORY_PAGE_SIZE,
+  initialRoomHistory,
+  syncRoomHistory,
+  roomHistoryCursor,
+  validRoomPage,
+  prependRoomPage,
+} from "@t3tools/client-runtime/room-inbox";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import {
@@ -26,7 +34,6 @@ import {
 import { Button } from "../ui/button";
 import { projectRoomTimeline, type RoomTimelineItem } from "./roomInbox.logic";
 
-const PAGE_SIZE = 100;
 type Scroller = RefObject<HTMLDivElement | null>;
 
 export function useRoomHistory(
@@ -36,41 +43,17 @@ export function useRoomHistory(
   background: boolean | undefined,
 ) {
   const getPage = useAtomCommand(roomsEnvironment.history, { reportFailure: false });
-  const [history, setHistory] = useState({
-    reading: roomReadingWindow(detail),
-    live: detail.entries,
-    entries: detail.entries as readonly ProjectRoomEntry[],
-    reachedStart: false,
-  });
+  const [history, setHistory] = useState(() => initialRoomHistory(detail));
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const request = useRef<number | null>(null);
   const anchor = useRef<{ element: Element; top: number } | null>(null);
-  // Keep entries that rolled off the subscription after a page was loaded. A
-  // disjoint snapshot (reconnect) resets the cursor rather than hiding a gap.
   if (history.live !== detail.entries) {
-    const reading = roomReadingWindow(detail, history.reading);
-    const keepFrom = reading.firstUnread === undefined ? reading.read + 1 : reading.firstUnread;
-    if (reading.generation !== history.reading.generation) setStatus("idle");
-    const boundary = detail.entries[0]?.seq;
-    const split = history.entries.findIndex((entry) => entry.seq === boundary);
-    const retain =
-      split >= 0 &&
-      (history.reachedStart ||
-        (keepFrom !== null &&
-          boundary !== undefined &&
-          boundary > keepFrom &&
-          history.entries[0]!.seq <= keepFrom) ||
-        history.entries.length > history.live.length ||
-        status === "loading");
-    setHistory({
-      reading,
-      live: detail.entries,
-      entries: retain ? [...history.entries.slice(0, split), ...detail.entries] : detail.entries,
-      reachedStart: retain && history.reachedStart,
-    });
+    const next = syncRoomHistory(history, detail, status === "loading");
+    if (next.reading.generation !== history.reading.generation) setStatus("idle");
+    setHistory(next);
   }
-  const { entries, reachedStart } = history;
-  const first = entries[0]?.seq;
+  const { entries } = history;
+  const { first, canLoad, generation } = roomHistoryCursor(history);
   const gt = useGT();
   // Pin the first visible message rather than the scrollbar: image heights and dedupe can change.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserve the viewport across a history prepend
@@ -81,7 +64,6 @@ export function useRoomHistory(
     scroller.current.scrollBy(0, pinned.element.getBoundingClientRect().top - pinned.top);
   });
 
-  const { generation } = history.reading;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate the previous window before its request can update the new scroll anchor
   useLayoutEffect(
     () => () => {
@@ -95,17 +77,13 @@ export function useRoomHistory(
     setStatus("loading");
     const result = await getPage({
       environmentId,
-      input: { roomId: detail.room.id, beforeSeq: first, limit: PAGE_SIZE },
+      input: { roomId: detail.room.id, beforeSeq: first, limit: ROOM_HISTORY_PAGE_SIZE },
     });
     if (request.current !== generation) return;
     request.current = null;
     const el = scroller.current;
     if (!el) return;
-    if (
-      result._tag === "Failure" ||
-      result.value.room.id !== detail.room.id ||
-      result.value.entries.some((entry) => entry.roomId !== detail.room.id || entry.seq >= first)
-    ) {
+    if (result._tag === "Failure" || !validRoomPage(result.value, detail.room.id, first)) {
       setStatus("error");
       return;
     }
@@ -114,18 +92,9 @@ export function useRoomHistory(
       (row) => row.getBoundingClientRect().bottom > top,
     );
     if (visible) anchor.current = { element: visible, top: visible.getBoundingClientRect().top };
-    setHistory((current) =>
-      current.entries[0]?.seq !== first
-        ? current
-        : {
-            ...current,
-            reachedStart: result.value.entries.length < PAGE_SIZE,
-            entries: [...result.value.entries, ...current.entries],
-          },
-    );
+    setHistory((current) => prependRoomPage(current, result.value, first, generation));
     setStatus("idle");
   };
-  const canLoad = !reachedStart && first !== undefined && first > 1 && entries.length >= PAGE_SIZE;
   const loadButton = canLoad ? (
     <Button
       type="button"

@@ -1453,6 +1453,8 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         limits: PeerMcpClient.PeerCallLimits;
         arguments: Record<string, unknown>;
       }> = [];
+      const acceptedRemoteIds = new Set<string>();
+      let failOwnerSend = false;
       let failRemoteBind = false;
       let failRemoteRead = false;
       let failRemoteInterrupt = false;
@@ -1649,6 +1651,21 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
               };
             }
             if (input.tool === "t3_thread_send") {
+              if (input.arguments.message === "accepted before timeout") {
+                const id = String(input.arguments.clientRequestId);
+                if (!acceptedRemoteIds.has(id)) {
+                  acceptedRemoteIds.add(id);
+                  return yield* new ProjectRoomError({
+                    code: "orchestration_error",
+                    message: "response timed out",
+                  });
+                }
+              }
+              if (failOwnerSend)
+                return yield* new ProjectRoomError({
+                  code: "orchestration_error",
+                  message: "offline",
+                });
               return {
                 threadId: input.arguments.threadId,
                 messageId: "msg:b",
@@ -1860,6 +1877,56 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(peerCalls.filter((c) => c.tool === "t3_thread_send").length).toBe(
           peerSendsBefore + 2,
         );
+
+        const post = {
+          roomId,
+          text: "retry",
+          toHandles: ["lead", "remote-b"],
+          clientRequestId: "retry-1",
+        };
+        failOwnerSend = true;
+        const partial = yield* service.postUserMessage(post);
+        expect(partial.skippedHandles).toEqual(["remote-b"]);
+        failOwnerSend = false;
+        const beforeRetry = sentLocal.length;
+        const peerBeforeRetry = peerCalls.filter((c) => c.tool === "t3_thread_send").length;
+        const retries = yield* Effect.all(
+          [service.postUserMessage(post), service.postUserMessage(post)],
+          { concurrency: "unbounded" },
+        );
+        const replay = yield* service.postUserMessage(post);
+        expect(retries.map((r) => r.entry.id)).toEqual([partial.entry.id, partial.entry.id]);
+        expect(replay.entry.id).toBe(partial.entry.id);
+        expect(replay.wokenHandles).toEqual(["lead", "remote-b"]);
+        expect(sentLocal.length).toBe(beforeRetry);
+        expect(peerCalls.filter((c) => c.tool === "t3_thread_send")).toHaveLength(
+          peerBeforeRetry + 1,
+        );
+
+        const lost = {
+          ...post,
+          text: "accepted before timeout",
+          toHandles: ["remote-b"],
+          clientRequestId: "lost",
+        };
+        const timeout = yield* service.postUserMessage(lost);
+        expect(timeout.skippedHandles).toEqual(["remote-b"]);
+        const confirmed = yield* service.postUserMessage(lost);
+        expect(confirmed.entry.id).toBe(timeout.entry.id);
+        expect(confirmed.wokenHandles).toEqual(["remote-b"]);
+        expect([...acceptedRemoteIds]).toEqual([`room_post:${timeout.entry.id}:${seatB.seatId}`]);
+
+        // Legacy callers omit the key and peers need not echo one in the response.
+        const legacy = { roomId, text: "legacy", toHandles: ["remote-b"] };
+        const legacyFirst = yield* service.postUserMessage(legacy);
+        const legacySecond = yield* service.postUserMessage(legacy);
+        expect(legacyFirst.entry.id).not.toBe(legacySecond.entry.id);
+        expect(legacySecond.wokenHandles).toEqual(["remote-b"]);
+        expect(
+          peerCalls
+            .filter((call) => call.arguments.message === "legacy")
+            .map((call) => call.arguments.clientRequestId),
+        ).toEqual([undefined, undefined]);
 
         // P1-7: stopRoom passes `stop: true` remotely and reports failure instead of claiming all stopped.
         failRemoteInterrupt = true;
@@ -2873,6 +2940,24 @@ it.effect(
           expect(ownerSend1.entry?.kind).toBe("owner_message");
           expect(ownerSend2.entry?.id).toBe(ownerSend1.entry?.id);
           expect((yield* store.getRoom(roomId))!.hopsUsedSinceHuman).toBe(0);
+
+          const interrupted = {
+            roomId,
+            seatId: worker.seatId,
+            text: "lost receipt",
+            clientRequestId: "interrupted",
+          };
+          db.exec(
+            "CREATE TEMP TRIGGER fail_entry BEFORE INSERT ON project_room_entries WHEN NEW.client_request_id='interrupted' BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+          );
+          expect(Exit.isFailure(yield* Effect.exit(service.sendSeat(interrupted)))).toBe(true);
+          db.exec("DROP TRIGGER fail_entry");
+          const recovered = yield* Effect.all(
+            [service.sendSeat(interrupted), service.sendSeat(interrupted)],
+            { concurrency: "unbounded" },
+          );
+          expect(recovered[0].entry?.id).toBe(recovered[1].entry?.id);
+          expect(sentCalls.filter((call) => call.text === interrupted.text)).toHaveLength(1);
 
           // P0-7: Paused room blocks agent handoff and agent addSeat with initialPrompt.
           yield* service.pauseRoom({ roomId, reason: "暂停审核" });

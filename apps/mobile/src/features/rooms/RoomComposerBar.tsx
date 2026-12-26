@@ -39,6 +39,7 @@ export function RoomComposerBar(props: {
       {inline ? null : <View className="px-4 pb-1.5">{pill}</View>}
       {showsRecipients ? (
         <RoomRecipientBar
+          activeEnvironmentId={props.environmentId}
           activeThreadId={props.activeThreadId}
           seats={props.seats}
           selectedSeatId={props.selectedSeatId}

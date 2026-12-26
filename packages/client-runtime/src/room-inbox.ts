@@ -1,3 +1,4 @@
+import { RoomSeatId } from "@t3tools/contracts/room";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProjectRoomArtifactRef,
@@ -9,9 +10,9 @@ import type {
   ProjectRoomSnapshot,
   RoomEnvironmentStatus,
   RoomId,
-  RoomSeatId,
   RoomSeatState,
 } from "@t3tools/contracts/room";
+import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { foldSearchText } from "@t3tools/shared/path";
 
@@ -806,4 +807,104 @@ export function roomCardsAreEqual(previous: RoomCard, next: RoomCard): boolean {
     previous.members.length === next.members.length &&
     previous.members.every((seat, index) => seatsEqual(seat, next.members[index]!))
   );
+}
+
+export const RoomSendAttempt = Schema.Struct({
+  id: Schema.String,
+  signature: Schema.String,
+  seatId: RoomSeatId,
+  roomId: Schema.String,
+});
+export type RoomSendAttempt = typeof RoomSendAttempt.Type;
+
+export function roomSendAttempt(
+  previous: RoomSendAttempt | undefined,
+  input: {
+    roomId: string;
+    seatId: string;
+    text: string;
+    attachments: readonly string[];
+  },
+  newId: () => string,
+): RoomSendAttempt {
+  const signature = JSON.stringify([input.roomId, input.seatId, input.text, input.attachments]);
+  return previous?.signature === signature
+    ? previous
+    : {
+        signature,
+        roomId: input.roomId,
+        seatId: RoomSeatId.make(input.seatId),
+        id: `room_send:${newId()}`,
+      };
+}
+
+export const ROOM_HISTORY_PAGE_SIZE = 100;
+export function initialRoomHistory(detail: ProjectRoomSnapshot) {
+  return {
+    reading: roomReadingWindow(detail),
+    live: detail.entries,
+    entries: detail.entries as readonly ProjectRoomEntry[],
+    reachedStart: false,
+  };
+}
+type RoomHistoryState = ReturnType<typeof initialRoomHistory>;
+
+// Retain rolled-off entries only while the subscription overlaps the loaded window.
+export function syncRoomHistory(
+  history: RoomHistoryState,
+  detail: ProjectRoomSnapshot,
+  loading: boolean,
+): RoomHistoryState {
+  const reading = roomReadingWindow(detail, history.reading);
+  const keepFrom = reading.firstUnread === undefined ? reading.read + 1 : reading.firstUnread;
+
+  const boundary = detail.entries[0]?.seq;
+  const split = history.entries.findIndex((entry) => entry.seq === boundary);
+  const retain =
+    split >= 0 &&
+    (history.reachedStart ||
+      (keepFrom !== null &&
+        boundary !== undefined &&
+        boundary > keepFrom &&
+        history.entries[0]!.seq <= keepFrom) ||
+      history.entries.length > history.live.length ||
+      loading);
+  return {
+    reading,
+    live: detail.entries,
+    entries: retain ? [...history.entries.slice(0, split), ...detail.entries] : detail.entries,
+    reachedStart: retain && history.reachedStart,
+  };
+}
+export function roomHistoryCursor(history: RoomHistoryState) {
+  const first = history.entries[0]?.seq;
+  return {
+    first,
+    generation: history.reading.generation,
+    canLoad:
+      !history.reachedStart &&
+      first !== undefined &&
+      first > 1 &&
+      history.entries.length >= ROOM_HISTORY_PAGE_SIZE,
+  };
+}
+export function validRoomPage(page: ProjectRoomSnapshot, roomId: RoomId, first: number) {
+  return (
+    page.room.id === roomId &&
+    page.entries.every((entry) => entry.roomId === roomId && entry.seq < first)
+  );
+}
+export function prependRoomPage(
+  history: RoomHistoryState,
+  page: ProjectRoomSnapshot,
+  first: number,
+  generation: number,
+): RoomHistoryState {
+  if (history.reading.generation !== generation || history.entries[0]?.seq !== first)
+    return history;
+  return {
+    ...history,
+    reachedStart: page.entries.length < ROOM_HISTORY_PAGE_SIZE,
+    entries: [...page.entries, ...history.entries],
+  };
 }

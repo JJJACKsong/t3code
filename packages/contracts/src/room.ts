@@ -482,6 +482,7 @@ export const ProjectRoomMarkOwnerReadInput = Schema.Struct({
 export type ProjectRoomMarkOwnerReadInput = typeof ProjectRoomMarkOwnerReadInput.Type;
 
 export const ProjectRoomPostMessageInput = Schema.Struct({
+  clientRequestId: Schema.optional(Schema.String),
   roomId: RoomId,
   text: TrimmedNonEmptyString.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),

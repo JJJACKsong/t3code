@@ -206,6 +206,7 @@ import {
   type ComposerDraft,
   findNewTaskDraftKeys,
   flushComposerDrafts,
+  prepareRoomSend,
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
@@ -1854,6 +1855,19 @@ describe("mobile composer drafts", () => {
       [`${retainedEnvironmentId}:thread-local`]: DRAFT,
       "new-task:local-draft": localDraft,
     });
+  });
+
+  it("restores an unacknowledged room send from disk before retrying", async () => {
+    const key = "environment-1:thread-1";
+    setComposerDraftText(key, "retry");
+    const first = await prepareRoomSend(key, "r", "s");
+    const saved = decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument()));
+    appAtomRegistry.set(composerDraftsAtom, saved.drafts);
+    expect(await prepareRoomSend(key, "r", "s")).toEqual(first);
+    expect((await prepareRoomSend(key, "r", "other")).id).not.toBe(first.id);
+    setComposerDraftText(key, "");
+    setComposerDraftText(key, "retry");
+    expect((await prepareRoomSend(key, "r", "s")).id).not.toBe(first.id);
   });
 
   it("lands a still-debounced draft write when flushed", async () => {

@@ -162,6 +162,7 @@ import {
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
+  saveRoomSend,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
@@ -306,7 +307,7 @@ import {
 } from "./ExpandedImagePreview";
 import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
-import type { RoomReply } from "@t3tools/client-runtime/room-inbox";
+import { roomSendAttempt, type RoomReply } from "@t3tools/client-runtime/room-inbox";
 import { useRoomRecipient } from "../room/useRoomRecipient";
 import { roomsEnvironment } from "../../state/rooms";
 import {
@@ -3309,9 +3310,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         const directText = promptRef.current;
         const explicitMode = dispatchMode === "queue" ? "queue" : undefined;
-        const clientRequestId = `web_room_send:${activeRoom.roomId}:${targetSeat.seatId}:${randomUUID()}`;
+        const messageText = roomRecipient.reply
+          ? `> ${roomRecipient.reply.name}: ${roomRecipient.reply.quote}\n\n${directText}`
+          : directText;
+        const attempt = roomSendAttempt(
+          getComposerDraft(composerDraftTarget)?.roomSend,
+          {
+            roomId: activeRoom.roomId,
+            seatId: targetSeat.seatId,
+            text: messageText,
+            attachments: [...draftImages, ...draftFiles].map((a) => a.id),
+          },
+          randomUUID,
+        );
+        const clientRequestId = attempt.id;
+        if (!saveRoomSend(composerDraftTarget, attempt)) {
+          toastManager.add({ type: "error", title: m(msg("Failed to send message.")) });
+          return true;
+        }
         const recipientChoice = roomRecipient.beginSend();
         const onDirectSendSuccess = () => {
+          const ownsAttempt =
+            getComposerDraft(composerDraftTarget)?.roomSend?.id === clientRequestId;
           // An acknowledgement may arrive after navigation, an edit or a different @selection.
           const stillOwnsDraft =
             composerMountedRef.current &&
@@ -3335,6 +3355,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               removeComposerDraftFile(attachmentDraftTarget, file.id);
             }
           }
+          if (ownsAttempt) saveRoomSend(composerDraftTarget, undefined);
           toastManager.add({
             type: "info",
             title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
@@ -3362,9 +3383,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           input: {
             roomId: activeRoom.roomId,
             seatId: targetSeat.seatId,
-            text: roomRecipient.reply
-              ? `> ${roomRecipient.reply.name}: ${roomRecipient.reply.quote}\n\n${directText}`
-              : directText,
+            text: messageText,
             ...(directAttachments.length > 0 ? { attachments: directAttachments } : {}),
             dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
             clientRequestId,

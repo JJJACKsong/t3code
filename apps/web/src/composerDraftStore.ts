@@ -1,3 +1,4 @@
+import { RoomSendAttempt } from "@t3tools/client-runtime/room-inbox";
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -421,6 +422,7 @@ const RoomDraftReply = Schema.Struct({
   name: Schema.String,
   quote: Schema.String,
 });
+const isRoomSendAttempt = Schema.is(RoomSendAttempt);
 const isRoomDraftReply = Schema.is(RoomDraftReply);
 const PersistedComposerThreadDraftState = Schema.Struct({
   prompt: Schema.String,
@@ -432,6 +434,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
+  roomSend: Schema.optionalKey(RoomSendAttempt),
   roomReply: Schema.optionalKey(RoomDraftReply),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
@@ -566,6 +569,7 @@ export interface ComposerThreadDraftState {
   environmentContexts: EnvironmentContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
+  roomSend?: RoomSendAttempt | undefined;
   roomReply?: typeof RoomDraftReply.Type | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
@@ -2486,6 +2490,7 @@ function normalizePersistedDraftsByThreadId(
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
+      ...(isRoomSendAttempt(draftCandidate.roomSend) ? { roomSend: draftCandidate.roomSend } : {}),
       ...(roomReply ? { roomReply } : {}),
       ...(replyTo ? { replyTo: replyTo as Types.DeepMutable<ResponseContextRecord> } : {}),
       ...(hasModelData
@@ -2688,6 +2693,7 @@ export function partializeComposerDraftStoreState(
       ...(draft.environmentContexts.length > 0
         ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
         : {}),
+      ...(draft.roomSend ? { roomSend: draft.roomSend } : {}),
       ...(draft.roomReply ? { roomReply: draft.roomReply } : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as Types.DeepMutable<ResponseContextRecord> }
@@ -3009,6 +3015,7 @@ function toHydratedThreadDraft(
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
+    roomSend: persistedDraft.roomSend,
     roomReply: persistedDraft.roomReply ?? null,
     modelSelectionByProvider,
     activeProvider,
@@ -3589,6 +3596,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...existing,
               prompt,
+              roomSend: undefined,
               roomReply: prompt.length ? (existing.roomReply ?? null) : null,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
@@ -5411,4 +5419,19 @@ export function subscribeDraftThreadPromotion(input: {
     unsubscribeMilestones();
     unsubscribeDrafts();
   };
+}
+
+export function saveRoomSend(target: ComposerThreadTarget, attempt: RoomSendAttempt | undefined) {
+  const state = useComposerDraftStore.getState();
+  const key = resolveComposerDraftKey(state, target);
+  if (!key) return false;
+  if (!attempt && !state.draftsByThreadKey[key]?.roomSend) return composerDebouncedStorage.flush();
+  const draft = state.draftsByThreadKey[key] ?? createEmptyThreadDraft();
+  useComposerDraftStore.setState({
+    draftsByThreadKey: { ...state.draftsByThreadKey, [key]: { ...draft, roomSend: attempt } },
+  });
+  return (
+    composerDebouncedStorage.flush() &&
+    composerDraftLastWrite?.merged.draftsByThreadKey[key]?.roomSend?.id === attempt?.id
+  );
 }

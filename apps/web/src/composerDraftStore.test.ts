@@ -89,6 +89,7 @@ import {
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
+  saveRoomSend,
   queuedRunEditDraftId,
   useComposerDraftStore,
   DraftId,
@@ -560,6 +561,21 @@ describe("composerDraftStore context persistence", () => {
   };
 
   beforeEach(resetComposerDraftStore);
+
+  it("restores a room send until its draft changes", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "retry");
+    const attempt = { id: "req", signature: "saved", roomId: "r", seatId: RoomSeatId.make("s") };
+    expect(saveRoomSend(threadRef, attempt)).toBe(true);
+    const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(JSON.stringify(saved)),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.roomSend).toEqual(attempt);
+    store.setPrompt(threadRef, "edit");
+    expect(store.getComposerDraft(threadRef)?.roomSend).toBeUndefined();
+  });
 
   it("restores a room reply with its draft, replaces ordinary replies and clears the target with the text", () => {
     const store = useComposerDraftStore.getState();

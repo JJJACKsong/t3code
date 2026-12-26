@@ -19,6 +19,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.ts";
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
+  roomSendAttempt,
   firstRoomUnread,
   roomDayBreaks,
   filterRoomCards,
@@ -626,3 +627,19 @@ describe("projectRoomCards", () => {
 
 // Keep RoomHandle import referenced for strict contract sanity check.
 void RoomHandle.make("lead");
+
+it("reuses a persisted room request only for the same unsent draft", () => {
+  const input = { roomId: "r", seatId: "s", text: "hello", attachments: ["file"] };
+  const first = roomSendAttempt(undefined, input, () => "one");
+  const saved = JSON.parse(JSON.stringify(first));
+  expect(roomSendAttempt(saved, input, () => "two")).toEqual(first);
+  for (const change of [
+    { text: "edit" },
+    { seatId: "other" },
+    { attachments: [] },
+    { roomId: "other" },
+  ]) {
+    expect(roomSendAttempt(saved, { ...input, ...change }, () => "two").id).not.toBe(first.id);
+  }
+  expect(roomSendAttempt(undefined, input, () => "two").id).not.toBe(first.id);
+});

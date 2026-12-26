@@ -2862,6 +2862,33 @@ export const layer: Layer.Layer<
       },
     );
 
+    const ownerRequestKey = (roomId: string, id: string) =>
+      `direct:${roomId.length}:${roomId}:${id}`;
+    const ownerLocks = new Map<string, { gate: Semaphore.Semaphore; users: number }>();
+    // Hold a confirmed delivery until its room entry is durable, including across a failed write.
+    const pendingReceipts = new Map<string, { runId: string | null }>();
+    function serializeOwnerSend<A>(
+      effect: Effect.Effect<A, ProjectRoomError>,
+      input: ProjectRoomPostMessageInput | ProjectRoomSendSeatInput,
+    ) {
+      const id = input.clientRequestId?.trim();
+      if (!id) return effect;
+      const key = ownerRequestKey(input.roomId, id);
+      return Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const lock = ownerLocks.get(key) ?? { gate: Semaphore.makeUnsafe(1), users: 0 };
+          lock.users++;
+          ownerLocks.set(key, lock);
+          return lock;
+        }),
+        (lock) => lock.gate.withPermits(1)(effect),
+        (lock) =>
+          Effect.sync(() => {
+            if (--lock.users === 0) ownerLocks.delete(key);
+          }),
+      );
+    }
+
     const postUserMessage: RoomServiceShape["postUserMessage"] = Effect.fn(
       "RoomService.postUserMessage",
     )(function* (input) {
@@ -2876,7 +2903,19 @@ export const layer: Layer.Layer<
       const now = yield* nowIso;
 
       // Visibility != Wake: zero broadcast. Only explicit `toHandles` are woken.
-      const requested = new Set((input.toHandles ?? []).map((h) => h.toLowerCase()));
+      const clientRequestId = input.clientRequestId?.trim() || undefined;
+      const existing = clientRequestId
+        ? yield* store.findEntryByClientRequestId(room.id, clientRequestId)
+        : null;
+      if (existing && (existing.sourceThreadId !== null || existing.text !== input.text)) {
+        return yield* new ProjectRoomError({
+          code: "invalid_input",
+          message: "Request already used for a different message.",
+        });
+      }
+      const requested = new Set(
+        (existing?.toHandles ?? input.toHandles ?? []).map((h) => h.toLowerCase()),
+      );
       const targetSeats = seats.filter((s) => requested.has(s.handle.toLowerCase()));
       const visibility: RoomVisibility = input.visibility ?? "room";
       const attachmentRefs = attachmentsToArtifactRefs(input.attachments);
@@ -2890,55 +2929,70 @@ export const layer: Layer.Layer<
         }
       }
 
-      yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now });
-      const entry = yield* store.appendEntry({
-        roomId: room.id,
-        kind: "owner_message",
-        fromHandle: "owner",
-        toHandles: targetSeats.map((s) => s.handle),
-        wokenHandles: [],
-        visibility,
-        injectToDelta: true,
-        ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
-        text: input.text,
-        now,
-      });
-
-      const wokenHandles: string[] = [];
-      const skippedHandles: string[] = [];
-      for (const seat of targetSeats) {
-        yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
-        yield* deliverToSeat({
-          seat,
+      if (!existing) yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now });
+      let entry =
+        existing ??
+        (yield* store.appendEntry({
+          clientRequestId,
+          roomId: room.id,
+          kind: "owner_message",
+          fromHandle: "owner",
+          toHandles: targetSeats.map((s) => s.handle),
+          wokenHandles: [],
+          visibility,
+          injectToDelta: true,
+          ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
           text: input.text,
-          mode: seat.letCook ? "queue" : "auto",
-          attachments: input.attachments,
-          createdBy: "user",
-          creationSource: "web",
-        }).pipe(
-          Effect.tap(() => Effect.sync(() => wokenHandles.push(seat.handle))),
-          Effect.catch((cause) =>
-            Effect.logWarning("Failed to wake room seat from owner message", {
-              roomId: room.id,
-              handle: seat.handle,
-              cause,
-            }).pipe(Effect.andThen(Effect.sync(() => skippedHandles.push(seat.handle)))),
-          ),
-        );
+          now,
+        }));
+
+      const wokenHandles: string[] = [...entry.wokenHandles];
+      const skippedHandles: string[] = entry.toHandles.filter(
+        (handle) =>
+          !wokenHandles.includes(handle) && !targetSeats.some((seat) => seat.handle === handle),
+      );
+      for (const seat of targetSeats) {
+        if (wokenHandles.includes(seat.handle)) continue;
+        const deliveryId = clientRequestId ? `room_post:${entry.id}:${seat.seatId}` : undefined;
+        yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
+        const delivered =
+          (deliveryId && pendingReceipts.get(deliveryId)) ||
+          (yield* deliverToSeat({
+            clientRequestId: deliveryId,
+            seat,
+            text: input.text,
+            mode: seat.letCook ? "queue" : "auto",
+            attachments: input.attachments,
+            createdBy: "user",
+            creationSource: "web",
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to wake room seat from owner message", {
+                roomId: room.id,
+                handle: seat.handle,
+                cause,
+              }).pipe(Effect.andThen(Effect.succeed(null))),
+            ),
+          ));
+        if (!delivered) {
+          skippedHandles.push(seat.handle);
+          continue;
+        }
+        if (deliveryId) pendingReceipts.set(deliveryId, delivered);
+        wokenHandles.push(seat.handle);
+        const updated = yield* store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles });
+        if (!updated)
+          return yield* new ProjectRoomError({
+            code: "not_found",
+            message: "Room entry disappeared.",
+          });
+        entry = updated;
+        if (deliveryId) pendingReceipts.delete(deliveryId);
       }
-
-      const persistedEntry =
-        wokenHandles.length > 0
-          ? ((yield* store.updateEntryWokenHandles({
-              entryId: entry.id,
-              wokenHandles,
-            })) ?? entry)
-          : entry;
-
       yield* publishUpdate(room.id);
       const snapshot = yield* buildSnapshot(room.id);
-      return { entry: persistedEntry, wokenHandles, skippedHandles, snapshot };
-    });
+      return { entry, wokenHandles, skippedHandles, snapshot };
+    }, serializeOwnerSend);
 
     const feedLead: RoomServiceShape["feedLead"] = Effect.fn("RoomService.feedLead")(
       function* (input) {
@@ -3805,45 +3859,58 @@ export const layer: Layer.Layer<
       },
     );
 
-    const sendSeat: RoomServiceShape["sendSeat"] = Effect.fn("RoomService.sendSeat")(
-      function* (input) {
-        const room = yield* store.getRoom(input.roomId);
-        if (room === null) {
-          return yield* new ProjectRoomError({
-            code: "not_found",
-            message: `Project room ${input.roomId} not found.`,
-          });
+    const sendSeat: RoomServiceShape["sendSeat"] = Effect.fn("RoomService.sendSeat")(function* (
+      input,
+    ) {
+      const room = yield* store.getRoom(input.roomId);
+      if (room === null) {
+        return yield* new ProjectRoomError({
+          code: "not_found",
+          message: `Project room ${input.roomId} not found.`,
+        });
+      }
+      const seats = yield* store.listSeats(room.id);
+      const seat = seats.find((s) => s.seatId === input.seatId);
+      if (seat === undefined) {
+        return yield* new ProjectRoomError({
+          code: "not_found",
+          message: `Seat ${input.seatId} not found in room ${room.id}.`,
+        });
+      }
+      const clientRequestId =
+        input.clientRequestId !== undefined && input.clientRequestId.trim().length > 0
+          ? input.clientRequestId.trim()
+          : undefined;
+      if (clientRequestId !== undefined) {
+        const existingEntry = yield* store.findEntryByClientRequestId(room.id, clientRequestId);
+        if (existingEntry !== null) {
+          if (
+            existingEntry.sourceThreadId === null ||
+            !existingEntry.toHandles.includes(seat.handle) ||
+            existingEntry.text !== input.text
+          )
+            return yield* new ProjectRoomError({
+              code: "invalid_input",
+              message: "Request already used for a different message.",
+            });
+          return {
+            seatId: seat.seatId,
+            environmentId: seat.environmentId,
+            threadId: seat.threadId,
+            handle: seat.handle,
+            delivered: true,
+            runId: existingEntry.sourceRunId,
+            entry: existingEntry,
+          };
         }
-        const seats = yield* store.listSeats(room.id);
-        const seat = seats.find((s) => s.seatId === input.seatId);
-        if (seat === undefined) {
-          return yield* new ProjectRoomError({
-            code: "not_found",
-            message: `Seat ${input.seatId} not found in room ${room.id}.`,
-          });
-        }
-        const clientRequestId =
-          input.clientRequestId !== undefined && input.clientRequestId.trim().length > 0
-            ? input.clientRequestId.trim()
-            : undefined;
-        if (clientRequestId !== undefined) {
-          const existingEntry = yield* store.findEntryByClientRequestId(room.id, clientRequestId);
-          if (existingEntry !== null) {
-            return {
-              seatId: seat.seatId,
-              environmentId: seat.environmentId,
-              threadId: seat.threadId,
-              handle: seat.handle,
-              delivered: true,
-              runId: existingEntry.sourceRunId,
-              entry: existingEntry,
-            };
-          }
-        }
-        // Check idle/cross-day rotation BEFORE updating `lastActiveAt`.
-        yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
-        const dispatchMode = input.dispatchMode ?? (seat.letCook ? "queue" : "auto");
-        const delivered = yield* deliverToSeat({
+      }
+      // Check idle/cross-day rotation BEFORE updating `lastActiveAt`.
+      yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
+      const dispatchMode = input.dispatchMode ?? (seat.letCook ? "queue" : "auto");
+      const receiptKey = ownerRequestKey(room.id, clientRequestId ?? "");
+      const delivered =
+        pendingReceipts.get(receiptKey) ??
+        (yield* deliverToSeat({
           seat,
           text: input.text,
           mode: dispatchMode,
@@ -3851,43 +3918,42 @@ export const layer: Layer.Layer<
           createdBy: "user",
           creationSource: "web",
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
-        });
-        const now = yield* nowIso;
-        // Owner direct message resets hop budget and updates lastActiveAt after delivery.
-        yield* store
-          .updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now })
-          .pipe(Effect.ignore);
-        yield* store
-          .touchSeatLastActive({ roomId: room.id, seatId: seat.seatId, at: now })
-          .pipe(Effect.ignore);
-        const attachmentRefs = attachmentsToArtifactRefs(input.attachments);
-        const entry = yield* store.appendEntry({
-          roomId: room.id,
-          kind: "owner_message",
-          fromHandle: "owner",
-          toHandles: [seat.handle],
-          wokenHandles: [seat.handle],
-          visibility: "private",
-          sourceThreadId: seat.threadId,
-          sourceRunId: delivered.runId as RunId | null,
-          injectToDelta: false,
-          ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
-          clientRequestId,
-          text: input.text,
-          now,
-        });
-        yield* publishUpdate(room.id);
-        return {
-          seatId: seat.seatId,
-          environmentId: seat.environmentId,
-          threadId: seat.threadId,
-          handle: seat.handle,
-          delivered: true,
-          runId: delivered.runId,
-          entry,
-        };
-      },
-    );
+        }));
+      if (clientRequestId) pendingReceipts.set(receiptKey, delivered);
+      const now = yield* nowIso;
+      // Owner direct message resets hop budget and updates lastActiveAt after delivery.
+      yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now }).pipe(Effect.ignore);
+      yield* store
+        .touchSeatLastActive({ roomId: room.id, seatId: seat.seatId, at: now })
+        .pipe(Effect.ignore);
+      const attachmentRefs = attachmentsToArtifactRefs(input.attachments);
+      const entry = yield* store.appendEntry({
+        roomId: room.id,
+        kind: "owner_message",
+        fromHandle: "owner",
+        toHandles: [seat.handle],
+        wokenHandles: [seat.handle],
+        visibility: "private",
+        sourceThreadId: seat.threadId,
+        sourceRunId: delivered.runId as RunId | null,
+        injectToDelta: false,
+        ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
+        clientRequestId,
+        text: input.text,
+        now,
+      });
+      pendingReceipts.delete(receiptKey);
+      yield* publishUpdate(room.id);
+      return {
+        seatId: seat.seatId,
+        environmentId: seat.environmentId,
+        threadId: seat.threadId,
+        handle: seat.handle,
+        delivered: true,
+        runId: delivered.runId,
+        entry,
+      };
+    }, serializeOwnerSend);
 
     const handoffSeat: RoomServiceShape["handoffSeat"] = Effect.fn("RoomService.handoffSeat")(
       function* (input) {

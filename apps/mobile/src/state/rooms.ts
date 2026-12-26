@@ -14,6 +14,10 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentServerConfigsAtom } from "./server";
 
 export const roomsEnvironment = {
+  history: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "mobile-rooms:history",
+    tag: WS_METHODS.projectRoomGet,
+  }),
   list: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "mobile-rooms:list",
     tag: WS_METHODS.projectRoomList,

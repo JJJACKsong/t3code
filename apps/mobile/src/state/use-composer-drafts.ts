@@ -1,3 +1,4 @@
+import { RoomSendAttempt, roomSendAttempt } from "@t3tools/client-runtime/room-inbox";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
@@ -519,6 +520,7 @@ export class ComposerDraftPersistenceError extends Schema.TaggedError<ComposerDr
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
 
 export interface ComposerDraft {
+  readonly roomSend?: RoomSendAttempt | undefined;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
@@ -597,6 +599,7 @@ const PersistedComposerContextSchema = Schema.Struct({
 });
 
 const ComposerDraftSchema = Schema.Struct({
+  roomSend: Schema.optional(RoomSendAttempt),
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
@@ -1614,6 +1617,20 @@ export function setStickyComposerModelSelection(modelSelection: ModelSelection):
   schedulePersistComposerState();
 }
 
+export async function prepareRoomSend(draftKey: string, roomId: string, seatId: string) {
+  const draft = getComposerDraftSnapshot(draftKey);
+  const attempt = roomSendAttempt(
+    draft.roomSend,
+    { roomId, seatId, text: draft.text, attachments: [] },
+    newDraftId,
+  );
+  updateComposerDrafts((current) =>
+    withComposerDraft(current, draftKey, { ...draft, roomSend: attempt }),
+  );
+  await flushComposerDrafts();
+  return attempt;
+}
+
 export function setComposerDraftText(draftKey: string, value: string): void {
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
@@ -1621,7 +1638,11 @@ export function setComposerDraftText(draftKey: string, value: string): void {
     const context = referencedComposerContext(value, existing.context);
     const draft = withReferencedContextFiles(existing, value, context);
     removed = existing.attachments.filter((attachment) => !draft.attachments.includes(attachment));
-    return withComposerDraft(current, draftKey, draft);
+    return withComposerDraft(
+      current,
+      draftKey,
+      existing.text === value ? draft : { ...draft, roomSend: undefined },
+    );
   });
   scheduleUnusedComposerAttachmentCleanup(removed);
 }
@@ -2535,6 +2556,13 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
     ensureComposerDraftsLoaded();
   }, []);
   return settings;
+}
+
+const roomSendAtom = Atom.family((key: string | null) =>
+  Atom.make((get) => (key ? get(composerDraftAtom(key)).roomSend : undefined)),
+);
+export function usePendingRoomSend(key: string | null) {
+  return useAtomValue(roomSendAtom(key));
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {

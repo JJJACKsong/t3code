@@ -168,6 +168,9 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   captureComposerDraftInsertion,
   getComposerDraftSnapshot,
+  prepareRoomSend,
+  usePendingRoomSend,
+  flushComposerDrafts,
   setComposerDraftText,
   setFreshSessionPending,
   insertComposerDraftText,
@@ -612,12 +615,21 @@ function ThreadDetailBody(
   const archivedRoom = roomSubscription.data?.archivedRoom ?? null;
   const roomSeats = roomDetail?.seats ?? [];
   const [roomInboxOpen, setRoomInboxOpen] = useState(false);
-  const [selectedRoomSeatId, setSelectedRoomSeatId] = useState<RoomSeatId | null>(null);
+  const pendingRoomSend = usePendingRoomSend(props.composerDraftKey);
+  const [roomSelection, setRoomSelection] = useState<{
+    key: string | null;
+    seatId: RoomSeatId | null;
+  } | null>(null);
+  const selectedRoomSeatId =
+    roomSelection?.key === props.composerDraftKey
+      ? roomSelection.seatId
+      : (pendingRoomSend?.seatId ?? null);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const activeRoomTarget =
     !props.draftMode && roomDetail !== null && roomSeats.length > 1
       ? resolveRoomDirectSendTarget({
           activeThreadId: props.selectedThread.id,
+          activeEnvironmentId: props.environmentId,
           seats: roomSeats,
           selectedSeatId: selectedRoomSeatId,
         })
@@ -1618,6 +1630,18 @@ function ThreadDetailBody(
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
     if (
+      selectedRoomSeatId !== null &&
+      (activeRoomTarget === null ||
+        (pendingRoomSend?.seatId === selectedRoomSeatId &&
+          pendingRoomSend.roomId !== roomDetail?.room.id))
+    ) {
+      Dialog.alert(
+        gt`Direct send failed`,
+        gt`Could not deliver to the target seat. Your draft was kept.`,
+      );
+      return null;
+    }
+    if (
       activeRoomTarget !== null &&
       activeRoomTarget.isRedirected &&
       roomDetail !== null &&
@@ -1647,7 +1671,19 @@ function ThreadDetailBody(
       }
       const trimmed = draft.text.trim();
       if (trimmed.length === 0) return null;
-      const clientRequestId = `mobile_room_send:${roomDetail.room.id}:${activeRoomTarget.seatId}:${Date.now()}`;
+      const attempt = await prepareRoomSend(
+        props.composerDraftKey,
+        roomDetail.room.id,
+        activeRoomTarget.seatId,
+      ).catch(() => null);
+      if (!attempt) {
+        Dialog.alert(
+          gt`Direct send failed`,
+          gt`Could not deliver to the target seat. Your draft was kept.`,
+        );
+        return null;
+      }
+      const clientRequestId = attempt.id;
       const result = await sendRoomSeat({
         environmentId: props.environmentId,
         input: {
@@ -1658,8 +1694,12 @@ function ThreadDetailBody(
         },
       });
       if (result._tag === "Success") {
-        if (getComposerDraftSnapshot(props.composerDraftKey).text === draft.text) {
+        if (
+          getComposerDraftSnapshot(props.composerDraftKey).roomSend?.id === clientRequestId &&
+          getComposerDraftSnapshot(props.composerDraftKey).text === draft.text
+        ) {
           setComposerDraftText(props.composerDraftKey, "");
+          await flushComposerDrafts();
         }
         return null;
       }
@@ -2402,7 +2442,9 @@ function ThreadDetailBody(
                           archivedRoom={archivedRoom}
                           seats={roomSeats}
                           selectedSeatId={selectedRoomSeatId}
-                          onSelectSeatId={setSelectedRoomSeatId}
+                          onSelectSeatId={(seatId) =>
+                            setRoomSelection({ key: props.composerDraftKey, seatId })
+                          }
                           onOpenInbox={() => {
                             Keyboard.dismiss();
                             setRoomInboxOpen(true);
