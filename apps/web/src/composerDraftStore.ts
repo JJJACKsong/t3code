@@ -228,19 +228,46 @@ function mergeComposerDraftStates(
       baseline.draftsByThreadKey,
       // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
       // removed. A message typed after a send has no images of its own and must not gain any.
-      (draft, previous, saved, key) =>
-        (draft.attachments.length > 0 || !cleared.has(key)) &&
-        persistedComposerDraftHasUserContent(previous) &&
-        persistedComposerDraftHasUserContent(draft) &&
-        Equal.equals(draft.attachments, previous.attachments)
+      (draft, previous, saved, key) => {
+        if (
+          saved &&
+          (saved.roomSend || previous.roomSend) &&
+          draft.roomVersion === previous.roomVersion &&
+          (saved.roomVersion !== previous.roomVersion ||
+            saved.roomSend?.id !== previous.roomSend?.id)
+        ) {
+          const merged = { ...saved };
+          for (const field of [
+            "runtimeMode",
+            "interactionMode",
+            "activeProvider",
+            "modelSelectionByProvider",
+            "modelSelectionExplicit",
+          ] as const) {
+            if (Equal.equals(draft[field], previous[field])) continue;
+            if (draft[field] === undefined) delete merged[field];
+            else Object.assign(merged, { [field]: draft[field] });
+          }
+          return merged;
+        }
+        return (draft.attachments.length > 0 || !cleared.has(key)) &&
+          persistedComposerDraftHasUserContent(previous) &&
+          persistedComposerDraftHasUserContent(draft) &&
+          Equal.equals(draft.attachments, previous.attachments)
           ? { ...draft, attachments: saved?.attachments ?? [] }
-          : draft,
+          : draft;
+      },
       // A late upload or acknowledgement cannot write over a different tab's room revision.
       (draft, previous, saved) =>
-        previous.roomVersion !== undefined &&
-        (draft === undefined || draft.roomVersion === previous.roomVersion) &&
-        (saved?.roomVersion !== previous.roomVersion ||
-          saved.roomSend?.id !== previous.roomSend?.id),
+        (draft !== undefined &&
+          !draft.roomSend &&
+          !previous.roomSend &&
+          saved?.roomVersion !== previous.roomVersion &&
+          Equal.equals({ ...draft, roomVersion: previous.roomVersion }, previous)) ||
+        (previous.roomSend !== undefined &&
+          (draft === undefined || (!saved && draft.roomVersion === previous.roomVersion)) &&
+          (saved?.roomVersion !== previous.roomVersion ||
+            saved?.roomSend?.id !== previous.roomSend?.id)),
     ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
@@ -329,7 +356,29 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
     if (typeof raw !== "string") {
       return null;
     }
-    return JSON.parse(raw) as StorageValue<ComposerPersistState>;
+    const parsed = JSON.parse(raw) as StorageValue<ComposerPersistState>;
+    if (
+      parsed.version === COMPOSER_DRAFT_STORAGE_VERSION &&
+      parsed.state &&
+      "draftsByThreadKey" in parsed.state
+    ) {
+      let upgraded = false;
+      for (const draft of Object.values(parsed.state.draftsByThreadKey ?? {})) {
+        if (draft && typeof draft === "object" && !draft.roomVersion) {
+          Object.assign(draft, { roomVersion: randomUUID() });
+          upgraded = true;
+        }
+      }
+      if (upgraded) {
+        try {
+          if (composerDraftBaseStorage.getItem(name) === raw)
+            composerDraftBaseStorage.setItem(name, JSON.stringify(parsed));
+        } catch {
+          // Keep drafts readable. Room sends still require a matching saved revision.
+        }
+      }
+    }
+    return parsed;
   },
   setItem: (name, value) => composerDebouncedStorage.setItem(name, value),
   removeItem: (name) => composerDebouncedStorage.removeItem(name),
@@ -1060,6 +1109,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
 
 function createEmptyThreadDraft(): ComposerThreadDraftState {
   return {
+    roomVersion: randomUUID(),
     prompt: "",
     images: EMPTY_IMAGES,
     files: EMPTY_FILES,
@@ -3033,7 +3083,7 @@ function toHydratedThreadDraft(
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
-    roomVersion: persistedDraft.roomVersion,
+    roomVersion: persistedDraft.roomVersion ?? randomUUID(),
     roomSend: persistedDraft.roomSend,
     roomReply: persistedDraft.roomReply ?? null,
     modelSelectionByProvider,
@@ -5496,16 +5546,22 @@ export function settleRoomSend(target: ComposerThreadTarget, id: string) {
   const draft = state.draftsByThreadKey[key];
   const version = draft?.roomVersion;
   if (!draft || !version || !ownsRoomSend(draft, id, version)) return false;
+  let saved;
   try {
-    if (!ownsRoomSend(readStoredComposerDraftState()?.draftsByThreadKey[key], id, version))
-      return false;
+    saved = readStoredComposerDraftState()?.draftsByThreadKey[key];
+    if (!saved || !ownsRoomSend(saved, id, version)) return false;
   } catch {
     return false;
   }
   const next = {
     ...draft,
     roomSend: undefined,
-    roomVersion: undefined,
+    roomVersion: randomUUID(),
+    runtimeMode: saved.runtimeMode ?? null,
+    interactionMode: saved.interactionMode ?? null,
+    modelSelectionByProvider: saved.modelSelectionByProvider ?? {},
+    activeProvider: saved.activeProvider ?? null,
+    modelSelectionExplicit: saved.modelSelectionExplicit ?? false,
     prompt: "",
     roomReply: null,
     images: [],

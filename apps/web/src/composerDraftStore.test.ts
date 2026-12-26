@@ -860,6 +860,65 @@ describe("composerDraftStore context persistence", () => {
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
+    it("upgrades a legacy draft once when the first tab loads it", async () => {
+      const first = await openStore();
+      seedText(first.getState());
+      await vi.advanceTimersByTimeAsync(300);
+      const old = JSON.parse((await sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY))!);
+      delete old.state.draftsByThreadKey[scopedThreadKey(threadRef)].roomVersion;
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(old));
+      const a = await openStore();
+      const version = a.getState().getComposerDraft(threadRef)?.roomVersion;
+      expect(version).toEqual(expect.any(String));
+      expect(savedDraft().roomVersion).toBe(version);
+      expect((await openStore()).getState().getComposerDraft(threadRef)?.roomVersion).toBe(version);
+    });
+    it("protects text saved before the stale tab starts its room send", async () => {
+      const a = await openStore();
+      const api = await import("./composerDraftStore");
+      seedText(a.getState());
+      await vi.advanceTimersByTimeAsync(300);
+      const b = await openStore();
+      b.getState().setPrompt(threadRef, "B new");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()?.prompt).toBe("B new");
+      const attempt = {
+        ...request,
+        text: "draft",
+        version: a.getState().getComposerDraft(threadRef)!.roomVersion!,
+      };
+      expect(api.saveRoomSend(threadRef, attempt)).toBe(false);
+      expect(savedDraft()?.prompt).toBe("B new");
+    });
+    it("keeps the timed-out room request when another preloaded tab only changes mode", async () => {
+      const a = await openStore();
+      const api = await import("./composerDraftStore");
+      seedText(a.getState());
+      await vi.advanceTimersByTimeAsync(300);
+      const b = await openStore();
+      const attempt = {
+        ...request,
+        text: "draft",
+        version: a.getState().getComposerDraft(threadRef)!.roomVersion!,
+      };
+      expect(api.saveRoomSend(threadRef, attempt)).toBe(true);
+      b.getState().setRuntimeMode(threadRef, "approval-required");
+      await vi.advanceTimersByTimeAsync(300);
+      const reloaded = (await openStore()).getState().getComposerDraft(threadRef);
+      expect(reloaded?.runtimeMode).toBe("approval-required");
+      expect(reloaded?.roomSend?.id).toBe(attempt.id);
+      const { roomSendAttempt } = await import("@t3tools/client-runtime/room-inbox");
+      const retry = roomSendAttempt(
+        reloaded?.roomSend,
+        { ...attempt, version: reloaded?.roomVersion },
+        () => "new",
+      );
+      expect(retry.id).toBe(attempt.id);
+      expect(api.settleRoomSend(threadRef, attempt.id)).toBe(true);
+      expect(savedDraft()?.runtimeMode).toBe("approval-required");
+      expect(savedDraft()?.roomSend).toBeUndefined();
+    });
+
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");

@@ -3377,7 +3377,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           toastManager.add({
             type: "error",
             title: m(msg("Failed to send message.")),
-            ...(detailMessage.trim().length > 0 ? { description: detailMessage.trim() } : {}),
+            ...(attempt.payload.length > 0 && retry === attempt
+              ? {
+                  description: gt`Delivery is unconfirmed. Check the conversation first. If the upload expired and the message did not arrive, remove the attachment, add it again, and resend.`,
+                }
+              : detailMessage.trim().length > 0
+                ? { description: detailMessage.trim() }
+                : {}),
           });
         };
         // Route room direct sends through projectRoom.sendSeat so both local and remote seats

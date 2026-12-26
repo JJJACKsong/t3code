@@ -13301,6 +13301,7 @@
   "3ef7fcb04ec8612a": "Failed to save room settings",
   "6dbc157d55ae9077": "Failed to save room lead protection",
   "00acb2b283622243": ["Sent to @", ["name"]],
+  "a283f0d03c690caf": "Leveransen är inte bekräftad. Kontrollera konversationen först. Om uppladdningen har gått ut och meddelandet inte kom fram tar du bort bilagan, lägger till den igen och skickar på nytt.",
   "201d23b39a70d0df": "Resume",
   "ca8f891ac99fc33d": ["Actions for task #", ["id"]],
   "8f2d2ae2bd5e7b33": "Direct connection required to start a thread",
