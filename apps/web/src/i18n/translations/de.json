@@ -13397,7 +13397,6 @@
   "9e108c5cd2869e04": "Empfänger nicht verfügbar. Bitte vor dem Senden neu auswählen.",
   "f42836495b14c8be": "Inline context cannot be sent through room routing",
   "27705be9e2856096": ["Remove terminal, review, annotation, thread, or environment context, or open @", ["name"], " directly."],
-  "371a14acd78a83ee": "Alle Teilnehmer",
   "e09a36ef3ffd9115": "Unsaved",
   "5e46c3788a1e6f1e": ["Annotations (", { "i": 1, "v": "v" }, ")"],
   "4f113bb0bc732b3d": "Clear",
@@ -13912,5 +13911,7 @@
   "f0312f5f30aa99ed": "Das andere Gerät ist offline. Versuche es erneut, wenn es wieder online ist.",
   "95ed84641b6776a0": "Anhang nicht verfügbar. Wähle die Datei erneut aus.",
   "276d1ac63efe48f5": "Upload fehlgeschlagen. Dein Entwurf bleibt erhalten. Versuche es erneut.",
-  "989324efd4d62148": "Zustellung unbestätigt. Erneut versuchen."
+  "989324efd4d62148": "Zustellung unbestätigt. Erneut versuchen.",
+  "5ddf0a477d6389ba": "Raum pausiert. Nachricht nicht gesendet.",
+  "758c8f730c4e347f": "Archivierte Threads können keine Nachrichten empfangen. Hole den Thread aus dem Archiv, um dies zu senden."
 }

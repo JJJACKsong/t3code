@@ -77,10 +77,6 @@ export const roomsEnvironment = {
     label: "mobile-rooms:resume",
     tag: WS_METHODS.projectRoomResume,
   }),
-  postMessage: createEnvironmentRpcCommand(connectionAtomRuntime, {
-    label: "mobile-rooms:post-message",
-    tag: WS_METHODS.projectRoomPostMessage,
-  }),
   sendSeat: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "mobile-rooms:send-seat",
     tag: WS_METHODS.projectRoomSendSeat,

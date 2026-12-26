@@ -1638,12 +1638,11 @@ export async function sendRoomDraft(
   roomId: string,
   seatId: string,
   deliver: (attempt: RoomSendAttempt) => Promise<void>,
-  toHandles?: readonly string[],
 ) {
   const finish = beginRoomSend(key);
   if (!finish) return;
   try {
-    const attempt = await prepareRoomSend(key, roomId, seatId, toHandles);
+    const attempt = await prepareRoomSend(key, roomId, seatId);
     try {
       await deliver(attempt);
     } catch (error) {
@@ -1656,12 +1655,7 @@ export async function sendRoomDraft(
   }
 }
 
-export async function prepareRoomSend(
-  draftKey: string,
-  roomId: string,
-  seatId: string,
-  toHandles?: readonly string[],
-) {
+export async function prepareRoomSend(draftKey: string, roomId: string, seatId: string) {
   const draft = getComposerDraftSnapshot(draftKey);
   const attempt = roomSendAttempt(
     draft.roomSend,
@@ -1669,7 +1663,6 @@ export async function prepareRoomSend(
       roomId,
       seatId,
       version: draft.roomVersion,
-      toHandles,
       text: roomDraftBody(draft.text, draft.roomSelection),
       payload:
         savedRoomRequest(draft, roomId, seatId)?.payload ??

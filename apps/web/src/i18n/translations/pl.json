@@ -14200,7 +14200,6 @@
   "9e108c5cd2869e04": "Odbiorca jest niedostępny. Wybierz odbiorcę przed wysłaniem.",
   "f42836495b14c8be": "Inline context cannot be sent through room routing",
   "27705be9e2856096": ["Remove terminal, review, annotation, thread, or environment context, or open @", ["name"], " directly."],
-  "371a14acd78a83ee": "Wszyscy",
   "81fdc6d37e82eb5d": "Project room inbox",
   "2156c6c0b5cce2ed": "Enter a role handle",
   "a213cdd512716efd": "Select an existing thread",
@@ -14445,5 +14444,7 @@
   "f0312f5f30aa99ed": "Drugie urządzenie jest offline. Spróbuj po ponownym połączeniu.",
   "95ed84641b6776a0": "Załącznik niedostępny. Wybierz plik ponownie.",
   "276d1ac63efe48f5": "Przesyłanie nie powiodło się. Zachowano szkic. Spróbuj ponownie.",
-  "989324efd4d62148": "Nie potwierdzono dostarczenia. Spróbuj ponownie."
+  "989324efd4d62148": "Nie potwierdzono dostarczenia. Spróbuj ponownie.",
+  "5ddf0a477d6389ba": "Pokój jest wstrzymany. Nie wysłano wiadomości.",
+  "758c8f730c4e347f": "Zarchiwizowane wątki nie mogą otrzymywać wiadomości. Przywróć wątek z archiwum, aby to wysłać."
 }

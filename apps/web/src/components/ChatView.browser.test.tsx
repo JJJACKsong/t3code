@@ -1644,44 +1644,6 @@ it("sends a seat reply through the real composer after switching to execution de
   using _send = answerRpc(WS_METHODS.projectRoomSendSeat, send);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
 
-  {
-    using _uploads = acceptAttachmentUploads();
-    let firstPost = true;
-    const post = vi.fn((_input: unknown) => {
-      const failed = firstPost;
-      firstPost = false;
-      return Effect.succeed({
-        failures: failed ? [{ handle: "api", message: "offline" }] : [],
-      });
-    });
-    using _post = answerRpc(WS_METHODS.projectRoomPostMessage, post);
-    const editor = page.getByTestId("composer-editor");
-    await userEvent.click(editor);
-    const clipboardData = new DataTransfer();
-    clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
-    editor
-      .element()
-      .dispatchEvent(
-        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-      );
-    const image = page.getByRole("img", { name: "shot.png" });
-    await expect.element(image).toBeVisible();
-    await page.getByRole("checkbox", { name: "Everyone" }).click();
-    await userEvent.click(editor);
-    await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByText(/@api · The other machine is offline/)).toBeVisible();
-    await expect.element(image).toBeVisible();
-    await userEvent.click(editor);
-    await userEvent.keyboard("{Enter}");
-    await expect.element(image).not.toBeInTheDocument();
-    expect(post).toHaveBeenCalledTimes(2);
-    expect(post.mock.calls[0]?.[0]).toEqual(post.mock.calls[1]?.[0]);
-    expect(post.mock.calls[0]?.[0]).toMatchObject({
-      text: "",
-      toHandles: ["lead", "api"],
-      attachments: [{ id: "upload-1" }],
-    });
-  }
   await page.getByTestId("room-group-chat-view").getByRole("button", { name: "Reply" }).click();
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("keep target");
@@ -1703,16 +1665,32 @@ it("sends a seat reply through the real composer after switching to execution de
   await page.getByText("Execution details", { exact: true }).click();
   await userEvent.click(page.getByTestId("composer-editor"));
   await expect.element(page.getByText("Replying to API")).toBeVisible();
+  using _uploads = acceptAttachmentUploads();
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  page
+    .getByTestId("composer-editor")
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  const image = page.getByRole("img", { name: "shot.png" });
+  await expect.element(image).toBeVisible();
+  const withImage = useComposerDraftStore.getState().draftsByThreadKey[key]!.prompt;
+  expect(withImage).toContain("keep target");
+  const post = vi.fn(() => Effect.die("Unexpected room post"));
+  using _post = answerRpc(WS_METHODS.projectRoomPostMessage, post);
   const before = dispatchedCommands().length;
   {
     using _failed = answerRpc(WS_METHODS.projectRoomSendSeat, (input: unknown) => {
       failedInput = input;
-      return Effect.fail(new ProjectRoomError({ code: "conflict", message: "retry this seat" }));
+      return Effect.fail(
+        new ProjectRoomError({ code: "policy_blocked", message: "Room paused. Message not sent." }),
+      );
     });
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByText("retry this seat")).toBeVisible();
+    await expect.element(page.getByText("Room paused. Message not sent.")).toBeVisible();
+    await expect.element(image).toBeVisible();
     expect(useComposerDraftStore.getState().draftsByThreadKey[key]).toMatchObject({
-      prompt: "keep target",
+      prompt: withImage,
       roomReply: { seatId: api.seatId },
     });
   }
@@ -1720,17 +1698,19 @@ it("sends a seat reply through the real composer after switching to execution de
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
   await _app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
-  expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt).toBe("keep target");
+  expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt).toBe(withImage);
   ack.resolve();
   await vi.waitFor(() =>
     expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.roomReply).toBeFalsy(),
   );
   expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt ?? "").toBe("");
   expect(failedInput).toMatchObject({ clientRequestId: expect.any(String) });
+  expect(post).not.toHaveBeenCalled();
   expect(send.mock.calls[0]?.[0]).toEqual(failedInput);
   expect(send.mock.calls[0]?.[0]).toMatchObject({
     seatId: api.seatId,
-    text: "> API: Event 1\n\nkeep target",
+    text: `> API: Event 1\n\n${withImage}`,
+    attachments: [{ id: "upload-1" }],
   });
   expect(
     dispatchedCommands()

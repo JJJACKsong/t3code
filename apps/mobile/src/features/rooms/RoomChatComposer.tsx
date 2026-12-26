@@ -73,9 +73,6 @@ export function RoomChatComposer(props: {
   const draft = useComposerDraft(key);
   const loaded = useAtomValue(composerDraftsLoadedAtom);
   const send = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
-  const post = useAtomCommand(roomsEnvironment.postMessage, { reportFailure: false });
-  const canPost = useAtomValue(roomsEnvironment.postMessage.permissionAtom(host));
-  const [broadcastKey, setBroadcastKey] = useState<string | null>(null);
   const input = useRef<TextInputInstance>(null);
   const { picker, setPicker } = props;
   const sending = useSyncExternalStore(subscribeRoomSends, () => isRoomSending(key));
@@ -84,15 +81,8 @@ export function RoomChatComposer(props: {
   );
   const selection = draft.roomSelection;
   const target = roomDestination(seats, lead, selection);
-  const broadcastId = JSON.stringify([key, target?.seatId, draft.attachments[0]?.id]);
-  const everyone = draft.roomSend
-    ? Boolean(draft.roomSend.toHandles)
-    : broadcastKey === broadcastId;
-  const label = everyone
-    ? gt`Everyone`
-    : target === lead && target
-      ? gt`Group lead`
-      : target?.name || target?.handle || gt`Unavailable`;
+  const label =
+    target === lead && target ? gt`Group lead` : target?.name || target?.handle || gt`Unavailable`;
   const blocked =
     !target ||
     !canReplyToRoomSeat(target) ||
@@ -124,57 +114,26 @@ export function RoomChatComposer(props: {
       handle: target.handle,
       after: draft.roomSend ? (selection?.afterSeq ?? detail.latestSeq) : detail.latestSeq,
     };
-    const handles = everyone ? seats.map((s) => s.handle) : undefined;
     props.outgoing(pending);
     try {
-      await sendRoomDraft(
-        key,
-        room.id,
-        target.seatId,
-        async (attempt) => {
-          if (attempt.toHandles) {
-            const result = await post({
-              environmentId: host,
-              input: {
-                roomId: room.id,
-                text: attempt.text,
-                attachments: attempt.payload,
-                toHandles: attempt.toHandles,
-                clientRequestId: attempt.id,
-              },
-            });
-            if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-            if (result.value.failures?.length) throw result.value.failures;
-            props.outgoing(null);
-            return;
-          }
-          const result = await send({
-            environmentId: host,
-            input: {
-              roomId: room.id,
-              seatId: attempt.seatId,
-              text: attempt.text,
-              attachments: attempt.payload,
-              clientRequestId: attempt.id,
-            },
-          });
-          if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-          if (!result.value.delivered) throw new Error("Missing room delivery receipt");
-          props.outgoing(
-            result.value.entry ? { ...pending, entryId: result.value.entry.id } : null,
-          );
-        },
-        handles,
-      );
+      await sendRoomDraft(key, room.id, target.seatId, async (attempt) => {
+        const result = await send({
+          environmentId: host,
+          input: {
+            roomId: room.id,
+            seatId: attempt.seatId,
+            text: attempt.text,
+            attachments: attempt.payload,
+            clientRequestId: attempt.id,
+          },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        if (!result.value.delivered) throw new Error("Missing room delivery receipt");
+        props.outgoing(result.value.entry ? { ...pending, entryId: result.value.entry.id } : null);
+      });
     } catch (error) {
       const id = getComposerDraftSnapshot(key).roomSend?.id;
-      if (id && attachments)
-        setFailure({
-          id,
-          message: Array.isArray(error)
-            ? error.map((f) => "@" + f.handle + " · " + m(roomAttachmentFailure(f))).join("\n")
-            : m(roomAttachmentFailure(error)),
-        });
+      if (id && attachments) setFailure({ id, message: m(roomAttachmentFailure(error)) });
       props.outgoing(null);
     }
   };
@@ -225,20 +184,6 @@ export function RoomChatComposer(props: {
             {gt`Replying to ${{ name: selection.reply.name }}`} · {selection.reply.quote}
           </AppText>
           <AppText>×</AppText>
-        </Pressable>
-      ) : null}
-      {canPost && attachments && seats.length > 1 && !selection?.reply ? (
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: everyone }}
-          disabled={locked || !!draft.roomSend}
-          onPress={() => setBroadcastKey(everyone ? null : broadcastId)}
-          className="p-2"
-        >
-          <AppText>
-            {everyone ? "☑ " : "☐ "}
-            {gt`Everyone`}
-          </AppText>
         </Pressable>
       ) : null}
       <ComposerAttachmentStrip

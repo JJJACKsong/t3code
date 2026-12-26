@@ -48,6 +48,9 @@ export function roomAttachmentFailure(error: unknown) {
       : String(error);
   if (detail.includes("delivery unconfirmed"))
     return msg("Delivery unconfirmed. Retry this message.");
+  if (detail.includes("Room paused")) return msg("Room paused. Message not sent.");
+  if (detail.includes("Unarchive the target thread"))
+    return msg("Archived threads can't receive messages. Unarchive the thread to send this.");
   if (detail.includes("delivery rejected")) return msg("Failed");
   if (detail.includes("upgrade"))
     return msg("Update T3 Code on the other machine before sending attachments.");
@@ -875,7 +878,6 @@ export const RoomSendAttempt = Schema.Struct({
   seatId: RoomSeatId,
   text: Schema.String,
   payload: Schema.Array(ChatAttachment),
-  toHandles: Schema.optional(Schema.Array(Schema.String)),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue"])),
 });
 export type RoomSendAttempt = typeof RoomSendAttempt.Type;
@@ -910,7 +912,6 @@ export function roomSendAttempt(
     seatId: string;
     text: string;
     payload?: readonly ChatAttachment[];
-    toHandles?: readonly string[] | undefined;
     dispatchMode?: "queue" | "auto";
   },
   newId: () => string,
@@ -928,7 +929,6 @@ export function roomSendAttempt(
     seatId: RoomSeatId.make(input.seatId),
     text: input.text,
     payload: input.payload ?? [],
-    ...(input.toHandles ? { toHandles: input.toHandles } : {}),
     ...(input.dispatchMode ? { dispatchMode: input.dispatchMode } : {}),
   };
 }

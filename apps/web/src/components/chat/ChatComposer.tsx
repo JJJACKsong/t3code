@@ -1454,22 +1454,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !composerDraft.replyTo && (roomGroupChatActive || roomRecipient.reply !== null);
   const recipientUnconfirmed = roomRecipient.needsRecipient(prompt);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
-  const postRoomMessage = useAtomCommand(roomsEnvironment.postMessage, { reportFailure: false });
-  const canPostRoom = useAtomValue(roomsEnvironment.postMessage.permissionAtom(environmentId));
-  const [broadcastKey, setBroadcastKey] = useState<string | null>(null);
-  const broadcastId = JSON.stringify([
-    composerDraftTargetKey,
-    activeRoomTarget?.seatId,
-    composerImages[0]?.id ?? composerFiles[0]?.id,
-  ]);
-  const offerBroadcast =
-    roomGroupChatActive &&
-    roomDirectSend &&
-    !roomRecipient.reply &&
-    canPostRoom &&
-    roomSeats.length > 1 &&
-    composerImages.length + composerFiles.length > 0;
-  const everyone = offerBroadcast && broadcastKey === broadcastId;
   const roomSendTargetKey =
     activeRoomTarget !== null
       ? JSON.stringify([
@@ -3370,7 +3354,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               ? "queue"
               : (explicitMode ?? (targetSeat.letCook ? "queue" : "auto")),
             payload: directAttachments,
-            toHandles: everyone ? roomSeats.map((s) => s.handle) : undefined,
           },
           randomUUID,
         );
@@ -3403,9 +3386,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }
           toastManager.add({
             type: "info",
-            title: attempt.toHandles
-              ? gt`Everyone`
-              : gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
+            title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
           });
         };
         const onDirectSendFailure = (failureCause: unknown) => {
@@ -3425,17 +3406,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             type: "error",
             title:
               attempt.payload.length && retry === attempt
-                ? attempt.toHandles
-                  ? gt`Everyone`
-                  : "@" + targetSeat.handle
+                ? "@" + targetSeat.handle
                 : m(msg("Failed to send message.")),
             ...(attempt.payload.length > 0 && retry === attempt
               ? {
-                  description: Array.isArray(failureCause)
-                    ? failureCause
-                        .map((f) => "@" + f.handle + " · " + m(roomAttachmentFailure(f)))
-                        .join(" · ")
-                    : m(roomAttachmentFailure(failureCause)),
+                  description: m(roomAttachmentFailure(failureCause)),
                 }
               : detailMessage.trim().length > 0
                 ? { description: detailMessage.trim() }
@@ -3449,36 +3424,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           ? toastManager.add({
               type: "info",
               timeout: 0,
-              title: m(
-                roomTransferMessage(
-                  attempt.toHandles ? gt`Everyone` : targetSeat.name || targetSeat.handle,
-                ),
-              ),
+              title: m(roomTransferMessage(targetSeat.name || targetSeat.handle)),
             })
           : null;
-        const finishSend = () => {
-          if (progress !== null) toastManager.close(progress);
-          finish();
-        };
-        if (attempt.toHandles) {
-          void postRoomMessage({
-            environmentId,
-            input: {
-              roomId: activeRoom.roomId,
-              text: attempt.text,
-              attachments: attempt.payload,
-              toHandles: attempt.toHandles,
-              clientRequestId,
-            },
-          })
-            .then((result) => {
-              if (result._tag === "Failure") onDirectSendFailure(squashAtomCommandFailure(result));
-              else if (result.value.failures?.length) onDirectSendFailure(result.value.failures);
-              else onDirectSendSuccess();
-            }, onDirectSendFailure)
-            .finally(finishSend);
-          return true;
-        }
         void sendRoomSeat({
           environmentId,
           input: {
@@ -3494,7 +3442,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             if (result._tag === "Success") onDirectSendSuccess();
             else onDirectSendFailure(squashAtomCommandFailure(result));
           }, onDirectSendFailure)
-          .finally(finishSend);
+          .finally(() => {
+            if (progress !== null) toastManager.close(progress);
+            finish();
+          });
         return true;
       }
     }
@@ -5498,17 +5449,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Zero height, so the composer and its banners keep their place under the floating meter.
         <div className="relative">{dictationPill}</div>
       )}
-      {offerBroadcast ? (
-        <label className="flex items-center gap-2 px-3 py-1 text-sm">
-          <input
-            type="checkbox"
-            checked={composerDraft.roomSend ? Boolean(composerDraft.roomSend.toHandles) : everyone}
-            disabled={sendingRoomDraft || !!composerDraft.roomSend}
-            onChange={(e) => setBroadcastKey(e.target.checked ? broadcastId : null)}
-          />
-          {gt`Everyone`}
-        </label>
-      ) : null}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />

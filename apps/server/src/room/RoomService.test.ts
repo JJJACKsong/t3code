@@ -21,7 +21,6 @@ import {
 import {
   PROJECT_ROOM_WS_METHODS,
   ProjectRoomError,
-  ProjectRoomPostMessageInput,
   ROOM_DELTA_MAX_CHARS,
   ROOM_DELTA_MAX_ITEMS,
   ROOM_HANDOFF_CAPSULE_MAX_CHARS,
@@ -35,7 +34,6 @@ import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import * as Schema from "effect/Schema";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -84,7 +82,6 @@ import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- joins real temp directory paths for symlink resolution assertions
 import * as NodePath from "node:path";
 
-const decodePost = Schema.decodeEffect(ProjectRoomPostMessageInput);
 const NOW = IsoDateTime.make("2026-12-21T16:00:00.000Z");
 const ENV_ID = EnvironmentId.make("env:local");
 const REPO_A = ProjectId.make("proj:repo-a");
@@ -1948,6 +1945,14 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           text: "",
           clientRequestId: "files",
         };
+        const beforeInvalid = NodeFS.readdirSync(attachmentsDir);
+        const invalid = {
+          ...direct,
+          seatId: leadSeat.seatId,
+          attachments: [attachments[0]!, { ...attachments[1]!, id: createPendingAttachmentId() }],
+        };
+        expect((yield* Effect.flip(service.sendSeat(invalid))).code).toBe("invalid_input");
+        expect(NodeFS.readdirSync(attachmentsDir)).toEqual(beforeInvalid);
         expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upgrade");
         expect(received).toEqual([]);
         supportsMode = true;
@@ -2001,34 +2006,6 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           });
           expect(local.entry?.artifactRefs?.map((a) => a.label)).toEqual(batch.map((a) => a.name));
         }
-        const broadcast = {
-          roomId,
-          text: "",
-          toHandles: ["lead", "remote-b"],
-          clientRequestId: "post-files",
-          attachments,
-        };
-        const failed = yield* service.postUserMessage(broadcast);
-        expect(failed.failures?.[0]?.handle).toBe("remote-b");
-        expect(failed.wokenHandles).toEqual(["lead"]);
-        const beforeAttachmentRetry = sentLocal.length;
-        expect((yield* service.postUserMessage(broadcast)).wokenHandles).toEqual([
-          "lead",
-          "remote-b",
-        ]);
-        expect(sentLocal.length).toBe(beforeAttachmentRetry);
-        expect(
-          (yield* Effect.flip(
-            service.postUserMessage({ ...broadcast, attachments: attachments.slice(1) }),
-          )).requestMismatch,
-        ).toBe(true);
-        const legacyBody = { roomId, text: "padded", clientRequestId: "trim-retry" };
-        const saved = yield* service.postUserMessage(legacyBody);
-        const trimmed = yield* decodePost({
-          ...legacyBody,
-          text: "  padded  ",
-        });
-        expect((yield* service.postUserMessage(trimmed)).entry.id).toBe(saved.entry.id);
         const post = {
           roomId,
           text: "retry",
@@ -2184,6 +2161,27 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(g2Lead.contextWatermark?.contextGeneration).toBe(2);
         expect(g2Lead.contextWatermark?.level).toBe("ok");
         expect(g2Lead.contextWatermark?.usedTokens).toBeNull();
+        yield* service.resumeRoom({ roomId });
+        const stoppedSend = {
+          ...direct,
+          clientRequestId: "stopped",
+          attachments: attachments.slice(0, 1),
+        };
+        const commits = () =>
+          peerCalls.filter((c) => c.tool === "t3_thread_send_attachments").length;
+        const beforeStop = commits();
+        duringUpload = service.stopRoom({ roomId }).pipe(Effect.orDie, Effect.asVoid);
+        expect((yield* Effect.flip(service.sendSeat(stoppedSend))).message).toContain(
+          "Room paused",
+        );
+        duringUpload = Effect.void;
+        const beforePaused = received.length;
+        expect((yield* Effect.flip(service.sendSeat(stoppedSend))).message).toContain(
+          "Room paused",
+        );
+        expect(received).toHaveLength(beforePaused);
+        expect(commits()).toBe(beforeStop);
+        yield* service.resumeRoom({ roomId });
         duringUpload = hostA.store
           .removeSeat({ roomId, seatId: seatB.seatId, now: NOW })
           .pipe(Effect.orDie, Effect.asVoid);

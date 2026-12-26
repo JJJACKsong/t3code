@@ -11,7 +11,6 @@ import {
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
-  TrimmedString,
 } from "./baseSchemas.ts";
 import {
   ChatAttachment,
@@ -490,7 +489,7 @@ export type ProjectRoomMarkOwnerReadInput = typeof ProjectRoomMarkOwnerReadInput
 export const ProjectRoomPostMessageInput = Schema.Struct({
   clientRequestId: Schema.optional(Schema.String),
   roomId: RoomId,
-  text: TrimmedString.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
   toHandles: Schema.optional(Schema.Array(RoomHandle)),
   visibility: Schema.optional(RoomVisibility),
@@ -498,9 +497,6 @@ export const ProjectRoomPostMessageInput = Schema.Struct({
 export type ProjectRoomPostMessageInput = typeof ProjectRoomPostMessageInput.Type;
 
 export const ProjectRoomPostMessageResult = Schema.Struct({
-  failures: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ handle: Schema.String, message: Schema.String })),
-  ),
   entry: ProjectRoomEntry,
   wokenHandles: Schema.Array(Schema.String),
   skippedHandles: Schema.Array(Schema.String),

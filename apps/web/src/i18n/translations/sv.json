@@ -12883,7 +12883,6 @@
   "9e108c5cd2869e04": "Mottagaren är inte tillgänglig. Välj en mottagare innan du skickar.",
   "f42836495b14c8be": "Inline context cannot be sent through room routing",
   "27705be9e2856096": ["Remove terminal, review, annotation, thread, or environment context, or open @", ["name"], " directly."],
-  "371a14acd78a83ee": "Alla",
   "e09a36ef3ffd9115": "Unsaved",
   "5e46c3788a1e6f1e": ["Annotations (", { "i": 1, "v": "v" }, ")"],
   "4f113bb0bc732b3d": "Clear",
@@ -13398,5 +13397,7 @@
   "f0312f5f30aa99ed": "Den andra enheten är offline. Försök igen när den är ansluten.",
   "95ed84641b6776a0": "Bilagan är inte tillgänglig. Välj filen igen.",
   "276d1ac63efe48f5": "Uppladdningen misslyckades. Utkastet har sparats. Försök igen.",
-  "989324efd4d62148": "Leveransen är inte bekräftad. Försök igen."
+  "989324efd4d62148": "Leveransen är inte bekräftad. Försök igen.",
+  "5ddf0a477d6389ba": "Rummet är pausat. Meddelandet skickades inte.",
+  "758c8f730c4e347f": "Arkiverade trådar kan inte ta emot meddelanden. Avarkivera tråden för att skicka detta."
 }
