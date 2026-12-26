@@ -11,6 +11,7 @@ import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadPro
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
+  groupProjectByMachine,
   isRepositoryRootProject,
   isSubfolderOfRepositoryGroup,
   resolveGroupDefaultProject,
@@ -452,4 +453,18 @@ describe("project pins and archives", () => {
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
   });
+});
+
+it("offers a shared project once for each machine that has it open", () => {
+  const checkout = (machine: string, workspaceRoot: string, archivedAt: string | null = null) => ({
+    environmentId: EnvironmentId.make(machine),
+    workspaceRoot,
+    archivedAt,
+    repositoryIdentity: null,
+  });
+  const mac = checkout("mac", "/work/app");
+  const mini = checkout("mini", "/srv/app");
+  expect(
+    groupProjectByMachine([mac, checkout("mac", "/work/app-2"), mini, checkout("old", "/a", "x")]),
+  ).toEqual([mac, mini]);
 });
