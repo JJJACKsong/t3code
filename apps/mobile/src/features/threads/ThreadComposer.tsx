@@ -764,8 +764,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     readResetGeneration,
     blocked: voiceInput.blocksSubmission,
     onPasteImages: props.onNativePasteImages,
-    onSubmit: (followUp) => {
-      if (canSend) void handleSend(followUp);
+    onSubmit: (followUp, intoRunId) => {
+      if (canSend) void handleSend(followUp, intoRunId);
     },
   });
 
@@ -846,12 +846,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
-  // Dictation and pasted pictures can hold a send back until another turn runs.
-  const pressedIntoRef = useRef<RunId | undefined>(undefined);
-  const handleSend = async (followUp?: ActiveTurnComposerAction) => {
+  const handleSend = async (followUp?: ActiveTurnComposerAction, intoRunId?: RunId) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Native can accept a paste before the render that disables Send.
-    if (nativePasteSubmit.deferSend(followUp)) return;
+    if (nativePasteSubmit.deferSend(followUp, intoRunId)) return;
     if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
       if (openUsageLimits()) onChangeDraftMessage("");
       return;
@@ -864,7 +862,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (
       !flushed ||
       !ownsActiveDraft() ||
-      nativePasteSubmit.deferSend(followUp) ||
+      nativePasteSubmit.deferSend(followUp, intoRunId) ||
       appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);
@@ -910,9 +908,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
-    const sent = await settlePromise(() =>
-      onSendMessage(followUp, stillSendable, pressedIntoRef.current),
-    );
+    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable, intoRunId));
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
@@ -939,16 +935,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   };
 
-  const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
+  const handleDictationSend = (followUp?: ActiveTurnComposerAction, intoRunId?: RunId) => {
     // Native paste events can precede the render that disables Send.
     if (!canTapSend || nativePasteSubmit.isPending()) return;
-    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp, intoRunId));
   };
   // Phones send the way they show. Elsewhere the way is resolved again as the message goes out.
   const chosenFollowUp = phone ? (sendPresentation.action ?? undefined) : undefined;
   const submitDraft = (followUp: ActiveTurnComposerAction | undefined = chosenFollowUp) => {
-    pressedIntoRef.current = phone ? props.runningTurnTakes?.runId : undefined;
-    return isRecordingDictation ? handleDictationSend(followUp) : handleSend(followUp);
+    const intoRunId = phone ? props.runningTurnTakes?.runId : undefined;
+    return isRecordingDictation
+      ? handleDictationSend(followUp, intoRunId)
+      : handleSend(followUp, intoRunId);
   };
 
   const currentModelOption =
