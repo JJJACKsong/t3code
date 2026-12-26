@@ -310,6 +310,7 @@ import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
 import {
   roomSendAttempt,
+  savedRoomRequest,
   beginRoomSend,
   isRoomSending,
   retryAfterRoomMismatch,
@@ -3300,13 +3301,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         event?.preventDefault();
         const draftImages = [...composerImagesRef.current];
         const draftFiles = [...composerFilesRef.current];
+        const roomDraft = getComposerDraft(composerDraftTarget) ?? undefined;
+        const replay = roomDraft?.roomSend;
         const directAttachments =
-          draftImages.length === 0 && draftFiles.length === 0
+          savedRoomRequest(roomDraft, activeRoom.roomId, targetSeat.seatId)?.payload ??
+          (draftImages.length === 0 && draftFiles.length === 0
             ? []
             : getUploadedAttachments({
                 environmentId,
                 images: [...draftImages, ...draftFiles],
-              });
+              }));
         if (directAttachments === null) {
           toastManager.add({
             type: "warning",
@@ -3320,14 +3324,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           ? `> ${roomRecipient.reply.name}: ${roomRecipient.reply.quote}\n\n${directText}`
           : directText;
         const attempt = roomSendAttempt(
-          getComposerDraft(composerDraftTarget)?.roomSend,
+          replay,
           {
             roomId: activeRoom.roomId,
             seatId: targetSeat.seatId,
             text: messageText,
-            prompt: directText,
+            version: roomDraft?.roomVersion,
+            dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
             payload: directAttachments,
-            attachments: [...draftImages, ...draftFiles].map((a) => a.id),
           },
           randomUUID,
         );
@@ -3387,7 +3391,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             seatId: targetSeat.seatId,
             text: attempt.text,
             ...(attempt.payload.length > 0 ? { attachments: attempt.payload } : {}),
-            dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
+            dispatchMode: attempt.dispatchMode ?? "auto",
             clientRequestId,
           },
         })

@@ -1,4 +1,5 @@
-import { RoomSendAttempt, ownsRoomSend } from "@t3tools/client-runtime/room-inbox";
+import { randomUUID } from "./lib/utils";
+import { RoomSendAttempt, ownsRoomSend, editRoomDraft } from "@t3tools/client-runtime/room-inbox";
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -193,11 +194,14 @@ function mergeDraftRecord<V>(
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
   mergeChanged?: (value: V, previous: V, stored: V | undefined, key: string) => V,
+  keepStored?: (value: V | undefined, previous: V, stored: V | undefined) => boolean,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
     if (Equal.equals(local[key], baseline[key])) continue;
     const value = local[key];
+    const previous = baseline[key];
+    if (previous !== undefined && keepStored?.(value, previous, stored?.[key])) continue;
     if (value === undefined) delete merged[key];
     else if (mergeChanged && baseline[key] !== undefined)
       merged[key] = mergeChanged(value, baseline[key], stored?.[key], key);
@@ -231,6 +235,12 @@ function mergeComposerDraftStates(
         Equal.equals(draft.attachments, previous.attachments)
           ? { ...draft, attachments: saved?.attachments ?? [] }
           : draft,
+      // A late upload or acknowledgement cannot write over a different tab's room revision.
+      (draft, previous, saved) =>
+        previous.roomVersion !== undefined &&
+        (draft === undefined || draft.roomVersion === previous.roomVersion) &&
+        (saved?.roomVersion !== previous.roomVersion ||
+          saved.roomSend?.id !== previous.roomSend?.id),
     ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
@@ -434,6 +444,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
+  roomVersion: Schema.optionalKey(Schema.String),
   roomSend: Schema.optionalKey(RoomSendAttempt),
   roomReply: Schema.optionalKey(RoomDraftReply),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
@@ -569,6 +580,7 @@ export interface ComposerThreadDraftState {
   environmentContexts: EnvironmentContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
+  roomVersion?: string | undefined;
   roomSend?: RoomSendAttempt | undefined;
   roomReply?: typeof RoomDraftReply.Type | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
@@ -2490,6 +2502,9 @@ function normalizePersistedDraftsByThreadId(
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
+      ...(typeof draftCandidate.roomVersion === "string"
+        ? { roomVersion: draftCandidate.roomVersion }
+        : {}),
       ...(isRoomSendAttempt(draftCandidate.roomSend)
         ? { roomSend: draftCandidate.roomSend as Types.DeepMutable<RoomSendAttempt> }
         : {}),
@@ -2695,6 +2710,7 @@ export function partializeComposerDraftStoreState(
       ...(draft.environmentContexts.length > 0
         ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
         : {}),
+      ...(draft.roomVersion ? { roomVersion: draft.roomVersion } : {}),
       ...(draft.roomSend ? { roomSend: draft.roomSend as Types.DeepMutable<RoomSendAttempt> } : {}),
       ...(draft.roomReply ? { roomReply: draft.roomReply } : {}),
       ...(draft.replyTo
@@ -3017,6 +3033,7 @@ function toHydratedThreadDraft(
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
+    roomVersion: persistedDraft.roomVersion,
     roomSend: persistedDraft.roomSend,
     roomReply: persistedDraft.roomReply ?? null,
     modelSelectionByProvider,
@@ -3598,7 +3615,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...existing,
               prompt,
-              roomSend: undefined,
+              ...editRoomDraft(existing, randomUUID),
               roomReply: prompt.length ? (existing.roomReply ?? null) : null,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
@@ -3939,7 +3956,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...existing,
-                  roomSend: undefined,
+                  ...editRoomDraft(existing, randomUUID),
                   images: [...existing.images, ...dedupedIncoming],
                 },
               },
@@ -3968,7 +3985,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
-              roomSend: undefined,
+              ...editRoomDraft(current, randomUUID),
               prompt: removeInlineContextReference(
                 current.prompt,
                 toKindScopedComposerContextId("image", imageId),
@@ -4009,6 +4026,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...current,
+                  ...editRoomDraft(current, randomUUID),
                   images: current.images.map((image) =>
                     image.id === imageId ? replacement : image,
                   ),
@@ -4093,7 +4111,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...existing,
-                  roomSend: undefined,
+                  ...editRoomDraft(existing, randomUUID),
                   prompt: options?.appendReference
                     ? ensureInlineContextReferences(
                         prompt,
@@ -4119,7 +4137,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft = {
               ...current,
-              roomSend: undefined,
+              ...editRoomDraft(current, randomUUID),
               prompt: removeInlineContextReference(
                 current.prompt,
                 toKindScopedComposerContextId("file", fileId),
@@ -4144,7 +4162,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
-              roomSend: undefined,
+              ...editRoomDraft(current, randomUUID),
               images: current.images.filter((image) => !ids.has(image.id)),
               files: current.files.filter((file) => !ids.has(file.id)),
               nonPersistedImageIds: current.nonPersistedImageIds.filter((id) => !ids.has(id)),
@@ -4478,8 +4496,18 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const nextDraft =
               response && "seatId" in response
-                ? { ...existing, roomSend: undefined, roomReply: response, replyTo: null }
-                : { ...existing, roomSend: undefined, replyTo: response, roomReply: null };
+                ? {
+                    ...existing,
+                    ...editRoomDraft(existing, randomUUID),
+                    roomReply: response,
+                    replyTo: null,
+                  }
+                : {
+                    ...existing,
+                    ...editRoomDraft(existing, randomUUID),
+                    replyTo: response,
+                    roomReply: null,
+                  };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
             else nextDraftsByThreadKey[threadKey] = nextDraft;
@@ -4890,7 +4918,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...current,
               roomReply: null,
-              roomSend: undefined,
+              ...editRoomDraft(current, randomUUID),
               prompt: ensureInlineContextReferences("", [
                 ...current.terminalContexts.map(terminalContextReference),
                 ...current.reviewComments.map(reviewCommentContextReference),
@@ -5435,8 +5463,25 @@ export function saveRoomSend(target: ComposerThreadTarget, attempt: RoomSendAtte
   if (!key) return false;
   if (!attempt && !state.draftsByThreadKey[key]?.roomSend) return composerDebouncedStorage.flush();
   const draft = state.draftsByThreadKey[key] ?? createEmptyThreadDraft();
+  const baseline = (composerDraftLastWrite?.local ?? composerDraftLoadedState)?.draftsByThreadKey[
+    key
+  ];
+  try {
+    const saved = readStoredComposerDraftState()?.draftsByThreadKey[key];
+    if (
+      (baseline && !saved) ||
+      saved?.roomVersion !== baseline?.roomVersion ||
+      saved?.roomSend?.id !== baseline?.roomSend?.id
+    )
+      return false;
+  } catch {
+    return false;
+  }
+  const ownership = attempt
+    ? { roomVersion: attempt.version, roomSend: attempt }
+    : editRoomDraft(draft, randomUUID);
   useComposerDraftStore.setState({
-    draftsByThreadKey: { ...state.draftsByThreadKey, [key]: { ...draft, roomSend: attempt } },
+    draftsByThreadKey: { ...state.draftsByThreadKey, [key]: { ...draft, ...ownership } },
   });
   return (
     composerDebouncedStorage.flush() &&
@@ -5449,19 +5494,18 @@ export function settleRoomSend(target: ComposerThreadTarget, id: string) {
   const key = resolveComposerDraftKey(state, target);
   if (!key) return false;
   const draft = state.draftsByThreadKey[key];
-  if (
-    !draft ||
-    !ownsRoomSend(
-      draft.roomSend,
-      id,
-      draft.prompt,
-      [...draft.images, ...draft.files].map((a) => a.id),
-    )
-  )
+  const version = draft?.roomVersion;
+  if (!draft || !version || !ownsRoomSend(draft, id, version)) return false;
+  try {
+    if (!ownsRoomSend(readStoredComposerDraftState()?.draftsByThreadKey[key], id, version))
+      return false;
+  } catch {
     return false;
+  }
   const next = {
     ...draft,
     roomSend: undefined,
+    roomVersion: undefined,
     prompt: "",
     roomReply: null,
     images: [],

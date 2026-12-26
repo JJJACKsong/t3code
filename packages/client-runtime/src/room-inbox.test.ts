@@ -632,14 +632,14 @@ describe("projectRoomCards", () => {
 void RoomHandle.make("lead");
 
 it("reuses a persisted room request only for the same unsent draft", () => {
-  const input = { roomId: "r", seatId: "s", text: "hello", attachments: ["file"] };
+  const input = { roomId: "r", seatId: "s", text: "hello", version: "first" };
   const first = roomSendAttempt(undefined, input, () => "one");
   const saved = JSON.parse(JSON.stringify(first));
   expect(roomSendAttempt(saved, input, () => "two")).toEqual(first);
   for (const change of [
-    { text: "edit" },
+    { text: "edit", version: "edited" },
     { seatId: "other" },
-    { attachments: [] },
+    { version: "new-attachment" },
     { roomId: "other" },
   ]) {
     expect(roomSendAttempt(saved, { ...input, ...change }, () => "two").id).not.toBe(first.id);
@@ -656,13 +656,40 @@ it("allows only one in-flight room send and replaces a rejected id only on misma
   second?.();
   const attempt = roomSendAttempt(
     undefined,
-    { roomId: "r", seatId: "s", text: "same", attachments: ["a"] },
+    { roomId: "r", seatId: "s", text: "same", version: "one" },
     () => "first",
   );
-  expect(ownsRoomSend(attempt, attempt.id, "same", ["other"])).toBe(false);
+  expect(
+    ownsRoomSend({ roomSend: attempt, roomVersion: "other" }, attempt.id, attempt.version),
+  ).toBe(false);
   expect(retryAfterRoomMismatch(attempt, { code: "conflict" }, () => "next")).toBe(attempt);
   expect(retryAfterRoomMismatch(attempt, { requestMismatch: true }, () => "next")).toEqual({
     ...attempt,
     id: "room_send:next",
   });
+});
+
+it("replays the original uploaded image after a refresh", () => {
+  const image = {
+    id: "original",
+    type: "image" as const,
+    name: "a.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+  };
+  const input = {
+    roomId: "r",
+    seatId: "s",
+    version: "v1",
+    text: "hello",
+    attachments: ["local"],
+    payload: [image],
+  };
+  const first = roomSendAttempt(undefined, input, () => "one");
+  const retry = roomSendAttempt(
+    JSON.parse(JSON.stringify(first)),
+    { ...input, payload: [{ ...image, id: "reuploaded" }] },
+    () => "two",
+  );
+  expect(retry).toEqual(first);
 });

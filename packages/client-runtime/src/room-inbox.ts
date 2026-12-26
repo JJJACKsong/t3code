@@ -1,5 +1,5 @@
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import * as Equal from "effect/Equal";
+
 import { RoomSeatId } from "@t3tools/contracts/room";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -813,49 +813,71 @@ export function roomCardsAreEqual(previous: RoomCard, next: RoomCard): boolean {
 
 export const RoomSendAttempt = Schema.Struct({
   id: Schema.String,
+  version: Schema.String,
   roomId: Schema.String,
   seatId: RoomSeatId,
   text: Schema.String,
-  prompt: Schema.String,
-  attachments: Schema.Array(Schema.String),
   payload: Schema.Array(ChatAttachment),
+  dispatchMode: Schema.optional(Schema.Literals(["auto", "queue"])),
 });
 export type RoomSendAttempt = typeof RoomSendAttempt.Type;
+type RoomDraftOwnership = {
+  readonly roomVersion?: string | undefined;
+  readonly roomSend?: RoomSendAttempt | undefined;
+};
 
+// Only drafts that have entered room delivery need a revision.
+export function editRoomDraft(draft: RoomDraftOwnership, newId: () => string) {
+  return draft.roomVersion === undefined ? {} : { roomVersion: newId(), roomSend: undefined };
+}
+
+export function savedRoomRequest(
+  draft: RoomDraftOwnership | undefined,
+  roomId: string,
+  seatId: string,
+) {
+  const sent = draft?.roomSend;
+  return sent &&
+    sent.version === draft?.roomVersion &&
+    sent.roomId === roomId &&
+    sent.seatId === seatId
+    ? sent
+    : undefined;
+}
 export function roomSendAttempt(
   previous: RoomSendAttempt | undefined,
   input: {
+    version?: string | undefined;
     roomId: string;
     seatId: string;
     text: string;
-    prompt?: string;
-    attachments: readonly string[];
     payload?: readonly ChatAttachment[];
+    dispatchMode?: "queue" | "auto";
   },
   newId: () => string,
 ): RoomSendAttempt {
-  const request = {
+  const saved = savedRoomRequest(
+    { roomSend: previous, roomVersion: input.version },
+    input.roomId,
+    input.seatId,
+  );
+  if (saved) return saved;
+  return {
+    id: `room_send:${newId()}`,
+    version: previous && previous.version === input.version ? newId() : (input.version ?? newId()),
     roomId: input.roomId,
     seatId: RoomSeatId.make(input.seatId),
     text: input.text,
-    prompt: input.prompt ?? input.text,
-    attachments: input.attachments,
     payload: input.payload ?? [],
+    ...(input.dispatchMode ? { dispatchMode: input.dispatchMode } : {}),
   };
-  if (previous && Equal.equals(previous, { ...request, id: previous.id })) return previous;
-  return { ...request, id: `room_send:${newId()}` };
 }
 
-export function ownsRoomSend(
-  attempt: RoomSendAttempt | undefined,
-  id: string,
-  prompt: string,
-  attachments: readonly string[],
-) {
+export function ownsRoomSend(draft: RoomDraftOwnership | undefined, id: string, version: string) {
   return (
-    attempt?.id === id &&
-    attempt.prompt === prompt &&
-    Equal.equals(attempt.attachments, attachments)
+    draft?.roomVersion === version &&
+    draft.roomSend?.id === id &&
+    draft.roomSend.version === version
   );
 }
 

@@ -1872,6 +1872,40 @@ describe("mobile composer drafts", () => {
     expect((await prepareRoomSend(key, "r", "s")).id).not.toBe(first.id);
   });
 
+  it("replays uploaded mobile images after reload and invalidates sends on attachment edits", async () => {
+    const key = "environment-1:thread-1";
+    const image = {
+      id: "photo",
+      type: "image" as const,
+      name: "a.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+      dataUrl: "data:image/png;base64,YWJj",
+      previewUri: "file:///photo.png",
+      uploadedAttachmentId: "old",
+      uploadEnvironmentId: EnvironmentId.make("environment-1"),
+    };
+    setComposerDraftText(key, "hello");
+    appendComposerDraftAttachments(key, [image]);
+    const first = await prepareRoomSend(key, "r", "s");
+    expect(first.payload[0]?.id).toBe("old");
+    appAtomRegistry.set(composerDraftsAtom, {});
+    resetComposerDraftsLoadState();
+    await waitForComposerDraftsLoaded();
+    setComposerDraftAttachmentUpload(key, { ...image, uploadedAttachmentId: "new" });
+    expect(await prepareRoomSend(key, "r", "s")).toEqual(first);
+    replaceComposerDraftAttachments(key, [image, { ...image, id: "other" }]);
+    expect(await settleRoomSend(key, first.id)).toBe(false);
+    const second = await prepareRoomSend(key, "r", "s");
+    replaceComposerDraftAttachments(key, [{ ...image, id: "other" }, image]);
+    expect(await settleRoomSend(key, second.id)).toBe(false);
+    const reordered = await prepareRoomSend(key, "r", "s");
+    expect(reordered.version).not.toBe(second.version);
+    replaceComposerDraftAttachments(key, [image]);
+    expect(await settleRoomSend(key, reordered.id)).toBe(false);
+    expect((await prepareRoomSend(key, "r", "s")).id).not.toBe(first.id);
+  });
+
   it("keeps the original request if settling fails and ignores late acknowledgements", async () => {
     const key = "env:thread";
     setComposerDraftText(key, "same");

@@ -2,7 +2,9 @@ import {
   RoomSendAttempt,
   beginRoomSend,
   roomSendAttempt,
+  savedRoomRequest,
   ownsRoomSend,
+  editRoomDraft,
   retryAfterRoomMismatch,
 } from "@t3tools/client-runtime/room-inbox";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -479,7 +481,7 @@ export function insertComposerDraftContext(
     if (!nextDraft) return current;
     inserted = true;
     removed = draft.attachments.filter((attachment) => !nextDraft.attachments.includes(attachment));
-    return { ...current, [draftKey]: nextDraft };
+    return { ...current, [draftKey]: { ...nextDraft, ...editRoomDraft(draft, newDraftId) } };
   });
   scheduleUnusedComposerAttachmentCleanup(inserted ? removed : (content.attachments ?? []));
   return inserted;
@@ -526,6 +528,7 @@ export class ComposerDraftPersistenceError extends Schema.TaggedError<ComposerDr
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
 
 export interface ComposerDraft {
+  readonly roomVersion?: string | undefined;
   readonly roomSend?: RoomSendAttempt | undefined;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
@@ -605,7 +608,8 @@ const PersistedComposerContextSchema = Schema.Struct({
 });
 
 const ComposerDraftSchema = Schema.Struct({
-  roomSend: Schema.optional(RoomSendAttempt),
+  roomVersion: Schema.optional(Schema.String),
+  roomSend: ForwardCompatibleOptional(RoomSendAttempt),
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
@@ -1649,11 +1653,34 @@ export async function prepareRoomSend(draftKey: string, roomId: string, seatId: 
   const draft = getComposerDraftSnapshot(draftKey);
   const attempt = roomSendAttempt(
     draft.roomSend,
-    { roomId, seatId, text: draft.text, attachments: [] },
+    {
+      roomId,
+      seatId,
+      version: draft.roomVersion,
+      text: draft.text,
+      payload:
+        savedRoomRequest(draft, roomId, seatId)?.payload ??
+        draft.attachments.map((a) => {
+          if (!a.uploadedAttachmentId) throw new Error("Attachments are not ready");
+          const fields = {
+            id: a.uploadedAttachmentId,
+            name: a.name,
+            mimeType: a.mimeType,
+            sizeBytes: a.sizeBytes,
+          };
+          return a.type === "image"
+            ? { ...fields, type: "image" as const, source: a.source }
+            : { ...fields, type: "file" as const, source: a.source };
+        }),
+    },
     newDraftId,
   );
   updateComposerDrafts((current) =>
-    withComposerDraft(current, draftKey, { ...draft, roomSend: attempt }),
+    withComposerDraft(current, draftKey, {
+      ...draft,
+      roomVersion: attempt.version,
+      roomSend: attempt,
+    }),
   );
   await flushComposerDrafts();
   return attempt;
@@ -1665,23 +1692,20 @@ export function updateRoomSend(key: string, id: string, failure?: unknown) {
     return draft?.roomSend?.id === id
       ? withComposerDraft(current, key, {
           ...draft,
-          roomSend:
-            failure === undefined
-              ? undefined
-              : retryAfterRoomMismatch(draft.roomSend, failure, newDraftId),
+          ...(failure === undefined
+            ? editRoomDraft(draft, newDraftId)
+            : { roomSend: retryAfterRoomMismatch(draft.roomSend, failure, newDraftId) }),
         })
       : current;
   });
 }
 export async function settleRoomSend(key: string, id: string) {
+  const saved = await persistenceQueue.run(loadPersistedComposerState);
   const draft = getComposerDraftSnapshot(key);
   if (
-    !ownsRoomSend(
-      draft.roomSend,
-      id,
-      draft.text,
-      draft.attachments.map((a) => a.id),
-    )
+    !draft.roomVersion ||
+    !ownsRoomSend(saved.drafts[key], id, draft.roomVersion) ||
+    !ownsRoomSend(draft, id, draft.roomVersion)
   )
     return false;
   updateComposerDrafts((current) => clearComposerDraftContentState(current, key));
@@ -1706,7 +1730,7 @@ export function setComposerDraftText(draftKey: string, value: string): void {
     return withComposerDraft(
       current,
       draftKey,
-      existing.text === value ? draft : { ...draft, roomSend: undefined },
+      existing.text === value ? draft : { ...draft, ...editRoomDraft(existing, newDraftId) },
     );
   });
   scheduleUnusedComposerAttachmentCleanup(removed);
@@ -1732,6 +1756,7 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
       ...current,
       [draftKey]: {
         ...existing,
+        ...editRoomDraft(existing, newDraftId),
         text: `${existing.text}${value}`,
       },
     };
@@ -1827,7 +1852,11 @@ export function appendComposerDraftAttachments(
     if (accepted.length === 0 || (options?.allOrNothing && rejected.length > 0)) {
       return current;
     }
-    let draft = { ...existing, attachments: [...existing.attachments, ...accepted] };
+    let draft = {
+      ...existing,
+      ...editRoomDraft(existing, newDraftId),
+      attachments: [...existing.attachments, ...accepted],
+    };
     const referenced = accepted.filter(needsReference);
     if (referenced.length > 0) {
       const records = referenced.map((attachment) => attachmentContextRecord(attachment));
@@ -1877,6 +1906,7 @@ export function replaceComposerDraftAttachments(
     );
     const draft = {
       ...existing,
+      ...editRoomDraft(existing, newDraftId),
       text,
       context: referencedComposerContext(text, existing.context),
       attachments,
@@ -1902,6 +1932,7 @@ export function removeComposerDraftAttachment(draftKey: string, imageId: string)
     );
     const draft = {
       ...existing,
+      ...editRoomDraft(existing, newDraftId),
       text,
       context: referencedComposerContext(text, existing.context),
       attachments: existing.attachments.filter((image) => image.id !== imageId),
@@ -2087,6 +2118,7 @@ export function clearComposerDraftContentState(
     return current;
   }
   const {
+    roomVersion: _roomVersion,
     roomSend: _roomSend,
     importedShareIds: _importedShareIds,
     context: _context,

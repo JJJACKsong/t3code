@@ -568,6 +568,7 @@ describe("composerDraftStore context persistence", () => {
     store.setPrompt(threadRef, "retry");
     const attempt = {
       id: "req",
+      version: "v1",
       text: "retry",
       prompt: "retry",
       attachments: [],
@@ -758,6 +759,7 @@ describe("composerDraftStore context persistence", () => {
       store.setReplyTo(threadRef, reply);
       const attempt = {
         id: "request",
+        version: "v1",
         roomId: "r",
         seatId: reply.seatId,
         prompt: "uploader draft",
@@ -782,6 +784,64 @@ describe("composerDraftStore context persistence", () => {
       expect(api.settleRoomSend(threadRef, "second")).toBe(true);
       expect(store.getComposerDraft(threadRef)?.images ?? []).toHaveLength(0);
       expect(store.getComposerDraft(threadRef)?.roomReply).toBeFalsy();
+    });
+    const request = {
+      id: "first",
+      roomId: "r",
+      seatId: RoomSeatId.make("s"),
+      text: "uploader draft",
+      prompt: "uploader draft",
+      version: "v1",
+      attachments: [image.id],
+      payload: [],
+    };
+    it("does not clear a twice edited image with the same local id", async () => {
+      const store = (await openStore()).getState();
+      const api = await import("./composerDraftStore");
+      await saveFirstImage(store);
+      expect(api.saveRoomSend(threadRef, request)).toBe(true);
+      const versions = new Set([request.version]);
+      for (const text of ["a", "b"]) {
+        store.replaceImageFile(
+          threadRef,
+          image.id,
+          new File([text], "edit.png", { type: "image/png" }),
+        );
+        versions.add(store.getComposerDraft(threadRef)!.roomVersion!);
+      }
+      expect(versions.size).toBe(3);
+      expect(api.settleRoomSend(threadRef, request.id)).toBe(false);
+      expect(store.getComposerDraft(threadRef)?.images).toHaveLength(1);
+    });
+    it("protects another tab's newer draft from a late acknowledgement", async () => {
+      const first = (await openStore()).getState();
+      const api = await import("./composerDraftStore");
+      await saveFirstImage(first);
+      expect(api.saveRoomSend(threadRef, request)).toBe(true);
+      const other = (await openStore()).getState();
+      other.setPrompt(threadRef, "edited in B");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()?.prompt).toBe("edited in B");
+      api.settleRoomSend(threadRef, request.id);
+      expect(savedDraft()?.prompt).toBe("edited in B");
+      await first.syncPersistedAttachments(threadRef, [
+        { ...image, dataUrl: "data:image/png;base64,AQ==" },
+      ]);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()?.prompt).toBe("edited in B");
+    });
+    it("does not let a stale second tab send an already settled draft", async () => {
+      const first = (await openStore()).getState();
+      const a = await import("./composerDraftStore");
+      await saveFirstImage(first);
+      const second = (await openStore()).getState();
+      const b = await import("./composerDraftStore");
+      expect(second.getComposerDraft(threadRef)?.prompt).toBe(request.prompt);
+      expect(a.saveRoomSend(threadRef, request)).toBe(true);
+      expect(b.saveRoomSend(threadRef, { ...request, id: "duplicate" })).toBe(false);
+      expect(a.settleRoomSend(threadRef, request.id)).toBe(true);
+      expect(b.saveRoomSend(threadRef, { ...request, id: "duplicate" })).toBe(false);
+      expect(savedDraft()).toBeUndefined();
     });
     /** Both tabs load what `seed` saved. */
     const openTabs = async (seed: (uploader: DraftActions) => void) => {
