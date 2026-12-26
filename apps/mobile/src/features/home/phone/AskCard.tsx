@@ -234,9 +234,7 @@ export function AskCard(props: AskCardProps) {
       {request === null ? (
         <Unanswerable entry={entry} loading={loaded?.loaded === false} onOpen={onOpen} />
       ) : (
-        // Keyed, so a press that began on one request never ends on the next.
         <Answer
-          key={request.key}
           entry={entry}
           request={request}
           answers={requests}
@@ -292,8 +290,16 @@ interface AnswerProps<R extends HomeActiveRequest = HomeActiveRequest> {
   readonly onMoreChoices?: (request: ApprovalRequest) => void;
 }
 
+/** What a request asks. An agent may change it while it keeps its number. */
+export const askContent = (request: HomeActiveRequest) => JSON.stringify(request);
+
 /** What a request asks and the buttons that answer it. */
 export function Answer(props: AnswerProps) {
+  // Keyed, so a press that began on what it asked before never answers what it asks now.
+  return <AnswerNow key={askContent(props.request)} {...props} />;
+}
+
+function AnswerNow(props: AnswerProps) {
   const { entry, request } = props;
   switch (request.kind) {
     case "question":

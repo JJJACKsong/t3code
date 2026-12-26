@@ -1,4 +1,9 @@
-import { homeRequest, type HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
+import {
+  homeRequest,
+  type HomeActiveRequest,
+  type HomeWaitingEntry,
+} from "@t3tools/client-runtime/home-overview";
+import type { RequestGateState } from "@t3tools/client-runtime/request-gate";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
@@ -21,3 +26,14 @@ export function threadAskEntry(thread: EnvironmentThreadShell): HomeWaitingEntry
 /** Everything the conversation asks but its plan, which asks where it is written. */
 export const threadAsksAtom = ({ environmentId, threadId }: ScopedThreadRef) =>
   homeRequestsOf([{ environmentId, threadId, request: "approval" }]);
+
+/** The one whose turn it is: the first that has no answer on its way. */
+export const nextAsk = (
+  requests: ReadonlyArray<HomeActiveRequest>,
+  states: ReadonlyMap<string, RequestGateState>,
+  passedOver: ReadonlyArray<string> = [],
+): HomeActiveRequest | undefined =>
+  requests.find(({ key }) => {
+    const state = states.get(key);
+    return state !== "sending" && state !== "sent" && !passedOver.includes(key);
+  });

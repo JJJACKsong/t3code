@@ -16,7 +16,7 @@ import { PhoneButton } from "../../../components/phone/PhoneButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { useEnvironmentServerConfig } from "../../../state/entities";
-import { AnsweringNote, ASK_CARD, useAnswering } from "../../home/phone/AskCard";
+import { AnsweringNote, ASK_CARD, askContent, useAnswering } from "../../home/phone/AskCard";
 import {
   homeAnswers,
   homeRequestsOf,
@@ -108,7 +108,9 @@ function PlanAsk(props: {
   const request = [sending, open].find(
     (item): item is PlanRequest => item?.kind === "plan" && item.plan.planId === planId,
   );
-  return request ? <PlanAnswer entry={entry} request={request} onSay={props.onSay} /> : null;
+  return request ? (
+    <PlanAnswer key={askContent(request)} entry={entry} request={request} onSay={props.onSay} />
+  ) : null;
 }
 
 function PlanAnswer(props: {

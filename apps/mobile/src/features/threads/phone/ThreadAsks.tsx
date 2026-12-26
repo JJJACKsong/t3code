@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   homeApprovalChoices,
+  homeRequestsWith,
   type HomeActiveRequest,
   type HomeWaitingEntry,
 } from "@t3tools/client-runtime/home-overview";
@@ -23,6 +24,7 @@ import {
   Answer,
   AnsweringNote,
   ASK_CARD,
+  askContent,
   useAnswering,
   type ApprovalRequest,
   type ReplyTarget,
@@ -71,10 +73,7 @@ export function ThreadAsks(props: ThreadAsksProps) {
   const open = useAtomValue(threadAsksAtom(entry)).get(entry.key)?.requests ?? [];
   const sending = useAtomValue(homeSendingAtom).get(entry.key);
   // One on its way stays until its machine shows that it took the answer.
-  const requests =
-    sending && sending.kind !== "plan" && !open.some((request) => request.key === sending.key)
-      ? [sending, ...open]
-      : open;
+  const requests = sending && sending.kind !== "plan" ? homeRequestsWith(open, sending) : open;
   return requests.map((request) => <ThreadAsk key={request.key} {...props} request={request} />);
 }
 
@@ -105,7 +104,9 @@ export function ThreadAsk(
   const [text, setText] = useState<{ readonly open: boolean; readonly content: FullText } | null>(
     null,
   );
-  const [choosing, setChoosing] = useState(false);
+  const content = askContent(request);
+  /** What the choices were opened for; one that changed since has to be read first. */
+  const [choosing, setChoosing] = useState<string | null>(null);
   const { cardRef } = props;
   return (
     <View
@@ -141,7 +142,7 @@ export function ThreadAsk(
         onOpen={() => props.onOpenThread(request.thread)}
         onReply={props.onReply}
         onShowText={(content) => setText({ open: true, content })}
-        {...(choices.length > 0 ? { onMoreChoices: () => setChoosing(true) } : {})}
+        {...(choices.length > 0 ? { onMoreChoices: () => setChoosing(content) } : {})}
       />
       <AnsweringNote {...answering} />
       <FullTextSheet
@@ -152,11 +153,12 @@ export function ThreadAsk(
       />
       {request.kind === "approval" ? (
         <MoreChoices
+          key={content}
           entry={entry}
           request={request}
           choices={choices}
-          open={choosing && !disabled}
-          onClose={() => setChoosing(false)}
+          open={choosing === content && !disabled}
+          onClose={() => setChoosing(null)}
         />
       ) : null}
     </View>

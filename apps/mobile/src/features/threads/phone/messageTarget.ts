@@ -1,5 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { homeApprovalChoices, homeRequestRef } from "@t3tools/client-runtime/home-overview";
+import {
+  homeApprovalChoices,
+  homeRequestRef,
+  type HomeActiveRequest,
+} from "@t3tools/client-runtime/home-overview";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
@@ -18,7 +22,7 @@ import {
   questionStepAtom,
   type AskedInWords,
 } from "../../home/phone/homeRequests";
-import { threadAsksAtom } from "./askEntry";
+import { nextAsk, threadAsksAtom } from "./askEntry";
 
 /** The one request, and the one question of it, that the message box of a conversation answers. */
 export interface AskTarget {
@@ -67,19 +71,17 @@ function targetIn(request: AskedInWords, step: number): AskTarget | null {
     : null;
 }
 
-const waitingSince = (request: AskedInWords) =>
-  Date.parse((request.kind === "approval" ? request.approval : request.question).createdAt);
+/** A subagent is answered in its own conversation, and a plan with its button. */
+const isAnsweredHere = (request: HomeActiveRequest): request is AskedInWords =>
+  request.child === null && request.kind !== "plan";
 
 const targetAtoms = Atom.family((key: string) => {
   const thread = scopeThreadRef(...(JSON.parse(key) as Parameters<typeof scopeThreadRef>));
   const threadKey = scopedThreadKey(thread.environmentId, thread.threadId);
   const requests = threadAsksAtom(thread);
   return Atom.make((get): MessageTarget => {
-    const asked = (get(requests).get(threadKey)?.requests ?? [])
-      // A subagent is answered in its own conversation.
-      .filter((request) => request.child === null)
-      .filter((request) => request.kind !== "plan")
-      .sort((a, b) => waitingSince(a) - waitingSince(b));
+    const open = get(requests).get(threadKey)?.requests ?? [];
+    const asked = open.filter(isAnsweredHere);
     const waits = asked.length > 0;
     const drafts = get(composerDraftsAtom);
     const choice = get(choicesAtom).get(threadKey);
@@ -93,11 +95,10 @@ const targetAtoms = Atom.family((key: string) => {
       return { ask: null, waits };
     }
     const over = choice && "over" in choice ? choice.over : [];
-    const states = get(homeSendStatesAtom);
-    const first = asked.find(
-      ({ key: ask }) => !over.includes(ask) && !["sending", "sent"].includes(states.get(ask) ?? ""),
-    );
-    return { ask: first ? targetIn(first, get(questionStepAtom(first.key))) : null, waits };
+    const next = nextAsk(open, get(homeSendStatesAtom), over);
+    const ask =
+      next && isAnsweredHere(next) ? targetIn(next, get(questionStepAtom(next.key))) : null;
+    return { ask, waits };
   }).pipe(
     Atom.withEquality<MessageTarget>(
       (a, b) =>
@@ -139,15 +140,17 @@ export function aimAtConversation(thread: ScopedThreadRef): void {
   choose(thread, { over: asked.map((request) => request.key) });
 }
 
-/** What the box speaks to stays that while it is written in, whatever else starts to wait. */
-export function holdTarget(thread: ScopedThreadRef): void {
-  const { ask, waits } = appAtomRegistry.get(messageTargetAtom(thread));
+/**
+ * What the box speaks to stays that while it is written in, whatever else starts to wait. `ask` is
+ * what the user saw it speak to, whose draft the words go into; by now something else may wait.
+ */
+export function holdTarget(thread: ScopedThreadRef, ask: AskTarget | null): void {
   const threadKey = scopedThreadKey(thread.environmentId, thread.threadId);
   const held = appAtomRegistry.get(choicesAtom).get(threadKey);
   if (ask) {
     if (!held || !("ask" in held) || held.draftKey !== ask.draftKey)
       choose(thread, { ask: ask.request.key, draftKey: ask.draftKey });
-  } else if (waits) {
+  } else if (appAtomRegistry.get(messageTargetAtom(thread)).waits) {
     aimAtConversation(thread);
   }
 }

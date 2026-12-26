@@ -21,6 +21,7 @@ import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   derivePendingThreadRequests,
   makeThreadRequestsResolvedAnnouncer,
+  type ChildThreadApproval,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -268,7 +269,6 @@ vi.mock("../../../state/shell", () => ({
   environmentShell: { statusAtom: () => Atom.map(connectedAtom, (on) => (on ? "live" : "cached")) },
 }));
 vi.mock("../../../state/threads", () => {
-  const none = Atom.make([]);
   // The client's own operations, so what it does about a lost connection is what the app does.
   const command = <I, E>(
     label: string,
@@ -288,7 +288,7 @@ vi.mock("../../../state/threads", () => {
     },
   });
   return {
-    childThreadApprovalsAtom: () => none,
+    childThreadApprovalsAtom: () => childrenAtom,
     unconfirmedEnvironmentAtom: () => Atom.map(connectedAtom, (on) => !on),
     environmentThreadDetails: {
       statusAtom: () => Atom.map(connectedAtom, (on) => (on ? "live" : "cached")),
@@ -371,6 +371,8 @@ const serverConfigAtom = Atom.make({
 // A started app knows nothing until its machine has answered.
 const connectedAtom = Atom.make(false).pipe(Atom.keepAlive);
 const phoneAtom = Atom.make<Thread>(START).pipe(Atom.keepAlive);
+/** What the subagents of the thread ask. */
+const childrenAtom = Atom.make<ReadonlyArray<ChildThreadApproval>>([]).pipe(Atom.keepAlive);
 const detailAtom = Atom.map(phoneAtom, ({ projection }) => ({ data: Option.some(projection) }));
 const pendingAtom = Atom.map(phoneAtom, ({ projection }) =>
   derivePendingThreadRequests(projection),
@@ -475,9 +477,11 @@ async function boot() {
     close: () => target.aimAtConversation(ref),
     text: () => drafts.getComposerDraftSnapshot(registry.get(box).ask?.draftKey ?? THREAD).text,
     message: () => drafts.getComposerDraftSnapshot(THREAD).text,
-    write(text: string) {
-      target.holdTarget(ref);
-      drafts.setComposerDraftText(registry.get(box).ask?.draftKey ?? THREAD, text);
+    shows: () => registry.get(box),
+    /** Types into the box as it was shown, which may be older than what waits by now. */
+    write(text: string, { ask } = registry.get(box)) {
+      target.holdTarget(ref, ask);
+      drafts.setComposerDraftText(ask?.draftKey ?? THREAD, text);
     },
     /** Sends to what the box spoke to when it was pressed. */
     press() {
@@ -1237,6 +1241,33 @@ describe("the message box", () => {
     app.chat.write("w");
     change((thread) => asks(thread, "q0", "user_input", { minute: 6 }));
     expect([app.chat.speaksTo(), app.chat.text()]).toEqual(["q1 q", "w"]);
+  });
+
+  it("holds the first letter to what the user saw it go to, whatever waits by then", async () => {
+    await open((thread) => thread);
+    let shown = app.chat.shows();
+    change((thread) => asks(thread, "a1", "command"));
+    app.chat.write("w", shown);
+    expect([app.chat.speaksTo(), app.chat.message()]).toEqual(["chat", "w"]);
+
+    await app.kill();
+    await open((thread) => asks(thread, "q1", "user_input"));
+    shown = app.chat.shows();
+    change((thread) => asks(resolved(thread, "q1", {}), "a1", "command", { minute: 6 }));
+    app.chat.write("w", shown);
+    expect([app.chat.speaksTo(), app.chat.message()]).toEqual(["chat", "w"]);
+  });
+
+  it("speaks to the card that comes first, and to no other while that is a subagent's", async () => {
+    await open((thread) => asks(thread, "a1", "command", { minute: 6 }));
+    const theirs = derivePendingThreadRequests(
+      asks(START, "c1", "command", { minute: 5 }).projection,
+    ).approvals[0]!;
+    const thread = { environmentId: MAC, threadId: "sub" as never };
+    app.registry.set(childrenAtom, [{ thread, title: "Subagent", approval: theirs }]);
+    expect([app.chat.waits(), app.chat.speaksTo()]).toEqual([["c1", "a1"], "chat"]);
+    app.registry.set(childrenAtom, []);
+    expect([app.chat.waits(), app.chat.speaksTo()]).toEqual([["a1"], "a1"]);
   });
 
   it("keeps a message begun before anything waited, although it is written anew", async () => {

@@ -356,7 +356,24 @@ export function roomRequestStates(
   );
 }
 
-/** What a loaded thread and its subagents ask, in the order a card goes through it. */
+/** A plan is what a thread ends on, so everything else it asks comes before it. */
+const askedMs = (request: HomeActiveRequest) =>
+  request.kind === "plan"
+    ? Number.MAX_VALUE
+    : Date.parse((request.kind === "approval" ? request.approval : request.question).createdAt);
+const askedFirst = (a: HomeActiveRequest, b: HomeActiveRequest) => askedMs(a) - askedMs(b);
+
+/** The requests with one that is no longer among them, at the place it had there. */
+export function homeRequestsWith(
+  requests: ReadonlyArray<HomeActiveRequest>,
+  request: HomeActiveRequest,
+): ReadonlyArray<HomeActiveRequest> {
+  return requests.some(({ key }) => key === request.key)
+    ? requests
+    : [request, ...requests].sort(askedFirst);
+}
+
+/** What a loaded thread and its subagents ask, whoever asked first before the rest. */
 export function homeOpenRequests(input: {
   readonly thread: ScopedThreadRef;
   /** Null while the thread's requests are not loaded. */
@@ -367,7 +384,7 @@ export function homeOpenRequests(input: {
   readonly plan: HomeProposedPlan | null;
 }): ReadonlyArray<HomeActiveRequest> {
   const { thread, pending, plan } = input;
-  return [
+  const requests: HomeActiveRequest[] = [
     ...(pending?.approvals ?? []).map((approval) => ({
       kind: "approval" as const,
       key: homeRequestKey(thread, approval.requestId),
@@ -401,6 +418,7 @@ export function homeOpenRequests(input: {
         ]
       : []),
   ];
+  return requests.sort(askedFirst);
 }
 
 /** Names a request without what it asks, so it can still be named once it is gone. */

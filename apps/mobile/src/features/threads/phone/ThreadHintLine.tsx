@@ -37,7 +37,8 @@ import type { ThreadStatusLineModel } from "../thread-context-divider";
 import { useGuestShareNotice } from "../ThreadGuestShareBar";
 import { useThreadHandoffNotice } from "../ThreadHandoffCard";
 import { useUsageLimitNotice } from "../UsageLimitRecoveryCard";
-import { threadAsksAtom } from "./askEntry";
+import { homeSendStatesAtom } from "../../home/phone/homeRequests";
+import { nextAsk, threadAsksAtom } from "./askEntry";
 import { ThreadHints, type ThreadHint } from "./ThreadHints";
 
 export interface ThreadHintFacts {
@@ -305,7 +306,7 @@ function useProgressHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> {
     threadAsksAtom({ environmentId: thread.environmentId, threadId: thread.id }),
   );
   const asks = askEntry ? (open.get(askEntry.key)?.requests ?? []) : [];
-  const [first] = asks;
+  const first = nextAsk(asks, useAtomValue(homeSendStatesAtom)) ?? asks[0];
   const asking = first?.kind ?? (askEntry ? homeRequest(thread) : null);
   const asksInCards = new Set(
     asks.map((ask) => `${ask.thread.environmentId}:${ask.thread.threadId}`),

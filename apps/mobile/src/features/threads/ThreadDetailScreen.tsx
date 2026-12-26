@@ -2856,7 +2856,7 @@ function ThreadDetailBody(
                         rowHeight={composerRowHeight}
                         onChangeDraftMessage={(value) => {
                           if (askEntry) {
-                            holdTarget(askEntry);
+                            holdTarget(askEntry, ask);
                             if (value === "") markReplyReturned(selectedThreadKey, false);
                           }
                           props.onChangeDraftMessage(value);

@@ -248,6 +248,24 @@ it("never lets a press that began on one request approve the next", async () => 
   expect(decide.mock.calls[0]?.[1]).toMatchObject({ key: "mac:lead:two" });
 });
 
+it("never lets a press that began on one command approve another of the same request", async () => {
+  using page = mount();
+  const decide = vi.fn();
+  for (const inThread of [false, true]) {
+    const draw = (detail: string) => {
+      const request = running("one", detail);
+      return page.render(answer(request, inThread, { answers: requestsOf(request, { decide }) }));
+    };
+    await draw("run this");
+    const held = page.button("Go ahead");
+    await draw("run this");
+    expect(page.button("Go ahead")).toBe(held);
+    await draw("delete everything");
+    await page.press(held);
+    expect(decide).not.toHaveBeenCalled();
+  }
+});
+
 it("names the machine and thread that run the command, and who handed it over", async () => {
   using page = mount();
   const asking = approval("one", {

@@ -8,6 +8,8 @@ import {
   homeJustCleared,
   homeOpenRequests,
   homeReplyArrived,
+  homeRequestRef,
+  homeRequestsWith,
   openThreadStatus,
   projectHomeOverview,
   type HomeEnvironmentLink,
@@ -15,6 +17,7 @@ import {
 import { createRequestGate } from "./request-gate.ts";
 import type { RoomCard, RoomCardSeat } from "./room-inbox.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
+import type { ThreadPendingUserInput } from "./state/threadRequests.ts";
 import { roomConversationStanding, threadConversationStanding } from "./workspace-conversations.ts";
 
 const MAC = EnvironmentId.make("mac");
@@ -310,6 +313,29 @@ describe("homeOpenRequests", () => {
       { kind: "plan", key: "mac:lead:p", thread: lead, child: null },
     ]);
     expect(homeOpenRequests({ ...input, pending: null, children: [], plan: null })).toEqual([]);
+  });
+
+  it("lists whoever asked first before the rest, also one on its way out", () => {
+    const asks = (id: string, minute: number) => ({ ...approval(id), createdAt: at(minute) });
+    const question = { ...asks("question", 1), questions: [] } as unknown as ThreadPendingUserInput;
+    const requests = homeOpenRequests({
+      thread: { environmentId: MAC, threadId: ThreadId.make("lead") },
+      pending: { approvals: [asks("late", 4), asks("middle", 3)], userInputs: [question] },
+      children: [
+        {
+          thread: { environmentId: MINI, threadId: ThreadId.make("subagent") },
+          title: "Run the tests",
+          approval: asks("theirs", 2),
+        },
+      ],
+      plan: { planId: PlanId.make("plan"), markdown: "# Plan" },
+    });
+    const ids = (all: typeof requests) => all.map((request) => homeRequestRef(request).id);
+    expect(ids(requests)).toEqual(["question", "theirs", "middle", "late", "plan"]);
+    const middle = requests[2]!;
+    const others = requests.filter((request) => request !== middle);
+    expect(ids(homeRequestsWith(others, middle))).toEqual(ids(requests));
+    expect(homeRequestsWith(requests, middle)).toBe(requests);
   });
 
   it("only ever allows once", () => {
