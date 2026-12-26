@@ -5,7 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -144,6 +144,13 @@ export function SettingsEnvironmentsRouteScreen() {
           ) : undefined
         }
       >
+        <Pressable
+          accessibilityRole="button"
+          className="mb-4 min-h-11 justify-center rounded-xl bg-card px-4"
+          onPress={() => navigation.navigate("Machines")}
+        >
+          <Text className="font-t3-medium text-primary">{gt`Machine load`}</Text>
+        </Pressable>
         {pinnedEnvironments.length > 0 ? (
           <View collapsable={false} className="mb-5 gap-3">
             <View className="px-1">

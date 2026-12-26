@@ -1,3 +1,4 @@
+import { summarizeSessions } from "../machineMonitor/RuntimeSummary.ts";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -311,6 +312,7 @@ export interface ProviderSessionManagerV2Shape {
     Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>,
     ProviderSessionManagerV2Error
   >;
+  readonly monitorSessions?: Effect.Effect<ReturnType<typeof summarizeSessions>>;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
@@ -4242,6 +4244,9 @@ export const layerWithOptions = (
               return exposedRuntime;
             }),
           ),
+        monitorSessions: Ref.get(sessions).pipe(
+          Effect.map((entries) => summarizeSessions(entries.values())),
+        ),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),

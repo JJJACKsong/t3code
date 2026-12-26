@@ -114,6 +114,10 @@ export class PeerLinks extends Context.Service<
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
+    readonly monitorTargets?: Effect.Effect<
+      ReadonlyArray<import("@t3tools/contracts/machineMonitor").MachineTarget>,
+      PeerLinkError
+    >;
     /** The unexpired links' names, from what is stored, without asking any peer. */
     readonly names: Effect.Effect<ReadonlyArray<PeerLinkName>, PeerLinkError>;
     /** The stored link, without asking the peer whether it answers. */
@@ -877,6 +881,17 @@ const make = Effect.gen(function* () {
     link,
     linkUnlessLinked,
     list,
+    monitorTargets: Effect.gen(function* () {
+      if (disabled !== undefined) return [];
+      const now = yield* DateTime.now;
+      const items = yield* Effect.forEach(yield* readRows, toLink);
+      return items.map(({ environmentId, label, expiresAt, linkedAt }) => ({
+        linkedAt: DateTime.toEpochMillis(linkedAt),
+        environmentId,
+        label,
+        expired: DateTime.isLessThanOrEqualTo(expiresAt, now),
+      }));
+    }),
     names,
     get,
     unlink,

@@ -50,6 +50,7 @@ const threadViewKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
 
 export function createPeerLinkEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  onUnlink?: (via: EnvironmentId, target: EnvironmentId) => Promise<void>,
 ) {
   const list = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:peer-links:list",
@@ -152,7 +153,13 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     unlink: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:unlink",
       tag: WS_METHODS.peerLinksUnlink,
-      onSuccess: ({ environmentId }, registry) => refreshLinks(registry, environmentId),
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.andThen(
+          onUnlink
+            ? Effect.promise(() => onUnlink(environmentId, input.environmentId))
+            : Effect.void,
+          refreshLinks(registry, environmentId),
+        ),
     }),
     threadView: (target: LinkedThreadViewTarget) => threadView(threadViewKey(target)),
     lastThreadView: (target: LinkedThreadViewTarget) => lastThreadView(threadViewKey(target)),

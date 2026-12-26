@@ -1,3 +1,4 @@
+import { machineCache } from "./machineCache";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
@@ -26,7 +27,10 @@ import { useEnvironmentQuery } from "./query";
 import { useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
-export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(
+  connectionAtomRuntime,
+  machineCache.unlink,
+);
 
 /** Each environment's link list as the settings list loads it, in the order of the ids. */
 export const peerLinkListsAtom = environmentAtomList("peer-links:lists", (environmentId) =>
