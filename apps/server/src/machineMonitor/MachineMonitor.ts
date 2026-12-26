@@ -2,6 +2,9 @@ import * as NodeOS from "node:os";
 import type { MachineSnapshot, MachineRuntime } from "@t3tools/contracts/machineMonitor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
+import * as Exit from "effect/Exit";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -9,8 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { commandProbe, type ProbeResult } from "./probes/Command.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HostPowerMonitor } from "../background/HostPowerMonitor.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -29,6 +31,13 @@ export class MachineMonitor extends Context.Service<
   }
 >()("t3/machineMonitor/MachineMonitor") {}
 
+export function memoryUsage(
+  sample: { availableMemoryBytes: number; totalMemoryBytes: number } | null,
+) {
+  return sample?.totalMemoryBytes
+    ? Math.max(0, 1 - sample.availableMemoryBytes / sample.totalMemoryBytes)
+    : null;
+}
 function cpuTimes() {
   let idle = 0,
     total = 0;
@@ -39,8 +48,35 @@ function cpuTimes() {
   return { idle, total };
 }
 
-export const cachedGpu = (probe: Effect.Effect<string>) =>
-  Effect.cachedWithTTL(probe.pipe(Effect.map(parseNvidia)), "30 seconds");
+export const cachedGpu = Effect.fn("MachineMonitor.cachedGpu")(function* (
+  probe: Effect.Effect<ProbeResult>,
+) {
+  let failures = 0;
+  const cache = yield* Cache.makeWith(
+    (_key: "gpu") =>
+      probe.pipe(
+        Effect.map((result) => {
+          const cards = result.status === "ok" ? parseNvidia(result.output) : [];
+          failures = cards.length ? 0 : failures + 1;
+          const seconds = cards.length
+            ? 30
+            : result.status === "missing"
+              ? 600
+              : failures === 1
+                ? 60
+                : failures === 2
+                  ? 180
+                  : 300;
+          return { cards, seconds };
+        }),
+      ),
+    {
+      capacity: 1,
+      timeToLive: (exit) => Duration.seconds(Exit.isSuccess(exit) ? exit.value.seconds : 0),
+    },
+  );
+  return Cache.get(cache, "gpu").pipe(Effect.map((value) => value.cards));
+});
 
 const encodeThreadIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 export const make = Effect.fn("MachineMonitor.make")(function* (
@@ -52,37 +88,35 @@ export const make = Effect.fn("MachineMonitor.make")(function* (
   const sql = yield* SqlClient.SqlClient;
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fs = yield* FileSystem.FileSystem;
   const history = new History();
-  const run = (command: string, args: string[]) =>
-    spawner.string(ChildProcess.make(command, args, { stdin: "ignore", stderr: "ignore" })).pipe(
-      Effect.timeout("2500 millis"),
-      Effect.orElseSucceed(() => ""),
-    );
   const gpu = yield* cachedGpu(
     platform === "linux" || platform === "win32"
-      ? run(
+      ? yield* commandProbe(
           platform === "linux" ? "/usr/bin/nvidia-smi" : windowsSystem32Path(env, "nvidia-smi.exe"),
           [
             "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
             "--format=csv,noheader,nounits",
           ],
         )
-      : Effect.succeed(""),
+      : Effect.succeed({ status: "missing" } as const),
   );
   const readNativeSwap = nativeSwapReader(platform);
   const meminfo = fs.readFileString("/proc/meminfo").pipe(
     Effect.timeout("500 millis"),
     Effect.orElseSucceed(() => ""),
   );
+  const swapCommand = Effect.fnUntraced(function* (command: string, args: string[]) {
+    const probe = yield* commandProbe(command, args);
+    return probe.pipe(Effect.map((result) => (result.status === "ok" ? result.output : "")));
+  });
   const fallbackSwap = (
     platform === "linux"
       ? meminfo
       : platform === "darwin"
-        ? run("/usr/sbin/sysctl", ["vm.swapusage"])
+        ? yield* swapCommand("/usr/sbin/sysctl", ["vm.swapusage"])
         : platform === "win32"
-          ? run(windowsPowerShellPath(env), [
+          ? yield* swapCommand(windowsPowerShellPath(env), [
               "-NoProfile",
               "-NonInteractive",
               "-Command",
@@ -123,14 +157,16 @@ export const make = Effect.fn("MachineMonitor.make")(function* (
       elapsed > 0 ? Math.min(1, Math.max(0, 1 - (current.idle - previous.idle) / elapsed)) : null;
     previous = current;
     const info = platform === "linux" ? yield* meminfo : "";
-    const available =
-      Number(/^MemAvailable:\s+(\d+) kB/m.exec(info)?.[1]) * 1024 || NodeOS.freemem();
+    const memory = yield* (host.memoryOnly ?? Effect.succeed(null)).pipe(
+      Effect.timeout("750 millis"),
+      Effect.orElseSucceed(() => null),
+    );
     const { summary } = yield* sessions;
     const at = yield* Clock.currentTimeMillis;
     history.add({
       at,
       cpu,
-      memory: Math.max(0, 1 - available / NodeOS.totalmem()),
+      memory: memoryUsage(memory),
       swap: info ? parseSwap(platform, info).swapUsed : readNativeSwap().swapUsed,
       busyTurns: summary.busyTurns,
     });
@@ -146,9 +182,7 @@ export const make = Effect.fn("MachineMonitor.make")(function* (
       history.add({
         at: now,
         cpu: base.cpuUtilization,
-        memory: base.totalMemoryBytes
-          ? 1 - base.availableMemoryBytes / base.totalMemoryBytes
-          : null,
+        memory: memoryUsage(base),
         swap: paging.swapUsed,
         busyTurns: summary.busyTurns,
       });

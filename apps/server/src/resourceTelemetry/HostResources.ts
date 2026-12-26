@@ -30,10 +30,10 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ProcessRunner from "../processRunner.ts";
 
 import * as Config from "../config.ts";
+import { darwinMemoryReader } from "./darwinMemory.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
@@ -42,6 +42,10 @@ export class HostResources extends Context.Service<
   HostResources,
   {
     readonly read: Effect.Effect<HostResourcesSnapshot>;
+    readonly memoryOnly?: Effect.Effect<{
+      totalMemoryBytes: number;
+      availableMemoryBytes: number;
+    } | null>;
     /** Changes only; samples while someone listens. */
     readonly pressure: Stream.Stream<HostPressure>;
     /** The latest pressure, sampling once when nobody listens. */
@@ -706,7 +710,14 @@ const make = Effect.fn("makeHostResources")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
   const hostEnv = yield* HostProcess.Environment;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const runner = yield* ProcessRunner.make();
+  const runProbe = (command: string, args: string[], timeout: number) =>
+    runner
+      .run({ command, args, timeout: Duration.millis(timeout), maxOutputBytes: 256 * 1024 })
+      .pipe(
+        Effect.map((result) => (result.code === 0 ? result.stdout : "")),
+        Effect.orElseSucceed(() => ""),
+      );
   const agentScope = yield* AgentScope.AgentScope;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const probes = yield* HostSystemProbes;
@@ -929,12 +940,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const discoverSubprocessMounts = Effect.fn("HostResources.discoverMounts")(function* () {
     const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, { concurrency: 1 });
     if (platform === "darwin") {
-      const output = yield* spawner
-        .string(ChildProcess.make("/sbin/mount", [], { stdin: "ignore", stderr: "ignore" }))
-        .pipe(
-          Effect.timeout("1 second"),
-          Effect.orElseSucceed(() => ""),
-        );
+      const output = yield* runProbe("/sbin/mount", [], 1000);
       return parseDarwinMounts(output, resolvedDirs);
     }
     if (platform === "win32") {
@@ -942,24 +948,16 @@ const make = Effect.fn("makeHostResources")(function* () {
       if (nativeDrives !== null) {
         return buildWindowsMounts(nativeDrives, resolvedDirs);
       }
-      const output = yield* spawner
-        .string(
-          ChildProcess.make(
-            windowsPowerShellPath(hostEnv),
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { \"$($_.Name)`t$($_.VolumeLabel)\" }",
-            ],
-            { stdin: "ignore", stderr: "ignore" },
-          ),
-        )
-        .pipe(
-          // Windows PowerShell often needs several seconds to cold-start.
-          Effect.timeout("15 seconds"),
-          Effect.orElseSucceed(() => ""),
-        );
+      const output = yield* runProbe(
+        windowsPowerShellPath(hostEnv),
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { \"$($_.Name)`t$($_.VolumeLabel)\" }",
+        ],
+        15000,
+      );
       return parseWindowsDrives(output, resolvedDirs);
     }
     return [] as ReadonlyArray<DiscoveredMount>;
@@ -1327,6 +1325,57 @@ const make = Effect.fn("makeHostResources")(function* () {
     } satisfies HostPressure;
   });
 
+  const readDarwin = platform === "darwin" ? darwinMemoryReader() : () => null;
+  // Agent scope discovery can start systemctl. Background reads reuse the last placement decision.
+  let agentsOutsideServer = false;
+  const sampleMemory = Effect.fnUntraced(function* (cgroup: string | null, foreground: boolean) {
+    let totalMemoryBytes = probes.totalmem();
+    // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
+    let availableMemoryBytes = probes.freemem();
+    if (platform === "linux") {
+      const meminfo = yield* readFile("/proc/meminfo");
+      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+      if (available) availableMemoryBytes = Number(available) * 1024;
+    } else if (platform === "darwin") {
+      const native = readDarwin();
+      if (native !== null) availableMemoryBytes = native;
+      else if (!foreground) return null;
+      else {
+        const output = yield* runProbe("/usr/bin/vm_stat", [], 1000);
+        availableMemoryBytes = darwinAvailableMemory(output) ?? availableMemoryBytes;
+      }
+    }
+    // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
+    if (foreground) {
+      const agents = cgroup ? yield* agentScope.controlGroups : undefined;
+      agentsOutsideServer =
+        agents !== undefined && !`${yield* cgroupRoot}${agents.slice}/`.startsWith(`${cgroup}/`);
+    }
+    const memoryMax =
+      cgroup && !agentsOutsideServer
+        ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
+        : null;
+    const memoryCurrent =
+      memoryMax === null
+        ? null
+        : cgroupNumber(yield* readFile(`${cgroup}/memory.current`), /^(\d+)$/m);
+    // Without usage, a capped total would read as a near-empty cgroup; keep host values instead.
+    if (memoryMax !== null && memoryCurrent !== null) {
+      totalMemoryBytes = Math.min(totalMemoryBytes, memoryMax);
+      // inactive_file is page cache the kernel reclaims before hitting memory.max.
+      const stat = yield* readFile(`${cgroup}/memory.stat`);
+      const reclaimable = cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0;
+      availableMemoryBytes = Math.min(
+        availableMemoryBytes,
+        memoryMax - (memoryCurrent - reclaimable),
+      );
+    }
+    return {
+      totalMemoryBytes,
+      availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
+    };
+  });
+  const memoryOnly = serverCgroup.pipe(Effect.flatMap((group) => sampleMemory(group, false)));
   const sample = Effect.fn("HostResources.sample")(function* () {
     const cgroup = yield* serverCgroup;
     const lastCpu = yield* Ref.get(lastSnapshotCpu);
@@ -1363,52 +1412,14 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuUtilization = idle === null ? null : Math.min(1, Math.max(0, 1 - idle / capacity));
     }
 
-    let totalMemoryBytes = probes.totalmem();
-    // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
-    let availableMemoryBytes = probes.freemem();
-    if (platform === "linux") {
-      const meminfo = yield* readFile("/proc/meminfo");
-      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-      if (available) availableMemoryBytes = Number(available) * 1024;
-    } else if (platform === "darwin") {
-      const output = yield* spawner
-        .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
-        .pipe(
-          Effect.timeout("1 second"),
-          Effect.orElseSucceed(() => ""),
-        );
-      availableMemoryBytes = darwinAvailableMemory(output) ?? availableMemoryBytes;
-    }
-    // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
-    const agents = cgroup ? yield* agentScope.controlGroups : undefined;
-    const agentsOutsideServer =
-      agents !== undefined && !`${yield* cgroupRoot}${agents.slice}/`.startsWith(`${cgroup}/`);
-    const memoryMax =
-      cgroup && !agentsOutsideServer
-        ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
-        : null;
-    const memoryCurrent =
-      memoryMax === null
-        ? null
-        : cgroupNumber(yield* readFile(`${cgroup}/memory.current`), /^(\d+)$/m);
-    // Without usage, a capped total would read as a near-empty cgroup; keep host values instead.
-    if (memoryMax !== null && memoryCurrent !== null) {
-      totalMemoryBytes = Math.min(totalMemoryBytes, memoryMax);
-      // inactive_file is page cache the kernel reclaims before hitting memory.max.
-      const stat = yield* readFile(`${cgroup}/memory.stat`);
-      const reclaimable = cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0;
-      availableMemoryBytes = Math.min(
-        availableMemoryBytes,
-        memoryMax - (memoryCurrent - reclaimable),
-      );
-    }
+    const { totalMemoryBytes, availableMemoryBytes } = (yield* sampleMemory(cgroup, true))!;
     const { disk, disks } = yield* sampleDisks;
     yield* Ref.set(lastSnapshotCpu, cpu);
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,
-      availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
+      availableMemoryBytes,
       totalMemoryBytes,
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
@@ -1431,7 +1442,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const readPressure = Stream.runHead(pressure).pipe(
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );
-  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
+  return HostResources.of({ memoryOnly, read: Cache.get(cache, "host"), pressure, readPressure });
 });
 
 export const layer = Layer.effect(HostResources, make());

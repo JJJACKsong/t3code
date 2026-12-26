@@ -25,10 +25,37 @@ export class MachineMonitorRelay extends Context.Service<
   }
 >()("t3/machineMonitor/MachineMonitorRelay") {}
 const decode = Schema.decodeUnknownEffect(MachineSnapshot);
+// Keep stalled retries out of the lanes used by new peers and recently responsive peers.
+export const makeRelayScheduler = Effect.fn("MachineMonitorRelay.makeScheduler")(function* () {
+  const online = yield* Semaphore.make(2);
+  const cold = yield* Semaphore.make(3);
+  const retries = yield* Semaphore.make(1);
+  const state = new Map<EnvironmentId, boolean>();
+  return Effect.fn("MachineMonitorRelay.schedule")(function* (
+    id: EnvironmentId,
+    read: Effect.Effect<MachineResult>,
+  ) {
+    const known = state.get(id);
+    const gate = known === undefined ? cold : known ? online : retries;
+    const result = yield* read.pipe(
+      Effect.timeout(known === undefined ? "3 seconds" : "8 seconds"),
+      gate.withPermits(1),
+      Effect.timeout("9 seconds"),
+      Effect.orElseSucceed(() => ({ status: "offline" }) as const),
+    );
+    if (state.size >= 256 && !state.has(id)) {
+      const oldest = state.keys().next();
+      if (!oldest.done) state.delete(oldest.value);
+    }
+    state.set(id, result.status === "online");
+    return result;
+  });
+});
+
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks;
   const client = yield* HttpClient.HttpClient;
-  const gate = yield* Semaphore.make(3);
+  const schedule = yield* makeRelayScheduler();
   const read = Effect.fn("MachineMonitorRelay.read")(function* (id: EnvironmentId) {
     const peer = yield* links.resolve(id);
     if (!peer.capabilities.machineMonitor) return { status: "unsupported" } as const;
@@ -61,23 +88,24 @@ const make = Effect.gen(function* () {
   });
   return MachineMonitorRelay.of({
     snapshot: Effect.fn("MachineMonitorRelay.snapshot")((id: EnvironmentId) =>
-      read(id).pipe(
-        Effect.scoped,
-        gate.withPermits(1),
-        Effect.timeout("8 seconds"),
-        Effect.catch((error): Effect.Effect<MachineResult> =>
-          Effect.succeed({
-            status:
-              error._tag === "PeerLinkError"
-                ? error.reason === "expired"
-                  ? "expired"
-                  : error.reason === "incompatible"
-                    ? "unsupported"
-                    : error.reason === "disabled" || error.reason === "unknown_link"
-                      ? "forbidden"
-                      : "offline"
-                : "offline",
-          }),
+      schedule(
+        id,
+        read(id).pipe(
+          Effect.scoped,
+          Effect.catch((error): Effect.Effect<MachineResult> =>
+            Effect.succeed({
+              status:
+                error._tag === "PeerLinkError"
+                  ? error.reason === "expired"
+                    ? "expired"
+                    : error.reason === "incompatible"
+                      ? "unsupported"
+                      : error.reason === "disabled" || error.reason === "unknown_link"
+                        ? "forbidden"
+                        : "offline"
+                  : "offline",
+            }),
+          ),
         ),
       ),
     ),

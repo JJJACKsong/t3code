@@ -17,9 +17,11 @@ export function parseSwap(platform: NodeJS.Platform, text: string): Swap {
   } else if (platform === "win32" && text.trim()) {
     total = 0;
     used = 0;
-    for (const line of text.trim().split(/\r?\n/)) {
-      if (!/^\d+ \d+$/.test(line)) return unavailable;
-      const [allocated, current] = line.split(" ").map(Number);
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (!/^\d+\s+\d+$/.test(line)) return unavailable;
+      const [allocated, current] = line.split(/\s+/).map(Number);
       total += allocated! * 1048576;
       used += current! * 1048576;
     }

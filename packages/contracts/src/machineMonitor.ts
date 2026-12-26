@@ -4,6 +4,7 @@ import { EnvironmentAuthorizationError } from "./auth.ts";
 import { EnvironmentId, NonNegativeInt } from "./baseSchemas.ts";
 import { HostPowerThermalState } from "./background.ts";
 import { ExecutionEnvironmentPlatform } from "./environment.ts";
+import { PeerLinkError } from "./peerLink.ts";
 import { HostPressureLevel } from "./resourceTelemetry.ts";
 
 export const MACHINE_SNAPSHOT_ROUTE = "/api/links/machine/snapshot";
@@ -87,7 +88,7 @@ export const machineRpcs = [
   Rpc.make(machineMethods.machineTargets, {
     payload: Schema.Struct({}),
     success: Schema.Array(MachineTarget),
-    error: EnvironmentAuthorizationError,
+    error: Schema.Union([EnvironmentAuthorizationError, PeerLinkError]),
   }),
   Rpc.make(machineMethods.machinePeerSnapshot, {
     payload: Schema.Struct({ environmentId: EnvironmentId }),

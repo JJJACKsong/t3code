@@ -1,3 +1,5 @@
+import { commandProbe } from "./probes/Command.ts";
+import * as Fiber from "effect/Fiber";
 import { expect, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { MACHINE_SNAPSHOT_ROUTE, type MachineSnapshot } from "@t3tools/contracts/machineMonitor";
@@ -52,7 +54,7 @@ it("distinguishes zero swap, absent tools, paging files and memory units", () =>
     swapUsed: 1572864,
     swapTotal: 3221225472,
   });
-  expect(parseSwap("win32", "512 2\r\n512 1")).toEqual({
+  expect(parseSwap("win32", " 512 2  \r\n   \r\n512  1  ")).toEqual({
     swapUsed: 3145728,
     swapTotal: 1073741824,
   });
@@ -63,16 +65,75 @@ it("distinguishes zero swap, absent tools, paging files and memory units", () =>
   ]);
   expect(parseNvidia("not installed")).toEqual([]);
 });
-it.effect("single-flights concurrent GPU requests and caches negative results", () =>
+it.effect("shares GPU reads, backs off on failure, then resets on success", () =>
   Effect.gen(function* () {
     const count = yield* Ref.make(0);
-    const read = yield* cachedGpu(Ref.update(count, (n) => n + 1).pipe(Effect.as("")));
+    const read = yield* cachedGpu(
+      Ref.updateAndGet(count, (n) => n + 1).pipe(
+        Effect.map((n) =>
+          n === 4
+            ? { status: "ok" as const, output: "RTX, 1, 2, 3, 4" }
+            : { status: "failed" as const },
+        ),
+      ),
+    );
     yield* Effect.all([read, read, read], { concurrency: "unbounded" });
+    for (const [i, ttl] of [60, 180, 300, 30, 60].entries()) {
+      yield* TestClock.adjust((ttl - 1) * 1000);
+      yield* read;
+      expect(yield* Ref.get(count)).toBe(i + 1);
+      yield* TestClock.adjust(1100);
+      yield* read;
+      expect(yield* Ref.get(count)).toBe(i + 2);
+    }
+  }),
+);
+it.effect("caches a missing GPU utility for ten minutes", () =>
+  Effect.gen(function* () {
+    const count = yield* Ref.make(0);
+    const read = yield* cachedGpu(
+      Ref.update(count, (n) => n + 1).pipe(Effect.as({ status: "missing" } as const)),
+    );
+    yield* read;
+    yield* TestClock.adjust("599 seconds");
+    yield* read;
     expect(yield* Ref.get(count)).toBe(1);
-    yield* TestClock.adjust("31 seconds");
+    yield* TestClock.adjust("2 seconds");
     yield* read;
     expect(yield* Ref.get(count)).toBe(2);
   }),
+);
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "reaps a timed-out probe even if it ignores SIGTERM",
+  () =>
+    Effect.gen(function* () {
+      let output = "";
+      const probe = yield* commandProbe(
+        process.execPath,
+        [
+          "-e",
+          "process.on('SIGTERM',()=>{});console.log(process.pid);setTimeout(()=>process.exit(9),12000)",
+        ],
+        (chunk) => {
+          output += new TextDecoder().decode(chunk);
+        },
+      );
+      expect((yield* probe).status).toBe("failed");
+      const pid = Number(output.trim());
+      expect(pid).toBeGreaterThan(1);
+      expect(() => process.kill(pid, 0)).toThrowError(/ESRCH/);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+it.live("bounds command output and distinguishes missing executables", () =>
+  Effect.gen(function* () {
+    const probe = yield* commandProbe(process.execPath, [
+      "-e",
+      "process.stdout.write('x'.repeat(65536))",
+    ]);
+    expect((yield* probe).status).toBe("failed");
+    const missing = yield* commandProbe("/absent-machine-probe-bin", []);
+    expect((yield* missing).status).toBe("missing");
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 it("counts resident sessions separately from busy turns and unique attached threads", () => {
   const entry = {
@@ -118,6 +179,19 @@ it.effect("only a paired session reads a single host, without allowing a second 
         recent: [],
         day: [],
       };
+      const schedule = yield* Relay.makeRelayScheduler();
+      const success = Effect.succeed({ status: "online", snapshot: sample } as const);
+      yield* schedule(box.environmentId, success);
+      const stalled = Array.from(
+        { length: 4 },
+        (_, i) => descriptorOf("slow-" + i, "Slow").environmentId,
+      );
+      const slow = yield* Effect.forEach(stalled, (id) => schedule(id, Effect.never), {
+        concurrency: "unbounded",
+      }).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 second");
+      expect((yield* schedule(box.environmentId, success)).status).toBe("online");
+      yield* Fiber.interrupt(slow);
       const peer = yield* servePeer(
         box,
         Layer.empty,
@@ -166,6 +240,7 @@ it.effect("records idle minutes without live reads, then shares a single on-dema
           sampledAt: 120000,
         }),
       ),
+      memoryOnly: Effect.succeed({ availableMemoryBytes: 2, totalMemoryBytes: 8 }),
       readPressure: Effect.succeed(CALM_HOST_PRESSURE),
       pressure: Stream.empty,
     });
@@ -184,6 +259,7 @@ it.effect("records idle minutes without live reads, then shares a single on-dema
       concurrency: "unbounded",
     });
     expect(a).toEqual(b);
+    expect(a.recent.map((point) => point.memory)).toEqual([0.75, 0.75]);
     expect(a.recent.map((point) => point.at)).toEqual([60000, 125000]);
     expect(yield* Ref.get(count)).toBe(1);
     yield* TestClock.adjust("11 seconds");

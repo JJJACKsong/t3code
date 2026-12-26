@@ -4558,8 +4558,7 @@ const layerWsRpc = (
           [WS_METHODS.machineSnapshot]: () => monitor.snapshot,
           [WS_METHODS.machinePeerSnapshot]: ({ environmentId }) =>
             monitorRelay.snapshot(environmentId),
-          [WS_METHODS.machineTargets]: () =>
-            peerLinks.monitorTargets?.pipe(Effect.orElseSucceed(() => [])) ?? Effect.succeed([]),
+          [WS_METHODS.machineTargets]: () => peerLinks.monitorTargets ?? Effect.succeed([]),
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
