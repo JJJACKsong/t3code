@@ -15,6 +15,7 @@ import { useContext, useState, useSyncExternalStore } from "react";
 import { View, AppState, Pressable } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { environmentCatalog } from "../../connection/catalog";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import { useProjects } from "../../state/entities";
@@ -28,6 +29,7 @@ const file = () => new File(Paths.cache, "machine-load-v1.json");
 const machines = createMachineMonitorAtom(
   connectionAtomRuntime,
   environmentPresentations.presentationsAtom,
+  environmentCatalog.catalogValueAtom,
   {
     read: async () => (file().exists ? file().text() : null),
     save: async (text) => {

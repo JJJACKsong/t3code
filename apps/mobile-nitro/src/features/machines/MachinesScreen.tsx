@@ -14,6 +14,7 @@ import { msg } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import { useState, useSyncExternalStore } from "react";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
@@ -34,6 +35,7 @@ const key = "machine-load-v1.json";
 const machines = createMachineMonitorAtom(
   connectionAtomRuntime,
   environmentPresentations.presentationsAtom,
+  environmentCatalog.catalogValueAtom,
   {
     read: async () => (await t3Platform().readCacheFile(key)) ?? null,
     save: async (data) => {

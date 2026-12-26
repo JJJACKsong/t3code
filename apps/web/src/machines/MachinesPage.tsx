@@ -16,6 +16,7 @@ import {
 } from "~/components/sidebar/sidebarFilters.logic";
 import { Button } from "~/components/ui/button";
 import { SidebarInset } from "~/components/ui/sidebar";
+import { environmentCatalog } from "~/connection/catalog";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
@@ -32,6 +33,7 @@ const key = "t3.machines.last.v1";
 const machines = createMachineMonitorAtom(
   connectionAtomRuntime,
   environmentPresentations.presentationsAtom,
+  environmentCatalog.catalogValueAtom,
   {
     read: async () => getLocalStorageItem(key, Schema.String),
     save: async (data) => {

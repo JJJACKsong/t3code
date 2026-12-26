@@ -57,8 +57,12 @@ const size = (n: number | null | undefined) =>
     : n > 0 && n < 1073741824
       ? Math.round(n / 1048576) + " MiB"
       : (n / 1073741824).toFixed(1) + " GiB";
-const pair = (used: number | null, total: number | null) =>
-  used == null || total == null ? "–" : (used / 1073741824).toFixed(1) + " / " + size(total);
+export function pair(used: number | null, total: number | null) {
+  if (used === null || total === null) return "–";
+  return total < 1073741824
+    ? Math.round(used / 1048576) + " / " + Math.round(total / 1048576) + " MiB"
+    : (used / 1073741824).toFixed(1) + " / " + (total / 1073741824).toFixed(1) + " GiB";
+}
 const duration = (seconds: number) =>
   Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m";
 export function machineView(row: MachineRow, m: M) {

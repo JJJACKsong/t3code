@@ -10,6 +10,7 @@ export interface Host {
   monitor: boolean;
   legacy: boolean;
   discover: boolean;
+  denied?: boolean;
 }
 export interface Target {
   id: EnvironmentId;
@@ -33,7 +34,7 @@ export function fleetTargets(
     });
   }
   for (const host of hosts) {
-    if (!host.enabled || !host.connected || !host.discover) continue;
+    if (host.denied) continue;
     for (const peer of lists.get(host.id) ?? []) {
       if (peer.environmentId === host.id) continue;
       const key = fleetEnvironmentNodeId(peer.environmentId);
@@ -57,7 +58,9 @@ export function fleetTargets(
 export function routesFor(target: Target) {
   if (target.direct?.enabled === false) return [];
   if (target.direct?.connected) return [target.direct];
-  return target.via.filter((host) => host.monitor);
+  return target.via.filter(
+    (host) => host.enabled && host.connected && host.discover && host.monitor,
+  );
 }
 
 export function retryDelay(failures: number) {
