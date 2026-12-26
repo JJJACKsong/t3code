@@ -1556,44 +1556,53 @@ export function roomLinkCards(
   function remember(id: string, env: EnvironmentId) {
     environments.set(id, environments.has(id) && environments.get(id) !== env ? null : env);
   }
-  const shells = new Map<string, RoomThread>();
-  const key = (env: EnvironmentId, id: ThreadId) => JSON.stringify([env, id]);
-  for (const thread of threads) {
-    remember(thread.id, thread.environmentId);
-    shells.set(key(thread.environmentId, thread.id), thread);
-  }
-  for (const seat of seats) if (seat.threadId) remember(seat.threadId, seat.environmentId);
-  const latest = new Map<string, RoomTimelineBubbleItem>();
+  const bySeat = new Map(seats.map((seat) => [seat.seatId, seat]));
+  const latest = new Map<string, Map<EnvironmentId, number>>();
   for (const item of items) {
     if (item.type !== "member_bubble" || !item.sourceThreadId || item.isWorkflow) continue;
-    const env = item.sourceEnvironmentId ?? roomEntryTarget(item, seats)?.environmentId;
+    if (!item.text.trim() && !item.artifactRefs.length) continue;
+    const id = item.sourceThreadId;
+    const seat = item.fromSeatId ? bySeat.get(item.fromSeatId) : undefined;
+    const env =
+      item.sourceEnvironmentId ?? (seat?.threadId === id ? seat.environmentId : undefined);
     if (!env) continue;
-    remember(item.sourceThreadId, env);
-    latest.set(key(env, item.sourceThreadId), item);
+    remember(id, env);
+    const messages = latest.get(id) ?? new Map<EnvironmentId, number>();
+    messages.set(env, item.seq);
+    latest.set(id, messages);
   }
+  for (const seat of seats)
+    if (latest.has(seat.threadId)) remember(seat.threadId, seat.environmentId);
   const cards = new Map<number, RoomLinkCard[]>();
+  const matchingThreads: RoomThread[] = [];
+  for (const thread of threads) {
+    const messages = latest.get(thread.id);
+    if (!messages) continue;
+    remember(thread.id, thread.environmentId);
+    if (messages.has(thread.environmentId)) matchingThreads.push(thread);
+  }
   for (const task of tasks) {
     const id = (task.status === "done" ? task.closedThreadId : task.currentThreadId).trim();
     const env = environments.get(id);
     if (!env) continue;
-    const item = latest.get(JSON.stringify([env, id]));
-    if (!item) continue;
-    const rows = cards.get(item.seq) ?? [];
+    const seq = latest.get(id)?.get(env);
+    if (seq === undefined) continue;
+    const rows = cards.get(seq) ?? [];
     rows.push({
       label: resolve(msg("Linked task")),
       title: task.title,
       status: resolve(taskLabels[task.status]),
       target: { environmentId: host, taskId: task.id },
     });
-    cards.set(item.seq, rows);
+    cards.set(seq, rows);
   }
-  for (const [ref, item] of latest) {
-    const thread = shells.get(ref);
-    if (!thread) continue;
+  for (const thread of matchingThreads) {
+    const seq = latest.get(thread.id)?.get(thread.environmentId);
+    if (seq === undefined) continue;
     const link = resolveThreadCurrentPullRequestLink(thread.pullRequests);
     if (!link?.snapshot) continue;
     const { state, title, checksState } = link.snapshot;
-    const rows = cards.get(item.seq) ?? [];
+    const rows = cards.get(seq) ?? [];
     rows.push({
       label: resolve(msg("Current PR")),
       title: `#${link.number} ${title}`,
@@ -1608,7 +1617,7 @@ export function roomLinkCards(
         number: link.number,
       },
     });
-    cards.set(item.seq, rows);
+    cards.set(seq, rows);
   }
   return cards;
 }

@@ -301,7 +301,11 @@ it("distinguishes attachment failure reasons without parsing server text", () =>
 
 it("routes remote member cards to the host board and the exact remote PR", () => {
   const id = ThreadId.make("remote-author");
-  const author = seat({ threadId: id, environmentId: ENV_REMOTE });
+  const author = seat({
+    seatId: RoomSeatId.make("remote"),
+    threadId: id,
+    environmentId: ENV_REMOTE,
+  });
   const items = projectRoomTimeline(
     [1, 2].map((seq) => ({
       ...entry(seq, "agent_post", "Update"),

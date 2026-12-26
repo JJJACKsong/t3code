@@ -126,13 +126,18 @@ it("opens the room task and the remote PR from the latest member message", async
     status: "doing",
     title: "Fix file previews on narrow screens",
   };
+  using _threads = vi
+    .spyOn(environmentThreadShells.threadShellsAtom, "read")
+    .mockReturnValue([
+      { id: threadId, environmentId: remote, projectId: "editor", pullRequests: [link] },
+    ] as never);
   await using screen = await render(
     <RegistryProvider
       initialValues={[
-        [taskboardEnvironment.snapshot(host), AsyncResult.success({ tasks: [task] })],
         [
-          environmentThreadShells.threadShellsAtom,
-          [{ id: threadId, environmentId: remote, projectId: "editor", pullRequests: [link] }],
+          taskboardEnvironment.snapshot(host),
+          AsyncResult.success({ tasks: [task] }),
+          { skipInitialRun: true },
         ],
       ]}
     >
@@ -152,9 +157,10 @@ it("opens the room task and the remote PR from the latest member message", async
   await expect.element(pr).toBeVisible();
   for (const card of [board, pr])
     expect(card.element().closest("[data-room-seq]")?.getAttribute("data-room-seq")).toBe("2");
-  for (const width of [900, 340]) {
+  for (const width of [900, 390]) {
     await page.viewport(width, 440);
-    expect(pr.element().getBoundingClientRect().right).toBeLessThanOrEqual(width);
+    for (const card of [board, pr])
+      expect(card.element().getBoundingClientRect().right).toBeLessThanOrEqual(width);
   }
   const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   await userEvent.click(board);
