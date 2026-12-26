@@ -8,6 +8,18 @@ On web and desktop, open **Projects** beside Search. If you have multiple enviro
 
 The app remembers your choices on this device. New environments appear by default. If you hide the last environment that contains your selected project, the filter switches to **All projects**. If you uncheck every environment, the app remembers the project and restores it when you select an environment that contains it.
 
+## See what needs you
+
+On web and desktop, the top of the sidebar lists threads that wait on you, run, or just finished:
+
+- **Waiting on you**: Each row says whether the thread needs an approval, an answer, or a plan confirmed.
+- **In progress**: Each row shows how long the thread has been running.
+- **Just finished**: Results you have not opened yet. Failed runs are marked. A thread leaves this list after you open it and move on.
+
+A thread in one of these lists does not repeat in the lists below, but it still shows inside an open project folder or thread group. Your project and environment filters apply here too. The filter for who started a thread covers **In progress** and **Just finished** only: **Waiting on you** always includes threads an agent started. With that filter on, an agent's thread leaves once it no longer waits on you. If you have it open, it stays until you open another thread. An environment you filtered out shows a dot on its button when something there waits on you.
+
+If T3 Code cannot reach an environment, the sidebar says so, since something there may be waiting. Click the notice to check the connection.
+
 ## Start a thread
 
 - **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.

@@ -429,6 +429,22 @@ export function isPickableProjectMember(member: Pick<EnvironmentProject, "archiv
   return member.archivedAt == null;
 }
 
+/** One checkout to start new work in for each machine that has the group's project. */
+export function groupProjectByMachine<
+  TProject extends Pick<
+    EnvironmentProject,
+    "environmentId" | "archivedAt" | "workspaceRoot" | "repositoryIdentity"
+  >,
+>(projects: ReadonlyArray<TProject>): ReadonlyArray<TProject> {
+  const open = projects.filter(isPickableProjectMember);
+  return [...new Set(open.map((project) => project.environmentId))].flatMap(
+    (environmentId) =>
+      selectGroupDefaultProject(
+        open.filter((project) => project.environmentId === environmentId),
+      ) ?? [],
+  );
+}
+
 function projectFreshnessTime(project: EnvironmentProject): number {
   const updatedAtTime = Date.parse(project.updatedAt);
   if (Number.isFinite(updatedAtTime)) {

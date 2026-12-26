@@ -4,6 +4,7 @@ import {
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { isThreadPlanReady } from "@t3tools/client-runtime/state/thread-inbox";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
@@ -40,9 +41,9 @@ import {
   toSortableTimestamp,
   type ThreadSortInput,
 } from "@t3tools/client-runtime/state/thread-sort";
+import type { ThreadRow } from "../threadSelectionStore";
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
-import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
@@ -231,7 +232,10 @@ export type SidebarListItem =
       readonly section: SidebarSection;
       /** The thread group this row lists under. */
       readonly group?: string;
-      /** A member of a collapsed group. It keeps its place in the order and draws no row. */
+      /**
+       * Keeps its place in the order and draws no row here: a member of a collapsed group, or a
+       * thread the attention groups list.
+       */
       readonly hidden?: true;
     }
   | {
@@ -488,15 +492,18 @@ export function resolveSidebarSweepKeys(
   return orderedKeys.slice(Math.min(origin, target), Math.max(origin, target) + 1).filter(canApply);
 }
 
-export function sidebarThreadKeyAtY(list: HTMLElement, y: number): string | null {
+/** The thread row at this height, or the nearest one above it. */
+export function sidebarThreadRowAtY(list: HTMLElement, y: number): ThreadRow | null {
   const viewport = list.closest('[data-slot="scroll-area-viewport"]')?.getBoundingClientRect();
   const visibleY = viewport ? Math.min(Math.max(y, viewport.top), viewport.bottom - 1) : y;
-  let key: string | null = null;
-  for (const row of list.querySelectorAll<HTMLElement>("li[data-thread-item]")) {
-    if (key !== null && row.getBoundingClientRect().top > visibleY) break;
-    key = row.dataset.threadItem ?? null;
+  let row: ThreadRow | null = null;
+  for (const item of list.querySelectorAll<HTMLElement>("li[data-thread-item]")) {
+    if (row !== null && item.getBoundingClientRect().top > visibleY) break;
+    const rowId = item.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow;
+    const threadKey = item.dataset.threadItem;
+    if (rowId !== undefined && threadKey !== undefined) row = { rowId, threadKey };
   }
-  return key;
+  return row;
 }
 
 export function resolveSidebarReorderableThreadKeys(input: {
@@ -1357,12 +1364,7 @@ export function resolveThreadStatusPill(input: {
 
   if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
 
-  const hasPlanReadyPrompt =
-    !thread.hasPendingUserInput &&
-    thread.interactionMode === "plan" &&
-    isLatestRunSettled(thread.latestRun, thread.runtime) &&
-    thread.hasActionableProposedPlan;
-  if (hasPlanReadyPrompt) {
+  if (isThreadPlanReady(thread)) {
     return {
       label: msg("Plan Ready"),
       colorClass: "text-violet-600 dark:text-violet-300/90",

@@ -2,6 +2,9 @@ import type { Nodes, PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
+/** Starts the message that tells an agent to carry out its plan. */
+export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
+
 const planParser = unified().use(remarkParse).freeze();
 
 function headingText(line: string): string | null {
