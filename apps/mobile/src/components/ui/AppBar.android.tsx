@@ -8,7 +8,7 @@ import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
-import { BAR_GAP, PhoneBarTitle } from "../phone/PhoneBar";
+import { BAR_GAP } from "../phone/PhoneBar";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
@@ -172,32 +172,21 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       actions={menuActionsFromAppBarItems(titleMenu)}
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
     >
-      {phone ? (
-        <PhoneBarTitle
-          opens
-          title={props.title}
-          subtitle={props.subtitle}
-          subtitleAccent={props.subtitleAccent}
-        />
-      ) : (
-        <>
-          <View className="flex-row items-center gap-1.5">
-            <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
-              {props.title}
-            </AppText>
-            <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
-          </View>
-          {props.subtitle ? (
-            <AppText
-              textRole="label"
-              numberOfLines={1}
-              className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
-            >
-              {props.subtitle}
-            </AppText>
-          ) : null}
-        </>
-      )}
+      <View className="flex-row items-center gap-1.5">
+        <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
+          {props.title}
+        </AppText>
+        <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
+      </View>
+      {props.subtitle ? (
+        <AppText
+          textRole="label"
+          numberOfLines={1}
+          className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
+        >
+          {props.subtitle}
+        </AppText>
+      ) : null}
     </AndroidAnchoredMenu>
   ) : (
     props.titleContent

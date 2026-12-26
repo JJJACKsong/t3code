@@ -2,38 +2,29 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SymbolView } from "../ui/AppSymbol";
 import { useToolbarLayout } from "../ui/useToolbarLayout";
 import { PhoneText } from "./PhoneText";
 import { usePhoneColors } from "./phoneTheme";
 
 export const BAR_GAP = 8;
 
-/** `opens` marks a title that is also a menu. */
-export function PhoneBarTitle(props: {
+function PhoneBarTitle(props: {
   readonly title: string;
   readonly subtitle?: string | null | undefined;
   readonly subtitleAccent?: boolean | undefined;
-  readonly opens?: boolean;
 }) {
   const colors = usePhoneColors();
   return (
     <>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <PhoneText
-          size={18}
-          weight="bold"
-          accessibilityRole="header"
-          numberOfLines={1}
-          color={colors.text}
-          style={{ flexShrink: 1 }}
-        >
-          {props.title}
-        </PhoneText>
-        {props.opens ? (
-          <SymbolView name="chevron.down" size={12} tintColor={colors.textMuted} />
-        ) : null}
-      </View>
+      <PhoneText
+        size={18}
+        weight="bold"
+        accessibilityRole="header"
+        numberOfLines={1}
+        color={colors.text}
+      >
+        {props.title}
+      </PhoneText>
       {props.subtitle ? (
         <PhoneText
           size={13}

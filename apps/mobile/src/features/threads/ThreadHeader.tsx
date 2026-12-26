@@ -29,6 +29,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -40,6 +41,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { threadMoreItems } from "./threadMoreMenu";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
@@ -57,6 +59,7 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const phone = useAndroidPhone();
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -127,9 +130,12 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = [];
+  const actions: Array<
+    AppBarAction & { readonly id: string; readonly icon: Extract<AppBarAction["icon"], string> }
+  > = [];
   if (props.hasThreadCwd) {
     actions.push({
+      id: "open-files",
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
       icon: "folder",
       selected: filesVisible,
@@ -140,6 +146,7 @@ export function ThreadHeader(props: {
   }
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
     actions.push({
+      id: "open-in-editor",
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
       icon: "desktopcomputer",
       subtitle: serverConfig.environment.label,
@@ -163,11 +170,39 @@ export function ThreadHeader(props: {
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
       : (gitMenu ?? props.activityMenu);
   const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+  const moreMenu: AppBarMenu | null = phone
+    ? {
+        title: gt({ context: "button, opens everything a chat offers" })`More`,
+        status: gt({ context: "heading over what can be done with the open chat" })`This chat`,
+        icon: "ellipsis",
+        items: threadMoreItems({
+          titles: {
+            look: gt({ context: "group of menu items that show something" })`Look`,
+            chat: gt({ context: "group of menu items about the open chat itself" })`The chat`,
+            code: gt({ context: "group of menu items about code" })`Code`,
+            other: gt({ context: "group of menu items that fit no other group" })`Other`,
+          },
+          chat: [...(props.activityMenu?.items ?? []), ...titleMenu],
+          rest: [
+            ...actions.map(({ accessibilityLabel, disabled, icon, id, onPress, subtitle }) => ({
+              id,
+              title: accessibilityLabel,
+              icon,
+              subtitle,
+              disabled,
+              onPress,
+            })),
+            ...(gitMenu?.items ?? []),
+            ...(terminalMenu?.items ?? []),
+          ],
+        }),
+      }
+    : null;
 
   const bar = (
     <AppBar
       title={props.title}
-      titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
+      titleMenu={moreMenu ? undefined : { items: titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}
@@ -180,8 +215,8 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
-      actions={actions}
-      menus={menus}
+      actions={moreMenu ? undefined : actions}
+      menus={moreMenu ? [moreMenu] : menus}
       hideBottomBorder
     />
   );

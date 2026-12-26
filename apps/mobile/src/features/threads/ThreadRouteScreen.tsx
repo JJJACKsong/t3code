@@ -10,7 +10,10 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
-import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import {
+  resolveThreadListRowStatus,
+  resolveThreadRequest,
+} from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
   StackActions,
@@ -63,6 +66,8 @@ import { Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { EmptyState } from "../../components/ui/EmptyState";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
@@ -133,6 +138,10 @@ import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/s
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { useWorkspaceTitle } from "../../state/use-workspace-names";
+import { threadWorkspaceKey, workspacesAtom } from "../../state/workspaces";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { threadRowStatusLabel } from "./thread-list-items";
 import {
   projectThreadContentPresentation,
   THREAD_CONTENT_READY,
@@ -267,6 +276,27 @@ function ThreadRouteMessage(props: {
   // while text too large to fit still starts below the header and scrolls.
   const headerInset = use(HeaderHeightContext) ?? 0;
   const inset = Platform.OS === "ios" ? headerInset : 0;
+  if (useAndroidPhone()) {
+    return (
+      <ThreadRouteFallbackLayout
+        {...(props.subtitle === undefined ? {} : { subtitle: props.subtitle })}
+      >
+        <ScreenScrollView className="flex-1" contentContainerClassName="flex-grow justify-center">
+          <EmptyState
+            variant="plain"
+            tone="error"
+            title={props.title}
+            detail={props.detail}
+            action={
+              <View className="max-w-full flex-row flex-wrap justify-center gap-2">
+                {props.children}
+              </View>
+            }
+          />
+        </ScreenScrollView>
+      </ThreadRouteFallbackLayout>
+    );
+  }
   return (
     <ThreadRouteFallbackLayout
       {...(props.subtitle === undefined ? {} : { subtitle: props.subtitle })}
@@ -304,6 +334,9 @@ function ThreadRouteButton(props: {
   readonly busy?: boolean;
 }) {
   const busy = props.busy === true;
+  if (useAndroidPhone()) {
+    return <Button tone={props.tone} label={props.label} loading={busy} onPress={props.onPress} />;
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -721,8 +754,35 @@ function ThreadRouteHeader(
     ? (scratchProjectDefaultLabel(project, m) ??
       resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
     : null;
-  const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+  const phone = useAndroidPhone();
+  const workspaces = useAtomValue(workspacesAtom);
+  const workspaceTitle = useWorkspaceTitle();
+  const workspaceKey = project
+    ? threadWorkspaceKey(workspaces, {
+        environmentId: project.environmentId,
+        projectId: project.id,
+      })
+    : null;
+  const { thread } = props;
+  const state =
+    phone && thread
+      ? threadRowStatusLabel(resolveThreadListRowStatus(thread), {
+          goalActive: thread.goal?.status === "active",
+          unread: true,
+        })?.label
+      : null;
+  const place = phone
+    ? [
+        workspaceKey === null ? null : workspaceTitle(workspaceKey),
+        workspaceKey !== null && (workspaces.byKey.get(workspaceKey)?.machineCount ?? 1) > 1
+          ? environmentLabel
+          : null,
+        originLabel,
+      ]
+    : [projectTitle, environmentLabel, originLabel];
+  const subtitle = phone
+    ? [...place, statusLabel ?? (state ? m(state) : null)].filter(Boolean).join(" · ")
+    : (statusLabel ?? place.filter(Boolean).join(" · "));
   return (
     <ThreadHeader
       {...headerProps}
