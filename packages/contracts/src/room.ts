@@ -294,6 +294,7 @@ export const ProjectRoomSnapshot = Schema.Struct({
   pendingRequests: Schema.Array(ProjectRoomPendingRequestRef),
   latestSeq: NonNegativeInt,
   ownerUnreadCount: NonNegativeInt,
+  ownerFirstUnreadSeq: Schema.optional(NonNegativeInt),
   leadUnreadCount: NonNegativeInt,
 });
 export type ProjectRoomSnapshot = typeof ProjectRoomSnapshot.Type;

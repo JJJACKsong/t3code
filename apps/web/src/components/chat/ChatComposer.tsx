@@ -306,6 +306,7 @@ import {
 } from "./ExpandedImagePreview";
 import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { RoomRecipientSwitcher, useActiveRoomContext } from "../room/RoomRecipientSwitcher";
+import type { RoomReply } from "@t3tools/client-runtime/room-inbox";
 import { useRoomRecipient } from "../room/useRoomRecipient";
 import { roomsEnvironment } from "../../state/rooms";
 import {
@@ -470,6 +471,7 @@ export interface ChatComposerHandle {
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
+  replyToRoomMessage: (reply: RoomReply) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
@@ -1419,10 +1421,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     room: activeRoom,
     activeThreadId,
     groupChat: roomGroupChatActive,
+    draftTarget: composerDraftTarget,
     draftKey: composerDraftTargetKey,
     prompt,
   });
   const { target: activeRoomTarget, selectedSeatId: selectedRoomSeatId } = roomRecipient;
+  const roomDirectSend =
+    !composerDraft.replyTo && (roomGroupChatActive || roomRecipient.reply !== null);
   const recipientUnconfirmed = roomRecipient.needsRecipient(prompt);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const roomSendTargetKey =
@@ -3056,7 +3061,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const routesToRoom =
       !activePendingProgress &&
       !isEditingQueuedMessage &&
-      (roomGroupChatActive || selectedRoomSeatId !== null);
+      (roomDirectSend || selectedRoomSeatId !== null);
     const warnRecipientUnavailable = () =>
       toastManager.add({
         type: "warning",
@@ -3241,7 +3246,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const currentDraftForRoom =
       activeRoomTarget !== null &&
       activeRoom.roomId !== null &&
-      (activeRoomTarget.isRedirected || roomGroupChatActive)
+      (activeRoomTarget.isRedirected || roomDirectSend)
         ? getComposerDraft(composerDraftTarget)
         : null;
     const hasInlineDraftContext =
@@ -3254,7 +3259,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeRoomTarget !== null &&
       activeRoom.roomId !== null &&
-      (activeRoomTarget.isRedirected || roomGroupChatActive) &&
+      (activeRoomTarget.isRedirected || roomDirectSend) &&
       activeThreadId !== null &&
       !activePendingProgress &&
       !isEditingQueuedMessage &&
@@ -3274,7 +3279,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeRoomTarget !== null &&
       activeRoom.roomId !== null &&
-      (activeRoomTarget.isRedirected || roomGroupChatActive) &&
+      (activeRoomTarget.isRedirected || roomDirectSend) &&
       activeThreadId !== null &&
       !activePendingProgress &&
       !isEditingQueuedMessage &&
@@ -3357,7 +3362,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           input: {
             roomId: activeRoom.roomId,
             seatId: targetSeat.seatId,
-            text: directText,
+            text: roomRecipient.reply
+              ? `> ${roomRecipient.reply.name}: ${roomRecipient.reply.quote}\n\n${directText}`
+              : directText,
             ...(directAttachments.length > 0 ? { attachments: directAttachments } : {}),
             dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
             clientRequestId,
@@ -3799,6 +3806,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     holdsNoAttachedContext &&
     parseCodexFeedbackCommand(composerSendState.trimmedPrompt) !== null;
   const draftRunsLocally = commandRunsLocally || feedbackRunsLocally;
+  const roomReplyBanner: readonly ComposerBannerStackItem[] = roomRecipient.reply
+    ? [
+        {
+          id: "room-reply",
+          variant: activeRoomTarget ? "default" : "warning",
+          icon: <ReplyIcon />,
+          title: activeRoomTarget
+            ? gt`Replying to ${{ titles: roomRecipient.reply.name }}`
+            : gt`Room recipient unavailable. Select a recipient before sending.`,
+          description: <span className="truncate">{roomRecipient.reply.quote}</span>,
+          dismissLabel: gt`Cancel reply`,
+          onDismiss: roomRecipient.cancelReply,
+        },
+      ]
+    : [];
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
         {
@@ -3829,7 +3851,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }),
         },
       ]
-    : [];
+    : roomReplyBanner;
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
       ? [...props.bannerItems, ...replyBannerItems]
@@ -4926,6 +4948,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           "cursor",
           { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
         ),
+      replyToRoomMessage: (reply) => {
+        if (
+          !roomGroupChatActive ||
+          speechInput.freezesEditor ||
+          pendingUserInputs.length ||
+          isEditingQueuedMessage ||
+          projectSelectionRequired
+        )
+          return false;
+        roomRecipient.startReply(reply);
+        focusComposer();
+        return true;
+      },
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
         if (speechInput.freezesEditor || pendingUserInputs.length > 0 || projectSelectionRequired)
@@ -5156,6 +5191,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       heldRequestIds,
       composerTerminalContexts,
       insertComposerDraftTerminalContext,
+      roomGroupChatActive,
+      roomRecipient,
       setComposerDraftReplyTo,
       insertComposerTextStable,
       insertComposerTextAtEndStable,

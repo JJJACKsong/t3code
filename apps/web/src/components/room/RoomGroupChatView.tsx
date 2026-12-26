@@ -12,6 +12,9 @@ import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsi
 import { T, useGT } from "gt-react";
 import {
   ArrowDownIcon,
+  CopyIcon,
+  CheckIcon,
+  ReplyIcon,
   EllipsisIcon,
   ExternalLinkIcon,
   FileTextIcon,
@@ -19,7 +22,20 @@ import {
   PauseIcon,
   PlayIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type Ref } from "react";
+import { roomDayBreaks, roomReplyFor, type RoomReply } from "@t3tools/client-runtime/room-inbox";
+import { useNowMinuteMs } from "~/hooks/useNowMinute";
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { formatShortTimestamp } from "~/timestampFormat";
+import { toastManager } from "../ui/toast";
+import {
+  Fragment,
+  useLayoutEffect,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { useRoomFind, useRoomHistory } from "./RoomHistory";
 
 import { useAssetUrlState, useShownImageAssetUrlState } from "~/assets/assetUrls";
@@ -36,7 +52,6 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   isImageArtifactRef,
-  projectRoomTimeline,
   selectRunningSeats,
   type RoomTimelineBubbleItem,
 } from "./roomInbox.logic";
@@ -48,12 +63,6 @@ const pendingRequestKey = (request: ProjectRoomPendingRequestRef) =>
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 80;
 const AUTO_READ_DEBOUNCE_MS = 300;
-
-function formatBubbleTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
 
 function buildArtifactAssetResource(
   ref: ProjectRoomArtifactRef,
@@ -162,6 +171,7 @@ function RoomImageArtifactCard(props: {
 
 function TimelineBubble(props: {
   readonly item: RoomTimelineBubbleItem;
+  readonly onReply: () => void;
   readonly selected: boolean;
   readonly seat: ProjectRoomSeatView | undefined;
   readonly fallbackEnvironmentId: EnvironmentId;
@@ -176,6 +186,9 @@ function TimelineBubble(props: {
   const gt = useGT();
 
   const gallery = useRef(new Map<number, ExpandedImageItem>());
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    onError: () => toastManager.add({ type: "error", title: gt`Failed to copy` }),
+  });
   const isOwner = item.type === "owner_bubble";
   const displayName = isOwner
     ? gt`You`
@@ -234,7 +247,7 @@ function TimelineBubble(props: {
       >
         <div
           className={cn(
-            "flex max-w-full items-center gap-1.5 text-2xs text-muted-foreground",
+            "flex max-w-full flex-wrap items-center gap-1.5 text-2xs text-muted-foreground",
             isOwner ? "flex-row-reverse" : "flex-row",
           )}
         >
@@ -247,7 +260,29 @@ function TimelineBubble(props: {
               → {item.toHandles.map((h) => `@${h}`).join(" ")}
             </span>
           ) : null}
-          <span className="shrink-0 tabular-nums">{formatBubbleTime(item.createdAt)}</span>
+          <span className="shrink-0 tabular-nums">
+            {formatShortTimestamp(item.createdAt, "locale")}
+          </span>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Copy`}
+            onClick={() =>
+              copyToClipboard(
+                hasText
+                  ? item.text
+                  : item.artifactRefs
+                      .map((ref) => ref.label || ref.path.split("/").at(-1))
+                      .join("\n"),
+                undefined,
+              )
+            }
+          >
+            {isCopied ? <CheckIcon /> : <CopyIcon />}
+          </Button>
+          <Button size="icon-xs" variant="ghost" aria-label={gt`Reply`} onClick={props.onReply}>
+            <ReplyIcon />
+          </Button>
           {canInspectProcess ? (
             <ViewRunAction onViewRun={() => onOpenThread(source, item.sourceRunId)} />
           ) : null}
@@ -372,6 +407,7 @@ function ViewRunAction(props: { readonly onViewRun: () => void }) {
 }
 
 type RoomGroupChatProps = {
+  readonly onReply?: (reply: RoomReply) => boolean;
   readonly findStepRef?: Ref<(delta: 1 | -1) => void> | undefined;
   readonly onFindClose?: (() => void) | undefined;
   readonly background?: boolean | undefined;
@@ -417,7 +453,8 @@ function RoomConversation(props: RoomGroupChatProps) {
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
-  const lastRoomIdRef = useRef<string | null>(null);
+  const positioned = useRef(-1);
+  const divider = useRef<HTMLDivElement>(null);
   const lastSeenSeqRef = useRef(0);
   const tailRef = useRef<HTMLDivElement | null>(null);
   const lastMarkedReadSeqRef = useRef(detail.room.ownerLastReadSeq);
@@ -435,8 +472,9 @@ function RoomConversation(props: RoomGroupChatProps) {
       replies.set(message.runId, message.text);
     }
   }
-  const history = useRoomHistory(environmentId, detail, scrollContainerRef);
-  const items = projectRoomTimeline(history.entries).map((item) => {
+  const history = useRoomHistory(environmentId, detail, scrollContainerRef, props.background);
+  const { unread, generation, ready } = history;
+  const items = history.items.map((item) => {
     if (item.type === "system_line") return item;
     const reply =
       item.kind === "turn_summary" &&
@@ -449,6 +487,7 @@ function RoomConversation(props: RoomGroupChatProps) {
 
     return reply ? { ...item, text: reply } : item;
   });
+  const days = roomDayBreaks(items, new Date(useNowMinuteMs()));
   const find = useRoomFind({
     environmentId,
     detail,
@@ -474,18 +513,20 @@ function RoomConversation(props: RoomGroupChatProps) {
     setHasNewBelow(false);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs DOM scroll position on room change and incoming messages
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- position the scroll container once its initial history is available
+  useLayoutEffect(() => {
     const el = scrollContainerRef.current;
-    if (!el) return;
-    if (lastRoomIdRef.current !== detail.room.id) {
-      lastRoomIdRef.current = detail.room.id;
+    if (!el || !ready) return;
+    if (positioned.current !== generation) {
+      positioned.current = generation;
       lastSeenSeqRef.current = detail.latestSeq;
-      lastMarkedReadSeqRef.current = detail.room.ownerLastReadSeq;
-      el.scrollTop = el.scrollHeight;
-      isNearBottomRef.current = true;
-      setIsNearBottom(true);
-      setHasNewBelow(false);
+      const line = divider.current;
+      el.scrollTop = line
+        ? el.scrollTop + line.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
+        : el.scrollHeight;
+      const near = el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_BOTTOM_THRESHOLD_PX;
+      isNearBottomRef.current = near;
+      setIsNearBottom(near);
       return;
     }
     if (detail.latestSeq > lastSeenSeqRef.current) {
@@ -497,7 +538,7 @@ function RoomConversation(props: RoomGroupChatProps) {
         setHasNewBelow(true);
       }
     }
-  }, [detail.room.id, detail.latestSeq, detail.room.ownerLastReadSeq, find.open]);
+  }, [ready, detail.latestSeq, find.open, generation]);
 
   const followTail = useEffectEvent((grew: boolean) => {
     const el = scrollContainerRef.current;
@@ -526,7 +567,8 @@ function RoomConversation(props: RoomGroupChatProps) {
       }
     });
   });
-  const readBlocked = !canOperate || props.background || find.open || lightboxPreview !== null;
+  const readBlocked =
+    !ready || !canOperate || props.background || find.open || lightboxPreview !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acknowledge only after the foreground viewport stays at the end
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -576,9 +618,16 @@ function RoomConversation(props: RoomGroupChatProps) {
     };
   }, [readBlocked, isNearBottom, detail.latestSeq, detail.room.ownerLastReadSeq]);
 
+  const takeScrollControl = () => {
+    if (positioned.current !== generation) {
+      positioned.current = generation;
+      lastSeenSeqRef.current = detail.latestSeq;
+    }
+  };
   const handleScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
+
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const near = distance <= SCROLL_BOTTOM_THRESHOLD_PX;
     isNearBottomRef.current = near;
@@ -627,6 +676,15 @@ function RoomConversation(props: RoomGroupChatProps) {
       <div
         ref={scrollContainerRef}
         data-thread-find-key={find.key}
+        onWheel={takeScrollControl}
+        onTouchMove={takeScrollControl}
+        onPointerDown={(event) => {
+          if (event.target === event.currentTarget) takeScrollControl();
+        }}
+        onKeyDown={(event) => {
+          if (["ArrowDown", "ArrowUp", "PageUp", "PageDown", "Home", "End"].includes(event.key))
+            takeScrollControl();
+        }}
         onScroll={handleScroll}
         data-testid="room-chat-scroll-container"
         className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-1 pt-4"
@@ -638,9 +696,31 @@ function RoomConversation(props: RoomGroupChatProps) {
             <T>No room messages yet. Send a message below to @lead or any seat.</T>
           </div>
         ) : (
-          items.map((item) => {
+          items.flatMap((item) => {
+            const day = days.get(item.seq);
+            const before = (
+              <Fragment key={`before-${item.id}`}>
+                {day ? (
+                  <div className="text-center text-xs text-muted-foreground">
+                    {day === "today"
+                      ? gt`Today`
+                      : day === "yesterday"
+                        ? gt`Yesterday`
+                        : day.toLocaleDateString()}
+                  </div>
+                ) : null}
+                {item.seq === unread ? (
+                  <div
+                    ref={divider}
+                    data-testid="room-unread"
+                    className="flex items-center gap-3 text-xs text-primary before:h-px before:flex-1 before:bg-primary/30 after:h-px after:flex-1 after:bg-primary/30"
+                  >{gt`New messages`}</div>
+                ) : null}
+              </Fragment>
+            );
             if (item.type === "system_line") {
-              return (
+              return [
+                before,
                 <div
                   key={item.id}
                   data-testid="room-chat-system-line"
@@ -658,21 +738,32 @@ function RoomConversation(props: RoomGroupChatProps) {
                   >
                     {item.text}
                   </span>
-                </div>
-              );
+                </div>,
+              ];
             }
-            return (
+            return [
+              before,
               <TimelineBubble
                 key={item.id}
                 item={item}
+                onReply={() => {
+                  const reply = roomReplyFor(item, detail.seats);
+                  if (!reply || isPaused)
+                    toastManager.add({
+                      type: "warning",
+                      title: gt`Room recipient unavailable. Select a recipient before sending.`,
+                    });
+                  else if (!props.onReply?.(reply))
+                    toastManager.add({ type: "warning", title: gt`The composer is not ready` });
+                }}
                 selected={find.selected === item.seq}
                 seat={item.fromSeatId ? seatById.get(item.fromSeatId) : undefined}
                 fallbackEnvironmentId={environmentId}
                 onOpenThread={onOpenThread}
                 onOpenFile={onOpenFile}
                 onPreviewImage={setLightboxPreview}
-              />
-            );
+              />,
+            ];
           })
         )}
         <div ref={tailRef} className="flex flex-col gap-3 empty:hidden">

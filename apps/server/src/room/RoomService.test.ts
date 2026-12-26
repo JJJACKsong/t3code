@@ -1,5 +1,9 @@
 import * as NodeSqlite from "node:sqlite";
 
+import {
+  projectRoomTimeline,
+  firstRoomUnread,
+} from "../../../../packages/client-runtime/src/room-inbox.ts";
 import { expect, it } from "@effect/vitest";
 import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
 import {
@@ -361,12 +365,64 @@ it.effect("enforces delta hard budget, private visibility, and turn_summary idem
           now: NOW,
         });
       }
-      const { entries: visible } = yield* store.getUnreadWindowForSeat({
+      for (const kind of ["system", "owner_message", "agent_post"] as const) {
+        yield* store.appendEntry({
+          roomId: room.id,
+          kind,
+          fromHandle: seatA.handle,
+          toHandles: ["someone-else"],
+          wokenHandles: [],
+          visibility: "private",
+          text: kind,
+          now: NOW,
+        });
+      }
+      expect(
+        (yield* store.listEntries({ roomId: room.id, fromSeatId: seatA.seatId })).map(
+          (entry) => entry.id,
+        ),
+      ).toEqual([first!.id]);
+      const { entries: visible, totalVisibleCount } = yield* store.getUnreadWindowForSeat({
         roomId: room.id,
         seat: seatA,
         limit: 12,
       });
-      expect(visible).toHaveLength(11);
+      expect(totalVisibleCount).toBe(12);
+      const cursor = yield* store.getLatestSeq(room.id);
+      for (const [kind, fromHandle] of [
+        ["owner_message", "owner"],
+        ["system", "system"],
+        ["agent_post", "Owner"],
+        ["agent_post", seatA.handle],
+        ["watermark", "system"],
+        ["lead_feed", "lead"],
+      ] as const) {
+        yield* store.appendEntry({
+          roomId: room.id,
+          kind,
+          fromHandle,
+          toHandles: [],
+          wokenHandles: [],
+          visibility: "room",
+          text: kind,
+          now: NOW,
+        });
+      }
+      expect(
+        (yield* store.ownerUnreadWindow({ roomId: room.id, ownerLastReadSeq: cursor }))
+          .ownerUnreadCount,
+      ).toBe(2);
+
+      expect(visible).toHaveLength(12);
+      expect(visible.at(-1)?.text).toBe("agent_post");
+      expect(
+        visible.some(
+          (entry) =>
+            entry.fromSeatId === seatA.seatId ||
+            entry.kind === "system" ||
+            entry.kind === "owner_message",
+        ),
+      ).toBe(false);
       expect(visible.map((entry) => entry.text)).not.toContain("private message");
 
       const delta = buildCompactRoomDelta({
@@ -387,6 +443,50 @@ it.effect("enforces delta hard budget, private visibility, and turn_summary idem
       const renderedLines = delta!.split("\n").filter((l) => l.startsWith("#"));
       expect(renderedLines.length).toBeLessThanOrEqual(ROOM_DELTA_MAX_ITEMS);
       expect(delta!).toContain("t3_room_read");
+      const start = yield* store.getLatestSeq(room.id);
+      const sameRun = {
+        roomId: room.id,
+        fromSeatId: seatA.seatId,
+        fromHandle: seatA.handle,
+        toHandles: [],
+        wokenHandles: [],
+        visibility: "room" as const,
+        sourceThreadId: seatA.threadId,
+        sourceRunId: RunId.make("run:posted"),
+        now: NOW,
+      };
+      yield* store.appendEntry({ ...sameRun, kind: "agent_post", text: "Posted" });
+      const afterPost = yield* store.getLatestSeq(room.id);
+      yield* store.appendTurnSummaryOnce({ ...sameRun, runStatus: "completed", text: "Automatic" });
+      expect(
+        yield* store.ownerUnreadWindow({ roomId: room.id, ownerLastReadSeq: afterPost }),
+      ).toEqual({ ownerUnreadCount: 0 });
+      yield* store.appendEntry({
+        ...sameRun,
+        kind: "turn_summary",
+        sourceThreadId: ThreadId.make("another"),
+        fromSeatId: null,
+        fromHandle: "another",
+        text: "Other seat",
+      });
+      yield* store.appendEntry({
+        ...sameRun,
+        kind: "turn_summary",
+        sourceRunId: RunId.make("run:other"),
+        text: "Other run",
+      });
+      const timeline = projectRoomTimeline(
+        yield* store.listEntries({ roomId: room.id, afterSeq: start }),
+      );
+      expect(timeline.map((item) => item.text)).toEqual(["Posted", "Other seat", "Other run"]);
+      for (const read of [start, afterPost, timeline.at(-1)!.seq]) {
+        const visible = timeline.filter(
+          (item) => firstRoomUnread([item], read, item.seq) !== undefined,
+        );
+        expect(yield* store.ownerUnreadWindow({ roomId: room.id, ownerLastReadSeq: read })).toEqual(
+          { ownerUnreadCount: visible.length, ownerFirstUnreadSeq: visible[0]?.seq },
+        );
+      }
     } finally {
       db.close();
     }

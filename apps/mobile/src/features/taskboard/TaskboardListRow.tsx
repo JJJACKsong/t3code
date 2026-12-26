@@ -124,6 +124,8 @@ export function TaskboardListRow(props: {
           label: relativeTime ? gt`Review · ${{ time: relativeTime }}` : gt`Review`,
           colorClass: "text-adaptive-emerald-700-300",
         };
+      case "unknown":
+        return { label: gt`Status unknown`, colorClass: "text-foreground-muted" };
       case "idle":
         return {
           label: relativeTime || "",

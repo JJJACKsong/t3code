@@ -92,7 +92,7 @@ function TaskUpdatedTime({ task }: { readonly task: Pick<TaskboardTask, "status"
   );
 }
 
-type TaskThreadState = "waiting" | "running" | "idle";
+type TaskThreadState = "unknown" | "waiting" | "running" | "idle";
 
 /** The thread a task runs in: a still dot for its state, and how long the current run has taken. */
 export function TaskThreadLinkView({
@@ -111,7 +111,13 @@ export function TaskThreadLinkView({
   const m = useMessages();
   const locale = useFormattingLocale();
   const stateLabel =
-    state === "waiting" ? gt`Waiting for you` : state === "running" ? gt`Running` : gt`Idle`;
+    state === "unknown"
+      ? gt`Status unknown`
+      : state === "waiting"
+        ? gt`Waiting for you`
+        : state === "running"
+          ? gt`Running`
+          : gt`Idle`;
 
   return (
     <button
@@ -125,7 +131,9 @@ export function TaskThreadLinkView({
         state === "waiting" && "font-medium text-warning-foreground",
       )}
     >
-      {state === null ? (
+      {state === "unknown" ? (
+        <span className="shrink-0 text-muted-foreground">{stateLabel}</span>
+      ) : state === null ? (
         <CornerDownRightIcon aria-hidden className="size-3 shrink-0" />
       ) : (
         <span
@@ -167,7 +175,9 @@ function TaskThreadLink({
   return (
     <TaskThreadLinkView
       title={task.currentThreadTitle.trim() || task.currentThreadId.slice(0, 8)}
-      state={!tracked ? null : waiting ? "waiting" : running ? "running" : "idle"}
+      state={
+        !tracked ? null : !shell ? "unknown" : waiting ? "waiting" : running ? "running" : "idle"
+      }
       runStartedAtMs={Number.isFinite(startedAtMs) ? startedAtMs : null}
       onOpen={() => onNavigateThread(task.currentThreadId, environmentId)}
     />
@@ -415,10 +425,20 @@ export const TaskboardCard = memo(function TaskboardCard({
             </span>
           ) : null}
           {hasPr ? (
-            <span className="inline-flex items-center gap-1">
+            <a
+              href={task.prUrl.trim()}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(event) => event.stopPropagation()}
+              onDragStart={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
+            >
               <PullRequestGlyph.pullRequest aria-hidden className="size-3 shrink-0" />
               <span>PR</span>
-            </span>
+            </a>
           ) : null}
           <TaskUpdatedTime task={task} />
         </div>

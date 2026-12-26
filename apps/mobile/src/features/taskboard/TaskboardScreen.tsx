@@ -70,7 +70,7 @@ import {
   buildTaskThreadTitle,
   computeTaskboardSummary,
   mergeTaskboardEnvironmentOptions,
-  parseQuickEntryInput,
+  parseMobileQuickEntry,
   resolveActiveTaskboardEnvironment,
   resolveTargetProjectForTask,
   type TaskboardEnvironmentOption,
@@ -502,7 +502,7 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
   const handleQuickCreate = async (rawInput: string, defaultRepo: string): Promise<boolean> => {
     if (!rpcEnvironmentId || !permissions.canCreate || quickSubmitting) return false;
     setQuickError(null);
-    const parsed = parseQuickEntryInput(rawInput.trim().replace(/^#([^\s]+)/u, "@$1"), defaultRepo);
+    const parsed = parseMobileQuickEntry(rawInput, defaultRepo);
     if (!parsed.ok) {
       setQuickError(gt`Task title cannot be empty`);
       return false;

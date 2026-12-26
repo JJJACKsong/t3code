@@ -168,9 +168,25 @@ export function TaskboardPage() {
   const isLoading =
     isResolvingEnv || (activeTarget !== null && snapshot === null && boardQuery.error === null);
 
-  const [searchText, setSearchText] = useState("");
+  const [searchText, setDraftSearch] = useState(search.q ?? "");
+  const [previousQuery, setPreviousQuery] = useState(search.q);
+  if (previousQuery !== search.q) {
+    setPreviousQuery(search.q);
+    setDraftSearch(search.q ?? "");
+  }
+  const composing = useRef(false);
+  const setSearchText = (q: string) => {
+    setDraftSearch(q);
+    if (composing.current) return;
+    void navigate({ replace: true, search: ({ q: _q, ...rest }) => (q ? { ...rest, q } : rest) });
+  };
   const debouncedSearch = useDebouncedValue(searchText, 160);
-  const [repoFilter, setRepoFilter] = useState("");
+  const repoFilter = search.repo ?? "";
+  const setRepoFilter = (repo: string) =>
+    void navigate({
+      replace: true,
+      search: ({ repo: _repo, ...rest }) => (repo ? { ...rest, repo } : rest),
+    });
   const [mobileColumn, setMobileColumn] = useState<typeof TaskboardActiveStatus.Type>("todo");
   const [detailSelection, setDetailSelection] = useState<{
     readonly envKey: string;
@@ -280,7 +296,7 @@ export function TaskboardPage() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [sending, activeView, doneDrawerOpen, effectiveDetailTaskId, searchText]);
+  }, [sending, activeView, doneDrawerOpen, effectiveDetailTaskId, searchText, setSearchText]);
 
   const canvasResult = useAtomValue(
     activeTarget?.kind === "direct"
@@ -469,13 +485,12 @@ export function TaskboardPage() {
       (option) => option.environmentId === nextEnvironmentId,
     );
     if (!nextOption) return;
-    setRepoFilter("");
     setDetailTaskId(null);
     setDoneDrawerOpen(false);
     clearDragState();
     void navigate({
       search: (prev) => {
-        const { taskId: _taskId, via: _via, ...rest } = prev;
+        const { taskId: _taskId, via: _via, repo: _repo, ...rest } = prev;
         return nextOption.kind === "peer"
           ? { ...rest, env: nextOption.environmentId, via: nextOption.hostEnvironmentId }
           : { ...rest, env: nextOption.environmentId };
@@ -658,6 +673,13 @@ export function TaskboardPage() {
                       type="text"
                       size="sm"
                       value={searchText}
+                      onCompositionStart={() => {
+                        composing.current = true;
+                      }}
+                      onCompositionEnd={(event) => {
+                        composing.current = false;
+                        setSearchText(event.currentTarget.value);
+                      }}
                       onChange={(event) => setSearchText(event.target.value)}
                       placeholder={gt`Search tasks (/ to focus)…`}
                       aria-label={gt`Search tasks`}

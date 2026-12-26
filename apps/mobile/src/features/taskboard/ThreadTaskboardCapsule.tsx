@@ -359,6 +359,9 @@ function ThreadTaskboardCapsuleContent(props: {
                         />
                       </View>
                     ) : null}
+                    {awaitingPrChoice ? (
+                      <Text className="text-xs text-foreground-secondary">{gt`Choose a PR or select None before closing this task.`}</Text>
+                    ) : null}
                     <TextInput
                       testID="thread-taskboard-close-pr"
                       value={prUrl}

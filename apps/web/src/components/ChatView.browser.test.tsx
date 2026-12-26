@@ -17,6 +17,7 @@ import {
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProjectRoomError } from "@t3tools/contracts/room";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -40,6 +41,7 @@ import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
   DraftId,
+  partializeComposerDraftStoreState,
   readComposerDraftPrompt,
   useComposerDraftStore,
 } from "~/composerDraftStore";
@@ -1575,4 +1577,112 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
   await expect.element(page.getByText("Ran ls")).toBeVisible();
   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
+});
+
+it("sends a seat reply through the real composer after switching to execution details", async () => {
+  await page.viewport(1280, 900);
+  const thread = threadWithHistory("room-lead", 1);
+  using _environment = installFakeEnvironment([thread]);
+  const lead = {
+    seatId: "lead",
+    handle: "lead",
+    name: "Lead",
+    role: "lead",
+    state: "idle",
+    environmentId: ENVIRONMENT_ID,
+    threadId: thread.id,
+    workspaceMode: "local",
+  };
+  const api = {
+    ...lead,
+    seatId: "seat:api",
+    role: "seat",
+    handle: "api",
+    name: "API",
+    threadId: "api",
+  };
+  const detail = {
+    room: {
+      id: "room:reply",
+      leadThreadId: thread.id,
+      leadSeatId: lead.seatId,
+      ownerLastReadSeq: 1,
+      pausedAt: null,
+      title: "Reply test",
+    },
+    seats: [lead, api],
+    pendingRequests: [],
+    latestSeq: 1,
+    ownerUnreadCount: 0,
+    entries: [
+      {
+        id: "entry",
+        seq: 1,
+        kind: "agent_post",
+        fromSeatId: api.seatId,
+        fromHandle: api.handle,
+        sourceThreadId: api.threadId,
+        toHandles: [],
+        sourceRunId: null,
+        text: "Event 1",
+        createdAt: "2026-12-23T06:00:00Z",
+      },
+    ],
+  };
+  using _room = answerRpc(WS_METHODS.projectRoomSubscribe, () =>
+    Stream.make({ type: "snapshot", rooms: [], detail, archivedRoom: null }),
+  );
+  const send = vi.fn((_input: unknown) => Effect.succeed({ ...api, delivered: true }));
+  using _send = answerRpc(WS_METHODS.projectRoomSendSeat, send);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+
+  await page.getByTestId("room-group-chat-view").getByRole("button", { name: "Reply" }).click();
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("keep target");
+  const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+  expect(saved.draftsByThreadKey[key]).toMatchObject({
+    prompt: "keep target",
+    roomReply: { roomId: "room:reply", seatId: api.seatId },
+  });
+
+  await act(() =>
+    useComposerDraftStore.setState(
+      useComposerDraftStore.persist.getOptions().merge!(
+        JSON.parse(JSON.stringify(saved)),
+        useComposerDraftStore.getInitialState(),
+      ),
+    ),
+  );
+  await page.getByText("Execution details", { exact: true }).click();
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await expect.element(page.getByText("Replying to API")).toBeVisible();
+  const before = dispatchedCommands().length;
+  {
+    using _failed = answerRpc(WS_METHODS.projectRoomSendSeat, () =>
+      Effect.fail(new ProjectRoomError({ code: "conflict", message: "retry this seat" })),
+    );
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("retry this seat")).toBeVisible();
+    expect(useComposerDraftStore.getState().draftsByThreadKey[key]).toMatchObject({
+      prompt: "keep target",
+      roomReply: { seatId: api.seatId },
+    });
+  }
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.roomReply).toBeFalsy(),
+  );
+  expect(useComposerDraftStore.getState().draftsByThreadKey[key]?.prompt ?? "").toBe("");
+  expect(send.mock.calls[0]?.[0]).toMatchObject({
+    seatId: api.seatId,
+    text: "> API: Event 1\n\nkeep target",
+  });
+  expect(
+    dispatchedCommands()
+      .slice(before)
+      .some((cmd) => cmd.type === "message.dispatch"),
+  ).toBe(false);
 });

@@ -476,7 +476,7 @@ describe("taskboard-mobile pure logic", () => {
     expect(sections.doing.map((entry) => entry.live.visualState)).toEqual([
       "working",
       "review",
-      "idle",
+      "unknown",
     ]);
     expect(sections.doing[0]?.live.elapsedLabel).toBe("4m");
     expect(sections.doing[0]?.live.subagentCount).toBe(2);
@@ -500,7 +500,7 @@ describe("taskboard-mobile pure logic", () => {
 
     expect(
       resolveMobileTaskLiveState(fallbackDoingTask, null, nowMs, mockResolve).visualState,
-    ).toBe("idle");
+    ).toBe("unknown");
     expect(
       resolveMobileTaskRowSummary(approvalTask, sections.attention[0]!.live, mockResolve),
     ).toEqual({ text: "Waiting for your approval", tone: "warning" });

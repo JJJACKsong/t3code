@@ -12,6 +12,7 @@ import {
 } from "../state/runtime.ts";
 export {
   type QuickEntryParseResult,
+  parseMobileQuickEntry,
   parseQuickEntryInput,
   resolveTargetProjectForTask,
   type TaskThreadRelaySummary,
