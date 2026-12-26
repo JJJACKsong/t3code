@@ -31,6 +31,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildThreadFeed,
+  runningStepLabel,
   createWorkRowCopyCoordinator,
   formatItemCopyText,
   resolveWorkRowCopyText,
@@ -1480,6 +1481,31 @@ describe("buildThreadFeed", () => {
       const [after] = folds(present(rowsOf([...done, answered]), running));
       expect(after?.work).toMatchObject({ steps: 2, failed: 1 });
       expect(listed(present(rowsOf([...done, approval]), running))).toEqual([]);
+    });
+
+    it("names the step the message box names from the same rows", () => {
+      const thought: OrchestrationV2TurnItem = {
+        ...base("item-thought", "2026-06-20T00:00:05.000Z", 5),
+        type: "reasoning",
+        text: "Next, the tests",
+        streaming: false,
+      };
+      const test = { ...step("test", "running"), input: "npm test" };
+      const turns: ReadonlyArray<readonly [string | null, ReadonlyArray<OrchestrationV2TurnItem>]> =
+        [
+          [null, []],
+          ["Running npm", [step("one"), test]],
+          ["Running npm", [test, step("two")]],
+          ["Ran vp", [step("one"), step("two")]],
+          [null, [step("one"), thought]],
+          [null, [step("one"), assistantMessage()]],
+        ];
+      for (const [label, items] of turns) {
+        const rows = rowsOf([userMessage(), ...items]);
+        expect(runningStepLabel(rows, false)).toBe(label);
+        const [fold] = folds(present(rows, running));
+        expect(fold?.work?.doing ?? null).toBe(label);
+      }
     });
 
     it("tells no number while steps are on the server, and all of them once they are loaded", () => {

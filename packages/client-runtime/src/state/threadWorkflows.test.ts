@@ -197,6 +197,7 @@ describe("thread workflows", () => {
     ]);
     expect(state.activeRun?.id).toBe("active");
     expect(state.canPromoteToSteer).toBe(true);
+    expect(state.canRestart).toBe(true);
     expect(state.canSendNow).toBe(false);
   });
 
@@ -231,6 +232,8 @@ describe("thread workflows", () => {
     } as never);
 
     expect(state.canPromoteToSteer).toBe(true);
+    // This provider takes messages while it works, but cannot start a turn over.
+    expect(state.canRestart).toBe(false);
     expect(
       state.queuedRuns.map(({ run, stopBlocksPromotion }) => [run.id, stopBlocksPromotion]),
     ).toEqual([["queued", blocked]]);

@@ -1,5 +1,6 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
+import type { ThreadStructureVisibleTurnItem } from "../state/models.ts";
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
@@ -3173,6 +3174,36 @@ function liveWorkLabel(
   // A thought's text streams outside the feed; the row that shows it subscribes on its own.
   if (activity.workEntry.itemType === "reasoning") return undefined;
   return liveToolActivitySummary(activity, true, windowsHost, resolve);
+}
+
+/**
+ * What a turn is doing, from the conversation's rows alone: the step that runs, or the one that
+ * just ended. Null before the first step, while the agent thinks, and once a reply follows.
+ */
+export function runningStepLabel(
+  rows: ReadonlyArray<ThreadStructureVisibleTurnItem>,
+  windowsHost: boolean,
+  resolve: M = mSource,
+): string | null {
+  const steps: ThreadFeedActivity[] = [];
+  let newest = true;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    const { item } = row;
+    if (item.type === "user_message" || item.type === "assistant_message") break;
+    if (item.type !== "reasoning") {
+      if (!itemIsToolLike(item)) continue;
+      if (newest || itemLifecycleStatus(item) === "inProgress") {
+        steps.unshift(toFeedActivity({ ...row, item }, null, resolve, undefined));
+      }
+    }
+    newest = false;
+  }
+  const step =
+    latestRunningWork(steps, (candidate) =>
+      candidate.lifecycleStatus === "inProgress" ? candidate.workEntry : null,
+    ) ?? steps.at(-1);
+  return step ? liveToolActivitySummary(step, true, windowsHost, resolve) : null;
 }
 
 function thinkingRow(

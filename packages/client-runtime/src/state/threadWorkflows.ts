@@ -56,6 +56,8 @@ export interface ThreadQueueWorkflowState {
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
+  /** The running turn can be stopped and started over with a new message. */
+  readonly canRestart: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
   readonly canSendNow: boolean;
@@ -142,11 +144,11 @@ export function threadSteersDuringCompaction(
 }
 
 function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): boolean {
-  return (
-    turns.supportsActiveSteering ||
-    (turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart)
-  );
+  return turns.supportsActiveSteering || supportsRestart(turns);
 }
+
+const supportsRestart = (turns: OrchestrationV2ProviderCapabilities["turns"]): boolean =>
+  turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart;
 
 /** The server rejects a steer into a run that Stop has reached, though the run still reads as running. */
 /** Every run Stop has reached, for a reader that holds the result instead of the rows. */
@@ -300,6 +302,8 @@ export function deriveThreadQueueWorkflowState(
       ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
         (capabilities === undefined || canSteer)) ||
       (hasSteerableProviderTurn && canSteer),
+    canRestart:
+      hasSteerableProviderTurn && capabilities !== undefined && supportsRestart(capabilities),
     promoteSkipsCompaction,
   };
 }

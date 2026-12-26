@@ -12,6 +12,7 @@
     "./home-overview": "./src/home-overview.ts",
     "./workspace-conversations": "./src/workspace-conversations.ts",
     "./request-gate": "./src/request-gate.ts",
+    "./thread-hints": "./src/threadHints.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./list-format": "./src/listFormat.ts",
