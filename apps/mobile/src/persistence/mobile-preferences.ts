@@ -212,6 +212,8 @@ export interface Preferences {
   /** Unset means off; on, the Conversations list also lists every room seat. */
   readonly threadListShowRoomSeats?: boolean;
   readonly hybridFolderExpandedByKey?: Readonly<Record<string, boolean>>;
+  /** Workspaces the user folded or opened in the phone's chat list; others follow their activity. */
+  readonly chatWorkspaceOpenByKey?: Readonly<Record<string, boolean>>;
   readonly threadListCollapsedProjectFolders?: readonly string[];
   /** Thread groups collapsed or expanded away from how their section starts. */
   readonly threadListToggledGroups?: readonly string[];
@@ -343,6 +345,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListWorkingShelfExpanded?: boolean;
     threadListShowRoomSeats?: boolean;
     hybridFolderExpandedByKey?: Readonly<Record<string, boolean>>;
+    chatWorkspaceOpenByKey?: Readonly<Record<string, boolean>>;
     threadListCollapsedProjectFolders?: readonly string[];
     threadListToggledGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
@@ -590,6 +593,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   const hybridFolderExpandedByKey = sanitizeBooleanRecord(parsed.hybridFolderExpandedByKey);
   if (hybridFolderExpandedByKey !== undefined) {
     preferences.hybridFolderExpandedByKey = hybridFolderExpandedByKey;
+  }
+  const chatWorkspaceOpenByKey = sanitizeBooleanRecord(parsed.chatWorkspaceOpenByKey);
+  if (chatWorkspaceOpenByKey !== undefined) {
+    preferences.chatWorkspaceOpenByKey = chatWorkspaceOpenByKey;
   }
   const uniqueKeys = (keys: readonly unknown[]) => [
     ...new Set(keys.filter((key): key is string => typeof key === "string" && key.length > 0)),

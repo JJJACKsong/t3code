@@ -10,13 +10,59 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { WAVE_PERIOD, WAVE_WIDTH, wavePath } from "./expressiveShapes";
 import { putAway, REFLOW, useEntering } from "./motion";
 import { PhoneText } from "./PhoneText";
 import { rowCorners, SLOW_SPRING, usePhoneColors } from "./phoneTheme";
 
+export const ROW_MIN_HEIGHT = 58;
+export const ROW_PADDING = { horizontal: 16, vertical: 9 } as const;
+
+/** The workspace, the name and a sentence, one line each. */
+export function RowText(props: {
+  readonly overline?: string | null | undefined;
+  readonly title: string;
+  readonly detail: string;
+  /** Takes the place of the sentence. */
+  readonly excerpt?: ReactNode;
+  readonly indicators?: ReactNode;
+  readonly color: string;
+  readonly mutedColor: string;
+}) {
+  return (
+    <>
+      {props.overline ? (
+        <PhoneText size={12.5} weight="semibold" numberOfLines={1} color={props.mutedColor}>
+          {props.overline}
+        </PhoneText>
+      ) : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <PhoneText
+          size={15.5}
+          weight="semibold"
+          numberOfLines={1}
+          color={props.color}
+          style={{ flexShrink: 1 }}
+        >
+          {props.title}
+        </PhoneText>
+        {props.indicators}
+      </View>
+      {props.excerpt ??
+        (props.detail ? (
+          <PhoneText size={13} numberOfLines={1} color={props.mutedColor}>
+            {props.detail}
+          </PhoneText>
+        ) : null)}
+    </>
+  );
+}
+
 /** One line of what goes on: a title, a sentence, and something at the end. */
 export function PhoneRow(props: {
+  readonly leading?: ReactNode;
+  readonly overline?: string | undefined;
   readonly title: string;
   readonly detail: string;
   readonly tone?: "plain" | "accent" | "tertiary";
@@ -44,7 +90,7 @@ export function PhoneRow(props: {
           alignItems: "center",
           backgroundColor: fill,
           overflow: "hidden",
-          minHeight: 56,
+          minHeight: ROW_MIN_HEIGHT,
         },
         rowCorners(props.first, props.last),
       ]}
@@ -59,28 +105,34 @@ export function PhoneRow(props: {
           flex: 1,
           minWidth: 0,
           alignSelf: "stretch",
-          justifyContent: "center",
-          paddingLeft: 14,
-          paddingRight: props.trailing ? 12 : 14,
-          paddingVertical: 8,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          paddingLeft: ROW_PADDING.horizontal,
+          paddingRight: props.trailing ? 12 : ROW_PADDING.horizontal,
+          paddingVertical: ROW_PADDING.vertical,
         }}
       >
-        <PhoneText size={15} weight="semibold" numberOfLines={1} color={text}>
-          {props.title}
-        </PhoneText>
-        {props.detail ? (
-          <PhoneText
-            size={13}
-            numberOfLines={1}
-            color={tone === "plain" ? colors.textMuted : text}
-            style={tone === "plain" ? undefined : { opacity: 0.85 }}
-          >
-            {props.detail}
-          </PhoneText>
-        ) : null}
+        {props.leading}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <RowText
+            overline={props.overline}
+            title={props.title}
+            detail={props.detail}
+            color={text}
+            mutedColor={tone === "plain" ? colors.textMuted : themeColorWithAlpha(text, 0.85)}
+          />
+        </View>
       </Pressable>
       {props.trailing ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingRight: 14 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            paddingRight: ROW_PADDING.horizontal,
+          }}
+        >
           {props.trailing}
         </View>
       ) : null}
@@ -110,7 +162,7 @@ export function ProgressWave(props: { readonly progressKey: string }) {
           animatedProps={wave}
           fill="none"
           stroke={colors.primary}
-          strokeWidth={3.5}
+          strokeWidth={3}
           strokeLinecap="round"
         />
       </Svg>

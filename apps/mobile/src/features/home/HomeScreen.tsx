@@ -384,7 +384,7 @@ export function HomeScreen(props: HomeScreenProps) {
           onOpenSeat={openSeat}
           onToggle={toggleRoom}
         />
-      ) : (
+      ) : item.type === "home-room-seat" ? (
         <HomeRoomSeatRow
           seat={item.seat}
           roomTitle={item.roomTitle}
@@ -394,7 +394,7 @@ export function HomeScreen(props: HomeScreenProps) {
           projectByKey={data.projectByKey}
           onOpenSeat={openSeat}
         />
-      ),
+      ) : null,
   });
   const { homeListItems, listRef } = rows;
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel

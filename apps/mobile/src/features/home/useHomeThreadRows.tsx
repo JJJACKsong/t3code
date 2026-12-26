@@ -42,7 +42,12 @@ import { isThreadListRowItem } from "../threads/threadList";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import { useThreadListSnoozePresets } from "../threads/useThreadList";
-import { homeListRowsAreEqual, isHomeGroupItem, type HomeListRowItem } from "./homeGroupFirstList";
+import {
+  homeListRowsAreEqual,
+  isHomeGroupItem,
+  type HomeGroupItem,
+  type HomeListRowItem,
+} from "./homeGroupFirstList";
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { useSwipeableScrollGate } from "./thread-swipe-actions";
 import type { HomeListSource } from "./useHomeListSource";
@@ -81,7 +86,7 @@ export function useHomeThreadRows(input: {
     state: LegendListState | undefined,
   ) => void;
   readonly renderRoomRow: (
-    item: Extract<HomeListRowItem, { type: "home-section" | "home-room" | "home-room-seat" }>,
+    item: HomeGroupItem,
     openSeat: (seat: RoomCardSeat) => void,
   ) => ReactNode;
 }) {
@@ -308,6 +313,7 @@ export function useHomeThreadRows(input: {
         <ThreadListPendingRow
           pane={pane}
           face={face}
+          place={item.place}
           pendingTask={item.pendingTask}
           rowLayout={rowLayout}
           selected={
@@ -398,6 +404,7 @@ export function useHomeThreadRows(input: {
           disabled={item.disabled}
           expanded={item.expanded}
           onToggle={data.toggleSnoozedShelf}
+          face={face}
           pane={pane}
         />
       );
@@ -410,6 +417,7 @@ export function useHomeThreadRows(input: {
           disabled={item.disabled}
           expanded={item.expanded}
           onToggle={data.toggleSettledShelf}
+          face={face}
           pane={pane}
         />
       );
@@ -429,6 +437,7 @@ export function useHomeThreadRows(input: {
     return (
       <ThreadListRow
         face={face}
+        place={item.place}
         threadSwipes={threadSwipes}
         rowLayout={rowLayout}
         pane={pane}

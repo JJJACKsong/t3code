@@ -20,10 +20,12 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { Pressable, ScrollView, View, type ScrollViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -84,6 +86,7 @@ import {
   resolveTargetProjectForTask,
   type TaskboardEnvironmentOption,
 } from "@t3tools/client-runtime/taskboard";
+import { useTaskWorkspace } from "./useTaskWorkspace";
 import {
   buildMobileTaskboardSections,
   computeActiveRepoCounts,
@@ -184,10 +187,12 @@ export function TaskboardScreen({
   route,
   headerTrailing,
   bottomClearance,
+  scrollerRef,
 }: StaticScreenProps<TaskboardParams | undefined> & {
   readonly headerTrailing?: ReactNode;
   /** Set where a bar floats over the board: how far above the edge its content has to end. */
   readonly bottomClearance?: number;
+  readonly scrollerRef?: Ref<{ readonly toTop: () => void }>;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -197,6 +202,11 @@ export function TaskboardScreen({
   const bottomInset = bottomClearance ?? insets.bottom;
   const barOverlap = useBarOverlap();
   const taskList = useRef<ScrollViewInstance>(null);
+  useImperativeHandle(
+    scrollerRef,
+    () => ({ toTop: () => taskList.current?.scrollTo({ y: 0, animated: true }) }),
+    [],
+  );
   const showFirstResult = () => taskList.current?.scrollTo({ y: 0, animated: false });
   const registry = useContext(RegistryContext);
   const nowMs = useNowMinuteMs();
@@ -496,6 +506,7 @@ export function TaskboardScreen({
   const effectiveRepoFilter = repoFilter && snapshot?.repos.includes(repoFilter) ? repoFilter : "";
 
   const threadShellById = indexTaskThreads(threadShells);
+  const workspaceOf = useTaskWorkspace(threadShellById, activeTarget?.environmentId);
 
   const sections = buildMobileTaskboardSections(tasks, {
     repoFilter: effectiveRepoFilter,
@@ -742,6 +753,7 @@ export function TaskboardScreen({
               <TaskboardListRow
                 key={entry.task.id}
                 task={entry.task}
+                workspace={workspaceOf(entry.task)}
                 live={entry.live}
                 environmentId={
                   threadShellById.get(entry.task.currentThreadId.trim())?.environmentId ??

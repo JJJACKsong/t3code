@@ -8,13 +8,13 @@ import {
   homeJustCleared,
   homeOpenRequests,
   homeReplyArrived,
-  mergeHomeConversations,
   projectHomeOverview,
   type HomeEnvironmentLink,
 } from "./home-overview.ts";
 import { createRequestGate } from "./request-gate.ts";
 import type { RoomCard, RoomCardSeat } from "./room-inbox.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
+import { roomConversationStanding, threadConversationStanding } from "./workspace-conversations.ts";
 
 const MAC = EnvironmentId.make("mac");
 const MINI = EnvironmentId.make("mini");
@@ -81,6 +81,7 @@ function room(title: string, threads: ReadonlyArray<EnvironmentThreadShell>): Ro
     projectTitles: [],
     projectKeys: new Set(),
     latestActivityMs: Date.parse(at(5)),
+    unread: false,
   };
 }
 
@@ -357,31 +358,7 @@ it("sends one decision for a double tap, keeps a failure retryable and forgets s
   expect(gate.snapshot().size).toBe(0);
 });
 
-it("merges rooms and threads with those waiting on top, then the pins as ordered", () => {
-  const asks = thread("asks", { hasPendingApprovals: true, latestUserMessageAt: at(1) });
-  const recent = thread("recent", { latestUserMessageAt: at(9) });
-  const old = thread("old", { latestUserMessageAt: at(2) });
-  const pinnedOld = thread("pinned-old", { latestUserMessageAt: at(1) });
-  const pinnedNew = thread("pinned-new", { latestUserMessageAt: at(8) });
-  const merged = mergeHomeConversations(
-    [room("Covers", [thread("lead")])],
-    [
-      { threads: [pinnedOld], pinned: true },
-      { threads: [pinnedNew], pinned: true },
-      // A group stays together and sorts by its latest thread.
-      { threads: [old, recent], pinned: false },
-      { threads: [asks], pinned: false },
-    ],
-    NOW,
-  );
-  expect(
-    merged.map((entry) =>
-      entry.type === "room" ? entry.card.title : entry.item.threads.map((item) => item.id).join(),
-    ),
-  ).toEqual(["asks", "pinned-old", "pinned-new", "old,recent", "Covers"]);
-});
-
-it("puts a room on top while a member's plan waits, until the user puts it away", () => {
+it("has a room wait while a member's plan does, until the user puts it away", () => {
   const plan = (overrides: Partial<EnvironmentThreadShell> = {}) =>
     thread("planner", {
       ...finishedRun(at(3)),
@@ -389,32 +366,27 @@ it("puts a room on top while a member's plan waits, until the user puts it away"
       hasActionableProposedPlan: true,
       ...overrides,
     });
-  const first = (member: EnvironmentThreadShell) => {
-    const recent = { threads: [thread("recent", { latestUserMessageAt: at(9) })], pinned: false };
-    return mergeHomeConversations([room("Covers", [thread("lead"), member])], [recent], NOW)[0]!
-      .type;
-  };
-  expect(first(plan())).toBe("room");
-  expect(first(plan({ settledOverride: "settled" }))).toBe("threads");
-  expect(first(plan({ snoozedAt: at(4), snoozedUntil: "2026-01-03T09:00:00.000Z" }))).toBe(
-    "threads",
+  const waits = (member: EnvironmentThreadShell) =>
+    roomConversationStanding(room("Covers", [thread("lead"), member]), NOW);
+  expect(waits(plan())).toMatchObject({ waits: true, waitingSinceMs: Date.parse(at(3)) });
+  expect(waits(plan({ settledOverride: "settled" })).waits).toBe(false);
+  expect(waits(plan({ snoozedAt: at(4), snoozedUntil: "2026-01-03T09:00:00.000Z" })).waits).toBe(
+    false,
   );
 });
 
-it("keeps a member put off for later off the top until it asks something new", () => {
-  const recent = thread("recent", { latestUserMessageAt: at(9) });
-  const first = (asks: Partial<EnvironmentThreadShell>) => {
-    const member = thread("member", {
-      latestUserMessageAt: at(1),
-      snoozedAt: at(5),
-      snoozedUntil: "2026-01-03T09:00:00.000Z",
-      ...asks,
-    });
-    const items = [recent, member].map((item) => ({ threads: [item], pinned: false }));
-    const [top] = mergeHomeConversations([], items, NOW);
-    return top?.type === "threads" ? top.item.threads[0]?.id : null;
-  };
-  expect(first({ hasPendingUserInput: true, pendingUserInputAt: at(3) })).toBe("recent");
-  expect(first({ hasPendingUserInput: true, pendingUserInputAt: at(7) })).toBe("member");
-  expect(first({ hasPendingApprovals: true })).toBe("member");
+it("lets a thread put off for later wait again once it asks something new", () => {
+  const waits = (asks: Partial<EnvironmentThreadShell>) =>
+    threadConversationStanding(
+      thread("member", {
+        latestUserMessageAt: at(1),
+        snoozedAt: at(5),
+        snoozedUntil: "2026-01-03T09:00:00.000Z",
+        ...asks,
+      }),
+      NOW,
+    ).waits;
+  expect(waits({ hasPendingUserInput: true, pendingUserInputAt: at(3) })).toBe(false);
+  expect(waits({ hasPendingUserInput: true, pendingUserInputAt: at(7) })).toBe(true);
+  expect(waits({ hasPendingApprovals: true })).toBe(true);
 });

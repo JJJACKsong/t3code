@@ -76,6 +76,8 @@ function TaskStatusOrb({ visualState }: { readonly visualState: MobileTaskVisual
 
 export function TaskboardListRow(props: {
   readonly task: TaskboardTask;
+  /** Named over the title in place of the task's own repository tag. */
+  readonly workspace: string | null;
   readonly live: MobileTaskLiveState;
   readonly environmentId: EnvironmentId;
   readonly nowMs: number;
@@ -89,6 +91,7 @@ export function TaskboardListRow(props: {
   const gt = useGT();
   const resolve = useMessages();
   const { task, live } = props;
+  const repo = props.workspace === null ? task.repo.trim() : "";
   const interaction = resolveMobileTaskRowInteraction(task, props.permissions);
   const relativeTime = formatTaskRelativeTime(task.updatedAt, props.nowMs, resolve);
   const summary = resolveMobileTaskRowSummary(task, live, resolve);
@@ -161,13 +164,20 @@ export function TaskboardListRow(props: {
       <Pressable
         testID={`taskboard-row-main-${task.id}`}
         accessibilityRole="button"
-        accessibilityLabel={`#${task.id} ${task.title}`}
+        accessibilityLabel={[props.workspace, `#${task.id} ${task.title}`]
+          .filter(Boolean)
+          .join(", ")}
         accessibilityHint={accessibilityHint}
         onPress={handlePrimaryPress}
         className="min-w-0 flex-1 flex-row items-start gap-2.5 py-2.5 active:opacity-70"
       >
         <TaskStatusOrb visualState={live.visualState} />
         <View className="min-w-0 flex-1 gap-1">
+          {props.workspace ? (
+            <Text numberOfLines={1} className="text-xs font-t3-semibold text-foreground-secondary">
+              {props.workspace}
+            </Text>
+          ) : null}
           <View className="flex-row items-baseline justify-between gap-2">
             <Text
               numberOfLines={1}
@@ -188,15 +198,15 @@ export function TaskboardListRow(props: {
             ) : null}
           </View>
 
-          {task.repo.trim() || summary ? (
+          {repo || summary ? (
             <View className="flex-row items-center gap-1.5">
-              {task.repo.trim() ? (
+              {repo ? (
                 <View className="max-w-[110px] shrink-0 rounded bg-subtle px-1.5 py-0.5">
                   <Text
                     numberOfLines={1}
                     className="text-[11px] leading-[14px] font-t3-medium text-foreground-secondary"
                   >
-                    {task.repo}
+                    {repo}
                   </Text>
                 </View>
               ) : null}

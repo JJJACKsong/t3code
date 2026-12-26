@@ -2,7 +2,7 @@ import { useGT } from "gt-react-native";
 import { SymbolView } from "./ui/AppSymbol";
 import { AppText } from "./ui/AppText";
 import { Image } from "expo-image";
-import { memo, useLayoutEffect, useMemo, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -46,6 +46,8 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
   readonly projectIcon?: ProjectIconOverride | null;
   /** Projects whose icon to show, in order, when this project has none. */
   readonly fallbackProjects?: ReadonlyArray<ProjectFaviconSource>;
+  /** Shown instead of the title's letters while no project has an icon. */
+  readonly placeholder?: ReactNode;
 }) {
   const size = props.size ?? 42;
   const symbol = resolveProjectIconSymbol(props.projectIcon);
@@ -90,6 +92,7 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
         projectTitle={props.projectTitle}
         size={size}
         open={props.open}
+        placeholder={props.placeholder}
       />
     );
   }
@@ -100,6 +103,7 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
       cacheKey={cacheKey}
       faviconUrl={renderableFaviconUrl}
       open={props.open}
+      placeholder={props.placeholder}
       projectTitle={props.projectTitle}
       size={size}
     />
@@ -116,6 +120,7 @@ function FallbackProjectFavicon(props: {
   readonly projectTitle: string;
   readonly size: number;
   readonly open: boolean | undefined;
+  readonly placeholder: ReactNode;
 }) {
   const [project, ...laterProjects] = props.projects;
   if (!project) return null;
@@ -128,6 +133,7 @@ function FallbackProjectFavicon(props: {
       projectTitle={props.projectTitle}
       size={props.size}
       fallbackProjects={laterProjects}
+      placeholder={props.placeholder}
       {...(props.open === undefined ? {} : { open: props.open })}
     />
   );
@@ -190,6 +196,7 @@ function ProjectFaviconImage(props: {
   readonly cacheKey: string | null;
   readonly faviconUrl: string | null;
   readonly open?: boolean;
+  readonly placeholder: ReactNode;
   readonly projectTitle: string;
   readonly size: number;
 }) {
@@ -231,7 +238,9 @@ function ProjectFaviconImage(props: {
         justifyContent: "center",
       }}
     >
-      {showImage ? null : fallbackGlyph ? (
+      {showImage ? null : props.placeholder ? (
+        props.placeholder
+      ) : fallbackGlyph ? (
         <ProjectIconGlyphView glyph={fallbackGlyph} size={props.size} />
       ) : (
         <SymbolView

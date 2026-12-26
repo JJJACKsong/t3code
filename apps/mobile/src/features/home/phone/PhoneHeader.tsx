@@ -36,8 +36,6 @@ export function PhoneHeader(props: {
   readonly onBack?: (() => void) | undefined;
   /** Set where the page has a list to search. */
   readonly search?: PhoneHeaderSearch | undefined;
-  /** Set while a filter hides rows, so it shows and can be changed. */
-  readonly onOpenFilter?: (() => void) | undefined;
   readonly onOpenMore: () => void;
   readonly onOpenEnvironments: () => void;
 }) {
@@ -109,17 +107,6 @@ export function PhoneHeader(props: {
       ) : (
         title
       )}
-      {props.onOpenFilter ? (
-        <PhoneIconButton
-          selected
-          variant="tonal"
-          accessibilityLabel={gt({
-            context: "menu entry and sheet title, narrows the list of conversations",
-          })`Filter`}
-          icon="line.3.horizontal.decrease"
-          onPress={props.onOpenFilter}
-        />
-      ) : null}
       {search && !searching ? (
         <PhoneIconButton
           variant="tonal"

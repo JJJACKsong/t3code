@@ -1,5 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { homeJustCleared, type HomeStanding } from "@t3tools/client-runtime/home-overview";
+import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
@@ -7,11 +10,12 @@ import { use, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, View, type TextInputInstance } from "react-native";
 
 import { useHardwareBack } from "../../../lib/backHandler";
-import { scopedProjectKey } from "../../../lib/scopedEntities";
 import type { QueuedThreadMessage } from "../../../state/thread-outbox";
 import { useDefaultTaskboardEnvironmentId } from "../../../state/taskboard";
 import { useThreadListOnScreen } from "../../../state/threads";
 import { getComposerDraftSnapshot } from "../../../state/use-composer-drafts";
+import type { PendingQueuedTask } from "../../../state/use-pending-new-tasks";
+import { roomWorkspaceKey, threadWorkspaceKey, workspacesAtom } from "../../../state/workspaces";
 import { reviewPrompt } from "../../app-store/reviewPrompt";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import {
@@ -30,16 +34,17 @@ import { ThreadUndoNotice } from "../ThreadUndoNotice";
 import { useHomeListSource } from "../useHomeListSource";
 import { useRememberThreadSearch } from "../useThreadSearchHistory";
 import type { ReplyTarget } from "./AskCard";
-import { ChatsPage } from "./ChatsPage";
+import { ChatsPage, type PageScroller } from "./ChatsPage";
 import { EnvironmentPager } from "./EnvironmentPager";
 import { EnvironmentStrip } from "./EnvironmentStrip";
+import { FilterChips, type FilterChip } from "./FilterChips";
 import { FullTextSheet, type FullText } from "../../../components/phone/FullTextSheet";
 import { FilterSheet, MoreSheet } from "./MoreSheet";
 import { NowPage } from "./NowPage";
 import { MoreButton, PhoneHeader } from "./PhoneHeader";
 import { PHONE_TABS, PhoneTabBar, usePhoneTabBarClearance, type PhoneTab } from "./PhoneTabBar";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
-import { continueQuickTask, openQuickTask, type QuickTask } from "./quickTask";
+import { continueQuickTask, openQuickTask, pointQuickTask, type QuickTask } from "./quickTask";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
 import { useHomeOverview } from "./useHomeOverview";
@@ -47,6 +52,7 @@ import { homeEntryDetail, roomDetail, type HomeEntry } from "./homeEntryDetail";
 import { showHomeReply } from "./homeRequests";
 import { useHomeRequests } from "./useHomeRequests";
 import { useHomeResults } from "./useHomeResults";
+import { useWorkspaceNames } from "../../../state/use-workspace-names";
 
 /** A reply sheet is the request it answers, so a late outcome cannot close the next one. */
 type Sheet = "more" | "filter" | "task" | "text" | ReplyTarget;
@@ -97,6 +103,8 @@ export function PhoneHome() {
   const [launchedKey, setLaunchedKey] = useState<string | null>(null);
   const [noticeClearance, setNoticeClearance] = useState(0);
   const searchInput = useRef<TextInputInstance>(null);
+  const [shownInFull, setShownInFull] = useState<ReadonlySet<string>>(() => new Set());
+  const scroller = useRef<PageScroller>(null);
   const rowOpenRef = useRef<(() => boolean) | null>(null);
   const listsThreads = page.name === "chats" || page.name === "folders";
   const searching = searchOpen && listsThreads;
@@ -115,7 +123,7 @@ export function PhoneHome() {
     roomSeats: { shown: showRoomSeats, toggle: toggleShowRoomSeats },
   });
   const environmentId = source.selectedEnvironmentId;
-  const { overview, environments, nowMs } = useHomeOverview(visible, environmentId);
+  const { overview, rooms, environments, nowMs } = useHomeOverview(visible, environmentId);
   const requests = useHomeRequests(overview, {
     visible,
     shown: page.name === "now",
@@ -145,16 +153,15 @@ export function PhoneHome() {
     source.environments.map((environment) => [environment.environmentId, environment.label]),
   );
   const machineName = (id: EnvironmentId) => machineLabels.get(id) ?? gt`Unknown machine`;
-  const projectTitles = useMemo(
-    () =>
-      new Map(
-        source.projects.map((project) => [
-          scopedProjectKey(project.environmentId, project.id),
-          project.title,
-        ]),
-      ),
-    [source.projects],
-  );
+  const workspaces = useAtomValue(workspacesAtom);
+  const names = useWorkspaceNames(environmentId, source.environments);
+  const roomByKey = new Map(rooms.map((room) => [room.key, room]));
+  const workspaceOf = (entry: HomeEntry | PendingQueuedTask) => {
+    if ("projectId" in entry) return threadWorkspaceKey(workspaces, entry);
+    const room = entry.room && roomByKey.get(`${entry.room.environmentId}:${entry.room.roomId}`);
+    if (room) return roomWorkspaceKey(workspaces, room);
+    return entry.thread ? threadWorkspaceKey(workspaces, entry.thread) : SCRATCH_PROJECT_SCOPE_KEY;
+  };
   const environmentIds = source.environments.map((environment) => environment.environmentId);
   const runningKeys = new Set(overview.running.map((entry) => entry.key));
   const unsent = source.pendingTasks.flatMap((pending) =>
@@ -204,6 +211,10 @@ export function PhoneHome() {
     setTask(openQuickTask(task, source.projects));
     setSheet("task");
   };
+  const newTaskIn = (project: EnvironmentProject) => {
+    setTask(pointQuickTask(openQuickTask(task, source.projects), project));
+    setSheet("task");
+  };
   const taskSent = (sent: QuickTask, message: QueuedThreadMessage) => {
     setLaunchedKey(`${message.environmentId}:${message.threadId}`);
     // Closed while the task was still on its way: the user went on to something else.
@@ -217,6 +228,29 @@ export function PhoneHome() {
     showPage("now");
   };
   const list = { ...source, startNewTask: newTask };
+  const { originFilter, selectedProjectKey } = source;
+  const filters: FilterChip[] = [];
+  if (selectedProjectKey !== null) {
+    filters.push({
+      key: "project",
+      label: names.titleOf(selectedProjectKey),
+      onRemove: () => source.onProjectChange(null),
+    });
+  }
+  if (originFilter && originFilter.value !== originFilter.defaultValue) {
+    filters.push({
+      key: "origin",
+      label: originFilter.value === "agent" ? gt`Started by agents` : gt`All threads`,
+      onRemove: () => originFilter.change(originFilter.defaultValue),
+    });
+  }
+  if (showRoomSeats) {
+    filters.push({
+      key: "room-seats",
+      label: gt`Show room member threads`,
+      onRemove: toggleShowRoomSeats,
+    });
+  }
 
   const openDetail = (detail: WorkspaceDetail) => {
     rememberQuery(query);
@@ -253,6 +287,7 @@ export function PhoneHome() {
               }}
               headerTrailing={<MoreButton onPress={() => setSheet("more")} />}
               bottomClearance={clearance}
+              scrollerRef={scroller}
             />
           ) : (
             <>
@@ -278,9 +313,6 @@ export function PhoneHome() {
                       }
                     : undefined
                 }
-                onOpenFilter={
-                  listsThreads && filter.customized ? () => setSheet("filter") : undefined
-                }
                 onOpenMore={() => setSheet("more")}
                 onOpenEnvironments={openEnvironments}
               />
@@ -294,6 +326,7 @@ export function PhoneHome() {
                 attentionEnvironmentIds={overview.attentionEnvironmentIds}
                 onSelect={changeEnvironment}
               />
+              {listsThreads ? <FilterChips filters={filters} /> : null}
               <View style={{ flex: 1 }}>
                 <EnvironmentPager
                   environmentIds={environmentIds}
@@ -312,11 +345,9 @@ export function PhoneHome() {
                       machineName={machineName}
                       machineLink={(id) => linkById.get(id) ?? "offline"}
                       machineCount={source.environments.length}
-                      projectName={(thread) =>
-                        projectTitles.get(
-                          scopedProjectKey(thread.environmentId, thread.projectId),
-                        ) ?? null
-                      }
+                      names={names}
+                      workspaceOf={workspaceOf}
+                      scrollerRef={scroller}
                       nowMs={nowMs}
                       arrival={page.arrival}
                       celebration={shown.celebration}
@@ -343,6 +374,16 @@ export function PhoneHome() {
                       view={page.name === "folders" ? "workspaces" : "conversations"}
                       arrival={page.arrival}
                       paddingBottom={clearance}
+                      names={names}
+                      syncing={environments.some(
+                        (environment) =>
+                          environment.link === "syncing" &&
+                          (environmentId === null || environment.environmentId === environmentId),
+                      )}
+                      shownInFull={shownInFull}
+                      onShownInFullChange={setShownInFull}
+                      onNewTaskIn={newTaskIn}
+                      scrollerRef={scroller}
                       onOpenRoom={(room) => openDetail(roomDetail(room))}
                       rowOpenRef={rowOpenRef}
                     />
@@ -366,7 +407,10 @@ export function PhoneHome() {
           {source.selection.active ? null : (
             <PhoneTabBar
               selected={page.name === "folders" ? null : page.name}
-              onSelect={showPage}
+              onSelect={(tab) => {
+                if (tab === page.name) scroller.current?.toTop();
+                else showPage(tab);
+              }}
               onNewTask={newTask}
             />
           )}

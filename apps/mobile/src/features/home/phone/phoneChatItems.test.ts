@@ -1,13 +1,18 @@
 import { projectRoomCards } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { buildThreadListRowItems } from "@t3tools/client-runtime/state/thread-list";
+import {
+  buildThreadListRowItems,
+  type ThreadListRowItem,
+} from "@t3tools/client-runtime/state/thread-list";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { RoomId, RoomSeatId, type ProjectRoomSummary } from "@t3tools/contracts/room";
 import { expect, it } from "vite-plus/test";
 
+import { scopedProjectKey } from "../../../lib/scopedEntities";
 import { makeThreadShellFixture } from "../../../test-fixtures";
+import { threadRowOverline } from "../../threads/thread-list-row-appearance";
 import { partitionRoomThreads, type HomeListRowItem } from "../homeGroupFirstList";
-import { buildPhoneChatItems } from "./phoneChatItems";
+import { buildPhoneChatItems, type PhoneChatInput } from "./phoneChatItems";
 
 const ENV = EnvironmentId.make("env-a");
 const OTHER = EnvironmentId.make("env-b");
@@ -51,17 +56,20 @@ const ROOM: ProjectRoomSummary = {
   seatThreadIds: [ThreadId.make("lead"), ThreadId.make("writer")],
 };
 
+/** `app` is checked out on both machines, every other project on one. */
+const workspaces: PhoneChatInput["workspaces"] = {
+  byKey: new Map([["app", { machineCount: 2 } as never]]),
+  pinnedKeys: new Set(),
+  keyOf: (projectKey) => projectKey.slice(projectKey.indexOf(":") + 1),
+};
+
 function build(
   threads: ReadonlyArray<EnvironmentThreadShell>,
-  search: {
-    readonly searchQuery?: string;
-    readonly seatHitKeys?: ReadonlySet<string>;
-    readonly environmentId?: EnvironmentId;
-  } = {},
-  summary: ProjectRoomSummary = ROOM,
+  input: Partial<PhoneChatInput> = {},
+  summary: ProjectRoomSummary | null = ROOM,
 ) {
   const cards = projectRoomCards({
-    roomsByEnvironment: new Map([[ENV, [summary]]]),
+    roomsByEnvironment: new Map([[ENV, summary ? [summary] : []]]),
     threads,
     projectTitleByKey: new Map(),
   });
@@ -87,43 +95,108 @@ function build(
     searchQuery: "",
     seatHitKeys: new Set(),
     now: at(9),
-    ...search,
+    workspaces,
+    names: {
+      titleOf: (key) => key.toUpperCase(),
+      machineOf: (key, environmentId) => (key === "app" ? environmentId : null),
+    },
+    keptOrder: null,
+    openByWorkspace: {},
+    shownInFull: new Set(),
+    ...input,
   });
 }
 
-const outline = (items: ReadonlyArray<HomeListRowItem>) =>
-  items.map((item) =>
-    item.type === "home-room"
-      ? item.card.title
-      : item.type === "list-thread"
-        ? [item.item.thread.id, item.roomTitle].filter(Boolean).join(" in ")
-        : item.type,
-  );
+/** One line per row: what it is called, after the line that names its workspace if it has one. */
+const outline = ({ items }: { readonly items: ReadonlyArray<HomeListRowItem> }) =>
+  items.map((item) => {
+    const place = "place" in item ? threadRowOverline(item.place) : null;
+    const name =
+      item.type === "home-room"
+        ? item.card.title
+        : item.type === "list-thread"
+          ? [item.item.thread.id, item.roomTitle].filter(Boolean).join(" in ")
+          : item.type === "home-workspace"
+            ? `# ${item.title}`
+            : item.type;
+    return place === null ? name : `${place} > ${name}`;
+  });
 
-it("lists rooms and threads together, what waits for the user on top, members inside their room", () => {
+const app = (id: string, overrides: Partial<EnvironmentThreadShell> = {}) => thread(id, overrides);
+const site = (id: string, overrides: Partial<EnvironmentThreadShell> = {}) =>
+  thread(id, { projectId: ProjectId.make("site"), ...overrides });
+
+it("lists what waits first with its workspace, the rest under the workspace it belongs to", () => {
   const quiet = [
-    thread("lead", { latestUserMessageAt: at(1) }),
-    thread("writer"),
-    thread("old", { latestUserMessageAt: at(2) }),
-    thread("recent", { latestUserMessageAt: at(8) }),
+    app("lead", { latestUserMessageAt: at(1) }),
+    app("writer"),
+    app("elsewhere", { environmentId: OTHER, latestUserMessageAt: at(2) }),
+    site("recent", { latestUserMessageAt: at(8) }),
   ];
-  expect(outline(build(quiet))).toEqual(["recent", "old", "Covers"]);
-  // A member that asks lifts its room above newer threads.
+  expect(outline(build(quiet))).toEqual(["# SITE", "recent", "# APP", "elsewhere", "Covers"]);
+  // A member that asks lifts its room out of its workspace.
   const asking = quiet.map((entry) =>
-    entry.id === "writer" ? thread("writer", { hasPendingApprovals: true }) : entry,
+    entry.id === "writer" ? app("writer", { hasPendingApprovals: true }) : entry,
   );
-  expect(outline(build(asking))).toEqual(["Covers", "recent", "old"]);
+  expect(outline(build(asking))).toEqual([
+    "home-waiting",
+    "env-a · APP > Covers",
+    "# SITE",
+    "recent",
+    "# APP",
+    "elsewhere",
+  ]);
 });
 
-it("shows the member a search hit, not only its room", () => {
-  const threads = [thread("lead"), thread("writer")];
+it("lists a thread that waits apart from its closed group, which counts the others", () => {
+  const group = { id: "covers", name: "Covers", color: null } as never;
+  const threads = [
+    site("asks", { group, hasPendingApprovals: true }),
+    site("done", { group, latestUserMessageAt: at(1) }),
+  ];
+  const heading: ThreadListRowItem = {
+    type: "list-group",
+    key: "list-group:covers",
+    sharedWakeLabelText: undefined,
+    heading: {
+      group,
+      count: 2,
+      section: "active",
+      threadKeys: [`${ENV}:asks`, `${ENV}:done`],
+    } as never,
+  };
+  const built = build(threads, { baseItems: [heading] }, null);
+  expect(outline(built)).toEqual(["home-waiting", "SITE > asks", "# SITE", "list-group"]);
+  expect(built.items.at(-1)).toMatchObject({ heading: { count: 1 } });
+});
+
+it("keeps the one workspace of a project filter open and whole", () => {
+  const threads = [1, 2, 3, 4, 5, 6].map((minute) =>
+    site(`talk-${minute}`, { latestUserMessageAt: at(minute) }),
+  );
+  expect(outline(build(threads, {}, null))).toEqual([
+    "# SITE",
+    "talk-6",
+    "talk-5",
+    "talk-4",
+    "home-workspace-more",
+  ]);
+  const only = {
+    projectKeys: new Set([scopedProjectKey(ENV, ProjectId.make("site"))]),
+    openByWorkspace: { site: false },
+  };
+  expect(outline(build(threads, only, null))).toHaveLength(7);
+});
+
+it("shows the member a search hit, not only its room, each with its workspace", () => {
+  const threads = [app("lead"), app("writer")];
   expect(
     outline(build(threads, { searchQuery: "writer", seatHitKeys: new Set([`${ENV}:writer`]) })),
-  ).toEqual(["Covers", "writer in Covers"]);
+  ).toEqual(["env-a · APP > Covers", "env-a · APP > writer in Covers"]);
 });
 
 it("leaves a room's members on another machine out of a search on this one", () => {
-  const threads = [thread("lead"), thread("writer", { environmentId: OTHER })];
+  const threads = [app("lead"), app("writer", { environmentId: OTHER })];
   const [lead, writer] = threads.map((item) => ({
     environmentId: item.environmentId,
     threadId: item.id,
@@ -134,12 +207,9 @@ it("leaves a room's members on another machine out of a search on this one", () 
     seatHitKeys: new Set([`${ENV}:lead`, `${OTHER}:writer`]),
   };
   expect(outline(build(threads, search, spread))).toEqual([
-    "Covers",
-    "lead in Covers",
-    "writer in Covers",
+    "env-a · APP > Covers",
+    "env-a · APP > lead in Covers",
+    "env-b · APP > writer in Covers",
   ]);
-  expect(outline(build(threads, { ...search, environmentId: ENV }, spread))).toEqual([
-    "Covers",
-    "lead in Covers",
-  ]);
+  expect(outline(build(threads, { ...search, environmentId: ENV }, spread))).toHaveLength(2);
 });

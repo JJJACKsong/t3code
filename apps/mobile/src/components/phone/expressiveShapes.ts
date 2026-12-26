@@ -30,15 +30,10 @@ export const WAITING_SHAPE = lobedShape(9, 0.075);
 export const CLEAR_SHAPE = lobedShape(8, 0.11);
 export const BURST_SHAPE = lobedShape(12, 0.17, 53);
 
-const ROOM_AVATAR = lobedShape(9, 0.09, 54);
-const THREAD_AVATAR = lobedShape(4, 0, 54);
-export const ROOM_AVATAR_PATH = shapePath(ROOM_AVATAR, ROOM_AVATAR, 1);
-export const THREAD_AVATAR_PATH = shapePath(THREAD_AVATAR, THREAD_AVATAR, 1);
-
 const WAVE_STRETCH = 4.2;
 /** How far the wave travels to look the same again. */
 export const WAVE_PERIOD = 2 * Math.PI * WAVE_STRETCH;
-export const WAVE_WIDTH = 52;
+export const WAVE_WIDTH = 38;
 
 /** The wave after it traveled `shift`. Its ends stay put, so both keep their round caps. */
 export function wavePath(shift: number, width: number): string {

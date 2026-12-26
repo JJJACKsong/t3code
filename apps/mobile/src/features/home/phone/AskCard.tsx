@@ -48,6 +48,7 @@ export interface ReplyTarget {
 export interface AskCardProps {
   readonly entry: HomeWaitingEntry;
   readonly requests: HomeRequests;
+  readonly workspace: string;
   readonly machineName: (environmentId: EnvironmentId) => string;
   readonly machineLink: (environmentId: EnvironmentId) => HomeEnvironmentLink;
   /** Names the machine on the card, where several are shown together. */
@@ -67,18 +68,12 @@ export function entryName(entry: HomeWaitingEntry): string {
   return [entry.room.title, entry.room.seatName].filter(Boolean).join(" · ");
 }
 
-export function useWaitingLine(
-  name: string,
-  machine: string | null,
-  sinceMs: number | null,
-  nowMs: number,
-) {
+export function useWaitingLine(name: string, sinceMs: number | null, nowMs: number) {
   const gt = useGT();
   const m = useMessages();
-  const who = [name, machine].filter(Boolean).join(" · ");
-  if (sinceMs === null || nowMs - sinceMs < 60_000) return gt`${{ name: who }}, just now`;
+  if (sinceMs === null || nowMs - sinceMs < 60_000) return gt`${{ name }}, just now`;
   const elapsed = formatElapsedDurationLabel(new Date(sinceMs).toISOString(), nowMs, m);
-  return gt`${{ name: who }}, waiting ${{ elapsed }}`;
+  return gt`${{ name }}, waiting ${{ elapsed }}`;
 }
 
 /** What an entry waits for, in a sentence, before or without the request itself. */
@@ -128,8 +123,7 @@ export function AskCard(props: AskCardProps) {
   const state = request ? requests.states.get(request.key) : undefined;
   const elsewhere = environmentId !== entry.environmentId;
   const who = useWaitingLine(
-    child === null ? entryName(entry) : child.title,
-    null,
+    [props.workspace, child === null ? entryName(entry) : child.title].join(" · "),
     child !== null && request?.kind === "approval"
       ? Date.parse(request.approval.createdAt)
       : entry.sinceMs,

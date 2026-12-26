@@ -48,5 +48,5 @@ export function useHomeOverview(visible: boolean, environmentId: EnvironmentId |
     () => projectHomeOverview({ threads, rooms, environments, environmentId, now }),
     [threads, rooms, environments, environmentId, now],
   );
-  return { overview, environments, nowMs: Date.parse(now) };
+  return { overview, rooms, environments, nowMs: Date.parse(now) };
 }

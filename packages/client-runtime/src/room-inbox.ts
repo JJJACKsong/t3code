@@ -714,6 +714,8 @@ export interface RoomCard {
   readonly projectTitles: ReadonlyArray<string>;
   readonly projectKeys: ReadonlySet<string>;
   readonly latestActivityMs: number;
+  /** It holds messages the user has not read. */
+  readonly unread: boolean;
 }
 
 const SEAT_TONE_BY_STATE: Readonly<Record<RoomSeatState, RoomSeatTone>> = {
@@ -854,6 +856,7 @@ export function projectRoomCards(input: {
         projectTitles: [...projectTitles],
         projectKeys,
         latestActivityMs,
+        unread: summary.ownerUnreadCount > 0,
       });
     }
   }
@@ -915,6 +918,7 @@ export function roomCardsAreEqual(previous: RoomCard, next: RoomCard): boolean {
     previous.key === next.key &&
     previous.title === next.title &&
     previous.status === next.status &&
+    previous.unread === next.unread &&
     seatsEqual(previous.lead, next.lead) &&
     previous.members.length === next.members.length &&
     previous.members.every((seat, index) => seatsEqual(seat, next.members[index]!))

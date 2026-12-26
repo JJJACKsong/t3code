@@ -222,6 +222,7 @@ function card(requests: HomeRequests, showsMachine = false) {
       last
       nowMs={Date.parse("2026-01-02T12:00:00.000Z")}
       onOpen={() => {}}
+      workspace="App"
       onOpenThread={() => {}}
       onReply={() => {}}
       onShowText={() => {}}
@@ -252,7 +253,7 @@ it("names the machine and thread that run the command, and who handed it over", 
   });
   await page.render(card(requestsOf(asking)));
   expect(page.container.textContent).toMatch(
-    /^Run the tests, waiting .*Handed over by Ship the release on MacBook/,
+    /^App · Run the tests, waiting .*Handed over by Ship the release on MacBook/,
   );
   // A line of its own, so a long title never pushes the machine out of sight.
   const lines = () => [...page.container.querySelectorAll("p")].map((line) => line.textContent);

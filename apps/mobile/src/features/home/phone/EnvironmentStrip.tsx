@@ -1,8 +1,18 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
-import { ScrollView } from "react-native";
+import { useEffect, useRef } from "react";
+import {
+  ScrollView,
+  View,
+  type LayoutChangeEvent,
+  type LayoutRectangle,
+  type ScrollViewInstance,
+} from "react-native";
 
 import { PhoneChip } from "../../../components/phone/PhoneChip";
+
+/** Shows the edge of the chip before the chosen one, so it is clear there are more. */
+const PEEK = 48;
 
 export interface StripEnvironment {
   readonly environmentId: EnvironmentId;
@@ -19,9 +29,25 @@ export function EnvironmentStrip(props: {
 }) {
   const gt = useGT();
   const { selectedEnvironmentId } = props;
+  const strip = useRef<ScrollViewInstance>(null);
+  const chips = useRef(new Map<EnvironmentId | null, LayoutRectangle>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native strip to the machine a swipe over the page chose
+  useEffect(() => {
+    const chip = chips.current.get(selectedEnvironmentId);
+    if (chip) strip.current?.scrollTo({ x: chip.x - PEEK, animated: true });
+  }, [selectedEnvironmentId]);
+  const placed = (environmentId: EnvironmentId | null) => (event: LayoutChangeEvent) => {
+    const { layout } = event.nativeEvent;
+    const first = !chips.current.has(environmentId);
+    chips.current.set(environmentId, layout);
+    if (first && environmentId === selectedEnvironmentId) {
+      strip.current?.scrollTo({ x: layout.x - PEEK, animated: false });
+    }
+  };
   if (props.environments.length < 2) return null;
   return (
     <ScrollView
+      ref={strip}
       horizontal
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
@@ -29,30 +55,33 @@ export function EnvironmentStrip(props: {
       style={{ flexGrow: 0 }}
       contentContainerStyle={{ gap: 6, paddingHorizontal: 16, paddingBottom: 8 }}
     >
-      <PhoneChip
-        label={gt({ context: "every machine" })`All`}
-        selected={selectedEnvironmentId === null}
-        onPress={() => props.onSelect(null)}
-      />
+      <View onLayout={placed(null)}>
+        <PhoneChip
+          label={gt({ context: "every machine" })`All`}
+          selected={selectedEnvironmentId === null}
+          onPress={() => props.onSelect(null)}
+        />
+      </View>
       {props.environments.map(({ environmentId, label, offline }) => {
         const waits = props.attentionEnvironmentIds.has(environmentId);
         const selected = selectedEnvironmentId === environmentId;
         return (
-          <PhoneChip
-            key={environmentId}
-            label={label}
-            accessibilityLabel={
-              waits
-                ? gt`${{ machine: label }}, something waits for you`
-                : offline
-                  ? gt`${{ machine: label }}, not connected`
-                  : undefined
-            }
-            dimmed={offline}
-            dot={waits && !selected && selectedEnvironmentId !== null}
-            selected={selected}
-            onPress={() => props.onSelect(environmentId)}
-          />
+          <View key={environmentId} onLayout={placed(environmentId)}>
+            <PhoneChip
+              label={label}
+              accessibilityLabel={
+                waits
+                  ? gt`${{ machine: label }}, something waits for you`
+                  : offline
+                    ? gt`${{ machine: label }}, not connected`
+                    : undefined
+              }
+              dimmed={offline}
+              dot={waits && !selected && selectedEnvironmentId !== null}
+              selected={selected}
+              onPress={() => props.onSelect(environmentId)}
+            />
+          </View>
         );
       })}
     </ScrollView>

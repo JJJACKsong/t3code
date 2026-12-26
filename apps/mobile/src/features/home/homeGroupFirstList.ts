@@ -12,6 +12,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type ThreadListMessageMatches,
+  type ThreadListThreadRow,
   createThreadListTimeLabelResolver,
   searchThreadList,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -22,7 +23,11 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { mSource } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
-import type { ThreadListCardGroupPosition } from "../threads/thread-list-row-appearance";
+import {
+  threadRowPlacesAreEqual,
+  type ThreadListCardGroupPosition,
+  type ThreadRowPlace,
+} from "../threads/thread-list-row-appearance";
 import {
   buildHybridFolderRows,
   buildHybridInProgressRows,
@@ -48,7 +53,11 @@ export interface HomeSectionHeaderItem {
   readonly count: number | null;
 }
 
-export interface HomeRoomCardItem {
+interface Placed {
+  readonly place?: ThreadRowPlace;
+}
+
+export interface HomeRoomCardItem extends Placed {
   readonly type: "home-room";
   readonly key: string;
   readonly card: RoomCard;
@@ -57,7 +66,7 @@ export interface HomeRoomCardItem {
   readonly cardGroupPosition: ThreadListCardGroupPosition;
 }
 
-export interface HomeRoomSeatItem {
+export interface HomeRoomSeatItem extends Placed {
   readonly type: "home-room-seat";
   readonly key: string;
   readonly seat: RoomCardSeat;
@@ -69,24 +78,71 @@ export interface HomeRoomSeatItem {
   readonly cardGroupPosition: ThreadListCardGroupPosition;
 }
 
-export type HomeListRowItem =
-  | HybridThreadListRowItem
+/** Stands over the conversations of every workspace that wait for the user. */
+export interface HomeWaitingHeadingItem {
+  readonly type: "home-waiting";
+  readonly key: "home-waiting";
+}
+
+export interface HomeWorkspaceHeadingItem {
+  readonly type: "home-workspace";
+  readonly key: string;
+  readonly workspaceKey: string;
+  readonly title: string;
+  readonly first: boolean;
+  /** Null where the workspace is all the list shows, so it stays open. */
+  readonly expanded: boolean | null;
+  readonly total: number;
+  readonly running: number;
+}
+
+export interface HomeWorkspaceMoreItem {
+  readonly type: "home-workspace-more";
+  readonly key: string;
+  readonly workspaceKey: string;
+  /** 0 where every conversation is shown and the row hides some again. */
+  readonly hidden: number;
+  readonly cardGroupPosition: ThreadListCardGroupPosition;
+}
+
+/** Rows only a home list has. */
+export type HomeGroupItem =
   | HomeSectionHeaderItem
   | HomeRoomCardItem
-  | HomeRoomSeatItem;
+  | HomeRoomSeatItem
+  | HomeWaitingHeadingItem
+  | HomeWorkspaceHeadingItem
+  | HomeWorkspaceMoreItem;
+
+export type HomeThreadRowItem = ThreadListThreadRow & Placed;
+type HomePendingRowItem = Extract<HybridThreadListRowItem, { type: "list-pending" }> & Placed;
+
+export type HomeListRowItem =
+  | Exclude<HybridThreadListRowItem, { type: "list-thread" | "list-pending" }>
+  | HomeThreadRowItem
+  | HomePendingRowItem
+  | HomeGroupItem;
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 const threadKey = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
 
-export function isHomeGroupItem(
-  item: HomeListRowItem,
-): item is HomeSectionHeaderItem | HomeRoomCardItem | HomeRoomSeatItem {
-  return (
-    item.type === "home-section" || item.type === "home-room" || item.type === "home-room-seat"
-  );
+const HOME_GROUP_TYPES: ReadonlySet<string> = new Set<HomeGroupItem["type"]>([
+  "home-section",
+  "home-room",
+  "home-room-seat",
+  "home-waiting",
+  "home-workspace",
+  "home-workspace-more",
+]);
+
+export function isHomeGroupItem(item: HomeListRowItem): item is HomeGroupItem {
+  return HOME_GROUP_TYPES.has(item.type);
 }
 
+const placeOf = (item: HomeListRowItem) => ("place" in item ? item.place : undefined);
+
 export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRowItem): boolean {
+  if (!threadRowPlacesAreEqual(placeOf(previous), placeOf(item))) return false;
   if (!isHomeGroupItem(previous) && !isHomeGroupItem(item)) {
     return hybridThreadListRowsAreEqual(previous, item);
   }
@@ -111,6 +167,19 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
       previous.seat.projectTitle === item.seat.projectTitle
     );
   }
+  if (previous.type === "home-workspace" && item.type === "home-workspace") {
+    return (
+      previous.title === item.title &&
+      previous.first === item.first &&
+      previous.expanded === item.expanded &&
+      previous.total === item.total &&
+      previous.running === item.running
+    );
+  }
+  if (previous.type === "home-workspace-more" && item.type === "home-workspace-more") {
+    return previous.hidden === item.hidden && previous.cardGroupPosition === item.cardGroupPosition;
+  }
+  if (previous.type === "home-waiting") return item.type === "home-waiting";
   return (
     previous.type === "home-section" &&
     item.type === "home-section" &&

@@ -99,6 +99,9 @@ export interface HomeOverview {
 
 const RUNNING_STATUSES: ReadonlySet<string> = new Set(["preparing", "working", "waiting"]);
 
+export const homeThreadRuns = (thread: EnvironmentThreadShell): boolean =>
+  RUNNING_STATUSES.has(resolveThreadListStatus(thread));
+
 /** What the thread asks of the user, a finished plan included. */
 export function homeRequest(thread: EnvironmentThreadShell): HomeRequestKind | null {
   const request = resolveThreadRequest(thread);
@@ -111,7 +114,7 @@ export function homeRequest(thread: EnvironmentThreadShell): HomeRequestKind | n
     : null;
 }
 
-function waitingSinceMs(thread: EnvironmentThreadShell): number | null {
+export function waitingSinceMs(thread: EnvironmentThreadShell): number | null {
   const request = thread.source.pendingRuntimeRequest;
   if (request) return DateTime.toEpochMillis(request.createdAt);
   return toSortableTimestamp(
@@ -440,7 +443,7 @@ export function homeResultSeenAt(thread: EnvironmentThreadShell): string {
 }
 
 /** Whether a thread asks for something the user did not put off. */
-function threadNeedsUser(thread: EnvironmentThreadShell, now: string): boolean {
+export function threadNeedsUser(thread: EnvironmentThreadShell, now: string): boolean {
   if (effectiveSnoozed(thread, { now })) return false;
   const request = homeRequest(thread);
   return request !== null && !(request === "plan" && thread.settledOverride === "settled");
@@ -449,43 +452,3 @@ function threadNeedsUser(thread: EnvironmentThreadShell, now: string): boolean {
 /** Whether a room member asks for something the user did not put off. Its tone leaves out plans. */
 export const seatNeedsUser = (seat: RoomCardSeat, now: string): boolean =>
   seat.thread === null ? seat.tone === "attention" : threadNeedsUser(seat.thread, now);
-
-const roomNeedsUser = (card: RoomCard, now: string): boolean =>
-  roomCardSeats(card).some((seat) => seatNeedsUser(seat, now));
-
-export type HomeConversation<T> =
-  | { readonly type: "room"; readonly card: RoomCard }
-  | { readonly type: "threads"; readonly item: T };
-
-/**
- * Rooms and threads as one list: those waiting on the user, then pinned ones in the order the
- * user gave them, then the latest activity. A thread group is one item with several threads.
- */
-export function mergeHomeConversations<
-  T extends { readonly threads: ReadonlyArray<EnvironmentThreadShell>; readonly pinned: boolean },
->(
-  cards: ReadonlyArray<RoomCard>,
-  items: ReadonlyArray<T>,
-  now: string,
-): ReadonlyArray<HomeConversation<T>> {
-  const ranked = [
-    ...cards.map((card) => ({
-      conversation: { type: "room" as const, card },
-      rank: roomNeedsUser(card, now) ? 0 : 2,
-      activityMs: card.latestActivityMs,
-    })),
-    ...items.map((item) => ({
-      conversation: { type: "threads" as const, item },
-      rank: item.threads.some((thread) => threadNeedsUser(thread, now)) ? 0 : item.pinned ? 1 : 2,
-      activityMs: Math.max(
-        0,
-        ...item.threads.map(
-          (thread) => toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? undefined) ?? 0,
-        ),
-      ),
-    })),
-  ];
-  return ranked
-    .sort((a, b) => a.rank - b.rank || (a.rank === 1 ? 0 : newestFirst(a.activityMs, b.activityMs)))
-    .map((entry) => entry.conversation);
-}

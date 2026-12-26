@@ -442,6 +442,7 @@ vi.mock("../../state/entities", () => ({
   useThreadShells: () => mocks.threadShells,
 }));
 
+vi.mock("./useTaskWorkspace", () => ({ useTaskWorkspace: () => () => null }));
 vi.mock("../../state/projects", () => ({
   projectEnvironment: { openScratch: { label: "openScratch" } },
 }));

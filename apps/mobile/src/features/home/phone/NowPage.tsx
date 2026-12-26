@@ -9,12 +9,11 @@ import {
   formatElapsedDurationLabel,
   formatRelativeTimeLabel,
 } from "@t3tools/client-runtime/relative-time";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useEffect, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { ScrollView, View, type ScrollViewInstance } from "react-native";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 
 import { useReduceMotionEnabled } from "../../../lib/appState";
@@ -34,9 +33,15 @@ import { landFrom, REFLOW, slideIn } from "../../../components/phone/motion";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { PressMorph } from "../../../components/phone/PressMorph";
 import { ROW_GAP, usePhoneColors } from "../../../components/phone/phoneTheme";
+import type { WorkspaceNames } from "../../../state/workspaces";
+import { WorkspaceIcon } from "../../../components/phone/WorkspaceIcon";
+import type { PageScroller } from "./ChatsPage";
+import type { HomeEntry } from "./homeEntryDetail";
+import { useHeldWhileTouched } from "./useHeldWhileTouched";
 import type { HomeRequests } from "./useHomeRequests";
 
 const PAGE_ROWS = 20;
+const ROW_ICON = 36;
 /** How long a running thread says that the user just let it go on. */
 const JUST_NOW_MS = 120_000;
 
@@ -51,7 +56,9 @@ export interface NowPageProps {
   readonly machineName: (environmentId: EnvironmentId) => string;
   readonly machineLink: (environmentId: EnvironmentId) => HomeEnvironmentLink;
   readonly machineCount: number;
-  readonly projectName: (thread: EnvironmentThreadShell) => string | null;
+  readonly names: WorkspaceNames;
+  /** The workspace an entry belongs to, by the key every page uses. */
+  readonly workspaceOf: (entry: HomeEntry | PendingQueuedTask) => string;
   readonly nowMs: number;
   /** The side this tab came from, or null when it was simply there. */
   readonly arrival: 1 | -1 | null;
@@ -59,7 +66,8 @@ export interface NowPageProps {
   /** The task just sent from the sheet, `env:thread`. */
   readonly launchedKey: string | null;
   readonly paddingBottom: number;
-  readonly onOpen: (entry: HomeWaitingEntry | HomeRunningEntry | HomeFinishedEntry) => void;
+  readonly scrollerRef: Ref<PageScroller>;
+  readonly onOpen: (entry: HomeEntry) => void;
   readonly onOpenUnsent: (task: PendingQueuedTask) => void;
   readonly onOpenEnvironments: () => void;
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
@@ -75,24 +83,54 @@ export function NowPage(props: NowPageProps) {
     const timer = setTimeout(() => setArrived(true), 0);
     return () => clearTimeout(timer);
   }, []);
+  const { environmentId, overview, requests } = props;
+  const scroller = useRef<ScrollViewInstance>(null);
+  useImperativeHandle(
+    props.scrollerRef,
+    () => ({ toTop: () => scroller.current?.scrollTo({ y: 0, animated: true }) }),
+    [],
+  );
+  const current = {
+    environmentId,
+    overview,
+    cardKeys: new Set(
+      overview.waiting.flatMap(({ key }) => (requests.requests.has(key) ? [key] : [])),
+    ),
+  };
+  const held = useHeldWhileTouched(current);
+  const shown = held.value.environmentId === environmentId ? held.value : current;
   return (
     <ScrollView
+      ref={scroller}
+      {...held.touchProps}
+      {...held.scrollProps}
+      scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: props.paddingBottom }}
     >
       {/* Keyed by machine: the page moves as a whole then, so its rows neither arrive nor leave. */}
       <LayoutAnimationConfig key={props.environmentId ?? "all"} skipExiting skipEntering={arrived}>
         <View>
-          <NowContent {...props} arrival={arrived ? null : props.arrival} />
+          <NowContent
+            {...props}
+            overview={shown.overview}
+            cardKeys={shown.cardKeys}
+            arrival={arrived ? null : props.arrival}
+          />
         </View>
       </LayoutAnimationConfig>
     </ScrollView>
   );
 }
 
-function NowContent(props: NowPageProps) {
+function NowContent(
+  props: NowPageProps & {
+    /** What waits and can be answered right here. */
+    readonly cardKeys: ReadonlySet<string>;
+  },
+) {
   const gt = useGT();
-  const { arrival, overview, requests } = props;
+  const { arrival, cardKeys, names, overview, requests, workspaceOf } = props;
   const results = overview.finished;
   const still = useReduceMotionEnabled();
   const [limits, setLimits] = useState({
@@ -102,8 +140,7 @@ function NowContent(props: NowPageProps) {
   });
   const slide = (index: number) =>
     arrival === null || still ? undefined : slideIn(arrival, index);
-  const cards = overview.waiting.filter((entry) => requests.requests.has(entry.key));
-  const cardKeys = new Set(cards.map((entry) => entry.key));
+  const cards = overview.waiting.filter((entry) => cardKeys.has(entry.key));
   const others = overview.waiting.filter((entry) => !cardKeys.has(entry.key));
   const rest = others.slice(0, limits.waiting);
   const hiddenWaiting = others.length - rest.length;
@@ -116,6 +153,15 @@ function NowContent(props: NowPageProps) {
   const runningFrom = 1 + cards.length + rest.length;
   const resultsFrom = runningFrom + 1 + unsent.length + running.length;
   const showsMachine = props.environmentId === null && props.machineCount > 1;
+  const placeOf = (entry: HomeEntry | PendingQueuedTask) => {
+    const workspaceKey = workspaceOf(entry);
+    const title = names.titleOf(workspaceKey);
+    const machine = names.machineOf(workspaceKey, entry.environmentId);
+    return {
+      leading: <WorkspaceIcon workspaceKey={workspaceKey} title={title} size={ROW_ICON} />,
+      overline: [machine, title].filter(Boolean).join(" · "),
+    };
+  };
   return (
     <>
       <Animated.View layout={REFLOW} entering={slide(0)}>
@@ -126,6 +172,7 @@ function NowContent(props: NowPageProps) {
           key={entry.key}
           entry={entry}
           requests={requests}
+          workspace={names.titleOf(workspaceOf(entry))}
           machineName={props.machineName}
           machineLink={props.machineLink}
           showsMachine={showsMachine}
@@ -146,7 +193,12 @@ function NowContent(props: NowPageProps) {
               entry={entry}
               first={index === 0}
               last={index === rest.length - 1}
-              machine={showsMachine ? props.machineName(entry.environmentId) : null}
+              overline={[
+                showsMachine ? props.machineName(entry.environmentId) : null,
+                names.titleOf(workspaceOf(entry)),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
               nowMs={props.nowMs}
               onPress={() => props.onOpen(entry)}
             />
@@ -168,6 +220,7 @@ function NowContent(props: NowPageProps) {
             {unsent.map((task, index) => (
               <PhoneRow
                 key={task.key}
+                {...placeOf(task)}
                 title={task.title}
                 detail={
                   props.machineLink(task.environmentId) === "live"
@@ -183,9 +236,9 @@ function NowContent(props: NowPageProps) {
             {running.map((entry, index) => (
               <RunningRow
                 key={entry.key}
+                {...placeOf(entry)}
                 entry={entry}
                 nodded={props.nowMs - (requests.nods.get(entry.key) ?? 0) < JUST_NOW_MS}
-                project={props.projectName(entry.thread)}
                 nowMs={props.nowMs}
                 first={index === 0 && unsent.length === 0}
                 last={index === running.length - 1}
@@ -216,6 +269,7 @@ function NowContent(props: NowPageProps) {
             {shownResults.map((entry, index) => (
               <ResultRow
                 key={`${entry.key}:${entry.finishedMs}`}
+                {...placeOf(entry)}
                 entry={entry}
                 leaving={props.leaving.has(entry.key)}
                 nowMs={props.nowMs}
@@ -332,18 +386,19 @@ function Hero(props: NowPageProps) {
 
 function WaitingRow(props: {
   readonly entry: HomeWaitingEntry;
-  readonly machine: string | null;
+  readonly overline: string;
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
   readonly onPress: () => void;
 }) {
   const { entry } = props;
-  const line = useWaitingLine(entryName(entry), props.machine, entry.sinceMs, props.nowMs);
+  const line = useWaitingLine(entryName(entry), entry.sinceMs, props.nowMs);
   const asks = useWaitingQuestion(entry.request);
   return (
     <PhoneRow
       tone="accent"
+      overline={props.overline}
       title={line}
       detail={entry.thread?.source.replySummary ?? asks}
       first={props.first}
@@ -355,8 +410,9 @@ function WaitingRow(props: {
 
 function RunningRow(props: {
   readonly entry: HomeRunningEntry;
+  readonly leading: ReactNode;
+  readonly overline: string;
   readonly nodded: boolean;
-  readonly project: string | null;
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
@@ -366,7 +422,7 @@ function RunningRow(props: {
   const gt = useGT();
   const m = useMessages();
   const colors = usePhoneColors();
-  const { entry, project } = props;
+  const { entry, overline } = props;
   const { thread } = entry;
   const { replySummary } = thread.source;
   // The answer is from before this run, so it must not read as what the run came to.
@@ -374,7 +430,7 @@ function RunningRow(props: {
     ? gt`You just said yes, it is on it`
     : replySummary
       ? gt`Last time: ${{ answer: replySummary }}`
-      : (project ?? gt`On it`);
+      : gt`On it`;
   const detail = [entry.room?.title, line].filter(Boolean).join(" · ");
   const time =
     entry.startedMs === null
@@ -382,12 +438,14 @@ function RunningRow(props: {
       : formatElapsedDurationLabel(new Date(entry.startedMs).toISOString(), props.nowMs, m);
   return (
     <PhoneRow
+      leading={props.leading}
+      overline={overline}
       title={thread.title}
       detail={detail}
       first={props.first}
       last={props.last}
       entering={props.entering}
-      accessibilityLabel={[thread.title, detail, time].join(", ")}
+      accessibilityLabel={[overline, thread.title, detail, time].join(", ")}
       onPress={props.onPress}
       trailing={
         <>
@@ -402,6 +460,8 @@ function RunningRow(props: {
 }
 
 function ResultRow(props: {
+  readonly leading: ReactNode;
+  readonly overline: string;
   readonly entry: HomeFinishedEntry;
   readonly leaving: boolean;
   readonly nowMs: number;
@@ -424,6 +484,8 @@ function ResultRow(props: {
   return (
     <PhoneRow
       tone="tertiary"
+      leading={props.leading}
+      overline={props.overline}
       title={entry.thread.title}
       detail={[entry.room?.title, line, ago].filter(Boolean).join(" · ")}
       first={props.first}
