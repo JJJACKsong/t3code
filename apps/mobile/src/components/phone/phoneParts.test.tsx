@@ -1,0 +1,267 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
+import type { MenuAction } from "@react-native-menu/menu";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+
+const device = vi.hoisted(() => ({
+  phone: true,
+  dismissKeyboard: vi.fn(),
+  back: null as (() => boolean) | null,
+  springs: [] as unknown[],
+}));
+
+vi.mock("react-native", async () => {
+  const { useLayoutEffect, useRef } = await import("react");
+  interface Props {
+    readonly children?: ReactNode;
+    readonly accessibilityLabel?: string;
+    readonly disabled?: boolean;
+    readonly onPress?: () => void;
+    readonly onLayout?: (event: unknown) => void;
+    readonly ref?: { current: unknown };
+  }
+  const frame = { x: 0, y: 0, width: 300, height: 52 };
+  const View = (props: Props) => {
+    const onLayout = useRef(props.onLayout);
+    useLayoutEffect(() => {
+      if (props.ref) {
+        props.ref.current = {
+          measureInWindow: (report: (...sides: number[]) => void) =>
+            report(frame.x, frame.y, frame.width, frame.height),
+        };
+      }
+      onLayout.current?.({ nativeEvent: { layout: frame } });
+    }, [props.ref]);
+    return <div>{props.children}</div>;
+  };
+  return {
+    AccessibilityInfo: {},
+    ActivityIndicator: () => null,
+    Keyboard: { dismiss: device.dismissKeyboard },
+    Modal: ({ children }: Props) => <div>{children}</div>,
+    Platform: { OS: "android" },
+    Pressable: (props: Props) => (
+      <div role="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
+        <View ref={props.ref}>{props.children}</View>
+      </div>
+    ),
+    ScrollView: ({ children }: Props) => <div>{children}</div>,
+    StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+    Text: ({ children }: Props) => <span>{children}</span>,
+    TextInput: (props: { accessibilityLabel?: string; defaultValue?: string }) => (
+      <input aria-label={props.accessibilityLabel} defaultValue={props.defaultValue} />
+    ),
+    useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
+    View,
+  };
+});
+vi.mock("react-native-reanimated", async () => {
+  const { useState } = await import("react");
+  return {
+    default: { View: (await import("react-native")).View },
+    interpolate: () => 0,
+    useAnimatedStyle: () => ({}),
+    // A spring here never arrives, as one that is cut short does not.
+    useSharedValue: (initial: unknown) =>
+      useState(() => {
+        let value = initial;
+        return {
+          get: () => value,
+          set: (next: unknown) => {
+            device.springs.push(next);
+            value = 0.5;
+          },
+        };
+      })[0],
+    withSequence: () => "sequence",
+    withSpring: (target: number) => target,
+    withTiming: (target: number) => target,
+  };
+});
+vi.mock("react-native-gesture-handler", () => {
+  const Slot = ({ children }: { readonly children?: ReactNode }) => children;
+  return { GestureDetector: Slot, GestureHandlerRootView: Slot, ScrollView: Slot };
+});
+vi.mock("react-native-svg", () => ({ default: () => null, Path: () => null }));
+vi.mock("../../lib/useHoverGesture", () => ({ useHoverGesture: () => ({}) }));
+vi.mock("react-native-keyboard-controller", () => ({
+  useKeyboardState: (select: (state: object) => unknown) =>
+    select({ isVisible: true, height: 300 }),
+  useReanimatedKeyboardAnimation: () => ({ height: { get: () => 0 } }),
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock("uniwind", () => ({ useResolveClassNames: () => ({}) }));
+vi.mock("../../features/layout/useAndroidPhone", () => ({ useAndroidPhone: () => device.phone }));
+vi.mock("../../lib/backHandler", () => ({
+  useHardwareBack: (active: boolean, onBack: () => boolean) => {
+    if (active) device.back = onBack;
+  },
+}));
+vi.mock("./phoneTheme", () => ({
+  CONTROL_FONT_SCALE: 1.3,
+  DISMISS_SPRING: {},
+  FAST_SPRING: {},
+  ROW_GAP: 3,
+  SLOW_SPRING: {},
+  rowCorners: () => ({}),
+  tapHaptic: () => {},
+  usePhoneColors: () => ({ primary: "#000000", surface: "#ffffff", text: "#000000" }),
+  usePhoneTextSize: () => () => ({}),
+}));
+vi.mock("../../native/window-hinge-context", async () => ({
+  WindowHingeContext: (await import("react")).createContext(null),
+}));
+vi.mock("../ui/useAndroidControlSizing", () => ({
+  useAndroidControlSizing: () => ({ scale: 1, menuWidth: 250, menuItemHeight: 48 }),
+}));
+vi.mock("../ui/OverlayPortal", () => ({
+  OverlayPortal: ({ children }: { readonly children?: ReactNode }) => children,
+}));
+vi.mock("../ui/MenuPopup", () => ({
+  MenuPopup: (props: { readonly actions: ReadonlyArray<MenuAction> }) =>
+    props.actions.map((action) => <p key={action.title}>{action.title}</p>),
+}));
+vi.mock("../ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../ui/AppSymbol.android", () => ({ isAppSymbolName: () => false }));
+vi.mock("../ui/RadioIndicator", () => ({ RadioIndicator: () => null }));
+vi.mock("./SelectedCheck", () => ({ SelectedCheck: () => null }));
+vi.mock("./PhoneRow", () => ({ SectionTitle: () => null }));
+
+import { BranchNamingSettings } from "../../features/settings/components/BranchNamingSettings";
+import { AndroidAnchoredMenu } from "../ui/AndroidAnchoredMenu.android";
+import { PhoneChip } from "./PhoneChip";
+import { PhoneSheetLayer } from "./PhoneSheet";
+import { PhoneSnackbar } from "./PhoneSnackbar";
+
+let root: Root;
+let page: HTMLElement;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  device.phone = true;
+  device.back = null;
+  device.springs.length = 0;
+  device.dismissKeyboard.mockClear();
+  page = document.createElement("div");
+  document.body.append(page);
+  root = createRoot(page);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  page.remove();
+  vi.unstubAllGlobals();
+});
+
+const show = (node: ReactNode) => act(() => root.render(node));
+const press = (label: string) => {
+  const button = [...page.querySelectorAll<HTMLElement>("[role=button]")].findLast(
+    (candidate) =>
+      candidate.getAttribute("aria-label") === label || candidate.textContent === label,
+  );
+  if (!button) throw new Error(`No button "${label}"`);
+  act(() => button.click());
+};
+
+it("keeps what is typed in a settings row when the phone is unfolded and folded again", () => {
+  const settings = () => (
+    <BranchNamingSettings
+      mode="static"
+      prefix="old"
+      instructions=""
+      disabled={{ mode: false, prefix: false, instructions: false }}
+      onChange={() => {}}
+    />
+  );
+  show(settings());
+  const input = page.querySelector("input")!;
+  input.value = "typed";
+  for (const phone of [false, true]) {
+    device.phone = phone;
+    show(settings());
+    expect(page.querySelector("input")).toBe(input);
+    expect(input.value).toBe("typed");
+  }
+});
+
+const menu = () => (
+  <AndroidAnchoredMenu
+    title="Attach"
+    actions={[
+      { id: "photo", title: "Photo" },
+      { id: "more", title: "More kinds", subactions: [{ id: "scan", title: "Scan" }] },
+    ]}
+  >
+    {(open) => (
+      <div role="button" aria-label="Open" onClick={open}>
+        <input />
+      </div>
+    )}
+  </AndroidAnchoredMenu>
+);
+
+it("keeps an open submenu and its trigger when the phone is unfolded", () => {
+  show(menu());
+  const input = page.querySelector("input");
+  press("Open");
+  press("More kinds");
+  expect(page.textContent).toContain("Scan");
+
+  device.phone = false;
+  show(menu());
+  expect(page.textContent).toContain("Scan");
+  expect(page.textContent).not.toContain("Photo");
+  expect(page.querySelector("input")).toBe(input);
+});
+
+it("leaves the keyboard alone when a menu closes, and goes back one level at a time", () => {
+  show(menu());
+  press("Open");
+  press("More kinds");
+  act(() => void device.back!());
+  expect(page.textContent).toContain("Photo");
+  expect(page.textContent).not.toContain("Scan");
+
+  vi.useFakeTimers();
+  try {
+    act(() => void device.back!());
+    act(() => void vi.runAllTimers());
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(page.textContent).not.toContain("Photo");
+  expect(device.dismissKeyboard).not.toHaveBeenCalled();
+});
+
+it("closes the keyboard of a sheet that is typed into", () => {
+  const sheet = (open: boolean) => (
+    <PhoneSheetLayer open={open} label="Reply" closesKeyboard onClose={() => {}}>
+      <input />
+    </PhoneSheetLayer>
+  );
+  show(sheet(true));
+  expect(device.dismissKeyboard).not.toHaveBeenCalled();
+  show(sheet(false));
+  expect(device.dismissKeyboard).toHaveBeenCalledOnce();
+});
+
+it("tells the list how much room a message takes", () => {
+  const onHeight = vi.fn();
+  show(<PhoneSnackbar message="Update ready" onCollapsedHeightChange={onHeight} />);
+  expect(onHeight).toHaveBeenCalledExactlyOnceWith(52);
+});
+
+it("rounds a chip again when it is left before it finished turning square", () => {
+  const chip = (selected: boolean) => (
+    <PhoneChip label="All" selected={selected} onPress={() => {}} />
+  );
+  show(chip(false));
+  expect(device.springs).toEqual([]);
+  show(chip(true));
+  device.springs.length = 0;
+  show(chip(false));
+  expect(device.springs).toEqual([0]);
+});

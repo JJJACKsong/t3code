@@ -20,6 +20,8 @@ interface PhoneSheetProps {
   readonly onClose: () => void;
   /** The sheet has left the screen. */
   readonly onClosed?: () => void;
+  /** For a sheet that is typed into: its keyboard leaves along with it. */
+  readonly closesKeyboard?: boolean;
   readonly children: ReactNode;
 }
 
@@ -56,7 +58,7 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
-  const { open } = props;
+  const { closesKeyboard, open } = props;
   const leave = useEffectEvent(props.onClosed);
   const shown = useSharedValue(0);
   const height = useSharedValue(window.height);
@@ -67,11 +69,11 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
       shown.set(withSpring(1, SLOW_SPRING));
       return;
     }
-    Keyboard.dismiss();
+    if (closesKeyboard) Keyboard.dismiss();
     shown.set(withSpring(0, DISMISS_SPRING));
     const timer = setTimeout(leave, LEAVE_MS);
     return () => clearTimeout(timer);
-  }, [open, shown]);
+  }, [closesKeyboard, open, shown]);
   const scrim = useAnimatedStyle(() => ({ opacity: Math.min(1, Math.max(0, shown.get())) }));
   const card = useAnimatedStyle(() => {
     const progress = shown.get();

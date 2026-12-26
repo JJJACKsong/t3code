@@ -2,12 +2,15 @@ import { View } from "react-native";
 import type { ReactNode } from "react";
 
 import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
-import { PhoneState } from "../phone/PhoneState";
+import { cn } from "../../lib/cn";
+import { StateShape } from "../phone/StateShape";
+import { usePhoneTextSize } from "../phone/phoneTheme";
 import type { AppSymbolName } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
 import { Button } from "./Button";
 
-interface EmptyStateProps {
+/** What a page shows when it has nothing to list; phones lead with a shape. */
+export function EmptyState(props: {
   readonly title: string;
   readonly detail: string;
   readonly actionLabel?: string;
@@ -17,53 +20,63 @@ interface EmptyStateProps {
   /** Phones: what the shape above the words says. */
   readonly tone?: "empty" | "error";
   readonly icon?: AppSymbolName;
-}
-
-export function EmptyState(props: EmptyStateProps) {
-  return useAndroidPhone() ? (
-    <PhoneState {...props} card={props.variant !== "plain"} />
-  ) : (
-    <PlainEmptyState {...props} />
-  );
-}
-
-function PlainEmptyState(props: EmptyStateProps) {
-  if (props.variant === "plain") {
-    return (
-      <View className="items-center px-8 py-8">
-        <Text textRole="title" className="text-center font-t3-bold text-foreground">
-          {props.title}
-        </Text>
-        <Text
-          textRole="body"
-          className="mt-2 text-center font-sans leading-normal text-foreground-muted"
-        >
-          {props.detail}
-        </Text>
-        {props.action ? (
-          <View className="mt-5">{props.action}</View>
-        ) : props.actionLabel && props.onAction ? (
-          <View className="mt-5">
-            <Button tone="primary" label={props.actionLabel} onPress={props.onAction} />
-          </View>
-        ) : null}
-      </View>
-    );
-  }
-
+}) {
+  const phone = useAndroidPhone();
+  const phoneText = usePhoneTextSize();
+  const plain = props.variant === "plain";
+  const centered = plain || phone;
   return (
-    <View className="rounded-[22px] border border-border bg-card p-5">
-      <Text textRole="headline" className="font-t3-bold text-foreground">
+    <View
+      className={cn(
+        centered && "items-center",
+        phone
+          ? !plain && "bg-grouped-card"
+          : plain
+            ? "px-8 py-8"
+            : "rounded-[22px] border border-border bg-card p-5",
+      )}
+      style={
+        phone
+          ? {
+              gap: 6,
+              paddingTop: 26,
+              paddingBottom: 30,
+              paddingHorizontal: 20,
+              borderRadius: plain ? 0 : 28,
+            }
+          : undefined
+      }
+    >
+      {phone ? (
+        <StateShape size={plain ? 84 : 64} error={props.tone === "error"} icon={props.icon} />
+      ) : null}
+      <Text
+        textRole={plain ? "title" : "headline"}
+        accessibilityRole={phone ? "header" : undefined}
+        className={cn("font-t3-bold text-foreground", centered && "text-center")}
+        style={phone ? [phoneText(20), { marginTop: 10 }] : undefined}
+      >
         {props.title}
       </Text>
-      <Text textRole="footnote" className="mt-2 font-sans leading-relaxed text-foreground-muted">
+      <Text
+        textRole={plain ? "body" : "footnote"}
+        className={cn(
+          "font-sans text-foreground-muted",
+          centered && "text-center",
+          !phone && (plain ? "mt-2 leading-normal" : "mt-2 leading-relaxed"),
+        )}
+        style={phone ? phoneText(14) : undefined}
+      >
         {props.detail}
       </Text>
-      {props.action ? (
-        <View className="mt-4 self-start">{props.action}</View>
-      ) : props.actionLabel && props.onAction ? (
-        <View className="mt-4 self-start">
-          <Button tone="primary" label={props.actionLabel} onPress={props.onAction} />
+      {props.action || (props.actionLabel && props.onAction) ? (
+        <View
+          className={phone ? "max-w-full" : plain ? "mt-5" : "mt-4 self-start"}
+          style={phone ? { marginTop: 14 } : undefined}
+        >
+          {props.action ?? (
+            <Button tone="primary" label={props.actionLabel!} onPress={props.onAction!} />
+          )}
         </View>
       ) : null}
     </View>

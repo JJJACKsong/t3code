@@ -11,29 +11,15 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
       accessibilityLabel={props.label}
       onPress={props.onPress}
       className={cn(
-        "min-h-14 min-w-14 flex-row items-center justify-center gap-2 rounded-2xl px-4",
-        props.tone === "primary" ? "bg-primary" : "bg-secondary",
+        "min-h-14 min-w-14 flex-row items-center justify-center gap-2 rounded-2xl bg-primary px-4",
         props.className,
       )}
       style={props.style}
     >
-      <SymbolView
-        name={props.icon}
-        size={24}
-        tintColorClassName={
-          props.tone === "primary" ? "accent-primary-foreground" : "accent-secondary-foreground"
-        }
-      />
-      {props.variant === "extended" && props.expanded !== false ? (
-        <AppText
-          textRole="footnote"
-          className={cn(
-            props.tone === "primary" ? "text-primary-foreground" : "text-secondary-foreground",
-          )}
-        >
-          {props.label}
-        </AppText>
-      ) : null}
+      <SymbolView name={props.icon} size={24} tintColorClassName="accent-primary-foreground" />
+      <AppText textRole="footnote" className="text-primary-foreground">
+        {props.label}
+      </AppText>
     </Pressable>
   );
 }

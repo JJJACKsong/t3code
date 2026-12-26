@@ -1071,8 +1071,6 @@ export function TaskboardScreen({
           }}
         >
           <FloatingActionButton
-            variant="extended"
-            tone="primary"
             icon="plus"
             label={gt({ context: "taskboard action" })`New`}
             onPress={() => {

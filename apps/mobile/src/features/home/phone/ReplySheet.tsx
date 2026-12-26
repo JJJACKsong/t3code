@@ -102,7 +102,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
             : null;
   const title = question?.question ?? gt`What should it do instead?`;
   return (
-    <PhoneSheet open={props.open} label={title} onClose={props.onClose}>
+    <PhoneSheet open={props.open} label={title} closesKeyboard onClose={props.onClose}>
       <SheetTitle>{title}</SheetTitle>
       <PhoneTextArea
         autoFocus

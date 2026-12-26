@@ -98,7 +98,8 @@ export function phoneThemeVariables(
   systemPalette: boolean,
 ): MobileThemeVariables {
   const colors = resolvePhoneColors(theme, systemPalette);
-  const { accent, card, onAccent, onPrimary, primary, raised, surface, text, textMuted } = colors;
+  const { accent, card, danger, onAccent, onPrimary, primary, raised, surface, text, textMuted } =
+    colors;
   const onAccentMuted = themeColorWithAlpha(onAccent, 0.82);
   return {
     ...theme,
@@ -144,6 +145,7 @@ export function phoneThemeVariables(
     "--color-secondary": raised,
     "--color-secondary-foreground": text,
     "--color-secondary-border": raised,
+    "--color-danger-foreground": danger,
     "--color-prominent-action": primary,
     "--color-prominent-action-foreground": onPrimary,
     "--color-update": accent,

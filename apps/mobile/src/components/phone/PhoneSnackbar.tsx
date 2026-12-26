@@ -12,6 +12,7 @@ import { tapHaptic, usePhoneColors } from "./phoneTheme";
 export function PhoneSnackbar(props: ToastProps) {
   const gt = useGT();
   const colors = usePhoneColors();
+  const { onCollapsedHeightChange } = props;
   const inverse = colors.surface;
   const link = themeColorWithContrast(colors.primary, colors.text, 4.5);
   const failed = props.tone === "danger" || props.tone === "warning";
@@ -21,6 +22,10 @@ export function PhoneSnackbar(props: ToastProps) {
       : props.message;
   return (
     <View
+      onLayout={
+        onCollapsedHeightChange &&
+        ((event) => onCollapsedHeightChange(event.nativeEvent.layout.height))
+      }
       style={{
         flexDirection: "row",
         alignItems: "center",

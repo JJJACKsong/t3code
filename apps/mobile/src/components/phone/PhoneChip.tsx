@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Pressable, View } from "react-native";
 import Animated, {
   interpolate,
@@ -31,9 +31,11 @@ export function PhoneChip(props: {
   const selected = props.selected === true;
   const shape = useSharedValue(selected ? 1 : 0);
   const scale = useSharedValue(1);
+  const aimedAt = useRef(selected);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs the pill's native shape when a tap or a swipe selects it
   useEffect(() => {
-    if ((shape.get() === 1) === selected) return;
+    if (aimedAt.current === selected) return;
+    aimedAt.current = selected;
     shape.set(withSpring(selected ? 1 : 0, FAST_SPRING));
     if (selected) {
       scale.set(withSequence(withTiming(0.88, { duration: 0 }), withSpring(1, FAST_SPRING)));
@@ -63,6 +65,7 @@ export function PhoneChip(props: {
     </>
   );
   const layout = {
+    minWidth: 48,
     minHeight: 36,
     flexDirection: "row",
     alignItems: "center",

@@ -266,13 +266,7 @@ export function ComponentCatalogScreen() {
             <Progress value={0.6} label="Example upload" />
             <Progress label="Connecting" />
             <View className="items-start">
-              <FloatingActionButton
-                label="New thread"
-                icon="plus"
-                variant="extended"
-                tone="primary"
-                onPress={() => setSheet(true)}
-              />
+              <FloatingActionButton label="New thread" icon="plus" onPress={() => setSheet(true)} />
             </View>
           </View>
         ) : null}

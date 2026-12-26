@@ -1,6 +1,6 @@
 import type { MenuAction, MenuComponentProps } from "@react-native-menu/menu";
 import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
-import { use, useRef, useState } from "react";
+import { use, useRef, useState, type RefObject } from "react";
 import type {
   AccessibilityProps,
   PressableProps,
@@ -26,16 +26,7 @@ import { MenuPopup } from "./MenuPopup";
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 6;
 
-// Freeze both snapshots at opening so keyboard and screen reflows cannot flip menu direction.
-type AnchorSnapshot = {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly keyboardWasVisible: boolean;
-};
-
-type OverlayFrame = {
+type WindowFrame = {
   readonly x: number;
   readonly y: number;
   readonly width: number;
@@ -154,105 +145,67 @@ function extractTriggerAccessibility(
   return acc;
 }
 
-export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
-  return useAndroidPhone() ? <SheetMenu {...props} /> : <PopupMenu {...props} />;
-}
-
 const pressEvent = (id: string) =>
   ({ nativeEvent: { event: id } }) as Parameters<
     NonNullable<MenuComponentProps["onPressAction"]>
   >[0];
 
-function SheetMenu(props: AndroidAnchoredMenuProps) {
-  const [menu, setMenu] = useState<{ readonly open: boolean; readonly inPage: boolean } | null>(
-    null,
-  );
-  const [path, setPath] = useState<readonly MenuAction[]>([]);
-  const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const close = () => setMenu((current) => current && { ...current, open: false });
-  const back = () => setPath((current) => current.slice(0, -1));
-  // A window of its own hears back itself.
-  useHardwareBack(menu?.open === true && menu.inPage, () => {
-    if (path.length > 0) back();
-    else close();
-    return true;
-  });
-  return (
-    <>
-      <MenuTrigger
-        menu={props}
-        onOpen={() => {
-          setPath([]);
-          setMenu({ open: true, inPage: keyboardVisible });
-        }}
-      />
-      {menu ? (
-        <PhoneMenu
-          open={menu.open}
-          inPage={menu.inPage}
-          title={props.title}
-          actions={props.actions}
-          parent={path[path.length - 1] ?? null}
-          onBack={back}
-          onClose={close}
-          onClosed={() => setMenu(null)}
-          onPress={(action) => {
-            if (action.subactions?.length) {
-              setPath((current) => [...current, action]);
-              return;
-            }
-            close();
-            if (action.id !== undefined) props.onPressAction?.(pressEvent(action.id));
-          }}
-        />
-      ) : null}
-    </>
-  );
-}
-
-function PopupMenu(props: AndroidAnchoredMenuProps) {
+/**
+ * A menu that hangs off its trigger, or on a phone a sheet. Both share the trigger and what is
+ * open, so a foldable changes size without closing the menu or remounting what the trigger holds.
+ */
+export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
+  const phone = useAndroidPhone();
   const { scale, menuWidth: desiredMenuWidth, menuItemHeight } = useAndroidControlSizing();
-  const [anchor, setAnchor] = useState<AnchorSnapshot | null>(null);
+  // A sheet that is no longer open stays until it has left the screen.
+  const [menu, setMenu] = useState<{
+    readonly open: boolean;
+    readonly keyboardWasVisible: boolean;
+  } | null>(null);
   const [path, setPath] = useState<readonly MenuAction[]>([]);
-  const [overlay, setOverlay] = useState<OverlayFrame | null>(null);
+  const [anchor, setAnchor] = useState<WindowFrame | null>(null);
+  const [overlay, setOverlay] = useState<WindowFrame | null>(null);
   const windowHinge = use(WindowHingeContext);
-  // State, not a ref: `open` reaches render-prop children, and the compiler
-  // bails out of the whole component when a ref might be read during render.
-  const [anchorNode, setAnchorNode] = useState<ViewInstance | null>(null);
+  const anchorRef = useRef<ViewInstance>(null);
   const overlayRef = useRef<ViewInstance>(null);
 
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
-  const close = () => {
+  const popupMenu = phone ? null : menu;
+  const inWindow = menu?.keyboardWasVisible === true;
+  const close = () => setMenu((current) => (phone && current ? { ...current, open: false } : null));
+  if (
+    popupMenu &&
+    // The in-window menu is pinned to the trigger's spot above the keyboard, which is stale once it hides.
+    (!popupMenu.open || (popupMenu.keyboardWasVisible && !keyboardVisible))
+  ) {
+    setMenu(null);
+  }
+  if (!popupMenu && (anchor || overlay)) {
     setAnchor(null);
-    setPath([]);
     setOverlay(null);
-  };
-  // The in-window menu is pinned to the trigger's spot above the keyboard, which is stale once it hides.
-  if (anchor?.keyboardWasVisible === true && !keyboardVisible) {
-    close();
   }
 
   const open = () => {
-    anchorNode?.measureInWindow((x, y, width, height) => {
-      setAnchor({ x, y, width, height, keyboardWasVisible: keyboardVisible });
-    });
+    setPath([]);
+    setMenu({ open: true, keyboardWasVisible: keyboardVisible });
   };
+  const back = () => setPath((current) => current.slice(0, -1));
 
-  const measureOverlay = () => {
+  const measure = () => {
+    // Kept from the first time, so keyboard and screen reflows cannot flip the menu's direction.
+    anchorRef.current?.measureInWindow((x, y, width, height) => {
+      setAnchor((current) => current ?? { x, y, width, height });
+    });
     overlayRef.current?.measureInWindow((x, y, width, height) => {
       setOverlay({ x, y, width, height });
     });
   };
 
-  // Only the in-window (keyboard) presentation needs this; the native popup
-  // handles back itself.
-  useHardwareBack(anchor?.keyboardWasVisible === true, () => {
-    if (path.length > 0) {
-      setPath((current) => current.slice(0, -1));
-    } else {
-      close();
-    }
+  // Only a menu in the page needs this; a window of its own hears back itself.
+  useHardwareBack(menu?.open === true && inWindow, () => {
+    if (path.length > 0) back();
+    else close();
     return true;
   });
 
@@ -296,20 +249,18 @@ function PopupMenu(props: AndroidAnchoredMenuProps) {
         });
 
   const onPressItem = (action: MenuAction) => {
-    if ((action.subactions?.length ?? 0) > 0) {
+    if (action.subactions?.length) {
       setPath((current) => [...current, action]);
       return;
     }
     close();
-    if (action.id !== undefined) {
-      props.onPressAction?.(pressEvent(action.id));
-    }
+    if (action.id !== undefined) props.onPressAction?.(pressEvent(action.id));
   };
 
   // The native popup is hosted on the trigger, so Compose re-places it whenever the trigger moves,
   // as a composer does when the keyboard rises or hides just after opening.
   const nativePopup =
-    local === null || anchor === null || anchor.keyboardWasVisible ? null : (
+    local === null || inWindow ? null : (
       <MenuPopup
         // Compose aligns to the trigger's start if it fits; hinge-safe triggers keep menus on their side.
         anchor={{
@@ -323,24 +274,37 @@ function PopupMenu(props: AndroidAnchoredMenuProps) {
         title={props.title}
         parent={parent}
         onPress={onPressItem}
-        onBack={() => setPath((current) => current.slice(0, -1))}
+        onBack={back}
         onClose={close}
       />
     );
 
   return (
     <>
-      <MenuTrigger menu={props} onOpen={open} onAnchor={setAnchorNode} popup={nativePopup} />
-      {anchor === null ? null : (
+      <MenuTrigger menu={props} onOpen={open} anchorRef={anchorRef} popup={nativePopup} />
+      {phone && menu ? (
+        <PhoneMenu
+          open={menu.open}
+          inPage={inWindow}
+          title={props.title}
+          actions={props.actions}
+          parent={parent}
+          onBack={back}
+          onClose={close}
+          onClosed={() => setMenu(null)}
+          onPress={onPressItem}
+        />
+      ) : null}
+      {popupMenu === null ? null : (
         <OverlayPortal>
           <View
             ref={overlayRef}
             collapsable={false}
             className="absolute inset-0"
-            onLayout={measureOverlay}
+            onLayout={measure}
           >
             <Pressable accessible={false} className="absolute inset-0" onPress={close} />
-            {local === null || !anchor.keyboardWasVisible ? null : (
+            {local === null || !inWindow ? null : (
               <View
                 // No entering animation: it freezes this frame before the Compose host reports its size.
                 className="absolute overflow-hidden bg-card-alt shadow-md"
@@ -368,7 +332,7 @@ function PopupMenu(props: AndroidAnchoredMenuProps) {
                     title={props.title}
                     parent={parent}
                     onPress={onPressItem}
-                    onBack={() => setPath((current) => current.slice(0, -1))}
+                    onBack={back}
                     onClose={close}
                   />
                 </ScrollView>
@@ -384,11 +348,11 @@ function PopupMenu(props: AndroidAnchoredMenuProps) {
 function MenuTrigger(props: {
   readonly menu: AndroidAnchoredMenuProps;
   readonly onOpen: () => void;
-  readonly onAnchor?: (node: ViewInstance | null) => void;
+  readonly anchorRef: RefObject<ViewInstance | null>;
   /** Drawn inside the trigger, so it moves along. */
   readonly popup?: ReactNode;
 }) {
-  const { menu, onAnchor, onOpen, popup } = props;
+  const { anchorRef, menu, onOpen, popup } = props;
   const triggerAccessibility =
     typeof menu.children === "function" ? {} : extractTriggerAccessibility(menu.children);
   const triggerLabel =
@@ -398,13 +362,13 @@ function MenuTrigger(props: {
   const triggerHitSlop = menu.hitSlop ?? triggerAccessibility.hitSlop;
 
   return typeof menu.children === "function" ? (
-    <View ref={onAnchor} collapsable={false} className={menu.className} style={menu.style}>
+    <View ref={anchorRef} collapsable={false} className={menu.className} style={menu.style}>
       {menu.children(onOpen)}
       {popup}
     </View>
   ) : (
     <Pressable
-      ref={onAnchor}
+      ref={anchorRef}
       accessibilityRole="button"
       accessibilityLabel={triggerLabel}
       accessibilityHint={triggerHint}

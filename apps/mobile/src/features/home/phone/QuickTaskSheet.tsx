@@ -16,6 +16,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { ComposerAttachmentStrip } from "../../../components/ComposerAttachmentStrip";
+import { useHardwareBack } from "../../../lib/backHandler";
 import { scopedProjectKey } from "../../../lib/scopedEntities";
 import { useProjectClone } from "../../../state/projectClones";
 import type { QueuedThreadMessage } from "../../../state/thread-outbox";
@@ -48,6 +49,7 @@ export function QuickTaskSheet(props: {
     <PhoneSheet
       open={props.open}
       label={gt({ context: "button, hands a new piece of work to an agent" })`New task`}
+      closesKeyboard
       onClose={props.onClose}
     >
       {task ? (
@@ -82,6 +84,11 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const chip = useSharedValue(1);
   const chipStyle = useAnimatedStyle(() => ({ transform: [{ scale: chip.get() }] }));
+
+  useHardwareBack(props.open && picking && project !== null, () => {
+    setPicking(false);
+    return true;
+  });
 
   if (picking || project === null) {
     const choices = pickableProjectGroups(flow.projectScopes).flatMap((scope) =>

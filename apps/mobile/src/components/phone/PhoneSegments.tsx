@@ -13,6 +13,7 @@ import { PhoneText } from "./PhoneText";
 import { FAST_SPRING, tapHaptic, usePhoneColors } from "./phoneTheme";
 
 const INNER = 8;
+const TOUCH_SIZE = 48;
 
 const corners = (shape: SharedValue<number>, start: number, end: number, round: number) => {
   "worklet";
@@ -60,6 +61,7 @@ function Segment(props: {
   const colors = usePhoneColors();
   const { height, option, selected } = props;
   const round = height / 2;
+  const reach = (TOUCH_SIZE - height) / 2;
   const start = props.first ? round : INNER;
   const end = props.last ? round : INNER;
   const shape = useSharedValue(selected ? 1 : 0);
@@ -76,7 +78,7 @@ function Segment(props: {
         {
           flexGrow: 1,
           flexShrink: 1,
-          overflow: "hidden",
+          minWidth: TOUCH_SIZE,
           backgroundColor: selected ? colors.primary : props.onCard ? colors.raised : colors.card,
         },
         morph,
@@ -86,6 +88,7 @@ function Segment(props: {
         accessibilityRole={props.role}
         accessibilityLabel={option.accessibilityLabel ?? option.label}
         accessibilityState={{ selected }}
+        hitSlop={{ top: reach, bottom: reach }}
         onPress={() => {
           tapHaptic();
           props.onPress();

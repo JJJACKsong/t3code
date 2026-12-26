@@ -8,7 +8,6 @@ import { usePhoneColors } from "./phoneTheme";
 
 export function PhoneFab(props: FloatingActionButtonProps) {
   const colors = usePhoneColors();
-  const labeled = props.variant === "extended" && props.expanded !== false;
   return (
     <View className={props.className} style={props.style}>
       <PressMorph
@@ -21,17 +20,14 @@ export function PhoneFab(props: FloatingActionButtonProps) {
         contentStyle={{
           flexDirection: "row",
           gap: 10,
-          minWidth: 60,
           minHeight: 60,
-          paddingHorizontal: labeled ? 20 : 0,
+          paddingHorizontal: 20,
         }}
       >
         <SymbolView name={props.icon} size={24} tintColor={colors.onTertiary} />
-        {labeled ? (
-          <PhoneText size={15} weight="bold" color={colors.onTertiary}>
-            {props.label}
-          </PhoneText>
-        ) : null}
+        <PhoneText size={15} weight="bold" color={colors.onTertiary}>
+          {props.label}
+        </PhoneText>
       </PressMorph>
     </View>
   );

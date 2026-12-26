@@ -41,8 +41,6 @@ export function HomeCatalogEmpty(props: {
             <FloatingActionButton
               label={gt`Add environment`}
               icon="plus"
-              variant="extended"
-              tone="primary"
               onPress={list.addConnection}
             />
           ) : undefined

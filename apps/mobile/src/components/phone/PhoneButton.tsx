@@ -28,11 +28,13 @@ export function PhoneButton(props: ButtonProps) {
       radius={compact ? 20 : 24}
       pressedRadius={compact ? 11 : 13}
       disabled={disabled}
+      {...(compact ? { hitSlop: { top: 4, bottom: 4 } } : {})}
       onPress={props.onPress}
       style={props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start", maxWidth: "100%" }}
       contentStyle={{
         flexDirection: "row",
         gap: 8,
+        minWidth: 48,
         minHeight: compact ? 40 : 48,
         paddingHorizontal: tone === "text" ? 14 : compact ? 16 : 22,
         paddingVertical: 6,

@@ -1,5 +1,11 @@
 import type { ReactNode } from "react";
-import { Pressable, type AccessibilityState, type StyleProp, type ViewStyle } from "react-native";
+import {
+  Pressable,
+  type AccessibilityState,
+  type Insets,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 
 import { tapHaptic } from "./phoneTheme";
@@ -19,6 +25,8 @@ export function PressMorph(props: {
   readonly disabled?: boolean;
   readonly style?: StyleProp<ViewStyle>;
   readonly contentStyle?: StyleProp<ViewStyle>;
+  /** How far the touch reaches past the drawn edges, for a control drawn smaller than 48. */
+  readonly hitSlop?: Insets;
   readonly testID?: string;
   readonly onPress: () => void;
   readonly children: ReactNode;
@@ -36,7 +44,11 @@ export function PressMorph(props: {
   return (
     <Animated.View
       style={[
-        { backgroundColor: props.backgroundColor, overflow: "hidden" },
+        {
+          backgroundColor: props.backgroundColor,
+          // Clipping the content would clip the touch as well.
+          overflow: props.hitSlop ? "visible" : "hidden",
+        },
         grow ? { flexBasis: 0, minWidth: 0 } : null,
         props.disabled ? { opacity: 0.5 } : null,
         props.style,
@@ -51,6 +63,7 @@ export function PressMorph(props: {
         accessibilityRole={props.accessibilityRole ?? "button"}
         accessibilityState={{ disabled: props.disabled === true, ...props.accessibilityState }}
         disabled={props.disabled}
+        hitSlop={props.hitSlop}
         onPressIn={press.onPressIn}
         onPressOut={press.onPressOut}
         onPress={() => {
