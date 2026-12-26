@@ -1718,6 +1718,7 @@ export async function settleRoomSend(key: string, id: string) {
     !ownsRoomSend(draft, id, draft.roomVersion)
   )
     return false;
+  markComposerDraftReset(key);
   updateComposerDrafts((current) => clearComposerDraftContentState(current, key));
   const cleared = appAtomRegistry.get(composerDraftsAtom)[key];
   try {
@@ -2687,7 +2688,7 @@ export function legacyRoomRecipient(draft: ComposerDraft) {
 }
 
 export function hasRoomDraftContent(draft: ComposerDraft) {
-  return draft.text.length > 0 || draft.attachments.length > 0 || draft.roomSend?.id != null;
+  return Boolean(draft.text.trim()) || draft.attachments.length > 0 || draft.roomSend?.id != null;
 }
 
 export function redirectLegacyRoomDraft(
@@ -2738,6 +2739,10 @@ export function redirectLegacyRoomDraft(
       key,
     );
   });
+  if (changed && destination) {
+    markComposerDraftReset(key);
+    markComposerDraftReset(destination);
+  }
   return changed;
 }
 

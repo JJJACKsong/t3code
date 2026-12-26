@@ -131,6 +131,7 @@ export function ComposerEditor({
   onContentSizeChange,
   onSubmit,
   contentInsetVertical = 0,
+  plainText = false,
   ...props
 }: ComposerEditorProps) {
   const messages = useMessages();
@@ -162,6 +163,7 @@ export function ComposerEditor({
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
   const chipTextColor = createNativeComposerTheme(theme).text;
   const tokensJson = useMemo(() => {
+    if (plainText) return "[]";
     return JSON.stringify(
       composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
         const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
@@ -210,6 +212,7 @@ export function ComposerEditor({
       }),
     );
   }, [
+    plainText,
     props.value,
     tokens,
     props.context,

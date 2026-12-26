@@ -1690,38 +1690,54 @@ function ThreadDetailBody(
         const seat = draft.roomSelection
           ? roomDestination(roomDetail?.seats ?? [], undefined, draft.roomSelection)
           : roomDetail?.seats.find((s) => s.seatId === recipient);
-        const name = seat?.name || seat?.handle || recipient || gt`Group lead`;
+        const name = seat?.name || seat?.handle || draft.roomSelection?.reply?.name;
+        const openRoomId =
+          roomDetail && !roomDetail.room.archivedAt ? roomDetail.room.id : undefined;
         const destination =
-          room && (!draft.roomSend || draft.roomSend.roomId === room.id)
-            ? roomChatKey(props.environmentId, room.id)
+          openRoomId && (!draft.roomSend || draft.roomSend.roomId === openRoomId)
+            ? roomChatKey(props.environmentId, openRoomId)
             : null;
-        Dialog.alert(gt`Group chat` + " · " + gt`Send to ${{ name }}`, draft.text, [
-          { text: gt`Cancel`, style: "cancel" },
-          ...(destination
-            ? [
-                {
-                  text: gt`Move` + " → " + gt`Group chat`,
-                  onPress: () => {
-                    if (scope.aborted) return;
-                    if (!redirectLegacyRoomDraft(key, draft, destination, seat))
+        Dialog.alert(
+          gt`Where should this draft go?`,
+          name
+            ? gt`You wrote this draft for ${{ name }} in the group chat. Group messages are now sent from the group chat page.`
+            : gt`You wrote this draft for the group chat. Group messages are now sent from the group chat page.`,
+          [
+            { text: gt`Cancel`, style: "cancel" },
+            ...(destination
+              ? [
+                  {
+                    text: gt`Move to group chat`,
+                    onPress: () => {
+                      if (scope.aborted) return;
+                      if (redirectLegacyRoomDraft(key, draft, destination, seat)) {
+                        openRoom();
+                        return;
+                      }
+                      if (!hasRoomDraftContent(getComposerDraftSnapshot(destination))) {
+                        Dialog.alert(
+                          gt`Could not move this draft`,
+                          gt`The recipient is no longer in the group chat. Your draft was kept.`,
+                        );
+                        return;
+                      }
                       Dialog.alert(
-                        gt`Group chat`,
-                        hasRoomDraftContent(getComposerDraftSnapshot(destination))
-                          ? gt`Both drafts are safe. Send or clear the group chat draft, then return here to move this draft.`
-                          : gt`Could not deliver to the target seat. Your draft was kept.`,
+                        gt`The group chat already has a draft`,
+                        gt`Both drafts are safe. Send or clear the group chat draft, then return here to move this draft.`,
                       );
-                    openRoom();
+                      openRoom();
+                    },
                   },
-                },
-              ]
-            : []),
-          {
-            text: gt`Move` + " → " + gt`Thread` + " · " + props.selectedThread.title,
-            onPress: () => {
-              if (!scope.aborted) redirectLegacyRoomDraft(key, draft, null);
+                ]
+              : []),
+            {
+              text: gt`Keep in this thread`,
+              onPress: () => {
+                if (!scope.aborted) redirectLegacyRoomDraft(key, draft, null);
+              },
             },
-          },
-        ]);
+          ],
+        );
         return null;
       }
     }

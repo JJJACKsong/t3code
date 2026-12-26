@@ -1901,7 +1901,8 @@ describe("mobile composer drafts", () => {
     expect(redirectLegacyRoomDraft(key, draft, group, seat)).toBe(false);
     expect(getComposerDraftSnapshot(group).text).toBe("existing");
     expect(getComposerDraftSnapshot(key)).toEqual(draft);
-    setComposerDraftText(group, "");
+    // The recipient chosen for the group chat, or stray whitespace, is not a draft to protect.
+    setComposerDraftText(group, " \n");
     expect(redirectLegacyRoomDraft(key, draft, group, seat)).toBe(true);
     expect(getComposerDraftSnapshot(group)).toMatchObject({
       text: "private",

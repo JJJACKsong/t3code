@@ -102,9 +102,9 @@ function pushOntoShownDetail(
   if (action.type !== "PUSH") return undefined;
   const { name, params } = action.payload as { readonly name: string; readonly params?: object };
   if (name === "RoomChat") {
+    // Return to the group below, or going between a group and its members would grow the stack.
     const index = state.routes.findLastIndex(
-      (route, i) =>
-        i <= state.index &&
+      (route) =>
         route.key !== nativelyPoppingRoute &&
         showsDetail(route, { name, params } as WorkspaceDetail),
     );

@@ -1,6 +1,3 @@
-import { replaceTextSelection } from "@t3tools/client-runtime/text-paste";
-import { ComposerEditor, type ComposerEditorHandle } from "../../native/T3ComposerEditor";
-import { useSubmitAfterNativeImages } from "../threads/useSubmitAfterNativeImages";
 import { useAtomValue } from "@effect/atom-react";
 import {
   roomOfflineMessage,
@@ -25,8 +22,14 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSeatView, ProjectRoomSnapshot } from "@t3tools/contracts/room";
 import * as Clipboard from "expo-clipboard";
 import { useNavigation } from "@react-navigation/native";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
+import { useComposerTextStyle } from "../../components/ComposerSurface";
+import { ComposerEditor, type ComposerEditorHandle } from "../../native/T3ComposerEditor";
 import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
+import { useSubmitAfterNativeImages } from "../threads/useSubmitAfterNativeImages";
+import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { environmentServerConfigsAtom } from "../../state/server";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -42,15 +45,19 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   composerDraftsLoadedAtom,
   getComposerDraftSnapshot,
+  insertComposerDraftText,
   rememberComposerDraftSelection,
-  useComposerDraftResetGeneration,
   removeComposerDraftAttachment,
   sendRoomDraft,
   setComposerDraftText,
   setRoomSelection,
   useComposerDraft,
+  useComposerDraftResetGeneration,
+  useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
 import { SeatIdentity } from "./RoomSeats";
+
+const EDITOR_INSET = 8;
 
 export function RoomChatComposer(props: {
   preview: (source: FilePreviewSource) => void;
@@ -72,8 +79,19 @@ export function RoomChatComposer(props: {
   const loaded = useAtomValue(composerDraftsLoadedAtom);
   const send = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const input = useRef<ComposerEditorHandle>(null);
-  const [height, setHeight] = useState(24);
+  const [contentHeight, setContentHeight] = useState(0);
+  const bodyText = useComposerTextRole();
+  const textStyle = useComposerTextStyle(bodyText);
+  const editorHeight = Math.max(
+    bodyText.lineHeight,
+    Math.min(bodyText.lineHeight * 4, draft.text ? contentHeight : 0),
+  );
+  const preferences = useAtomValue(mobilePreferencesAtom);
   const readResetGeneration = useComposerDraftResetGeneration(key);
+  const caret = useComposerDraftSelection(key, draft.text) ?? {
+    start: draft.text.length,
+    end: draft.text.length,
+  };
   const { picker, setPicker } = props;
   const sending = useSyncExternalStore(subscribeRoomSends, () => isRoomSending(key));
   const lead = seats.find(
@@ -102,17 +120,35 @@ export function RoomChatComposer(props: {
   });
   const state = roomAttachmentState(draft.attachments, host);
   const canSubmit = state === "ready" && (attachments || Boolean(draft.text.trim()));
+  const paste = useSubmitAfterNativeImages({
+    draftKey: key,
+    readResetGeneration,
+    blocked: locked,
+    onPasteImages: actions.onNativePasteImages,
+    onSubmit: () => void submit(),
+  });
   const submit = async () => {
-    if (isRoomSending(key) || !target || blocked || locked || !props.enabled || !canSubmit) return;
-    if (!draft.roomSend)
+    if (isRoomSending(key) || !target || blocked || locked || !props.enabled) return;
+    // Native can accept a paste before the render that disables Send.
+    if (paste.deferSend()) return;
+    // The tap itself can commit an input method's text that JS has not received yet.
+    const flushed = await input.current?.flushPendingInput();
+    if (!flushed || isRoomSending(key) || paste.deferSend()) return;
+    const latest = getComposerDraftSnapshot(key);
+    const hasAttachments = latest.attachments.length > 0;
+    if (roomAttachmentState(latest.attachments, host) !== "ready") return;
+    if (!hasAttachments && !latest.text.trim()) return;
+    if (!latest.roomSend)
       setRoomSelection(key, {
-        ...(selection ?? { recipient: roomAddress(target) }),
+        ...(latest.roomSelection ?? { recipient: roomAddress(target) }),
         afterSeq: detail.latestSeq,
       });
     const pending = {
-      text: roomDraftBody(draft.text, selection ?? {}),
+      text: roomDraftBody(latest.text, latest.roomSelection ?? {}),
       handle: target.handle,
-      after: draft.roomSend ? (selection?.afterSeq ?? detail.latestSeq) : detail.latestSeq,
+      after: latest.roomSend
+        ? (latest.roomSelection?.afterSeq ?? detail.latestSeq)
+        : detail.latestSeq,
     };
     props.outgoing(pending);
     try {
@@ -133,22 +169,14 @@ export function RoomChatComposer(props: {
       });
     } catch (error) {
       const id = getComposerDraftSnapshot(key).roomSend?.id;
-      if (id && attachments) setFailure({ id, message: m(roomAttachmentFailure(error)) });
+      if (id && hasAttachments) setFailure({ id, message: m(roomAttachmentFailure(error)) });
       props.outgoing(null);
     }
   };
-  const paste = useSubmitAfterNativeImages({
-    draftKey: key,
-    readResetGeneration,
-    blocked: locked || !props.enabled || Boolean(blocked),
-    onPasteImages: actions.onNativePasteImages,
-    onSubmit: () => void submit(),
-  });
-  const changeText = (text: string) => {
-    if (locked || isRoomSending(key)) return;
-    if (text && !selection && lead && !draft.roomSend)
+  const editable = () => !locked && !isRoomSending(key);
+  const pinLead = () => {
+    if (!selection && lead && !draft.roomSend)
       setRoomSelection(key, { recipient: roomAddress(lead) });
-    setComposerDraftText(key, text);
   };
   const source =
     item && item.type !== "system_line"
@@ -240,36 +268,50 @@ export function RoomChatComposer(props: {
               : gt`Delivery unconfirmed. Retry this message.`}
         </AppText>
       ) : null}
-      <View className="rounded-xl bg-card-alt px-3 py-2">
+      <View className="rounded-xl bg-card-alt px-3">
         <ComposerEditor
           ref={input}
+          plainText
           multiline
-          editable={!locked}
+          readOnly={locked}
           value={draft.text}
+          selection={caret}
           placeholder={gt`Message ${{ name: label }}`}
-          style={{ height }}
-          onContentSizeChange={({ height }) =>
-            setHeight(Math.max(24, Math.min(96, Math.ceil(height))))
-          }
+          contentInsetVertical={EDITOR_INSET}
+          textStyle={textStyle}
+          style={{ height: Math.ceil(editorHeight) + EDITOR_INSET * 2 }}
+          onContentSizeChange={(size) => setContentHeight(size.height)}
           readResetGeneration={readResetGeneration}
-          onChangeText={changeText}
+          enterBehavior={
+            AsyncResult.isSuccess(preferences) ? preferences.value.composerEnterBehavior : undefined
+          }
+          onSubmit={() => void submit()}
+          onChangeText={(text) => {
+            if (!editable()) return;
+            if (text) pinLead();
+            setComposerDraftText(key, text);
+          }}
           onSelectionChange={(range) =>
             rememberComposerDraftSelection(key, getComposerDraftSnapshot(key).text, range)
           }
           onPasteImagesPending={paste.imagesPending}
           onPasteImages={(uris) => {
-            if (!locked && !isRoomSending(key)) void paste.pasteImages(uris);
+            if (editable()) void paste.pasteImages(uris);
           }}
           onPasteText={
             config?.environment.capabilities.fileAttachments
               ? (event) => {
-                  if (locked || isRoomSending(key)) return;
+                  if (!editable()) return;
                   const finish = paste.beginTextPaste();
                   void actions.onNativePasteText(event).then(finish, () => finish(false));
                 }
               : undefined
           }
-          onPasteContext={(event) => changeText(replaceTextSelection(event).value)}
+          onPasteContext={({ value, text, selection }) => {
+            if (!editable()) return;
+            pinLead();
+            insertComposerDraftText(key, text, { text: value, ...selection });
+          }}
         />
       </View>
       <View className="flex-row items-center justify-between gap-2">
@@ -302,9 +344,7 @@ export function RoomChatComposer(props: {
             paste.pendingText > 0
           }
           label={sending ? gt`Sending…` : draft.roomSend ? gt`Retry` : gt`Send`}
-          onPress={() => {
-            if (!paste.deferSend()) void submit();
-          }}
+          onPress={() => void submit()}
         />
       </View>
       {picker || item ? (

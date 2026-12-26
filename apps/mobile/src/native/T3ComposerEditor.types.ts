@@ -48,6 +48,8 @@ export interface ComposerEditorProps {
   >;
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;
   readonly selection?: ComposerEditorSelection;
+  /** Shows `@name` and `$name` as typed. A group chat addresses members, not files and skills. */
+  readonly plainText?: boolean;
   readonly placeholder?: string;
   /** Follows the placeholder, dimmed; the placeholder then wraps to show whole. */
   readonly placeholderHint?: string;
