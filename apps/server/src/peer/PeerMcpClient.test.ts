@@ -1,3 +1,4 @@
+import { peerAttachmentFailure } from "../room/RoomAttachmentFailure.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -406,4 +407,31 @@ it.effect(
         }
       }
     }),
+);
+
+it.effect("keeps attachment claims for ambiguous JSON-RPC errors only", () =>
+  Effect.gen(function* () {
+    for (const code of [-32603, -32000, -32601, -32602]) {
+      const probe = yield* probeThrough(
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ error: { code, message: "RPC failed" } }), {
+                headers: { "mcp-session-id": "session", "content-type": "application/json" },
+              }),
+            ),
+          ),
+        ),
+      );
+      const failed = yield* Effect.flip(probe);
+      expect(failed.code).toBe("invalid_request");
+      const claim = { keep: true };
+      const unknown = code === -32603 || code === -32000;
+      expect(peerAttachmentFailure(failed, claim).attachmentFailure).toBe(
+        unknown ? "unconfirmed" : "rejected",
+      );
+      expect(claim.keep).toBe(unknown);
+    }
+  }),
 );

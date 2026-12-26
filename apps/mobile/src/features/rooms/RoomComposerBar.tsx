@@ -33,7 +33,8 @@ export function RoomComposerBar(props: {
       onPress={props.onOpenInbox}
     />
   );
-  const showsRecipients = props.detail !== null && props.seats.length > 1;
+  const showsRecipients =
+    props.detail !== null && (props.seats.length > 1 || props.selectedSeatId !== null);
   const inline = showsRecipients && !layout.usesSplitView;
   return (
     <>

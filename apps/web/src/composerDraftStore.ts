@@ -1,7 +1,12 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { randomUUID } from "./lib/utils";
-import { RoomSendAttempt, ownsRoomSend, editRoomDraft } from "@t3tools/client-runtime/room-inbox";
+import {
+  RoomDraftSend,
+  type RoomSendAttempt,
+  ownsRoomSend,
+  editRoomDraft,
+} from "@t3tools/client-runtime/room-inbox";
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -497,7 +502,7 @@ const RoomDraftReply = Schema.Struct({
   name: Schema.String,
   quote: Schema.String,
 });
-const isRoomSendAttempt = Schema.is(RoomSendAttempt);
+const isRoomDraftSend = Schema.is(RoomDraftSend);
 const isRoomDraftReply = Schema.is(RoomDraftReply);
 const PersistedComposerThreadDraftState = Schema.Struct({
   prompt: Schema.String,
@@ -510,7 +515,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
   roomVersion: Schema.optionalKey(Schema.String),
-  roomSend: Schema.optionalKey(RoomSendAttempt),
+  roomSend: Schema.optionalKey(RoomDraftSend),
   roomReply: Schema.optionalKey(RoomDraftReply),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
@@ -646,7 +651,7 @@ export interface ComposerThreadDraftState {
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
   roomVersion?: string | undefined;
-  roomSend?: RoomSendAttempt | undefined;
+  roomSend?: RoomDraftSend | undefined;
   roomReply?: typeof RoomDraftReply.Type | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
@@ -1240,6 +1245,11 @@ function normalizeTerminalContextsForThread(
   }
 
   return normalizedContexts;
+}
+
+function invalidateRoomRequest(draft: ComposerThreadDraftState) {
+  const hasContent = Boolean(draft.prompt || draft.images.length || draft.files.length);
+  Object.assign(draft, editRoomDraft(draft, randomUUID, hasContent));
 }
 
 function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
@@ -2573,8 +2583,8 @@ function normalizePersistedDraftsByThreadId(
       ...(typeof draftCandidate.roomVersion === "string"
         ? { roomVersion: draftCandidate.roomVersion }
         : {}),
-      ...(isRoomSendAttempt(draftCandidate.roomSend)
-        ? { roomSend: draftCandidate.roomSend as Types.DeepMutable<RoomSendAttempt> }
+      ...(isRoomDraftSend(draftCandidate.roomSend)
+        ? { roomSend: draftCandidate.roomSend as Types.DeepMutable<RoomDraftSend> }
         : {}),
       ...(roomReply ? { roomReply } : {}),
       ...(replyTo ? { replyTo: replyTo as Types.DeepMutable<ResponseContextRecord> } : {}),
@@ -2779,7 +2789,7 @@ export function partializeComposerDraftStoreState(
         ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
         : {}),
       ...(draft.roomVersion ? { roomVersion: draft.roomVersion } : {}),
-      ...(draft.roomSend ? { roomSend: draft.roomSend as Types.DeepMutable<RoomSendAttempt> } : {}),
+      ...(draft.roomSend ? { roomSend: draft.roomSend as Types.DeepMutable<RoomDraftSend> } : {}),
       ...(draft.roomReply ? { roomReply: draft.roomReply } : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as Types.DeepMutable<ResponseContextRecord> }
@@ -3688,9 +3698,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...existing,
               prompt,
-              ...editRoomDraft(existing, randomUUID),
               roomReply: prompt.length ? (existing.roomReply ?? null) : null,
             };
+            invalidateRoomRequest(nextDraft);
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -4058,7 +4068,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
-              ...editRoomDraft(current, randomUUID),
               prompt: removeInlineContextReference(
                 current.prompt,
                 toKindScopedComposerContextId("image", imageId),
@@ -4069,6 +4078,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 (attachment) => attachment.id !== imageId,
               ),
             };
+            invalidateRoomRequest(nextDraft);
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -4210,13 +4220,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft = {
               ...current,
-              ...editRoomDraft(current, randomUUID),
               prompt: removeInlineContextReference(
                 current.prompt,
                 toKindScopedComposerContextId("file", fileId),
               ).prompt,
               files: current.files.filter((file) => file.id !== fileId),
             } satisfies ComposerThreadDraftState;
+            invalidateRoomRequest(nextDraft);
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -4235,7 +4245,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
-              ...editRoomDraft(current, randomUUID),
               images: current.images.filter((image) => !ids.has(image.id)),
               files: current.files.filter((file) => !ids.has(file.id)),
               nonPersistedImageIds: current.nonPersistedImageIds.filter((id) => !ids.has(id)),
@@ -4243,6 +4252,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 (attachment) => !ids.has(attachment.id),
               ),
             };
+            invalidateRoomRequest(nextDraft);
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -4571,13 +4581,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               response && "seatId" in response
                 ? {
                     ...existing,
-                    ...editRoomDraft(existing, randomUUID),
+                    ...editRoomDraft(existing, randomUUID, false),
                     roomReply: response,
                     replyTo: null,
                   }
                 : {
                     ...existing,
-                    ...editRoomDraft(existing, randomUUID),
+                    ...editRoomDraft(existing, randomUUID, false),
                     replyTo: response,
                     roomReply: null,
                   };
@@ -4991,7 +5001,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...current,
               roomReply: null,
-              ...editRoomDraft(current, randomUUID),
+              ...editRoomDraft(current, randomUUID, false),
               prompt: ensureInlineContextReferences("", [
                 ...current.terminalContexts.map(terminalContextReference),
                 ...current.reviewComments.map(reviewCommentContextReference),
@@ -5599,7 +5609,7 @@ export function saveRoomSend(
   }
   const ownership = attempt
     ? { roomVersion: attempt.version, roomSend: attempt }
-    : editRoomDraft(draft, randomUUID);
+    : editRoomDraft(draft, randomUUID, false);
   useComposerDraftStore.setState({
     draftsByThreadKey: { ...state.draftsByThreadKey, [key]: { ...draft, ...ownership } },
   });

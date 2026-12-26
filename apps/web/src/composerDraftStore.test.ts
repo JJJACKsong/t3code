@@ -583,8 +583,19 @@ describe("composerDraftStore context persistence", () => {
       useComposerDraftStore.getInitialState(),
     );
     expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.roomSend).toEqual(attempt);
+    useComposerDraftStore.setState(hydrated);
+    store.setPrompt(threadRef, "edited");
+    expect(store.getComposerDraft(threadRef)?.roomSend?.seatId).toBe(attempt.seatId);
+    expect(settleRoomSend(threadRef, attempt.id)).toBe(false);
+    store.addFiles(threadRef, [makeFile("added")]);
+    store.setPrompt(threadRef, "");
+    expect(store.getComposerDraft(threadRef)?.roomSend?.seatId).toBe(attempt.seatId);
+    store.setPrompt(threadRef, "caption");
+    store.removeFile(threadRef, "added");
+    expect(store.getComposerDraft(threadRef)?.roomSend?.seatId).toBe(attempt.seatId);
     store.setPrompt(threadRef, "");
     store.setPrompt(threadRef, "retry");
+    expect(store.getComposerDraft(threadRef)?.roomSend).toBeUndefined();
     expect(settleRoomSend(threadRef, attempt.id)).toBe(false);
     expect(store.getComposerDraft(threadRef)?.prompt).toBe("retry");
     expect(saveRoomSend(threadRef, { ...attempt, id: "second" })).toBe(true);

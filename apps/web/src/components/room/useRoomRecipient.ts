@@ -51,7 +51,7 @@ export function useRoomRecipient(input: {
       ? selection.seatId
       : null;
   const rememberedSeatId = useRememberedRoomRecipient(environmentId, groupChat ? roomId : null);
-  const retrySeatId = draft.roomSend?.roomId === roomId ? draft.roomSend.seatId : null;
+  const retrySeatId = draft.roomSend?.seatId ?? null;
   const selectedSeatId = draft.replyTo
     ? null
     : (reply?.seatId ?? chosenSeatId ?? retrySeatId ?? rememberedSeatId);
@@ -70,11 +70,12 @@ export function useRoomRecipient(input: {
       : null;
 
   const target =
-    reply &&
-    resolved &&
-    (reply.roomId !== roomId ||
-      input.room.paused ||
-      !canReplyToRoomSeat(resolved, draft.images.length + draft.files.length > 0))
+    (draft.roomSend && draft.roomSend.roomId !== roomId) ||
+    (reply &&
+      resolved &&
+      (reply.roomId !== roomId ||
+        input.room.paused ||
+        !canReplyToRoomSeat(resolved, draft.images.length + draft.files.length > 0)))
       ? null
       : resolved;
   const remember = (seatId: RoomSeatId | null) => {

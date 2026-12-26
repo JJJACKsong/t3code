@@ -1909,7 +1909,11 @@ describe("mobile composer drafts", () => {
     const saved = decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument()));
     appAtomRegistry.set(composerDraftsAtom, saved.drafts);
     expect(await prepareRoomSend(key, "r", "s")).toEqual(first);
+    setComposerDraftText(key, "edited");
+    expect(getComposerDraftSnapshot(key).roomSend?.seatId).toBe("s");
+    expect(await settleRoomSend(key, first.id)).toBe(false);
     expect((await prepareRoomSend(key, "r", "other")).id).not.toBe(first.id);
+    expect(getComposerDraftSnapshot(key).roomSend?.seatId).toBe("other");
     setComposerDraftText(key, "");
     setComposerDraftText(key, "retry");
     expect((await prepareRoomSend(key, "r", "s")).id).not.toBe(first.id);
@@ -1928,7 +1932,6 @@ describe("mobile composer drafts", () => {
       uploadedAttachmentId: "old",
       uploadEnvironmentId: EnvironmentId.make("environment-1"),
     };
-    setComposerDraftText(key, "hello");
     appendComposerDraftAttachments(key, [image]);
     const first = await prepareRoomSend(key, "r", "s");
     expect(first.payload[0]?.id).toBe("old");
@@ -1937,7 +1940,10 @@ describe("mobile composer drafts", () => {
     await waitForComposerDraftsLoaded();
     setComposerDraftAttachmentUpload(key, { ...image, uploadedAttachmentId: "new" });
     expect(await prepareRoomSend(key, "r", "s")).toEqual(first);
+    setComposerDraftText(key, "caption");
+    expect(getComposerDraftSnapshot(key).roomSend?.seatId).toBe("s");
     replaceComposerDraftAttachments(key, [image, { ...image, id: "other" }]);
+    expect(getComposerDraftSnapshot(key).roomSend?.seatId).toBe("s");
     expect(await settleRoomSend(key, first.id)).toBe(false);
     const second = await prepareRoomSend(key, "r", "s");
     replaceComposerDraftAttachments(key, [{ ...image, id: "other" }, image]);
@@ -1945,6 +1951,7 @@ describe("mobile composer drafts", () => {
     const reordered = await prepareRoomSend(key, "r", "s");
     expect(reordered.version).not.toBe(second.version);
     replaceComposerDraftAttachments(key, [image]);
+    expect(getComposerDraftSnapshot(key).roomSend?.seatId).toBe("s");
     expect(await settleRoomSend(key, reordered.id)).toBe(false);
     expect((await prepareRoomSend(key, "r", "s")).id).not.toBe(first.id);
   });

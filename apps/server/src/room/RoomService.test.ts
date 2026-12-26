@@ -1692,6 +1692,14 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                 });
               if (!acceptedUploads.has(id)) {
                 acceptedUploads.add(id);
+                if (id === "files")
+                  return yield* Object.assign(
+                    new OrchestratorMcpFailure({
+                      code: "invalid_request",
+                      message: "Internal error",
+                    }),
+                    { outcomeUnknown: true },
+                  );
                 return yield* new ProjectRoomError({
                   code: "orchestration_error",
                   message: "response timed out",
@@ -2006,7 +2014,9 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(peerCalls.some((c) => c.tool === "t3_thread_send_attachments")).toBe(false);
         failAt = 0;
         expect(NodeFS.readdirSync(attachmentsDir)).toEqual(beforeInvalid);
-        yield* Effect.flip(service.sendSeat(direct));
+        expect((yield* Effect.flip(service.sendSeat(direct))).attachmentFailure).toBe(
+          "unconfirmed",
+        );
         expect(
           NodeFS.readdirSync(attachmentsDir).filter((name) => name.startsWith("room-")),
         ).toHaveLength(3);
