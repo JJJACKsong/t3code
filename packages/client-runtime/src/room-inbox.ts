@@ -38,6 +38,9 @@ export const roomAttachmentLimitMessage = msg(
   "Images up to 10 MB, files up to 50 MB, and 8 attachments per message. For larger videos, share the NAS location.",
 );
 export const roomTransferMessage = (name: string) => msg`Sending attachments to ${{ name }}…`;
+export const roomUnconfirmedMessage = msg(
+  "Delivery is unconfirmed. Check the conversation before sending again.",
+);
 export const roomOfflineMessage = msg(
   "The other machine is offline. Try again when it reconnects.",
 );
@@ -288,6 +291,8 @@ export interface RoomTimelineBubbleItem {
   readonly kind: ProjectRoomEntry["kind"];
   readonly fromSeatId: ProjectRoomEntry["fromSeatId"];
   readonly fromHandle: string;
+  readonly unconfirmedHandles?: readonly string[] | undefined;
+  readonly failures?: ProjectRoomEntry["failures"];
   readonly queuedHandles?: readonly string[] | undefined;
   readonly failedHandles?: readonly string[] | undefined;
   readonly toHandles: ReadonlyArray<string>;
@@ -495,6 +500,8 @@ export function projectRoomTimeline(
       fromSeatId: entry.fromSeatId,
       fromHandle: entry.fromHandle,
       toHandles: entry.toHandles,
+      unconfirmedHandles: entry.unconfirmedHandles,
+      failures: entry.failures,
       queuedHandles: entry.queuedHandles,
       failedHandles: entry.failedHandles,
       artifactRefs: entry.artifactRefs ?? [],
@@ -503,7 +510,7 @@ export function projectRoomTimeline(
       sourceRunId: entry.sourceRunId,
       visibility: entry.visibility,
       runStatus: entry.runStatus,
-      text: entry.text,
+      text: entry.text || entry.failures?.flatMap((f) => f.names ?? []).join(", ") || "",
       createdAt: entry.createdAt,
       isLong,
       isWorkflow: entry.fromHandle.toLowerCase() === "workflow",

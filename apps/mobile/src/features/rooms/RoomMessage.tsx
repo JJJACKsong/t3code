@@ -2,13 +2,14 @@ import { useNavigation } from "@react-navigation/native";
 import {
   buildArtifactAssetResource,
   isImageArtifactRef,
+  roomUnconfirmedMessage,
   roomEntryTarget,
   roomMessageBody,
   type RoomTimelineItem,
 } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomArtifactRef, ProjectRoomSeatView } from "@t3tools/contracts/room";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Image, Pressable, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -88,6 +89,7 @@ export function RoomMessage(props: {
 }) {
   const { item, seats } = props;
   const styles = useMarkdownPreviewStyles();
+  const m = useMessages();
   const gt = useGT();
   const menu = (
     <Pressable
@@ -156,9 +158,16 @@ export function RoomMessage(props: {
               {gt`Queued`} · {item.queuedHandles.join(", ")}
             </AppText>
           ) : null}
+          {item.unconfirmedHandles?.length ? (
+            <AppText>
+              {item.unconfirmedHandles.join(", ")} · {m(roomUnconfirmedMessage)}
+            </AppText>
+          ) : null}
           {item.failedHandles?.length ? (
             <AppText>
-              {gt`Failed`} · {item.failedHandles.join(", ")}
+              {gt`Failed`} ·{" "}
+              {item.failures?.map((f) => f.handle + " · " + f.message).join(" / ") ??
+                item.failedHandles.join(", ")}
             </AppText>
           ) : null}
           {menu}

@@ -7907,6 +7907,7 @@
   "b86fa191d6199fc0": "Pause room",
   "6cf35d3676614af7": "Images up to 10 MB, files up to 50 MB, and 8 attachments per message. For larger videos, share the NAS location.",
   "2f41437b9eb0faea": ["Sending attachments to ", ["name"], "…"],
+  "27477683bf7e73c7": "Delivery is unconfirmed. Check the conversation before sending again.",
   "d4d749d88feda68f": "Update T3 Code on the other machine before sending attachments.",
   "f0312f5f30aa99ed": "The other machine is offline. Try again when it reconnects.",
   "95ed84641b6776a0": "Attachment unavailable. Choose the file again.",

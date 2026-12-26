@@ -4,6 +4,7 @@ import {
   roomAttachmentState,
   roomTransferMessage,
   roomAttachmentLimitMessage,
+  roomUnconfirmedMessage,
   roomAttachmentFailure,
   roomProcessHistoryStep,
 } from "@t3tools/client-runtime/room-inbox";
@@ -1757,7 +1758,9 @@ function ThreadDetailBody(
             },
           });
           if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-          if (result.value.queued)
+          if (result.value.entry?.unconfirmedHandles?.length)
+            Dialog.alert(messages(roomUnconfirmedMessage));
+          else if (result.value.queued)
             Dialog.alert(gt`Queued`, activeRoomTarget.name || activeRoomTarget.handle);
           else if (!result.value.delivered) throw new Error("Missing room delivery receipt");
         },

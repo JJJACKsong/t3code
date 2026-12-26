@@ -1161,6 +1161,9 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     };
     const send = (args: Record<string, unknown>, caller = clientScope("full-access")) =>
       call("t3_thread_send_attachments", args, caller);
+    expect(declaredFailure(yield* send({ ...input, threadId: fullAccessThreadId }))).toMatchObject({
+      code: "thread_not_sendable",
+    });
     const [original, concurrent] = yield* Effect.all([send(input), send(input)], {
       concurrency: 2,
     });
@@ -1270,7 +1273,13 @@ it.effect("replays an attachment send after the client loses the reply", () => {
         Layer.provide(AssetSigner.layer),
         Layer.provideMerge(
           layerCoreSupport({
-            seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null })],
+            seedThreads: [
+              McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null }),
+              {
+                ...McpToolAccessTestkit.liveThreadShell(fullAccessThreadId, { activeRunId: null }),
+                archivedAt: McpToolAccessTestkit.liveThreadShell(threadId).createdAt,
+              },
+            ],
             adapterRegistry: ProviderAdapterRegistry.layerSingle(
               McpToolkitSupport.makeScriptedProviderAdapter({
                 instanceId: ProviderInstanceId.make("codex"),

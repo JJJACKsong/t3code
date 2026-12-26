@@ -1,4 +1,3 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import { ProjectRoomPostMessageInput } from "@t3tools/contracts/room";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -15,6 +14,8 @@ import {
 import { expect, it } from "@effect/vitest";
 import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
 import {
+  CommandId,
+  MessageId,
   EnvironmentId,
   IsoDateTime,
   ProjectId,
@@ -1468,12 +1469,20 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
       );
       const received: string[] = [];
       let failAt = 2;
+      const followup = yield* Deferred.make<void>();
+      let uploadStarted = yield* Deferred.make<void>();
+      let resumeUpload = yield* Deferred.make<void>();
+      let slow = false;
       const acceptedUploads = new Set<string>();
       let supportsMode = false;
       const http = HttpClient.HttpClient.of({
         execute: (req: HttpClientRequest.HttpClientRequest) =>
           Effect.gen(function* () {
             if (req.body._tag !== "Stream") throw new Error("expected a streaming POST");
+            if (slow) {
+              yield* Deferred.succeed(uploadStarted, undefined);
+              yield* Deferred.await(resumeUpload);
+            }
             received.push(
               Buffer.concat(yield* Stream.runCollect(Stream.orDie(req.body.stream))).toString(),
             );
@@ -1687,11 +1696,6 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
               };
             if (input.tool === "t3_thread_send_attachments") {
               const id = String(input.arguments.clientRequestId);
-              if (id === "refused")
-                return yield* new OrchestratorMcpFailure({
-                  code: "thread_not_sendable",
-                  message: "archived",
-                });
               if (!acceptedUploads.has(id)) {
                 acceptedUploads.add(id);
                 return yield* new ProjectRoomError({
@@ -1702,6 +1706,8 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
               return { runId: "run:attachment", status: "queued" };
             }
             if (input.tool === "t3_thread_send") {
+              if (input.arguments.message === "fifo-second")
+                yield* Deferred.succeed(followup, undefined);
               if (input.arguments.message === "accepted before timeout") {
                 const id = String(input.arguments.clientRequestId);
                 if (!acceptedRemoteIds.has(id)) {
@@ -1975,13 +1981,13 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "upload" }))).message,
         ).toContain("upload");
         expect(received).toEqual(["image", "file"]);
+        expect(
+          (yield* hostA.store.findEntryByClientRequestId(roomId, "upload"))?.failures?.[0],
+        ).toMatchObject({ handle: "remote-b", names: ["image", "file"] });
         expect(peerCalls.some((c) => c.tool === "t3_thread_send_attachments")).toBe(false);
         expect(receipts()).toEqual([]);
         expect(links()).toEqual([]);
         failAt = 0;
-        yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "refused" }));
-        expect(receipts()).toEqual([]);
-        expect(links()).toEqual([]);
         expect((yield* service.sendSeat(direct)).queued).toBe(true);
         expect(receipts()).toEqual([{ dispatched: 1 }]);
         expect(links()).toHaveLength(2);
@@ -2017,7 +2023,6 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(first.entry?.artifactRefs?.map((a) => a.label)).toEqual(["image", "file"]);
         const sends = peerCalls.filter((c) => c.tool === "t3_thread_send_attachments");
         expect(sends.map((c) => [c.arguments.mode, c.arguments.clientRequestId])).toEqual([
-          ["queue", "refused"],
           ["queue", "files"],
           ["queue", "files"],
           ["queue", "files"],
@@ -2239,6 +2244,17 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           `room_post:${legacySecond.entry.id}:${seatB.seatId}`,
         ]);
 
+        failOwnerSend = true;
+        const uncertain = { ...lost, clientRequestId: "uncertain", text: "uncertain" };
+        expect((yield* service.postUserMessage(uncertain)).queuedHandles).toEqual(["remote-b"]);
+        hostA.db.exec("UPDATE project_room_deliveries SET first_dispatch_ms=-600001,retry_at=0");
+        failOwnerSend = false;
+        expect((yield* service.postUserMessage(uncertain)).unconfirmedHandles).toEqual([
+          "remote-b",
+        ]);
+        expect(
+          (yield* service.postUserMessage({ ...uncertain, clientRequestId: "next" })).wokenHandles,
+        ).toEqual(["remote-b"]);
         // P1-7: stopRoom passes `stop: true` remotely and reports failure instead of claiming all stopped.
         failRemoteInterrupt = true;
         const stopped = yield* service.stopRoom({ roomId });
@@ -2341,6 +2357,86 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
             (e) => e.kind === "watermark" && e.fromHandle === "lead" && e.text.includes("G2"),
           ),
         ).toBe(false);
+        yield* service.resumeRoom({ roomId });
+        slow = true;
+        acceptedUploads.add("fifo-first");
+        for (const [index, seat] of [seatB, leadSeat].entries()) {
+          const key = index === 0 ? "fifo-first" : "startup-local";
+          yield* hostA.store.appendEntry({
+            roomId,
+            kind: "owner_message",
+            fromHandle: "owner",
+            toHandles: [seat.handle],
+            wokenHandles: [],
+            visibility: "private",
+            text: key,
+            now: NOW,
+            sourceThreadId: seat.threadId,
+            deliveries: [
+              {
+                seatId: seat.seatId,
+                threadId: seat.threadId,
+                environmentId: seat.environmentId,
+                handle: seat.handle,
+                mode: "queue",
+                commandId: CommandId.make(key),
+                messageId: MessageId.make(key + ":msg"),
+                text: key,
+                attachments:
+                  index === 0
+                    ? [{ ...attachments[0]!, id: attachments[0]!.id.replace("pending-", "room-") }]
+                    : [],
+              },
+            ],
+          });
+        }
+        const recovering = yield* restart();
+        yield* recovering.startObserver();
+        yield* Deferred.await(uploadStarted);
+        expect(sentLocal.some((c) => c.text === "startup-local")).toBe(true);
+        expect(
+          (yield* recovering.sendSeat({
+            ...direct,
+            attachments: [],
+            text: "fifo-second",
+            clientRequestId: "fifo-second",
+          })).queued,
+        ).toBe(true);
+        expect(peerCalls.some((c) => c.arguments.message === "fifo-second")).toBe(false);
+        yield* Deferred.succeed(resumeUpload, undefined);
+        yield* Deferred.await(followup);
+        expect(
+          peerCalls
+            .filter((c) => String(c.arguments.message).startsWith("fifo-"))
+            .map((c) => c.arguments.message),
+        ).toEqual(["fifo-first", "fifo-second"]);
+        uploadStarted = yield* Deferred.make<void>();
+        resumeUpload = yield* Deferred.make<void>();
+        const count = peerCalls.filter((c) => c.tool === "t3_thread_send_attachments").length;
+        const inFlight = yield* Effect.forkChild(
+          Effect.result(service.sendSeat({ ...direct, clientRequestId: "removed-upload" })),
+        );
+        yield* Deferred.await(uploadStarted);
+        expect(
+          (yield* service.sendSeat({
+            ...direct,
+            clientRequestId: "behind",
+            attachments: [],
+            text: "later",
+          })).queued,
+        ).toBe(true);
+        expect(
+          (yield* service.sendSeat({ roomId, seatId: leadSeat.seatId, text: "fast" })).delivered,
+        ).toBe(true);
+        yield* service.removeSeat({ roomId, seatId: seatB.seatId });
+        yield* Deferred.succeed(resumeUpload, undefined);
+        expect((yield* Fiber.join(inFlight))._tag).toBe("Failure");
+        expect(peerCalls.filter((c) => c.tool === "t3_thread_send_attachments")).toHaveLength(
+          count,
+        );
+        expect(
+          (yield* hostA.store.findEntryByClientRequestId(roomId, "behind"))?.failedHandles,
+        ).toEqual(["remote-b"]);
       }).pipe(Effect.provide(testLayer), Effect.scoped);
     } finally {
       hostA.db.close();
@@ -3685,6 +3781,8 @@ it.effect(
         pullRequests: [],
       });
 
+      const holding = yield* Deferred.make<void>();
+      const refuse = yield* Deferred.make<void>();
       let shellUnavailable = false;
       let receiptAvailable = false;
       const leadThread = ThreadId.make("thread:s1-lead");
@@ -3794,39 +3892,48 @@ it.effect(
                     )
                   : Effect.succeed(threadRecords.get(id)?.thread ?? null),
               sendToThread: (input: any) =>
-                input.text === "accepted-without-run"
-                  ? Effect.fail(
-                      new ThreadManagement.ThreadManagementDurableRunProjectionError({
+                input.text === "blocked-refusal"
+                  ? Effect.gen(function* () {
+                      yield* Deferred.succeed(holding, undefined);
+                      yield* Deferred.await(refuse);
+                      return yield* new ThreadManagement.ThreadManagementWorktreeRestoreError({
                         threadId: input.threadId,
-                        messageId: input.messageId,
-                      }),
-                    )
-                  : input.text === "refuse-wait"
+                        cause: "test",
+                      });
+                    })
+                  : input.text === "accepted-without-run"
                     ? Effect.fail(
-                        new ThreadManagement.ThreadManagementThreadArchivedError({
+                        new ThreadManagement.ThreadManagementDurableRunProjectionError({
                           threadId: input.threadId,
+                          messageId: input.messageId,
                         }),
                       )
-                    : Effect.sync(() => {
-                        const runId = RunId.make(`run:s1-${++nextRunNum}`);
-                        sentCalls.push({
-                          threadId: input.threadId,
-                          commandId: input.commandId,
-                          messageId: input.messageId,
-                          text: input.text,
-                          mode: input.mode,
-                          freshContext: input.freshContext,
-                        });
-                        const rec = threadRecords.get(input.threadId)!;
-                        rec.runs.push({
-                          id: runId,
-                          ordinal: rec.runs.length + 1,
-                          status: input.mode === "queue" ? "queued" : "running",
-                          userMessageId: input.messageId,
-                          completedAt: null,
-                        });
-                        return { delivery: input.mode === "queue" ? "queued" : "started", runId };
-                      }),
+                    : input.text === "refuse-wait"
+                      ? Effect.fail(
+                          new ThreadManagement.ThreadManagementThreadArchivedError({
+                            threadId: input.threadId,
+                          }),
+                        )
+                      : Effect.sync(() => {
+                          const runId = RunId.make(`run:s1-${++nextRunNum}`);
+                          sentCalls.push({
+                            threadId: input.threadId,
+                            commandId: input.commandId,
+                            messageId: input.messageId,
+                            text: input.text,
+                            mode: input.mode,
+                            freshContext: input.freshContext,
+                          });
+                          const rec = threadRecords.get(input.threadId)!;
+                          rec.runs.push({
+                            id: runId,
+                            ordinal: rec.runs.length + 1,
+                            status: input.mode === "queue" ? "queued" : "running",
+                            userMessageId: input.messageId,
+                            completedAt: null,
+                          });
+                          return { delivery: input.mode === "queue" ? "queued" : "started", runId };
+                        }),
               interruptThread: (input: any) =>
                 Effect.sync(() => {
                   interruptCalls.push({ threadId: input.threadId, runId: input.runId });
@@ -4001,6 +4108,17 @@ it.effect(
             messageId: "msg:sched-round-paused" as any,
           });
           expect(skippedPaused).toEqual({ status: "skipped", reason: "room_paused" });
+          expect(
+            (yield* service.sendSeat({ roomId, seatId: writerASeat.seatId, text: "paused direct" }))
+              .delivered,
+          ).toBe(true);
+          expect(
+            (yield* service.postUserMessage({
+              roomId,
+              toHandles: ["writer-a"],
+              text: "paused post",
+            })).wokenHandles,
+          ).toEqual(["writer-a"]);
           yield* service.resumeRoom({ roomId });
 
           // 4. Write lock arbitration: non-overlapping scopes run in parallel (`auto`); overlapping (`editor` with no scope) queues (`queue`); `read_only` never takes lock.
@@ -4508,6 +4626,24 @@ it.effect(
             CLIENT_GUARDED_RPC_SCOPES[PROJECT_ROOM_WS_METHODS.projectRoomUpdateSeat],
           ).toBeDefined();
           yield* service.resumeRoom({ roomId });
+          sharedLocalWriteLockArbitrator.clear();
+          const rejecting = yield* Effect.forkChild(
+            Effect.result(
+              service.sendSeat({ roomId, seatId: writerASeat.seatId, text: "blocked-refusal" }),
+            ),
+          );
+          yield* Deferred.await(holding);
+          yield* service.agentSendSeat({
+            roomId,
+            callerThreadId: leadThread,
+            targetHandle: "editor",
+            text: "queued agent",
+          });
+          expect(sharedLocalWriteLockArbitrator.listWaiters()).toHaveLength(1);
+          yield* Deferred.succeed(refuse, undefined);
+          yield* Fiber.join(rejecting);
+          expect(sentCalls.at(-1)?.text).toBe("queued agent");
+          for (const run of threadRecords.get(editorThread)!.runs) run.status = "completed";
           const hold = service.sendSeat({ roomId, seatId: writerASeat.seatId, text: "hold" });
           const waitForEditor = (text: string) =>
             service.sendSeat({ roomId, seatId: editorSeat.seatId, clientRequestId: text, text });

@@ -142,7 +142,7 @@ export const layer = McpToolAccess.toLayer(
             yield* assertSendableThread(projection.thread, caller?.id);
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
+                code: "thread_not_sendable",
                 message: "Unarchive the target thread before sending attachments.",
               });
             const attachments = yield* resolveAttachmentReferences(

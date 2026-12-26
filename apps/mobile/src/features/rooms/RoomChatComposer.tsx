@@ -128,7 +128,11 @@ export function RoomChatComposer(props: {
           },
         });
         if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-        if (!result.value.delivered && !result.value.queued)
+        if (
+          !result.value.delivered &&
+          !result.value.queued &&
+          !result.value.entry?.unconfirmedHandles?.length
+        )
           throw new Error("Missing room delivery receipt");
         props.outgoing(result.value.entry ? { ...pending, entryId: result.value.entry.id } : null);
       });

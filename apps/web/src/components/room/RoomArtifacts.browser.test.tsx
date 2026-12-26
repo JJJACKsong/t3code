@@ -33,6 +33,44 @@ it("opens a private file in its seat and avoids local fallback after seat remova
       },
     ],
   } as unknown as ProjectRoomSnapshot;
+  {
+    await using status = await render(
+      <RoomGroupChatView
+        environmentId={environmentId}
+        detail={{
+          ...detail,
+          entries: [
+            {
+              ...detail.entries[0]!,
+              kind: "owner_message",
+              fromHandle: "owner",
+              artifactRefs: [],
+              failedHandles: ["writer"],
+              failures: [{ handle: "writer", message: "offline", names: ["draft.pdf"] }],
+            },
+            {
+              ...detail.entries[0]!,
+              id: "uncertain" as (typeof detail.entries)[number]["id"],
+              seq: 2,
+              kind: "owner_message",
+              fromHandle: "owner",
+              text: "later",
+              artifactRefs: [],
+              unconfirmedHandles: ["editor"],
+            },
+          ],
+        }}
+        canOperate={false}
+        onOpenThread={vi.fn()}
+        onOpenFile={vi.fn()}
+      />,
+    );
+    await expect.element(status.getByText("draft.pdf")).toBeVisible();
+    await expect.element(status.getByText(/writer · offline/)).toBeVisible();
+    await expect
+      .element(status.getByText(/Check the conversation before sending again/))
+      .toBeVisible();
+  }
   const open = vi.fn();
   await using screen = await render(
     <RoomGroupChatView

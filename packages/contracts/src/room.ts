@@ -278,9 +278,16 @@ export const ProjectRoomEntry = Schema.Struct({
   fromSeatId: Schema.NullOr(RoomSeatId),
   fromHandle: Schema.String,
   toHandles: Schema.Array(Schema.String),
+  unconfirmedHandles: Schema.optional(Schema.Array(Schema.String)),
   queuedHandles: Schema.optional(Schema.Array(Schema.String)),
   failures: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ handle: Schema.String, message: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        handle: Schema.String,
+        message: Schema.String,
+        names: Schema.optional(Schema.Array(Schema.String)),
+      }),
+    ),
   ),
   failedHandles: Schema.optional(Schema.Array(Schema.String)),
   wokenHandles: Schema.Array(Schema.String),
@@ -504,9 +511,16 @@ export type ProjectRoomPostMessageInput = typeof ProjectRoomPostMessageInput.Typ
 
 export const ProjectRoomPostMessageResult = Schema.Struct({
   failures: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ handle: Schema.String, message: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        handle: Schema.String,
+        message: Schema.String,
+        names: Schema.optional(Schema.Array(Schema.String)),
+      }),
+    ),
   ),
   entry: ProjectRoomEntry,
+  unconfirmedHandles: Schema.optional(Schema.Array(Schema.String)),
   queuedHandles: Schema.optional(Schema.Array(Schema.String)),
   failedHandles: Schema.optional(Schema.Array(Schema.String)),
   wokenHandles: Schema.Array(Schema.String),

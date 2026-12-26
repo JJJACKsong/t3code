@@ -1,4 +1,8 @@
-import { roomEntryTarget, roomRequestSeat } from "@t3tools/client-runtime/room-inbox";
+import {
+  projectRoomTimeline,
+  roomEntryTarget,
+  roomRequestSeat,
+} from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   RoomEntryId,
@@ -246,4 +250,20 @@ it("refuses a room approval when only its thread id or seat id matches", () => {
   expect(
     roomRequestSeat({ ...request, threadId: ThreadId.make("different") }, [remote]),
   ).toBeUndefined();
+});
+
+it("shows unconfirmed delivery separately from a failed attachment in mobile room history", () => {
+  expect(
+    projectRoomTimeline([
+      {
+        ...entry(1, "owner_message", ""),
+        failedHandles: ["writer"],
+        failures: [{ handle: "writer", message: "offline", names: ["draft.pdf"] }],
+      },
+      { ...entry(2, "owner_message", "later"), unconfirmedHandles: ["editor"] },
+    ]),
+  ).toMatchObject([
+    { text: "draft.pdf", failedHandles: ["writer"] },
+    { unconfirmedHandles: ["editor"], failedHandles: undefined },
+  ]);
 });

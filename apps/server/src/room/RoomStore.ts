@@ -373,6 +373,7 @@ interface EntryRow {
   readonly from_seat_id: string | null;
   readonly from_handle: string;
   readonly to_handles_json: string;
+  readonly unconfirmed_handles_json: string;
   readonly queued_handles_json: string;
   readonly delivery_failures_json: string;
   readonly woken_handles_json: string;
@@ -600,6 +601,9 @@ function mapEntry(row: EntryRow): ProjectRoomEntry {
     fromSeatId: row.from_seat_id === null ? null : (row.from_seat_id as RoomSeatId),
     fromHandle: row.from_handle,
     toHandles: parseStringArray(row.to_handles_json),
+    ...(row.unconfirmed_handles_json && row.unconfirmed_handles_json !== "[]"
+      ? { unconfirmedHandles: parseStringArray(row.unconfirmed_handles_json) }
+      : {}),
     ...(row.queued_handles_json && row.queued_handles_json !== "[]"
       ? { queuedHandles: parseStringArray(row.queued_handles_json) }
       : {}),
@@ -698,6 +702,7 @@ export interface DeliveryRow {
   dispatched: number;
   attempts: number;
   retryAt: number;
+  firstDispatch: number | null;
 }
 
 export interface AppendRoomEntryInput {
@@ -890,7 +895,7 @@ export interface RoomStoreShape {
     input: AppendRoomEntryInput & { readonly id: RoomEntryId },
   ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
   readonly listDeliveries: (seatId?: RoomSeatId) => Effect.Effect<DeliveryRow[], ProjectRoomError>;
-  readonly markDispatch: (row: DeliveryRow) => Effect.Effect<void, ProjectRoomError>;
+  readonly markDispatch: (row: DeliveryRow, now: number) => Effect.Effect<void, ProjectRoomError>;
   readonly deferDelivery: (
     row: DeliveryRow,
     retryAt: number,
@@ -900,7 +905,7 @@ export interface RoomStoreShape {
     row: DeliveryRow,
     wait: StoredDelivery,
     runId: string | null,
-    failure: string | null,
+    failure: string | null | undefined,
   ) => Effect.Effect<readonly ChatAttachment[], ProjectRoomError>;
   readonly findEntryByClientRequestId: (
     roomId: RoomId,
@@ -1392,10 +1397,24 @@ export function makeRoomStoreFromDatabase(
   if (!entryColumns.has("artifact_refs_json")) {
     db.exec("ALTER TABLE project_room_entries ADD COLUMN artifact_refs_json TEXT;");
   }
-  for (const column of ["queued_handles_json", "delivery_failures_json"]) {
+  for (const column of [
+    "queued_handles_json",
+    "delivery_failures_json",
+    "unconfirmed_handles_json",
+  ]) {
     if (!entryColumns.has(column))
       db.exec(`ALTER TABLE project_room_entries ADD COLUMN ${column} TEXT NOT NULL DEFAULT '[]'`);
   }
+  if (
+    !db
+      .prepare("PRAGMA table_info(project_room_deliveries)")
+      .all()
+      .some((c) => c.name === "first_dispatch_ms")
+  )
+    db.exec("ALTER TABLE project_room_deliveries ADD COLUMN first_dispatch_ms INTEGER");
+  db.exec(
+    "UPDATE project_room_deliveries SET first_dispatch_ms=unixepoch()*1000 WHERE dispatched=1 AND first_dispatch_ms IS NULL",
+  );
   if (!entryColumns.has("request_digest"))
     db.exec("ALTER TABLE project_room_entries ADD COLUMN request_digest TEXT;");
   if (!entryColumns.has("client_request_id")) {
@@ -2373,18 +2392,18 @@ export function makeRoomStoreFromDatabase(
         () =>
           db
             .prepare(
-              "SELECT room_id AS roomId,delivery_key AS key,entry_id AS entryId,seat_id AS seatId,wait_json AS payload,dispatched,attempts,retry_at AS retryAt FROM project_room_deliveries WHERE ? IS NULL OR seat_id=? ORDER BY rowid",
+              "SELECT room_id AS roomId,delivery_key AS key,entry_id AS entryId,seat_id AS seatId,wait_json AS payload,dispatched,attempts,retry_at AS retryAt,first_dispatch_ms AS firstDispatch FROM project_room_deliveries WHERE ? IS NULL OR seat_id=? ORDER BY rowid",
             )
             .all(seatId ?? null, seatId ?? null) as unknown as DeliveryRow[],
       ),
-    markDispatch: (row) =>
+    markDispatch: (row, now) =>
       runSync("markDispatch", () => {
         if (
           !db
             .prepare(
-              "UPDATE project_room_deliveries SET dispatched=1 WHERE room_id=? AND delivery_key=?",
+              "UPDATE project_room_deliveries SET dispatched=1,first_dispatch_ms=COALESCE(first_dispatch_ms,?) WHERE room_id=? AND delivery_key=?",
             )
-            .run(row.roomId, row.key).changes
+            .run(now, row.roomId, row.key).changes
         )
           throw new Error("Delivery no longer exists");
       }),
@@ -2403,14 +2422,28 @@ export function makeRoomStoreFromDatabase(
           if (!row) throw new Error("Missing room delivery entry");
           const entry = mapEntry(row);
           const queued = entry.queuedHandles?.filter((h) => h !== wait.handle) ?? [];
+          const unconfirmed = [
+            ...(entry.unconfirmedHandles ?? []),
+            ...(failure === undefined ? [wait.handle] : []),
+          ];
           const failures = [
             ...(entry.failures ?? []),
-            ...(failure ? [{ handle: wait.handle, message: failure }] : []),
+            ...(failure
+              ? [
+                  {
+                    handle: wait.handle,
+                    message: failure,
+                    names: wait.attachments.map((a) => a.name),
+                  },
+                ]
+              : []),
           ];
-          const woken = failure ? entry.wokenHandles : [...entry.wokenHandles, wait.handle];
+          const woken =
+            failure !== null ? entry.wokenHandles : [...entry.wokenHandles, wait.handle];
           db.prepare(
-            "UPDATE project_room_entries SET queued_handles_json=?,woken_handles_json=?,delivery_failures_json=?,source_run_id=CASE WHEN source_thread_id IS NOT NULL THEN ? ELSE source_run_id END,artifact_refs_json=CASE WHEN ? THEN NULL ELSE artifact_refs_json END WHERE id=?",
+            "UPDATE project_room_entries SET unconfirmed_handles_json=?,queued_handles_json=?,woken_handles_json=?,delivery_failures_json=?,source_run_id=CASE WHEN source_thread_id IS NOT NULL THEN ? ELSE source_run_id END,artifact_refs_json=CASE WHEN ? THEN NULL ELSE artifact_refs_json END WHERE id=?",
           ).run(
+            JSON.stringify(unconfirmed),
             JSON.stringify(queued),
             JSON.stringify(woken),
             JSON.stringify(failures),
