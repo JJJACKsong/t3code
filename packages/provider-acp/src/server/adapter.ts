@@ -2027,6 +2027,21 @@ interface PendingPromptSteer {
   released: boolean;
 }
 
+interface AcpPlanState {
+  readonly id: OrchestrationV2PlanArtifact["id"];
+  readonly startedAt: DateTime.Utc;
+  /** The turn that first reported the plan; later turns update its rows. */
+  readonly origin: {
+    readonly runId: ActiveAcpTurn["input"]["runId"];
+    readonly rootNodeId: ActiveAcpTurn["input"]["rootNodeId"];
+    readonly providerThreadId: ActiveAcpTurn["input"]["providerThread"]["id"];
+    readonly providerTurnId: ActiveAcpTurn["providerTurnId"];
+    readonly nativeItemId: string;
+    readonly ordinal: number;
+  };
+  latest: OrchestrationV2PlanArtifact | null;
+}
+
 interface ActiveAcpTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
@@ -2073,23 +2088,9 @@ interface ActiveAcpTurn {
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
   readonly unawaitedToolCallIds: Set<string>;
-  readonly plans: Map<
-    string,
-    {
-      readonly id: OrchestrationV2PlanArtifact["id"];
-      readonly startedAt: DateTime.Utc;
-      /** The turn that first reported the plan; later turns update its rows. */
-      readonly origin: {
-        readonly runId: ActiveAcpTurn["input"]["runId"];
-        readonly rootNodeId: ActiveAcpTurn["input"]["rootNodeId"];
-        readonly providerThreadId: ActiveAcpTurn["input"]["providerThread"]["id"];
-        readonly providerTurnId: ActiveAcpTurn["providerTurnId"];
-        readonly nativeItemId: string;
-        readonly ordinal: number;
-      };
-      latest: OrchestrationV2PlanArtifact | null;
-    }
-  >;
+  readonly plans: Map<string, AcpPlanState>;
+  /** Proposals this turn wrote. Nothing says one is complete but the turn ending well. */
+  readonly writtenProposals: Set<AcpPlanState>;
   interrupted: boolean;
   finalized: boolean;
   finalizedStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
@@ -3038,7 +3039,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           new Map<string, OrchestrationV2ProviderThread>(),
         );
         const nativeBuildConfigurationBySessionId = new Map<string, AcpNativeBuildConfiguration>();
-        const plansBySessionId = new Map<string, ActiveAcpTurn["plans"]>();
+        const plansBySessionId = new Map<string, Map<string, AcpPlanState>>();
         const initialSessionActivationFailure = yield* Ref.make<{
           readonly sessionId: string;
           readonly error: EffectAcpErrors.AcpError;
@@ -7034,10 +7035,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : `[Unsupported ACP plan content: ${update.contentType}]`;
             plan = {
               ...base,
-              status: "active",
+              status: context.finalizedStatus === "completed" ? "active" : "draft",
               kind: "proposed_plan",
               markdown,
             };
+            context.writtenProposals.add(planState);
           }
           planState.latest = plan;
           plans.set(update.nativePlanId, planState);
@@ -10256,18 +10258,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }),
         });
 
-        /** Nothing says a proposal is complete but its turn, so one a stop cut short stays a draft. */
-        const withdrawUnfinishedPlans = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
-          const sessionPlans = plansBySessionId.get(context.nativeThreadId);
-          for (const planState of [...context.plans.values(), ...(sessionPlans?.values() ?? [])]) {
-            const { latest } = planState;
-            if (
-              latest?.kind !== "proposed_plan" ||
-              latest.status !== "active" ||
-              latest.runId !== context.input.runId
-            )
-              continue;
-            const plan = { ...latest, status: "draft" as const };
+        const offerWrittenProposals = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          for (const planState of context.writtenProposals) {
+            if (planState.latest?.status !== "draft") continue;
+            const plan = { ...planState.latest, status: "active" as const };
             planState.latest = plan;
             yield* emitProviderEvent({ type: "plan.updated", driver, plan });
           }
@@ -10502,7 +10496,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               discard: true,
             });
           }
-          if (settledStatus !== "completed") yield* withdrawUnfinishedPlans(context);
+          if (settledStatus === "completed") yield* offerWrittenProposals(context);
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
           yield* closeTextStreams(context);
@@ -12036,6 +12030,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               pendingSubagentNotifications: new Map(),
               unawaitedToolCallIds: new Set(),
               plans: new Map(),
+              writtenProposals: new Set(),
               interrupted: false,
               finalized: false,
               finalizedStatus: null,

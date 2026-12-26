@@ -41,6 +41,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import { actionableProposedPlan } from "@t3tools/shared/proposedPlanText";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DelegatedTaskStallReactor from "./DelegatedTaskStallReactor.ts";
@@ -1145,7 +1146,7 @@ it.effect("starts the newest plan once, whoever confirms it", () =>
     const write = Effect.fnUntraced(function* (
       index: number,
       planId: PlanId,
-      status: "completed" | "interrupted" = "completed",
+      status: "active" | "draft" = "active",
     ) {
       const nodeId = NodeId.make(`node:confirm-plan:${index}`);
       yield* projections.apply({
@@ -1159,7 +1160,7 @@ it.effect("starts the newest plan once, whoever confirms it", () =>
           runId: null,
           nodeId,
           kind: "proposed_plan",
-          status: "active",
+          status,
           markdown: `# Plan ${index}\n`,
         },
       });
@@ -1178,7 +1179,7 @@ it.effect("starts the newest plan once, whoever confirms it", () =>
           nativeItemRef: null,
           parentItemId: null,
           ordinal: index + 1,
-          status,
+          status: status === "active" ? "completed" : "interrupted",
           title: null,
           startedAt: now,
           completedAt: now,
@@ -1202,9 +1203,16 @@ it.effect("starts the newest plan once, whoever confirms it", () =>
         creationSource: "mobile",
       });
     const state = Effect.gen(function* () {
-      const { thread, runs, messages } = yield* projections.getThreadProjection(threadId);
+      const projection = yield* projections.getThreadProjection(threadId);
+      const { thread, runs, messages } = projection;
+      const offered = actionableProposedPlan(projection.plans, projection.visibleTurnItems);
+      assert.equal(
+        (yield* orchestrator.getThreadShell(threadId))?.hasActionableProposedPlan,
+        offered !== undefined,
+      );
       return {
         mode: thread.interactionMode,
+        offered: offered?.id,
         plans: [
           (yield* projections.getPlan(threadId, older))?.status,
           (yield* projections.getPlan(threadId, newer))?.status,
@@ -1216,28 +1224,34 @@ it.effect("starts the newest plan once, whoever confirms it", () =>
 
     assert.match(
       String((yield* Effect.flip(confirm(older, "confirm-older"))).cause),
-      /replaced by a newer plan/,
+      /does not wait to be carried out/,
     );
-    assert.deepEqual(yield* state, {
+    const waiting = {
       mode: "plan",
+      offered: newer,
       plans: ["active", "active"],
       runs: 0,
       asked: [],
+    };
+    assert.deepStrictEqual<unknown>(yield* state, waiting);
+    // Codex and Cursor write each plan under its own id, and leave one cut short a draft.
+    yield* write(1, newer, "draft");
+    for (const planId of [older, newer]) {
+      assert.match(
+        String((yield* Effect.flip(confirm(planId, `confirm-unfinished:${planId}`))).cause),
+        /does not wait to be carried out/,
+      );
+    }
+    assert.deepStrictEqual<unknown>(yield* state, {
+      ...waiting,
+      offered: undefined,
+      plans: ["active", "draft"],
     });
-    yield* write(1, newer, "interrupted");
-    assert.match(
-      String((yield* Effect.flip(confirm(newer, "confirm-unfinished"))).cause),
-      /was stopped before it was finished/,
-    );
     yield* write(1, newer);
-    assert.deepEqual(yield* state, {
-      mode: "plan",
-      plans: ["active", "active"],
-      runs: 0,
-      asked: [],
-    });
+    assert.deepStrictEqual<unknown>(yield* state, waiting);
     const started = {
       mode: "default",
+      offered: undefined,
       plans: ["superseded", "completed"],
       runs: 1,
       asked: ["PLEASE IMPLEMENT THIS PLAN:\n# Plan 1"],
@@ -1247,7 +1261,7 @@ it.effect("starts the newest plan once, whoever confirms it", () =>
     assert.equal((yield* confirm(newer, "confirm-newer")).sequence, first.sequence);
     assert.match(
       String((yield* Effect.flip(confirm(newer, "confirm-elsewhere"))).cause),
-      /is not active/,
+      /does not wait to be carried out/,
     );
     assert.deepStrictEqual<unknown>(yield* state, started);
   }).pipe(Effect.provide(layerTest)),

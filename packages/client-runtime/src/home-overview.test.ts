@@ -261,27 +261,29 @@ describe("homeReplyArrived", () => {
   });
 });
 
-it("offers the newest plan unless its writing was stopped", () => {
-  const offered = (item: string, run: string) =>
+it("offers the newest open plan once it is written, with its text from the timeline", () => {
+  const offered = (newest: "active" | "draft" | "completed" | "superseded") =>
     activeProposedPlan({
-      plans: ["old", "new"].map((id) => ({
-        id,
-        kind: "proposed_plan",
-        status: "active",
-        runId: id,
-        markdown: id,
-      })),
-      runs: [{ id: "new", status: run }],
-      visibleTurnItems: [
-        { item: { type: "proposed_plan", status: "completed", planId: "old" } },
-        { item: { type: "proposed_plan", status: item, planId: "new" } },
+      plans: [
+        { id: "z-old", kind: "proposed_plan", status: "active", markdown: "Old" },
+        {
+          id: "a-new",
+          kind: "proposed_plan",
+          status: newest,
+          markdown: "",
+          detailInTurnItem: true,
+        },
       ],
-    } as never)?.planId ?? null;
-  expect(offered("completed", "interrupted")).toBe("new");
-  expect(offered("interrupted", "interrupted")).toBeNull();
-  // Some agents never settle the plan's own item.
-  expect(offered("running", "completed")).toBe("new");
-  expect(offered("running", "interrupted")).toBeNull();
+      visibleTurnItems: [
+        { item: { type: "proposed_plan", planId: "z-old", markdown: "Old" } },
+        { item: { type: "proposed_plan", planId: "a-new", markdown: "New" } },
+        { item: { type: "assistant_message", text: "Ready." } },
+      ],
+    } as never);
+  expect(offered("active")).toEqual({ planId: "a-new", markdown: "New" });
+  expect(offered("draft")).toBeNull();
+  expect(offered("completed")).toBeNull();
+  expect(offered("superseded")).toEqual({ planId: "z-old", markdown: "Old" });
 });
 
 describe("homeOpenRequests", () => {

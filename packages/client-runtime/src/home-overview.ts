@@ -1,7 +1,7 @@
 import type { EnvironmentId, PlanId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { isWholeProposedPlan } from "@t3tools/shared/proposedPlanText";
+import { actionableProposedPlan } from "@t3tools/shared/proposedPlanText";
 import {
   isListedThreadLineage,
   type OrchestrationV2ThreadProjection,
@@ -314,24 +314,16 @@ export interface HomeProposedPlan {
   readonly markdown: string;
 }
 
-/** The plan a thread waits to have confirmed: the newest it wrote, unless it was dealt with. */
+/** The plan a thread waits to have confirmed, with its text. */
 export function activeProposedPlan(
-  projection: Pick<OrchestrationV2ThreadProjection, "plans" | "runs" | "visibleTurnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "plans" | "visibleTurnItems">,
 ): HomeProposedPlan | null {
-  // Plan ids cannot order plans; their timeline rows can.
-  const written = projection.visibleTurnItems.findLast(
-    ({ item }) => item.type === "proposed_plan",
-  )?.item;
-  const plan = projection.plans.findLast(
-    (item) =>
-      item.kind === "proposed_plan" &&
-      item.status === "active" &&
-      (written?.type !== "proposed_plan" || item.id === written.planId),
-  );
-  if (plan?.kind !== "proposed_plan") return null;
-  const writer = projection.runs.find((run) => run.id === plan.runId);
-  if (written !== undefined && !isWholeProposedPlan(written, writer)) return null;
+  const plan = actionableProposedPlan(projection.plans, projection.visibleTurnItems);
+  if (plan === undefined) return null;
   if (!plan.detailInTurnItem) return { planId: plan.id, markdown: plan.markdown };
+  const written = projection.visibleTurnItems.findLast(
+    ({ item }) => item.type === "proposed_plan" && item.planId === plan.id,
+  )?.item;
   return written?.type === "proposed_plan" ? { planId: plan.id, markdown: written.markdown } : null;
 }
 

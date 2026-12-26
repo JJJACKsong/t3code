@@ -1,3 +1,7 @@
+import type {
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type { Nodes, PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -6,16 +10,23 @@ import { unified } from "unified";
 export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
 
 /**
- * Whether the agent wrote the plan to its end. Stopping a turn leaves part of one behind, and some
- * agents send plans whose own item never settles, so then the turn that wrote it decides.
+ * The plan a thread waits to have carried out: the newest it proposed, once that is written to its
+ * end. `ProjectionStore` repeats this rule in SQL for thread lists.
  */
-export function isWholeProposedPlan(
-  item: { readonly status: string },
-  run: { readonly status: string } | undefined,
-): boolean {
-  if (item.status === "completed") return true;
-  if (["interrupted", "failed", "cancelled"].includes(item.status)) return false;
-  return run === undefined || run.status === "completed" || run.status === "waiting";
+export function actionableProposedPlan(
+  plans: ReadonlyArray<OrchestrationV2PlanArtifact>,
+  rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
+) {
+  const open = plans.flatMap((plan) =>
+    plan.kind === "proposed_plan" && plan.status !== "superseded" ? [plan] : [],
+  );
+  // Plan ids cannot order plans; their timeline rows can.
+  const newest = rows.findLast(
+    ({ item }) => item.type === "proposed_plan" && open.some((plan) => plan.id === item.planId),
+  )?.item;
+  return newest?.type === "proposed_plan"
+    ? open.find((plan) => plan.id === newest.planId && plan.status === "active")
+    : open.findLast((plan) => plan.status === "active");
 }
 
 const planParser = unified().use(remarkParse).freeze();

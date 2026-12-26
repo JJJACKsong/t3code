@@ -6,13 +6,18 @@ import { assert, describe, it } from "@effect/vitest";
 import { McpServerName } from "@t3tools/contracts/agentTools";
 import {
   CheckpointId,
+  CommandId,
   EnvironmentId,
+  MessageId,
+  PlanId,
+  ProjectId,
   ProviderSessionId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ProviderThread,
+  OrchestrationV2RunStatus,
   OrchestrationV2TurnItem,
   OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts/orchestrationV2";
@@ -60,6 +65,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { actionableProposedPlan } from "@t3tools/shared/proposedPlanText";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
@@ -85,6 +91,11 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import * as EventSink from "../EventSink.ts";
+import * as Orchestrator from "../Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import { makeTurnInput } from "./AcpAdapter.testkit.ts";
 import {
   antigravityApprovalPresentation,
@@ -4309,7 +4320,7 @@ describe("AcpAdapter", () => {
       assert.equal((yield* t1.awaitTerminal()).status, "interrupted");
       assert.deepEqual(
         acp.eventsOf("plan.updated").map(({ plan }) => plan.status),
-        ["active", "draft"],
+        ["draft"],
         "a plan its turn did not finish must not be offered for implementing",
       );
 
@@ -5296,6 +5307,222 @@ describe("AcpAdapter", () => {
           terminalId: terminal.terminalId,
         })).output,
         `${threadId}|Bearer paths-token`,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("a plan kept under one id across turns", () => {
+  /** What the agent does in a turn: the texts it gives the plan, then how the turn goes. */
+  type PlanTurn = {
+    readonly writes: ReadonlyArray<string>;
+    readonly outcome: "ends" | "fails" | "is stopped" | "meets a restart";
+  };
+  const settled = {
+    ends: "completed",
+    fails: "failed",
+    "is stopped": "interrupted",
+    "meets a restart": "cancelled",
+  } as const satisfies Record<PlanTurn["outcome"], OrchestrationV2RunStatus>;
+  const HALF = "# Plan\n\n1. Rea";
+  const WHOLE = "# Plan\n\n1. Read\n2. Write";
+  const AGAIN = "# Plan\n\n1. Read\n2. Write\n3. Test";
+
+  it.effect.each<{ name: string; turns: ReadonlyArray<PlanTurn>; offers: string | null }>([
+    { name: "written whole", turns: [{ writes: [HALF, WHOLE], outcome: "ends" }], offers: WHOLE },
+    { name: "stopped halfway", turns: [{ writes: [HALF], outcome: "is stopped" }], offers: null },
+    { name: "failed halfway", turns: [{ writes: [HALF], outcome: "fails" }], offers: null },
+    {
+      name: "restarted halfway",
+      turns: [{ writes: [HALF], outcome: "meets a restart" }],
+      offers: null,
+    },
+    {
+      name: "whole, then its rewrite stopped",
+      turns: [
+        { writes: [WHOLE], outcome: "ends" },
+        { writes: [HALF], outcome: "is stopped" },
+      ],
+      offers: null,
+    },
+    {
+      name: "whole, then its rewrite failed",
+      turns: [
+        { writes: [WHOLE], outcome: "ends" },
+        { writes: [HALF], outcome: "fails" },
+      ],
+      offers: null,
+    },
+    {
+      name: "whole, then restarted during its rewrite",
+      turns: [
+        { writes: [WHOLE], outcome: "ends" },
+        { writes: [HALF], outcome: "meets a restart" },
+      ],
+      offers: null,
+    },
+    {
+      name: "stopped, then rewritten whole",
+      turns: [
+        { writes: [HALF], outcome: "is stopped" },
+        { writes: [WHOLE, AGAIN], outcome: "ends" },
+      ],
+      offers: AGAIN,
+    },
+    {
+      name: "whole, then a stopped turn that left it alone",
+      turns: [
+        { writes: [WHOLE], outcome: "ends" },
+        { writes: [], outcome: "is stopped" },
+      ],
+      offers: WHOLE,
+    },
+    {
+      name: "stopped, then a finished turn that left it alone",
+      turns: [
+        { writes: [HALF], outcome: "is stopped" },
+        { writes: [], outcome: "ends" },
+      ],
+      offers: null,
+    },
+  ])("$name: detail, list and implementing agree", ({ turns, offers }) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test");
+      const threadId = ThreadId.make("thread:acp-plan");
+      const wrote = yield* Queue.unbounded<void>();
+      const cancelled = yield* Queue.unbounded<void>();
+      let prompts = 0;
+      const adapter = yield* makeAcpAdapter({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilities,
+          makeRuntime: (runtimeInput) =>
+            Effect.gen(function* () {
+              const fake = yield* makeFakeAcpRuntime({
+                sessionId: SESSION_ID,
+                initializeResult: acpInit(),
+                configOptions: DEFAULT_CONFIG_OPTIONS(),
+                onCancel: () => Queue.offer(cancelled, undefined).pipe(Effect.asVoid),
+                onPrompt: Effect.fnUntraced(function* (_payload, _options, controller) {
+                  const turn = turns[prompts++];
+                  for (const content of turn?.writes ?? []) {
+                    yield* controller.emitSessionUpdate({
+                      sessionUpdate: "plan_update",
+                      plan: { type: "markdown", planId: "kept", content },
+                    });
+                  }
+                  yield* Queue.offer(wrote, undefined);
+                  if (turn?.outcome === "fails") {
+                    return yield* acpRequestError({ code: -32603, message: "The agent gave up." });
+                  }
+                  if (turn === undefined || turn.outcome === "ends") return END_TURN;
+                  yield* Queue.take(cancelled);
+                  return { stopReason: "cancelled" as const };
+                }),
+              });
+              yield* Effect.addFinalizer(() => fake.controller.close());
+              return fake.attach(runtimeInput);
+            }),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const send = { threadId, createdBy: "user", creationSource: "mobile" } as const;
+        yield* orchestrator.dispatch({
+          ...send,
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          projectId: ProjectId.make("project:acp-plan"),
+          title: "Plan",
+          modelSelection: { instanceId, model: "default" },
+          runtimeMode: "full-access",
+          interactionMode: "plan",
+          branch: null,
+          worktreePath: null,
+        });
+        for (const [index, turn] of turns.entries()) {
+          const ordinal = index + 1;
+          const { sequence } = yield* orchestrator.dispatch({
+            ...send,
+            type: "message.dispatch",
+            commandId: CommandId.make(`send:${ordinal}`),
+            messageId: MessageId.make(`message:${ordinal}`),
+            text: `Turn ${ordinal}`,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* Queue.take(wrote);
+          if (turn.writes.length > 0) {
+            yield* events.stream({ threadId, afterSequence: sequence }).pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "plan.updated" &&
+                  event.payload.kind === "proposed_plan" &&
+                  event.payload.markdown === turn.writes.at(-1),
+              ),
+              Stream.runHead,
+            );
+          }
+          const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[index]!.id;
+          if (turn.outcome === "is stopped") {
+            yield* orchestrator.dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make(`stop:${ordinal}`),
+              threadId,
+              runId,
+            });
+          }
+          if (turn.outcome === "meets a restart") yield* recovery.reconcile("startup");
+          yield* events.stream({ threadId, afterSequence: sequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.payload.id === runId &&
+                event.payload.status === settled[turn.outcome],
+            ),
+            Stream.runHead,
+          );
+        }
+
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const written = before.plans.find((plan) => plan.kind === "proposed_plan");
+        const offered = actionableProposedPlan(before.plans, before.visibleTurnItems);
+        const shell = yield* orchestrator.getThreadShell(threadId);
+        const implemented = yield* orchestrator
+          .dispatch({
+            ...send,
+            type: "plan.implement",
+            commandId: CommandId.make("implement"),
+            planId: PlanId.make(written!.id),
+          })
+          .pipe(Effect.exit);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          {
+            detail: offered?.markdown ?? null,
+            list: shell?.hasActionableProposedPlan,
+            implemented: Exit.isSuccess(implemented),
+            runs: after.runs.length,
+          },
+          {
+            detail: offers,
+            list: offers !== null,
+            implemented: offers !== null,
+            runs: turns.length + (offers === null ? 0 : 1),
+          },
+        );
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "acp-plan" },
+            ProviderAdapterRegistry.layerFromAdapters([adapter]),
+            { continueThreadsAfterServerUpdate: false },
+          ),
+        ),
       );
     }).pipe(Effect.provide(layerTest)),
   );

@@ -112,7 +112,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
-  isWholeProposedPlan,
+  actionableProposedPlan,
   PLAN_IMPLEMENTATION_PROMPT_PREFIX,
 } from "@t3tools/shared/proposedPlanText";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
@@ -19133,31 +19133,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemTypes: ["proposed_plan"],
       },
     );
-    const proposed = new Map(
-      plans.flatMap((plan) =>
-        plan.kind === "proposed_plan" && plan.status !== "superseded" ? [[plan.id, plan]] : [],
-      ),
+    const plan = actionableProposedPlan(
+      plans,
+      turnItems.map((item) => ({ item })),
     );
-    const plan = proposed.get(command.planId);
-    if (plan?.status !== "active") {
-      return yield* refuse(`Proposed plan ${command.planId} is not active.`);
-    }
-    // Plan ids cannot order plans; their timeline rows can.
-    const newest = turnItems.findLast(
-      (item) => item.type === "proposed_plan" && proposed.has(item.planId),
-    );
-    if (newest?.type === "proposed_plan" && newest.planId !== plan.id) {
-      return yield* refuse(`Proposed plan ${command.planId} was replaced by a newer plan.`);
+    if (plan?.id !== command.planId) {
+      return yield* refuse(`Proposed plan ${command.planId} does not wait to be carried out.`);
     }
     if (runs.some(isLiveRun)) {
       return yield* refuse(`Thread ${command.threadId} is still working.`);
-    }
-    const { runs: writers } =
-      plan.runId === null
-        ? { runs: [] }
-        : yield* loadProjectionForCommand(command, ["runs"], { runIds: [plan.runId] });
-    if (newest !== undefined && !isWholeProposedPlan(newest, writers[0])) {
-      return yield* refuse(`Proposed plan ${command.planId} was stopped before it was finished.`);
     }
     if (thread.interactionMode !== "default") {
       yield* dispatchThreadMutation(
@@ -19171,8 +19155,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
       );
     }
-    for (const older of proposed.values()) {
-      if (older.id === plan.id || older.status !== "active") continue;
+    for (const older of plans) {
+      if (older.kind !== "proposed_plan" || older.status !== "active" || older.id === plan.id) {
+        continue;
+      }
       yield* emit(
         events,
         command,
