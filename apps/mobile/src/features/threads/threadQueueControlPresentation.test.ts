@@ -54,7 +54,8 @@ describe("threadQueueControlPresentation", () => {
   it.each([
     ["Go on", "running", {}, "restart"],
     ["Go on", "running", listens, "live"],
-    ["Go on", "starting", {}, "when-ready"],
+    ["Go on", "starting", {}, "restart"],
+    ["Go on", "starting", listens, "when-ready"],
     ["Go on", "preparing", listens, "when-ready"],
     ["Go on", "compacting", listens, "skip-compaction"],
     ["Go on", "over", listens, "start"],

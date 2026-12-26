@@ -68,6 +68,7 @@ vi.mock("./homeReplies", () => ({
 }));
 vi.mock("./homeRequests", () => ({
   answerDraftKey: () => "",
+  homeChangedAtom: () => changedAtom,
   homeStandingAtom: () => standingAtom,
   questionStepAtom: () => stepAtom,
   typedHomeReply: (request: HomeActiveRequest) => ({
@@ -172,6 +173,7 @@ const registry = AtomRegistry.make();
 const typedAtom = Atom.make<Record<string, { readonly text: string }>>({}).pipe(Atom.keepAlive);
 const importsAtom = Atom.make<Record<string, boolean>>({}).pipe(Atom.keepAlive);
 const standingAtom = Atom.make<"live" | "resolved">("live").pipe(Atom.keepAlive);
+const changedAtom = Atom.make(false).pipe(Atom.keepAlive);
 const stepAtom = Atom.make(0).pipe(Atom.keepAlive);
 const store = (key: string, text: string) =>
   registry.update(typedAtom, (all) => ({ ...all, [key]: { text } }));
@@ -491,6 +493,7 @@ function replySheet(request: HomeActiveRequest) {
     });
   registry.set(typedAtom, {});
   registry.set(standingAtom, "live");
+  registry.set(changedAtom, false);
   const onClose = vi.fn();
   const onOpenThread = vi.fn();
   const requests = requestsOf(request, { say: send });
@@ -571,6 +574,20 @@ it("keeps the text on screen and says why when the request is dealt with elsewhe
   expect(onClose).not.toHaveBeenCalled();
 });
 
+it("sends nothing written for a command that has changed since, and says so", async () => {
+  using page = mount();
+  const request = approval("one");
+  const { onClose, sheet } = replySheet(request);
+  await page.render(sheet({ entry, request }));
+  await page.type("only in the test folder");
+  await act(async () => registry.set(changedAtom, true));
+  expect(page.container.querySelector("textarea")!.value).toBe("only in the test folder");
+  expect(page.container.textContent).toContain("nothing was sent. Your text is kept");
+  expect(page.button("Send")).toBeUndefined();
+  await page.press(page.button("See what it asks now"));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
 it("asks about a pasted key before the reply holds it", async () => {
   using page = mount();
   const { sheet } = replySheet(question);
@@ -597,6 +614,36 @@ it("asks about a pasted key before the reply holds it", async () => {
   expect(page.container.querySelector("textarea")!.value).toBe("");
   await act(async () => mocks.confirm.mock.lastCall![0].onCancel());
   expect(page.container.querySelector("textarea")!.value).toBe(key);
+});
+
+it("keeps a pasted key out however often the editor reports it", async () => {
+  using page = mount();
+  const { sheet } = replySheet(question);
+  store(question.key, "");
+  mocks.confirm.mockClear();
+  const written: string[] = [];
+  using _watch = {
+    [Symbol.dispose]: registry.subscribe(typedAtom, (all) => written.push(all[question.key]!.text)),
+  };
+  await page.render(sheet({ entry, request: question, questionId: "q" }));
+  const key = `ghp_${"aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2).slice(0, 36)}`;
+  const text = () => page.container.querySelector("textarea")!.value;
+  await page.type("TOKEN=");
+  await page.type(`TOKEN=${key}`);
+  // What was typed on before the editor took the paste back; the second no longer ends the key.
+  await page.type(`TOKEN=${key}x`);
+  await page.type(`TOKEN=${key}xy`);
+  expect(text()).toBe("TOKEN=xy");
+  expect(mocks.confirm).toHaveBeenCalledOnce();
+  await act(async () => mocks.confirm.mock.lastCall![0].onDismiss());
+  await page.type(`TOKEN=${key}xyz`);
+  expect(text()).toBe("TOKEN=xyz");
+  expect(mocks.confirm).toHaveBeenCalledOnce();
+  expect(written.join()).not.toContain(key);
+  // Shown without it once, the editor has let go; a new paste is asked about again.
+  await page.type("TOKEN=");
+  await page.type(`TOKEN=${key}`);
+  expect(mocks.confirm).toHaveBeenCalledTimes(2);
 });
 
 it("shows what is attached to a new task and lets it go", async () => {

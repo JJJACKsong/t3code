@@ -2,15 +2,19 @@ import { useAtomValue } from "@effect/atom-react";
 import { homeApprovalChoices } from "@t3tools/client-runtime/home-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { part, plural, useGT } from "gt-react-native";
+import type { ReactNode } from "react";
 import { View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
+import * as Dialog from "../../../components/ui/Dialog";
+import { PhoneSmallButton } from "../../../components/phone/PhoneSmallButton";
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import {
   markReplyReturned,
+  placeWaitingFiles,
   returnedRepliesAtom,
   waitingFileCountAtom,
 } from "../../../state/returned-files";
@@ -46,12 +50,26 @@ export function AskTargetChip(props: {
             text={gt`${plural(
               { count: left },
               {
-                one: part`${{ count: left }} file you added for it does not fit in this message. It comes along as soon as there is room here.`,
-                other: part`${{ count: left }} files you added for it do not fit in this message. They come along as soon as there is room here.`,
+                one: part`${{ count: left }} file was not put back`,
+                other: part`${{ count: left }} files were not put back`,
               },
             )}`}
             closeLabel=""
             onClose={null}
+            action={
+              <PhoneSmallButton
+                label={gt({
+                  context: "button, puts files that were left aside into the message being written",
+                })`Put into the message`}
+                onPress={() => {
+                  if (placeWaitingFiles(threadKey)) return;
+                  Dialog.alert(
+                    gt`Too many attachments`,
+                    gt`They do not all fit in this message. Take some files out or send it first.`,
+                  );
+                }}
+              />
+            }
           />
         ) : null}
       </>
@@ -80,6 +98,7 @@ function Chip(props: {
   readonly detail?: string | null;
   readonly closeLabel: string;
   readonly onClose: (() => void) | null;
+  readonly action?: ReactNode;
 }) {
   const colors = usePhoneColors();
   return (
@@ -110,6 +129,7 @@ function Chip(props: {
           </PhoneText>
         ) : null}
       </View>
+      {props.action}
       {props.onClose ? (
         <PhoneIconButton accessibilityLabel={props.closeLabel} onPress={props.onClose}>
           <SymbolView name="xmark" size={16} tintColor={colors.onAccent} />

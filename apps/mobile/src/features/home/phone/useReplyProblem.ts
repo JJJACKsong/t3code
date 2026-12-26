@@ -11,6 +11,8 @@ export function useReplyProblem() {
         return gt`Not connected to that machine. Your text is kept.`;
       case "failed":
         return gt`It did not go through. Your text is kept, try again.`;
+      case "changed":
+        return gt`What it asks changed in the meantime, so nothing was sent. Your text is kept: see what it asks now, then send it from there.`;
       case "takes only words":
         return gt`Send your answer in words only, without files or added context.`;
       case "too many attachments":

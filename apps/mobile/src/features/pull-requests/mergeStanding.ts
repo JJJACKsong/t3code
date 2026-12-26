@@ -53,24 +53,23 @@ export function mergeProblems(
           resolve,
         )
       : null;
-  const checks = pr.checks.filter((check) => BLOCKING_CHECKS.has(check.status));
+  const checks = BLOCKING_CHECKS.flatMap((statuses) => {
+    const alike = pr.checks.filter((check) => statuses.includes(check.status));
+    const text = pullRequestChecksSummary({ checks: alike }, resolve).title;
+    return alike.map(({ name, status }) => problem(text, `${status}:${name}`));
+  });
   return [
     // Runs held back for approval report no check at all yet.
     ...((pr.workflowApprovalsRequired ?? 0) > 0
       ? [problem(resolve(msg("Checks need attention")))]
       : []),
-    ...checks.map(({ name, status }) =>
-      problem(pullRequestChecksSummary(pr, resolve).title, `${status}:${name}`),
-    ),
+    ...checks,
     ...(review ? [problem(review.accessibleLabel)] : []),
     // Without the commit to name, a newer one could be merged unseen.
     ...(pr.headSha === undefined ? [problem(resolve(msg("Open it to merge")))] : []),
   ];
 }
 
-const BLOCKING_CHECKS: ReadonlySet<PullRequestDetail["checks"][number]["status"]> = new Set([
-  "failure",
-  "cancelled",
-  "action-required",
-  "pending",
-]);
+/** The checks that are told of in one sentence each, worst first. */
+const BLOCKING_CHECKS: ReadonlyArray<ReadonlyArray<PullRequestDetail["checks"][number]["status"]>> =
+  [["failure", "cancelled"], ["action-required"], ["pending"]];

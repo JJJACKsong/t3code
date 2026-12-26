@@ -7332,6 +7332,7 @@
   "7ad36fe589384935": "Zachowuje pełną historię",
   "7761fa9716fb211b": "Wklejony tekst jest za duży dla tej wiadomości",
   "9b670a4e1fb62e4a": "Usuń trochę tekstu lub załącznik, a następnie wklej ponownie.",
+  "540bd9391d8daeb1": "Tu można pisać tylko słowa, a ten telefon nie zamienia mowy na tekst",
   "3731005840e1f431": "Zatrzymaj agenta",
   "80391d61ed9e0839": "Wznów wątek",
   "c19358bac32e58e8": "To połączenie nie może kontrolować tego zadania. Nadal możesz edytować szkic.",
@@ -7882,12 +7883,14 @@
   "15032243f09f35aa": "To załatwiono już gdzie indziej.",
   "dfbf60e6665d26fc": "Brak połączenia z tym środowiskiem. Tekst został zachowany.",
   "ce81451bbba094be": "Nie udało się wysłać. Tekst został zachowany, spróbuj ponownie.",
+  "cb95a93d67a9443e": "Prośba w międzyczasie się zmieniła, więc nic nie wysłano. Twój tekst został: sprawdź, o co chodzi teraz, i wyślij go stamtąd.",
   "906e86f7dacaef73": "Odpowiedz samymi słowami, bez plików i dodanego kontekstu.",
   "1b7de9fb216acf1e": "Ta część została dopisana po wysłaniu odpowiedzi, więc nie została wysłana. Zostanie w polu wiadomości tej rozmowy.",
   "5965361f967631ff": "Zajęto się tym już gdzie indziej, więc tekst nie został wysłany. Zostanie w polu wiadomości tej rozmowy.",
   "d583b23f38d98e58": "Co ma zrobić zamiast tego?",
   "81e7e858f18f1582": "Do tej prośby nie można dołączyć słów. Zostanie odrzucona, a to, co napiszesz, wyjdzie zaraz potem jako zwykła wiadomość.",
   "de9f58f0a4c551f8": "Po prostu napisz",
+  "3a11267d49973613": "Zobacz, o co pyta teraz",
   "2809aeaf6482b9b8": "Twoja odpowiedź",
   "55968cf2c7c323ce": "Gotowe",
   "b67c358154d40551": "Czeka",
@@ -8045,18 +8048,9 @@
   "562eeedc0de805fe": "Brak innych repozytoriów",
   "3e5e787a575e7daf": "To już załatwiono, więc Twój tekst tam nie dotarł. Teraz to zwykła wiadomość.",
   "bb54504acbaefe15": "Rozumiem",
-  "836c0dfd4b6a5a2c": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " pliki dodane do tamtej prośby nie mieszczą się w tej wiadomości. Dołączą, gdy tylko będzie tu miejsce."],
-        "many": [["count"], " plików dodanych do tamtej prośby nie mieści się w tej wiadomości. Dołączą, gdy tylko będzie tu miejsce."],
-        "one": [["count"], " plik dodany do tamtej prośby nie mieści się w tej wiadomości. Dołączy, gdy tylko będzie tu miejsce."],
-        "other": [["count"], " pliku dodanego do tamtej prośby nie mieści się w tej wiadomości. Dołączą, gdy tylko będzie tu miejsce."]
-      }
-    ]
-  ],
+  "0ff1285d86e2ce11": [["count", "plural", { "few": [["count"], " pliki nie wróciły"], "many": [["count"], " plików nie wróciło"], "one": [["count"], " plik nie wrócił"], "other": [["count"], " pliku nie wróciło"] }]],
+  "68fbc543fc86832e": "Dodaj do wiadomości",
+  "88d1620d54aaacee": "Nie zmieszczą się wszystkie w tej wiadomości. Usuń kilka plików albo najpierw ją wyślij.",
   "49159b06f296e893": ["Odpowiedź na: ", ["question"]],
   "d9e06bd531838a71": "Tego nie, i powiedz, co zrobić zamiast tego:",
   "3d44363ea79f17c0": "Nie to, i napisz. Twój tekst zostanie zaraz potem wysłany jako zwykła wiadomość:",

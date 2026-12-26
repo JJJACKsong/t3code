@@ -109,3 +109,19 @@ export function resolveComposerSendPresentation(
     choices,
   };
 }
+
+/** What speaking into a message box adds to it: a recording, its words, or nothing at all. */
+type VoiceWay = "audio" | "words" | "none" | /** The user has not chosen yet. */ "ask";
+
+export function voiceWay(input: {
+  readonly acceptsAudio: boolean;
+  /** Undefined until the user chose. */
+  readonly rawAudio: boolean | undefined;
+  /** What the box answers refuses files. */
+  readonly wordsOnly: boolean;
+  readonly transcribes: boolean;
+}): VoiceWay {
+  if (!input.acceptsAudio || input.rawAudio === false) return "words";
+  if (!input.wordsOnly) return input.rawAudio ? "audio" : "ask";
+  return input.rawAudio && !input.transcribes ? "none" : "words";
+}

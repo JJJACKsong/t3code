@@ -44,7 +44,12 @@ export function useSecurePastedKeys(input: {
     reportFailure: false,
     reportDefect: false,
   });
-  const offering = useRef(false);
+  const asking = useRef(false);
+  /**
+   * What a paste that is not in the draft put into the native editor, which can report it again
+   * with anything typed since until it shows what the draft holds.
+   */
+  const withheld = useRef<ReadonlyArray<string>>([]);
 
   const secure = async (paste: Paste, target: ComposerDraftInsertion) => {
     const { draftKey } = input;
@@ -99,14 +104,29 @@ export function useSecurePastedKeys(input: {
 
   /**
    * Call after each editor change with the draft text before and after it, or before writing it
-   * when this asks first. True means that the edit holds a key, and is taken care of here.
+   * when this asks first. Answers what the draft may hold of the new text: all of it, unless this
+   * asks first and a key is in it.
    */
-  return (previous: string, next: string): boolean => {
-    if (!input.canStore && !input.canFill) return false;
+  return (previous: string, next: string): string => {
+    if (!input.canStore && !input.canFill) return next;
+    const rest = withheld.current.reduce((text, pasted) => text.replaceAll(pasted, ""), next);
+    if (asking.current && rest !== next) return rest;
     const paste = pastedSecretsInEdit(previous, next);
-    if (paste === null) return false;
-    // The editor can report the same paste again before it has taken it back.
-    if (offering.current) return true;
+    if (paste === null) {
+      if (rest === next && !asking.current) withheld.current = [];
+      return rest;
+    }
+    if (input.asksFirst) {
+      let from = paste.start;
+      while (previous[from] === next[from]) from += 1;
+      withheld.current = [
+        ...withheld.current,
+        next.slice(from, paste.end),
+        ...paste.secrets.map(({ value }) => value),
+      ];
+    }
+    const kept = input.asksFirst ? previous : next;
+    if (asking.current) return kept;
     const [only] = paste.secrets;
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
     if (
@@ -116,7 +136,7 @@ export function useSecurePastedKeys(input: {
       paste.text === "" &&
       fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
     ) {
-      if (input.asksFirst) return true;
+      if (input.asksFirst) return kept;
       const { draftKey } = input;
       const pasted = next.slice(paste.start, paste.end);
       // The native editor drops an edit made inside its own change event, so remove it a frame
@@ -127,12 +147,15 @@ export function useSecurePastedKeys(input: {
         if (start < 0) return;
         insertComposerDraftText(draftKey, "", { text, start, end: start + pasted.length });
       });
-      return true;
+      return kept;
     }
-    if (!input.canStore) return false;
-    offering.current = true;
+    if (!input.canStore) {
+      withheld.current = [];
+      return next;
+    }
+    asking.current = true;
     const done = () => {
-      offering.current = false;
+      asking.current = false;
     };
     const target = input.asksFirst
       ? { text: previous, start: paste.start, end: paste.end - next.length + previous.length }
@@ -148,6 +171,7 @@ export function useSecurePastedKeys(input: {
       confirmText: gt`Save privately`,
       onCancel: () => {
         done();
+        withheld.current = [];
         if (input.asksFirst)
           insertComposerDraftText(input.draftKey, next.slice(paste.start, paste.end), target);
       },
@@ -155,6 +179,6 @@ export function useSecurePastedKeys(input: {
       ...(input.asksFirst ? { onDismiss: done } : {}),
       onConfirm: () => void secure(paste, target).finally(done),
     });
-    return true;
+    return kept;
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergeLacks, type MergeSubject } from "./mergeStanding";
+import { mergeLacks, mergeProblems, type MergeSubject } from "./mergeStanding";
 
 const ready: MergeSubject = {
   provider: "github",
@@ -39,5 +39,14 @@ describe("mergeLacks", () => {
     ["an unnamed commit", { headSha: undefined }, online, "Open it to merge"],
   ] as const)("names %s", (_name, change, connection, text) => {
     expect(mergeLacks({ ...ready, ...change } as MergeSubject, connection)).toBe(text);
+  });
+
+  it("names a running check next to a failed one", () => {
+    const pr = { ...ready, checks: checks("pending", "failure", "action-required") };
+    expect(mergeProblems(pr, online).map((problem) => problem.text)).toEqual([
+      "1 check failing",
+      "Checks need attention",
+      "Checks running",
+    ]);
   });
 });

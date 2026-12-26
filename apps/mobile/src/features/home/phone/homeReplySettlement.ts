@@ -10,7 +10,6 @@ import { appAtomRegistry } from "../../../state/atom-registry";
 import { moveComposerDraftOperations } from "../../../state/composerDraftOperations";
 import {
   markReplyReturned,
-  placeWaitingFiles,
   returnFiles,
   waitingFilesAtom,
   watchWaitingFiles,
@@ -18,7 +17,6 @@ import {
 import { environmentThreadDetails } from "../../../state/threads";
 import {
   clearComposerDraft,
-  composerDraftsAtom,
   composerDraftsLoadedAtom,
   getComposerDraftSnapshot,
 } from "../../../state/use-composer-drafts";
@@ -175,7 +173,6 @@ export function watchHomeReplies(): () => void {
 function watch(): () => void {
   const stops = [
     watchWaitingFiles(),
-    appAtomRegistry.subscribe(composerDraftsAtom, placeWaitingFiles, { immediate: true }),
     appAtomRegistry.subscribe(homeRepliesAtom, followReplies, { immediate: true }),
     appAtomRegistry.subscribe(userInputDraftsByRequestKeyAtom, followAnswerDrafts),
     appAtomRegistry.subscribe(settlementsAtom, settleHomeReplies, { immediate: true }),

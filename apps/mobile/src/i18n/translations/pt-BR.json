@@ -6837,6 +6837,7 @@
   "7ad36fe589384935": "Mantém o histórico completo",
   "7761fa9716fb211b": "O texto colado é grande demais para esta mensagem",
   "9b670a4e1fb62e4a": "Remova parte do texto ou um anexo e cole novamente.",
+  "540bd9391d8daeb1": "Aqui só cabem palavras, e este celular não consegue transformar fala em texto",
   "3731005840e1f431": "Parar agente",
   "80391d61ed9e0839": "Retomar thread",
   "c19358bac32e58e8": "Esta conexão não pode controlar esta tarefa. Você ainda pode editar seu rascunho.",
@@ -7333,12 +7334,14 @@
   "15032243f09f35aa": "Isto já foi resolvido em outro lugar.",
   "dfbf60e6665d26fc": "Sem conexão com esse ambiente. Seu texto foi mantido.",
   "ce81451bbba094be": "Não foi enviado. Seu texto foi mantido, tente de novo.",
+  "cb95a93d67a9443e": "O pedido mudou nesse meio-tempo, então nada foi enviado. Seu texto foi mantido: veja o que é pedido agora e envie de lá.",
   "906e86f7dacaef73": "Responda só com palavras, sem arquivos nem contexto adicionado.",
   "1b7de9fb216acf1e": "Esta parte foi escrita depois do envio da resposta, por isso não foi enviada. Ela ficará na caixa de mensagem da conversa.",
   "5965361f967631ff": "Isso já foi resolvido em outro lugar, por isso seu texto não foi enviado. Ele ficará na caixa de mensagem da conversa.",
   "d583b23f38d98e58": "O que ele deve fazer em vez disso?",
   "81e7e858f18f1582": "Este pedido não aceita palavras. Ele é recusado, e o que você escrever sai logo depois como uma mensagem comum.",
   "de9f58f0a4c551f8": "É só dizer",
+  "3a11267d49973613": "Ver o que é pedido agora",
   "2809aeaf6482b9b8": "Sua resposta",
   "55968cf2c7c323ce": "Pronto",
   "b67c358154d40551": "Sua vez",
@@ -7496,17 +7499,9 @@
   "562eeedc0de805fe": "Nenhum outro repositório",
   "3e5e787a575e7daf": "Isso já tinha sido resolvido, então não recebeu o que você escreveu. Agora é uma mensagem comum.",
   "bb54504acbaefe15": "Entendi",
-  "836c0dfd4b6a5a2c": [
-    [
-      "count",
-      "plural",
-      {
-        "many": [["count"], " de arquivos que você adicionou para isso não cabem nesta mensagem. Eles entram assim que houver espaço aqui."],
-        "one": [["count"], " arquivo que você adicionou para isso não cabe nesta mensagem. Ele entra assim que houver espaço aqui."],
-        "other": [["count"], " arquivos que você adicionou para isso não cabem nesta mensagem. Eles entram assim que houver espaço aqui."]
-      }
-    ]
-  ],
+  "0ff1285d86e2ce11": [["count", "plural", { "many": [["count"], " arquivos não voltaram"], "one": [["count"], " arquivo não voltou"], "other": [["count"], " arquivos não voltaram"] }]],
+  "68fbc543fc86832e": "Colocar na mensagem",
+  "88d1620d54aaacee": "Nem todos cabem nesta mensagem. Tire alguns arquivos ou envie-a primeiro.",
   "49159b06f296e893": ["Resposta a: ", ["question"]],
   "d9e06bd531838a71": "Isto não, e diga o que fazer no lugar:",
   "3d44363ea79f17c0": "Este não, e avisar. O que você escrever sai logo em seguida como mensagem comum:",

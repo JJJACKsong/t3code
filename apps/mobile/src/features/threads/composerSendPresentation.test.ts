@@ -3,7 +3,11 @@ import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orc
 import { describe, expect, it } from "vite-plus/test";
 
 import { RunId } from "@t3tools/contracts/baseSchemas";
-import { resolveComposerSendPresentation, type RunningTurnTakes } from "./composerSendPresentation";
+import {
+  resolveComposerSendPresentation,
+  voiceWay,
+  type RunningTurnTakes,
+} from "./composerSendPresentation";
 
 const idle = {
   editingQueuedMessage: false,
@@ -135,5 +139,18 @@ describe("resolveComposerSendPresentation", () => {
       }).action;
     expect(send(live)).toBe("restart");
     expect(send({ ...live, supportsInterrupt: false })).toBe("steer");
+  });
+});
+
+describe("voiceWay", () => {
+  it.each([
+    [{ wordsOnly: false, transcribes: true }, true, "audio"],
+    [{ wordsOnly: true, transcribes: true }, true, "words"],
+    [{ wordsOnly: true, transcribes: false }, true, "none"],
+    [{ wordsOnly: true, transcribes: true }, undefined, "words"],
+    [{ wordsOnly: false, transcribes: true }, undefined, "ask"],
+    [{ wordsOnly: true, transcribes: false }, false, "words"],
+  ] as const)("with %o and recordings on: %s, speaking adds %s", (box, rawAudio, way) => {
+    expect(voiceWay({ ...box, rawAudio, acceptsAudio: true })).toBe(way);
   });
 });

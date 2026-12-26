@@ -324,6 +324,7 @@ interface Asking {
   /** Whether a refusal takes the user's words. */
   readonly takesWords?: boolean;
   readonly minute?: number;
+  readonly prompt?: string;
 }
 function request(id: string, kind: "command" | "user_input", how: Asking) {
   return {
@@ -345,13 +346,21 @@ const asks = (thread: Thread, id: string, kind: "command" | "user_input", how: A
     turnItems: [
       ...thread.projection.turnItems,
       kind === "command"
-        ? { type: "approval_request", requestId: id, prompt: `run ${id}` }
+        ? { type: "approval_request", requestId: id, prompt: how.prompt ?? `run ${id}` }
         : {
             type: "user_input_request",
             requestId: id,
             questions: (how.questions ?? ["q"]).map(question),
           },
     ],
+  });
+/** Before the machine asks something else under the same number. */
+const withdrawn = (thread: Thread, id: string) =>
+  patch(thread, {
+    runtimeRequests: thread.projection.runtimeRequests.filter((item) => item.id !== id),
+    turnItems: thread.projection.turnItems.filter(
+      (item) => !("requestId" in item && item.requestId === id),
+    ),
   });
 const resolved = (thread: Thread, id: string, how: object) =>
   patch(thread, {
@@ -505,6 +514,7 @@ async function boot() {
       ),
     attach: (key: string, file: ReturnType<typeof picture>) =>
       drafts.appendComposerDraftAttachments(key, [file]),
+    place: () => returned.placeWaitingFiles(THREAD),
     waitingFiles: () => registry.get(returned.waitingFileCountAtom(THREAD)),
     /** Picks pictures for whatever the box speaks to now. */
     async pick(...ids: string[]) {
@@ -1347,6 +1357,18 @@ describe("the message box", () => {
     app.chat.say("a1");
     expect(app.chat.text()).toBe("for a1");
   });
+
+  it("are kept when it asks something else by the time they are sent", async () => {
+    await open((thread) => asks(thread, "a1", "command"));
+    const { entry, asked } = app.card()!;
+    app.type(asked, "words");
+    change((thread) => asks(withdrawn(thread, "a1"), "a1", "command", { prompt: "delete it" }));
+    const press = () => app.sends.sendTypedReply(entry, app.card()!.asked as never, null);
+    expect(await app.sends.sendTypedReply(entry, asked as never, null)).toBe("changed");
+    expect([world.log, app.text()]).toEqual([[], "reply: words"]);
+    expect(await press()).toBe("sent");
+    expect(world.log).toEqual(["mac decline a1 words"]);
+  });
 });
 
 /** A question takes files; so does an approval whose refusal takes no words. */
@@ -1387,7 +1409,7 @@ describe.each([
     },
   );
 
-  it("wait where they are until the message has room for all of them", async () => {
+  it("wait where they are until the user puts them into the message", async () => {
     await open(start);
     const key = app.chat.shows().ask!.draftKey;
     await app.chat.pick("p1", "p2");
@@ -1397,7 +1419,15 @@ describe.each([
     await app.kill();
     app = await boot();
     expect([app.chat.files(key), app.chat.waitingFiles()]).toEqual([["p1", "p2"], 2]);
+    expect(app.chat.place()).toBe(false);
+    // Room alone does not add them to a message that is ready to go.
     app.chat.fill(2);
+    const written = app.chat.files();
+    expect(written).not.toContain("p1");
+    await app.kill();
+    app = await boot();
+    expect([app.chat.files(), app.chat.waitingFiles()]).toEqual([written, 2]);
+    expect(app.chat.place()).toBe(true);
     expect(app.chat.files().slice(-2)).toEqual(["p1", "p2"]);
     expect([app.chat.files(key), app.chat.waitingFiles()]).toEqual([[], 0]);
   });

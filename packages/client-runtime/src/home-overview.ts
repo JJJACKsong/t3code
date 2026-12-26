@@ -437,6 +437,9 @@ export function homeRequestRef(request: HomeActiveRequest): HomeRequestRef {
   return { kind, thread, id };
 }
 
+/** What a request asks. An agent may change it while it keeps its number. */
+export const homeRequestContent = (request: HomeActiveRequest) => JSON.stringify(request);
+
 /** Whether the machine has this reply, for a send whose outcome never arrived. */
 export function homeReplyArrived(
   requestId: string,

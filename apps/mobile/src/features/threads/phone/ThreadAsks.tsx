@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   homeApprovalChoices,
+  homeRequestContent,
   homeRequestsWith,
   type HomeActiveRequest,
   type HomeWaitingEntry,
@@ -24,7 +25,6 @@ import {
   Answer,
   AnsweringNote,
   ASK_CARD,
-  askContent,
   useAnswering,
   type ApprovalRequest,
   type ReplyTarget,
@@ -104,7 +104,7 @@ export function ThreadAsk(
   const [text, setText] = useState<{ readonly open: boolean; readonly content: FullText } | null>(
     null,
   );
-  const content = askContent(request);
+  const content = homeRequestContent(request);
   /** What the choices were opened for; one that changed since has to be read first. */
   const [choosing, setChoosing] = useState<string | null>(null);
   const { cardRef } = props;

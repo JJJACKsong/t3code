@@ -14,6 +14,7 @@ import {
   appendComposerDraftAttachments,
   clearComposerDraft,
   composerDraftsAtom,
+  composerDraftsLoadedAtom,
   getComposerDraftSnapshot,
   replaceComposerDraftAttachments,
 } from "./use-composer-drafts";
@@ -36,7 +37,8 @@ export function markReplyReturned(threadKey: string, returned: boolean): void {
 
 /**
  * The drafts of closed requests whose files found no room in the message box, each with its
- * conversation. The files stay in those drafts until there is.
+ * conversation. They never enter a message by themselves: it could go out with files its author
+ * no longer thinks of.
  */
 export const waitingFilesAtom = Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(
   Atom.keepAlive,
@@ -53,28 +55,45 @@ export const waitingFileCountAtom = Atom.family((threadKey: string) =>
 );
 
 let showsWaitingFiles = false;
+/** Files an earlier run of the app left in a draft without words, which may have waited there. */
+let leftBefore: ReadonlySet<string> | null = null;
 
-/** Lets files wait for room, which only a page that says so and moves them later may ask for. */
+/** Lets files wait for the user, which only a page that says so may ask for. */
 export function watchWaitingFiles(): () => void {
   showsWaitingFiles = true;
+  const stop = appAtomRegistry.subscribe(
+    composerDraftsLoadedAtom,
+    (loaded) => {
+      if (!loaded || leftBefore !== null) return;
+      leftBefore = new Set(
+        Object.entries(appAtomRegistry.get(composerDraftsAtom)).flatMap(([key, draft]) =>
+          draft.text === "" && draft.attachments.length > 0 ? [key] : [],
+        ),
+      );
+    },
+    { immediate: true },
+  );
   return () => {
     showsWaitingFiles = false;
+    stop();
   };
 }
 
-let placing = false;
-export function placeWaitingFiles(): void {
-  // Moving them changes the drafts, which runs this again.
-  if (placing) return;
-  placing = true;
-  for (const [key, threadKey] of appAtomRegistry.get(waitingFilesAtom)) {
-    if (!moveQuestionAttachmentsToThread(key, threadKey)) continue;
+/** Puts the files that wait into the message, as the user asked. False when some did not fit. */
+export function placeWaitingFiles(threadKey: string): boolean {
+  let fitted = true;
+  for (const [key, waitsFor] of appAtomRegistry.get(waitingFilesAtom)) {
+    if (waitsFor !== threadKey) continue;
+    if (!moveQuestionAttachmentsToThread(key, threadKey)) {
+      fitted = false;
+      continue;
+    }
     appAtomRegistry.update(
       waitingFilesAtom,
       (all) => new Map([...all].filter(([waiting]) => waiting !== key)),
     );
   }
-  placing = false;
+  return fitted;
 }
 
 export function appendUnsentQuestionAttachments(
@@ -113,12 +132,14 @@ export function returnFiles(key: string, threadKey: string): void {
   }
   markReplyReturned(threadKey, true);
   if (
-    appendUnsentQuestionAttachments(threadKey, attachments, showsWaitingFiles) > 0 &&
-    showsWaitingFiles
+    showsWaitingFiles &&
+    (leftBefore?.has(key) === true ||
+      appendUnsentQuestionAttachments(threadKey, attachments, true) > 0)
   ) {
     appAtomRegistry.update(waitingFilesAtom, (all) => new Map(all).set(key, threadKey));
     return;
   }
+  if (!showsWaitingFiles) appendUnsentQuestionAttachments(threadKey, attachments);
   // Words that are drafted beside the files are settled with the reply they belong to.
   if (text === "") clearComposerDraft(key);
   else replaceComposerDraftAttachments(key, []);

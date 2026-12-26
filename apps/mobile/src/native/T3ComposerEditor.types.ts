@@ -67,8 +67,8 @@ export interface ComposerEditorProps {
   readonly style?: StyleProp<ViewStyle>;
   readonly textStyle?: StyleProp<TextStyle>;
   readonly onChangeText: (value: string) => void;
-  /** Android: asked before `onChangeText`; an edit it turns down is taken back from the editor. */
-  readonly acceptsText?: (value: string) => boolean;
+  /** What of an edit the owner may hold, asked first; the editor takes back the rest. */
+  readonly acceptedText?: (value: string) => string;
   /**
    * iOS: the owner's reset generation, raised synchronously when it replaces the text outright
    * (send, discard). Native edits the editor made before applying that reset are dropped.

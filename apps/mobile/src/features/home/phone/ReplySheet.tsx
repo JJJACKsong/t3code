@@ -16,6 +16,7 @@ import { useAnswerLabels } from "../../../components/phone/CardParts";
 import { readHomeReply } from "./homeReplies";
 import {
   answerDraftKey,
+  homeChangedAtom,
   homeStandingAtom,
   typedHomeReply,
   type TypedReplyOutcome,
@@ -71,6 +72,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
     ? seedUserInputDraftAnswers([question], answers ?? {})[question.id]?.customAnswer
     : undefined;
   const text = stored ?? answer ?? "";
+  const changed = useAtomValue(homeChangedAtom(entry, request));
   const gone = useAtomValue(homeStandingAtom(request)) === "resolved";
   const sending = requests.states.get(request.key) === "sending";
   // The last try belongs to this opening of the sheet, not to a later one for the same request.
@@ -89,7 +91,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const savingKeys = useAtomValue(composerContextImportsAtom, (all) => all[typed.key] === true);
-  const keepsKeysOut = useSecurePastedKeys({
+  const withoutKeys = useSecurePastedKeys({
     environmentId,
     threadId,
     draftKey: typed.key,
@@ -99,7 +101,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
   });
   const change = (value: string) => {
     if (outcome !== "sent") setLast(null);
-    typed.store(keepsKeysOut(text, value) ? text : value);
+    typed.store(withoutKeys(text, value));
   };
   const several = request.kind === "question" && request.question.questions.length > 1;
   const send = async () => {
@@ -125,9 +127,11 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
         ? written
           ? gt`This was already dealt with somewhere else, so your text was not sent. It will wait in the conversation's message box.`
           : gt`This was already dealt with somewhere else.`
-        : outcome === null
-          ? null
-          : problem(outcome);
+        : changed && !sending
+          ? problem("changed")
+          : outcome === null
+            ? null
+            : problem(outcome);
   const title = question?.question ?? gt`What should it do instead?`;
   const wordsFollow =
     request.kind === "approval" && !homeApprovalChoices(request.approval).takesFeedback;
@@ -154,6 +158,11 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
             props.onClose();
             props.onOpenThread(request.thread);
           }}
+        />
+      ) : changed && !sending ? (
+        <SheetAction
+          label={gt({ context: "button, goes back to the changed request" })`See what it asks now`}
+          onPress={props.onClose}
         />
       ) : (
         <SheetAction

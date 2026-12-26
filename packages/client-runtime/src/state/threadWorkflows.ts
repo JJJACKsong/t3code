@@ -59,13 +59,17 @@ export interface QueuedThreadRun {
   readonly message?: Message;
 }
 
+type LiveInput = "nothing" | "words" | "anything";
+
 export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
   /** What the running turn takes without starting over; `canPromoteToSteer` also counts restarts. */
-  readonly takesLive: "nothing" | "words" | "anything";
+  readonly takesLive: LiveInput;
+  /** The same for a turn that is still starting; null until its provider said what it can do. */
+  readonly takesLiveOnceRunning: LiveInput | null;
   /** Taking a message cancels the tools the turn is running. */
   readonly liveMessageStopsTools: boolean;
   /** The running turn can be stopped for a new message, which then goes first. */
@@ -80,8 +84,9 @@ export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Ru
 }
 
 /**
- * Whether `runId` is the turn running now. The shell decides; the thread's detail counts only
- * while the shell still shows an earlier run, since a cached detail can show a turn long over.
+ * Whether `runId` is the turn running now. The shell and the thread's detail arrive apart and
+ * either can be behind, so one that says the turn is over is believed. A detail alone says that
+ * it runs only while the shell still shows an earlier run: a cached one can show a turn long over.
  */
 export function runIsStillActive(
   runId: Run["id"],
@@ -91,8 +96,10 @@ export function runIsStillActive(
   },
   detail: Pick<Projection, "runs"> | null,
 ): boolean {
-  if (shell.runtime?.activeRunId === runId && threadRuntimeIsActive(shell.runtime)) return true;
   const active = detail === null ? null : resolveActiveThreadRun(detail);
+  const run = detail?.runs.find((item) => item.id === runId);
+  if (run !== undefined && active?.id !== runId) return false;
+  if (shell.runtime?.activeRunId === runId && threadRuntimeIsActive(shell.runtime)) return true;
   if (active?.id !== runId) return false;
   const shown = shell.latestRun?.runId;
   if (shown === undefined) return true;
@@ -289,6 +296,14 @@ export function deriveThreadQueueWorkflowState(
   const session = resolveThreadProviderSession(projection, activeRun);
   const capabilities = session?.capabilities.turns;
   const canSteer = capabilities !== undefined && supportsSteering(capabilities);
+  const takesLiveOnceRunning =
+    capabilities === undefined
+      ? null
+      : !capabilities.supportsActiveSteering
+        ? "nothing"
+        : capabilities.activeSteeringAcceptsAttachments === false
+          ? "words"
+          : "anything";
   const activeMessage =
     activeRun === null
       ? undefined
@@ -347,12 +362,8 @@ export function deriveThreadQueueWorkflowState(
       ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
         (capabilities === undefined || canSteer)) ||
       (hasSteerableProviderTurn && canSteer),
-    takesLive:
-      hasSteerableProviderTurn && capabilities?.supportsActiveSteering === true
-        ? capabilities.activeSteeringAcceptsAttachments === false
-          ? "words"
-          : "anything"
-        : "nothing",
+    takesLive: hasSteerableProviderTurn ? (takesLiveOnceRunning ?? "nothing") : "nothing",
+    takesLiveOnceRunning,
     liveMessageStopsTools: capabilities?.activeSteeringInterruptsTools === true,
     canRestart:
       hasSteerableProviderTurn &&

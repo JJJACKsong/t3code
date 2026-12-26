@@ -336,6 +336,13 @@ describe("a message meant for the running turn", () => {
       says: true,
     },
     {
+      name: "is over in the detail, though the list still shows it",
+      shell: running("pressed"),
+      detail: [run("pressed", 2, "completed"), run("next", 3)],
+      mode: "queue",
+      says: true,
+    },
+    {
       name: "has just started, before the list shows it",
       shell: idleAfter("earlier"),
       detail: [run("earlier", 1, "completed"), run("pressed", 2)],

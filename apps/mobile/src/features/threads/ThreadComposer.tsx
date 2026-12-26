@@ -135,6 +135,7 @@ import {
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
   resolveComposerSendPresentation,
+  voiceWay,
   type ComposerSendPresentation,
   type RunningTurnTakes,
 } from "./composerSendPresentation";
@@ -163,7 +164,7 @@ import {
   ComposerDictationLevelPill,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
-import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
+import { rawAudioChoiceAtom, voiceInputAvailableAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
@@ -554,14 +555,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     canFill: props.canOperateThread,
     asksFirst: phone,
   });
-  const keepsKeysOut = (text: string) => {
-    if (!phone || composerLocked || !ownsActiveDraft()) return false;
-    const { text: previous } = getComposerDraftSnapshot(composerDraftKey);
-    if (!offerToSecurePastedKeys(previous, text)) return false;
-    // Writes nothing new, but what it becomes still goes to what is on screen now.
-    props.onChangeDraftMessage(previous);
-    return true;
-  };
+  const withoutKeys = (text: string) =>
+    phone && !composerLocked && ownsActiveDraft()
+      ? offerToSecurePastedKeys(getComposerDraftSnapshot(composerDraftKey).text, text)
+      : text;
   const [addingSecret, setAddingSecret] = useState<{
     readonly target: ComposerDraftInsertion;
     readonly takenNames: readonly string[];
@@ -629,12 +626,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     maxAudioBytes !== undefined &&
     findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
       ?.supportsAudioInput === true;
+  const speaks = voiceWay({
+    acceptsAudio,
+    rawAudio: rawAudioEnabled,
+    wordsOnly,
+    transcribes: useAtomValue(voiceInputAvailableAtom),
+  });
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
     ownerKey: composerDraftKey,
     recordingHandler:
-      acceptsAudio && rawAudioEnabled
+      speaks === "audio" && maxAudioBytes !== undefined
         ? (uri, { signal, durationMillis }) =>
             attachVoiceRecording({
               driver: selectedProviderStatus?.driver,
@@ -676,7 +679,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const startVoiceInput = () => {
     if (showingAudioHint.current) return;
-    if (!acceptsAudio || rawAudioEnabled !== undefined) return voiceInput.start();
+    if (speaks !== "ask") return voiceInput.start();
     showingAudioHint.current = true;
     const dismiss = () => {
       showingAudioHint.current = false;
@@ -1344,7 +1347,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     skills={composerMenu.skills}
                     selection={composerMenu.selection}
                     dictationEdit={voiceInput.dictationEdit}
-                    acceptsText={(text) => !keepsKeysOut(text)}
+                    acceptedText={withoutKeys}
                     onChangeText={(text) => {
                       perfProbe?.key();
                       // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
@@ -1393,7 +1396,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                           selection: paste.selection,
                           text: paste.text,
                         });
-                        if (keepsKeysOut(insertion.value)) return;
+                        const kept = withoutKeys(insertion.value);
+                        if (kept !== insertion.value) {
+                          props.onChangeDraftMessage(kept);
+                          return;
+                        }
                         const selection = { start: insertion.cursor, end: insertion.cursor };
                         props.onChangeDraftMessage(insertion.value);
                         composerMenu.onSelectionChange(selection);
@@ -1513,9 +1520,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     size={controlSize}
                     state={voiceInput.state}
                     statusLabel={voicePresentation.statusLabel}
-                    rawAudio={acceptsAudio && rawAudioEnabled === true}
-                    isAvailable={voiceInput.isAvailable}
-                    disabled={isSubmissionLocked}
+                    rawAudio={speaks === "audio"}
+                    isAvailable={voiceInput.isAvailable || speaks === "none"}
+                    disabled={isSubmissionLocked || speaks === "none"}
                     onStart={startVoiceInput}
                     onStop={voiceInput.stop}
                     onCancel={voiceInput.cancel}
@@ -1573,7 +1580,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             <ComposerChipRow>
               <ModelChip {...modelInput} surfaceColor={phoneColors.raised} onPress={openSettings} />
               {compactInput ? <CompactChip {...compactInput} /> : null}
-              {wordsOnly ? <ComposerChipNote>{wordsOnlyNote}</ComposerChipNote> : null}
+              {wordsOnly ? (
+                <ComposerChipNote>
+                  {speaks === "none"
+                    ? gt`Only words can go here, and this phone can't turn speech into words`
+                    : wordsOnlyNote}
+                </ComposerChipNote>
+              ) : null}
               {hasContent && sendPresentation.action !== null && !props.redirectsApproval ? (
                 <FollowUpChip
                   choices={sendPresentation.choices}

@@ -69,7 +69,7 @@ export type QueuedMessageWay =
   | "skip-compaction"
   | "restart"
   | "live"
-  /** The turn is still starting, and takes the message as soon as it runs. */
+  /** The turn is still starting, and takes the message as soon as it runs without stopping. */
   | "when-ready"
   /** Only its place changes: it waits for a turn of its own. */
   | "first"
@@ -85,6 +85,7 @@ export function queuedMessageWay(
     | "promoteSkipsCompaction"
     | "queuedRuns"
     | "takesLive"
+    | "takesLiveOnceRunning"
   >,
   index: number,
   provider: {
@@ -107,11 +108,13 @@ export function queuedMessageWay(
     names.has(match[2] ?? ""),
   );
   if (isSlashCommand(message) || namesSkill) return index === 0 ? "is-first" : "first";
-  if (activeRun.status !== "running") return "when-ready";
-  const live =
-    workflow.takesLive === "anything" ||
-    (workflow.takesLive === "words" && message.attachments.length === 0);
-  return live && provider.instanceId === activeRun.providerInstanceId ? "live" : "restart";
+  const running = activeRun.status === "running";
+  const takes = running ? workflow.takesLive : workflow.takesLiveOnceRunning;
+  // The server would stop the turn or not, and nothing here says which.
+  if (takes === null) return null;
+  const live = takes === "anything" || (takes === "words" && message.attachments.length === 0);
+  if (!live || provider.instanceId !== activeRun.providerInstanceId) return "restart";
+  return running ? "live" : "when-ready";
 }
 
 export function buildCancelQueuedRunCommand(input: {

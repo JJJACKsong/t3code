@@ -1,6 +1,7 @@
 import { useAtom } from "@effect/atom-react";
 import {
   homeApprovalChoices,
+  homeRequestContent,
   type HomeActiveRequest,
   type HomeEnvironmentLink,
   type HomeWaitingEntry,
@@ -290,13 +291,10 @@ interface AnswerProps<R extends HomeActiveRequest = HomeActiveRequest> {
   readonly onMoreChoices?: (request: ApprovalRequest) => void;
 }
 
-/** What a request asks. An agent may change it while it keeps its number. */
-export const askContent = (request: HomeActiveRequest) => JSON.stringify(request);
-
 /** What a request asks and the buttons that answer it. */
 export function Answer(props: AnswerProps) {
   // Keyed, so a press that began on what it asked before never answers what it asks now.
-  return <AnswerNow key={askContent(props.request)} {...props} />;
+  return <AnswerNow key={homeRequestContent(props.request)} {...props} />;
 }
 
 function AnswerNow(props: AnswerProps) {

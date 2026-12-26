@@ -6873,6 +6873,7 @@
   "7ad36fe589384935": "Conserva el historial completo",
   "7761fa9716fb211b": "El texto pegado es demasiado grande para este mensaje",
   "9b670a4e1fb62e4a": "Quita algo de texto o un adjunto y vuelve a pegar.",
+  "540bd9391d8daeb1": "Aquí solo caben palabras y este teléfono no puede convertir la voz en texto",
   "3731005840e1f431": "Detener agente",
   "80391d61ed9e0839": "Reanudar hilo",
   "c19358bac32e58e8": "Esta conexión no puede controlar esta tarea. Aún puedes editar tu borrador.",
@@ -7367,12 +7368,14 @@
   "15032243f09f35aa": "Esto ya se resolvió en otro lugar.",
   "dfbf60e6665d26fc": "Sin conexión con ese entorno. Tu texto se conserva.",
   "ce81451bbba094be": "No se envió. Tu texto se conserva, inténtalo de nuevo.",
+  "cb95a93d67a9443e": "Lo que pide cambió entretanto, así que no se envió nada. Tu texto se conserva: mira qué pide ahora y envíalo desde ahí.",
   "906e86f7dacaef73": "Responde solo con palabras, sin archivos ni contexto añadido.",
   "1b7de9fb216acf1e": "Esta parte se añadió después de enviar la respuesta, así que no se envió. Quedará en el cuadro de mensaje de la conversación.",
   "5965361f967631ff": "Esto ya se resolvió en otro lugar, así que tu texto no se envió. Quedará en el cuadro de mensaje de la conversación.",
   "d583b23f38d98e58": "¿Qué debería hacer en su lugar?",
   "81e7e858f18f1582": "Esta petición no admite palabras. Se rechaza, y lo que escribas sale justo después como un mensaje normal.",
   "de9f58f0a4c551f8": "Dilo sin más",
+  "3a11267d49973613": "Ver qué pide ahora",
   "2809aeaf6482b9b8": "Tu respuesta",
   "55968cf2c7c323ce": "Listo",
   "b67c358154d40551": "Te espera",
@@ -7530,17 +7533,9 @@
   "562eeedc0de805fe": "No hay otros repositorios",
   "3e5e787a575e7daf": "Eso ya estaba resuelto, así que no recibió lo que escribiste. Ahora es un mensaje normal.",
   "bb54504acbaefe15": "Entendido",
-  "836c0dfd4b6a5a2c": [
-    [
-      "count",
-      "plural",
-      {
-        "many": [["count"], " de archivos que añadiste para eso no caben en este mensaje. Se añadirán en cuanto haya sitio aquí."],
-        "one": [["count"], " archivo que añadiste para eso no cabe en este mensaje. Se añadirá en cuanto haya sitio aquí."],
-        "other": [["count"], " archivos que añadiste para eso no caben en este mensaje. Se añadirán en cuanto haya sitio aquí."]
-      }
-    ]
-  ],
+  "0ff1285d86e2ce11": [["count", "plural", { "many": [["count"], " archivos no se volvieron a poner"], "one": [["count"], " archivo no se volvió a poner"], "other": [["count"], " archivos no se volvieron a poner"] }]],
+  "68fbc543fc86832e": "Poner en el mensaje",
+  "88d1620d54aaacee": "No caben todos en este mensaje. Quita algunos archivos o envíalo primero.",
   "49159b06f296e893": ["Respuesta a: ", ["question"]],
   "d9e06bd531838a71": "Esto no, y dile qué hacer en su lugar:",
   "3d44363ea79f17c0": "Esto no, y decírselo. Lo que escribas sale justo después como mensaje normal:",

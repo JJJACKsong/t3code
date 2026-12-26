@@ -4,6 +4,7 @@ import {
   homeApprovalChoices,
   homeOpenRequests,
   homeRequest,
+  homeRequestContent,
   homeRequestRef,
   type HomeActiveRequest,
   type HomeRequestRef,
@@ -191,6 +192,34 @@ export const homeRequestsOf = (
       entries.map((entry) => [entry.environmentId, entry.threadId, entry.request === "plan"]),
     ),
   );
+
+type ChangedKey = readonly [
+  Pick<HomeWaitingEntry, "environmentId" | "threadId" | "request">,
+  thread: string,
+  request: string,
+  content: string,
+];
+const changedAtoms = Atom.family((key: string) => {
+  const [entry, thread, request, content] = JSON.parse(key) as ChangedKey;
+  const open = homeRequestsOf([entry]);
+  return Atom.make((get) => {
+    const now = get(open)
+      .get(thread)
+      ?.requests.find((item) => item.key === request);
+    return now !== undefined && homeRequestContent(now) !== content;
+  }).pipe(Atom.withLabel("mobile:home-request-changed"));
+});
+/** Whether the request asks something else by now than it did when it was shown. */
+export const homeChangedAtom = (entry: HomeWaitingEntry, request: HomeActiveRequest) => {
+  const { environmentId, threadId } = entry;
+  const key: ChangedKey = [
+    { environmentId, threadId, request: entry.request },
+    entry.key,
+    request.key,
+    homeRequestContent(request),
+  ];
+  return changedAtoms(JSON.stringify(key));
+};
 
 export const answerDraftKey = ({ thread, id }: HomeRequestRef) =>
   userInputDraftKey(thread.environmentId, thread.threadId, id);
@@ -446,6 +475,8 @@ function declineThenSay(
 
 export type TypedReplyOutcome =
   | HomeSendOutcome
+  /** It asks something else by now, which the words were not written for. */
+  | "changed"
   /** Kept, and the card went on to another question that has to be answered first. */
   | "next"
   | "takes only words"
@@ -458,7 +489,9 @@ export async function sendTypedReply(
   request: AskedInWords,
   questionId: string | null,
 ): Promise<TypedReplyOutcome> {
-  if (read(homeStandingAtom(request)) === "resolved") return "resolved";
+  const standing = read(homeStandingAtom(request));
+  if (standing === "resolved") return "resolved";
+  if (standing === "live" && read(homeChangedAtom(entry, request))) return "changed";
   const draft = getComposerDraftSnapshot(typedReplyKey(request, questionId));
   if (draft.attachments.some((attachment) => !attachment.uploadedAttachmentId)) {
     return "still uploading";

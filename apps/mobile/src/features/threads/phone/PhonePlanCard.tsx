@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { HomeActiveRequest, HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
+import {
+  homeRequestContent,
+  type HomeActiveRequest,
+  type HomeWaitingEntry,
+} from "@t3tools/client-runtime/home-overview";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import type { PlanId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
@@ -16,7 +20,7 @@ import { PhoneButton } from "../../../components/phone/PhoneButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { useEnvironmentServerConfig } from "../../../state/entities";
-import { AnsweringNote, ASK_CARD, askContent, useAnswering } from "../../home/phone/AskCard";
+import { AnsweringNote, ASK_CARD, useAnswering } from "../../home/phone/AskCard";
 import {
   homeAnswers,
   homeRequestsOf,
@@ -109,7 +113,12 @@ function PlanAsk(props: {
     (item): item is PlanRequest => item?.kind === "plan" && item.plan.planId === planId,
   );
   return request ? (
-    <PlanAnswer key={askContent(request)} entry={entry} request={request} onSay={props.onSay} />
+    <PlanAnswer
+      key={homeRequestContent(request)}
+      entry={entry}
+      request={request}
+      onSay={props.onSay}
+    />
   ) : null;
 }
 
