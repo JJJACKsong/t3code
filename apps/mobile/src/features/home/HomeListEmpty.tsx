@@ -4,6 +4,7 @@ import { View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { deriveHomeEmptyState } from "./home-empty-state";
 import type { HomeView } from "./homeGroupFirstList";
@@ -11,7 +12,11 @@ import type { HomeListSource } from "./useHomeListSource";
 import type { HomeThreadData } from "./useHomeThreadData";
 
 /** Shown while no machine has a thread, room or project to list. */
-export function HomeCatalogEmpty(props: { readonly list: HomeListSource }) {
+export function HomeCatalogEmpty(props: {
+  readonly list: HomeListSource;
+  /** Offers the way out as Android's large button. */
+  readonly prominentAction?: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   const { list } = props;
@@ -31,6 +36,17 @@ export function HomeCatalogEmpty(props: { readonly list: HomeListSource }) {
         detail={emptyState.detail}
         actionLabel={emptyState.showsAddEnvironment ? gt`Add environment` : undefined}
         onAction={emptyState.showsAddEnvironment ? list.addConnection : undefined}
+        action={
+          props.prominentAction && emptyState.showsAddEnvironment ? (
+            <FloatingActionButton
+              label={gt`Add environment`}
+              icon="plus"
+              variant="extended"
+              tone="primary"
+              onPress={list.addConnection}
+            />
+          ) : undefined
+        }
         variant="plain"
       />
       {emptyState.loading ? (
@@ -47,24 +63,28 @@ export function HomeListEmpty(props: {
   readonly list: HomeListSource;
   readonly data: HomeThreadData;
   readonly view: HomeView;
+  readonly variant?: "plain" | undefined;
 }) {
   const gt = useGT();
-  const { data, list, view } = props;
+  const { data, list, variant, view } = props;
   const { activeProjectScope, threadSearch } = data;
   const query = list.searchQuery;
   if (query.trim().length > 0) {
     return threadSearch.isPending ? (
       <EmptyState
+        variant={variant}
         title={gt`Searching thread messages…`}
         detail={gt`Looking for "${{ query }}" in messages.`}
       />
     ) : threadSearch.failed ? (
       <EmptyState
+        variant={variant}
         title={gt`Search failed`}
         detail={gt`Couldn't search messages for "${{ query }}". Change the search to try again.`}
       />
     ) : (
       <EmptyState
+        variant={variant}
         title={gt`No results`}
         detail={
           view === "workspaces"
@@ -80,21 +100,25 @@ export function HomeListEmpty(props: {
       : (data.environmentLabelsById.get(list.selectedEnvironmentId) ?? "this environment");
   return view === "workspaces" ? (
     <EmptyState
+      variant={variant}
       title={gt`No workspaces yet`}
       detail={gt`Projects you open in T3 Code show up here.`}
     />
   ) : activeProjectScope !== null ? (
     <EmptyState
+      variant={variant}
       title={gt`No threads in ${{ name: activeProjectScope.title }}`}
       detail={gt`Choose another project or create a new task.`}
     />
   ) : environment ? (
     <EmptyState
+      variant={variant}
       title={gt`No threads in ${{ name: environment }}`}
       detail={gt`Choose another environment or create a new task.`}
     />
   ) : (
     <EmptyState
+      variant={variant}
       title={gt`No threads yet`}
       detail={gt`Create a task to start a new coding session.`}
     />

@@ -10,6 +10,14 @@ const MEDIUM_LAYOUT_MIN_WIDTH = 600;
 const EXPANDED_LAYOUT_MIN_WIDTH = 720;
 const SPLIT_LAYOUT_MIN_HEIGHT = 600;
 
+/**
+ * Whether the display itself is phone sized, as Android's own sw600dp line has it. Takes the
+ * screen, not the window: a tablet or an unfolded foldable stays one in a narrow split-screen window.
+ */
+export function isPhoneScreen(screen: { readonly width: number; readonly height: number }) {
+  return Math.min(screen.width, screen.height) < MEDIUM_LAYOUT_MIN_WIDTH;
+}
+
 const SPLIT_SIDEBAR_MIN_WIDTH = 280;
 const SPLIT_SIDEBAR_DEFAULT_MAX_WIDTH = 380;
 

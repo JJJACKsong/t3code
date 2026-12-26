@@ -90,6 +90,7 @@ import {
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import { useThreadRowLayout, useThreadSwipes } from "./thread-row-layout";
@@ -580,7 +581,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const handleScrollBeginDrag = () => {
     openSwipeableRef.current?.close();
   };
+  const onFabScroll = useFabScroll();
   const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
+    onScroll: onFabScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   const jumpHintByKey = useThreadJumpShortcuts(

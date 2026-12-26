@@ -30,7 +30,9 @@ import {
   type ComponentProps,
 } from "react";
 import {
+  Platform,
   ScrollView,
+  useWindowDimensions,
   View,
   type ScrollViewProps,
   type NativeScrollEvent,
@@ -47,6 +49,10 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { cn } from "../../lib/cn";
+import {
+  ANDROID_READING_MAX_WIDTH,
+  deriveCenteredContentHorizontalPadding,
+} from "../../lib/layout";
 import {
   NativePrimaryColumnContext,
   NativeWorkspaceTabActivityContext,
@@ -75,6 +81,8 @@ import {
 import { ThreadListFilters } from "./ThreadListFilters";
 import { HomeCatalogEmpty, HomeListEmpty } from "./HomeListEmpty";
 import { TaskboardEntryButton } from "../taskboard/TaskboardEntryButton";
+import { FabTopContext, useFabScroll } from "./FabScrollContext";
+import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import type { HomeListSource } from "./useHomeListSource";
 import { useHomeThreadData } from "./useHomeThreadData";
@@ -102,12 +110,44 @@ const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
 // rows that are already built instead of rows still being rebuilt.
 const THREAD_LIST_DRAW_DISTANCE = 1_000;
 
-/** Where Home's controls start: the edge the filters share. */
-const HOME_CONTROLS_INSET = 16;
+interface ListScrollTarget {
+  readonly index: number;
+  readonly viewOffset: number;
+}
+
+const ANDROID_LIST_TOP_SPACER_HEIGHT = 8;
+/** Where Home's controls start: on Android the edge the row cards share, on iOS the filters'. */
+const HOME_CONTROLS_INSET = Platform.OS === "android" ? 12 : 16;
+
+/** The row at the top of the list and how far it sits from the viewport's top edge. */
+function createListScrollAnchor() {
+  let anchor: { readonly key: string; readonly viewOffset: number } | null = null;
+  return {
+    record: (state: LegendListState | undefined) => {
+      const row = state?.data[state.start] as { readonly key: string } | undefined;
+      if (!state || !row) return;
+      // Row positions exclude the list header (the spacer below); the scroll offset includes it.
+      const top = state.positionAtIndex(state.start) + ANDROID_LIST_TOP_SPACER_HEIGHT;
+      anchor = { key: row.key, viewOffset: top - state.scroll };
+    },
+    resolve: (rows: ReadonlyArray<{ readonly key: string }>): ListScrollTarget | undefined => {
+      if (!anchor) return undefined;
+      const key = anchor.key;
+      const index = rows.findIndex((row) => row.key === key);
+      return index < 0 ? undefined : { index, viewOffset: anchor.viewOffset };
+    },
+  };
+}
+
+function HomeTopContentSpacer() {
+  return <View style={{ height: ANDROID_LIST_TOP_SPACER_HEIGHT }} />;
+}
 
 function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
+  if (Platform.OS !== "ios") return <ScrollView {...props} />;
+
   // Register the scroll view explicitly; layout and header siblings hide it from UIKit.
   return (
     <ScrollViewMarker style={{ flex: 1 }}>
@@ -133,11 +173,15 @@ export function HomeScreen(props: HomeScreenProps) {
   const workspace = useWorkspaceTabControls();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
+  const [scrollAnchor] = useState(createListScrollAnchor);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
   const pane = sidebarSurface ? "sidebar" : "screen";
   const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
-  const containerClassName = cn("flex-1", contentBackground);
+  const containerClassName = cn(
+    "flex-1",
+    Platform.OS === "android" ? "bg-header" : contentBackground,
+  );
   const columnMetrics = useNativeColumnLayoutMetrics();
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const activeNewTask = useActiveNewTask();
@@ -145,11 +189,24 @@ export function HomeScreen(props: HomeScreenProps) {
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const emptyTopInset = useWorkspaceListEmptyTopInset();
+  const fabTop = use(FabTopContext);
+  const onFabScroll = useFabScroll();
+  const floatingTabsEnabled = useAndroidFloatingTabs();
   const screenMetrics = useNativeLayoutMetrics();
   const contentSideInsets = usesNativeWorkspaceColumns
     ? (columnMetrics ?? screenMetrics)?.safeArea
     : undefined;
-  const bottomClearance = Math.max(
+  // Wide Android lists need reading-width gutters to clear edges and camera cutouts.
+  const { width: windowWidth } = useWindowDimensions();
+  const androidListGutter =
+    Platform.OS === "android"
+      ? deriveCenteredContentHorizontalPadding({
+          viewportWidth: windowWidth,
+          maxContentWidth: ANDROID_READING_MAX_WIDTH,
+          minimumPadding: 0,
+        })
+      : 0;
+  const iosBottomClearance = Math.max(
     columnMetrics?.safeArea.bottom ?? insets.bottom,
     24,
     workspace?.bottomClearance ?? 0,
@@ -270,14 +327,16 @@ export function HomeScreen(props: HomeScreenProps) {
   ]);
   const listRowsScroll = (
     event: NativeSyntheticEvent<NativeScrollEvent>,
-    _state: LegendListState | undefined,
+    state: LegendListState | undefined,
   ) => {
+    onFabScroll?.(event);
     // A shrinking result list clamps the offset; keep the pre-search position for the list's remount.
     if (hasSearchQuery) return;
     workspace?.recordScrollOffset(
       "threads",
       Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
     );
+    if (Platform.OS === "android") scrollAnchor.record(state);
   };
   const hasAnyThreads =
     list.threads.some((thread) => thread.archivedAt === null) ||
@@ -289,7 +348,15 @@ export function HomeScreen(props: HomeScreenProps) {
     (data.projectFoldersEnabled &&
       (activeProjectScope !== null || (threadListLayout.projectFolders?.length ?? 0) > 0));
   const [noticeClearance, setNoticeClearance] = useState(0);
-  const listPaddingBottom = Math.max(noticeClearance, bottomClearance);
+  const listPaddingBottom = Math.max(
+    noticeClearance,
+    Platform.OS === "ios"
+      ? iosBottomClearance
+      : floatingTabsEnabled && workspace
+        ? workspace.bottomClearance
+        : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
+  );
+  const listMounted = hasAnyThreads && (Platform.OS !== "android" || items.length > 0);
   const rows = useHomeThreadRows({
     list,
     data,
@@ -300,9 +367,9 @@ export function HomeScreen(props: HomeScreenProps) {
     roomThreadKeys: activeRoomThreadKeys,
     fullSwipeWidth: primaryColumn && columnMetrics ? columnMetrics.width - 20 : undefined,
     estimatedItemSize: ESTIMATED_THREAD_LIST_ROW_HEIGHT,
-    nativeTopInset: contentTopInset,
+    nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
-    listMounted: hasAnyThreads,
+    listMounted,
     onScroll: listRowsScroll,
     renderRoomRow: (item, openSeat) =>
       item.type === "home-section" ? (
@@ -330,6 +397,18 @@ export function HomeScreen(props: HomeScreenProps) {
       ),
   });
   const { homeListItems, listRef } = rows;
+  // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
+  // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
+  const [lastListMounted, setLastListMounted] = useState(listMounted);
+  const [remountScrollIndex, setRemountScrollIndex] = useState<ListScrollTarget | undefined>();
+  if (lastListMounted !== listMounted) {
+    setLastListMounted(listMounted);
+    setRemountScrollIndex(
+      listMounted && Platform.OS === "android" && !hasSearchQuery
+        ? scrollAnchor.resolve(homeListItems)
+        : undefined,
+    );
+  }
   const searchMode = threadsTab?.searchMode;
   const restoredOffset = threadsTab?.scrollOffset;
   useSearchScrollRestoration(searchMode, () => {
@@ -428,7 +507,7 @@ export function HomeScreen(props: HomeScreenProps) {
       onSelect={list.onSearchQueryChange}
       surface={sidebarSurface ? "drawer" : "screen"}
       contentInsetAdjustmentBehavior="never"
-      contentInset={{ top: contentTopInset }}
+      contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
       contentContainerStyle={{
         paddingTop: 8,
         paddingBottom: listPaddingBottom,
@@ -444,9 +523,13 @@ export function HomeScreen(props: HomeScreenProps) {
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
           <View className="flex-1">
             <View
-              className={cn("flex-1 items-center justify-center px-8", contentBackground)}
+              className={cn(
+                "flex-1 items-center justify-center px-8",
+                Platform.OS !== "android" && contentBackground,
+              )}
               style={{
-                paddingBottom: bottomClearance,
+                paddingBottom:
+                  Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
                 paddingTop: emptyTopInset,
                 paddingLeft: 32 + (contentSideInsets?.left ?? 0),
                 paddingRight: 32 + (contentSideInsets?.right ?? 0),
@@ -462,7 +545,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     />
                   </View>
                 ) : null}
-                <HomeCatalogEmpty list={list} />
+                <HomeCatalogEmpty list={list} prominentAction={Platform.OS === "android"} />
               </View>
             </View>
             {recentSearchesOverlay}
@@ -485,7 +568,12 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   // The environment scopes both views, so it sits above the control that switches between them.
   const homeControls = groupFirst ? (
-    <View className="gap-2 pb-2 pt-1">
+    <View
+      className={cn(
+        "gap-2 pb-2",
+        Platform.OS === "android" ? "border-b border-border-subtle bg-screen pt-2.5" : "pt-1",
+      )}
+    >
       {environmentScopeBar}
       <View
         className="flex-row items-center gap-2"
@@ -513,9 +601,13 @@ export function HomeScreen(props: HomeScreenProps) {
     </View>
   ) : null;
 
+  // Android draws its bar in flow, so the controls can stay pinned under it. On iOS the list
+  // scrolls under a translucent bar, and the controls scroll with it like the filters above them.
+  const pinnedControls = Platform.OS === "android" ? homeControls : null;
   const listHeader = (
     <>
-      {workspace ? (
+      {Platform.OS === "android" ? <HomeTopContentSpacer /> : null}
+      {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
           originFilter={list.originFilter}
@@ -556,16 +648,51 @@ export function HomeScreen(props: HomeScreenProps) {
             />
           ) : null}
         </>
-      ) : (
+      ) : Platform.OS === "ios" ? (
         homeControls
-      )}
+      ) : null}
     </>
   );
+  const listEmpty = (
+    <HomeListEmpty
+      list={list}
+      data={data}
+      view={homeView}
+      variant={Platform.OS === "android" ? "plain" : undefined}
+    />
+  );
+
+  if (Platform.OS === "android" && items.length === 0) {
+    return (
+      <View className={containerClassName}>
+        <ScreenContent surface="screen">
+          {/* Same shape as the list below, so the controls stay mounted when a view empties. */}
+          <View className="flex-1">
+            {pinnedControls}
+            <GestureDetector gesture={environmentSwipeGesture}>
+              <Animated.View
+                className="flex-1 items-center justify-center px-4"
+                style={[{ paddingBottom: insets.bottom }, environmentSwipeStyle]}
+              >
+                {listEmpty}
+              </Animated.View>
+            </GestureDetector>
+            {recentSearchesOverlay}
+          </View>
+        </ScreenContent>
+        {bottomNotice}
+      </View>
+    );
+  }
 
   return (
     <View className={containerClassName}>
       <ScreenContent surface="screen">
-        <View ref={bindContainer} className={cn("flex-1", contentBackground)}>
+        <View
+          ref={bindContainer}
+          className={cn("flex-1", Platform.OS !== "android" && contentBackground)}
+        >
+          {pinnedControls}
           <GestureDetector gesture={environmentSwipeGesture}>
             <Animated.View style={[{ flex: 1 }, environmentSwipeStyle]}>
               <SwipeableScrollGateProvider
@@ -580,7 +707,7 @@ export function HomeScreen(props: HomeScreenProps) {
                       settleLaunchSplashHomeRows();
                       rows.onRowsLoaded();
                     }}
-                    renderScrollComponent={renderHomeScrollView}
+                    renderScrollComponent={Platform.OS === "ios" ? renderHomeScrollView : undefined}
                     drawDistance={THREAD_LIST_DRAW_DISTANCE}
                     maintainVisibleContentPosition={maintainVisibleContentPosition}
                     ListHeaderComponent={listHeader}
@@ -610,23 +737,30 @@ export function HomeScreen(props: HomeScreenProps) {
                     }
                     // Rows inset their own content, so the card needs the same inset to clear the edges.
                     ListEmptyComponent={
-                      <View className={sidebarSurface ? "px-3" : "px-5"}>
-                        <HomeListEmpty list={list} data={data} view={homeView} />
-                      </View>
+                      <View className={sidebarSurface ? "px-3" : "px-5"}>{listEmpty}</View>
                     }
                     style={{ flex: 1 }}
-                    automaticallyAdjustsScrollIndicatorInsets
+                    automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                     contentInsetAdjustmentBehavior="never"
-                    contentInset={{ top: contentTopInset }}
+                    contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
+                    initialScrollIndex={remountScrollIndex}
                     initialScrollOffset={
-                      initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
+                      remountScrollIndex === undefined && initialScrollOffset > 0
+                        ? initialScrollOffset - contentTopInset
+                        : undefined
                     }
                     showsVerticalScrollIndicator={false}
                     keyboardDismissMode="on-drag"
                     keyboardShouldPersistTaps="handled"
                     contentContainerStyle={{
-                      paddingLeft: (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0),
-                      paddingRight: (contentSideInsets?.right ?? 0) + (sidebarSurface ? 8 : 0),
+                      paddingLeft:
+                        (contentSideInsets?.left ?? 0) +
+                        (sidebarSurface ? 8 : 0) +
+                        androidListGutter,
+                      paddingRight:
+                        (contentSideInsets?.right ?? 0) +
+                        (sidebarSurface ? 8 : 0) +
+                        androidListGutter,
                       paddingBottom: listPaddingBottom,
                     }}
                   />

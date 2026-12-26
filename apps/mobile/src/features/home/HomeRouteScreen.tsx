@@ -1,12 +1,16 @@
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { use, useEffect, useState } from "react";
+import { Platform } from "react-native";
 
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useActiveTaskboardCount, useDefaultTaskboardEnvironmentId } from "../../state/taskboard";
 import { useThreadListOnScreen } from "../../state/threads";
 import { reviewPrompt } from "../app-store/reviewPrompt";
-import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
+import {
+  useAdaptiveWorkspaceLayout,
+  useWorkspacePaneState,
+} from "../layout/AdaptiveWorkspaceLayout";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import {
@@ -24,7 +28,8 @@ import { useRememberThreadSearch } from "./useThreadSearchHistory";
 export function HomeRouteScreen() {
   const gt = useGT();
   const nativePrimaryColumn = use(NativePrimaryColumnContext);
-  const { layout, startNewTask } = useAdaptiveWorkspaceLayout();
+  const { layout, setPrimarySidebarSearchQuery, startNewTask } = useAdaptiveWorkspaceLayout();
+  const { primarySidebarSearchQuery } = useWorkspacePaneState();
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
   // Split views keep the thread open beside the list, so nothing marks the end of reading it.
@@ -33,7 +38,11 @@ export function HomeRouteScreen() {
   useEffect(() => (listAlone ? reviewPrompt.threadListShown() : undefined), [listAlone]);
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
-  const searchQuery = threadsTab?.query ?? localSearchQuery;
+  const [androidSearchActive, setAndroidSearchActive] = useState(false);
+  const searchQuery =
+    Platform.OS === "android" ? primarySidebarSearchQuery : (threadsTab?.query ?? localSearchQuery);
+  const searchActive =
+    Platform.OS === "android" ? androidSearchActive : threadsTab?.searchMode === "active";
   // From the query, not its setters, which the native search bar and recents bypass. Results
   // read live rows, so the held list is off screen and catches up meanwhile.
   const searching = searchQuery.trim().length > 0;
@@ -46,7 +55,8 @@ export function HomeRouteScreen() {
   const { showRoomSeats, toggleShowRoomSeats } = useThreadListShelfPreferences();
   const rememberQuery = useRememberThreadSearch();
   // Split layouts keep the query; only the stacked layout opens the thread over the list.
-  const clearsSearchOnOpen = !layout.usesSplitView;
+  // Android's search field keeps its own open state, which a cleared query would leave open.
+  const clearsSearchOnOpen = Platform.OS !== "android" && !layout.usesSplitView;
   // Beside a page the list stays the sidebar it was; only the phone's Home splits into views.
   const groupFirst = layout.usesSplitView
     ? undefined
@@ -56,7 +66,8 @@ export function HomeRouteScreen() {
         roomSeats: { shown: showRoomSeats, toggle: toggleShowRoomSeats },
       };
   const setSearchQuery = (query: string) => {
-    if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
+    if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
+    else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
     else setLocalSearchQuery(query);
   };
   const { list, filter } = useHomeListSource({
@@ -68,7 +79,7 @@ export function HomeRouteScreen() {
       if (searchQuery !== "" && clearsSearchOnOpen && workspace)
         runWhenHomeCovered(() => workspace.cancelSearch("threads"));
     },
-    filtersOrigin: false,
+    filtersOrigin: Platform.OS === "android",
     viewKey: homeView,
     roomSeats: groupFirst?.roomSeats,
   });
@@ -93,6 +104,7 @@ export function HomeRouteScreen() {
         search={{
           value: searchQuery,
           onChangeText: setSearchQuery,
+          onActiveChange: setAndroidSearchActive,
           placeholder: gt({ context: "search field placeholder" })`Search`,
           accessibilityLabel: gt`Search threads`,
         }}
@@ -101,7 +113,7 @@ export function HomeRouteScreen() {
       <HomeScreen
         list={list}
         groupFirst={groupFirst}
-        searchActive={threadsTab?.searchMode === "active"}
+        searchActive={searchActive}
         activeTaskboardCount={activeTaskboardCount}
         onOpenTaskboard={
           list.catalogState.hasConnections

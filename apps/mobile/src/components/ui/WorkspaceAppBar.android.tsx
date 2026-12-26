@@ -83,11 +83,16 @@ const WorkspaceAppBarStoreContext = createContext<ReturnType<
  * Hosts one app bar above a set of workspace tab panes, so a tab switch swaps the bar's contents
  * instead of mounting a Compose bar per pane. The shown tab projects its contents into it.
  */
-export function WorkspaceAppBarScope(props: { readonly children: ReactNode }) {
+export function WorkspaceAppBarScope(props: {
+  readonly children: ReactNode;
+  /** Off, panes draw their own bars; the children keep their place so toggling keeps their state. */
+  readonly enabled?: boolean;
+}) {
   const [store] = useState(createWorkspaceAppBarStore);
+  const enabled = props.enabled ?? true;
   return (
-    <WorkspaceAppBarStoreContext value={store}>
-      <WorkspaceAppBarHost />
+    <WorkspaceAppBarStoreContext value={enabled ? store : null}>
+      {enabled ? <WorkspaceAppBarHost /> : null}
       {props.children}
     </WorkspaceAppBarStoreContext>
   );

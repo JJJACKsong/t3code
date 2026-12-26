@@ -1,6 +1,7 @@
 import {
   flattenThemeColor,
   isDarkThemeColor,
+  themeColorWithAlpha,
   themeColorWithContrast,
   type MobileThemeVariables,
 } from "../../../lib/mobileTheme";
@@ -18,14 +19,21 @@ function floatingContainerColor(colors: MobileThemeVariables) {
   );
 }
 
-/** Colors of the side rail, or of the floating pill. */
-export function androidWorkspaceNavigationColors(colors: MobileThemeVariables, rail: boolean) {
+export function androidWorkspaceNavigationColors(
+  colors: MobileThemeVariables,
+  rail: boolean,
+  floating = false,
+) {
   const screen = colors["--color-screen"];
   const header = flattenThemeColor(colors["--color-header"], screen);
-  const containerColor = rail ? header : floatingContainerColor(colors);
+  const containerColor = rail
+    ? header
+    : floating
+      ? floatingContainerColor(colors)
+      : flattenThemeColor(themeColorWithAlpha(colors["--color-header-foreground"], 0.05), header);
   // The lifted dark pill already took the secondary fill's place, so its indicator lifts further.
   const indicatorColor = themeColorWithContrast(
-    !rail && isDarkThemeColor(screen)
+    floating && isDarkThemeColor(screen)
       ? containerColor
       : flattenThemeColor(colors["--color-secondary"], containerColor),
     containerColor,
@@ -38,11 +46,11 @@ export function androidWorkspaceNavigationColors(colors: MobileThemeVariables, r
       flattenThemeColor(colors["--color-secondary-foreground"], indicatorColor),
       [indicatorColor, containerColor],
     ),
-    unselectedColor: rail
-      ? flattenThemeColor(colors["--color-header-foreground"], containerColor)
-      : themeColorWithContrast(
+    unselectedColor: floating
+      ? themeColorWithContrast(
           flattenThemeColor(colors["--color-secondary-foreground"], containerColor),
           containerColor,
-        ),
+        )
+      : flattenThemeColor(colors["--color-header-foreground"], containerColor),
   };
 }

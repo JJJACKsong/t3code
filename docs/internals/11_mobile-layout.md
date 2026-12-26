@@ -45,10 +45,12 @@ Platform splits live in layers 1, 2 and 4, as `.ios` and `.android` files.
 
 ## Android phones have their own Home
 
-On an Android window without columns, Home is
+On an Android phone, Home is
 [`PhoneHome`](../../apps/mobile/src/features/home/phone/PhoneHome.tsx): the product owner chose to
 try a new home there first, so iOS, tablets and unfolded foldables keep the shared
-[`HomeScreen`](../../apps/mobile/src/features/home/HomeScreen.tsx) and sidebar. Both draw from the
+[`HomeScreen`](../../apps/mobile/src/features/home/HomeScreen.tsx), bottom bar and sidebar. A phone
+is told by its screen ([`useAndroidPhone`](../../apps/mobile/src/features/layout/useAndroidPhone.ts)),
+never by a narrow window: a tablet in split screen has one too. Both homes draw from the
 same list source and row hooks, and what waits, runs and finished comes from
 [`home-overview`](../../packages/client-runtime/src/home-overview.ts), so change behavior there
 rather than in one screen. The phone has no app-wide bottom bar: pull requests, issues, usage and

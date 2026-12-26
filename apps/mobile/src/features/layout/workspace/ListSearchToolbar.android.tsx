@@ -8,7 +8,7 @@ import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardComma
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import type { SharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
-import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { usePhoneScreen } from "../useAndroidPhone";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import type { PullRequestFilterMenu } from "../../pull-requests/PullRequestListFilters";
@@ -24,7 +24,7 @@ export function ListSearchToolbar(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const { filters, tab: section } = props;
-  const { layout } = useAdaptiveWorkspaceLayout();
+  const phone = usePhoneScreen();
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabControls()!;
   const { dispatch, getScrollOffset, recordScrollOffset, isTabActive } = workspace;
@@ -66,7 +66,7 @@ export function ListSearchToolbar(props: {
   return (
     <AppBar
       title="T3 Code"
-      onBack={layout.usesSplitView ? undefined : () => selectTab("threads")}
+      onBack={phone ? () => selectTab("threads") : undefined}
       titleContent={
         <WorkspaceConnectionTitle
           grow

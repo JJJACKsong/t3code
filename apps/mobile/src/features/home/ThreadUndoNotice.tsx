@@ -1,4 +1,6 @@
-import { type ReactNode, useRef, useState } from "react";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
+import { type ReactNode, use, useRef, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
@@ -16,6 +18,7 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { StoreUpdateToast } from "../app-store/StoreUpdateToast";
+import { FabTopContext } from "./FabScrollContext";
 import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
   dismissThreadUndoNotice,
@@ -37,6 +40,9 @@ export function ThreadUndoNotice(props: {
   readonly selectionBar?: ReactNode;
 }) {
   const gt = useGT();
+  const floatingTabsEnabled = useAndroidFloatingTabs();
+  // A phone's own tab bar floats too, whatever the navigation style says.
+  const phone = useAndroidPhone();
   const notice = useThreadUndoNotice();
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
@@ -45,6 +51,7 @@ export function ThreadUndoNotice(props: {
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const deviceType = useDeviceType();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
+  const fabTop = use(FabTopContext);
   const horizontalInsets =
     Platform.OS === "ios"
       ? deviceType === "phone"
@@ -91,7 +98,9 @@ export function ThreadUndoNotice(props: {
               columnMetrics?.safeArea.bottom ?? 0,
               (workspace?.bottomClearance ?? 0) - workspacePadding,
             ) + 8
-      : Math.max(insets.bottom + 12, keyboardHeight === 0 ? (workspace?.bottomClearance ?? 0) : 0);
+      : (floatingTabsEnabled || phone) && keyboardHeight === 0
+        ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
+        : Math.max(insets.bottom, fabTop ?? 0) + 12;
   const reportClearance = (measuredHeight?: number) => {
     const height = measuredHeight ?? pillHeight.current;
     props.onClearanceChange(height === null ? 0 : bottom + height + 8);

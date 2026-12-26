@@ -58,6 +58,8 @@ const mocks = vi.hoisted(() => ({
   keyboardShowing: false,
   state: undefined as WorkspaceTabsState | undefined,
   openWorkspaceTab: (_tab: string) => {},
+  screen: { width: 400, height: 800 },
+  screenListeners: new Set<() => void>(),
   backListeners: new Set<() => boolean>(),
   renderedViews: [] as Array<{
     readonly className?: string;
@@ -113,13 +115,19 @@ vi.mock("../../../components/ui/NativeThemeHost.android", () => ({
 }));
 vi.mock("../../../state/workspace", () => ({
   useWorkspaceState: () => ({ state: { hasConnections: true } }),
-  useWorkspaceConnectionState: () => ({ hasConnections: true }),
 }));
 vi.mock("react-native", () => ({
   BackHandler: {
     addEventListener: (_event: string, listener: () => boolean) => {
       mocks.backListeners.add(listener);
       return { remove: () => mocks.backListeners.delete(listener) };
+    },
+  },
+  Dimensions: {
+    get: () => mocks.screen,
+    addEventListener: (_event: string, listener: () => void) => {
+      mocks.screenListeners.add(listener);
+      return { remove: () => mocks.screenListeners.delete(listener) };
     },
   },
   I18nManager: { isRTL: false },
@@ -135,6 +143,7 @@ vi.mock("react-native", () => ({
     });
     return createElement("button", null, props.children);
   },
+  Platform: { OS: "android" },
   StyleSheet: { absoluteFill: {}, create: <T>(styles: T) => styles },
   useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
   View: (props: {
@@ -163,10 +172,7 @@ vi.mock("../AdaptiveWorkspaceLayout", () => ({
     startNewTask: () => undefined,
   }),
 }));
-vi.mock("@react-navigation/native", () => ({
-  useIsFocused: () => true,
-  useNavigation: () => ({}),
-}));
+vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
 vi.mock("../adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
 }));
@@ -203,8 +209,8 @@ vi.mock("../../../components/ui/ScreenContent", () => ({
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ fabClearance: 64, iconSize: 24, scale: 1, fabSize: 56 }),
 }));
-vi.mock("../../home/phone/PhoneHome", () => ({ PhoneHome: () => null }));
-vi.mock("./WorkspaceListEmptyDetail", () => ({ WorkspaceListEmptyDetail: () => null }));
+vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => "list home" }));
+vi.mock("../../home/phone/PhoneHome", () => ({ PhoneHome: () => "phone home" }));
 vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
   PullRequestFilterMenuProvider: ({ children }: { children: ReactNode }) =>
     createElement("div", null, children),
@@ -212,8 +218,16 @@ vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
 vi.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: () => null }));
 vi.mock("../../issues/IssuesScreen", () => ({ IssuesScreen: () => null }));
 vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null }));
+vi.mock("./AndroidWorkspaceNavigation", () => ({
+  AndroidWorkspaceNavigation: () => " with bar",
+  FloatingWorkspaceTabs: () => null,
+}));
+vi.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
 vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
 vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));
+vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
+  WorkspaceAppBarScope: ({ children }: { children: ReactNode }) => children,
+}));
 
 function setup(split: boolean, floating: boolean, state = selected("usage")) {
   mocks.split = split;
@@ -221,6 +235,7 @@ function setup(split: boolean, floating: boolean, state = selected("usage")) {
   mocks.keyboardShowing = false;
   mocks.state = state;
   mocks.openWorkspaceTab = () => undefined;
+  mocks.screen = { width: 400, height: 800 };
   mocks.backListeners.clear();
   mocks.renderedViews.length = 0;
   mocks.renderedPressables.length = 0;
@@ -263,6 +278,22 @@ it("Back from the Pulls tab returns to Threads instead of leaving the app", asyn
   expect(opened).toEqual(["threads"]);
 });
 
+it("gives the phone Home to phone screens only, however narrow the window of a larger one", async () => {
+  using _actEnvironment = setup(false, false, selected("threads"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () => root.render(createElement(WorkspaceRootScreen)));
+  expect(container.textContent).toBe("phone home");
+
+  // Unfolded, with the app still in a compact window.
+  await act(async () => {
+    mocks.screen = { width: 690, height: 829 };
+    for (const listener of mocks.screenListeners) listener();
+  });
+  expect(container.textContent).toBe("list home with bar");
+});
+
 it("aligns split-view floating compose FAB with listPaneWidth and avoids doubling bottomClearance when nested disabled", async () => {
   using _actEnvironment = setup(true, true, selected("usage"));
 
@@ -286,6 +317,7 @@ it("aligns split-view floating compose FAB with listPaneWidth and avoids doublin
       createElement(
         AndroidHomeFabLayout,
         {
+          sidebar: true,
           paneWidth,
           reserveSafeAreaBottom: true,
           onStartNewTask: () => undefined,
@@ -353,6 +385,7 @@ it("hides the Android compose FAB while the soft keyboard is visible without dro
       createElement(
         AndroidHomeFabLayout,
         {
+          sidebar: true,
           paneWidth,
           reserveSafeAreaBottom: true,
           onStartNewTask: () => undefined,
