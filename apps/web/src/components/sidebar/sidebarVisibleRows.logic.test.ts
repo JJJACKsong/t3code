@@ -35,6 +35,7 @@ const attention = (id: string, group: SidebarAttentionGroup): SidebarAttentionRo
   failed: false,
   roomTitle: null,
   roomChat: null,
+  pastOriginFilter: false,
 });
 const folder = (id: string, threads: readonly string[]) =>
   ({ group: { projectKey: id }, threads: threads.map(thread) }) as unknown as HybridProjectFolder;

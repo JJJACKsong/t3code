@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RoomId, type ProjectRoomSummary } from "@t3tools/contracts/room";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -25,7 +26,38 @@ const row = (
   failed: false,
   roomTitle: null,
   roomChat: null,
+  pastOriginFilter: false,
 });
+
+const UNFILTERED = {
+  launchingThreadKeys: [],
+  origin: "all",
+  delegatedUnderParent: new Set<string>(),
+  openPastFilterKey: null,
+  roomsByEnvironment: new Map(),
+  environments: [
+    { environmentId: MAC, link: "live" },
+    { environmentId: MINI, link: "live" },
+  ],
+  environmentId: null,
+  scopedProjectKeys: null,
+  localVisitedAtByKey: {},
+  now: "2026-01-01T00:00:00.000Z",
+} as const;
+
+const RUNNING = {
+  status: "running",
+  activeRunId: RunId.make("run"),
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  providerName: "codex",
+  lastError: null,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+} as const;
+
+function agentThread(id: string, overrides: Parameters<typeof makeThreadFixture>[0] = {}) {
+  const thread = makeThreadFixture({ environmentId: MAC, id: ThreadId.make(id), ...overrides });
+  return { ...thread, source: { ...thread.source, createdBy: "agent" as const } };
+}
 
 function hold(
   previous: readonly SidebarAttentionRow[],
@@ -66,6 +98,54 @@ describe("holdSidebarAttention", () => {
   });
 });
 
+describe("under the filter for threads the user started", () => {
+  const mine = { ...UNFILTERED, origin: "user" } as const;
+  const rowsOf = (attention: ReturnType<typeof projectSidebarAttention>) =>
+    attention.rows.map((item) => `${item.group}:${item.key}`);
+
+  it("lists what waits whoever started it, and only the user's own runs", () => {
+    const parent = agentThread("parent", { pendingSubagentRequest: "approval" });
+    const attention = projectSidebarAttention({
+      ...mine,
+      environmentId: MAC,
+      allThreads: [
+        agentThread("asks", { hasPendingApprovals: true }),
+        agentThread("runs", { runtime: RUNNING }),
+        makeThreadFixture({ environmentId: MAC, id: ThreadId.make("own"), runtime: RUNNING }),
+        parent,
+        agentThread("child", {
+          hasPendingApprovals: true,
+          lineage: {
+            rootThreadId: parent.id,
+            parentThreadId: parent.id,
+            relationshipToParent: "subagent",
+          },
+        }),
+        agentThread("elsewhere", { environmentId: MINI, hasPendingUserInput: true }),
+      ],
+    });
+    // The parent speaks for its subagent, and the machine filter still holds.
+    expect(rowsOf(attention).toSorted()).toEqual([
+      "running:mac:own",
+      "waiting:mac:asks",
+      "waiting:mac:parent",
+    ]);
+    expect(attention.waitingEnvironmentIds).toEqual(new Set([MAC, MINI]));
+    expect([...attention.pastFilterThreadByKey.keys()]).toEqual(["mac:asks", "mac:parent"]);
+  });
+
+  it("keeps the open thread listed once it is answered, until the user leaves", () => {
+    const rows = (thread: ReturnType<typeof agentThread>, openPastFilterKey: string | null) =>
+      rowsOf(projectSidebarAttention({ ...mine, allThreads: [thread], openPastFilterKey }));
+    const running = agentThread("asks", { runtime: RUNNING });
+    expect(rows(running, "mac:asks")).toEqual(["running:mac:asks"]);
+    expect(rows(running, null)).toEqual([]);
+    const read = agentThread("asks", { lastVisitedAt: "2026-01-01T00:00:00.000Z" });
+    expect(rows(read, "mac:asks")).toEqual(["finished:mac:asks"]);
+    expect(rows({ ...read, settledOverride: "settled" }, "mac:asks")).toEqual([]);
+  });
+});
+
 it("opens the room for a member whose machine this client has no threads from", () => {
   const lead = makeThreadFixture({ environmentId: MAC, id: ThreadId.make("lead") });
   const summary = {
@@ -89,14 +169,10 @@ it("opens the room for a member whose machine this client has no threads from", 
     ],
   } as unknown as ProjectRoomSummary;
   const attention = projectSidebarAttention({
-    threads: [lead],
+    ...UNFILTERED,
     allThreads: [lead],
     roomsByEnvironment: new Map([[MAC, [summary]]]),
     environments: [{ environmentId: MAC, link: "live" }],
-    environmentId: null,
-    scopedProjectKeys: null,
-    localVisitedAtByKey: {},
-    now: "2026-01-01T00:00:00.000Z",
   });
   expect(attention.rows).toMatchObject([
     {

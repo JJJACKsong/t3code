@@ -16,7 +16,7 @@ On web and desktop, the top of the sidebar lists threads that wait on you, run, 
 - **In progress**: Each row shows how long the thread has been running.
 - **Just finished**: Results you have not opened yet. Failed runs are marked. A thread leaves this list after you open it and move on.
 
-A thread in one of these lists does not repeat in the lists below, but it still shows inside an open project folder or thread group. Your project, environment, and thread filters apply here too. An environment you filtered out shows a dot on its button when something there waits on you.
+A thread in one of these lists does not repeat in the lists below, but it still shows inside an open project folder or thread group. Your project and environment filters apply here too. The filter for who started a thread covers **In progress** and **Just finished** only: **Waiting on you** always includes threads an agent started. With that filter on, an agent's thread leaves once it no longer waits on you. If you have it open, it stays until you open another thread. An environment you filtered out shows a dot on its button when something there waits on you.
 
 If T3 Code cannot reach an environment, the sidebar says so, since something there may be waiting. Click the notice to check the connection.
 

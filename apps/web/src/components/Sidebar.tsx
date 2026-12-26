@@ -614,7 +614,8 @@ function useSidebarThreads(input: {
     inboxReturns.getSnapshot,
   );
   // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
-  const snoozeWakeClock = useSnoozeWakeClock(threads);
+  // A thread the origin filter hides still wakes into the ones that wait on the user.
+  const snoozeWakeClock = useSnoozeWakeClock(input.allThreadsBeforeOriginFilter ?? threads);
   const [settledShelfExpanded, setSettledShelfExpanded] = useLocalStorage(
     SETTLED_SHELF_EXPANDED_KEY,
     false,
@@ -1336,7 +1337,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
-      : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+      : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, environmentThreads));
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -1771,20 +1772,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleThreadKeys: new Set(listedThreadByKey.keys()),
     expandedRoomIds,
   });
-  const { attentionRows, unreachableEnvironmentIds, waitingEnvironmentIds } = useSidebarAttention({
-    allThreads,
-    launchingThreadKeys: promotingDraftThreadKeys,
-    origin,
-    delegatedUnderParent,
-    scopedProjectKeys,
-    environmentId: environmentScopeId,
-    roomsByEnvironment,
-    now: snoozeNow,
-    routeKey: routeRowThreadKey,
-    sectionByKey: sectionByThreadKey,
-    workingThreads,
-  });
+  const { attentionRows, pastFilterThreadByKey, unreachableEnvironmentIds, waitingEnvironmentIds } =
+    useSidebarAttention({
+      allThreads,
+      launchingThreadKeys: promotingDraftThreadKeys,
+      origin,
+      delegatedUnderParent,
+      scopedProjectKeys,
+      environmentId: environmentScopeId,
+      roomsByEnvironment,
+      now: snoozeNow,
+      routeKey: routeRowThreadKey,
+      sectionByKey: sectionByThreadKey,
+      workingThreads,
+    });
   const attentionKeys = new Set(attentionRows.map((row) => row.key));
+  const pastFilterDraggableKeys = resolveSidebarReorderableThreadKeys({
+    threads: [...pastFilterThreadByKey.values()],
+    serverConfigs,
+    connectedEnvironmentIds,
+  });
   // Thread groups are folders the user made, so they keep every member. Elsewhere a thread the
   // attention groups list is not listed again.
   const listedAbove = (thread: EnvironmentThreadShell) => {
@@ -1908,10 +1915,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders,
   });
   const orderedThreadKeys = visibleThreadKeys(visibleRows);
-  // An expanded room also lists seats from closed shelves, so row handlers must find them.
+  // An expanded room also lists seats from closed shelves, and the attention groups threads the
+  // origin filter hides, so row handlers must find them.
   const threadByKey = new Map(listedThreadByKey);
   for (const key of orderedThreadKeys) {
-    const thread = sectionThreadByKey.get(key);
+    const thread = sectionThreadByKey.get(key) ?? pastFilterThreadByKey.get(key);
     if (thread !== undefined && !threadByKey.has(key)) threadByKey.set(key, thread);
   }
   // A row that moved while its title was edited passes the editor on to the row it has now.
@@ -2649,7 +2657,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // A group moves within its section only, so its drag shows no section labels.
     const draggedGroup = groupOutlines.has(activeKey);
     const activeSection =
-      sectionByThreadKey.get(activeKey) ?? groupOutlines.get(activeKey)?.section;
+      sectionByThreadKey.get(activeKey) ??
+      groupOutlines.get(activeKey)?.section ??
+      (pastFilterThreadByKey.has(activeKey) ? "active" : undefined);
     if (activeSection === undefined) return;
     listMotionRef.current?.suspend();
     const list = threadListRef.current;
@@ -4326,7 +4336,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             contextDrag={isContextDrag}
                             sortableDisabled={
                               isRenaming ||
-                              !draggableThreadKeys.has(threadKey) ||
+                              !(
+                                draggableThreadKeys.has(threadKey) ||
+                                pastFilterDraggableKeys.has(threadKey)
+                              ) ||
                               optimisticDrop !== null
                             }
                             thread={thread}

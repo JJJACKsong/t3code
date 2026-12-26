@@ -1,9 +1,8 @@
-import {
+import type {
+  EnvironmentThreadShell,
   filterThreadOrigin,
-  type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { asLaunchingThread, isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSummary } from "@t3tools/contracts/room";
 import { useState } from "react";
@@ -11,9 +10,13 @@ import { useState } from "react";
 import { useHomeEnvironments } from "../../state/entities";
 import { useUiStateStore } from "../../uiStateStore";
 import { threadShellKey, type SidebarSection } from "../Sidebar.logic";
-import { holdSidebarAttention, projectSidebarAttention } from "./sidebarAttention.logic";
+import {
+  holdSidebarAttention,
+  projectSidebarAttention,
+  type SidebarAttentionRow,
+} from "./sidebarAttention.logic";
 
-/** What waits on the user, runs or just finished, under the sidebar's own filters. */
+/** What waits on the user, runs or just finished, under the sidebar's filters. */
 export function useSidebarAttention(input: {
   readonly allThreads: readonly EnvironmentThreadShell[];
   readonly launchingThreadKeys: readonly string[];
@@ -29,18 +32,14 @@ export function useSidebarAttention(input: {
 }) {
   const environments = useHomeEnvironments();
   const localVisitedAtByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const threads = filterVisibleThreadListThreads(
-    filterThreadOrigin(input.allThreads, input.origin),
-    {
-      scopedProjectKeys: input.scopedProjectKeys,
-      delegatedUnderParent: input.delegatedUnderParent,
-    },
-  ).map((thread) =>
-    input.launchingThreadKeys.includes(threadShellKey(thread)) ? asLaunchingThread(thread) : thread,
-  );
-  const { rows, unreachableEnvironmentIds, waitingEnvironmentIds } = projectSidebarAttention({
-    threads,
+  const [shownRows, setShownRows] = useState<readonly SidebarAttentionRow[]>([]);
+  const openRow = shownRows.find((row) => row.key === input.routeKey);
+  const { rows, ...attention } = projectSidebarAttention({
     allThreads: input.allThreads,
+    launchingThreadKeys: input.launchingThreadKeys,
+    origin: input.origin,
+    delegatedUnderParent: input.delegatedUnderParent,
+    openPastFilterKey: openRow?.pastOriginFilter ? openRow.key : null,
     roomsByEnvironment: input.roomsByEnvironment,
     environments,
     environmentId: input.environmentId,
@@ -48,7 +47,6 @@ export function useSidebarAttention(input: {
     localVisitedAtByKey,
     now: input.now,
   });
-  const [shownRows, setShownRows] = useState(rows);
   const attentionRows = holdSidebarAttention(shownRows, rows, {
     routeKey: input.routeKey,
     sectionByKey: input.sectionByKey,
@@ -57,5 +55,5 @@ export function useSidebarAttention(input: {
     ),
   });
   if (attentionRows !== shownRows) setShownRows(attentionRows);
-  return { attentionRows, unreachableEnvironmentIds, waitingEnvironmentIds };
+  return { ...attention, attentionRows };
 }

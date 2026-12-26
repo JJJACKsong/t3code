@@ -105,6 +105,8 @@ vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeFooter: () => null,
 }));
 
+const ORIGIN_KEY = "desktop.sidebar.origin";
+
 function project(id: string): Project {
   return {
     id: ProjectId.make(id),
@@ -1756,6 +1758,69 @@ describe("sidebar thread card layout", () => {
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
+});
+
+it("opens and keeps an agent's waiting thread that the origin filter hides elsewhere", async () => {
+  await using _viewport = await useDesktopViewport();
+  using stack = new DisposableStack();
+  using _settings = clientSettings(DEFAULT_CLIENT_SETTINGS);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  writeLocalStorageValue(ORIGIN_KEY, "user", "all", Schema.String);
+  stack.defer(() => removeLocalStorageItem(ORIGIN_KEY));
+  const web = project("web");
+  const own = threadShell(web.id, 0);
+  const agent = threadShell(web.id, 1);
+  const byAgent = { ...agent, source: { ...agent.source, createdBy: "agent" as const } };
+  const show = (
+    openThread: EnvironmentThreadShell,
+    agentState: Partial<EnvironmentThreadShell>,
+  ) => {
+    const threadRef = scopeThreadRef(openThread.environmentId, openThread.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useQuietThreadShells).mockReturnValue([own, { ...byAgent, ...agentState }]);
+    // A new element, so the sidebar reads the mocks again.
+    return (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+  };
+  vi.mocked(useProjects).mockReturnValue([web]);
+  vi.mocked(useHomeEnvironments).mockReturnValue([
+    { environmentId: web.environmentId, link: "live" },
+  ]);
+  stack.defer(() => vi.mocked(useHomeEnvironments).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  stack.defer(() => vi.mocked(useThreadRouteTarget).mockRestore());
+  const asks = { hasPendingApprovals: true };
+  const runs = {
+    runtime: {
+      status: "running",
+      activeRunId: RunId.make("run"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "codex",
+      lastError: null,
+      updatedAt: "2026-06-20T00:05:00.000Z",
+    },
+  } as const;
+
+  await using screen = await render(show(own, asks));
+  const row = screen.getByTestId("sidebar-row-attention");
+  await expect.element(row.getByText(agent.title)).toBeVisible();
+  // The keyboard steps from the thread below to the row past the filter.
+  await userEvent.keyboard("{Control>}{Shift>}{BracketLeft}{/Shift}{/Control}");
+  await vi.waitFor(() =>
+    expect(screen.router!.state.location.pathname).toBe(`/${agent.environmentId}/${agent.id}`),
+  );
+
+  await screen.rerender(show(agent, asks));
+  await expect.element(row).toHaveAttribute("aria-current", "page");
+  // Answered: it runs on, and stays listed and selected while it is open.
+  await screen.rerender(show(agent, runs));
+  await expect.element(screen.getByTestId("sidebar-label-running")).toBeVisible();
+  await expect.element(row).toHaveAttribute("aria-current", "page");
+  await screen.rerender(show(own, runs));
+  await expect.element(row).not.toBeInTheDocument();
 });
 
 describe("sidebar thread group collapse", () => {
