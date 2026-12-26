@@ -43,6 +43,17 @@ screen never asks which platform or window width it is on.
 
 Platform splits live in layers 1, 2 and 4, as `.ios` and `.android` files.
 
+## Android phones have their own Home
+
+On an Android window without columns, Home is
+[`PhoneHome`](../../apps/mobile/src/features/home/phone/PhoneHome.tsx): the product owner chose to
+try a new home there first, so iOS, tablets and unfolded foldables keep the shared
+[`HomeScreen`](../../apps/mobile/src/features/home/HomeScreen.tsx) and sidebar. Both draw from the
+same list source and row hooks, and what waits, runs and finished comes from
+[`home-overview`](../../packages/client-runtime/src/home-overview.ts), so change behavior there
+rather than in one screen. The phone has no app-wide bottom bar: pull requests, issues, usage and
+Settings open from Home and must offer Back.
+
 ## Traps
 
 - iPadOS 18–25 runs the JS columns, and the iOS deployment target is 18. Code that looks
