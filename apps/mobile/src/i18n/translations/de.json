@@ -7025,6 +7025,7 @@
   "dbfac68a98ec122a": ["Frage von ", ["title"], " öffnen"],
   "3f4ff0cbfbaa6f2b": "Ziel fortsetzen",
   "38333eaa6421616f": "Ziel löschen",
+  "a1612db34cfbf309": "Dieser Schritt wurde nicht gefunden. Der Chat wurde geöffnet.",
   "b502327429c3d723": "Feedback zur Genehmigung",
   "95954cda3130bded": "Sende Feedback zur Genehmigung ohne Anhänge oder zusätzlichen Kontext.",
   "3dc87739c7bec663": "Nachricht konnte nicht bearbeitet werden",
@@ -8557,6 +8558,7 @@
   "a069b8e067b76254": "Wartet auf dich",
   "f018c1e8dd88c56e": "Beschäftigt, Nachrichten werden eingereiht",
   "4579ec8c3c4682c8": "Frei, die Leitung koordiniert",
+  "cd1e18fcd0a420ae": "Die Chatberechtigungen bleiben unverändert.",
   "200b118f02777c45": "Hinzufügen",
   "5aadc15d957c2b94": "Wähle einen anderen Namen."
 }

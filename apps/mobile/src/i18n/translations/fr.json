@@ -6893,6 +6893,7 @@
   "dbfac68a98ec122a": ["Ouvrir la question de ", ["title"]],
   "3f4ff0cbfbaa6f2b": "Reprendre l’objectif",
   "38333eaa6421616f": "Effacer l’objectif",
+  "a1612db34cfbf309": "Tour introuvable. La discussion est ouverte.",
   "b502327429c3d723": "Retour sur l’approbation",
   "95954cda3130bded": "Envoyez votre réponse à l’approbation sans pièces jointes ni contexte ajouté.",
   "3dc87739c7bec663": "Impossible de modifier le message",
@@ -8417,6 +8418,7 @@
   "a069b8e067b76254": "Attend votre confirmation",
   "f018c1e8dd88c56e": "En cours, les messages seront mis en attente",
   "4579ec8c3c4682c8": "Libre, le responsable coordonne",
+  "cd1e18fcd0a420ae": "Les autorisations de la discussion restent inchangées.",
   "200b118f02777c45": "Ajouter",
   "5aadc15d957c2b94": "Choisissez un autre nom de poste."
 }

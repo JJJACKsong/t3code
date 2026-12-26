@@ -8,7 +8,7 @@ const PENDING_JUMP_MS = 30_000;
 let pending: {
   readonly threadKey: string;
   readonly messageId: MessageId | null;
-  readonly runId?: string;
+  readonly process?: { readonly runId: string | null };
   readonly at: number;
 } | null = null;
 const listeners = new Set<() => void>();
@@ -22,13 +22,13 @@ export function requestThreadMessageJump(threadKey: string, messageId: MessageId
   notify();
 }
 
-export function requestThreadRunJump(threadKey: string, runId: string) {
-  pending = { threadKey, runId, messageId: null, at: Date.now() };
+export function requestThreadRunJump(threadKey: string, runId: string | null) {
+  pending = { threadKey, process: { runId }, messageId: null, at: Date.now() };
   notify();
 }
 export function pendingThreadRunJump(threadKey: string) {
   return pending?.threadKey === threadKey && Date.now() - pending.at < PENDING_JUMP_MS
-    ? (pending.runId ?? null)
+    ? (pending.process ?? null)
     : null;
 }
 

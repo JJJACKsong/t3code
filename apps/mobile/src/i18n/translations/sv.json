@@ -6635,6 +6635,7 @@
   "dbfac68a98ec122a": ["Öppna fråga från ", ["title"]],
   "3f4ff0cbfbaa6f2b": "Återuppta mål",
   "38333eaa6421616f": "Rensa mål",
+  "a1612db34cfbf309": "Kunde inte hitta omgången. Tråden öppnades.",
   "b502327429c3d723": "Feedback på godkännande",
   "95954cda3130bded": "Skicka feedback om godkännandet utan bilagor eller tillagd kontext.",
   "3dc87739c7bec663": "Kunde inte redigera meddelandet",
@@ -8157,6 +8158,7 @@
   "a069b8e067b76254": "Väntar på dig",
   "f018c1e8dd88c56e": "Arbetar, meddelanden köas",
   "4579ec8c3c4682c8": "Ledig, ledaren samordnar",
+  "cd1e18fcd0a420ae": "Trådens behörigheter ändras inte.",
   "200b118f02777c45": "Lägg till",
   "5aadc15d957c2b94": "Välj ett annat namn på platsen."
 }

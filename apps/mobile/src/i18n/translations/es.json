@@ -6865,6 +6865,7 @@
   "dbfac68a98ec122a": ["Abrir la pregunta de ", ["title"]],
   "3f4ff0cbfbaa6f2b": "Reanudar objetivo",
   "38333eaa6421616f": "Borrar objetivo",
+  "a1612db34cfbf309": "No se encontró ese turno. Se abrió la conversación.",
   "b502327429c3d723": "Comentarios de la aprobación",
   "95954cda3130bded": "Envía los comentarios de aprobación sin adjuntos ni contexto añadido.",
   "3dc87739c7bec663": "No se pudo editar el mensaje",
@@ -8397,6 +8398,7 @@
   "a069b8e067b76254": "Espera tu confirmación",
   "f018c1e8dd88c56e": "Trabajando, los mensajes se pondrán en cola",
   "4579ec8c3c4682c8": "Libre, el líder coordina",
+  "cd1e18fcd0a420ae": "Los permisos de la conversación no cambiarán.",
   "200b118f02777c45": "Añadir",
   "5aadc15d957c2b94": "Elige otro nombre para el puesto."
 }

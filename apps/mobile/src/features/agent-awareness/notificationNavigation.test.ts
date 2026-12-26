@@ -8,6 +8,7 @@ import { consumeLastAgentNotificationResponse } from "./notificationResponseCons
 
 import {
   extractAgentNotificationDeepLink,
+  resolveRoomNotification,
   routeAgentNotificationResponseOnce,
 } from "./notificationPayload";
 
@@ -219,10 +220,31 @@ describe("installAgentNotificationNavigation", () => {
   });
 });
 
-it("opens a group notification in the same room as its deep link", () => {
-  for (const data of [
-    { roomId: "a/b", environmentId: "e", threadId: "lead" },
-    { deepLink: "/rooms/e/a%2Fb" },
-  ])
-    expect(extractAgentNotificationDeepLink(responseWithData(data))).toBe("/rooms/e/a%2Fb");
+it("resolves cold and background thread links only for an active lead", async () => {
+  const group = { leadThreadId: "lead", room: { id: "a/b", archivedAt: null } };
+  for (const prefix of ["/", "t3code-dev://"]) {
+    const path = prefix + "threads/env/lead";
+    expect(await resolveRoomNotification(path, async () => [group])).toBe(
+      prefix + "rooms/env/a%2Fb",
+    );
+    for (const rooms of [
+      [],
+      [{ ...group, room: { ...group.room, archivedAt: "yesterday" } }],
+      [{ ...group, leadThreadId: "other" }],
+    ])
+      expect(await resolveRoomNotification(path, async () => rooms)).toBe(path);
+    expect(await resolveRoomNotification(path + "?prompt=x", async () => [group])).toBe(
+      path + "?prompt=x",
+    );
+  }
+});
+it("falls back to the thread when room lookup never completes", async () => {
+  vi.useFakeTimers();
+  try {
+    const result = resolveRoomNotification("/threads/env/lead", () => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await result).toBe("/threads/env/lead");
+  } finally {
+    vi.useRealTimers();
+  }
 });

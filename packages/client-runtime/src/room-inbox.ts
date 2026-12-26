@@ -20,6 +20,7 @@ import type {
   RoomEnvironmentStatus,
   RoomId,
   RoomSeatState,
+  RoomWorkspaceMode,
 } from "@t3tools/contracts/room";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
@@ -1329,4 +1330,51 @@ export function roomEchoed(entries: readonly ProjectRoomEntry[], sent: RoomOutgo
         e.toHandles.length === 1 &&
         e.toHandles[0] === sent.handle,
   );
+}
+
+export function roomSeatMode(
+  thread: Pick<EnvironmentThreadShell, "runtimeMode" | "interactionMode" | "worktreePath">,
+): RoomWorkspaceMode {
+  if (thread.runtimeMode === "approval-required" && thread.interactionMode === "plan")
+    return "read_only";
+  return thread.worktreePath === null ? "local" : "worktree";
+}
+export function activeRoomMembers(
+  rooms: ReadonlyMap<EnvironmentId, readonly ProjectRoomSummary[]>,
+) {
+  return Array.from(rooms).flatMap(([environmentId, groups]) =>
+    groups.flatMap((g) =>
+      g.room.archivedAt
+        ? []
+        : [
+            { environmentId, threadId: g.leadThreadId },
+            ...(g.seatThreadRefs ??
+              g.seatThreadIds.map((threadId) => ({ environmentId, threadId }))),
+          ],
+    ),
+  );
+}
+export function roomChatPresentation<A>(
+  approvals: A,
+  active: boolean,
+  overlays: { preview: boolean; info: boolean; message: boolean; picker: boolean },
+) {
+  return {
+    feed: { approvals, foreground: active && !Object.values(overlays).some(Boolean) },
+    info: { approvals, visible: overlays.info },
+  };
+}
+
+export function roomProcessHistoryStep(
+  runId: string | null,
+  history: {
+    hasMoreHistory: boolean;
+    gaps: readonly { seamItemId: string; runId?: string | undefined }[];
+  },
+  attempts: number,
+) {
+  if (attempts >= (runId ? 8 : 1)) return "missing";
+  const gap = history.gaps.find((g) => g.runId === runId) ?? history.gaps.find((g) => !g.runId);
+  if (gap) return gap;
+  return history.hasMoreHistory ? "earlier" : "missing";
 }

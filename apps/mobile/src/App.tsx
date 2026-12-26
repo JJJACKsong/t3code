@@ -57,6 +57,8 @@ import {
 import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
+import { notificationRooms } from "./state/rooms";
+import { resolveRoomNotification } from "./features/agent-awareness/notificationPayload";
 import { appAtomRegistry } from "./state/atom-registry";
 import {
   moveComposerDraftContent,
@@ -185,19 +187,25 @@ const appLinking = {
     subscribe(listener: (url: string) => void) {
       const subscription = Linking.addEventListener("url", ({ url }) => {
         if (rootNavigationRef.isReady()) takeCachedAndroidNotificationPath(Linking, url);
-        listener(url);
+        routeNotification(url, listener);
       });
       return () => subscription.remove();
     },
   }),
-  getInitialURL: async () =>
-    (await consumeInitialAppURL({
+  getInitialURL: async () => {
+    const url = await consumeInitialAppURL({
       getInitialURL: () => Linking.getInitialURL(),
       clearInitialURL: () => Linking.clearInitialURL(),
       consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
       cloudConfigured: hasCloudPublicConfig(),
       isAndroid: Platform.OS === "android",
-    })) ?? (await launchWorkspaceURL()),
+    });
+    return url === null
+      ? launchWorkspaceURL()
+      : Platform.OS === "android"
+        ? resolveRoomNotification(url, notificationRooms)
+        : url;
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -221,6 +229,17 @@ function appLinkAction(href: string): NavigationAction {
   const state = getAppStateFromPath(href, linkingConfig);
   if (!state) throw new Error(`Failed to parse the href to a navigation state (${href}).`);
   return appLinking.getActionFromState(state, linkingConfig) ?? CommonActions.reset(state);
+}
+
+let notificationSequence = 0;
+function routeNotification(path: string, navigate: (href: string) => void) {
+  const current = ++notificationSequence;
+  void resolveRoomNotification(path, notificationRooms).then((href) => {
+    if (current === notificationSequence) navigate(href);
+  });
+}
+function openNotification(path: string) {
+  routeNotification(path, linkToAppPath);
 }
 
 function linkToAppPath(href: string): void {
@@ -250,7 +269,7 @@ function handleNavigationReady(): void {
   if (Platform.OS === "android") {
     // Expo caches a tap even when the URL event arrives before navigation mounts.
     const path = takeCachedAndroidNotificationPath(Linking);
-    if (path) linkToAppPath(path);
+    if (path) openNotification(path);
   }
 }
 
@@ -294,7 +313,7 @@ const appServiceDisposers = [
   installIdleThreadPages(),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
-  installAgentNotificationNavigation(linkToAppPath),
+  installAgentNotificationNavigation(openNotification),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installStoreUpdateChecks(),

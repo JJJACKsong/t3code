@@ -1,7 +1,9 @@
+import { useRoomApprovals } from "./PendingRoomRequestItem";
 import { RoomFeed } from "./RoomFeed";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Keyboard } from "react-native";
 import {
+  roomChatPresentation,
   roomEchoed,
   selectRunningSeats,
   type RoomOutgoing,
@@ -97,7 +99,15 @@ function RoomChat(params: Params) {
   const active = useAppActive();
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const [info, setInfo] = useState(false);
+  const approvals = useRoomApprovals(detail?.pendingRequests ?? []);
+  const [picker, setPicker] = useState(false);
   const [item, setItem] = useState<RoomTimelineItem | null>(null);
+  const page = roomChatPresentation(approvals, focused && active, {
+    preview: !!preview,
+    info,
+    message: !!item,
+    picker,
+  });
   const [sent, setSent] = useState<RoomOutgoing | null>(null);
   if (
     sent?.entryId &&
@@ -194,7 +204,7 @@ function RoomChat(params: Params) {
               openThread={openThread}
               preview={setPreview}
               online={online && !unavailable && query.isSuccess}
-              foreground={focused && active && !preview && !info && !item}
+              {...page.feed}
               actions={(message) => {
                 Keyboard.dismiss();
                 setItem(message);
@@ -214,11 +224,12 @@ function RoomChat(params: Params) {
                 enabled={
                   canSend && online && !unavailable && query.isSuccess && !detail.room.pausedAt
                 }
+                picker={picker}
+                setPicker={setPicker}
                 item={item}
                 dismiss={() => setItem(null)}
                 process={(seat, runId) => {
-                  if (runId)
-                    requestThreadRunJump(scopedThreadKey(seat.environmentId, seat.threadId), runId);
+                  requestThreadRunJump(scopedThreadKey(seat.environmentId, seat.threadId), runId);
                   openThread(seat);
                 }}
                 outgoing={(message) => {
@@ -232,7 +243,7 @@ function RoomChat(params: Params) {
       </KeyboardAvoidingView>
       {info ? (
         <RoomInboxSheet
-          visible
+          {...page.info}
           environmentId={host}
           detail={detail}
           archivedRoom={query.data?.archivedRoom ?? null}

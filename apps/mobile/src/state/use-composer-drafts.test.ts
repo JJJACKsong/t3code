@@ -1146,6 +1146,7 @@ describe("mobile composer drafts", () => {
       };
       appAtomRegistry.set(composerDraftsAtom, {
         [key]: { text: "Unsent notes", attachments: [file] },
+        [roomChatKey(environmentId, "group")]: { text: "unsent group", attachments: [file] },
         "direct-environment:thread-1": DRAFT,
         "pending-task:queued-1": { text: "Edited queued task", attachments: [file] },
       });
@@ -1169,11 +1170,18 @@ describe("mobile composer drafts", () => {
       resetComposerDraftsLoadState();
       await waitForComposerDraftsLoaded();
       await restoreCloudComposerDrafts("account-b");
+      expect(getComposerDraftSnapshot(roomChatKey(environmentId, "group")).text).toBe("");
       expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
       expect(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)).toEqual({});
       const enqueue = vi.spyOn(threadOutboxManager, "enqueue").mockResolvedValue();
       onTestFinished(() => enqueue.mockRestore());
       await restoreCloudComposerDrafts("account-a");
+      expect(getComposerDraftSnapshot(roomChatKey(environmentId, "group")).text).toContain(
+        "unsent group",
+      );
+      expect(getComposerDraftSnapshot(roomChatKey(environmentId, "group")).attachments).toEqual([
+        file,
+      ]);
       expect(getComposerDraftSnapshot(key)).toEqual(
         type === "image"
           ? { text: "Unsent notes", attachments: [file] }
@@ -1850,6 +1858,7 @@ describe("mobile composer drafts", () => {
       removeComposerDraftsForEnvironment(
         {
           [roomChatKey(environmentId, "r")]: DRAFT,
+          [roomChatKey(retainedEnvironmentId, "r")]: DRAFT,
           [`${environmentId}:thread-cloud`]: DRAFT,
           "new-task:cloud-draft": cloudDraft,
           [`${retainedEnvironmentId}:thread-local`]: DRAFT,
@@ -1858,6 +1867,7 @@ describe("mobile composer drafts", () => {
         environmentId,
       ),
     ).toEqual({
+      [roomChatKey(retainedEnvironmentId, "r")]: DRAFT,
       [`${retainedEnvironmentId}:thread-local`]: DRAFT,
       "new-task:local-draft": localDraft,
     });

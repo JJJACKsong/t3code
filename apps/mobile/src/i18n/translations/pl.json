@@ -7336,6 +7336,7 @@
   "dbfac68a98ec122a": ["Otwórz pytanie od ", ["title"]],
   "3f4ff0cbfbaa6f2b": "Wznów cel",
   "38333eaa6421616f": "Wyczyść cel",
+  "a1612db34cfbf309": "Nie znaleziono tej tury. Otwarto wątek.",
   "b502327429c3d723": "Feedback zatwierdzenia",
   "95954cda3130bded": "Wyślij feedback zatwierdzenia bez załączników ani dodanego kontekstu.",
   "3dc87739c7bec663": "Nie udało się edytować wiadomości",
@@ -9009,6 +9010,7 @@
   "a069b8e067b76254": "Czeka na potwierdzenie",
   "f018c1e8dd88c56e": "W trakcie pracy, wiadomości trafią do kolejki",
   "4579ec8c3c4682c8": "Wolne, lider przydzieli pracę",
+  "cd1e18fcd0a420ae": "Uprawnienia wątku pozostaną bez zmian.",
   "200b118f02777c45": "Dodaj",
   "5aadc15d957c2b94": "Wybierz inną nazwę stanowiska."
 }

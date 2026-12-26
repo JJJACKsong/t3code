@@ -1,3 +1,4 @@
+import { roomChatKey } from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -114,4 +115,11 @@ describe("draft upload scope and offline submission", () => {
     ).toBe(false);
     expect(composerAttachmentsStillUploading({ ...input, serverConfig: null })).toBe(false);
   });
+});
+
+it("attributes a room attachment to the host, never its remote recipient", () => {
+  const host = EnvironmentId.make("environment-1:remote");
+  const key = roomChatKey(host, "group:/one");
+  expect(composerDraftEnvironmentId(key, [environmentId, host], [])).toBe(host);
+  expect(composerDraftEnvironmentId(key, [environmentId], [])).toBeNull();
 });

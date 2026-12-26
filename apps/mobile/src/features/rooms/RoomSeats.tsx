@@ -1,5 +1,10 @@
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { roomCandidates } from "@t3tools/client-runtime/room-inbox";
+import {
+  activeRoomMembers,
+  roomSeatMode,
+  roomCandidates,
+} from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   normalizeRoomHandle,
@@ -14,7 +19,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { environmentProjects } from "../../state/projects";
-import { roomsEnvironment } from "../../state/rooms";
+import { roomsEnvironment, roomSummariesByEnvironmentAtom } from "../../state/rooms";
 import { searchThreadShellsAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
@@ -74,14 +79,18 @@ export function AddRoomSeat({
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const threads = useAtomValue(searchThreadShellsAtom);
+  const rooms = useAtomValue(roomSummariesByEnvironmentAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const labels = useSavedEnvironmentLabels();
   const permitted = useAtomValue(roomsEnvironment.addSeat.permissionAtom(host));
-  const add = useAtomCommand(roomsEnvironment.addSeat);
+  const add = useAtomCommand(roomsEnvironment.addSeat, { reportFailure: false });
   const titles = new Map(projects.map((p) => [scopedProjectKey(p.environmentId, p.id), p.title]));
   const rows = roomCandidates(
     threads.map((t) => ({
       environmentId: t.environmentId,
+      mode: roomSeatMode(t),
+      runtimeMode: t.runtimeMode,
+      interactionMode: t.interactionMode,
       threadId: t.id,
       archivedAt: t.archivedAt,
       parentThreadId: t.lineage.parentThreadId,
@@ -89,7 +98,7 @@ export function AddRoomSeat({
       project: titles.get(scopedProjectKey(t.environmentId, t.projectId)) ?? t.projectId,
       machine: labels.get(t.environmentId) ?? t.environmentId,
     })),
-    detail.seats,
+    [...detail.seats, ...activeRoomMembers(rooms)],
     query,
   );
   const [limit, setLimit] = useState(30);
@@ -113,13 +122,24 @@ export function AddRoomSeat({
             Keyboard.dismiss();
             void Dialog.prompt({
               title: gt`Add seat`,
-              message: row.project + " · " + row.machine,
+              message: [
+                row.project,
+                row.machine,
+                row.mode === "read_only"
+                  ? gt`Read-only`
+                  : row.mode === "local"
+                    ? gt`Local`
+                    : gt`Worktree`,
+                row.runtimeMode,
+                row.interactionMode,
+                gt`Thread permissions will stay the same.`,
+              ].join(" · "),
               initialValue: row.title,
               confirmText: gt`Add`,
               onConfirm: (name) => {
                 if (!name.trim()) return;
                 const handle = normalizeRoomHandle(name);
-                if (detail.seats.some((s) => s.handle === handle)) {
+                if (detail.seats.some((s) => s.handle.toLowerCase() === handle.toLowerCase())) {
                   Dialog.alert(gt`Choose a different seat name.`);
                   return;
                 }
@@ -132,11 +152,18 @@ export function AddRoomSeat({
                     ...(host === row.environmentId ? {} : { environmentId: row.environmentId }),
                     handle,
                     name: name.trim(),
-                    workspaceMode: "read_only",
+                    workspaceMode: row.mode,
                   },
                 }).then((result) => {
                   setBusy(false);
                   if (result._tag === "Success") close();
+                  else {
+                    const cause = squashAtomCommandFailure(result);
+                    Dialog.alert(
+                      gt`Action failed`,
+                      cause instanceof Error ? cause.message : gt`Please try again.`,
+                    );
+                  }
                 });
               },
             });

@@ -4,7 +4,7 @@ import {
   roomEntryTarget,
   roomRequestKey,
 } from "@t3tools/client-runtime/room-inbox";
-import { PendingRoomRequestItem, useRoomApprovals } from "./PendingRoomRequestItem";
+import { PendingRoomRequestItem, type useRoomApprovals } from "./PendingRoomRequestItem";
 
 import {
   isAtomCommandInterrupted,
@@ -156,6 +156,7 @@ function SeatRow(props: {
 
 export function RoomInboxSheet(props: {
   readonly visible: boolean;
+  approvals: ReturnType<typeof useRoomApprovals>;
   readonly environmentId: EnvironmentId;
   readonly threadId?: ThreadId;
   readonly blocked?: boolean;
@@ -184,7 +185,7 @@ export function RoomInboxSheet(props: {
   const [handoffMode, setHandoffMode] = useState<"handoff" | "clean">("handoff");
 
   const detail = props.detail;
-  const approvals = useRoomApprovals(detail?.pendingRequests ?? []);
+  const { approvals } = props;
   const archivedRoom = props.archivedRoom;
   const activeRoom = detail?.room ?? archivedRoom?.room ?? null;
   const isArchived = detail !== null ? detail.room.archivedAt !== null : archivedRoom !== null;

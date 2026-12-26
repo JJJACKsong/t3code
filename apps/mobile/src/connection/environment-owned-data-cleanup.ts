@@ -41,7 +41,14 @@ export const layer = Layer.succeed(
       return Effect.all(
         [
           settle("outbox", clearThreadOutboxEnvironment),
-          settle("drafts", clearComposerDraftsEnvironment),
+          settle("drafts", async (id) => {
+            // The catalog itself is built on this connection runtime.
+            const { environmentCatalog } = await import("./catalog");
+            await clearComposerDraftsEnvironment(id, [
+              id,
+              ...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
+            ]);
+          }),
           Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
           Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
           Effect.ignore(mobileThreadTriageOutboxStore.clearEnvironment(environmentId)),

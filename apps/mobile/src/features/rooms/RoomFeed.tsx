@@ -21,7 +21,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useMessageTimeFormatter } from "../threads/useMessageTimeFormatter";
 import {
   PendingRoomRequestItem,
-  useRoomApprovals,
+  type useRoomApprovals,
   mountedApprovalDetail,
 } from "./PendingRoomRequestItem";
 import { RoomMessage } from "./RoomMessage";
@@ -41,6 +41,7 @@ import { roomsEnvironment } from "../../state/rooms";
 import { useEnvironmentScope } from "../../state/session";
 type Target = { environmentId: EnvironmentId; threadId: ThreadId };
 type FeedProps = {
+  approvals: ReturnType<typeof useRoomApprovals>;
   actions: (item: RoomTimelineItem) => void;
   sent: RoomOutgoing | null;
   jump: number;
@@ -54,7 +55,7 @@ type FeedProps = {
 export function RoomFeed(props: FeedProps) {
   const gt = useGT();
   const { detail, host, online, foreground } = props;
-  const approvals = useRoomApprovals(detail.pendingRequests);
+
   const getPage = useAtomCommand(roomsEnvironment.history, { reportFailure: false });
   const [history, setHistory] = useState(() => initialRoomHistory(detail));
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
@@ -127,7 +128,6 @@ export function RoomFeed(props: FeedProps) {
   return (
     <Timeline
       key={generation}
-      approvals={approvals}
       {...props}
       view={view}
       earlier={button}
@@ -160,7 +160,6 @@ function RequestRow(
 
 function Timeline(
   props: FeedProps & {
-    approvals: ReturnType<typeof useRoomApprovals>;
     view: ReturnType<typeof roomHistoryView>;
     earlier: React.ReactElement | null;
     load: () => void;

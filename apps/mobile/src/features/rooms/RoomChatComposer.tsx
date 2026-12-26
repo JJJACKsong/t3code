@@ -43,6 +43,8 @@ export function RoomChatComposer(props: {
   host: EnvironmentId;
   detail: ProjectRoomSnapshot;
   enabled: boolean;
+  picker: boolean;
+  setPicker: (value: boolean) => void;
   item: RoomTimelineItem | null;
   dismiss: () => void;
   process: (seat: ProjectRoomSeatView, runId: string | null) => void;
@@ -56,7 +58,7 @@ export function RoomChatComposer(props: {
   const loaded = useAtomValue(composerDraftsLoadedAtom);
   const send = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
   const input = useRef<TextInputInstance>(null);
-  const [picker, setPicker] = useState(false);
+  const { picker, setPicker } = props;
   const [sending, setSending] = useState(false);
   const lead = seats.find(
     (s) => s.role === "lead" && s.environmentId === host && s.threadId === room.leadThreadId,

@@ -1,7 +1,6 @@
 import {
   RoomSelection,
   roomDraftBody,
-  roomChatPrefix,
   RoomSendAttempt,
   beginRoomSend,
   roomSendAttempt,
@@ -1436,11 +1435,12 @@ export async function archiveCloudComposerDrafts(
   const queued = Object.values(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   ).flat();
+  const known = new Set([...knownEnvironmentIds, ...environmentIds]);
   const current = appAtomRegistry.get(composerDraftsAtom);
   const remaining = { ...current };
   const savedDrafts = { ...cloud.signedOut[owner]?.drafts };
   for (const [key, draft] of Object.entries(current)) {
-    const environmentId = composerDraftEnvironmentId(key, knownEnvironmentIds, queued, draft);
+    const environmentId = composerDraftEnvironmentId(key, known, queued, draft);
     if (environmentId !== null && environmentIds.has(environmentId)) {
       savedDrafts[key] = draft;
       delete remaining[key];
@@ -1449,7 +1449,7 @@ export async function archiveCloudComposerDrafts(
   const archivedUnreadable = unreadableDrafts.filter(({ key, draft }) => {
     const environmentId = composerDraftEnvironmentId(
       key,
-      knownEnvironmentIds,
+      known,
       queued,
       unreadableOwnership(draft),
     );
@@ -2428,14 +2428,12 @@ export function clearComposerDraft(
 export function removeComposerDraftsForEnvironment(
   drafts: Record<string, ComposerDraft>,
   environmentId: EnvironmentId,
-): Record<string, ComposerDraft> {
-  const environmentPrefix = `${environmentId}:`;
+  known: readonly EnvironmentId[] = [environmentId],
+  queued: Parameters<typeof composerDraftEnvironmentId>[2] = [],
+) {
   return Object.fromEntries(
     Object.entries(drafts).filter(
-      ([draftKey, draft]) =>
-        !draftKey.startsWith(environmentPrefix) &&
-        !draftKey.startsWith(roomChatPrefix(environmentId)) &&
-        draft.project?.environmentId !== environmentId,
+      ([key, draft]) => composerDraftEnvironmentId(key, known, queued, draft) !== environmentId,
     ),
   );
 }
@@ -2551,33 +2549,31 @@ export function findNewTaskDraftKeys(
     .map(([key]) => key);
 }
 
-export async function clearComposerDraftsEnvironment(environmentId: EnvironmentId): Promise<void> {
+export async function clearComposerDraftsEnvironment(
+  environmentId: EnvironmentId,
+  known: readonly EnvironmentId[] = [environmentId],
+): Promise<void> {
   ensureComposerDraftsLoaded();
   if (loadPromise !== null) {
     await loadPromise;
   }
 
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = removeComposerDraftsForEnvironment(current, environmentId);
-  // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
-  const environmentPrefix = `${environmentId}:`;
+  const queued = Object.values(
+    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+  ).flat();
+  const next = removeComposerDraftsForEnvironment(current, environmentId, known, queued);
   const removedAttachments = [
     ...Object.entries(current)
       .filter(([draftKey]) => next[draftKey] === undefined)
       .flatMap(([, draft]) => draft.attachments),
     ...dropUnreadableComposerDrafts(
-      (draftKey, { project }) =>
-        draftKey.startsWith(environmentPrefix) ||
-        draftKey.startsWith(roomChatPrefix(environmentId)) ||
-        (project?.environmentId ?? parseLegacyNewTaskDraftKey(draftKey)?.environmentId) ===
-          environmentId,
+      (key, draft) => composerDraftEnvironmentId(key, known, queued, draft) === environmentId,
     ),
   ];
+  // An empty thread composer can still have a pick running.
   abortComposerDraftOperationsWhere(
-    (draftKey) =>
-      draftKey.startsWith(environmentPrefix) ||
-      draftKey.startsWith(roomChatPrefix(environmentId)) ||
-      (current[draftKey] !== undefined && next[draftKey] === undefined),
+    (key) => composerDraftEnvironmentId(key, known, queued, current[key]) === environmentId,
   );
 
   if (persistTimer !== null) {

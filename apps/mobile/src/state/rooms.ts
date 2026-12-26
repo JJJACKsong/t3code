@@ -1,5 +1,7 @@
+import { environmentPresentations } from "./presentation";
+import { appAtomRegistry } from "./atom-registry";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSummary } from "@t3tools/contracts/room";
 import {
   createEnvironmentRpcCommand,
@@ -103,3 +105,40 @@ export const roomSummariesByEnvironmentAtom = Atom.make((get) => {
 export const NO_ROOM_SUMMARIES_ATOM = Atom.make<
   ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>
 >(new Map()).pipe(Atom.withLabel("mobile-rooms:none"));
+
+export function notificationRooms(host: string, signal: AbortSignal) {
+  const environmentId = EnvironmentId.make(host);
+  const phase = environmentPresentations.connectionPhaseAtom(environmentId);
+  const atom = roomsEnvironment.list({ environmentId, input: {} });
+  return new Promise<readonly ProjectRoomSummary[]>((resolve) => {
+    let release: (() => void) | undefined;
+    const read = () => appAtomRegistry.get(atom);
+    const check = () => {
+      if (appAtomRegistry.get(phase) !== "connected") {
+        release?.();
+        release = undefined;
+        return;
+      }
+      if (release) return;
+      // A cached summary can outlive an archive or deletion while the app is in the background.
+      const cached = read();
+      if (!cached.waiting && cached._tag !== "Initial") appAtomRegistry.refresh(atom);
+      const receive = (result: ReturnType<typeof read>) => {
+        if (result !== cached && result._tag === "Success" && !result.waiting)
+          resolve(result.value.rooms);
+      };
+      release = appAtomRegistry.subscribe(atom, receive);
+      receive(read());
+    };
+    const stop = appAtomRegistry.subscribe(phase, check);
+    signal.addEventListener(
+      "abort",
+      () => {
+        stop();
+        release?.();
+      },
+      { once: true },
+    );
+    check();
+  });
+}
