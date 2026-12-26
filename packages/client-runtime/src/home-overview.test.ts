@@ -158,6 +158,15 @@ describe("projectHomeOverview", () => {
     expect(ids(revising.running)).toEqual(["plan"]);
   });
 
+  it("leaves a thread put off for later out until it asks something new", () => {
+    const later = { snoozedAt: at(40), snoozedUntil: "2026-01-03T09:00:00.000Z" };
+    const asks = (askedAt: string) =>
+      thread("asks", { hasPendingUserInput: true, pendingUserInputAt: askedAt, ...later });
+    const result = overview([asks(at(30)), thread("runs", { ...working(at(20)), ...later })]);
+    expect(result).toMatchObject({ standing: "clear", waiting: [], running: [] });
+    expect(ids(overview([asks(at(50))]).waiting)).toEqual(["asks"]);
+  });
+
   it("names the room of its members and lists shared work once", () => {
     const lead = thread("lead", working(at(1), true));
     const editor = thread("editor", working(at(2)));

@@ -191,9 +191,10 @@ export function projectHomeOverview(input: {
       threadId: thread.id,
       room: roomOf(key),
     };
-    // Snoozing or settling a plan or a result is how a user puts it away.
-    const putAway =
-      thread.settledOverride === "settled" || effectiveSnoozed(thread, { now: input.now });
+    // "Ask me later" holds until the wake time, or until the thread asks something new.
+    if (effectiveSnoozed(thread, { now: input.now })) continue;
+    // Settling a plan or a result is how a user puts it away.
+    const putAway = thread.settledOverride === "settled";
     const request = homeRequest(thread);
     if (request !== null) {
       if (request === "plan" && putAway) continue;
