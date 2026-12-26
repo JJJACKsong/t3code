@@ -136,6 +136,8 @@ import {
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
 import {
   getThreadKeysToDeselectAfterDelete,
+  threadKeysBetweenRows,
+  type ThreadRow,
   useThreadSelectionStore,
 } from "../threadSelectionStore";
 import {
@@ -221,7 +223,6 @@ import {
   threadGroupDestinations,
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
-  resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarReorderableThreadKeys,
@@ -229,7 +230,7 @@ import {
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
-  sidebarThreadKeyAtY,
+  sidebarThreadRowAtY,
   threadShellKey,
   useSnoozeWakeClock,
   threadShortcutContext,
@@ -298,7 +299,8 @@ import {
 import {
   buildSidebarVisibleRows,
   visibleRowsLayoutKey,
-  visibleThreadKeys,
+  openThreadRow,
+  visibleThreadRows,
   type SidebarVisibleThreadRow,
 } from "./sidebar/sidebarVisibleRows.logic";
 import { SidebarTaskboardHeaderButton } from "../taskboard/SidebarTaskboardNavItem";
@@ -343,12 +345,8 @@ import {
   SidebarRoomLeadStrip,
   sidebarRoomRowId,
 } from "./sidebar/SidebarRoomGroupBar";
-import {
-  sidebarAttentionRowId,
-  SidebarAttentionSeatRow,
-  SidebarUnreachableRow,
-} from "./sidebar/SidebarAttentionRows";
-import type { SidebarAttentionRow } from "./sidebar/sidebarAttention.logic";
+import { SidebarAttentionSeatRow, SidebarUnreachableRow } from "./sidebar/SidebarAttentionRows";
+import { sidebarAttentionRowId, type SidebarAttentionRow } from "./sidebar/sidebarAttention.logic";
 import { useSidebarAttention } from "./sidebar/useSidebarAttention";
 import { projectSidebarRoomGrouping } from "./room/roomInbox.logic";
 
@@ -1244,6 +1242,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null;
   // An open project folder can draw a thread's row a second time; the title is edited in one.
   const [renamingRowId, setRenamingRowId] = useState<string | null>(null);
+  // The row last used to open a thread, since a thread can have two.
+  const [openedRowId, setOpenedRowId] = useState<string | null>(null);
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
@@ -1914,7 +1914,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     projectFolders,
   });
-  const orderedThreadKeys = visibleThreadKeys(visibleRows);
+  const threadRows = visibleThreadRows(visibleRows);
+  // Traversal and jumps visit a thread once, at its first row.
+  const orderedThreadKeys = [...new Set(threadRows.map((row) => row.threadKey))];
   // An expanded room also lists seats from closed shelves, and the attention groups threads the
   // origin filter hides, so row handlers must find them.
   const threadByKey = new Map(listedThreadByKey);
@@ -1922,6 +1924,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const thread = sectionThreadByKey.get(key) ?? pastFilterThreadByKey.get(key);
     if (thread !== undefined && !threadByKey.has(key)) threadByKey.set(key, thread);
   }
+  const openThreadRows = threadRows.filter((row) => row.threadKey === routeRowThreadKey);
+  const revealedRowId = (
+    openThreadRows.find((row) => row.rowId === openedRowId) ?? openThreadRows[0]
+  )?.rowId;
   // A row that moved while its title was edited passes the editor on to the row it has now.
   const renamingInAttention =
     renamingThreadKey !== null &&
@@ -1930,6 +1936,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !visibleRows.some((row) => row.kind === "thread" && row.key === renamingThreadKey));
   const threadByKeyRef = useRef(threadByKey);
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
+  const threadRowsRef = useRef(threadRows);
   const settledThreadKeysRef = useRef(settledThreadKeys);
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
@@ -2076,16 +2083,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   // The ref write stops the compiler memoizing this, and every row receives it.
-  const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
-    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-    setRenamingThreadRef(threadRef);
-    setRenamingRowId(
-      document.activeElement?.closest<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow ??
-        null,
-    );
-    setRenamingTitle(title);
-    renamingOriginalTitleRef.current = title;
-  });
+  const startThreadRename = useStableCallback(
+    (threadRef: ScopedThreadRef, title: string, rowId: string) => {
+      if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
+      setRenamingThreadRef(threadRef);
+      setRenamingRowId(rowId);
+      setRenamingTitle(title);
+      renamingOriginalTitleRef.current = title;
+    },
+  );
   const cancelThreadRename = () => setRenamingThreadRef(null);
   const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
@@ -2116,23 +2122,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
-  const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
+  const activateThreadRow = useStableCallback((threadRef: ScopedThreadRef, rowId: string) => {
+    setOpenedRowId(rowId);
+    navigateToThread(threadRef);
+  });
+  const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef, rowId: string) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
     const isModClick = isMac ? event.metaKey : event.ctrlKey;
     const threadKey = scopedThreadKey(threadRef);
-    const openThreadKey =
-      routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
-        ? routeRowThreadKey
-        : null;
+    const row = { rowId, threadKey };
+    const rows = threadRowsRef.current;
+    const openRow = openThreadRow(rows, {
+      openThreadKey: routeRowThreadKey,
+      openedRowId,
+      toRowId: rowId,
+    });
     if (isModClick) {
       event.preventDefault();
-      toggleThreadSelection(threadKey, openThreadKey);
+      toggleThreadSelection(row, openRow?.threadKey);
       return;
     }
     if (event.shiftKey) {
       event.preventDefault();
-      rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
+      rangeSelectTo(row, rows, openRow);
       return;
     }
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
@@ -2147,7 +2160,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (!terminalOpen) composerRef?.current?.focusAtEnd();
       }
     }
-    navigateToThread(threadRef);
+    activateThreadRow(threadRef, rowId);
     if (routeThreadKey !== threadKey) return;
     const doc = event.currentTarget.ownerDocument;
     restoreFocusOnThreadReenter(threadRef, doc);
@@ -2164,7 +2177,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Focus may be back in a terminal, which must not also send F2 to its program.
       keyEvent.preventDefault();
       keyEvent.stopPropagation();
-      startThreadRename(threadRef, thread.title);
+      startThreadRename(threadRef, thread.title, rowId);
     };
     doc.addEventListener("keydown", onNextKey, true);
     doc.addEventListener("pointerdown", disarm, true);
@@ -2519,13 +2532,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
+    threadRowsRef.current = threadRows;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
   });
   const startActionSweep = useStableCallback(
-    (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {
+    (
+      threadRef: ScopedThreadRef,
+      action: SidebarSweepAction,
+      event: PointerEvent,
+      originRowId: string,
+    ) => {
       const originKey = scopedThreadKey(threadRef);
       const originSection = sectionByThreadKeyRef.current.get(originKey);
       const canApply = (key: string) => {
@@ -2536,12 +2555,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           serverConfigs.has(thread.environmentId)
         );
       };
-      let targetKey: string | null = null;
-      let sweptKeys: string[] = [];
-      const sweepTo = (key: string | null) => {
-        if (key === null || key === targetKey) return;
-        targetKey = key;
-        sweptKeys = resolveSidebarSweepKeys(orderedThreadKeysRef.current, originKey, key, canApply);
+      let target: ThreadRow | null = null;
+      let sweptKeys: readonly string[] = [];
+      const keysTo = (row: ThreadRow) =>
+        threadKeysBetweenRows(threadRowsRef.current, originRowId, row).filter(canApply);
+      const sweepTo = (row: ThreadRow | null) => {
+        if (row === null || row.rowId === target?.rowId) return;
+        target = row;
+        sweptKeys = keysTo(row);
         setActionSweep({ action, keys: new Set(sweptKeys) });
       };
       dragSensorRef.current = new SidebarPointerSensor({
@@ -2557,7 +2578,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           // Leaving the list backs out of the press: show no sweep, and a release there applies nothing.
           onMove: (point) => {
             if (!pointerOutsideThreadList(point)) return false;
-            targetKey = null;
+            target = null;
             sweptKeys = [];
             setActionSweep(null);
             return true;
@@ -2565,11 +2586,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           onDrop: pointerOutsideThreadList,
         },
         onPending: () => {},
-        onStart: () => sweepTo(originKey),
+        onStart: () => sweepTo({ rowId: originRowId, threadKey: originKey }),
         onMove: ({ y }) =>
-          sweepTo(threadListRef.current && sidebarThreadKeyAtY(threadListRef.current, y)),
+          sweepTo(threadListRef.current && sidebarThreadRowAtY(threadListRef.current, y)),
         onEnd: () => {
-          const keys = sweptKeys.filter(canApply);
+          // Rows can come and go under a still pointer. Apply what was marked and is still in range.
+          const inRange = new Set(target === null ? [] : keysTo(target));
+          const keys = sweptKeys.filter((key) => inRange.has(key));
           if (action === "settle") {
             settleThreads(keys);
             return;
@@ -3574,8 +3597,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadRef: ScopedThreadRef,
       position: { x: number; y: number },
       source: ContextMenuSource,
-      fromSearch = false,
+      /** Null for a search result, which is not a row of the list. */
+      rowId: string | null,
     ) => {
+      const fromSearch = rowId === null;
       void (async () => {
         const api = readLocalApi();
         if (!api) return;
@@ -3730,7 +3755,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "rename":
-            startThreadRename(threadRef, thread.title);
+            if (rowId !== null) startThreadRename(threadRef, thread.title, rowId);
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
@@ -3847,7 +3872,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const handleSearchResultContextMenu = useStableCallback(
     (threadRef: ScopedThreadRef, position: { x: number; y: number }, source: ContextMenuSource) =>
-      handleThreadContextMenu(threadRef, position, source, true),
+      handleThreadContextMenu(threadRef, position, source, null),
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
@@ -4329,6 +4354,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : isCard
                                 ? "card"
                                 : "slim";
+                        // The row at the top stays put while the one below is dragged.
+                        const rowDrag =
+                          attention || dragState?.activeKey !== threadKey ? null : dragState;
                         return (
                           <MemoSortableThreadRow
                             key={rowId}
@@ -4358,9 +4386,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             followsGroupDrag={outline !== undefined && outline === draggedOutline}
                             dragInGroup={
-                              dragState?.activeKey === threadKey && !isContextDrag
-                                ? dragState.targetSection !== "settled" &&
-                                  dragState.targetGroup !== null
+                              rowDrag !== null && !isContextDrag
+                                ? rowDrag.targetSection !== "settled" &&
+                                  rowDrag.targetGroup !== null
                                 : null
                             }
                             activeGroup={outline?.active}
@@ -4392,13 +4420,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
                             isPinned={thread.pinnedAt != null}
                             dropVerb={
-                              dragState?.activeKey === threadKey
-                                ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
+                              rowDrag !== null
+                                ? resolveSidebarDropVerb(rowDrag.activeSection, dragTargetSection)
                                 : null
                             }
-                            dragOverPinned={
-                              dragState?.activeKey === threadKey && dragTargetSection === "pinned"
-                            }
+                            dragOverPinned={rowDrag !== null && dragTargetSection === "pinned"}
                             sweepAction={
                               actionSweep?.keys.has(threadKey) ? actionSweep.action : null
                             }
@@ -4409,12 +4435,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                             isActive={routeRowThreadKey === threadKey}
-                            revealRef={
-                              routeRowThreadKey === threadKey &&
-                              (attention !== undefined || !attentionKeys.has(threadKey))
-                                ? revealActiveRow
-                                : undefined
-                            }
+                            revealRef={rowId === revealedRowId ? revealActiveRow : undefined}
                             isRouteThread={routeThreadKey === threadKey}
                             readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
                             jumpLabel={
@@ -4444,7 +4465,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             timestampFormat={timestampFormat}
                             onThreadClick={handleThreadClickStable}
-                            onThreadActivate={navigateToThread}
+                            onThreadActivate={activateThreadRow}
                             onStartRename={startThreadRename}
                             onRenameTitleChange={setRenamingTitle}
                             onCommitRename={commitThreadRename}
@@ -4544,7 +4565,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarRoomLeadStrip
                               key={`room:${row.leadKey}`}
                               {...badge}
-                              parentRowId={row.leadKey}
+                              parentRowId={row.parentRowId}
                               onToggle={toggleRoomExpanded}
                             />,
                           );

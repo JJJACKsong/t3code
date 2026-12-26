@@ -170,12 +170,8 @@ import {
   type SidebarRowToken,
 } from "./sidebarRowLayout";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
-import {
-  attentionRequestLabel,
-  SidebarAttentionDot,
-  sidebarAttentionRowId,
-} from "./SidebarAttentionRows";
-import type { SidebarAttentionRow } from "./sidebarAttention.logic";
+import { attentionRequestLabel, SidebarAttentionDot } from "./SidebarAttentionRows";
+import { sidebarAttentionRowId, type SidebarAttentionRow } from "./sidebarAttention.logic";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { visibleClock } from "~/lib/visibleClock";
@@ -984,9 +980,10 @@ type SidebarThreadRowProps = {
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
-  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
-  onThreadActivate: (threadRef: ScopedThreadRef) => void;
-  onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
+  // The row id tells apart the two rows a thread can have.
+  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef, rowId: string) => void;
+  onThreadActivate: (threadRef: ScopedThreadRef, rowId: string) => void;
+  onStartRename: (threadRef: ScopedThreadRef, title: string, rowId: string) => void;
   onRenameTitleChange: (title: string) => void;
   onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
   onCancelRename: () => void;
@@ -996,12 +993,14 @@ type SidebarThreadRowProps = {
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
     source: ContextMenuSource,
+    rowId: string,
   ) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
     action: SidebarSweepAction,
     event: PointerEvent,
+    rowId: string,
   ) => void;
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
@@ -1246,13 +1245,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
   const handleClick = (event: ReactMouseEvent) => {
-    onThreadClick(event, threadRef);
+    onThreadClick(event, threadRef, rowId);
   };
   const wokeAt = isWoke ? props.wokeAt : null;
   const handleDismissWoke = wokeAt === null ? null : () => onAcknowledgeWoke(threadRef, wokeAt);
   const handleContextMenu = (event: ReactMouseEvent) => {
     event.preventDefault();
-    onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+    onContextMenu(
+      threadRef,
+      { x: event.clientX, y: event.clientY },
+      contextMenuSourceOf(event),
+      rowId,
+    );
   };
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
@@ -1262,12 +1266,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
     ) {
       event.preventDefault();
-      onStartRename(threadRef, thread.title);
+      onStartRename(threadRef, thread.title, rowId);
       return;
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    onThreadActivate(threadRef);
+    onThreadActivate(threadRef, rowId);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
     if (
@@ -1282,7 +1286,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
     if ((event.target as HTMLElement).closest("button, a, input")) return;
     event.preventDefault();
-    onStartRename(threadRef, thread.title);
+    onStartRename(threadRef, thread.title, rowId);
   };
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const fileDropHandlers = onFileDropThreads
@@ -1302,7 +1306,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const handleActionPointerDown = (event: ReactPointerEvent) => {
     if (!event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
-    onActionSweepStart(threadRef, variantAction, event.nativeEvent);
+    onActionSweepStart(threadRef, variantAction, event.nativeEvent, rowId);
   };
   const handleUnsettleClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1364,7 +1368,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const showInRightPanel = targetUrl !== undefined || readOpensPullRequestsInRightPanel();
     const openedInRightPanel = openPrLink(event, url, showInRightPanel ? threadRef : undefined);
     if (openedInRightPanel && showInRightPanel && !props.isRouteThread) {
-      onThreadActivate(threadRef);
+      onThreadActivate(threadRef, rowId);
     }
   };
 
@@ -1517,7 +1521,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   const openLinkedItems = () => {
     useRightPanelStore.getState().open(threadRef, "pull-requests");
-    if (!props.isRouteThread) onThreadActivate(threadRef);
+    if (!props.isRouteThread) onThreadActivate(threadRef, rowId);
   };
   const prBadge =
     prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
@@ -1553,7 +1557,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         onOpenList={openLinkedItems}
         side="right"
         onActivate={() => {
-          if (!props.isRouteThread) onThreadActivate(threadRef);
+          if (!props.isRouteThread) onThreadActivate(threadRef, rowId);
         }}
       />
     ) : null;
@@ -1561,7 +1565,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <ThreadTerminalStatusButton
       threadRef={threadRef}
       terminalIds={runningTerminalIds}
-      onThreadActivate={onThreadActivate}
+      onThreadActivate={() => onThreadActivate(threadRef, rowId)}
     />
   );
   const draftIndicator = hasUnsentDraft ? (
@@ -2291,7 +2295,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ref={rowRef}
             role="button"
             tabIndex={0}
-            data-sidebar-row={threadKey}
+            data-sidebar-row={rowId}
             data-sidebar-parent={props.navigationParent}
             aria-label={accessibility.label}
             aria-current={accessibility.current}

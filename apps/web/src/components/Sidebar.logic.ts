@@ -41,6 +41,7 @@ import {
   toSortableTimestamp,
   type ThreadSortInput,
 } from "@t3tools/client-runtime/state/thread-sort";
+import type { ThreadRow } from "../threadSelectionStore";
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
@@ -491,15 +492,18 @@ export function resolveSidebarSweepKeys(
   return orderedKeys.slice(Math.min(origin, target), Math.max(origin, target) + 1).filter(canApply);
 }
 
-export function sidebarThreadKeyAtY(list: HTMLElement, y: number): string | null {
+/** The thread row at this height, or the nearest one above it. */
+export function sidebarThreadRowAtY(list: HTMLElement, y: number): ThreadRow | null {
   const viewport = list.closest('[data-slot="scroll-area-viewport"]')?.getBoundingClientRect();
   const visibleY = viewport ? Math.min(Math.max(y, viewport.top), viewport.bottom - 1) : y;
-  let key: string | null = null;
-  for (const row of list.querySelectorAll<HTMLElement>("li[data-thread-item]")) {
-    if (key !== null && row.getBoundingClientRect().top > visibleY) break;
-    key = row.dataset.threadItem ?? null;
+  let row: ThreadRow | null = null;
+  for (const item of list.querySelectorAll<HTMLElement>("li[data-thread-item]")) {
+    if (row !== null && item.getBoundingClientRect().top > visibleY) break;
+    const rowId = item.querySelector<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow;
+    const threadKey = item.dataset.threadItem;
+    if (rowId !== undefined && threadKey !== undefined) row = { rowId, threadKey };
   }
-  return key;
+  return row;
 }
 
 export function resolveSidebarReorderableThreadKeys(input: {

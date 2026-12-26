@@ -6,7 +6,12 @@ import { makeThreadFixture } from "../../test-fixtures";
 import type { SidebarListItem, SidebarSection } from "../Sidebar.logic";
 import type { HybridProjectFolder } from "./SidebarHybrid.logic";
 import type { SidebarAttentionGroup, SidebarAttentionRow } from "./sidebarAttention.logic";
-import { buildSidebarVisibleRows, visibleThreadKeys } from "./sidebarVisibleRows.logic";
+import { threadKeysBetweenRows } from "../../threadSelectionStore";
+import {
+  buildSidebarVisibleRows,
+  openThreadRow,
+  visibleThreadRows,
+} from "./sidebarVisibleRows.logic";
 
 const thread = (id: string) =>
   makeThreadFixture({
@@ -63,7 +68,7 @@ function build(overrides: Partial<Parameters<typeof buildSidebarVisibleRows>[0]>
   });
 }
 const ids = (rows: ReturnType<typeof build>) =>
-  visibleThreadKeys(rows).map((row) => row.slice("local:".length));
+  visibleThreadRows(rows).map((row) => row.rowId.replace("local:", ""));
 const shown = (rows: ReturnType<typeof build>) =>
   rows.flatMap((row) => {
     switch (row.kind) {
@@ -115,8 +120,14 @@ describe("buildSidebarVisibleRows", () => {
       "pin",
       "other",
     ]);
-    // The shortcuts stop at each thread once.
-    expect(ids(rowsWhen(false))).toEqual(["asks", "runs", "idle", "pin", "other"]);
+    expect(ids(rowsWhen(false))).toEqual([
+      "attention:asks",
+      "attention:runs",
+      "runs",
+      "idle",
+      "pin",
+      "other",
+    ]);
   });
 
   it("says a machine is out of reach where an empty list would read as all clear", () => {
@@ -146,6 +157,42 @@ describe("buildSidebarVisibleRows", () => {
       "activity:",
       "other",
     ]);
+  });
+
+  it("ranges from the row used when an open room or group lists the thread again", () => {
+    const rows = visibleThreadRows(
+      build({
+        items: [
+          item("lead"),
+          item("seat"),
+          { kind: "group", key: "group:g", section: "active" } as SidebarListItem,
+          { ...item("member"), group: "g" } as SidebarListItem,
+          item("last"),
+        ],
+        attention: [attention("seat", "waiting"), attention("member", "running")],
+        rooms: [room("lead", ["lead", "seat"], true)],
+      }),
+    );
+    const rowIds = rows.map((row) => row.rowId.replace("local:", ""));
+    expect(rowIds).toEqual([
+      "attention:seat",
+      "attention:member",
+      "lead",
+      "seat",
+      "member",
+      "last",
+    ]);
+    const range = (from: string, to: string) =>
+      threadKeysBetweenRows(rows, rows[rowIds.indexOf(from)]!.rowId, rows[rowIds.indexOf(to)]!);
+    expect(range("seat", "member")).toEqual([key("seat"), key("member")]);
+    expect(range("last", "member")).toEqual([key("member"), key("last")]);
+    expect(range("attention:member", "seat")).toEqual([key("member"), key("lead"), key("seat")]);
+
+    // Opened some other way, such as from the command palette, it starts at the closest row.
+    const start = (openedRowId: string | null, to: string) =>
+      openThreadRow(rows, { openThreadKey: key("seat"), openedRowId, toRowId: key(to) })?.rowId;
+    expect(start(null, "last")).toBe(key("seat"));
+    expect(start(rows[0]!.rowId, "last")).toBe(rows[0]!.rowId);
   });
 
   it("folds seats under their lead and keeps the open seat there while the room is closed", () => {

@@ -7,15 +7,10 @@ import { useGT, useLocale, useMessages } from "gt-react";
 import { WifiOffIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
-import type { SidebarAttentionRow } from "./sidebarAttention.logic";
+import { sidebarAttentionRowId, type SidebarAttentionRow } from "./sidebarAttention.logic";
 
 const ROW_CLASS_NAME =
   "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
-
-/** Attention rows have ids of their own: an open project folder can list the same thread again. */
-export function sidebarAttentionRowId(threadKey: string) {
-  return `attention:${threadKey}`;
-}
 
 export function attentionRequestLabel(
   gt: ReturnType<typeof useGT>,

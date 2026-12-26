@@ -850,6 +850,193 @@ describe("sidebar settle sweep", () => {
   });
 });
 
+describe("a thread listed at the top and again in its open project", () => {
+  const web = project("web");
+  const [x, a, b, c] = ["aa", "ba", "ca", "da"].map((activeOrderKey, index) => ({
+    ...threadShell(web.id, index),
+    activeOrderKey,
+  })) as [
+    EnvironmentThreadShell,
+    EnvironmentThreadShell,
+    EnvironmentThreadShell,
+    EnvironmentThreadShell,
+  ];
+  const keyOf = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
+  const top = (thread: EnvironmentThreadShell) => `attention:${keyOf(thread)}`;
+  const finished: EnvironmentThreadShell = {
+    ...a,
+    lastVisitedAt: "2026-01-01T00:00:00.000Z",
+    latestRun: {
+      runId: RunId.make("run-a"),
+      status: "completed",
+      requestedAt: "2026-01-02T00:00:00.000Z",
+      startedAt: "2026-01-02T00:00:00.000Z",
+      completedAt: "2026-01-02T00:01:00.000Z",
+      assistantMessageId: null,
+    },
+  };
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+
+  async function openList(stack: AsyncDisposableStack) {
+    stack.use(await useDesktopViewport());
+    stack.use(clientSettings({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false }));
+    const ui = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(ui, true));
+    useUiStateStore.setState({
+      projectExpandedById: { [hybridProjectFolderExpansionKey(web.environmentId, web.id)]: true },
+    });
+    const selection = useThreadSelectionStore.getState();
+    selection.clearSelection();
+    stack.defer(() => selection.clearSelection());
+    const settle = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    const mocks = [
+      vi.mocked(useProjects).mockReturnValue([web]),
+      vi.mocked(useQuietThreadShells).mockReturnValue([x, finished, b, c]),
+      vi
+        .mocked(useHomeEnvironments)
+        .mockReturnValue([{ environmentId: web.environmentId, link: "live" }]),
+      vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([web.environmentId])),
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+      vi.mocked(useOrchestrationCommand).mockReturnValue(settle),
+    ];
+    stack.defer(() => {
+      for (const mock of mocks) mock.mockReset();
+      for (const thread of [x, a, b, c]) ThreadUndo.invalidate("settle", keyOf(thread));
+    });
+    vi.mocked(useThreadRouteTarget).mockReset();
+    const listed = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    const root = createRootRoute({ component: listed });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/" }),
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+      disableGlobalCatchBoundary: true,
+    });
+    const screen = stack.use(await render(<RouterProvider router={router} />, { router: false }));
+    const row = (rowId: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${rowId}"]`)!;
+    await vi.waitFor(() =>
+      expect(
+        [...screen.container.querySelectorAll<HTMLElement>("li[data-thread-item]")].map(
+          (item) => item.querySelector<HTMLElement>("[data-sidebar-row]")!.dataset.sidebarRow,
+        ),
+      ).toEqual([top(a), keyOf(x), keyOf(a), keyOf(b), keyOf(c)]),
+    );
+    // The list drops presses on rows it moved within the last half second, the first layout included.
+    const readClock = performance.now.bind(performance);
+    stack.use(vi.spyOn(performance, "now").mockImplementation(() => readClock() + 1_000));
+    const pointer = (type: string, y: number, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        button: 0,
+        buttons,
+        clientX: row(keyOf(x)).getBoundingClientRect().x + 20,
+        clientY: y,
+      });
+    const middle = (rowId: string) => {
+      const box = row(rowId).getBoundingClientRect();
+      return box.y + box.height / 2;
+    };
+    return {
+      row,
+      click: (rowId: string, modifiers: ("Meta" | "Control" | "Shift")[] = []) =>
+        userEvent.click(page.elementLocator(row(rowId)), { modifiers, position: { x: 40, y: 8 } }),
+      press: (rowId: string) =>
+        act(() => {
+          row(rowId)
+            .querySelector('button[aria-label="Settle thread"]')!
+            .dispatchEvent(pointer("pointerdown", middle(rowId), 1));
+        }),
+      moveTo: (rowId: string) =>
+        act(() => {
+          document.dispatchEvent(pointer("pointermove", middle(rowId), 1));
+        }),
+      release: (rowId: string) =>
+        act(() => {
+          document.dispatchEvent(pointer("pointerup", middle(rowId), 0));
+        }),
+      settled: () => settle.mock.calls.map(([call]) => call.input.threadId),
+      selected: () => [...useThreadSelectionStore.getState().selectedThreadKeys].toSorted(),
+      /** The result is read, so its row at the top goes. */
+      readResult: async () => {
+        vi.mocked(useQuietThreadShells).mockReturnValue([
+          x,
+          { ...finished, lastVisitedAt: "2026-01-03T00:00:00.000Z" },
+          b,
+          c,
+        ]);
+        // The mocked shells do not notify, so a store the list reads renders it again.
+        await act(() =>
+          useUiStateStore.setState(({ projectExpandedById }) => ({
+            projectExpandedById: { ...projectExpandedById },
+          })),
+        );
+        await vi.waitFor(() => expect(row(top(a))).toBeNull());
+      },
+    };
+  }
+
+  it("sweeps Settle from the row it was pressed on", async () => {
+    await using stack = new AsyncDisposableStack();
+    const list = await openList(stack);
+    await list.press(keyOf(a));
+    await list.moveTo(keyOf(b));
+    await list.release(keyOf(b));
+    expect(list.settled()).toEqual([a.id, b.id]);
+  });
+
+  it("sweeps Settle from the top row over everything the pointer passed", async () => {
+    await using stack = new AsyncDisposableStack();
+    const list = await openList(stack);
+    await list.press(top(a));
+    await list.moveTo(keyOf(x));
+    await list.release(keyOf(x));
+    expect(list.settled()).toEqual([a.id, x.id]);
+  });
+
+  it("settles only the row under the pointer once the pressed row is gone", async () => {
+    await using stack = new AsyncDisposableStack();
+    const list = await openList(stack);
+    await list.press(top(a));
+    await list.moveTo(keyOf(x));
+    await list.readResult();
+    await list.moveTo(keyOf(c));
+    await list.release(keyOf(c));
+    expect(list.settled()).toEqual([c.id]);
+  });
+
+  it("Shift-click selects from the row that was opened", async () => {
+    await using stack = new AsyncDisposableStack();
+    const list = await openList(stack);
+    await list.click(keyOf(a));
+    await expect.element(page.elementLocator(list.row(keyOf(a)))).toHaveAttribute("aria-current");
+    await list.click(keyOf(b), ["Shift"]);
+    expect(list.selected()).toEqual([keyOf(a), keyOf(b)]);
+
+    await list.click(top(a));
+    await list.click(keyOf(b), ["Shift"]);
+    expect(list.selected()).toEqual([keyOf(x), keyOf(a), keyOf(b)]);
+  });
+
+  it("Shift-click adds one row when the row it would start from is gone", async () => {
+    await using stack = new AsyncDisposableStack();
+    const list = await openList(stack);
+    await list.click(top(a), [modifier]);
+    await list.readResult();
+    await list.click(keyOf(c), ["Shift"]);
+    expect(list.selected()).toEqual([keyOf(a), keyOf(c)]);
+  });
+});
+
 describe("sidebar thread click", () => {
   it("keeps the open seat inside its closed room and never lists the lead twice", async () => {
     const activeProject = project("active");
@@ -1249,7 +1436,13 @@ describe("sidebar settled placement", () => {
 
 async function useDesktopViewport() {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
+  // The event can trail the new size, and a resize cancels a press in progress.
+  const resized =
+    viewport.width === 1280 && viewport.height === 800
+      ? null
+      : new Promise((resolve) => window.addEventListener("resize", resolve, { once: true }));
   await page.viewport(1280, 800);
+  await resized;
   return { [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height) };
 }
 

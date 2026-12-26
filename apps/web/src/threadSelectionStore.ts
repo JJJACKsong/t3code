@@ -1,19 +1,38 @@
 import { create } from "zustand";
 
+/** One drawn row. A thread can have two, such as one at the top and one in its project. */
+export interface ThreadRow {
+  readonly rowId: string;
+  readonly threadKey: string;
+}
+
 export interface ThreadSelectionState {
   selectedThreadKeys: ReadonlySet<string>;
-  anchorThreadKey: string | null;
+  /** The row a range starts from. */
+  anchor: ThreadRow | null;
+}
+
+/**
+ * The threads a range over drawn rows covers, each once. When either end is gone the range is only
+ * the row it ends on: that thread's other row would widen it to rows nobody pointed at.
+ */
+export function threadKeysBetweenRows(
+  rows: readonly ThreadRow[],
+  fromRowId: string,
+  target: ThreadRow,
+): readonly string[] {
+  const from = rows.findIndex((row) => row.rowId === fromRowId);
+  const to = rows.findIndex((row) => row.rowId === target.rowId);
+  if (from === -1 || to === -1) return [target.threadKey];
+  const covered = rows.slice(Math.min(from, to), Math.max(from, to) + 1);
+  return [...new Set(covered.map((row) => row.threadKey))];
 }
 
 interface ThreadSelectionStore extends ThreadSelectionState {
   /** The open thread looks selected, so a new selection starts from it. */
-  toggleThread: (threadKey: string, openThreadKey?: string | null) => void;
-  /** Requires ordered scoped thread keys from the same project. */
-  rangeSelectTo: (
-    threadKey: string,
-    orderedThreadKeys: readonly string[],
-    openThreadKey?: string | null,
-  ) => void;
+  toggleThread: (row: ThreadRow, openThreadKey?: string | null) => void;
+  /** `rows` are the drawn rows, top to bottom. */
+  rangeSelectTo: (row: ThreadRow, rows: readonly ThreadRow[], openRow?: ThreadRow | null) => void;
   clearSelection: () => void;
   removeFromSelection: (threadKeys: readonly string[]) => void;
   hasSelection: () => boolean;
@@ -31,9 +50,10 @@ export function getThreadKeysToDeselectAfterDelete(
 
 export const useThreadSelectionStore = create<ThreadSelectionStore>((set, get) => ({
   selectedThreadKeys: EMPTY_SET,
-  anchorThreadKey: null,
+  anchor: null,
 
-  toggleThread: (threadKey, openThreadKey = null) => {
+  toggleThread: (row, openThreadKey = null) => {
+    const { threadKey } = row;
     set((state) => {
       const next = new Set(state.selectedThreadKeys);
       if (next.size === 0 && openThreadKey !== null && openThreadKey !== threadKey) {
@@ -44,48 +64,29 @@ export const useThreadSelectionStore = create<ThreadSelectionStore>((set, get) =
       } else {
         next.add(threadKey);
       }
-      const keptAnchor = state.anchorThreadKey === threadKey ? null : state.anchorThreadKey;
-      return {
-        selectedThreadKeys: next,
-        anchorThreadKey: next.has(threadKey) ? threadKey : keptAnchor,
-      };
+      const keptAnchor = state.anchor?.threadKey === threadKey ? null : state.anchor;
+      return { selectedThreadKeys: next, anchor: next.has(threadKey) ? row : keptAnchor };
     });
   },
 
-  rangeSelectTo: (threadKey, orderedThreadKeys, openThreadKey = null) => {
+  rangeSelectTo: (row, rows, openRow = null) => {
     set((state) => {
-      const anchor = state.selectedThreadKeys.size === 0 ? openThreadKey : state.anchorThreadKey;
-      if (anchor === null) {
-        const next = new Set(state.selectedThreadKeys);
-        next.add(threadKey);
-        return { selectedThreadKeys: next, anchorThreadKey: threadKey };
-      }
-
-      const anchorIndex = orderedThreadKeys.indexOf(anchor);
-      const targetIndex = orderedThreadKeys.indexOf(threadKey);
-      if (anchorIndex === -1 || targetIndex === -1) {
-        const next = new Set(state.selectedThreadKeys);
-        next.add(threadKey);
-        return { selectedThreadKeys: next, anchorThreadKey: threadKey };
-      }
-
-      const start = Math.min(anchorIndex, targetIndex);
-      const end = Math.max(anchorIndex, targetIndex);
-      const next = new Set(state.selectedThreadKeys);
-      for (let i = start; i <= end; i++) {
-        const key = orderedThreadKeys[i];
-        if (key !== undefined) {
-          next.add(key);
-        }
-      }
-      return { selectedThreadKeys: next, anchorThreadKey: anchor };
+      const start = state.selectedThreadKeys.size === 0 ? openRow : state.anchor;
+      const anchor = rows.find((candidate) => candidate.rowId === start?.rowId) ?? row;
+      return {
+        selectedThreadKeys: new Set([
+          ...state.selectedThreadKeys,
+          ...threadKeysBetweenRows(rows, anchor.rowId, row),
+        ]),
+        anchor,
+      };
     });
   },
 
   clearSelection: () => {
     const state = get();
-    if (state.selectedThreadKeys.size === 0 && state.anchorThreadKey === null) return;
-    set({ selectedThreadKeys: EMPTY_SET, anchorThreadKey: null });
+    if (state.selectedThreadKeys.size === 0 && state.anchor === null) return;
+    set({ selectedThreadKeys: EMPTY_SET, anchor: null });
   },
 
   removeFromSelection: (threadKeys) => {
@@ -101,11 +102,9 @@ export const useThreadSelectionStore = create<ThreadSelectionStore>((set, get) =
         }
       }
       if (!changed) return state;
-      const newAnchor =
-        state.anchorThreadKey !== null && toRemove.has(state.anchorThreadKey)
-          ? null
-          : state.anchorThreadKey;
-      return { selectedThreadKeys: next, anchorThreadKey: newAnchor };
+      const anchor =
+        state.anchor !== null && toRemove.has(state.anchor.threadKey) ? null : state.anchor;
+      return { selectedThreadKeys: next, anchor };
     });
   },
 

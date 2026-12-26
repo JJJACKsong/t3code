@@ -38,6 +38,11 @@ export interface SidebarAttentionRow {
   readonly pastOriginFilter: boolean;
 }
 
+/** An open folder can list the thread again under its own key, so this row has an id of its own. */
+export function sidebarAttentionRowId(threadKey: string) {
+  return `attention:${threadKey}`;
+}
+
 export interface SidebarAttention {
   /** Waiting, then running, then finished. */
   readonly rows: readonly SidebarAttentionRow[];

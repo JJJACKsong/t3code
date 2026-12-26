@@ -2,6 +2,7 @@ import type { RoomId } from "@t3tools/contracts/room";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import type { ThreadRow } from "../../threadSelectionStore";
 import {
   threadShellKey,
   type SidebarListItem,
@@ -9,7 +10,11 @@ import {
   type SidebarSection,
 } from "../Sidebar.logic";
 import type { HybridProjectFolder } from "./SidebarHybrid.logic";
-import type { SidebarAttentionGroup, SidebarAttentionRow } from "./sidebarAttention.logic";
+import {
+  sidebarAttentionRowId,
+  type SidebarAttentionGroup,
+  type SidebarAttentionRow,
+} from "./sidebarAttention.logic";
 
 export interface SidebarProjectFolderRows {
   readonly group: SidebarProjectSnapshot;
@@ -47,6 +52,8 @@ export type SidebarVisibleRow =
       readonly kind: "room";
       readonly roomId: RoomId;
       readonly leadKey: string;
+      /** The lead's row the room hangs under. */
+      readonly parentRowId: string;
       readonly expanded: boolean;
     }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
@@ -190,7 +197,13 @@ function foldRoomSeats(
     if (room === undefined || (row.kind === "attention" && drawn.has(key))) return [row];
     return [
       row,
-      { kind: "room", roomId: room.roomId, leadKey: room.leadKey, expanded: room.expanded },
+      {
+        kind: "room",
+        roomId: room.roomId,
+        leadKey: room.leadKey,
+        parentRowId: row.kind === "attention" ? sidebarAttentionRowId(key) : key,
+        expanded: room.expanded,
+      },
       ...room.seatKeys.flatMap((key): readonly SidebarVisibleRow[] => {
         const section = input.sectionByKey.get(key);
         // A closed room still lists the open seat, so the user can see where they are.
@@ -209,19 +222,38 @@ export function buildSidebarVisibleRows(
   return foldRoomSeats(listRows(input), input);
 }
 
-/** What the arrow, jump and range shortcuts walk: every drawn thread once, top to bottom. */
-export function visibleThreadKeys(rows: readonly SidebarVisibleRow[]): readonly string[] {
-  return [
-    ...new Set(
-      rows.flatMap((row) =>
-        row.kind === "thread"
-          ? [row.key]
-          : row.kind === "attention" && row.row.roomChat === null
-            ? [row.row.key]
-            : [],
-      ),
-    ),
-  ];
+/**
+ * Every row that opens a thread, top to bottom. A thread at the top can have a second row in an
+ * open folder, group or room, so ranges go by row; what has one place per thread drops repeats.
+ */
+export function visibleThreadRows(rows: readonly SidebarVisibleRow[]): readonly ThreadRow[] {
+  return rows.flatMap((row) => {
+    if (row.kind === "thread") return [{ rowId: row.key, threadKey: row.key }];
+    if (row.kind !== "attention" || row.row.roomChat !== null) return [];
+    return [{ rowId: sidebarAttentionRowId(row.row.key), threadKey: row.row.key }];
+  });
+}
+
+/**
+ * Which of the open thread's rows a range starts from: the one the user opened it with, else the
+ * one closest to where the range ends.
+ */
+export function openThreadRow(
+  rows: readonly ThreadRow[],
+  input: {
+    readonly openThreadKey: string | null;
+    readonly openedRowId: string | null;
+    readonly toRowId: string;
+  },
+): ThreadRow | null {
+  const own = rows.filter((row) => row.threadKey === input.openThreadKey);
+  const to = rows.findIndex((row) => row.rowId === input.toRowId);
+  const distance = (row: ThreadRow) => Math.abs(rows.indexOf(row) - to);
+  return (
+    own.find((row) => row.rowId === input.openedRowId) ??
+    own.toSorted((left, right) => distance(left) - distance(right))[0] ??
+    null
+  );
 }
 
 /** Changes only when a row appears, leaves or moves. */
