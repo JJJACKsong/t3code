@@ -75,7 +75,7 @@ export function useComposerAttachmentActions(props: {
           item.fileUri ? [removePersistedComposerAttachmentFile(item.fileUri)] : [],
         ),
       );
-      return 0;
+      return over ? attachments.length : 0;
     }
     const edit = readEdit();
     return appendComposerDraftAttachments(key, attachments, {
@@ -98,7 +98,8 @@ export function useComposerAttachmentActions(props: {
   const report = (title: string, error: string | null | undefined, rejected: number) => {
     const problems = [
       ...(error ? [error] : []),
-      ...(rejected
+      // A room's own limit was already explained when it refused the attachments.
+      ...(rejected && !props.room
         ? [
             m(
               msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,

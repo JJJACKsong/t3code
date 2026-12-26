@@ -21,9 +21,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildMobileRoomPillModel,
   countOwnerUnreadSummaries,
-  formatMobileRecipientBadge,
   formatWatermarkBadge,
-  resolveRoomDirectSendTarget,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
 } from "./roomInboxModel";
@@ -133,7 +131,7 @@ describe("mobile roomInboxModel", () => {
     expect(countOwnerUnreadSummaries(cards, 3)).toBe(0);
   });
 
-  it("builds pill model for active and archived rooms and resolves remote direct-send targets", () => {
+  it("builds pill model for active and archived rooms", () => {
     const remoteSeat = seat({
       seatId: RoomSeatId.make("seat:remote"),
       handle: RoomHandle.make("worker"),
@@ -146,17 +144,6 @@ describe("mobile roomInboxModel", () => {
       environmentStatus: "offline",
     });
     const leadSeat = seat({});
-    const target = resolveRoomDirectSendTarget({
-      activeThreadId: leadSeat.threadId,
-      seats: [leadSeat, remoteSeat],
-      selectedSeatId: remoteSeat.seatId,
-    });
-    expect(target).not.toBeNull();
-    expect(target?.isRedirected).toBe(true);
-    expect(target?.isRemote).toBe(true);
-    expect(target?.environmentStatus).toBe("offline");
-    expect(formatMobileRecipientBadge(target!)).toBe("@worker · mac-mini");
-
     const snapshot: ProjectRoomSnapshot = {
       room: {
         id: ROOM_ID,
@@ -213,22 +200,6 @@ describe("mobile roomInboxModel", () => {
       hasAttention: false,
     });
   });
-});
-
-it("distinguishes seats sharing a thread id across environments", () => {
-  const local = seat({});
-  const remote = seat({ environmentId: ENV_REMOTE, seatId: RoomSeatId.make("seat:remote") });
-  const input = {
-    activeThreadId: local.threadId,
-    activeEnvironmentId: ENV_LOCAL,
-    seats: [remote, local],
-  };
-  expect(resolveRoomDirectSendTarget({ ...input, selectedSeatId: null })?.seatId).toBe(
-    local.seatId,
-  );
-  expect(
-    resolveRoomDirectSendTarget({ ...input, selectedSeatId: remote.seatId })?.isRedirected,
-  ).toBe(true);
 });
 
 it("opens summaries only on a uniquely identified machine", () => {

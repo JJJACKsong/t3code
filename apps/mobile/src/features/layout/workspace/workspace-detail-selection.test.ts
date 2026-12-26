@@ -172,3 +172,17 @@ it("selects group links as workspace details on phone and split layouts", () => 
     payload: { detail: room },
   });
 });
+
+it("keeps the source thread on Back and reuses its room across repeated member visits", () => {
+  const thread = select(home(), threadA);
+  const params = { environmentId: "env", roomId: "r" };
+  const room = push(thread, "RoomChat", params);
+  expect(apply(room, StackActions.pop()).routes).toEqual(thread.routes);
+  let current = room;
+  for (let i = 0; i < 3; i++) {
+    current = push(push(current, "Thread", threadB.params), "RoomChat", params);
+    expect(current.routes).toEqual(room.routes);
+  }
+  const other = push(current, "RoomChat", { ...params, environmentId: "other" });
+  expect(other.index).toBe(room.index + 1);
+});
