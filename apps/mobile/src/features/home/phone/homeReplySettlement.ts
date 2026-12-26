@@ -1,24 +1,30 @@
 import {
-  homeApprovalNeedsUndo,
   homeReplyArrived,
   homeRequestKey,
   homeRequestWaits,
+  type HomeThreadState,
 } from "@t3tools/client-runtime/home-overview";
-import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  textAddedSince,
+  type ThreadUserInputQuestion,
+} from "@t3tools/client-runtime/state/thread-requests";
 import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentThreadDetails } from "../../../state/threads";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
 import {
+  returnedUserInputDrafts,
   setUserInputDraftCustomAnswer,
   userInputDraftsByRequestKeyAtom,
 } from "../../../state/use-selected-thread-requests";
 import {
   homeRepliesAtom,
+  homeReplySentAs,
   readHomeReply,
   returnToThreadDraft,
   storeHomeReply,
+  takeSentHomeReply,
   type HomeReply,
 } from "./homeReplies";
 import {
@@ -27,13 +33,18 @@ import {
   liveThread,
   read,
   refKey,
-  setPlanMode,
   showHomeReply,
   shownRequestAtom,
 } from "./homeRequests";
 
 type Settlement = { readonly reply: HomeReply } & (
-  | { readonly action: "forget" | "return" | "undo-approval" }
+  | { readonly action: "forget" }
+  /** The request no longer waits; `shown` while the sheet still has it open. */
+  | {
+      readonly action: "leave";
+      readonly shown: boolean;
+      readonly projection: HomeThreadState["projection"];
+    }
   | { readonly action: "show"; readonly question: ThreadUserInputQuestion }
 );
 
@@ -50,11 +61,6 @@ const settlementsAtom = Atom.make((get): ReadonlyArray<Settlement> => {
     }
     const state = liveThread(get, request.thread);
     if (state === null) return [];
-    if (reply.approval) {
-      return [
-        { reply, action: homeApprovalNeedsUndo(request.id, state) ? "undo-approval" : "forget" },
-      ];
-    }
     if (homeRequestWaits(request, state)) {
       const question = state.pending.userInputs
         .find((item) => item.requestId === request.id)
@@ -64,35 +70,30 @@ const settlementsAtom = Atom.make((get): ReadonlyArray<Settlement> => {
         ? [{ reply, action: "show", question }]
         : [];
     }
-    if (homeReplyArrived(request, reply, state.projection)) return [{ reply, action: "forget" }];
-    return shown === refKey(request) ? [] : [{ reply, action: "return" }];
+    const { projection } = state;
+    return [{ reply, action: "leave", shown: shown === refKey(request), projection }];
   });
 }).pipe(Atom.withLabel("mobile:home-reply-settlements"));
 
-const undoing = new Set<string>();
-
-/** Puts plan mode back, so the plan waits on its machine as it did before the approval. */
-async function undoApproval({ key, request: { thread } }: HomeReply) {
-  if (undoing.has(key)) return;
-  undoing.add(key);
-  await setPlanMode(thread, "plan");
-  undoing.delete(key);
-}
-
-function returnReply({ request, questionId }: HomeReply, text: string) {
+/** Moves what is not there yet to the message box, once the user is done with it. */
+function returnReply({ key: replyKey, request, questionId }: HomeReply, text: string) {
   const key = answerDraftKey(request);
+  // The conversation moves the answers of a question nobody answered by itself.
+  const returned = questionId === null ? undefined : returnedUserInputDrafts.get(key)?.[questionId];
+  const left = textAddedSince(returned?.customAnswer ?? "", text);
+  storeHomeReply(replyKey, "");
   const drafts = read(userInputDraftsByRequestKeyAtom);
   if (questionId !== null && drafts[key]?.[questionId] !== undefined) {
-    // Left there, the conversation's own cleanup would put the same words back a second time.
+    // Left there, the conversation would move the same words a second time.
     const { [questionId]: _returned, ...others } = drafts[key];
     appAtomRegistry.set(userInputDraftsByRequestKeyAtom, { ...drafts, [key]: others });
   }
-  returnToThreadDraft(request.thread, text);
+  if (left.trim() !== "") returnToThreadDraft(request.thread, left);
 }
 
 function settleHomeReplies() {
   for (const settlement of read(settlementsAtom)) {
-    const { reply, action } = settlement;
+    const { reply } = settlement;
     const text = readHomeReply(reply.key);
     // Settling one reply runs this again, and may have taken care of the rest.
     if (text === "") continue;
@@ -101,13 +102,18 @@ function settleHomeReplies() {
     ) {
       continue;
     }
-    if (action === "undo-approval") {
-      void undoApproval(reply);
-    } else if (action === "show") {
+    if (settlement.action === "forget") {
+      storeHomeReply(reply.key, "");
+    } else if (settlement.action === "show") {
       setUserInputDraftCustomAnswer(answerDraftKey(reply.request), settlement.question, text);
     } else {
-      storeHomeReply(reply.key, "");
-      if (action === "return") returnReply(reply, text);
+      const sent = homeReplySentAs(reply.key) ?? text;
+      const { questionId, request } = reply;
+      if (homeReplyArrived(request.id, { questionId, text: sent }, settlement.projection)) {
+        takeSentHomeReply(reply.key, sent);
+      } else if (!settlement.shown) {
+        returnReply(reply, text);
+      }
     }
   }
 }

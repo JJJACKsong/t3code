@@ -19,18 +19,13 @@ import {
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { MessageId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type {
-  ProviderApprovalDecision,
-  ProviderInteractionMode,
-} from "@t3tools/contracts/providerPolicy";
-import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "@t3tools/shared/proposedPlanText";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
-import { uuidv4 } from "../../../lib/uuid";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
 import { readEnvironmentScope } from "../../../state/session";
@@ -42,7 +37,7 @@ import {
   threadEnvironment,
   unconfirmedEnvironmentAtom,
 } from "../../../state/threads";
-import { composerDraftsAtom, flushComposerDrafts } from "../../../state/use-composer-drafts";
+import { composerDraftsAtom } from "../../../state/use-composer-drafts";
 import {
   collectAnsweredRequestDrafts,
   setUserInputDraftCustomAnswer,
@@ -50,14 +45,14 @@ import {
 } from "../../../state/use-selected-thread-requests";
 import {
   homeReplyKey,
-  homeUnfinishedApprovalsAtom,
+  recordSentHomeReply,
   storeHomeReply,
   takeSentHomeReply,
 } from "./homeReplies";
 
 /**
  * Whether something still waits is only ever read from its machine. This client knows what is on
- * its way, what the user typed, and which approval of a plan it could not finish.
+ * its way and what the user typed.
  */
 
 export type Read = <A>(atom: Atom.Atom<A>) => A;
@@ -91,10 +86,7 @@ function standingOf(get: Read, ref: HomeRequestRef): RequestAvailability {
   const { thread } = ref;
   const state = liveThread(get, thread);
   if (state === null) return "offline";
-  const approving = get(homeUnfinishedApprovalsAtom).has(
-    scopedThreadKey(thread.environmentId, thread.threadId),
-  );
-  if (!homeRequestWaits(ref, state, approving)) return "resolved";
+  if (!homeRequestWaits(ref, state)) return "resolved";
   const asked = [...state.pending.approvals, ...state.pending.userInputs].find(
     (item) => item.requestId === ref.id,
   );
@@ -257,13 +249,16 @@ function submit(
   request: HomeActiveRequest,
   options: {
     readonly resumes: boolean;
+    /** The typed texts that go out, by the key they are stored under. */
+    readonly typed?: ReadonlyArray<readonly [key: string, text: string]>;
     readonly send: () => Promise<SendResult>;
     readonly onSent?: () => void;
   },
 ): Promise<HomeSendOutcome> {
   const { key } = request;
+  const { typed = [] } = options;
   const standing = () => read(homeStandingAtom(request));
-  // A plan can wait again after a reply to it, for instance when the user stops the agent.
+  // A plan put away waits again once that is undone.
   if (gate.snapshot().get(key) === "sent" && standing() !== "resolved") {
     gate.retain(new Set([...gate.snapshot().keys()].filter((other) => other !== key)));
   }
@@ -273,9 +268,11 @@ function submit(
         appAtomRegistry.update(homeSendingAtom, (all) => new Map(all).set(entry.key, request));
         const landing = followLanding(entry, request);
         try {
+          for (const [reply, text] of typed) recordSentHomeReply(reply, text);
           const result = await options.send();
           if (result._tag === "Failure") return result;
           options.onSent?.();
+          for (const [reply, text] of typed) takeSentHomeReply(reply, text);
           if (options.resumes) {
             const said = entry.thread?.source.latestVisibleMessage?.id ?? null;
             appAtomRegistry.update(homeNodsAtom, (all) => new Map(all).set(entry.key, said));
@@ -303,6 +300,7 @@ export function decideHomeRequest(
   const { environmentId, threadId } = request.thread;
   return submit(entry, request, {
     resumes: decision === "accept" || feedback !== undefined,
+    typed: feedback === undefined ? [] : [[typedReplyKey(request, null), feedback]],
     send: () =>
       run(threadEnvironment.respondToApproval, {
         environmentId,
@@ -313,9 +311,6 @@ export function decideHomeRequest(
           ...(feedback === undefined ? {} : { feedback: feedback.trim() }),
         },
       }),
-    ...(feedback === undefined
-      ? {}
-      : { onSent: () => takeSentHomeReply(typedReplyKey(request, null), feedback) }),
   });
 }
 
@@ -335,6 +330,10 @@ export function answerHomeQuestions(
   const pick = read(composerDraftsAtom)[scopedThreadKey(environmentId, threadId)]?.modelSelection;
   return submit(entry, request, {
     resumes: true,
+    typed: question.questions.flatMap(({ id }) => {
+      const text = drafts[id]?.customAnswer;
+      return text ? [[typedReplyKey(request, id), text] as const] : [];
+    }),
     send: () =>
       run(threadEnvironment.respondToUserInput, {
         environmentId,
@@ -345,12 +344,7 @@ export function answerHomeQuestions(
           ...questionAnswerModel(question, entry.thread?.modelSelection, pick),
         },
       }),
-    onSent: () => {
-      collectAnsweredRequestDrafts(environmentId, threadId, question.requestId);
-      for (const { id } of question.questions) {
-        takeSentHomeReply(typedReplyKey(request, id), drafts[id]?.customAnswer ?? "");
-      }
-    },
+    onSent: () => collectAnsweredRequestDrafts(environmentId, threadId, question.requestId),
   });
 }
 
@@ -369,88 +363,10 @@ export function dismissHomeQuestions(
   });
 }
 
-type PlanRequest = Extract<HomeActiveRequest, { kind: "plan" }>;
-
-export const setPlanMode = (
-  { environmentId, threadId }: ScopedThreadRef,
-  interactionMode: ProviderInteractionMode,
-) =>
-  run(threadEnvironment.setInteractionMode, {
-    environmentId,
-    input: { threadId, interactionMode },
-  });
-
-function startPlanTurn(
-  { thread, plan: { planId } }: PlanRequest,
-  runtimeMode: NonNullable<HomeWaitingEntry["thread"]>["runtimeMode"],
-  text: string,
-  approves: boolean,
-) {
-  const { environmentId, threadId } = thread;
-  return run(threadEnvironment.startTurn, {
-    environmentId,
-    input: {
-      threadId,
-      message: { messageId: MessageId.make(uuidv4()), role: "user", text, attachments: [] },
-      runtimeMode,
-      interactionMode: approves ? "default" : "plan",
-      creationSource: "mobile",
-      ...(approves ? { sourceProposedPlan: { threadId, planId } } : {}),
-    },
-  });
-}
-
-/** Sends the agent back to plan. Never after another client took the thread out of plan mode. */
-export function replyToHomePlan(entry: HomeWaitingEntry, request: PlanRequest, reply: string) {
-  const { thread } = entry;
-  if (thread === null) return null;
-  const { environmentId, threadId } = request.thread;
-  return submit(entry, request, {
-    resumes: true,
-    send: async () => {
-      // An approval that did not finish may still hold the thread out of plan mode.
-      if (read(homeUnfinishedApprovalsAtom).has(scopedThreadKey(environmentId, threadId))) {
-        const mode = await setPlanMode(request.thread, "plan");
-        if (mode._tag === "Failure") return mode;
-      }
-      return startPlanTurn(request, thread.runtimeMode, reply.trim(), false);
-    },
-    onSent: () => takeSentHomeReply(typedReplyKey(request, null), reply),
-  });
-}
-
-/**
- * Lets the agent carry out its plan. It takes two commands, so the approval is stored until both
- * went through; `settleHomeReplies` puts plan mode back when only the first did.
- */
-export function approveHomePlan(entry: HomeWaitingEntry, request: PlanRequest) {
-  const { thread } = entry;
-  if (thread === null) return null;
-  const text = `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${request.plan.markdown.trim()}`;
-  const approval = homeReplyKey({
-    request: homeRequestRef(request),
-    questionId: null,
-    approval: true,
-  });
-  return submit(entry, request, {
-    resumes: true,
-    send: async () => {
-      storeHomeReply(approval, request.plan.planId);
-      // Only an app killed between the two commands needs the saved copy.
-      await flushComposerDrafts().catch(() => {});
-      const mode = await setPlanMode(request.thread, "default");
-      return mode._tag === "Failure"
-        ? mode
-        : startPlanTurn(request, thread.runtimeMode, text, true);
-    },
-    onSent: () => storeHomeReply(approval, ""),
-  });
-}
-
 /** Takes a plan off the page without an answer. */
 export function putHomePlanAway(
   entry: HomeWaitingEntry,
-  request: PlanRequest,
+  request: Extract<HomeActiveRequest, { kind: "plan" }>,
   settleThread: (thread: NonNullable<HomeWaitingEntry["thread"]>) => Promise<boolean>,
 ) {
   const { thread } = entry;
@@ -461,11 +377,14 @@ export function putHomePlanAway(
   });
 }
 
-const typedReplyKey = (request: HomeActiveRequest, questionId: string | null) =>
-  homeReplyKey({ request: homeRequestRef(request), questionId, approval: false });
+/** What the user can answer with their own words. A plan is answered in its conversation. */
+export type HomeTypedRequest = Exclude<HomeActiveRequest, { kind: "plan" }>;
+
+const typedReplyKey = (request: HomeTypedRequest, questionId: string | null) =>
+  homeReplyKey(homeRequestRef(request), questionId);
 
 /** The text the sheet shows for a request, and where to store it. */
-export function typedHomeReply(request: HomeActiveRequest, questionId: string | null) {
+export function typedHomeReply(request: HomeTypedRequest, questionId: string | null) {
   const key = typedReplyKey(request, questionId);
   return {
     key,

@@ -249,24 +249,15 @@ describe("homeReplyArrived", () => {
       { id: "a", feedback: "not this one" },
       { id: "q", answers: { one: "main", many: ["main", "both of them"] } },
     ],
-    plans: [{ id: "p", kind: "proposed_plan", runId: "planned" }],
-    messages: [
-      { role: "user", runId: "planned", text: "shorter" },
-      { role: "assistant", runId: "planned", text: "# Plan" },
-      { role: "user", runId: "next", text: "smaller steps " },
-    ],
   } as unknown as Parameters<typeof homeReplyArrived>[2];
   it.each([
-    ["approval", "a", null, " not this one", true],
-    ["approval", "a", null, "not", false],
-    ["question", "q", "one", "main", true],
-    ["question", "q", "many", "both of them", true],
-    ["question", "q", "one", "both of them", false],
-    ["plan", "p", null, "smaller steps", true],
-    // Said before the plan was written, so it cannot be the reply to it.
-    ["plan", "p", null, "shorter", false],
-  ] as const)("%s %s %s: %s", (kind, id, questionId, text, arrived) => {
-    expect(homeReplyArrived({ kind, id }, { questionId, text }, projection)).toBe(arrived);
+    ["a", null, " not this one", true],
+    ["a", null, "not", false],
+    ["q", "one", "main", true],
+    ["q", "many", "both of them", true],
+    ["q", "one", "both of them", false],
+  ] as const)("%s %s: %s", (id, questionId, text, arrived) => {
+    expect(homeReplyArrived(id, { questionId, text }, projection)).toBe(arrived);
   });
 });
 

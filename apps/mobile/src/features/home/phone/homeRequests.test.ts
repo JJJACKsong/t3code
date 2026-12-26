@@ -1,19 +1,39 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- the phone's storage and its machines need doubles; everything between them is real.
 import {
+  AVAILABLE_CONNECTION_STATE,
+  EnvironmentSupervisor,
+} from "@t3tools/client-runtime/connection";
+import {
   homeRequestRef,
   projectHomeOverview,
   type HomeActiveRequest,
 } from "@t3tools/client-runtime/home-overview";
+import {
+  markThreadUnread,
+  respondToThreadApproval,
+  respondToThreadUserInput,
+  settleThread,
+  unsettleThread,
+  visitThread,
+} from "@t3tools/client-runtime/operations";
+import { RpcPermissionGuard, type RpcSession } from "@t3tools/client-runtime/rpc";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   derivePendingThreadRequests,
   makeThreadRequestsResolvedAnnouncer,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2Command,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as RpcClientError from "effect/rpc/RpcClientError";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Atom from "effect/reactivity/Atom";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -21,6 +41,7 @@ import {
   v2Projection,
   v2ThreadShell,
 } from "../../../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import type { HomeTypedRequest } from "./homeRequests";
 
 const MAC = EnvironmentId.make("mac");
 const time = (minute: number) =>
@@ -34,15 +55,13 @@ const START = {
   visitedAt: 5,
 };
 type Mode = "plan" | "default";
-type Thread = typeof START & {
-  /** The mode the list still shows while it lags behind the thread. */
-  readonly listedMode?: Mode | undefined;
-};
+type Thread = typeof START;
 /**
- * `refused` reaches the machine and changes nothing, `dropped` never gets there, `lost` gets there
- * without the phone hearing of it, and `silent` is accepted without ever showing.
+ * How the machine takes a command it would accept. `refused` changes nothing, `lost` breaks the
+ * connection before the phone hears of it, `late` answers before the phone sees the change, and
+ * `silent` answers without ever changing.
  */
-type Reply = "ok" | "refused" | "dropped" | "lost" | "silent";
+type Reply = "ok" | "refused" | "lost" | "late" | "silent";
 
 const world = vi.hoisted(() => ({
   disk: "{}",
@@ -52,8 +71,9 @@ const world = vi.hoisted(() => ({
   log: [] as string[],
   /** How the machine takes the next commands; "ok" once these are used up. */
   replies: [] as Array<string | Promise<string>>,
+  /** Whether the phone hears that a request is gone before or after it sees so. */
+  announcesLast: false,
   publish: () => {},
-  send: (_line: string, _apply: (thread: never) => unknown) => Promise.resolve(true),
 }));
 const machine = () => world.thread as Thread;
 const change = (apply: (thread: Thread) => Thread) => {
@@ -61,16 +81,122 @@ const change = (apply: (thread: Thread) => Thread) => {
   world.publish();
 };
 
-world.send = async (line, apply) => {
-  if (!world.connected) return false;
-  const reply = (await (world.replies.shift() ?? "ok")) as Reply;
-  if (reply === "dropped") return false;
-  world.log.push(reply === "refused" ? `${line} (refused)` : line);
-  if (reply === "ok" || reply === "lost") world.thread = apply(machine() as never);
-  if (reply === "lost") world.connected = false;
+/** What the server does with a command, or null when it refuses it in the state it is in. */
+function carriedOut(thread: Thread, command: OrchestrationV2Command): Thread | null {
+  switch (command.type) {
+    case "runtime-request.respond": {
+      const asked = thread.projection.runtimeRequests.find((item) => item.id === command.requestId);
+      const { answers, decision, feedback } = command;
+      return asked?.status === "pending"
+        ? resolved(thread, asked.id, answers ? { answers } : { decision, feedback })
+        : null;
+    }
+    case "thread.settle":
+      return thread.running ? null : { ...thread, settled: true };
+    case "thread.unsettle":
+      return { ...thread, settled: false };
+    case "thread.visit": {
+      const visitedAt = new Date(command.visitedAt).getUTCMinutes();
+      return { ...thread, visitedAt: Math.max(thread.visitedAt, visitedAt) };
+    }
+    case "thread.mark-unread":
+      return { ...thread, visitedAt: thread.finishedAt - 1 };
+    default:
+      return null;
+  }
+}
+function described(command: OrchestrationV2Command): string {
+  if (command.type !== "runtime-request.respond") return command.type.replace("thread.", "");
+  const { answers, decision, feedback, requestId } = command;
+  return answers
+    ? `answer ${requestId} ${Object.values(answers).join()}`
+    : [decision, requestId, feedback].filter(Boolean).join(" ");
+}
+
+const lostSocket = new RpcClientError.RpcClientError({
+  reason: new RpcClientError.RpcClientDefect({ message: "socket closed", cause: "closed" }),
+});
+/** A connection to the machine. What is on its way when it closes never arrives. */
+function openSocket() {
+  let close = () => {};
+  const closed = new Promise<"closed">((resolve) => {
+    close = () => resolve("closed");
+  });
+  const deliver = async (command: OrchestrationV2Command) => {
+    const reply = (await Promise.race([world.replies.shift() ?? "ok", closed])) as Reply | "closed";
+    if (reply === "closed") return "closed";
+    const next = reply === "refused" ? null : carriedOut(machine(), command);
+    world.log.push(`mac ${described(command)}${next === null ? " (refused)" : ""}`);
+    if (next !== null && reply !== "silent") world.thread = next;
+    if (reply === "lost") {
+      connection(false);
+      return "closed";
+    }
+    if (reply !== "late") world.publish();
+    return next === null ? "refused" : "ok";
+  };
+  const client = {
+    [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+      Effect.promise(() => deliver(command)).pipe(
+        Effect.flatMap((outcome) =>
+          outcome === "ok"
+            ? Effect.succeed({ sequence: 1 })
+            : outcome === "closed"
+              ? Effect.fail(lostSocket)
+              : Effect.die("refused"),
+        ),
+      ),
+  };
+  return { session: { client } as unknown as RpcSession, close };
+}
+let socket = openSocket();
+const reconnects = new Set<(session: RpcSession) => void>();
+/** Drops the connection to the machine, or makes a new one. */
+function connection(on: boolean) {
+  world.connected = on;
+  if (on) {
+    socket = openSocket();
+    for (const tell of reconnects) tell(socket.session);
+  } else {
+    socket.close();
+  }
   world.publish();
-  return reply === "ok" || reply === "silent";
-};
+}
+/** Runs a client operation over whichever connection there is, and tells it of the next ones. */
+const overConnection = <A, E>(
+  operation: Effect.Effect<
+    A,
+    E,
+    EnvironmentSupervisor.EnvironmentSupervisor | SecureRandom.SecureRandom
+  >,
+) =>
+  Effect.gen(function* () {
+    const session = yield* SubscriptionRef.make(
+      world.connected ? Option.some(socket.session) : Option.none<RpcSession>(),
+    );
+    const state = yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "backoff" });
+    yield* Effect.callback<RpcSession>((resume) => {
+      const tell = (next: RpcSession) => resume(Effect.succeed(next));
+      reconnects.add(tell);
+      return Effect.sync(() => reconnects.delete(tell));
+    }).pipe(
+      Effect.flatMap((next) => SubscriptionRef.set(session, Option.some(next))),
+      Effect.forever,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    return yield* operation.pipe(
+      Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, {
+        target: { environmentId: MAC, label: "Mac" },
+        session,
+        state,
+      } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"]),
+      Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+      Effect.provideService(
+        SecureRandom.SecureRandom,
+        SecureRandom.make((size) => new Uint8Array(size)),
+      ),
+    );
+  });
 
 vi.mock("expo-file-system", () => ({
   Directory: class {
@@ -123,17 +249,23 @@ vi.mock("../../../state/shell", () => ({
 }));
 vi.mock("../../../state/threads", () => {
   const none = Atom.make([]);
-  const command = <I>(
+  // The client's own operations, so what it does about a lost connection is what the app does.
+  const command = <I, E>(
     label: string,
-    describeInput: (input: I) => string,
-    apply: (thread: Thread, input: I) => Thread,
+    operation: (
+      input: I,
+    ) => Effect.Effect<
+      unknown,
+      E,
+      EnvironmentSupervisor.EnvironmentSupervisor | SecureRandom.SecureRandom
+    >,
   ) => ({
     label,
-    run: (_: unknown, { environmentId, input }: { environmentId: string; input: I }) =>
-      Effect.promise(() =>
-        world.send(`${environmentId} ${describeInput(input)}`, ((thread: Thread) =>
-          apply(thread, input)) as never),
-      ).pipe(Effect.flatMap((ok) => (ok ? Effect.void : Effect.fail("not sent" as const)))),
+    run: (_: unknown, { environmentId, input }: { environmentId: string; input: I }) => {
+      expect(environmentId).toBe(MAC);
+      expect(input).toMatchObject({ threadId: v2ThreadShell.id });
+      return overConnection(operation(input));
+    },
   });
   return {
     childThreadApprovalsAtom: () => none,
@@ -145,54 +277,12 @@ vi.mock("../../../state/threads", () => {
     },
     environmentThreadShells: { threadShellAtom: () => shellAtom },
     threadEnvironment: {
-      respondToApproval: command<{ requestId: string; decision: string; feedback?: string }>(
-        "approval",
-        (input) => [input.decision, input.requestId, input.feedback].filter(Boolean).join(" "),
-        (thread, { requestId, decision, feedback }) =>
-          resolved(thread, requestId, { decision, feedback }),
-      ),
-      respondToUserInput: command<{ requestId: string; answers: Record<string, unknown> }>(
-        "answer",
-        (input) => `answer ${input.requestId} ${Object.values(input.answers).join()}`,
-        (thread, { requestId, answers }) => resolved(thread, requestId, { answers }),
-      ),
-      setInteractionMode: command<{ interactionMode: "plan" | "default" }>(
-        "mode",
-        (input) => `mode ${input.interactionMode}`,
-        (thread, { interactionMode }) => inMode(thread, interactionMode),
-      ),
-      startTurn: command<{
-        message: { text: string };
-        sourceProposedPlan?: { planId: string };
-      }>(
-        "turn",
-        (input) =>
-          input.sourceProposedPlan
-            ? `carry out ${input.sourceProposedPlan.planId}`
-            : `say ${input.message.text}`,
-        (thread, input) => said(thread, input.message.text, input.sourceProposedPlan?.planId),
-      ),
-      settle: command(
-        "settle",
-        () => "settle",
-        (thread) => ({ ...thread, settled: true }),
-      ),
-      visit: command<{ visitedAt: string }>(
-        "visit",
-        () => "visit",
-        (thread, input) => ({
-          ...thread,
-          visitedAt: new Date(input.visitedAt).getUTCMinutes(),
-        }),
-      ),
-      markUnread: command(
-        "unread",
-        () => "mark unread",
-        (thread) => ({
-          ...thread,
-          visitedAt: thread.finishedAt - 1,
-        }),
-      ),
+      respondToApproval: command("approval", respondToThreadApproval),
+      respondToUserInput: command("answer", respondToThreadUserInput),
+      settle: command("settle", settleThread),
+      unsettle: command("unsettle", unsettleThread),
+      visit: command("visit", visitThread),
+      markUnread: command("unread", markThreadUnread),
     },
   };
 });
@@ -270,7 +360,7 @@ const shellAtom = Atom.map(phoneAtom, (thread) => {
   const pending = projection.runtimeRequests.find((item) => item.status === "pending");
   return presentThreadShell(MAC, {
     ...v2ThreadShell,
-    interactionMode: thread.listedMode ?? projection.thread.interactionMode,
+    interactionMode: projection.thread.interactionMode,
     latestRunId: "run" as never,
     activeRunId: thread.running ? ("run" as never) : null,
     status: thread.running ? "running" : "completed",
@@ -303,8 +393,9 @@ async function boot() {
   ) satisfies ReturnType<typeof makeThreadRequestsResolvedAnnouncer>;
   world.publish = () => {
     if (world.connected) {
-      announce(machine().projection.runtimeRequests);
+      if (!world.announcesLast) announce(machine().projection.runtimeRequests);
       registry.set(phoneAtom, machine());
+      announce(machine().projection.runtimeRequests);
     }
     registry.set(connectedAtom, world.connected);
   };
@@ -314,10 +405,7 @@ async function boot() {
 
   const overview = () =>
     projectHomeOverview({
-      threads: replies.withUnfinishedApprovals(
-        [registry.get(shellAtom)],
-        registry.get(replies.homeUnfinishedApprovalsAtom),
-      ),
+      threads: [registry.get(shellAtom)],
       rooms: [],
       environments: [{ environmentId: MAC, link: world.connected ? "live" : "offline" }],
       environmentId: null,
@@ -357,13 +445,11 @@ async function boot() {
     },
     /** Where what the user typed is. */
     text() {
-      const kept = registry
-        .get(replies.homeRepliesAtom)
-        .flatMap((reply) => (reply.approval ? [] : [`reply: ${reply.text}`]));
+      const kept = registry.get(replies.homeRepliesAtom).map((reply) => `reply: ${reply.text}`);
       const draft = drafts.getComposerDraftSnapshot(`${MAC}:${v2ThreadShell.id}`).text;
       return [...kept, ...(draft ? [`chat: ${draft}`] : [])].join(" + ") || "nowhere";
     },
-    type(asked: HomeActiveRequest, text: string) {
+    type(asked: HomeTypedRequest, text: string) {
       sends.showHomeReply(asked);
       sends.typedHomeReply(asked, asked.kind === "question" ? "q" : null).store(text);
     },
@@ -377,6 +463,7 @@ async function boot() {
         { id: "q", header: "Q", question: "Which branch?", options: [], multiSelect: false },
         text,
       ),
+    typeMessage: (text: string) => drafts.setComposerDraftText(`${MAC}:${v2ThreadShell.id}`, text),
     closeSheet: () => sends.showHomeReply(null),
     /** Another screen over Home, which then follows no thread for its cards. */
     cover: () => uncover(),
@@ -400,16 +487,13 @@ afterEach(async () => {
 async function open(start: (thread: Thread) => Thread) {
   world.disk = JSON.stringify({ schemaVersion: 1, drafts: {} });
   world.thread = start(START);
-  world.connected = true;
   world.log = [];
   world.replies = [];
+  world.announcesLast = false;
+  world.publish = () => {};
+  connection(true);
   app = await boot();
 }
-
-const connection = (on: boolean) => {
-  world.connected = on;
-  world.publish();
-};
 
 interface Action {
   readonly start: (thread: Thread) => Thread;
@@ -419,11 +503,24 @@ interface Action {
   /** Another client deals with it, and the thread asks for the next thing. */
   readonly elsewhere: (thread: Thread) => Thread;
   readonly next: (thread: Thread) => Thread;
-  /** Commands that go out when all is well. */
-  readonly sends: ReadonlyArray<string>;
+  /** The command that goes out when all is well. */
+  readonly sends: string;
 }
 
 type Asked<K extends HomeActiveRequest["kind"]> = Extract<HomeActiveRequest, { kind: K }>;
+
+/** Settles or restores a thread, as the thread list does for the page. */
+async function send(action: "settle" | "unsettle", environmentId: EnvironmentId, id: ThreadId) {
+  const { threadEnvironment } = await import("../../../state/threads");
+  const target = { environmentId, input: { threadId: id } };
+  const result = await (action === "settle"
+    ? app.sends.run(threadEnvironment.settle, target)
+    : app.sends.run(threadEnvironment.unsettle, {
+        environmentId,
+        input: { ...target.input, reason: "user" as const },
+      }));
+  return result._tag === "Success";
+}
 
 const ACTIONS = {
   approve: {
@@ -432,7 +529,7 @@ const ACTIONS = {
       app.sends.decideHomeRequest(entry, asked as Asked<"approval">, "accept"),
     elsewhere: (thread) => resolved(thread, "a1", { decision: "decline" }),
     next: (thread) => asks(thread, "a2", "command"),
-    sends: ["mac accept a1"],
+    sends: "mac accept a1",
   },
   decline: {
     start: (thread) => asks(thread, "a1", "command"),
@@ -441,7 +538,7 @@ const ACTIONS = {
       app.sends.decideHomeRequest(entry, asked as Asked<"approval">, "decline", "words"),
     elsewhere: (thread) => resolved(thread, "a1", { decision: "accept" }),
     next: (thread) => asks(thread, "a2", "command"),
-    sends: ["mac decline a1 words"],
+    sends: "mac decline a1 words",
   },
   answer: {
     start: (thread) => asks(thread, "q1", "user_input"),
@@ -449,44 +546,24 @@ const ACTIONS = {
     press: ({ entry, asked }) => app.sends.answerHomeQuestions(entry, asked as Asked<"question">),
     elsewhere: (thread) => resolved(thread, "q1", { answers: { q: "other words" } }),
     next: (thread) => asks(thread, "q2", "user_input"),
-    sends: ["mac answer q1 words"],
-  },
-  "approve plan": {
-    start: (thread) => plans(thread, "p1"),
-    press: ({ entry, asked }) => app.sends.approveHomePlan(entry, asked as Asked<"plan">),
-    elsewhere: (thread) => said(inMode(thread, "default"), "go", "p1"),
-    next: (thread) => plans(thread, "p2"),
-    sends: ["mac mode default", "mac carry out p1"],
-  },
-  "reply to plan": {
-    start: (thread) => plans(thread, "p1"),
-    text: "words",
-    press: ({ entry, asked }) => app.sends.replyToHomePlan(entry, asked as Asked<"plan">, "words"),
-    elsewhere: (thread) => said(inMode(thread, "default"), "go", "p1"),
-    next: (thread) => plans(thread, "p2"),
-    sends: ["mac say words"],
+    sends: "mac answer q1 words",
   },
   "put plan away": {
     start: (thread) => plans(thread, "p1"),
     press: ({ entry, asked }) =>
-      app.sends.putHomePlanAway(entry, asked as Asked<"plan">, async ({ environmentId, id }) => {
-        const { threadEnvironment } = await import("../../../state/threads");
-        const result = await app.sends.run(threadEnvironment.settle, {
-          environmentId,
-          input: { threadId: id },
-        });
-        return result._tag === "Success";
-      }),
+      app.sends.putHomePlanAway(entry, asked as Asked<"plan">, ({ environmentId, id }) =>
+        send("settle", environmentId, id),
+      ),
     elsewhere: (thread) => said(inMode(thread, "default"), "go", "p1"),
     next: (thread) => plans(thread, "p2"),
-    sends: ["mac settle"],
+    sends: "mac settle",
   },
   "put result away": {
     start: (thread) => ({ ...thread, visitedAt: 4 }),
     press: ({ entry }) => app.results.putHomeResultAway(entry as never),
     elsewhere: (thread) => ({ ...thread, visitedAt: 5 }),
     next: (thread) => ({ ...thread, finishedAt: 9 }),
-    sends: ["mac visit"],
+    sends: "mac visit",
   },
 } satisfies Record<string, Action>;
 type ActionName = keyof typeof ACTIONS;
@@ -501,17 +578,21 @@ const TABLE = {
     approve: [["mac accept a1"], "nothing", "nowhere"],
     decline: [["mac decline a1 words"], "nothing", "nowhere"],
     answer: [["mac answer q1 words"], "nothing", "nowhere"],
-    "approve plan": [["mac mode default", "mac carry out p1"], "nothing", "nowhere"],
-    "reply to plan": [["mac say words"], "nothing", "nowhere"],
     "put plan away": [["mac settle"], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
+  },
+  "is accepted before the phone sees it": {
+    approve: [["mac accept a1"], "nothing", "nowhere"],
+    decline: [["mac decline a1 words"], "nothing", "nowhere"],
+    answer: [["mac answer q1 words"], "nothing", "nowhere"],
+    "put plan away": [["mac settle"], "nothing", "nowhere"],
+    // Nothing holds a second visit back; it changes nothing.
+    "put result away": [["mac visit", "mac visit"], "nothing", "nowhere"],
   },
   "was not connected when it was pressed": {
     approve: [[], "a1 asks", "nowhere"],
     decline: [[], "a1 asks", "reply: words"],
     answer: [[], "q1 asks", "reply: words"],
-    "approve plan": [[], "p1 asks", "nowhere"],
-    "reply to plan": [[], "p1 asks", "reply: words"],
     "put plan away": [[], "p1 asks", "nowhere"],
     "put result away": [[], "result there", "nowhere"],
   },
@@ -519,12 +600,6 @@ const TABLE = {
     approve: [["mac accept a1 (refused)"], "a1 failed", "nowhere"],
     decline: [["mac decline a1 words (refused)"], "a1 failed", "reply: words"],
     answer: [["mac answer q1 words (refused)"], "q1 failed", "reply: words"],
-    "approve plan": [
-      ["mac mode default", "mac carry out p1 (refused)", "mac mode plan"],
-      "p1 failed",
-      "nowhere",
-    ],
-    "reply to plan": [["mac say words (refused)"], "p1 failed", "reply: words"],
     "put plan away": [["mac settle (refused)"], "p1 failed", "nowhere"],
     "put result away": [["mac visit (refused)"], "result there", "nowhere"],
   },
@@ -532,8 +607,6 @@ const TABLE = {
     approve: [[], "nothing", "nowhere"],
     decline: [[], "nothing", "chat: words"],
     answer: [[], "nothing", "chat: words"],
-    "approve plan": [[], "nothing", "nowhere"],
-    "reply to plan": [[], "nothing", "chat: words"],
     "put plan away": [[], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
@@ -541,17 +614,20 @@ const TABLE = {
     approve: [["mac accept a1 (refused)"], "nothing", "nowhere"],
     decline: [["mac decline a1 words (refused)"], "nothing", "chat: words"],
     answer: [["mac answer q1 words (refused)"], "nothing", "chat: words"],
-    "approve plan": [["mac mode default", "mac carry out p1 (refused)"], "nothing", "nowhere"],
-    "reply to plan": [["mac say words (refused)"], "nothing", "chat: words"],
     "put plan away": [["mac settle (refused)"], "nothing", "nowhere"],
-    "put result away": [["mac visit (refused)"], "nothing", "nowhere"],
+    "put result away": [["mac visit"], "nothing", "nowhere"],
+  },
+  "is refused before the phone sees that it was dealt with elsewhere": {
+    approve: [["mac accept a1 (refused)"], "nothing", "nowhere"],
+    decline: [["mac decline a1 words (refused)"], "nothing", "chat: words"],
+    answer: [["mac answer q1 words (refused)"], "nothing", "chat: words"],
+    "put plan away": [["mac settle (refused)"], "nothing", "nowhere"],
+    "put result away": [["mac visit"], "nothing", "nowhere"],
   },
   "belongs to a request the next one replaced": {
     approve: [[], "a2 asks", "nowhere"],
     decline: [[], "a2 asks", "chat: words"],
     answer: [[], "q2 asks", "chat: words"],
-    "approve plan": [[], "p2 asks", "nowhere"],
-    "reply to plan": [[], "p2 asks", "chat: words"],
     "put plan away": [[], "p2 asks", "nowhere"],
     "put result away": [["mac visit"], "result there", "nowhere"],
   },
@@ -559,8 +635,6 @@ const TABLE = {
     approve: [["mac accept a1"], "nothing", "nowhere"],
     decline: [["mac decline a1 words"], "nothing", "nowhere"],
     answer: [["mac answer q1 words"], "nothing", "nowhere"],
-    "approve plan": [[], "nothing", "nowhere"],
-    "reply to plan": [[], "nothing", "chat: words"],
     "put plan away": [[], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
@@ -568,8 +642,6 @@ const TABLE = {
     approve: [[], "a1 failed", "nowhere"],
     decline: [[], "a1 failed", "reply: words"],
     answer: [[], "q1 failed", "reply: words"],
-    "approve plan": [["mac mode default", "mac mode plan"], "p1 failed", "nowhere"],
-    "reply to plan": [[], "p1 failed", "reply: words"],
     "put plan away": [[], "p1 failed", "nowhere"],
     "put result away": [[], "result there", "nowhere"],
   },
@@ -577,8 +649,6 @@ const TABLE = {
     approve: [["mac accept a1"], "nothing", "nowhere"],
     decline: [["mac decline a1 words"], "nothing", "nowhere"],
     answer: [["mac answer q1 words"], "nothing", "nowhere"],
-    "approve plan": [["mac mode default", "mac carry out p1"], "nothing", "nowhere"],
-    "reply to plan": [["mac say words"], "nothing", "nowhere"],
     "put plan away": [["mac settle"], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
@@ -586,8 +656,6 @@ const TABLE = {
     approve: [["mac accept a1"], "nothing", "nowhere"],
     decline: [["mac decline a1 words"], "nothing", "chat: and more"],
     answer: [["mac answer q1 words"], "nothing", "chat: and more"],
-    "approve plan": [["mac mode default", "mac carry out p1"], "nothing", "nowhere"],
-    "reply to plan": [["mac say words"], "nothing", "chat: and more"],
     "put plan away": [["mac settle"], "nothing", "nowhere"],
     "put result away": [["mac visit"], "nothing", "nowhere"],
   },
@@ -595,12 +663,6 @@ const TABLE = {
     approve: [["mac accept a1 (refused)"], "a1 failed", "nowhere"],
     decline: [["mac decline a1 words (refused)"], "a1 failed", "reply: words"],
     answer: [["mac answer q1 words (refused)"], "q1 failed", "reply: words"],
-    "approve plan": [
-      ["mac mode default", "mac carry out p1 (refused)", "mac mode plan"],
-      "p1 failed",
-      "nowhere",
-    ],
-    "reply to plan": [["mac say words (refused)"], "p1 failed", "reply: words"],
     "put plan away": [["mac settle (refused)"], "p1 failed", "nowhere"],
     "put result away": [["mac visit (refused)"], "result there", "nowhere"],
   },
@@ -608,8 +670,6 @@ const TABLE = {
     approve: [[], "a1 asks", "nowhere"],
     decline: [[], "a1 asks", "reply: words"],
     answer: [[], "q1 asks", "reply: words"],
-    "approve plan": [["mac mode default", "mac mode plan"], "p1 asks", "nowhere"],
-    "reply to plan": [[], "p1 asks", "reply: words"],
     "put plan away": [[], "p1 asks", "nowhere"],
     "put result away": [[], "result there", "nowhere"],
   },
@@ -621,16 +681,16 @@ const becomes = (cell: Cell) => vi.waitFor(() => expect(observe()).toEqual(cell)
 const begin = async (action: Action) => {
   await open(action.start);
   const shown = app.card() ?? { entry: app.result() };
-  if (action.text && "asked" in shown) app.type(shown.asked, action.text);
+  if (action.text && "asked" in shown) app.type(shown.asked as HomeTypedRequest, action.text);
   return shown as Card;
 };
-/** Presses, and holds the last command on its way until told how the machine takes it. */
+/** Presses, and holds the command on its way until told how the machine takes it. */
 const pressAndHold = async (action: Action, shown: Card) => {
   let land = (_reply: Reply) => {};
   const held = new Promise<string>((resolve) => {
     land = resolve;
   });
-  world.replies = [...action.sends.slice(1).map(() => "ok"), held];
+  world.replies = [held];
   const done = Promise.resolve(action.press(shown));
   await vi.waitFor(() => {
     expect(world.replies).toEqual([]);
@@ -647,6 +707,15 @@ const SITUATIONS: Record<keyof typeof TABLE, (action: Action) => Promise<void>> 
     await action.press(shown);
     land("ok");
     await done;
+  },
+  "is accepted before the phone sees it": async (action) => {
+    const shown = await begin(action);
+    world.replies = ["late"];
+    await action.press(shown);
+    expect(app.page()).toMatch(/ (sending|there)$/);
+    await action.press(shown);
+    app.closeSheet();
+    world.publish();
   },
   "was not connected when it was pressed": async (action) => {
     const shown = await begin(action);
@@ -674,9 +743,18 @@ const SITUATIONS: Record<keyof typeof TABLE, (action: Action) => Promise<void>> 
     const shown = await begin(action);
     const { land, done } = await pressAndHold(action, shown);
     change(action.elsewhere);
-    land("refused");
+    land("ok");
     await done;
     app.closeSheet();
+  },
+  "is refused before the phone sees that it was dealt with elsewhere": async (action) => {
+    const shown = await begin(action);
+    world.thread = action.elsewhere(machine());
+    world.replies = ["late"];
+    await action.press(shown);
+    expect(app.page()).toMatch(/ (failed|there)$/);
+    app.closeSheet();
+    world.publish();
   },
   "belongs to a request the next one replaced": async (action) => {
     const shown = await begin(action);
@@ -687,17 +765,14 @@ const SITUATIONS: Record<keyof typeof TABLE, (action: Action) => Promise<void>> 
   "comes after another client switched the mode": async (action) => {
     const shown = await begin(action);
     const { interactionMode } = machine().projection.thread;
-    const other = interactionMode === "plan" ? "default" : "plan";
-    change((thread) => ({ ...inMode(thread, other), listedMode: interactionMode }));
+    change((thread) => inMode(thread, interactionMode === "plan" ? "default" : "plan"));
     await action.press(shown);
-    change((thread) => ({ ...thread, listedMode: undefined }));
     app.closeSheet();
   },
   "loses the connection before it arrives": async (action) => {
     const shown = await begin(action);
-    const { land, done } = await pressAndHold(action, shown);
+    const { done } = await pressAndHold(action, shown);
     connection(false);
-    land("dropped");
     await done;
     expect(app.page()).toMatch(/ (failed|there), offline$/);
     connection(true);
@@ -714,7 +789,7 @@ const SITUATIONS: Record<keyof typeof TABLE, (action: Action) => Promise<void>> 
   "goes out while the sheet gets more text and closes": async (action) => {
     const shown = await begin(action);
     const { land, done } = await pressAndHold(action, shown);
-    if (action.text) app.type(shown.asked, "words and more");
+    if (action.text) app.type(shown.asked as HomeTypedRequest, "words and more");
     app.closeSheet();
     land("ok");
     await done;
@@ -746,7 +821,7 @@ describe.each(Object.keys(SITUATIONS) as Array<keyof typeof TABLE>)(
       // What still asks can be answered again.
       const shown = app.card() ?? { entry: app.result() };
       await action.press(shown as Card);
-      await becomes([[...sent, ...action.sends], "nothing", "nowhere"]);
+      await becomes([[...sent, action.sends], "nothing", "nowhere"]);
     });
   },
 );
@@ -761,14 +836,14 @@ it("asks again when an accepted answer never shows on its machine", async () => 
   expect(app.page()).toBe("a1 failed");
 });
 
-it("takes another answer when the plan waits again after a reply", async () => {
-  const shown = await begin(ACTIONS["reply to plan"]);
-  await ACTIONS["reply to plan"].press(shown);
-  await becomes([["mac say words"], "nothing", "nowhere"]);
-  change((thread) => ({ ...thread, running: false }));
-  await vi.waitFor(() => expect(app.page()).toBe("p1 asks"));
-  await ACTIONS["approve plan"].press(app.card()!);
-  await becomes([["mac say words", "mac mode default", "mac carry out p1"], "nothing", "nowhere"]);
+it("takes a plan off the page again after it was brought back", async () => {
+  const shown = await begin(ACTIONS["put plan away"]);
+  await ACTIONS["put plan away"].press(shown);
+  await becomes([["mac settle"], "nothing", "nowhere"]);
+  await send("unsettle", MAC, v2ThreadShell.id);
+  await becomes([["mac settle", "mac unsettle"], "p1 asks", "nowhere"]);
+  await ACTIONS["put plan away"].press(app.card()!);
+  await becomes([["mac settle", "mac unsettle", "mac settle"], "nothing", "nowhere"]);
 });
 
 it("shows a result again once it is unread, here or anywhere", async () => {
@@ -777,17 +852,7 @@ it("shows a result again once it is unread, here or anywhere", async () => {
   await app.results.putHomeResultAway(entry);
   await becomes([["mac visit"], "nothing", "nowhere"]);
   expect(await app.results.bringHomeResultBack(entry)).toBe(true);
-  await becomes([["mac visit", "mac mark unread"], "result there", "nowhere"]);
-});
-
-it("never sends a reply out of plan mode, even when an approval could not be taken back", async () => {
-  const shown = await begin(ACTIONS["reply to plan"]);
-  world.replies = ["ok", "refused", "refused"];
-  await ACTIONS["approve plan"].press(shown);
-  const tried = ["mac mode default", "mac carry out p1 (refused)", "mac mode plan (refused)"];
-  await becomes([tried, "p1 failed", "reply: words"]);
-  await ACTIONS["reply to plan"].press(shown);
-  await becomes([[...tried, "mac mode plan", "mac say words"], "nothing", "nowhere"]);
+  await becomes([["mac visit", "mac mark-unread"], "result there", "nowhere"]);
 });
 
 it("keeps what is typed when the answer is changed or replaced in the conversation", async () => {
@@ -799,9 +864,46 @@ it("keeps what is typed when the answer is changed or replaced in the conversati
   expect(app.text()).toBe("chat: better words");
 });
 
-it("moves typed text to the conversation once when the agent stops asking", async () => {
+const ORDERS = [
+  ["the phone sees it", true],
+  ["the conversation moved it", false],
+] as const;
+describe.each(ORDERS)("typed text of a question the agent stopped asking, once %s", (_, last) => {
+  it("moves to the conversation once", async () => {
+    await begin(ACTIONS.answer);
+    world.announcesLast = last;
+    app.closeSheet();
+    change((thread) => resolved(thread, "q1", {}));
+    expect(app.text()).toBe("chat: words");
+  });
+
+  it("moves only what is added in the open sheet afterwards", async () => {
+    const { asked } = await begin(ACTIONS.answer);
+    world.announcesLast = last;
+    change((thread) => resolved(thread, "q1", {}));
+    app.type(asked as HomeTypedRequest, "words and more");
+    app.closeSheet();
+    expect(app.text()).toBe("chat: words\n\nand more");
+  });
+});
+
+it("moves typed text to the conversation although its message box has the same words", async () => {
   await begin(ACTIONS.answer);
   app.closeSheet();
-  change((thread) => resolved(thread, "q1", {}));
-  expect(app.text()).toBe("chat: words");
+  app.typeMessage("no words yet");
+  change(ACTIONS.answer.elsewhere);
+  expect(app.text()).toBe("chat: no words yet\n\nwords");
 });
+
+it.each(["decline", "answer"] as const)(
+  "moves only what is added to a %s that arrived without the phone knowing",
+  async (name) => {
+    const shown = await begin(ACTIONS[name]);
+    world.replies = ["lost"];
+    await ACTIONS[name].press(shown);
+    app.type(shown.asked as HomeTypedRequest, "words and more");
+    app.closeSheet();
+    connection(true);
+    await becomes([[ACTIONS[name].sends], "nothing", "chat: and more"]);
+  },
+);

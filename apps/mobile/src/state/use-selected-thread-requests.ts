@@ -147,6 +147,12 @@ function pruneResolvedRequestDrafts(
   if (changed) appAtomRegistry.set(questionAttachmentPreparationAtom, counts);
 }
 
+/** Answers already moved to their thread's draft, for a reply that is still open on the phone home. */
+export const returnedUserInputDrafts = new Map<
+  string,
+  Record<string, PendingUserInputDraftAnswer>
+>();
+
 /**
  * A question closed by Stop, a provider timeout or a dismissal never sent
  * its typed answers or attachments, so they move to the thread's own draft before pruning.
@@ -158,12 +164,12 @@ function returnUnsentAnswersToThreadDraft(
 ): void {
   if (unansweredRequestIds.length === 0) return;
   const threadKey = scopedThreadKey(environmentId, threadId);
-  const unsentAnswers = unsentCustomAnswers(
-    appAtomRegistry.get(userInputDraftsByRequestKeyAtom),
-    environmentId,
-    threadId,
-    unansweredRequestIds,
-  );
+  const answers = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
+  for (const requestId of unansweredRequestIds) {
+    const key = userInputDraftKey(environmentId, threadId, requestId);
+    if (answers[key]) returnedUserInputDrafts.set(key, answers[key]);
+  }
+  const unsentAnswers = unsentCustomAnswers(answers, environmentId, threadId, unansweredRequestIds);
   if (unsentAnswers.length > 0) {
     setComposerDraftText(
       threadKey,

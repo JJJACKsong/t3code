@@ -11,7 +11,6 @@ import { useAtomValueWhileVisible } from "../home-route-visibility";
 import { watchHomeReplies } from "./homeReplySettlement";
 import {
   answerHomeQuestions,
-  approveHomePlan,
   decideHomeRequest,
   dismissHomeQuestions,
   homeNodsAtom,
@@ -19,7 +18,6 @@ import {
   homeSendingAtom,
   homeSends,
   putHomePlanAway,
-  replyToHomePlan,
 } from "./homeRequests";
 
 /** Requests answerable on the page. Each keeps its thread loaded, so the rest only open theirs. */
@@ -65,8 +63,6 @@ export function useHomeRequests(
     decide: decideHomeRequest,
     answer: answerHomeQuestions,
     dismiss: dismissHomeQuestions,
-    approvePlan: approveHomePlan,
-    replyToPlan: replyToHomePlan,
     putPlanAway: (entry: HomeWaitingEntry, request: Extract<HomeActiveRequest, { kind: "plan" }>) =>
       putHomePlanAway(entry, request, options.settleThread),
   };

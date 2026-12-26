@@ -15,7 +15,7 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable } from "react-native";
@@ -24,6 +24,7 @@ import Animated, { type EntryExitAnimationFunction } from "react-native-reanimat
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { useEnvironmentScope } from "../../../state/session";
 import type { FullText } from "./FullTextSheet";
+import type { HomeTypedRequest } from "./homeRequests";
 import { collapse, REFLOW, useEntering } from "./motion";
 import { CardButton, CardButtons, CardQuestion, useAnswerLabels } from "./CardParts";
 import { PhoneText } from "./PhoneText";
@@ -34,7 +35,7 @@ import type { HomeRequests } from "./useHomeRequests";
 /** A reply the user types for a request, sent from the sheet. */
 export interface ReplyTarget {
   readonly entry: HomeWaitingEntry;
-  readonly request: HomeActiveRequest;
+  readonly request: HomeTypedRequest;
   /** Set when the reply answers one question of several. */
   readonly questionId?: string;
 }
@@ -300,7 +301,7 @@ function Approval(
           text={detail}
           code={isCode}
           moreLabel={isCode ? gt`See the full command` : gt`See all of it`}
-          onShow={() => props.onShowText({ title: question, text: detail, code: isCode })}
+          onPress={() => props.onShowText({ title: question, text: detail, code: isCode })}
         />
       ) : null}
       {[approval.reason, choices.acceptWarning, why].map((line) =>
@@ -345,6 +346,7 @@ function Approval(
   );
 }
 
+/** A plan is confirmed where it can be read in full, so the card only leads there. */
 function Plan(
   props: AnswerProps & { readonly request: Extract<HomeActiveRequest, { kind: "plan" }> },
 ) {
@@ -352,33 +354,23 @@ function Plan(
   const labels = useAnswerLabels();
   const { entry, request, requests } = props;
   const { markdown } = request.plan;
-  const title = proposedPlanTitle(markdown) ?? gt`Proposed plan`;
+  const title = proposedPlanTitle(markdown);
   return (
     <>
-      <CardQuestion>{gt`The plan is ready. Go with it?`}</CardQuestion>
+      <CardQuestion>{gt`The plan is ready. Take a look?`}</CardQuestion>
       <TextPreview
-        text={title}
+        title={title ?? gt`Proposed plan`}
+        text={stripDisplayedPlanMarkdown(markdown)}
         code={false}
-        moreLabel={gt`See the full plan`}
-        alwaysOffersMore
-        onShow={() => props.onShowText({ title, text: markdown, code: false })}
+        hint={gt`Opens the conversation`}
+        onPress={props.onOpen}
       />
       <CardButtons>
-        <CardButton
-          primary
-          label={labels.yes}
-          disabled={props.disabled}
-          onPress={() => void requests.approvePlan(entry, request)}
-        />
+        <CardButton primary label={labels.open} onPress={props.onOpen} />
         <CardButton
           label={labels.no}
           disabled={props.disabled}
           onPress={() => void requests.putPlanAway(entry, request)}
-        />
-        <CardButton
-          label={labels.reply}
-          disabled={props.disabled}
-          onPress={() => props.onReply({ entry, request })}
         />
       </CardButtons>
     </>
@@ -403,7 +395,7 @@ function Unanswerable(props: {
             : request === "action"
               ? gt`One step here only you can do.`
               : request === "plan"
-                ? gt`The plan is ready. Go with it?`
+                ? gt`The plan is ready. Take a look?`
                 : gt`It needs an answer from you.`}
       </CardQuestion>
       <CardButtons>
@@ -414,21 +406,23 @@ function Unanswerable(props: {
 }
 
 function TextPreview(props: {
+  readonly title?: string;
   readonly text: string;
   readonly code: boolean;
-  readonly moreLabel: string;
-  readonly alwaysOffersMore?: boolean;
-  readonly onShow: () => void;
+  /** Offered below a text that may not fit. */
+  readonly moreLabel?: string;
+  readonly hint?: string;
+  readonly onPress: () => void;
 }) {
   const colors = usePhoneColors();
   const { text } = props;
   const { parts } = approvalTextParts(text, PREVIEW);
-  const offersMore = props.alwaysOffersMore || text.length > FITS_PREVIEW || text.includes("\n");
+  const moreLabel = text.length > FITS_PREVIEW || text.includes("\n") ? props.moreLabel : undefined;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityHint={offersMore ? props.moreLabel : undefined}
-      onPress={props.onShow}
+      accessibilityHint={props.hint ?? moreLabel}
+      onPress={props.onPress}
       style={{
         marginBottom: 14,
         borderRadius: 16,
@@ -437,18 +431,25 @@ function TextPreview(props: {
         backgroundColor: themeColorWithAlpha(colors.onAccent, 0.08),
       }}
     >
-      <PhoneText
-        size={13}
-        lineHeight={1.45}
-        numberOfLines={6}
-        className={props.code ? "font-mono" : undefined}
-        color={colors.onAccent}
-      >
-        {parts.map((part) => part.text).join("")}
-      </PhoneText>
-      {offersMore ? (
+      {props.title ? (
+        <PhoneText size={13} weight="bold" lineHeight={1.45} color={colors.onAccent}>
+          {props.title}
+        </PhoneText>
+      ) : null}
+      {text ? (
+        <PhoneText
+          size={13}
+          lineHeight={1.45}
+          numberOfLines={6}
+          className={props.code ? "font-mono" : undefined}
+          color={colors.onAccent}
+        >
+          {parts.map((part) => part.text).join("")}
+        </PhoneText>
+      ) : null}
+      {moreLabel ? (
         <PhoneText size={13} weight="bold" color={colors.onAccent} style={{ marginTop: 8 }}>
-          {props.moreLabel}
+          {moreLabel}
         </PhoneText>
       ) : null}
     </Pressable>

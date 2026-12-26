@@ -80,9 +80,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
     typed.store(text);
     const result = await (request.kind === "question"
       ? requests.answer(entry, request)
-      : request.kind === "approval"
-        ? requests.decide(entry, request, "decline", text)
-        : requests.replyToPlan(entry, request, text));
+      : requests.decide(entry, request, "decline", text));
     if (result === null || result === "busy" || result === "resolved") return;
     setLast({ target, outcome: result });
     if (result === "sent" && readHomeReply(typed.key) === "" && props.isShown(target))
@@ -102,11 +100,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
           : outcome === "failed"
             ? gt`It did not go through. Your text is kept, try again.`
             : null;
-  const title =
-    question?.question ??
-    (request.kind === "plan"
-      ? gt`What should change in the plan?`
-      : gt`What should it do instead?`);
+  const title = question?.question ?? gt`What should it do instead?`;
   return (
     <PhoneSheet open={props.open} label={title} onClose={props.onClose}>
       <SheetTitle>{title}</SheetTitle>
