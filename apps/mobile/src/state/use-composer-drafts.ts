@@ -867,7 +867,7 @@ function withComposerDraft(
   draftKey: string,
   draft: ComposerDraft,
 ): Record<string, ComposerDraft> {
-  if (!draft.text && !draft.attachments.length && draft.roomSend)
+  if (!draft.text.trim() && !draft.attachments.length && draft.roomSend)
     draft = { ...draft, roomSend: undefined };
   if (isEmptyDraft(draft) && draft.project === undefined) {
     const next = { ...current };

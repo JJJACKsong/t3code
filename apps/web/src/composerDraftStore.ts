@@ -1248,7 +1248,7 @@ function normalizeTerminalContextsForThread(
 }
 
 function invalidateRoomRequest(draft: ComposerThreadDraftState) {
-  const hasContent = Boolean(draft.prompt || draft.images.length || draft.files.length);
+  const hasContent = Boolean(draft.prompt.trim() || draft.images.length || draft.files.length);
   Object.assign(draft, editRoomDraft(draft, randomUUID, hasContent));
 }
 

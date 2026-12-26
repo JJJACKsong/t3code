@@ -189,6 +189,7 @@ import { moveQuestionAttachmentsToThread } from "./question-attachment-preparati
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
+  removeComposerDraftAttachment,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
@@ -1917,6 +1918,31 @@ describe("mobile composer drafts", () => {
     setComposerDraftText(key, "");
     setComposerDraftText(key, "retry");
     expect((await prepareRoomSend(key, "r", "s")).id).not.toBe(first.id);
+  });
+
+  it("forgets the failed recipient after removing the only attachment", async () => {
+    const key = "environment-1:thread-1";
+    const file = {
+      type: "file" as const,
+      id: "report",
+      name: "report.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 6,
+      fileUri: "file:///report.pdf",
+      uploadedAttachmentId: "uploaded",
+      uploadEnvironmentId: EnvironmentId.make("environment-1"),
+    };
+    appendComposerDraftAttachments(key, [file], { appendReference: true });
+    await expect(
+      sendRoomDraft(key, "r", "b", async () => {
+        throw new Error("timeout");
+      }),
+    ).rejects.toThrow("timeout");
+    expect(getComposerDraftSnapshot(key).roomSend?.seatId).toBe("b");
+    removeComposerDraftAttachment(key, file.id);
+    expect(getComposerDraftSnapshot(key).text.trim()).toBe("");
+    setComposerDraftText(key, "new message");
+    expect(getComposerDraftSnapshot(key).roomSend).toBeUndefined();
   });
 
   it("replays uploaded mobile images after reload and invalidates sends on attachment edits", async () => {
