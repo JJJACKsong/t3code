@@ -41,19 +41,7 @@ export const roomTransferMessage = (name: string) => msg`Sending attachments to 
 export const roomOfflineMessage = msg(
   "The other machine is offline. Try again when it reconnects.",
 );
-export function roomWorkspaceBusy(error: unknown) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    error.message === "Workspace busy. Retry when the other seat finishes."
-  );
-}
 export function roomAttachmentFailure(error: unknown) {
-  if (roomWorkspaceBusy(error))
-    return msg(
-      "Another seat is using the workspace. Your message was not sent. Your draft was kept. Try again later.",
-    );
   const detail = error instanceof Error ? error.message : String(error);
   if (detail.includes("upgrade"))
     return msg("Update T3 Code on the other machine before sending attachments.");
@@ -296,6 +284,8 @@ export interface RoomTimelineBubbleItem {
   readonly kind: ProjectRoomEntry["kind"];
   readonly fromSeatId: ProjectRoomEntry["fromSeatId"];
   readonly fromHandle: string;
+  readonly queuedHandles?: readonly string[] | undefined;
+  readonly failedHandles?: readonly string[] | undefined;
   readonly toHandles: ReadonlyArray<string>;
   readonly artifactRefs: ReadonlyArray<ProjectRoomArtifactRef>;
   readonly sourceThreadId: ThreadId | null;
@@ -501,6 +491,8 @@ export function projectRoomTimeline(
       fromSeatId: entry.fromSeatId,
       fromHandle: entry.fromHandle,
       toHandles: entry.toHandles,
+      queuedHandles: entry.queuedHandles,
+      failedHandles: entry.failedHandles,
       artifactRefs: entry.artifactRefs ?? [],
       sourceThreadId: entry.sourceThreadId,
       sourceEnvironmentId: entry.sourceEnvironmentId,

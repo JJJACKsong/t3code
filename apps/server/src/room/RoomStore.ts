@@ -1,3 +1,5 @@
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqlite from "node:sqlite";
 
 import {
@@ -366,6 +368,8 @@ interface EntryRow {
   readonly from_seat_id: string | null;
   readonly from_handle: string;
   readonly to_handles_json: string;
+  readonly queued_handles_json: string;
+  readonly failed_handles_json: string;
   readonly woken_handles_json: string;
   readonly proposed_wake_handles_json: string;
   readonly proposal_approved_at: string | null;
@@ -587,6 +591,12 @@ function mapEntry(row: EntryRow): ProjectRoomEntry {
     fromSeatId: row.from_seat_id === null ? null : (row.from_seat_id as RoomSeatId),
     fromHandle: row.from_handle,
     toHandles: parseStringArray(row.to_handles_json),
+    ...(row.queued_handles_json && row.queued_handles_json !== "[]"
+      ? { queuedHandles: parseStringArray(row.queued_handles_json) }
+      : {}),
+    ...(row.failed_handles_json && row.failed_handles_json !== "[]"
+      ? { failedHandles: parseStringArray(row.failed_handles_json) }
+      : {}),
     wokenHandles: parseStringArray(row.woken_handles_json),
     proposedWakeHandles: parseStringArray(row.proposed_wake_handles_json),
     proposalApprovedAt:
@@ -654,8 +664,23 @@ export interface AddSeatRecordInput {
   readonly now: IsoDateTime;
 }
 
+export interface OwnerWait {
+  id: string;
+  workspacePath: string;
+  seatId: RoomSeatId;
+  threadId: ThreadId;
+  handle: string;
+  mode: "auto" | "queue";
+  commandId: CommandId;
+  messageId: MessageId;
+  attachments: readonly ChatAttachment[];
+  text: string;
+}
+export type StoredWait = OwnerWait & { roomId: RoomId; entryId: RoomEntryId; key: string };
+
 export interface AppendRoomEntryInput {
   readonly deliveryKey?: string | undefined;
+  readonly waiting?: OwnerWait | undefined;
   readonly id?: RoomEntryId;
   readonly roomId: RoomId;
   readonly kind: RoomEntryKind;
@@ -843,6 +868,12 @@ export interface RoomStoreShape {
   readonly appendEntryIfAbsent: (
     input: AppendRoomEntryInput & { readonly id: RoomEntryId },
   ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
+  readonly listOwnerWaits: () => Effect.Effect<StoredWait[], ProjectRoomError>;
+  readonly settleOwnerWait: (
+    wait: StoredWait,
+    runId: string | null,
+    failed: boolean,
+  ) => Effect.Effect<void, ProjectRoomError>;
   readonly ownerDelivery: (
     roomId: RoomId,
     key: string,
@@ -878,6 +909,7 @@ export interface RoomStoreShape {
   ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
   readonly updateEntryWokenHandles: (input: {
     readonly deliveryKey?: string | undefined;
+    readonly waiting?: OwnerWait | undefined;
     readonly entryId: RoomEntryId;
     readonly wokenHandles: ReadonlyArray<string>;
     readonly proposedWakeHandles?: ReadonlyArray<string> | undefined;
@@ -1351,6 +1383,13 @@ export function makeRoomStoreFromDatabase(
   if (!entryColumns.has("artifact_refs_json")) {
     db.exec("ALTER TABLE project_room_entries ADD COLUMN artifact_refs_json TEXT;");
   }
+  for (const column of ["queued_handles_json", "failed_handles_json"]) {
+    if (!entryColumns.has(column))
+      db.exec(`ALTER TABLE project_room_entries ADD COLUMN ${column} TEXT NOT NULL DEFAULT '[]'`);
+  }
+  const deliveryColumns = db.prepare("PRAGMA table_info(project_room_deliveries)").all();
+  if (!deliveryColumns.some((col) => col.name === "wait_json"))
+    db.exec("ALTER TABLE project_room_deliveries ADD COLUMN wait_json TEXT");
   if (!entryColumns.has("request_digest"))
     db.exec("ALTER TABLE project_room_entries ADD COLUMN request_digest TEXT;");
   if (!entryColumns.has("client_request_id")) {
@@ -1424,13 +1463,25 @@ export function makeRoomStoreFromDatabase(
   // Publishing history and consuming its receipt must survive a crash together.
   function recordDelivery<A extends ProjectRoomEntry | null>(
     key: string | undefined,
+    waiting: OwnerWait | undefined,
     write: () => A,
   ): A {
     if (!key) return write();
     db.exec("BEGIN IMMEDIATE");
     try {
       const entry = write();
-      if (entry)
+      if (entry && waiting) {
+        const wait: StoredWait = { ...waiting, key, roomId: entry.roomId, entryId: entry.id };
+        db.prepare(
+          "INSERT INTO project_room_deliveries(room_id,delivery_key,digest,wait_json) VALUES(?,?,'',?) ON CONFLICT(room_id,delivery_key) DO UPDATE SET wait_json=excluded.wait_json",
+        ).run(entry.roomId, key, JSON.stringify(wait));
+        const queuedHandles = [...(entry.queuedHandles ?? []), waiting.handle];
+        Object.assign(entry, { queuedHandles });
+        db.prepare("UPDATE project_room_entries SET queued_handles_json=? WHERE id=?").run(
+          JSON.stringify(queuedHandles),
+          entry.id,
+        );
+      } else if (entry)
         db.prepare("DELETE FROM project_room_deliveries WHERE room_id=? AND delivery_key=?").run(
           entry.roomId,
           key,
@@ -2238,7 +2289,7 @@ export function makeRoomStoreFromDatabase(
       const injectFlag =
         input.injectToDelta ?? (input.kind !== "system" && input.kind !== "owner_message");
       return yield* runSync("appendEntry", () =>
-        recordDelivery(input.deliveryKey, () => {
+        recordDelivery(input.deliveryKey, input.waiting, () => {
           const row = db
             .prepare(
               `INSERT INTO project_room_entries (
@@ -2324,6 +2375,39 @@ export function makeRoomStoreFromDatabase(
       });
     },
 
+    listOwnerWaits: () =>
+      runSync("listOwnerWaits", () =>
+        db
+          .prepare(
+            "SELECT wait_json FROM project_room_deliveries WHERE wait_json IS NOT NULL ORDER BY rowid",
+          )
+          .all()
+          .map((row) => JSON.parse(String(row.wait_json)) as StoredWait),
+      ),
+    settleOwnerWait: (wait, runId, failed) =>
+      runSync("settleOwnerWait", () => {
+        recordDelivery(wait.key, undefined, () => {
+          const row = db
+            .prepare("SELECT * FROM project_room_entries WHERE id=? AND room_id=?")
+            .get(wait.entryId, wait.roomId) as EntryRow | undefined;
+          if (!row) return null;
+          const entry = mapEntry(row);
+          if (!entry.queuedHandles?.includes(wait.handle)) return entry;
+          const queued = entry.queuedHandles.filter((h) => h !== wait.handle);
+          const woken = failed ? entry.wokenHandles : [...entry.wokenHandles, wait.handle];
+          const failures = [...(entry.failedHandles ?? []), ...(failed ? [wait.handle] : [])];
+          db.prepare(
+            "UPDATE project_room_entries SET queued_handles_json=?,woken_handles_json=?,failed_handles_json=?,source_run_id=CASE WHEN source_thread_id IS NOT NULL THEN ? ELSE source_run_id END WHERE id=?",
+          ).run(
+            JSON.stringify(queued),
+            JSON.stringify(woken),
+            JSON.stringify(failures),
+            runId,
+            entry.id,
+          );
+          return entry;
+        });
+      }),
     ownerDelivery: (roomId, key, digest) =>
       runSync("ownerDelivery", () => {
         if (digest !== undefined)
@@ -2348,10 +2432,9 @@ export function makeRoomStoreFromDatabase(
       }),
     finishOwnerDelivery: (roomId, key) =>
       runSync("finishOwnerDelivery", () => {
-        db.prepare("DELETE FROM project_room_deliveries WHERE room_id=? AND delivery_key=?").run(
-          roomId,
-          key,
-        );
+        db.prepare(
+          "DELETE FROM project_room_deliveries WHERE room_id=? AND delivery_key=? AND wait_json IS NULL",
+        ).run(roomId, key);
       }),
     findEntryByClientRequestId: (roomId, clientRequestId) =>
       runSync("findEntryByClientRequestId", () => {
@@ -2402,9 +2485,25 @@ export function makeRoomStoreFromDatabase(
 
     updateEntryWokenHandles: (input) =>
       runSync("updateEntryWokenHandles", () =>
-        recordDelivery(input.deliveryKey, () => {
+        recordDelivery(input.deliveryKey, input.waiting, () => {
           const sets = ["woken_handles_json = ?"];
-          const params: string[] = [JSON.stringify(input.wokenHandles)];
+          const previous = input.deliveryKey
+            ? db
+                .prepare("SELECT woken_handles_json FROM project_room_entries WHERE id=?")
+                .get(input.entryId)
+            : undefined;
+          const params: string[] = [
+            JSON.stringify(
+              previous
+                ? [
+                    ...new Set([
+                      ...parseStringArray(String(previous.woken_handles_json)),
+                      ...input.wokenHandles,
+                    ]),
+                  ]
+                : input.wokenHandles,
+            ),
+          ];
           if (input.proposedWakeHandles !== undefined) {
             sets.push("proposed_wake_handles_json = ?");
             params.push(JSON.stringify(input.proposedWakeHandles));

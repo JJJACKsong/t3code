@@ -49,6 +49,29 @@ it("opens a private file in its seat and avoids local fallback after seat remova
   await screen.rerender(
     <RoomGroupChatView
       environmentId={environmentId}
+      detail={{
+        ...detail,
+        entries: [
+          {
+            ...detail.entries[0]!,
+            kind: "owner_message",
+            fromSeatId: null,
+            fromHandle: "owner",
+            queuedHandles: ["writer"],
+            failedHandles: ["editor"],
+          },
+        ],
+      }}
+      canOperate={false}
+      onOpenThread={vi.fn()}
+      onOpenFile={open}
+    />,
+  );
+  await expect.element(screen.getByText("Queued · writer")).toBeVisible();
+  await expect.element(screen.getByText("Failed · editor")).toBeVisible();
+  await screen.rerender(
+    <RoomGroupChatView
+      environmentId={environmentId}
       detail={{ ...detail, seats: [] }}
       canOperate={false}
       onOpenThread={vi.fn()}

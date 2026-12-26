@@ -1959,25 +1959,6 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
             .all(roomId);
         const links = () =>
           NodeFS.readdirSync(attachmentsDir).filter((name) => name.startsWith("room-"));
-        const holder = sharedLocalWriteLockArbitrator.tryAcquire({
-          environmentId: ENV_A,
-          workspacePath: "/tmp/repo",
-          scopePath: null,
-          roomId,
-          seatId: seatB.seatId,
-          threadId: SHARED_THREAD_ID,
-          runId: null,
-          nowMs: 0,
-          isHolderLive: () => false,
-        });
-        expect(holder.acquired).toBe(true);
-        try {
-          const abandoned = { ...direct, seatId: leadSeat.seatId, clientRequestId: "abandoned" };
-          expect((yield* Effect.flip(service.sendSeat(abandoned))).code).toBe("conflict");
-          expect(yield* hostA.store.findEntryByClientRequestId(roomId, "abandoned")).toBeNull();
-        } finally {
-          sharedLocalWriteLockArbitrator.releaseBySeat(seatB.seatId);
-        }
         expect(receipts()).toEqual([]);
         expect(links()).toEqual([]);
         expect(received).toEqual([]);
@@ -2026,7 +2007,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(receipts()).toEqual([]);
         hostA.db
           .prepare(
-            "INSERT INTO project_room_deliveries SELECT room_id, ?, request_digest, 1, source_run_id FROM project_room_entries WHERE client_request_id='files'",
+            "INSERT INTO project_room_deliveries(room_id,delivery_key,digest,accepted,run_id) SELECT room_id, ?, request_digest, 1, source_run_id FROM project_room_entries WHERE client_request_id='files'",
           )
           .run(`direct:${roomId.length}:${roomId}:files`);
         const committed = yield* restart();
@@ -2041,6 +2022,48 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           ["queue", "files"],
         ]);
         expect(sentLocal.length).toBe(localBefore);
+        const pendingId = createPendingAttachmentId();
+        const sourcePath = NodePath.join(attachmentsDir, pendingId + ".png");
+        NodeFS.writeFileSync(sourcePath, "image");
+        const localUpload = {
+          ...direct,
+          seatId: leadSeat.seatId,
+          clientRequestId: "persist-image",
+          text: "persist image",
+          attachments: [{ ...attachments[0]!, id: pendingId }],
+        };
+        sharedLocalWriteLockArbitrator.acquire({
+          environmentId: ENV_A,
+          workspacePath: "/tmp/repo",
+          roomId,
+          seatId: seatB.seatId,
+          threadId: SHARED_THREAD_ID,
+          runId: null,
+          nowMs: 0,
+        });
+        hostA.db.exec(
+          "CREATE TEMP TRIGGER reject_queue BEFORE INSERT ON project_room_deliveries BEGIN SELECT RAISE(ABORT,'queue failed'); END",
+        );
+        yield* Effect.flip(service.sendSeat(localUpload));
+        hostA.db.exec("DROP TRIGGER reject_queue");
+        expect(links()).toHaveLength(2);
+        expect(yield* hostA.store.findEntryByClientRequestId(roomId, "persist-image")).toBeNull();
+        expect((yield* service.sendSeat(localUpload)).queued).toBe(true);
+        NodeFS.unlinkSync(sourcePath);
+        const persisted = (yield* hostA.store.listOwnerWaits())[0]!;
+        expect(
+          NodeFS.readFileSync(
+            NodePath.join(attachmentsDir, persisted.attachments[0]!.id + ".png"),
+            "utf8",
+          ),
+        ).toBe("image");
+        sharedLocalWriteLockArbitrator.clear();
+        const restored = yield* restart();
+        yield* restored.startObserver();
+        expect((yield* restored.sendSeat(localUpload)).delivered).toBe(true);
+        expect(sentLocal.filter((c) => c.text === "persist image")).toHaveLength(1);
+        expect(yield* hostA.store.listOwnerWaits()).toEqual([]);
+        sharedLocalWriteLockArbitrator.clear();
         remoteOnline = false;
         expect(
           (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "offline" }))).message,
@@ -3260,29 +3283,21 @@ it.effect(
             text: "text waiting",
             attachments: [],
           };
-          const textResult = yield* Effect.result(restarted.sendSeat(textWait));
-          expect(textResult._tag).toBe("Failure");
-          expect(yield* store.findEntryByClientRequestId(roomId, "text-wait")).toBeNull();
-          const blocked = yield* Effect.result(restarted.sendSeat(waiting));
-          expect
-            .soft(
-              db
-                .prepare(
-                  "SELECT * FROM project_room_deliveries WHERE delivery_key LIKE '%:waiting' OR delivery_key LIKE '%:text-wait'",
-                )
-                .all(),
-            )
-            .toEqual([]);
-          expect(blocked).toMatchObject({ _tag: "Failure", failure: { code: "conflict" } });
-          expect(yield* store.findEntryByClientRequestId(roomId, "waiting")).toBeNull();
+          expect((yield* restarted.sendSeat(textWait)).queued).toBe(true);
+          expect((yield* restarted.sendSeat(waiting)).queued).toBe(true);
+          expect((yield* restarted.sendSeat(waiting)).queued).toBe(true);
+          expect(sharedLocalWriteLockArbitrator.listWaiters()).toHaveLength(2);
           sharedLocalWriteLockArbitrator.clear();
           const afterRestart = yield* rebuild();
+          for (const run of threadRecords.get(worker.threadId)!.runs) run.status = "completed";
+          yield* afterRestart.startObserver();
           yield* afterRestart.sendSeat(textWait);
-          expect(sentCalls.filter((c) => c.text === textWait.text)).toHaveLength(1);
           yield* afterRestart.sendSeat(waiting);
-          expect(sentCalls.filter((c) => c.text === "waiting").map((c) => c.mode)).toEqual([
-            "queue",
+          expect(sentCalls.filter((c) => c.text.endsWith("waiting")).map((c) => c.text)).toEqual([
+            "text waiting",
+            "waiting",
           ]);
+          expect(sharedLocalWriteLockArbitrator.listWaiters()).toHaveLength(0);
           sharedLocalWriteLockArbitrator.clear();
           yield* afterRestart.sendSeat(local);
           expect(sentCalls.filter((c) => c.text === local.text)).toHaveLength(1);
@@ -3704,26 +3719,32 @@ it.effect(
               getThreadShell: (id: ThreadId) =>
                 Effect.succeed(threadRecords.get(id)?.thread ?? null),
               sendToThread: (input: any) =>
-                Effect.sync(() => {
-                  const runId = RunId.make(`run:s1-${++nextRunNum}`);
-                  sentCalls.push({
-                    threadId: input.threadId,
-                    commandId: input.commandId,
-                    messageId: input.messageId,
-                    text: input.text,
-                    mode: input.mode,
-                    freshContext: input.freshContext,
-                  });
-                  const rec = threadRecords.get(input.threadId)!;
-                  rec.runs.push({
-                    id: runId,
-                    ordinal: rec.runs.length + 1,
-                    status: input.mode === "queue" ? "queued" : "running",
-                    userMessageId: input.messageId,
-                    completedAt: null,
-                  });
-                  return { delivery: input.mode === "queue" ? "queued" : "started", runId };
-                }),
+                input.text === "refuse-wait"
+                  ? Effect.fail(
+                      new ThreadManagement.ThreadManagementThreadArchivedError({
+                        threadId: input.threadId,
+                      }),
+                    )
+                  : Effect.sync(() => {
+                      const runId = RunId.make(`run:s1-${++nextRunNum}`);
+                      sentCalls.push({
+                        threadId: input.threadId,
+                        commandId: input.commandId,
+                        messageId: input.messageId,
+                        text: input.text,
+                        mode: input.mode,
+                        freshContext: input.freshContext,
+                      });
+                      const rec = threadRecords.get(input.threadId)!;
+                      rec.runs.push({
+                        id: runId,
+                        ordinal: rec.runs.length + 1,
+                        status: input.mode === "queue" ? "queued" : "running",
+                        userMessageId: input.messageId,
+                        completedAt: null,
+                      });
+                      return { delivery: input.mode === "queue" ? "queued" : "started", runId };
+                    }),
               interruptThread: (input: any) =>
                 Effect.sync(() => {
                   interruptCalls.push({ threadId: input.threadId, runId: input.runId });
@@ -3905,6 +3926,47 @@ it.effect(
           threadRecords.get(writerAThread)!.runs = [];
           threadRecords.get(writerBThread)!.runs = [];
           threadRecords.get(editorThread)!.runs = [];
+          const both = yield* service.postUserMessage({
+            roomId,
+            text: "both",
+            toHandles: ["writer-a", "editor"],
+            clientRequestId: "two",
+          });
+          expect(both.skippedHandles).toEqual([]);
+          expect(both.queuedHandles).toEqual(["editor"]);
+          expect(both.wokenHandles).toEqual(["writer-a"]);
+          const direct = yield* Effect.result(
+            service.sendSeat({
+              roomId,
+              seatId: editorSeat.seatId,
+              text: "direct",
+              clientRequestId: "one",
+            }),
+          );
+          expect(direct._tag).toBe("Success");
+          const active = threadRecords.get(writerAThread)!.runs.at(-1)!;
+          active.status = "completed";
+          const done = yield* Deferred.make<void>();
+          observerMilestone = { target: 9, done };
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 9,
+            event: {
+              type: "run.updated",
+              threadId: writerAThread,
+              payload: { id: active.id, status: "completed" },
+            },
+          });
+          yield* Deferred.await(done);
+          expect((yield* store.findEntryByClientRequestId(roomId, "two"))?.wokenHandles).toEqual([
+            "writer-a",
+            "editor",
+          ]);
+          expect(sentCalls.filter((c) => c.threadId === editorThread).map((c) => c.text)).toEqual([
+            "both",
+            "direct",
+          ]);
+          for (const run of threadRecords.get(editorThread)!.runs) run.status = "completed";
+          sharedLocalWriteLockArbitrator.clear();
           yield* service.agentSendSeat({
             roomId,
             callerThreadId: leadThread,
@@ -4206,6 +4268,7 @@ it.effect(
           expect(Exit.isFailure(staleWbExit)).toBe(true);
 
           // 9. Attachments in sendSeat and postUserMessage persist into entry.artifactRefs.
+          sharedLocalWriteLockArbitrator.removeWaitersForRoom(roomId);
           const imageRequest = {
             roomId,
             seatId: editorSeat.seatId,
@@ -4220,11 +4283,23 @@ it.effect(
               },
             ],
           } as const;
-          expect((yield* Effect.flip(service.sendSeat(imageRequest))).code).toBe("conflict");
+          const sendWithAtt = yield* service.sendSeat(imageRequest);
+          expect(sendWithAtt.queued).toBe(true);
           for (const holder of sharedLocalWriteLockArbitrator.listHolders()) {
             for (const run of threadRecords.get(holder.threadId)!.runs) run.status = "completed";
           }
-          const sendWithAtt = yield* service.sendSeat(imageRequest);
+          const released = yield* Deferred.make<void>();
+          observerMilestone = { target: 50, done: released };
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 50,
+            event: {
+              type: "run.updated",
+              threadId: writerAThread,
+              payload: { id: writeARunId, status: "completed" },
+            },
+          });
+          yield* Deferred.await(released);
+          expect(sentCalls.filter((c) => c.text === imageRequest.text)).toHaveLength(1);
 
           expect(sendWithAtt.entry?.artifactRefs).toMatchObject([
             {
@@ -4284,6 +4359,59 @@ it.effect(
           expect(
             CLIENT_GUARDED_RPC_SCOPES[PROJECT_ROOM_WS_METHODS.projectRoomUpdateSeat],
           ).toBeDefined();
+          yield* service.resumeRoom({ roomId });
+          const hold = service.sendSeat({ roomId, seatId: writerASeat.seatId, text: "hold" });
+          const waitForEditor = (text: string) =>
+            service.sendSeat({ roomId, seatId: editorSeat.seatId, clientRequestId: text, text });
+          yield* hold;
+          expect((yield* waitForEditor("refuse-wait")).queued).toBe(true);
+          const run = threadRecords.get(writerAThread)!.runs.at(-1)!;
+          for (const previous of threadRecords.get(writerAThread)!.runs)
+            previous.status = "completed";
+          const doneRefusal = yield* Deferred.make<void>();
+          observerMilestone = { target: 80, done: doneRefusal };
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 80,
+            event: {
+              type: "run.updated",
+              threadId: writerAThread,
+              payload: { id: run.id, status: "completed" },
+            },
+          });
+          yield* Deferred.await(doneRefusal);
+          expect(
+            (yield* store.findEntryByClientRequestId(roomId, "refuse-wait"))?.failedHandles,
+          ).toEqual(["editor"]);
+          expect(yield* store.listOwnerWaits()).toEqual([]);
+          yield* hold;
+          expect((yield* waitForEditor("removed")).queued).toBe(true);
+          yield* service.removeSeat({ roomId, seatId: editorSeat.seatId });
+          expect(
+            (yield* store.findEntryByClientRequestId(roomId, "removed"))?.failedHandles,
+          ).toEqual(["editor"]);
+          expect(yield* store.listOwnerWaits()).toEqual([]);
+          const waitForLead = (text: string) =>
+            service.sendSeat({
+              roomId,
+              seatId: created.room.leadSeatId,
+              clientRequestId: text,
+              text,
+            });
+          expect((yield* waitForLead("archived")).queued).toBe(true);
+          yield* service.archiveRoom({ roomId, archived: true });
+          expect(
+            (yield* store.findEntryByClientRequestId(roomId, "archived"))?.failedHandles,
+          ).toEqual(["lead"]);
+          expect(yield* store.listOwnerWaits()).toEqual([]);
+          yield* service.archiveRoom({ roomId, archived: false });
+          expect((yield* waitForLead("deleted")).queued).toBe(true);
+          db.prepare("DELETE FROM project_rooms WHERE id=?").run(roomId);
+          expect(yield* store.listOwnerWaits()).toEqual([]);
+          expect(
+            sentCalls.filter((c) =>
+              ["refuse-wait", "removed", "archived", "deleted"].includes(c.text),
+            ),
+          ).toEqual([]);
           void writerBSeat;
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       } finally {

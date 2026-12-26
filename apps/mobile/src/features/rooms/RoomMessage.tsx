@@ -151,6 +151,16 @@ export function RoomMessage(props: {
             <AppText className="shrink font-t3-semibold text-foreground">{name}</AppText>
           )}
           <AppText className="text-xs tabular-nums text-foreground-muted">{props.time}</AppText>
+          {item.queuedHandles?.length ? (
+            <AppText>
+              {gt`Queued`} · {item.queuedHandles.join(", ")}
+            </AppText>
+          ) : null}
+          {item.failedHandles?.length ? (
+            <AppText>
+              {gt`Failed`} · {item.failedHandles.join(", ")}
+            </AppText>
+          ) : null}
           {menu}
         </View>
         <View className={owner ? "gap-2 rounded-2xl bg-user-bubble px-3 py-2" : "gap-2"}>

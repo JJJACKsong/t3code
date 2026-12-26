@@ -5,7 +5,6 @@ import {
   roomTransferMessage,
   roomAttachmentLimitMessage,
   roomAttachmentFailure,
-  roomWorkspaceBusy,
   roomProcessHistoryStep,
 } from "@t3tools/client-runtime/room-inbox";
 import { useRoomApprovals } from "../rooms/PendingRoomRequestItem";
@@ -1758,12 +1757,15 @@ function ThreadDetailBody(
             },
           });
           if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+          if (result.value.queued)
+            Dialog.alert(gt`Queued`, activeRoomTarget.name || activeRoomTarget.handle);
+          else if (!result.value.delivered) throw new Error("Missing room delivery receipt");
         },
       )
         .catch((error) => {
           Dialog.alert(
             gt`Direct send failed`,
-            draft.attachments.length || roomWorkspaceBusy(error)
+            draft.attachments.length
               ? messages(roomAttachmentFailure(error))
               : gt`Could not deliver to the target seat. Your draft was kept.`,
           );

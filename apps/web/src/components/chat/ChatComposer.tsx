@@ -317,7 +317,6 @@ import {
   roomAttachmentLimitMessage,
   roomAttachmentLimitExceeded,
   roomAttachmentFailure,
-  roomWorkspaceBusy,
   roomTransferMessage,
   isRoomSending,
   subscribeRoomSends,
@@ -3371,7 +3370,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return true;
         }
         const recipientChoice = roomRecipient.beginSend();
-        const onDirectSendSuccess = () => {
+        const onDirectSendSuccess = (queued: boolean) => {
           const settled = settleRoomSend(composerDraftTarget, clientRequestId);
           if (
             settled &&
@@ -3385,7 +3384,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }
           toastManager.add({
             type: "info",
-            title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
+            title: queued
+              ? gt`Queued`
+              : gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
           });
         };
         const onDirectSendFailure = (failureCause: unknown) => {
@@ -3404,7 +3405,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           toastManager.add({
             type: "error",
             title: m(msg("Failed to send message.")),
-            ...((roomWorkspaceBusy(failureCause) || attempt.payload.length > 0) && retry === attempt
+            ...(attempt.payload.length > 0 && retry === attempt
               ? {
                   description: m(roomAttachmentFailure(failureCause)),
                 }
@@ -3435,8 +3436,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           },
         })
           .then((result) => {
-            if (result._tag === "Success") onDirectSendSuccess();
-            else onDirectSendFailure(squashAtomCommandFailure(result));
+            if (result._tag === "Success") {
+              if (result.value.queued || result.value.delivered)
+                onDirectSendSuccess(Boolean(result.value.queued));
+              else onDirectSendFailure(gt`Failed`);
+            } else onDirectSendFailure(squashAtomCommandFailure(result));
           }, onDirectSendFailure)
           .finally(() => {
             if (progress !== null) toastManager.close(progress);

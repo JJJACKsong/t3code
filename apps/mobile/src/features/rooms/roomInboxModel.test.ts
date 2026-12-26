@@ -1,4 +1,3 @@
-import { roomAttachmentFailure } from "@t3tools/client-runtime/room-inbox";
 import { roomEntryTarget, roomRequestSeat } from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -247,12 +246,4 @@ it("refuses a room approval when only its thread id or seat id matches", () => {
   expect(
     roomRequestSeat({ ...request, threadId: ThreadId.make("different") }, [remote]),
   ).toBeUndefined();
-});
-
-it("explains that a workspace conflict kept the unsent draft", () => {
-  expect(
-    roomAttachmentFailure(new Error("Workspace busy. Retry when the other seat finishes.")),
-  ).toBe(
-    "Another seat is using the workspace. Your message was not sent. Your draft was kept. Try again later.",
-  );
 });

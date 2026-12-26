@@ -242,6 +242,16 @@ function TimelineBubble(props: {
               → {item.toHandles.map((h) => `@${h}`).join(" ")}
             </span>
           ) : null}
+          {item.queuedHandles?.length ? (
+            <span>
+              {gt`Queued`} · {item.queuedHandles.join(", ")}
+            </span>
+          ) : null}
+          {item.failedHandles?.length ? (
+            <span>
+              {gt`Failed`} · {item.failedHandles.join(", ")}
+            </span>
+          ) : null}
           <span className="shrink-0 tabular-nums">
             {formatShortTimestamp(item.createdAt, "locale")}
           </span>

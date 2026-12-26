@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- compare persisted and pending request digests synchronously before delivery.
 import * as NodeCrypto from "node:crypto";
 import {
@@ -543,6 +544,7 @@ export const layer: Layer.Layer<
       readonly freshContext?: boolean | undefined;
       readonly commandId: CommandId;
       readonly messageId: MessageId;
+      readonly wait?: RoomStore.StoredWait;
       readonly dispatchId?: string | undefined;
     }
 
@@ -580,87 +582,169 @@ export const layer: Layer.Layer<
       },
     );
 
-    const drainWriteLockWaiters: Effect.Effect<void, never> = Effect.gen(function* () {
-      while (true) {
-        const nextWaiter = yield* writeLockSemaphore.withPermits(1)(
-          Effect.gen(function* () {
-            const liveHolderSeats = yield* collectLiveLocalHolderSeats();
-            const candidate = writeLocks.takeNextRunnableWaiter({
-              isHolderLive: (h) => liveHolderSeats.has(h.seatId),
-            });
-            if (candidate === null) return null;
-            const payload = candidate.payload as PendingWriteLockPayload;
-            const room = yield* store
-              .getRoom(payload.seat.roomId)
-              .pipe(Effect.orElseSucceed(() => null));
-            if (room === null || room.pausedAt != null || room.archivedAt !== null) {
-              return { skip: true as const };
-            }
-            const acquired = writeLocks.tryAcquire({
-              environmentId: candidate.environmentId,
-              workspacePath: candidate.workspacePath,
-              scopePath: candidate.scopePath,
-              roomId: candidate.roomId,
-              seatId: candidate.seatId,
-              threadId: candidate.threadId,
-              runId: null,
-              nowMs: yield* Clock.currentTimeMillis,
-              isHolderLive: (h) => liveHolderSeats.has(h.seatId),
-            });
-            if (!acquired.acquired) {
-              writeLocks.enqueueWaiter({
-                id: candidate.id,
-                environmentId: candidate.environmentId,
-                workspacePath: candidate.workspacePath,
-                scopePath: candidate.scopePath,
-                roomId: candidate.roomId,
-                seatId: candidate.seatId,
-                threadId: candidate.threadId,
-                nowMs: candidate.enqueuedAtMs,
-                payload,
-              });
-              return null;
-            }
-            return { skip: false as const, waiter: candidate, payload };
-          }),
-        );
-        if (nextWaiter === null) break;
-        if (nextWaiter.skip) continue;
-        const { waiter, payload } = nextWaiter;
-        const sendExit = yield* Effect.exit(
-          threads.sendToThread({
-            projectId: payload.seat.targetProjectId,
-            commandId: payload.commandId,
-            threadId: payload.seat.threadId,
-            messageId: payload.messageId,
-            text: payload.text,
-            attachments: payload.attachments ?? [],
-            mode: payload.mode,
-            ...(payload.freshContext === true ? { freshContext: true } : {}),
-            createdBy: payload.createdBy,
-            creationSource: payload.creationSource,
-          }),
-        );
-        if (Exit.isFailure(sendExit)) {
-          writeLocks.releaseBySeat(waiter.seatId);
-          yield* Effect.logWarning("Failed to dispatch queued local write-lock waiter", {
-            roomId: waiter.roomId,
-            seatId: waiter.seatId,
-            cause: sendExit.cause,
-          });
-          continue;
-        }
-        const dispatchedRunId = extractLocalRunId(sendExit.value);
-        if (dispatchedRunId !== null) {
-          writeLocks.bindRunId(waiter.seatId, dispatchedRunId);
-          if (payload.dispatchId !== undefined) {
-            yield* store
-              .bindDispatchRunId({ id: payload.dispatchId, runId: dispatchedRunId })
-              .pipe(Effect.ignore);
-          }
-        }
-      }
+    const drainGate = yield* Semaphore.make(1);
+    const settleWait = Effect.fn("RoomService.settleWait")(function* (
+      wait: RoomStore.StoredWait,
+      runId: string | null,
+      failed: boolean,
+    ) {
+      yield* store.settleOwnerWait(wait, runId, failed);
+      writeLocks.removeWaiter(wait.id);
+      yield* publishUpdate(wait.roomId);
     });
+    const drainWriteLockWaiters: Effect.Effect<void, never> = drainGate
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const waits = yield* store.listOwnerWaits();
+          const ids = new Set(waits.map((w) => w.id));
+          for (const queued of writeLocks.listWaiters()) {
+            const payload = queued.payload as PendingWriteLockPayload;
+            if (payload.wait && !ids.has(queued.id)) writeLocks.removeWaiter(queued.id);
+          }
+          for (const wait of waits) {
+            // A crash after dispatch but before settling history leaves a durable thread receipt.
+            if (Option.isSome(commandReceiptsOpt)) {
+              const receipt = yield* commandReceiptsOpt.value.getByCommandId(wait.commandId);
+              if (Option.isSome(receipt)) {
+                const accepted =
+                  receipt.value.status === "accepted" && receipt.value.threadId === wait.threadId;
+                const run = accepted
+                  ? (yield* threads.getThreadRecords(wait.threadId, ["runs"], {
+                      runForMessageId: wait.messageId,
+                    })).runs[0]
+                  : undefined;
+                yield* settleWait(wait, run?.id ?? null, !accepted);
+                continue;
+              }
+            }
+            const room = yield* store.getRoom(wait.roomId);
+            const seat = (yield* store.listSeats(wait.roomId)).find(
+              (s) => s.seatId === wait.seatId,
+            );
+            const shell = seat ? yield* threads.getThreadShell(wait.threadId) : null;
+            if (
+              !room ||
+              room.archivedAt ||
+              room.pausedAt ||
+              !seat ||
+              !shell ||
+              shell.archivedAt ||
+              shell.deletedAt
+            ) {
+              yield* settleWait(wait, null, true);
+              continue;
+            }
+            if (writeLocks.listWaiters().some((w) => w.id === wait.id)) continue;
+            const payload: PendingWriteLockPayload = {
+              wait,
+              seat: { ...seat, threadId: wait.threadId },
+              text: wait.text,
+              attachments: wait.attachments,
+              mode: wait.mode,
+              commandId: wait.commandId,
+              messageId: wait.messageId,
+              createdBy: "user",
+              creationSource: "web",
+            };
+            writeLocks.enqueueWaiter({
+              id: wait.id,
+              environmentId: localEnvironmentId,
+              workspacePath: wait.workspacePath,
+              scopePath: seat.writeScopePath,
+              roomId: wait.roomId,
+              seatId: wait.seatId,
+              threadId: wait.threadId,
+              nowMs: yield* Clock.currentTimeMillis,
+              payload,
+            });
+          }
+          while (true) {
+            const nextWaiter = yield* writeLockSemaphore.withPermits(1)(
+              Effect.gen(function* () {
+                const liveHolderSeats = yield* collectLiveLocalHolderSeats();
+                const candidate = writeLocks.takeNextRunnableWaiter({
+                  isHolderLive: (h) => liveHolderSeats.has(h.seatId),
+                });
+                if (candidate === null) return null;
+                const payload = candidate.payload as PendingWriteLockPayload;
+                const room = yield* store
+                  .getRoom(payload.seat.roomId)
+                  .pipe(Effect.orElseSucceed(() => null));
+                if (room === null || room.pausedAt != null || room.archivedAt !== null) {
+                  return { skip: true as const };
+                }
+                const acquired = writeLocks.tryAcquire({
+                  environmentId: candidate.environmentId,
+                  workspacePath: candidate.workspacePath,
+                  scopePath: candidate.scopePath,
+                  roomId: candidate.roomId,
+                  seatId: candidate.seatId,
+                  threadId: candidate.threadId,
+                  runId: null,
+                  nowMs: yield* Clock.currentTimeMillis,
+                  isHolderLive: (h) => liveHolderSeats.has(h.seatId),
+                });
+                if (!acquired.acquired) {
+                  writeLocks.enqueueWaiter({
+                    id: candidate.id,
+                    environmentId: candidate.environmentId,
+                    workspacePath: candidate.workspacePath,
+                    scopePath: candidate.scopePath,
+                    roomId: candidate.roomId,
+                    seatId: candidate.seatId,
+                    threadId: candidate.threadId,
+                    nowMs: candidate.enqueuedAtMs,
+                    payload,
+                  });
+                  return null;
+                }
+                return { skip: false as const, waiter: candidate, payload };
+              }),
+            );
+            if (nextWaiter === null) break;
+            if (nextWaiter.skip) continue;
+            const { waiter, payload } = nextWaiter;
+            const sendExit = yield* Effect.exit(
+              threads.sendToThread({
+                projectId: payload.seat.targetProjectId,
+                commandId: payload.commandId,
+                threadId: payload.seat.threadId,
+                messageId: payload.messageId,
+                text: payload.text,
+                attachments: payload.attachments ?? [],
+                mode: payload.mode,
+                ...(payload.freshContext === true ? { freshContext: true } : {}),
+                createdBy: payload.createdBy,
+                creationSource: payload.creationSource,
+              }),
+            );
+            if (Exit.isFailure(sendExit)) {
+              writeLocks.releaseBySeat(waiter.seatId);
+              if (payload.wait && Cause.hasInterrupts(sendExit.cause)) return;
+              if (payload.wait) yield* settleWait(payload.wait, null, true);
+              yield* Effect.logWarning("Failed to dispatch queued local write-lock waiter", {
+                roomId: waiter.roomId,
+                seatId: waiter.seatId,
+                cause: sendExit.cause,
+              });
+              continue;
+            }
+            const dispatchedRunId = extractLocalRunId(sendExit.value);
+            if (payload.wait) yield* settleWait(payload.wait, dispatchedRunId, false);
+            if (dispatchedRunId !== null) {
+              writeLocks.bindRunId(waiter.seatId, dispatchedRunId);
+              if (payload.dispatchId !== undefined) {
+                yield* store
+                  .bindDispatchRunId({ id: payload.dispatchId, runId: dispatchedRunId })
+                  .pipe(Effect.ignore);
+              }
+            }
+          }
+        }),
+      )
+      .pipe(
+        Effect.catch((cause) => Effect.logWarning("Room write queue recovery failed", { cause })),
+      );
 
     const http = yield* Effect.serviceOption(HttpClient.HttpClient);
     const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
@@ -775,6 +859,7 @@ export const layer: Layer.Layer<
       readonly clientRequestId?: string | undefined;
     }): Effect.fn.Return<
       {
+        readonly waiting?: RoomStore.OwnerWait;
         readonly delivery: "started" | "queued" | "steered" | "restarted";
         readonly runId: string | null;
       },
@@ -948,27 +1033,47 @@ export const layer: Layer.Layer<
           const gate = yield* writeLockSemaphore.withPermits(1)(
             Effect.gen(function* () {
               const liveHolderSeats = yield* collectLiveLocalHolderSeats(input.seat.seatId);
-              const attempt = writeLocks.tryAcquire({
-                environmentId: input.seat.environmentId,
-                workspacePath,
-                scopePath: input.seat.writeScopePath,
-                roomId: input.seat.roomId,
-                seatId: input.seat.seatId,
-                threadId: input.seat.threadId,
-                runId: null,
-                nowMs: yield* Clock.currentTimeMillis,
-                isHolderLive: (h) => liveHolderSeats.has(h.seatId),
-              });
-              if (attempt.acquired) {
+              const behindEarlier =
+                input.beforeDispatch &&
+                (yield* store.listOwnerWaits()).some(
+                  (w) => w.roomId === input.seat.roomId && w.seatId === input.seat.seatId,
+                );
+              const attempt = behindEarlier
+                ? null
+                : writeLocks.tryAcquire({
+                    environmentId: input.seat.environmentId,
+                    workspacePath,
+                    scopePath: input.seat.writeScopePath,
+                    roomId: input.seat.roomId,
+                    seatId: input.seat.seatId,
+                    threadId: input.seat.threadId,
+                    runId: null,
+                    nowMs: yield* Clock.currentTimeMillis,
+                    isHolderLive: (h) => liveHolderSeats.has(h.seatId),
+                  });
+              if (attempt?.acquired) {
                 return { deferred: false as const };
               }
-              // Owner drafts must remain retryable until the thread accepts the message.
-              if (input.beforeDispatch)
-                return yield* new ProjectRoomError({
-                  code: "conflict",
-                  message: "Workspace busy. Retry when the other seat finishes.",
-                });
               const waiterId = yield* nextId("wlock");
+              if (input.beforeDispatch) {
+                const attachments = (input.attachments ?? []).map((a) => ({
+                  ...a,
+                  id: roomAttachmentId(a.id),
+                }));
+                const waiting: RoomStore.OwnerWait = {
+                  id: waiterId,
+                  workspacePath,
+                  seatId: input.seat.seatId,
+                  threadId: input.seat.threadId,
+                  handle: input.seat.handle,
+                  text: input.text,
+                  mode: input.mode,
+                  commandId,
+                  messageId,
+                  attachments,
+                };
+                return { deferred: true as const, waiting };
+              }
               const payload: PendingWriteLockPayload = {
                 seat: input.seat,
                 text: input.text,
@@ -997,6 +1102,7 @@ export const layer: Layer.Layer<
           if (gate.deferred) {
             return {
               delivery: "queued" as const,
+              ...("waiting" in gate ? { waiting: gate.waiting } : {}),
               runId: null,
             };
           }
@@ -2839,6 +2945,9 @@ export const layer: Layer.Layer<
           seatId: input.seatId,
           now,
         });
+        writeLocks.removeWaitersForSeat(input.seatId);
+        writeLocks.releaseBySeat(input.seatId);
+        yield* drainWriteLockWaiters;
         if (target && target.environmentId !== localEnvironmentId) {
           yield* unbindRemoteSeatOnPeer(target);
           remoteSeatCache.delete(target.seatId);
@@ -3060,7 +3169,7 @@ export const layer: Layer.Layer<
     }) {
       const receipt = key ? yield* store.ownerDelivery(room.id, key) : null;
       if (receipt && receipt.digest !== digest) return yield* mismatch();
-      if (receipt?.accepted) return { runId: receipt.runId };
+      if (receipt?.accepted) return { runId: receipt.runId, waiting: undefined };
       const claim = roomLinkClaim();
       const onRefusal = receipt
         ? Effect.void
@@ -3088,7 +3197,8 @@ export const layer: Layer.Layer<
         createdBy: "user",
         creationSource: "web",
       }).pipe(Effect.ensuring(claim.keep));
-      if (key) yield* store.acceptOwnerDelivery(room.id, key, delivered.runId);
+      if (key && !delivered.waiting)
+        yield* store.acceptOwnerDelivery(room.id, key, delivered.runId);
       return delivered;
     });
 
@@ -3213,6 +3323,11 @@ export const layer: Layer.Layer<
       );
       for (const seat of targetSeats) {
         const deliveryId = clientRequestId ? `room_post:${entry.id}:${seat.seatId}` : undefined;
+        if (
+          entry.queuedHandles?.includes(seat.handle) ||
+          entry.failedHandles?.includes(seat.handle)
+        )
+          continue;
         if (wokenHandles.includes(seat.handle)) {
           if (deliveryId) yield* store.finishOwnerDelivery(room.id, deliveryId);
           continue;
@@ -3227,7 +3342,7 @@ export const layer: Layer.Layer<
           clientRequestId: deliveryId,
         }).pipe(
           Effect.catch((cause) => {
-            if (attachments.length) failures.push({ handle: seat.handle, message: cause.message });
+            failures.push({ handle: seat.handle, message: cause.message });
             return Effect.logWarning("Failed to wake room seat from owner message", {
               roomId: room.id,
               handle: seat.handle,
@@ -3239,11 +3354,12 @@ export const layer: Layer.Layer<
           skippedHandles.push(seat.handle);
           continue;
         }
-        wokenHandles.push(seat.handle);
+        if (!delivered.waiting) wokenHandles.push(seat.handle);
         const updated = yield* store.updateEntryWokenHandles({
           entryId: entry.id,
           wokenHandles,
-          deliveryKey: deliveryId,
+          deliveryKey: deliveryId ?? delivered.waiting?.id,
+          waiting: delivered.waiting,
         });
         if (!updated)
           return yield* new ProjectRoomError({
@@ -3252,11 +3368,17 @@ export const layer: Layer.Layer<
           });
         entry = updated;
       }
+      if (entry.queuedHandles?.length) {
+        yield* drainWriteLockWaiters;
+        entry = (yield* store.findEntryById(room.id, entry.id)) ?? entry;
+      }
       yield* publishUpdate(room.id);
       const snapshot = yield* buildSnapshot(room.id);
       return {
         entry,
-        wokenHandles,
+        queuedHandles: entry.queuedHandles,
+        failedHandles: entry.failedHandles,
+        wokenHandles: entry.wokenHandles,
         skippedHandles,
         snapshot,
         ...(failures.length ? { failures } : {}),
@@ -4109,6 +4231,7 @@ export const layer: Layer.Layer<
           now,
         });
         if (input.archived) {
+          yield* drainWriteLockWaiters;
           for (const remoteSeat of remoteSeats) {
             yield* setRemoteSeatBindingActiveOnPeer({ seat: remoteSeat, isActive: false }).pipe(
               Effect.catch((cause) =>
@@ -4175,7 +4298,8 @@ export const layer: Layer.Layer<
             environmentId: seat.environmentId,
             threadId: seat.threadId,
             handle: seat.handle,
-            delivered: true,
+            delivered: existingEntry.wokenHandles.includes(seat.handle),
+            queued: existingEntry.queuedHandles?.includes(seat.handle) ?? false,
             runId: existingEntry.sourceRunId,
             entry: existingEntry,
           };
@@ -4192,38 +4316,49 @@ export const layer: Layer.Layer<
         clientRequestId,
         dispatchMode: input.dispatchMode,
       });
-      const attachmentRefs = retainedRefs(attachments);
       const now = yield* nowIso;
       // Owner direct message resets hop budget and updates lastActiveAt after delivery.
       yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now }).pipe(Effect.ignore);
       yield* store
         .touchSeatLastActive({ roomId: room.id, seatId: seat.seatId, at: now })
         .pipe(Effect.ignore);
-      const entry = yield* store.appendEntry({
-        roomId: room.id,
-        kind: "owner_message",
-        fromHandle: "owner",
-        toHandles: [seat.handle],
-        wokenHandles: [seat.handle],
-        visibility: "private",
-        sourceThreadId: seat.threadId,
-        sourceRunId: delivered.runId as RunId | null,
-        deliveryKey: clientRequestId ? receiptKey : undefined,
-        injectToDelta: false,
-        ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
-        clientRequestId,
-        requestDigest: clientRequestId ? digest : undefined,
-        text: input.text,
-        now,
-      });
-
+      const claim = roomLinkClaim();
+      const entry = yield* Effect.gen(function* () {
+        // A waiting send has no thread side effects yet. Retain its bytes before the
+        // transaction and undo only newly created links if that transaction fails.
+        if (delivered.waiting) yield* prepareAttachments(attachments, claim);
+        const attachmentRefs = retainedRefs(attachments);
+        return yield* store.appendEntry({
+          roomId: room.id,
+          kind: "owner_message",
+          fromHandle: "owner",
+          toHandles: [seat.handle],
+          wokenHandles: delivered.waiting ? [] : [seat.handle],
+          visibility: "private",
+          sourceThreadId: seat.threadId,
+          sourceRunId: delivered.runId as RunId | null,
+          deliveryKey: clientRequestId ? receiptKey : delivered.waiting?.id,
+          waiting: delivered.waiting,
+          injectToDelta: false,
+          ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
+          clientRequestId,
+          requestDigest: clientRequestId ? digest : undefined,
+          text: input.text,
+          now,
+        });
+      }).pipe(
+        Effect.tapError(() => claim.release),
+        Effect.ensuring(claim.keep),
+      );
+      if (delivered.waiting) yield* drainWriteLockWaiters;
       yield* publishUpdate(room.id);
       return {
         seatId: seat.seatId,
         environmentId: seat.environmentId,
         threadId: seat.threadId,
         handle: seat.handle,
-        delivered: true,
+        delivered: !delivered.waiting,
+        queued: Boolean(delivered.waiting),
         runId: delivered.runId,
         entry,
       };
@@ -5080,11 +5215,10 @@ export const layer: Layer.Layer<
                 event.payload.status === "failed" ||
                 event.payload.status === "interrupted")
             ) {
-              writeLocks.releaseByRunId(event.payload.id);
               const postRecords = yield* threads
                 .getThreadRecords(seat.threadId, ["runs"])
                 .pipe(Effect.orElseSucceed(() => null));
-              if (postRecords === null || !postRecords.runs.some(isRunLive)) {
+              if (postRecords !== null && !postRecords.runs.some(isRunLive)) {
                 writeLocks.releaseBySeat(seat.seatId);
               }
               yield* drainWriteLockWaiters;
@@ -5141,6 +5275,36 @@ export const layer: Layer.Layer<
       function* () {
         if (observerFiber !== null || observerStarting) return;
         observerStarting = true;
+        if ((yield* store.listOwnerWaits().pipe(Effect.orElseSucceed(() => []))).length) {
+          for (const room of yield* store.listRooms().pipe(Effect.orElseSucceed(() => []))) {
+            for (const seat of yield* store
+              .listSeats(room.id)
+              .pipe(Effect.orElseSucceed(() => []))) {
+              if (seat.environmentId !== localEnvironmentId || seat.workspaceMode !== "local")
+                continue;
+              const records = yield* threads
+                .getThreadRecords(seat.threadId, ["runs"])
+                .pipe(Effect.orElseSucceed(() => null));
+              const live = records?.runs.find(isRunLive);
+              if (!live) continue;
+              const project = yield* projects
+                .getById(seat.targetProjectId, { includeDeleted: true })
+                .pipe(Effect.orElseSucceed(Option.none));
+              if (Option.isSome(project))
+                writeLocks.acquire({
+                  roomId: room.id,
+                  environmentId: localEnvironmentId,
+                  workspacePath: project.value.workspaceRoot,
+                  scopePath: seat.writeScopePath,
+                  seatId: seat.seatId,
+                  threadId: seat.threadId,
+                  runId: live.id,
+                  nowMs: yield* Clock.currentTimeMillis,
+                });
+            }
+          }
+          yield* drainWriteLockWaiters;
+        }
         yield* reconcileInFlightHandoffs().pipe(Effect.ignore);
         const loop: Effect.Effect<void, never> = Effect.gen(function* () {
           const afterSequence = yield* store
@@ -5159,6 +5323,8 @@ export const layer: Layer.Layer<
         observerFiber = yield* loop.pipe(Effect.forkIn(serviceScope));
         // Periodic remote sync + bounded idle/pending rotation sweep scoped to service lifetime.
         const remoteSyncLoop: Effect.Effect<void, never> = Effect.gen(function* () {
+          if ((yield* store.listOwnerWaits().pipe(Effect.orElseSucceed(() => []))).length)
+            yield* drainWriteLockWaiters;
           const activeRemote = yield* store
             .findActiveRemoteSeats(localEnvironmentId)
             .pipe(Effect.orElseSucceed(() => []));
