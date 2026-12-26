@@ -1450,7 +1450,11 @@ describe("buildThreadFeed", () => {
     const present = (
       rows: ReadonlyArray<ThreadHistoryRow>,
       latestRun: ThreadFeedLatestRun,
-      { expanded = false, toolCallVisibility = "showAll" as ToolCallVisibility } = {},
+      {
+        expanded = false,
+        fullyListed = false,
+        toolCallVisibility = "showAll" as ToolCallVisibility,
+      } = {},
     ) =>
       deriveThreadFeedPresentation(
         buildThreadFeed(rows),
@@ -1460,7 +1464,12 @@ describe("buildThreadFeed", () => {
         latestRun.status === "running" ? startedAt : null,
         false,
         undefined,
-        { toolCallVisibility, revealedMessageId: null, summarizesWork: true },
+        {
+          toolCallVisibility,
+          revealedMessageId: null,
+          summarizesWork: true,
+          fullyListedRunIds: new Set(fullyListed ? [runId] : []),
+        },
       );
     const folds = (rows: ReadonlyArray<ThreadFeedEntry>) =>
       rows.flatMap((row) => (row.type === "run-fold" ? [row] : []));
@@ -1544,13 +1553,80 @@ describe("buildThreadFeed", () => {
           latestRun === settled ? [...items, assistantMessage("2026-06-20T00:00:20.000Z")] : items,
         );
         for (const expanded of [false, true]) {
-          for (const toolCallVisibility of ["showAll", "hideSuccessful"] as const) {
+          for (const toolCallVisibility of ["showAll", "hideSuccessful", "hideAll"] as const) {
             expect(folds(present(rows, latestRun, { expanded, toolCallVisibility }))).toMatchObject(
               [{ expanded, work: { steps: 3, failed: 1 } }],
             );
           }
         }
       }
+    });
+
+    describe.each([
+      ["showAll", 0],
+      ["hideSuccessful", 3],
+      ["hideAll", 4],
+    ] as const)("with the tool call setting %s", (toolCallVisibility, leftOut) => {
+      const thought: OrchestrationV2TurnItem = {
+        ...base("thought", "2026-06-20T00:00:05.000Z", 5),
+        type: "reasoning",
+        text: "Next, the tests",
+        streaming: false,
+      };
+      const work = [step("one"), step("two", "failed"), thought, steer, step("three")];
+      const turns = [
+        [running, [userMessage(), ...work, step("four")]],
+        [
+          settled,
+          [userMessage(), ...work, assistantMessage("2026-06-20T00:00:19.000Z"), step("four")],
+        ],
+      ] as const;
+
+      it("lists the steps it counts, or says how many it leaves out", () => {
+        for (const [latestRun, items] of turns) {
+          const closed = present(rowsOf(items), latestRun, { toolCallVisibility });
+          expect(folds(closed)).toMatchObject([{ work: { steps: 4, failed: 1 } }]);
+          expect(listed(closed)).toEqual([]);
+
+          const open = present(rowsOf(items), latestRun, { toolCallVisibility, expanded: true });
+          const notes = open.flatMap((row) => (row.type === "steps-left-out" ? [row.count] : []));
+          expect(notes).toEqual(leftOut === 0 ? [] : [leftOut]);
+          const steps = listed(open).filter((id) => id !== "thought" && id !== "thinking");
+          expect(steps.length + leftOut).toBe(4);
+          expect(listed(open)).toContain("thought");
+
+          const whole = present(rowsOf(items), latestRun, {
+            toolCallVisibility,
+            expanded: true,
+            fullyListed: true,
+          });
+          expect(listed(whole)).toEqual(
+            expect.arrayContaining(["one", "two", "thought", "three", "four"]),
+          );
+          expect(whole.some((row) => row.type === "steps-left-out")).toBe(false);
+        }
+      });
+
+      it("asks the server for the steps it still holds", () => {
+        const anchor = {
+          ...step("anchor"),
+          deferredWork: { cursor: "old-work", itemCount: 9, lastOrdinal: 9 },
+        };
+        for (const latestRun of [running, settled]) {
+          const items = [
+            userMessage(),
+            anchor,
+            ...(latestRun === settled ? [assistantMessage()] : []),
+          ];
+          for (const expanded of [false, true]) {
+            const rows = present(rowsOf(items), latestRun, { toolCallVisibility, expanded });
+            expect(folds(rows)).toMatchObject([
+              { deferredWorkItemIds: ["anchor"], work: { steps: null } },
+            ]);
+            expect(rows.some((row) => row.type === "steps-left-out")).toBe(false);
+          }
+        }
+      });
     });
 
     it("does not count the stop as a step", () => {

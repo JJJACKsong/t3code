@@ -6735,6 +6735,8 @@
   "5576fbfe6ee82d77": "Läser in trådar…",
   "234faf7d865dd9e7": "Kunde inte söka i trådmeddelanden",
   "de4527462589ccca": ["Inga trådar i ", ["project"]],
+  "0e48674606d05c2f": [["count", "plural", { "one": [["count"], " steg visas inte enligt din inställning"], "other": [["count"], " steg visas inte enligt din inställning"] }]],
+  "a373a555aa9e102a": "Visa",
   "4101f92b3ad7578c": [["count", "plural", { "one": [["count"], " steg"], "other": [["count"], " steg"] }]],
   "e9b143ff56fcc911": [["failed"], " misslyckades"],
   "9225f2e0b4307981": "Arbetar",

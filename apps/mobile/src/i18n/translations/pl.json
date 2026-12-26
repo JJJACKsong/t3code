@@ -7436,6 +7436,8 @@
   "5576fbfe6ee82d77": "Ładowanie wątków…",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątku",
   "de4527462589ccca": ["Brak wątków w ", ["project"]],
+  "0e48674606d05c2f": [["count", "plural", { "few": [["count"], " kroki ukryte przez Twoje ustawienie"], "many": [["count"], " kroków ukrytych przez Twoje ustawienie"], "one": [["count"], " krok ukryty przez Twoje ustawienie"], "other": [["count"], " kroku ukrytego przez Twoje ustawienie"] }]],
+  "a373a555aa9e102a": "Pokaż",
   "4101f92b3ad7578c": [["count", "plural", { "few": [["count"], " kroki"], "many": [["count"], " kroków"], "one": [["count"], " krok"], "other": [["count"], " kroku"] }]],
   "e9b143ff56fcc911": ["nieudane: ", ["failed"]],
   "9225f2e0b4307981": "Pracuje",

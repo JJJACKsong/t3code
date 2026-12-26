@@ -93,6 +93,30 @@ export function ThreadProcessPill(props: {
   );
 }
 
+/** The steps the reader's setting leaves out of the turn opened above, and a way to see them. */
+export function StepsLeftOut(props: { readonly count: number; readonly onShow: () => void }) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const { count } = props;
+  return (
+    <PressMorph
+      backgroundColor="transparent"
+      radius={18}
+      pressedRadius={11}
+      onPress={props.onShow}
+      style={{ alignSelf: "flex-start", maxWidth: "100%" }}
+      contentStyle={{ minHeight: 48, flexDirection: "row", flexWrap: "wrap", columnGap: 6 }}
+    >
+      <PhoneText size={13} inControl color={colors.textMuted} style={{ flexShrink: 1 }}>
+        {gt`${plural({ count }, { one: part`${{ count }} step not shown by your setting`, other: part`${{ count }} steps not shown by your setting` })}`}
+      </PhoneText>
+      <PhoneText size={13} weight="semibold" inControl color={colors.primaryText}>
+        {`· ${gt({ context: "reveal the steps left out of a list" })`Show`}`}
+      </PhoneText>
+    </PressMorph>
+  );
+}
+
 /** Holds the pill's place while the message is on its way. */
 export function PendingProcessPill(props: { readonly children: string }) {
   const colors = usePhoneColors();

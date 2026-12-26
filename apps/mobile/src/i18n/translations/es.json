@@ -6965,6 +6965,8 @@
   "5576fbfe6ee82d77": "Cargando hilos…",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
   "de4527462589ccca": ["No hay hilos en ", ["project"]],
+  "0e48674606d05c2f": [["count", "plural", { "many": [["count"], " pasos ocultos por tu ajuste"], "one": [["count"], " paso oculto por tu ajuste"], "other": [["count"], " pasos ocultos por tu ajuste"] }]],
+  "a373a555aa9e102a": "Mostrar",
   "4101f92b3ad7578c": [["count", "plural", { "one": [["count"], " paso"], "other": [["count"], " pasos"] }]],
   "e9b143ff56fcc911": [["failed"], " con error"],
   "9225f2e0b4307981": "Trabajando",

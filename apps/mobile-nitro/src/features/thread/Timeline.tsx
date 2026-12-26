@@ -2077,6 +2077,8 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
       return <SentMessageEntry itemId={entry.itemId} text={entry.text} />;
+    case "steps-left-out":
+      return null;
     case "viewed-images":
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":

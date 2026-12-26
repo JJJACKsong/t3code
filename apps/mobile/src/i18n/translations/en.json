@@ -6483,6 +6483,8 @@
   "5576fbfe6ee82d77": "Loading threads…",
   "234faf7d865dd9e7": "Couldn't search thread messages",
   "de4527462589ccca": ["No threads in ", ["project"]],
+  "0e48674606d05c2f": [["count", "plural", { "one": [["count"], " step not shown by your setting"], "other": [["count"], " steps not shown by your setting"] }]],
+  "a373a555aa9e102a": "Show",
   "4101f92b3ad7578c": [["count", "plural", { "one": [["count"], " step"], "other": [["count"], " steps"] }]],
   "e9b143ff56fcc911": [["failed"], " failed"],
   "9225f2e0b4307981": "At work",

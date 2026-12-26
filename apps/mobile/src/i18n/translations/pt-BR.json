@@ -6931,6 +6931,8 @@
   "5576fbfe6ee82d77": "Carregando threads…",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
   "de4527462589ccca": ["Nenhuma thread em ", ["project"]],
+  "0e48674606d05c2f": [["count", "plural", { "many": [["count"], " etapas ocultas pela sua configuração"], "one": [["count"], " etapa oculta pela sua configuração"], "other": [["count"], " etapas ocultas pela sua configuração"] }]],
+  "a373a555aa9e102a": "Mostrar",
   "4101f92b3ad7578c": [["count", "plural", { "one": [["count"], " etapa"], "other": [["count"], " etapas"] }]],
   "e9b143ff56fcc911": [["failed"], " com falha"],
   "9225f2e0b4307981": "Trabalhando",

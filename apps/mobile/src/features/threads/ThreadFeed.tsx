@@ -321,6 +321,7 @@ import {
 import {
   expandRunFold,
   INITIAL_RUN_FOLDS,
+  listEveryStep,
   runFoldsAfterLatestRunChange,
   toggleRunFold,
   type RunFolds,
@@ -454,6 +455,7 @@ import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import {
   PendingProcessPill,
   PROCESS_PILL_ROW_HEIGHT,
+  StepsLeftOut,
   ThreadProcessPill,
 } from "./ThreadProcessPill";
 import { useRunFoldToggle } from "./useRunFoldToggle";
@@ -2383,6 +2385,7 @@ function renderFeedEntry(
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
+    readonly onListEveryStep: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
@@ -2596,6 +2599,10 @@ function renderFeedEntry(
         ) : null}
       </View>
     );
+  }
+
+  if (entry.type === "steps-left-out") {
+    return <StepsLeftOut count={entry.count} onShow={() => props.onListEveryStep(entry.runId)} />;
   }
 
   if (entry.type === "viewed-images") {
@@ -3602,7 +3609,7 @@ function ThreadFeedPlaceholder(props: {
 // hooks can't drag this derivation into an uncached scope.
 function useThreadFeedPresentation(
   props: ThreadFeedProps,
-  expandedTurnIds: ReadonlySet<RunId>,
+  runFolds: RunFolds,
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
   phone: boolean,
@@ -3614,7 +3621,7 @@ function useThreadFeedPresentation(
     deriveThreadFeedPresentation(
       props.feed,
       props.latestRun,
-      expandedTurnIds,
+      runFolds.expandedRunIds,
       new Set(
         Object.entries(expandedWorkGroups)
           .filter(([, expanded]) => expanded)
@@ -3631,6 +3638,7 @@ function useThreadFeedPresentation(
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
         summarizesWork: phone,
+        fullyListedRunIds: runFolds.fullyListedRunIds,
       },
       messages,
       locale,
@@ -4725,7 +4733,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const { presentation: basePresentedFeed, failedRunIds } = useThreadFeedPresentation(
     props,
-    expandedTurnIds,
+    runFolds,
     expandedWorkGroups,
     revealedMessageId,
     phone,
@@ -5333,6 +5341,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }));
   };
 
+  const onListEveryStep = (runId: RunId) => {
+    preserveDisclosurePosition(`run-fold:${runId}`);
+    setInteractionState((current) => ({
+      ...current,
+      runFolds: listEveryStep(current.runFolds, runId),
+    }));
+  };
+
   const onPressPreview = useStableCallback((source: FilePreviewSource) => {
     markdownLinkRequest.current?.abort();
     openPreview(markdownLinkScope, { file: source });
@@ -5522,6 +5538,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleToolRow,
             onToggleUserMessage,
             onToggleTurnFold,
+            onListEveryStep,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
             markdownLinkHandlers,
