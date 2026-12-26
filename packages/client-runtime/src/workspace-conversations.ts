@@ -34,6 +34,33 @@ export function threadConversationStanding(
   };
 }
 
+/** How each member of a room is doing, by the key of its thread. */
+export function roomMemberStandings(
+  card: RoomCard,
+  now: string,
+): ReadonlyMap<string, ConversationStanding> {
+  const members = new Map(
+    roomCardSeats(card).map((seat) => [
+      seat.key,
+      seat.thread
+        ? threadConversationStanding(seat.thread, now)
+        : {
+            waits: seatNeedsUser(seat, now),
+            waitingSinceMs: null,
+            running: seat.tone === "working",
+            unseen: seat.tone === "done",
+            activityMs: 0,
+          },
+    ]),
+  );
+  // What they wrote to the room itself has no thread of its own, so its lead stands for it.
+  const lead = members.get(card.lead.key);
+  if (card.unread && lead && ![...members.values()].some(({ unseen }) => unseen)) {
+    members.set(card.lead.key, { ...lead, unseen: true });
+  }
+  return members;
+}
+
 /** A room waits as long as the member that has waited longest. */
 export function roomConversationStanding(card: RoomCard, now: string): ConversationStanding {
   const waiting = roomCardSeats(card).filter((seat) => seatNeedsUser(seat, now));
@@ -51,8 +78,11 @@ export interface WorkspaceConversation {
   readonly key: string;
   readonly workspaceKey: string;
   readonly standing: ConversationStanding;
-  /** Each thread a group of them stands for; a conversation of its own is the only one. */
-  readonly members: ReadonlyArray<ConversationStanding>;
+  /**
+   * The threads it stands for, by `<environment id>:<thread id>`. One that several conversations
+   * stand for, as a room and its listed member do, counts once.
+   */
+  readonly members: ReadonlyMap<string, ConversationStanding>;
   /** Pinned ones lead their workspace, in the order they are given. */
   readonly pinned: boolean;
 }
@@ -68,21 +98,38 @@ export interface WorkspaceSection<T> {
   readonly expanded: boolean;
   /** Empty while collapsed. */
   readonly shown: ReadonlyArray<T>;
-  /** This and the counts below are of threads, however they are grouped. */
+  /** The threads behind the rows that are cut. */
   readonly hidden: number;
   /** Everything is shown because the user asked for it, so it can be cut short again. */
   readonly canShowFewer: boolean;
+  /** Its threads that do not wait for the user, however they are listed; so are the counts below. */
   readonly total: number;
   readonly running: number;
   /** Ended with something the user has not looked at, and not running again. */
   readonly unseen: number;
 }
 
-const countMembers = (
-  conversations: ReadonlyArray<WorkspaceConversation>,
-  counts: (standing: ConversationStanding) => boolean = () => true,
-) =>
-  conversations.reduce((sum, conversation) => sum + conversation.members.filter(counts).length, 0);
+/** Each thread the conversations stand for, once. */
+function membersOf(conversations: ReadonlyArray<WorkspaceConversation>) {
+  const members = new Map<string, ConversationStanding>();
+  for (const conversation of conversations) {
+    for (const [key, standing] of conversation.members) {
+      const known = members.get(key);
+      members.set(
+        key,
+        known
+          ? {
+              ...standing,
+              waits: known.waits || standing.waits,
+              running: known.running || standing.running,
+              unseen: known.unseen || standing.unseen,
+            }
+          : standing,
+      );
+    }
+  }
+  return [...members.values()];
+}
 
 const rankOf = ({ pinned, standing }: WorkspaceConversation) =>
   pinned ? 0 : standing.running || standing.unseen ? 1 : 2;
@@ -155,16 +202,18 @@ export function arrangeWorkspaceConversations<T extends WorkspaceConversation>(i
       const cut = listed.length - brief.length > 1;
       const full = !cut || input.shownInFull.has(key);
       const shown = !expanded ? [] : full ? listed : brief;
+      const inView = new Set(shown);
+      const atRest = membersOf(members).filter((member) => !member.waits);
       return [
         {
           workspaceKey: key,
           expanded,
           shown,
-          hidden: countMembers(listed) - countMembers(shown),
+          hidden: membersOf(listed.filter((member) => !inView.has(member))).length,
           canShowFewer: expanded && cut && full,
-          total: countMembers(listed),
-          running: countMembers(listed, ({ running }) => running),
-          unseen: countMembers(listed, ({ running, unseen }) => unseen && !running),
+          total: atRest.length,
+          running: atRest.filter(({ running }) => running).length,
+          unseen: atRest.filter(({ running, unseen }) => unseen && !running).length,
         },
       ];
     }),

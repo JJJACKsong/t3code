@@ -215,6 +215,44 @@ it.each(["active", "pinned"] as const)(
   },
 );
 
+it("offers a group what fits the threads left in it, once its pinned one waits", () => {
+  const threads = [
+    site("asks", { group, pinnedAt: at(1), hasPendingApprovals: true }),
+    site("one", { group, latestUserMessageAt: at(1) }),
+  ];
+  const built = build(threads, { baseItems: [headingOf(threads, "pinned")] }, null);
+  const listed = built.items.at(-1);
+  if (listed?.type !== "list-group") throw new Error("the group is listed last");
+  const input = { heading: listed.heading, action: "pin", threads, now: at(9) } as const;
+  expect(resolveThreadGroupHeadingAction(input)).toMatchObject({
+    kind: "pin",
+    threads: [{ id: "one" }],
+  });
+});
+
+it("counts each member of a room as a chat, whether or not the list shows them", () => {
+  const runs = {
+    runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
+  };
+  const ended = { status: "completed", completedAt: at(5) } as never;
+  const seen = { latestRun: ended, lastVisitedAt: at(1) };
+  const threads = [app("lead", runs), site("writer", runs), app("alone", seen)];
+  const counts = (showRoomSeats: boolean, of = threads) =>
+    build(of, { showRoomSeats }).items.flatMap((item) =>
+      item.type === "home-workspace"
+        ? [[item.title, item.total, item.running, item.unseen].join(" ")]
+        : [],
+    );
+  expect(counts(false)).toEqual(["APP 3 2 1"]);
+  expect(counts(true)).toEqual(["APP 3 2 1"]);
+  // One that waits is listed apart, and the rest of its room still counts.
+  const asking = threads.map((entry) =>
+    entry.id === "writer" ? site("writer", { hasPendingApprovals: true }) : entry,
+  );
+  expect(counts(false, asking)).toEqual(["APP 2 1 1"]);
+  expect(counts(true, asking)).toEqual(["APP 2 1 1"]);
+});
+
 it("lists a group of several workspaces once, where it moved last, each row with its own", () => {
   const busy = {
     group,
@@ -352,6 +390,30 @@ it("moves a pinned thread among those its workspace shows, past pins of other wo
     "site-1",
     "site-3",
   ]);
+});
+
+it("steps past the next pinned row on screen, over the rest of a group that is not pinned", () => {
+  const pin = (id: string, pinOrderKey: string, more: Partial<EnvironmentThreadShell> = {}) =>
+    site(id, { pinnedAt: at(1), pinOrderKey, ...more });
+  const threads = [
+    pin("first", "b"),
+    pin("asks", "d", { group, hasPendingApprovals: true }),
+    site("one", { group }),
+    pin("last", "h"),
+  ];
+  const rows = build(threads, {}, null).items.filter((item) => item.type === "list-thread");
+  const rowOf = (id: string) => rows.find((row) => row.item.thread.id === id)!;
+  const heading = headingOf(threads.slice(1, 3), "pinned");
+  const built = build(threads, { baseItems: [rowOf("first"), heading, rowOf("last")] }, null);
+  expect(outline(built)).toEqual([
+    "home-waiting",
+    "SITE > asks",
+    "# SITE",
+    "first",
+    "last",
+    "list-group",
+  ]);
+  expect(built.pinnedAmong).toEqual([new Set([`${ENV}:first`, `${ENV}:last`])]);
 });
 
 it("steps past a whole group, also when its first member is listed elsewhere", () => {

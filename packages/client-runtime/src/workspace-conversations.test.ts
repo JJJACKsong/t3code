@@ -29,7 +29,7 @@ const talk = (
     workspaceKey: key.slice(0, key.indexOf("/")),
     pinned,
     standing: whole,
-    members: [whole],
+    members: new Map([[key, whole]]),
   };
 };
 

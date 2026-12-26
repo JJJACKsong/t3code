@@ -9,6 +9,7 @@ import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thr
 import {
   arrangeWorkspaceConversations,
   roomConversationStanding,
+  roomMemberStandings,
   threadConversationStanding,
   type ConversationStanding,
   type WorkspaceConversation,
@@ -46,8 +47,6 @@ interface Conversation extends WorkspaceConversation {
   readonly heading: GroupHeading | null;
   /** The group under the heading has threads of several workspaces, so each row names its own. */
   readonly mixed?: boolean;
-  /** The threads it stands for; those of a closed group have no rows. */
-  readonly threadKeys: ReadonlyArray<string>;
   readonly rows: ReadonlyArray<FramedItem>;
 }
 
@@ -188,23 +187,24 @@ export function buildPhoneChatItems(
   const threadStanding = (thread: EnvironmentThreadShell) =>
     threadConversationStanding(thread, input.now);
   const single = (
-    conversation: Omit<Conversation, "members" | "heading" | "threadKeys"> &
-      Partial<Pick<Conversation, "threadKeys">>,
+    conversation: Omit<Conversation, "members" | "heading"> &
+      Partial<Pick<Conversation, "members">>,
   ): Conversation => ({
-    threadKeys: [],
+    members: new Map([[conversation.key, conversation.standing]]),
     ...conversation,
-    members: [conversation.standing],
     heading: null,
   });
-  const threadConversation = (row: HomeThreadRowItem, pinned = row.item.pinned): Conversation =>
-    single({
+  const threadConversation = (row: HomeThreadRowItem): Conversation => {
+    const standing = threadStanding(row.item.thread);
+    return single({
       key: row.key,
       ...belongs(row.item.thread),
-      standing: threadStanding(row.item.thread),
-      pinned,
-      threadKeys: [threadKey(row.item.thread)],
+      standing,
+      members: new Map([[threadKey(row.item.thread), standing]]),
+      pinned: row.item.pinned,
       rows: [row],
     });
+  };
   /** Rows of a group can be on another machine or in another workspace than where it is listed. */
   const placedIn = (
     conversation: Conversation,
@@ -234,6 +234,7 @@ export function buildPhoneChatItems(
       environmentId: card.environmentId,
       workspaceKey: roomWorkspaceKey(workspaces, card),
       standing: roomConversationStanding(card, input.now),
+      members: roomMemberStandings(card, input.now),
       pinned: false,
       rows: [
         {
@@ -252,26 +253,34 @@ export function buildPhoneChatItems(
     : input.showRoomSeats
       ? listedRoomSeats(cards, input)
       : [];
+  // Members are listed where their room is, so showing them moves nothing between workspaces.
   const seats = shownSeats.map(({ card, seat }): Conversation => {
     const key = `home-seat-thread:${card.key}:${seat.key}`;
+    const workspaceKey = roomWorkspaceKey(workspaces, card);
+    const shared = { key, environmentId: seat.environmentId, workspaceKey, pinned: false };
     if (seat.thread !== null) {
-      return threadConversation(
-        hybridThreadRow(context, {
-          key,
-          thread: seat.thread,
-          isLast: false,
-          cardGroupPosition: "solo",
-          roomTitle: card.title,
-        }),
-        false,
-      );
+      const standing = threadStanding(seat.thread);
+      return single({
+        ...shared,
+        standing,
+        members: new Map([[seat.key, standing]]),
+        mixed: belongs(seat.thread).workspaceKey !== workspaceKey,
+        rows: [
+          hybridThreadRow(context, {
+            key,
+            thread: seat.thread,
+            isLast: false,
+            cardGroupPosition: "solo",
+            roomTitle: card.title,
+          }),
+        ],
+      });
     }
+    const standing = roomMemberStandings(card, input.now).get(seat.key) ?? AT_REST;
     return single({
-      key,
-      environmentId: seat.environmentId,
-      workspaceKey: roomWorkspaceKey(workspaces, card),
-      standing: { ...AT_REST, waits: seat.tone === "attention" },
-      pinned: false,
+      ...shared,
+      standing,
+      members: new Map([[seat.key, standing]]),
       rows: [
         {
           type: "home-room-seat",
@@ -306,6 +315,41 @@ export function buildPhoneChatItems(
         )
       : [],
   );
+  /** The threads still listed under a group's heading decide all it counts, shows and acts on. */
+  const groupConversation = (
+    item: GroupHeading,
+    listed: ReadonlyArray<EnvironmentThreadShell>,
+  ): Conversation => {
+    const { heading } = item;
+    const members = new Map(listed.map((thread) => [threadKey(thread), threadStanding(thread)]));
+    const standing = groupStanding([...members.values()]);
+    const newest = listed.find(
+      (thread) => members.get(threadKey(thread))!.activityMs === standing.activityMs,
+    )!;
+    const pinned = listed.some((thread) => thread.pinnedAt != null);
+    return {
+      key: item.key,
+      ...belongs(newest),
+      standing,
+      members,
+      pinned,
+      heading: {
+        ...item,
+        heading: {
+          ...heading,
+          section: pinned ? "pinned" : heading.section === "pinned" ? "active" : heading.section,
+          count: members.size,
+          threadKeys: [...members.keys()],
+          environmentIds: [...new Set(listed.map((thread) => thread.environmentId))].sort(),
+          onlyListed: true,
+          dot: heading.collapsed ? resolveProjectFolderDot(listed) : null,
+          pullRequestCount: threadGroupPullRequestCount(listed),
+        },
+      },
+      mixed: new Set(listed.map((thread) => belongs(thread).workspaceKey)).size > 1,
+      rows: listed.flatMap((thread) => rowByKey.get(threadKey(thread)) ?? []),
+    };
+  };
   const listedUnderHeading = new Set<string>();
   for (const item of active) {
     if (item.type === "list-pending") {
@@ -319,8 +363,7 @@ export function buildPhoneChatItems(
         }),
       );
     } else if (item.type === "list-group") {
-      const { heading } = item;
-      const members = heading.threadKeys.flatMap((key) => loose.get(key) ?? []);
+      const members = item.heading.threadKeys.flatMap((key) => loose.get(key) ?? []);
       const rest: EnvironmentThreadShell[] = [];
       for (const thread of members) {
         const key = threadKey(thread);
@@ -341,34 +384,7 @@ export function buildPhoneChatItems(
           ),
         );
       }
-      if (rest.length > 0) {
-        const threadKeys = rest.map(threadKey);
-        const standings = rest.map(threadStanding);
-        const standing = groupStanding(standings);
-        const newest = rest[standings.findIndex((s) => s.activityMs === standing.activityMs)]!;
-        threads.push({
-          key: item.key,
-          ...belongs(newest),
-          standing,
-          members: standings,
-          pinned: heading.section === "pinned",
-          heading: {
-            ...item,
-            heading: {
-              ...heading,
-              count: rest.length,
-              threadKeys,
-              environmentIds: [...new Set(rest.map((thread) => thread.environmentId))].sort(),
-              onlyListed: true,
-              dot: heading.collapsed ? resolveProjectFolderDot(rest) : null,
-              pullRequestCount: threadGroupPullRequestCount(rest),
-            },
-          },
-          mixed: new Set(rest.map((thread) => belongs(thread).workspaceKey)).size > 1,
-          threadKeys,
-          rows: rest.flatMap((thread) => rowByKey.get(threadKey(thread)) ?? []),
-        });
-      }
+      if (rest.length > 0) threads.push(groupConversation(item, rest));
     } else if (
       item.type === "list-thread" &&
       !listedUnderHeading.has(threadKey(item.item.thread))
@@ -442,10 +458,11 @@ export function buildPhoneChatItems(
       });
     }
   }
-  const pinnedAmong = sections.flatMap((section) => {
-    const keys = section.shown.flatMap((entry) => (entry.pinned ? entry.threadKeys : []));
-    return keys.length > 1 ? [new Set(keys)] : [];
-  });
+  // A closed group is one place to step past, so its threads count though they have no rows.
+  const pinnedAmong = sections.map(
+    ({ shown }) =>
+      new Set(shown.flatMap((entry) => (entry.pinned ? [...entry.members.keys()] : []))),
+  );
   const moves = computeThreadMoveAvailability({ ...input.pinnedMoves, listed: pinnedAmong });
   return {
     items: withFrames([...items, ...shelves].map(movable(moves)), breaks),
