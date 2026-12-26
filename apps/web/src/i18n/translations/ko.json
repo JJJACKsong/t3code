@@ -12801,7 +12801,6 @@
   "3ef7fcb04ec8612a": "Failed to save room settings",
   "6dbc157d55ae9077": "Failed to save room lead protection",
   "00acb2b283622243": ["Sent to @", ["name"]],
-  "a283f0d03c690caf": "전송 여부를 확인할 수 없습니다. 먼저 대화를 확인하세요. 업로드가 만료되었고 메시지가 도착하지 않았다면 첨부 파일을 삭제한 후 다시 첨부해서 보내세요.",
   "201d23b39a70d0df": "Resume",
   "ca8f891ac99fc33d": ["Actions for task #", ["id"]],
   "8f2d2ae2bd5e7b33": "Direct connection required to start a thread",
@@ -12891,5 +12890,12 @@
   "1fefaf8c42b961a9": "Autosave is paused. Choose which draft to keep.",
   "67abf1d61660dbbf": "Keep this draft",
   "2c9922795e3e9df2": "Load latest draft",
-  "dc87438cef1fe168": "Could not reload this draft. Try again."
+  "dc87438cef1fe168": "Could not reload this draft. Try again.",
+  "6cf35d3676614af7": "이미지당 10 MB, 파일당 50 MB까지 최대 8개를 첨부할 수 있습니다. 더 큰 동영상은 NAS 경로를 공유하세요.",
+  "2f41437b9eb0faea": [["name"], " 님에게 첨부 파일 전송 중…"],
+  "d4d749d88feda68f": "첨부 파일을 보내려면 상대 기기의 T3 Code를 업데이트하세요.",
+  "f0312f5f30aa99ed": "상대 기기가 오프라인입니다. 다시 연결되면 시도하세요.",
+  "95ed84641b6776a0": "첨부 파일을 사용할 수 없습니다. 파일을 다시 선택하세요.",
+  "276d1ac63efe48f5": "업로드하지 못했습니다. 초안은 저장되었습니다. 다시 시도하세요.",
+  "989324efd4d62148": "전송이 확인되지 않았습니다. 다시 시도하세요."
 }

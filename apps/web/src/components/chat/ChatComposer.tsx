@@ -119,6 +119,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { createPortal, flushSync } from "react-dom";
@@ -313,7 +314,12 @@ import {
   roomSendAttempt,
   savedRoomRequest,
   beginRoomSend,
+  roomAttachmentLimitMessage,
+  roomAttachmentLimitExceeded,
+  roomAttachmentFailure,
+  roomTransferMessage,
   isRoomSending,
+  subscribeRoomSends,
   retryAfterRoomMismatch,
   type RoomReply,
 } from "@t3tools/client-runtime/room-inbox";
@@ -880,8 +886,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!resolveRoomDraftConflict(composerDraftTarget, choice))
       toastManager.add({ type: "error", title: gt`Could not reload this draft. Try again.` });
   };
-  const [sendingRoomDrafts, setSendingRoomDrafts] = useState<ReadonlySet<string>>(new Set());
-  const isSendBusy = nativeSendBusy || sendingRoomDrafts.has(composerDraftTargetKey);
+  const sendingRoomDraft = useSyncExternalStore(subscribeRoomSends, () =>
+    isRoomSending(composerDraftTargetKey),
+  );
+  const isSendBusy = nativeSendBusy || sendingRoomDraft;
   const {
     heldRequestIds,
     onDraftChange: onTypingGuardDraftChange,
@@ -3326,6 +3334,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           });
           return true;
         }
+        if (roomAttachmentLimitExceeded(directAttachments)) {
+          toastManager.add({ type: "warning", title: m(roomAttachmentLimitMessage) });
+          return true;
+        }
         const directText = promptRef.current;
         const explicitMode = dispatchMode === "queue" ? "queue" : undefined;
         const messageText = roomRecipient.reply
@@ -3393,7 +3405,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             title: m(msg("Failed to send message.")),
             ...(attempt.payload.length > 0 && retry === attempt
               ? {
-                  description: gt`Delivery is unconfirmed. Check the conversation first. If the upload expired and the message did not arrive, remove the attachment, add it again, and resend.`,
+                  description: m(roomAttachmentFailure(failureCause)),
                 }
               : detailMessage.trim().length > 0
                 ? { description: detailMessage.trim() }
@@ -3403,7 +3415,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Route room direct sends through projectRoom.sendSeat so both local and remote seats
         // (and group-chat sends to @lead) record an owner bubble without duplicating into delta.
 
-        setSendingRoomDrafts((prev) => new Set(prev).add(composerDraftTargetKey));
+        const progress = attempt.payload.length
+          ? toastManager.add({
+              type: "info",
+              timeout: 0,
+              title: m(roomTransferMessage(targetSeat.name || targetSeat.handle)),
+            })
+          : null;
         void sendRoomSeat({
           environmentId,
           input: {
@@ -3420,12 +3438,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             else onDirectSendFailure(squashAtomCommandFailure(result));
           }, onDirectSendFailure)
           .finally(() => {
+            if (progress !== null) toastManager.close(progress);
             finish();
-            setSendingRoomDrafts((prev) => {
-              const next = new Set(prev);
-              next.delete(composerDraftTargetKey);
-              return next;
-            });
           });
         return true;
       }
@@ -4200,6 +4214,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const { addComposerAttachments, stageComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
+      room: Boolean(
+        (roomDirectSend || activeRoomTarget?.isRedirected) &&
+        !activePendingProgress &&
+        !isEditingQueuedMessage,
+      ),
       activeThreadId,
       activePendingProgress,
       activePendingIsResponding,

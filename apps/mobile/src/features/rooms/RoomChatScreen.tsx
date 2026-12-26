@@ -219,6 +219,7 @@ function RoomChat(params: Params) {
                 <Working seat={running[0]} count={running.length} />
               ) : null}
               <RoomChatComposer
+                preview={setPreview}
                 host={host}
                 detail={detail}
                 enabled={

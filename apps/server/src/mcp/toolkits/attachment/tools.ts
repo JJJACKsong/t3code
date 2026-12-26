@@ -1,3 +1,4 @@
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { McpAttachmentInput } from "./input.ts";
 import {
   AgentAttachmentCreateUploadUrlInput,
@@ -41,6 +42,7 @@ const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
   parameters: Schema.Struct({ upload: AgentAttachmentCreateUploadUrlInput }),
   success: Schema.Struct({
     ...AttachmentCreateUploadUrlResult.fields,
+    supportsMode: Schema.optionalKey(Schema.Boolean),
     uploadUrl: Schema.optionalKey(Schema.String),
   }),
 }).annotate(Tool.Destructive, true);
@@ -58,6 +60,10 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   parameters: Schema.Struct({
     threadId: Schema.optional(ThreadId),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+    mode: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
+    sourceAttachmentIds: Schema.optionalKey(
+      Schema.Array(ChatAttachmentId).check(Schema.isMaxLength(8)),
+    ),
     message: Schema.optional(Schema.String.check(Schema.isMaxLength(120000))),
     attachments: Schema.Array(McpAttachmentInput).check(
       Schema.isMinLength(1),

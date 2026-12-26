@@ -6633,7 +6633,6 @@
   "428c8fdbb525bcf9": "Group lead",
   "10f20fe7ed18a8e2": "Cancel reply",
   "844f581f32518746": ["Replying to ", ["name"]],
-  "c4a0edd1d60decf2": "Draft with attachments saved. Open the original thread to send the files.",
   "2e5a4df7cf149f45": "Choose an available recipient.",
   "989324efd4d62148": "Delivery unconfirmed. Retry this message.",
   "420495e182c8f41c": ["Message ", ["name"]],
@@ -7859,9 +7858,6 @@
   "cd1e18fcd0a420ae": "Thread permissions will stay the same.",
   "200b118f02777c45": "Add",
   "5aadc15d957c2b94": "Choose a different seat name.",
-  "1ad1475bad0847e2": "Cannot send attachments directly",
-  "35ac701d15cb678c": "Remote seats do not support direct attachments yet. Open the seat thread to attach files. Your draft was kept.",
-  "3cbea6ee90374b84": "Open the target seat thread to attach files. Your draft was kept.",
   "90cde1674b7fd3a1": "Remote seat offline",
   "5287d48dcf8c4df7": "The target machine is offline. Your draft was kept.",
   "f057928f3c243651": "Direct send failed",
@@ -7908,5 +7904,12 @@
   "16b1573615e31864": "Room paused",
   "34d6677126d7a723": "New agent wakes and workflow starts are blocked until resumed.",
   "5c006dc383c48f24": "Resume room",
-  "b86fa191d6199fc0": "Pause room"
+  "b86fa191d6199fc0": "Pause room",
+  "6cf35d3676614af7": "Images up to 10 MB, files up to 50 MB, and 8 attachments per message. For larger videos, share the NAS location.",
+  "2f41437b9eb0faea": ["Sending attachments to ", ["name"], "…"],
+  "d4d749d88feda68f": "Update T3 Code on the other machine before sending attachments.",
+  "f0312f5f30aa99ed": "The other machine is offline. Try again when it reconnects.",
+  "95ed84641b6776a0": "Attachment unavailable. Choose the file again.",
+  "276d1ac63efe48f5": "Attachment upload failed. Your draft was kept. Try again.",
+  "04cc8c241c47c990": "Wait for attachments to finish uploading, or remove failed uploads."
 }

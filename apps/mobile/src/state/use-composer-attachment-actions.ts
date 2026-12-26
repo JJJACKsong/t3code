@@ -1,3 +1,7 @@
+import {
+  roomAttachmentLimitMessage,
+  roomAttachmentLimitExceeded,
+} from "@t3tools/client-runtime/room-inbox";
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg } from "gt-react-native";
@@ -35,6 +39,7 @@ import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
+  readonly room?: boolean;
   readonly draftKey: string | null;
   readonly serverConfig: ServerConfig | null | undefined;
   readonly locked?: boolean;
@@ -42,6 +47,7 @@ export function useComposerAttachmentActions(props: {
   readonly queuedEditThreadKey?: string | null;
 }) {
   const m = useMessages();
+  const resizeImages = () => (props.room ? false : loadResizeImageAttachments());
   const reservedNames = useRef(new Map<string, Set<string>>());
   const capabilities = props.serverConfig?.environment.capabilities;
   const readEdit = () =>
@@ -58,7 +64,12 @@ export function useComposerAttachmentActions(props: {
     attachments: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ) => {
-    if (signal.aborted) {
+    const over =
+      props.room &&
+      roomAttachmentLimitExceeded(attachments, getComposerDraftSnapshot(key).attachments.length);
+    if (signal.aborted || over) {
+      if (over && !signal.aborted)
+        Dialog.alert(m(msg("Too many attachments")), m(roomAttachmentLimitMessage));
       await Promise.all(
         attachments.flatMap((item) =>
           item.fileUri ? [removePersistedComposerAttachmentFile(item.fileUri)] : [],
@@ -68,7 +79,7 @@ export function useComposerAttachmentActions(props: {
     }
     const edit = readEdit();
     return appendComposerDraftAttachments(key, attachments, {
-      appendReference: true,
+      appendReference: !props.room,
       skipImageReferencesWithoutText: true,
       insertion,
       maxAttachments:
@@ -103,10 +114,11 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerMedia({
+        room: props.room === true,
         existingCount: countAfterSelection(key, insertion),
         source,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
-        resizeImages: await loadResizeImageAttachments(),
+        resizeImages: await resizeImages(),
       });
       report(
         m(msg("Could not attach photo or video")),
@@ -129,9 +141,10 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerFiles({
+        room: props.room === true,
         existingCount: countAfterSelection(key, insertion),
         maxBytes,
-        resizeImages: await loadResizeImageAttachments(),
+        resizeImages: await resizeImages(),
       });
       report(
         m(msg("Could not attach file")),
@@ -148,12 +161,14 @@ export function useComposerAttachmentActions(props: {
     const failureTitle = fileUris.length
       ? m(msg("Could not attach file"))
       : m(msg("Could not paste images"));
+    const room = props.room === true;
     const maxFileBytes = capabilities?.fileAttachments?.maxUploadBytes;
     return withDraftOperation(key, async (signal) => {
       try {
         const images = await convertPastedImagesToAttachments({
+          room,
           uris: uris.filter((uri) => !isPastedFileUri(uri)),
-          resizeImages: await loadResizeImageAttachments(),
+          resizeImages: await resizeImages(),
         });
         const files = await convertPastedFilesToAttachments({
           uris: fileUris,
@@ -210,7 +225,7 @@ export function useComposerAttachmentActions(props: {
       const result = await convertPastedImagesToAttachments({
         uris: [file.uri],
         previewNames: [file.name],
-        resizeImages: await loadResizeImageAttachments(),
+        resizeImages: await resizeImages(),
       }).finally(file.dispose);
       const rejected = await append(key, signal, result.attachments, insertion);
       if (!signal.aborted)

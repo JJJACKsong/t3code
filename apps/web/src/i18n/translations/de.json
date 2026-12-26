@@ -13815,7 +13815,6 @@
   "3ef7fcb04ec8612a": "Failed to save room settings",
   "6dbc157d55ae9077": "Failed to save room lead protection",
   "00acb2b283622243": ["Sent to @", ["name"]],
-  "a283f0d03c690caf": "Die Zustellung ist unbestätigt. Prüfe zuerst den Chat. Falls der Upload abgelaufen ist und die Nachricht nicht ankam, entferne den Anhang, füge ihn erneut hinzu und sende die Nachricht noch einmal.",
   "201d23b39a70d0df": "Resume",
   "ca8f891ac99fc33d": ["Actions for task #", ["id"]],
   "8f2d2ae2bd5e7b33": "Direct connection required to start a thread",
@@ -13905,5 +13904,12 @@
   "1fefaf8c42b961a9": "Autosave is paused. Choose which draft to keep.",
   "67abf1d61660dbbf": "Keep this draft",
   "2c9922795e3e9df2": "Load latest draft",
-  "dc87438cef1fe168": "Could not reload this draft. Try again."
+  "dc87438cef1fe168": "Could not reload this draft. Try again.",
+  "6cf35d3676614af7": "Bis zu 8 Anhänge, je 10 MB pro Bild und 50 MB pro Datei. Bei größeren Videos den NAS-Pfad teilen.",
+  "2f41437b9eb0faea": ["Sende Anhänge an ", ["name"], "…"],
+  "d4d749d88feda68f": "Aktualisiere T3 Code auf dem anderen Gerät, um Anhänge zu senden.",
+  "f0312f5f30aa99ed": "Das andere Gerät ist offline. Versuche es erneut, wenn es wieder online ist.",
+  "95ed84641b6776a0": "Anhang nicht verfügbar. Wähle die Datei erneut aus.",
+  "276d1ac63efe48f5": "Upload fehlgeschlagen. Dein Entwurf bleibt erhalten. Versuche es erneut.",
+  "989324efd4d62148": "Zustellung unbestätigt. Erneut versuchen."
 }

@@ -1,3 +1,8 @@
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ServerConfig from "../config.ts";
+import { createPendingAttachmentId } from "../attachmentStore.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import {
@@ -1453,6 +1458,24 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         limits: PeerMcpClient.PeerCallLimits;
         arguments: Record<string, unknown>;
       }> = [];
+      const attachmentsDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "room-upload-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(attachmentsDir, { recursive: true })),
+      );
+      const received: string[] = [];
+      let failAt = 2;
+      const acceptedUploads = new Set<string>();
+      let supportsMode = false;
+      const http = HttpClient.HttpClient.of({
+        execute: (req: HttpClientRequest.HttpClientRequest) =>
+          Effect.gen(function* () {
+            if (req.body._tag !== "Stream") throw new Error("expected a streaming POST");
+            received.push(
+              Buffer.concat(yield* Stream.runCollect(Stream.orDie(req.body.stream))).toString(),
+            );
+            return { status: received.length === failAt ? 500 : 204, text: Effect.succeed("") };
+          }),
+      } as never);
       const acceptedRemoteIds = new Set<string>();
       let failOwnerSend = false;
       let failRemoteBind = false;
@@ -1650,6 +1673,24 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                     : null,
               };
             }
+            if (input.tool === "t3_attachment_prepare_upload")
+              return {
+                attachmentId: createPendingAttachmentId(),
+                relativeUrl: "/api/attachments/upload/test",
+                expiresAt: 9999999999999,
+                supportsMode,
+              };
+            if (input.tool === "t3_thread_send_attachments") {
+              const id = String(input.arguments.clientRequestId);
+              if (!acceptedUploads.has(id)) {
+                acceptedUploads.add(id);
+                return yield* new ProjectRoomError({
+                  code: "orchestration_error",
+                  message: "response timed out",
+                });
+              }
+              return { runId: "run:attachment", status: "queued" };
+            }
             if (input.tool === "t3_thread_send") {
               if (input.arguments.message === "accepted before timeout") {
                 const id = String(input.arguments.clientRequestId);
@@ -1691,6 +1732,9 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
       const testLayer = RoomService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            NodeFileSystem.layer,
+            Layer.succeed(HttpClient.HttpClient, http),
+            Layer.succeed(ServerConfig.ServerConfig, { attachmentsDir } as never),
             Layer.succeed(RoomStore, hostA.store),
             Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
               getEnvironmentId: Effect.succeed(ENV_A),
@@ -1878,6 +1922,91 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           peerSendsBefore + 2,
         );
 
+        const attachments = (["image", "file"] as const).map((type) => {
+          const id = createPendingAttachmentId();
+          NodeFS.writeFileSync(
+            NodePath.join(attachmentsDir, id + (type === "image" ? ".png" : ".bin")),
+            type,
+          );
+          return {
+            id,
+            type,
+            name: type,
+            mimeType: type === "image" ? "image/png" : "application/octet-stream",
+            sizeBytes: type.length,
+          };
+        });
+        const direct = {
+          roomId,
+          seatId: seatB.seatId,
+          attachments,
+          text: "",
+          dispatchMode: "queue" as const,
+          clientRequestId: "files",
+        };
+        expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upgrade");
+        expect(received).toEqual([]);
+        supportsMode = true;
+        expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upload");
+        expect(received).toEqual(["image", "file"]);
+        expect(peerCalls.some((c) => c.tool === "t3_thread_send_attachments")).toBe(false);
+        failAt = 0;
+        yield* Effect.flip(service.sendSeat(direct));
+        const [first, second] = yield* Effect.all(
+          [service.sendSeat(direct), service.sendSeat(direct)],
+          { concurrency: 2 },
+        );
+        expect(first.entry?.id).toBe(second.entry?.id);
+        expect(first.entry?.artifactRefs?.map((a) => a.label)).toEqual(["image", "file"]);
+        const sends = peerCalls.filter((c) => c.tool === "t3_thread_send_attachments");
+        expect(sends.map((c) => [c.arguments.mode, c.arguments.clientRequestId])).toEqual([
+          ["queue", "files"],
+          ["queue", "files"],
+        ]);
+        expect(sentLocal.length).toBe(localBefore);
+        remoteOnline = false;
+        expect(
+          (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "offline" }))).message,
+        ).toContain("offline");
+        remoteOnline = true;
+        expect(
+          (yield* Effect.flip(
+            service.sendSeat({
+              ...direct,
+              clientRequestId: "limit",
+              attachments: Array(9).fill(attachments[0]),
+            }),
+          )).code,
+        ).toBe("invalid_input");
+        for (const batch of [[attachments[0]!], [attachments[1]!], attachments]) {
+          const key = batch.map((a) => a.type).join("-");
+          const message = {
+            ...direct,
+            attachments: batch,
+            text: "with text",
+            clientRequestId: key,
+          };
+          acceptedUploads.add(key);
+          const remote = yield* service.sendSeat(message);
+          expect(remote.entry?.artifactRefs?.map((a) => a.label)).toEqual(batch.map((a) => a.name));
+          expect(remote.entry?.injectToDelta).toBe(false);
+          const local = yield* service.sendSeat({
+            ...message,
+            seatId: leadSeat.seatId,
+            clientRequestId: "local-" + key,
+          });
+          expect(local.entry?.artifactRefs?.map((a) => a.label)).toEqual(batch.map((a) => a.name));
+        }
+        const broadcast = {
+          roomId,
+          text: "mixed",
+          toHandles: ["remote-b"],
+          clientRequestId: "post-files",
+          attachments,
+        };
+        const failed = yield* service.postUserMessage(broadcast);
+        expect(failed.failures?.[0]?.handle).toBe("remote-b");
+        expect((yield* service.postUserMessage(broadcast)).wokenHandles).toEqual(["remote-b"]);
         const post = {
           roomId,
           text: "retry",

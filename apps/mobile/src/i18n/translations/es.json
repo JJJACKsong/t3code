@@ -7121,7 +7121,6 @@
   "428c8fdbb525bcf9": "Líder del grupo",
   "10f20fe7ed18a8e2": "Cancelar respuesta",
   "844f581f32518746": ["Respondiendo a ", ["name"]],
-  "c4a0edd1d60decf2": "Borrador con adjuntos guardado. Envía los archivos desde el chat original.",
   "2e5a4df7cf149f45": "Elige un destinatario disponible.",
   "989324efd4d62148": "Entrega sin confirmar. Vuelve a intentarlo.",
   "420495e182c8f41c": ["Mensaje para ", ["name"]],
@@ -8293,9 +8292,6 @@
   "174048a87f300060": ["Context · ", ["usage"]],
   "da95ec5a29e3bdb6": ["Context window ", ["usage"], ". Open token analytics."],
   "fc31126e68590897": "Open thread token analytics",
-  "1ad1475bad0847e2": "Cannot send attachments directly",
-  "35ac701d15cb678c": "Remote seats do not support direct attachments yet. Open the seat thread to attach files. Your draft was kept.",
-  "3cbea6ee90374b84": "Open the target seat thread to attach files. Your draft was kept.",
   "90cde1674b7fd3a1": "Remote seat offline",
   "5287d48dcf8c4df7": "The target machine is offline. Your draft was kept.",
   "f057928f3c243651": "Direct send failed",
@@ -8400,5 +8396,12 @@
   "4579ec8c3c4682c8": "Libre, el líder coordina",
   "cd1e18fcd0a420ae": "Los permisos de la conversación no cambiarán.",
   "200b118f02777c45": "Añadir",
-  "5aadc15d957c2b94": "Elige otro nombre para el puesto."
+  "5aadc15d957c2b94": "Elige otro nombre para el puesto.",
+  "6cf35d3676614af7": "Hasta 8 adjuntos, 10 MB por imagen y 50 MB por archivo. Para vídeos más grandes, comparte la ruta del NAS.",
+  "2f41437b9eb0faea": ["Enviando adjuntos a ", ["name"], "…"],
+  "d4d749d88feda68f": "Actualiza T3 Code en el otro equipo para enviar adjuntos.",
+  "f0312f5f30aa99ed": "El otro equipo está sin conexión. Inténtalo cuando se conecte.",
+  "95ed84641b6776a0": "Adjunto no disponible. Vuelve a elegir el archivo.",
+  "276d1ac63efe48f5": "Error al subir el adjunto. Se conservó el borrador. Inténtalo de nuevo.",
+  "04cc8c241c47c990": "Espera a que terminen de subirse los adjuntos o quita las subidas fallidas."
 }

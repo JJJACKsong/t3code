@@ -43,8 +43,18 @@ const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
   });
   // A key identifies one command. Hash the request into its message id before claims replace the upload ids.
   const crypto = yield* Digest.Digest;
+  // A linked retry stages fresh pending ids. Bind its receipt to the original uploads instead.
+  const sourceIds = input.sourceAttachmentIds;
+  if (sourceIds && (scope.client?.linked !== true || sourceIds.length !== input.attachments.length))
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "Only linked transfers may supply one source id per attachment.",
+    });
+  const identity = sourceIds
+    ? input.attachments.map((a, i) => ({ ...a, id: sourceIds[i] }))
+    : input.attachments;
   const bytes = new TextEncoder().encode(
-    stableStringify([commandId, threadId, input.message ?? "", input.attachments]),
+    stableStringify([commandId, threadId, input.message ?? "", identity]),
   );
   const digest = yield* crypto.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable));
   return { commandId, messageId: MessageId.make(`message:mcp:attachments:${Hex.encode(digest)}`) };
@@ -92,9 +102,11 @@ export const layer = McpToolAccess.toLayer(
               McpInvocationContext.pendingUploadOwner(scope),
             );
             const { origin } = scope;
-            return origin === undefined
-              ? result
-              : { ...result, uploadUrl: `${origin}${result.relativeUrl}` };
+            return {
+              ...result,
+              supportsMode: true,
+              ...(origin === undefined ? {} : { uploadUrl: `${origin}${result.relativeUrl}` }),
+            };
           }),
         { linkedCallers: "allowed" },
       ),
@@ -155,7 +167,7 @@ export const layer = McpToolAccess.toLayer(
                 : {}),
               text: input.message ?? "",
               attachments,
-              mode: "auto",
+              mode: input.mode ?? "auto",
               createdBy: "agent",
               creationSource: "mcp",
             }).pipe(

@@ -178,10 +178,12 @@ export function RoomMessage(props: {
               key={JSON.stringify([file.attachmentId, file.path, index])}
               file={file}
               environmentId={
-                seat?.environmentId ??
-                (owner && !item.fromSeatId && !item.sourceEnvironmentId ? props.host : null)
+                owner && file.attachmentId
+                  ? props.host
+                  : (seat?.environmentId ??
+                    (owner && !item.fromSeatId && !item.sourceEnvironmentId ? props.host : null))
               }
-              threadId={source?.threadId ?? null}
+              threadId={owner && file.attachmentId ? null : (source?.threadId ?? null)}
               preview={props.preview}
             />
           ))}

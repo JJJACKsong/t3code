@@ -51,6 +51,10 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
+import {
+  roomAttachmentLimitMessage,
+  roomAttachmentLimitExceeded,
+} from "@t3tools/client-runtime/room-inbox";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
   inheritComposerImageThumbnail,
@@ -83,6 +87,7 @@ export interface LocalFilePathFallbackEntry {
  * their inline chips, folds large pastes into text attachments, and confirms removing a referenced image.
  */
 export function useComposerAttachmentIntake(input: {
+  readonly room?: boolean;
   readonly activeThreadId: ChatComposerProps["activeThreadId"];
   readonly activePendingProgress: PendingUserInputProgress | null;
   readonly activePendingIsResponding: boolean;
@@ -210,6 +215,16 @@ export function useComposerAttachmentIntake(input: {
     // accepted files reserve their attachment slots (as preparing images)
     // before the first await, keeping the total under the limit.
     let reservedCount = countReservedAttachments();
+    if (
+      input.room &&
+      roomAttachmentLimitExceeded(
+        files.map((file) => ({ type: classifyComposerAttachmentFile(file), sizeBytes: file.size })),
+        reservedCount,
+      )
+    ) {
+      toastManager.add({ type: "warning", title: m(roomAttachmentLimitMessage) });
+      return notStaged;
+    }
     // A pick that matches a needs-reattach marker replaces it in the draft, so
     // it must not consume a slot; a draft full of markers would otherwise hit
     // the capacity error before the replacement path could run.
@@ -522,7 +537,7 @@ export function useComposerAttachmentIntake(input: {
       // A rejection must still reach the cleanup below: a leaked
       // placeholder would block sending from this draft for good.
       const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
-        resize: readResizeImageAttachments(),
+        resize: !input.room && readResizeImageAttachments(),
       }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
       if (!result.ok) {
         compressionErrors.set(

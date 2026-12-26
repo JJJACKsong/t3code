@@ -7281,7 +7281,6 @@
   "428c8fdbb525bcf9": "Gruppenleitung",
   "10f20fe7ed18a8e2": "Antwort abbrechen",
   "844f581f32518746": ["Antwort an ", ["name"]],
-  "c4a0edd1d60decf2": "Entwurf mit Anhängen gespeichert. Sende die Dateien im ursprünglichen Chat.",
   "2e5a4df7cf149f45": "Wähle einen verfügbaren Empfänger.",
   "989324efd4d62148": "Zustellung unbestätigt. Erneut versuchen.",
   "420495e182c8f41c": ["Nachricht an ", ["name"]],
@@ -8453,9 +8452,6 @@
   "174048a87f300060": ["Context · ", ["usage"]],
   "da95ec5a29e3bdb6": ["Context window ", ["usage"], ". Open token analytics."],
   "fc31126e68590897": "Open thread token analytics",
-  "1ad1475bad0847e2": "Cannot send attachments directly",
-  "35ac701d15cb678c": "Remote seats do not support direct attachments yet. Open the seat thread to attach files. Your draft was kept.",
-  "3cbea6ee90374b84": "Open the target seat thread to attach files. Your draft was kept.",
   "90cde1674b7fd3a1": "Remote seat offline",
   "5287d48dcf8c4df7": "The target machine is offline. Your draft was kept.",
   "f057928f3c243651": "Direct send failed",
@@ -8560,5 +8556,12 @@
   "4579ec8c3c4682c8": "Frei, die Leitung koordiniert",
   "cd1e18fcd0a420ae": "Die Chatberechtigungen bleiben unverändert.",
   "200b118f02777c45": "Hinzufügen",
-  "5aadc15d957c2b94": "Wähle einen anderen Namen."
+  "5aadc15d957c2b94": "Wähle einen anderen Namen.",
+  "6cf35d3676614af7": "Bis zu 8 Anhänge, je 10 MB pro Bild und 50 MB pro Datei. Bei größeren Videos den NAS-Pfad teilen.",
+  "2f41437b9eb0faea": ["Sende Anhänge an ", ["name"], "…"],
+  "d4d749d88feda68f": "Aktualisiere T3 Code auf dem anderen Gerät, um Anhänge zu senden.",
+  "f0312f5f30aa99ed": "Das andere Gerät ist offline. Versuche es erneut, wenn es wieder online ist.",
+  "95ed84641b6776a0": "Anhang nicht verfügbar. Wähle die Datei erneut aus.",
+  "276d1ac63efe48f5": "Upload fehlgeschlagen. Dein Entwurf bleibt erhalten. Versuche es erneut.",
+  "04cc8c241c47c990": "Warte, bis die Anhänge hochgeladen sind, oder entferne fehlgeschlagene Uploads."
 }
