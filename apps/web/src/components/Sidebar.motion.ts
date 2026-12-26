@@ -2,6 +2,8 @@ const motionTiming = { duration: 150, easing: "ease-out" };
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
+// Within a row of the top, a new first row should come into view rather than land above it.
+const LIST_TOP_SLACK = 40;
 
 type RowPosition = {
   top: number;
@@ -15,6 +17,26 @@ type RowPosition = {
 // place and in at its new one instead of sliding.
 const crossesWorking = (from: RowPosition, to: RowPosition) =>
   from.section !== to.section && (from.section === "working" || to.section === "working");
+
+/** How far the rows on screen moved together, which is what came or went above them. */
+function rowsPushedBy(
+  from: ReadonlyMap<HTMLElement, RowPosition>,
+  to: ReadonlyMap<HTMLElement, RowPosition>,
+  top: number,
+  height: number,
+) {
+  const deltas: number[] = [];
+  for (const [node, position] of from) {
+    const next = to.get(node);
+    if (next && position.height > 0 && position.top + position.height > top) {
+      if (position.top >= top + height) break;
+      deltas.push(next.top - position.top);
+    }
+  }
+  // Rows that came or went between them moved only some, and that shows as motion.
+  const first = deltas[0] ?? 0;
+  return deltas.filter((delta) => delta === first).length * 2 > deltas.length ? first : 0;
+}
 
 function progress(animation: Animation) {
   return animation.playState === "finished"
@@ -155,13 +177,17 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
 
   return {
-    update(animate: boolean) {
-      if (disposed) return;
+    /**
+     * Returns how far it scrolled the list to keep the rows on screen in place while rows above
+     * them came or went.
+     */
+    update(animate: boolean): number {
+      if (disposed) return 0;
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
       if (parent.getClientRects().length === 0) {
         suspend();
-        return;
+        return 0;
       }
       if (released !== null && scroller !== null) {
         // Removing drag-only overflow can clamp the viewport. Keep only the space the release
@@ -209,10 +235,23 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       // A removal near the bottom shrinks the list and the browser clamps scrollTop, moving
       // every row on screen; offsets include that shift so those rows slide instead of jump.
       let shift = 0;
+      let scrolledBy = 0;
       if (scroller !== null) {
         const max = scroller.scrollHeight - scroller.clientHeight;
         if (scrollTop > max && scroller.scrollTop >= max - 1)
           shift = scroller.scrollTop - scrollTop;
+        else if (
+          animate &&
+          released === null &&
+          positions !== null &&
+          scroller.scrollTop >= LIST_TOP_SLACK
+        ) {
+          const before = scroller.scrollTop;
+          const listTop = scroller.getBoundingClientRect().top - parent.getBoundingClientRect().top;
+          scroller.scrollTop += rowsPushedBy(positions, next, listTop, scroller.clientHeight);
+          scrolledBy = scroller.scrollTop - before;
+          shift = scrolledBy;
+        }
       }
       const movedDelta = new Map<HTMLElement, number>();
       const nextOrder = [...next.keys()];
@@ -305,6 +344,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       }
       positions = next;
       if (scroller !== null) scrollTop = scroller.scrollTop;
+      return scrolledBy;
     },
     release(labelHeight: number) {
       suspend();

@@ -58,7 +58,7 @@ function pressMod(key: string): KeyboardEvent {
 
 function selectThread(threadKey: string) {
   useThreadSelectionStore.getState().clearSelection();
-  useThreadSelectionStore.getState().toggleThread(threadKey);
+  useThreadSelectionStore.getState().toggleThread({ rowId: threadKey, threadKey });
 }
 
 describe("chat route commands", () => {
