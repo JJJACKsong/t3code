@@ -74,6 +74,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { roomsEnvironment } from "~/state/rooms";
 import { openApp } from "../../test/openApp";
 import { act, stubGlobal } from "../../test/render";
 
@@ -1723,6 +1724,94 @@ it("sends a seat reply through the real composer after switching to execution de
       .slice(before)
       .some((cmd) => cmd.type === "message.dispatch"),
   ).toBe(false);
+});
+
+it("puts a room away while its lead's thread is archived, and never opens an empty draft for it", async () => {
+  const lead = threadWithHistory("thread-lead", 1);
+  const member = threadWithHistory("thread-member", 1);
+  const seats = [lead, member].map(({ id }, index) => ({
+    seatId: id,
+    handle: id,
+    name: id,
+    role: index === 0 ? "lead" : "seat",
+    state: "idle",
+    environmentId: ENVIRONMENT_ID,
+    threadId: id,
+    workspaceMode: "local",
+  }));
+  const room = {
+    id: "room:lead-gone",
+    projectId: PROJECT_ID,
+    leadThreadId: lead.id,
+    leadSeatId: lead.id,
+    ownerLastReadSeq: 0,
+    pausedAt: null,
+    archivedAt: null,
+    title: "Covers",
+    updatedAt: "2026-03-17T19:12:28.000Z",
+  };
+  const rooms = [
+    {
+      room,
+      leadThreadId: lead.id,
+      ownerUnreadCount: 0,
+      seatThreadIds: seats.map((seat) => seat.threadId),
+      seatThreadRefs: seats,
+      seatSummaries: seats,
+    },
+  ];
+  const detail = {
+    room,
+    seats,
+    pendingRequests: [],
+    latestSeq: 0,
+    ownerUnreadCount: 0,
+    entries: [],
+  };
+  using _room = answerRpc(WS_METHODS.projectRoomSubscribe, (input: { threadId?: string }) =>
+    Stream.concat(
+      Stream.make({
+        type: "snapshot",
+        rooms,
+        detail: input.threadId === undefined ? null : detail,
+        archivedRoom: null,
+      }),
+      Stream.never,
+    ),
+  );
+  using _titles = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, () =>
+    Effect.succeed({ [lead.id]: lead.title }),
+  );
+  using _listed = installFakeEnvironment([lead, member]);
+  await page.viewport(1400, 900);
+  // An earlier test's answer outlives its app for a while.
+  appAtomRegistry.refresh(roomsEnvironment.subscribe({ environmentId: ENVIRONMENT_ID, input: {} }));
+  const memberPath = `/${ENVIRONMENT_ID}/${member.id}`;
+  await using app = await openApp(memberPath);
+  const row = (id: string) => app.container.querySelector(`[data-sidebar-row="${id}"]`);
+  const roomRow = `room:${ENVIRONMENT_ID}:${room.id}`;
+  const memberRow = `${ENVIRONMENT_ID}:${member.id}`;
+  await vi.waitFor(() => expect(row(roomRow)).not.toBeNull());
+  await vi.waitFor(() => expect(row(memberRow)).toBeNull());
+
+  // An old settled lead is only left out of the list, so its room stays.
+  using _settled = installFakeEnvironment([{ ...lead, olderSettled: true }, member]);
+  await act(() => Promise.resolve());
+  await expect.element(page.getByTestId("room-back-to-chat")).toBeVisible();
+  expect(row(roomRow)).not.toBeNull();
+
+  using _archived = installFakeEnvironment([{ ...lead, archived: true }, member]);
+  await vi.waitFor(() => expect(row(memberRow)).not.toBeNull());
+  await vi.waitFor(() => expect(row(roomRow)).toBeNull());
+  await page.getByTestId("room-back-to-chat").click();
+  await expect.element(page.getByText("This room's chat cannot open")).toBeVisible();
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+  expect(page.getByTestId("composer-editor").elements()).toEqual([]);
+
+  using _restored = installFakeEnvironment([lead, member]);
+  await vi.waitFor(() => expect(row(roomRow)).not.toBeNull());
+  await vi.waitFor(() => expect(row(memberRow)).toBeNull());
+  await expect.element(page.getByTestId("room-group-chat-view")).toBeVisible();
 });
 
 it("distinguishes attachment failure reasons without parsing server text", () => {

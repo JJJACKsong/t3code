@@ -177,22 +177,31 @@ describe("v2 thread shell lists", () => {
       registry.set(snapshotAtom(remoteEnvironmentId), destination([]));
       registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: removal });
       expectListed([]);
+      const gone = () =>
+        registry.get(
+          threads.threadGoneAtom({ environmentId: remoteEnvironmentId, threadId: continuationId }),
+        );
+      expect(gone()).toBe(true);
       expect(ids(threads.threadShellsAtom)).toEqual(["thread-left-behind"]);
 
       // Offline, the destination cannot say, so the copy is reachable again.
       registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: removal });
       expectListed(["thread-left-behind"]);
+      expect(gone()).toBeNull();
 
       // A new generation forgets removals: missing from a cut snapshot proves nothing until the
       // continuation's family is read without it.
       registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
       expectListed(["thread-left-behind"]);
+      expect(gone()).toBeNull();
       family([]);
       expectListed([]);
+      expect(gone()).toBe(true);
 
       // Still active below the cut, the conversation keeps its row.
       family([continuation]);
       expectListed(["thread-left-behind"]);
+      expect(gone()).toBe(false);
 
       // Turned off, the destination lists nothing here, so the copy comes back.
       family([]);

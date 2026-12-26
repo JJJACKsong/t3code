@@ -174,7 +174,11 @@ import {
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import type { RoomSeatId } from "@t3tools/contracts/room";
-import { roomsEnvironment, roomSummariesByEnvironmentAtom } from "../state/rooms";
+import {
+  roomsEnvironment,
+  roomSummariesByEnvironmentAtom,
+  roomTitleByLeadKey,
+} from "../state/rooms";
 import { useAtomCommand } from "../state/use-atom-command";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -205,7 +209,9 @@ import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
+  archiveThreadQuestion,
   buildSidebarThreadMenuItems,
+  deleteThreadQuestion,
   canMarkLatestRunUnread,
   joinMenuGroups,
   isThreadTriageAction,
@@ -343,7 +349,6 @@ import { SidebarRoomLinkRow } from "./sidebar/SidebarRoomRows";
 import {
   isSidebarRoomRowId,
   roomThreadSection,
-  roomTitleByLeadKey,
   rowRenameTarget,
   scopeSidebarRooms,
   sidebarRoomRowId,
@@ -3596,7 +3601,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(ledRooms.length > 0
                 ? [
                     "",
-                    gt`The selection includes the lead's thread of these rooms: ${{ rooms: formatConjunctionList(ledRooms, locale, messages) }}. Without it, a room stays, but its chat can never be opened again.`,
+                    gt`The selection includes the lead's thread of these rooms: ${{ rooms: formatConjunctionList(ledRooms, locale, messages) }}. They leave Rooms for good, and their other members return to your thread lists.`,
                   ]
                 : []),
             ].join("\n"),
@@ -3925,15 +3930,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "archive": {
             if (confirmThreadArchive || ledRoom !== undefined) {
               const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(
-                  ledRoom === undefined
-                    ? gt`Archive thread "${{ title: thread.title }}"?`
-                    : [
-                        gt`Archive the lead's thread "${{ title: thread.title }}"?`,
-                        gt`The room "${{ room: ledRoom }}" and its other members stay, but its chat does not open until you restore this thread in Settings → Archive.`,
-                        gt`To put the whole room away, open it and choose Archive room.`,
-                      ].join("\n"),
-                ),
+                api.dialogs.confirm(archiveThreadQuestion(thread.title, ledRoom, messages)),
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
@@ -3961,21 +3958,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "delete": {
             if (confirmThreadDelete || ledRoom !== undefined) {
               const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(
-                  [
-                    ledRoom === undefined
-                      ? gt`Delete thread "${{ title: thread.title }}"?`
-                      : gt`Delete the lead's thread "${{ title: thread.title }}"?`,
-                    gt`This permanently clears conversation history for this thread.`,
-                    ...(ledRoom === undefined
-                      ? []
-                      : [
-                          gt`The room "${{ room: ledRoom }}" and its other members stay, but its chat can never be opened again.`,
-                          gt`To put the whole room away, open it and choose Archive room.`,
-                        ]),
-                  ].join("\n"),
-                  { variant: "destructive" },
-                ),
+                api.dialogs.confirm(deleteThreadQuestion(thread.title, ledRoom, messages), {
+                  variant: "destructive",
+                }),
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }

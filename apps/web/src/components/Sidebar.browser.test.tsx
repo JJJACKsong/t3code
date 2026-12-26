@@ -100,11 +100,27 @@ vi.mock(import("../state/server"), async (original) => {
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
+// Whether the lead's machine says that its thread is gone; null while it cannot say.
+const leadGoneAtom = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock(import("../state/rooms"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const actual = await original();
+  const roomsAtom = Atom.make<ReadonlyMap<EnvironmentId, readonly ProjectRoomSummary[]>>(
+    new Map(),
+  ).pipe(Atom.keepAlive);
+  const threadGoneAtom = Atom.make<boolean | null>(false).pipe(Atom.keepAlive);
+  leadGoneAtom.current = threadGoneAtom;
+  const openable = actual.createOpenableRoomsAtom({
+    roomsAtom,
+    threadGoneAtom: () => threadGoneAtom,
+  });
   return {
-    ...(await original()),
-    roomSummariesByEnvironmentAtom: Atom.make(new Map()).pipe(Atom.keepAlive),
+    ...actual,
+    roomSummariesByEnvironmentAtom: Atom.writable(
+      (get) => get(openable),
+      (ctx, rooms: ReadonlyMap<EnvironmentId, readonly ProjectRoomSummary[]>) =>
+        ctx.set(roomsAtom, rooms),
+    ),
   };
 });
 vi.mock("../commandPaletteBus", () => ({
@@ -1220,12 +1236,14 @@ describe("a thread listed at the top and again in its open project", () => {
 
       const archives = await choose(roomRow, "archive");
       expect(archives).toContain(`Archive the lead's thread "${x.title}"?`);
-      expect(archives).toContain('The room "Covers" and its other members stay');
+      expect(archives).toContain(
+        "Restore this thread in Settings → Archive to bring the room back",
+      );
       const labels = show.mock.calls[0]![0].map((item: { label: string }) => item.label);
       expect(labels.slice(-2)).toEqual(["Archive lead's thread…", "Delete lead's thread…"]);
       const deletes = await choose(roomRow, "delete");
       expect(deletes).toContain(`Delete the lead's thread "${x.title}"?`);
-      expect(deletes).toContain("its chat can never be opened again");
+      expect(deletes).toContain('The room "Covers" leaves Rooms for good');
 
       await list.click(roomRow, [modifier]);
       await list.click(keyOf(c), [modifier]);
@@ -1247,6 +1265,30 @@ describe("a thread listed at the top and again in its open project", () => {
       await list.moveTo(idle);
       await list.release(idle);
       expect(list.settled().toSorted()).toEqual([a.id, b.id].toSorted());
+    });
+
+    it("returns the members to the lists only while the lead's thread is known to be gone", async () => {
+      await using stack = new AsyncDisposableStack();
+      const list = await openRoom(stack);
+      const leadGone = (gone: boolean | null) =>
+        act(() => appAtomRegistry.set(leadGoneAtom.current as never, gone as never));
+      stack.defer(() => void leadGone(false));
+      const membersListed = () => [top(b), keyOf(a), keyOf(b)].map((id) => list.row(id) !== null);
+
+      // The lead's machine went away, which says nothing about the thread.
+      await leadGone(null);
+      expect(list.row(roomRow)).not.toBeNull();
+      expect(membersListed()).toEqual([false, false, false]);
+
+      await leadGone(true);
+      await vi.waitFor(() => expect(list.row(roomRow)).toBeNull());
+      expect(membersListed()).toEqual([true, true, true]);
+
+      await leadGone(null);
+      expect(list.row(roomRow)).toBeNull();
+      await leadGone(false);
+      await vi.waitFor(() => expect(membersListed()).toEqual([false, false, false]));
+      expect(list.row(roomRow)).not.toBeNull();
     });
 
     it("keeps a member out of what its thread group carries and unpins", async () => {
