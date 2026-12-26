@@ -190,6 +190,15 @@ CREATE TABLE IF NOT EXISTS project_room_workflows (
   UNIQUE (room_id, workflow_name, idempotency_key)
 );
 
+CREATE TABLE IF NOT EXISTS project_room_deliveries (
+  room_id TEXT NOT NULL REFERENCES project_rooms(id) ON DELETE CASCADE,
+  delivery_key TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  accepted INTEGER NOT NULL DEFAULT 0,
+  run_id TEXT,
+  PRIMARY KEY(room_id, delivery_key)
+);
+
 CREATE TABLE IF NOT EXISTS project_room_dispatches (
   id TEXT PRIMARY KEY,
   room_id TEXT NOT NULL REFERENCES project_rooms(id) ON DELETE CASCADE,
@@ -833,6 +842,23 @@ export interface RoomStoreShape {
   readonly appendEntryIfAbsent: (
     input: AppendRoomEntryInput & { readonly id: RoomEntryId },
   ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
+  readonly ownerDelivery: (
+    roomId: RoomId,
+    key: string,
+    reserveDigest?: string,
+  ) => Effect.Effect<
+    { digest: string; accepted: number; runId: string | null } | null,
+    ProjectRoomError
+  >;
+  readonly acceptOwnerDelivery: (
+    roomId: RoomId,
+    key: string,
+    runId: string | null,
+  ) => Effect.Effect<void, ProjectRoomError>;
+  readonly finishOwnerDelivery: (
+    roomId: RoomId,
+    key: string,
+  ) => Effect.Effect<void, ProjectRoomError>;
   readonly findEntryByClientRequestId: (
     roomId: RoomId,
     clientRequestId: string,
@@ -2272,6 +2298,35 @@ export function makeRoomStoreFromDatabase(
       });
     },
 
+    ownerDelivery: (roomId, key, digest) =>
+      runSync("ownerDelivery", () => {
+        if (digest !== undefined)
+          db.prepare(
+            "INSERT INTO project_room_deliveries(room_id,delivery_key,digest) VALUES(?,?,?) ON CONFLICT(room_id,delivery_key) DO NOTHING",
+          ).run(roomId, key, digest);
+        return (
+          (db
+            .prepare(
+              "SELECT digest,accepted,run_id AS runId FROM project_room_deliveries WHERE room_id=? AND delivery_key=?",
+            )
+            .get(roomId, key) as
+            | { digest: string; accepted: number; runId: string | null }
+            | undefined) ?? null
+        );
+      }),
+    acceptOwnerDelivery: (roomId, key, runId) =>
+      runSync("acceptOwnerDelivery", () => {
+        db.prepare(
+          "UPDATE project_room_deliveries SET accepted=1,run_id=? WHERE room_id=? AND delivery_key=?",
+        ).run(runId, roomId, key);
+      }),
+    finishOwnerDelivery: (roomId, key) =>
+      runSync("finishOwnerDelivery", () => {
+        db.prepare("DELETE FROM project_room_deliveries WHERE room_id=? AND delivery_key=?").run(
+          roomId,
+          key,
+        );
+      }),
     findEntryByClientRequestId: (roomId, clientRequestId) =>
       runSync("findEntryByClientRequestId", () => {
         const row = db

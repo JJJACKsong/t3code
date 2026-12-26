@@ -215,16 +215,6 @@ export function useComposerAttachmentIntake(input: {
     // accepted files reserve their attachment slots (as preparing images)
     // before the first await, keeping the total under the limit.
     let reservedCount = countReservedAttachments();
-    if (
-      input.room &&
-      roomAttachmentLimitExceeded(
-        files.map((file) => ({ type: classifyComposerAttachmentFile(file), sizeBytes: file.size })),
-        reservedCount,
-      )
-    ) {
-      toastManager.add({ type: "warning", title: m(roomAttachmentLimitMessage) });
-      return notStaged;
-    }
     // A pick that matches a needs-reattach marker replaces it in the draft, so
     // it must not consume a slot; a draft full of markers would otherwise hit
     // the capacity error before the replacement path could run.
@@ -297,6 +287,16 @@ export function useComposerAttachmentIntake(input: {
                 }),
             )
           : undefined;
+      if (
+        input.room &&
+        roomAttachmentLimitExceeded(
+          [{ type: attachmentKind, sizeBytes: file.size }],
+          matchingReattachMarker ? 0 : reservedCount,
+        )
+      ) {
+        toastManager.add({ type: "warning", title: m(roomAttachmentLimitMessage) });
+        return notStaged;
+      }
       let localFallbackPath: string | null = null;
       // A direct route would upload a file past the usual cap; its path avoids the copy. A pick
       // that restores a needs-reattach marker uploads, or the marker would stay broken.

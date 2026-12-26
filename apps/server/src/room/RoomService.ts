@@ -815,6 +815,7 @@ export const layer: Layer.Layer<
                 }),
               })
               .pipe(
+                Effect.timeout("1 minute"),
                 Effect.mapError((cause) =>
                   toOrchestrationError("Cannot prepare attachment upload", cause),
                 ),
@@ -853,6 +854,7 @@ export const layer: Layer.Layer<
               success: Schema.Struct({ runId: Schema.String, status: Schema.String }),
             })
             .pipe(
+              Effect.timeout(input.clientRequestId ? "1 minute" : Duration.infinity),
               Effect.mapError((cause) =>
                 toOrchestrationError("Remote attachment delivery unconfirmed", cause),
               ),
@@ -944,6 +946,12 @@ export const layer: Layer.Layer<
               if (attempt.acquired) {
                 return { deferred: false as const };
               }
+              // An in-memory waiter cannot acknowledge a room upload. The draft owns retries.
+              if (input.attachments?.length)
+                return yield* new ProjectRoomError({
+                  code: "conflict",
+                  message: "Workspace busy. Retry when the other seat finishes.",
+                });
               const waiterId = yield* nextId("wlock");
               const payload: PendingWriteLockPayload = {
                 seat: input.seat,
@@ -2976,15 +2984,6 @@ export const layer: Layer.Layer<
     const ownerRequestKey = (roomId: string, id: string) =>
       `direct:${roomId.length}:${roomId}:${id}`;
     const ownerLocks = new Map<string, { gate: Semaphore.Semaphore; users: number }>();
-    // Hold a confirmed delivery until its room entry is durable, including across a failed write.
-    const pendingReceipts = new Map<string, { runId: string | null; digest: string }>();
-    function rememberReceipt(key: string, digest: string, runId: string | null) {
-      if (pendingReceipts.size >= 512 && !pendingReceipts.has(key)) {
-        const oldest = pendingReceipts.keys().next().value;
-        if (oldest !== undefined) pendingReceipts.delete(oldest);
-      }
-      pendingReceipts.set(key, { runId, digest });
-    }
     function requestDigest(
       target: readonly string[],
       text: string,
@@ -3006,6 +3005,46 @@ export const layer: Layer.Layer<
         requestMismatch: true,
         message: "This request ID belongs to a different room message.",
       });
+    // Reserve the request before dispatch. Until room history is committed, a restart can
+    // replay the same command or reuse its accepted result, but never substitute a new payload.
+    const deliverOwnerMessage = Effect.fn("RoomService.deliverOwnerMessage")(function* ({
+      room,
+      seat,
+      text,
+      attachments,
+      digest,
+      key,
+      clientRequestId,
+      dispatchMode,
+    }: {
+      room: ProjectRoom;
+      seat: ProjectRoomSeat;
+      text: string;
+      attachments: readonly ChatAttachment[];
+      digest: string;
+      key: string | undefined;
+      clientRequestId: string | undefined;
+      dispatchMode?: "auto" | "queue" | undefined;
+    }) {
+      if (key) {
+        const receipt = yield* store.ownerDelivery(room.id, key, digest);
+        if (receipt?.digest !== digest) return yield* mismatch();
+        if (receipt.accepted) return { runId: receipt.runId };
+      }
+      yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
+      const delivered = yield* deliverToSeat({
+        seat,
+        text,
+        attachments,
+        clientRequestId,
+        mode: attachments.length ? "queue" : (dispatchMode ?? (seat.letCook ? "queue" : "auto")),
+        createdBy: "user",
+        creationSource: "web",
+      });
+      if (key) yield* store.acceptOwnerDelivery(room.id, key, delivered.runId);
+      return delivered;
+    });
+
     function serializeOwnerSend<A>(
       effect: Effect.Effect<A, ProjectRoomError>,
       input: ProjectRoomPostMessageInput | ProjectRoomSendSeatInput,
@@ -3050,7 +3089,10 @@ export const layer: Layer.Layer<
 
       // Visibility != Wake: zero broadcast. Only explicit `toHandles` are woken.
       const clientRequestId = input.clientRequestId?.trim() || undefined;
-      if (clientRequestId && pendingReceipts.has(ownerRequestKey(room.id, clientRequestId)))
+      if (
+        clientRequestId &&
+        (yield* store.ownerDelivery(room.id, ownerRequestKey(room.id, clientRequestId)))
+      )
         return yield* mismatch();
       const existing = clientRequestId
         ? yield* store.findEntryByClientRequestId(room.id, clientRequestId)
@@ -3067,23 +3109,31 @@ export const layer: Layer.Layer<
         ...[...requested].sort(),
         ...targetSeats.map((s) => s.seatId).sort(),
       ];
-      const digest = requestDigest(target, input.text, attachmentRefs);
+      const digest = requestDigest(
+        target,
+        input.text,
+        attachmentsToArtifactRefs(input.attachments),
+      );
+      // The first attachment release hashed retained ids instead of upload ids.
+      const retainedDigest = requestDigest(target, input.text, attachmentRefs);
       if (
         existing &&
         (existing.sourceThreadId !== null ||
           existing.visibility !== visibility ||
-          (existing.requestDigest ??
-            requestDigest(
-              [
-                "post",
-                visibility,
-                String(existing.toHandles.length),
-                ...existing.toHandles.map((h) => h.toLowerCase()).sort(),
-                ...targetSeats.map((s) => s.seatId).sort(),
-              ],
-              existing.text,
-              existing.artifactRefs ?? [],
-            )) !== digest)
+          ![digest, retainedDigest].includes(
+            existing.requestDigest ??
+              requestDigest(
+                [
+                  "post",
+                  visibility,
+                  String(existing.toHandles.length),
+                  ...existing.toHandles.map((h) => h.toLowerCase()).sort(),
+                  ...targetSeats.map((s) => s.seatId).sort(),
+                ],
+                existing.text,
+                existing.artifactRefs ?? [],
+              ),
+          ))
       )
         return yield* mismatch();
       if (!existing) yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now });
@@ -3113,33 +3163,28 @@ export const layer: Layer.Layer<
       for (const seat of targetSeats) {
         if (wokenHandles.includes(seat.handle)) continue;
         const deliveryId = clientRequestId ? `room_post:${entry.id}:${seat.seatId}` : undefined;
-        yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
-        const delivered =
-          (deliveryId && pendingReceipts.get(deliveryId)) ||
-          (yield* deliverToSeat({
-            clientRequestId: deliveryId,
-            seat,
-            text: input.text,
-            mode: seat.letCook ? "queue" : "auto",
-            attachments,
-            createdBy: "user",
-            creationSource: "web",
-          }).pipe(
-            Effect.catch((cause) => {
-              if (attachments.length)
-                failures.push({ handle: seat.handle, message: cause.message });
-              return Effect.logWarning("Failed to wake room seat from owner message", {
-                roomId: room.id,
-                handle: seat.handle,
-                cause,
-              }).pipe(Effect.andThen(Effect.succeed(null)));
-            }),
-          ));
+        const delivered = yield* deliverOwnerMessage({
+          room,
+          seat,
+          text: input.text,
+          attachments,
+          digest,
+          key: deliveryId,
+          clientRequestId: deliveryId,
+        }).pipe(
+          Effect.catch((cause) => {
+            if (attachments.length) failures.push({ handle: seat.handle, message: cause.message });
+            return Effect.logWarning("Failed to wake room seat from owner message", {
+              roomId: room.id,
+              handle: seat.handle,
+              cause,
+            }).pipe(Effect.andThen(Effect.succeed(null)));
+          }),
+        );
         if (!delivered) {
           skippedHandles.push(seat.handle);
           continue;
         }
-        if (deliveryId) rememberReceipt(deliveryId, digest, delivered.runId);
         wokenHandles.push(seat.handle);
         const updated = yield* store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles });
         if (!updated)
@@ -3148,7 +3193,7 @@ export const layer: Layer.Layer<
             message: "Room entry disappeared.",
           });
         entry = updated;
-        if (deliveryId) pendingReceipts.delete(deliveryId);
+        if (deliveryId) yield* store.finishOwnerDelivery(room.id, deliveryId);
       }
       yield* publishUpdate(room.id);
       const snapshot = yield* buildSnapshot(room.id);
@@ -4055,8 +4100,6 @@ export const layer: Layer.Layer<
         attachmentsToArtifactRefs(input.attachments),
       );
       const receiptKey = ownerRequestKey(room.id, clientRequestId ?? "");
-      const pending = pendingReceipts.get(receiptKey);
-      if (pending && pending.digest !== digest) return yield* mismatch();
       if (clientRequestId) {
         const existingEntry = yield* store.findEntryByClientRequestId(room.id, clientRequestId);
         if (existingEntry) {
@@ -4082,21 +4125,16 @@ export const layer: Layer.Layer<
       }
       const remote = seat.environmentId !== localEnvironmentId;
       const attachments = yield* prepareAttachments(input.attachments, !remote);
-      // Check idle/cross-day rotation BEFORE updating `lastActiveAt`.
-      yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
-      const dispatchMode = input.dispatchMode ?? (seat.letCook ? "queue" : "auto");
-      const delivered =
-        pending ??
-        (yield* deliverToSeat({
-          seat,
-          text: input.text,
-          mode: dispatchMode,
-          attachments,
-          createdBy: "user",
-          creationSource: "web",
-          ...(clientRequestId === undefined ? {} : { clientRequestId }),
-        }));
-      if (clientRequestId) rememberReceipt(receiptKey, digest, delivered.runId);
+      const delivered = yield* deliverOwnerMessage({
+        room,
+        seat,
+        text: input.text,
+        attachments,
+        digest,
+        key: clientRequestId ? receiptKey : undefined,
+        clientRequestId,
+        dispatchMode: input.dispatchMode,
+      });
       const attachmentRefs = attachmentsToArtifactRefs(
         remote ? yield* prepareAttachments(input.attachments) : attachments,
       );
@@ -4122,7 +4160,7 @@ export const layer: Layer.Layer<
         text: input.text,
         now,
       });
-      pendingReceipts.delete(receiptKey);
+      if (clientRequestId) yield* store.finishOwnerDelivery(room.id, receiptKey);
       yield* publishUpdate(room.id);
       return {
         seatId: seat.seatId,

@@ -1941,7 +1941,6 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           seatId: seatB.seatId,
           attachments,
           text: "",
-          dispatchMode: "queue" as const,
           clientRequestId: "files",
         };
         expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upgrade");
@@ -2005,8 +2004,43 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           attachments,
         };
         const failed = yield* service.postUserMessage(broadcast);
+        const historicalDigest = (prefix: string) =>
+          Effect.promise(async () => {
+            const request = JSON.stringify([
+              ["post", "room", "1", "remote-b", seatB.seatId],
+              "mixed",
+              attachments.map((a) => [
+                a.id.replace("pending-", prefix),
+                a.name,
+                a.mimeType,
+                a.sizeBytes,
+                a.type,
+              ]),
+            ]);
+            return Buffer.from(
+              await crypto.subtle.digest("SHA-256", new TextEncoder().encode(request)),
+            ).toString("hex");
+          });
+        const legacyDigest = yield* historicalDigest("pending-");
+        const stored = yield* hostA.store.findEntryByClientRequestId(roomId, "post-files");
+        expect(stored?.requestDigest).toBe(legacyDigest);
+        hostA.db
+          .prepare(
+            "UPDATE project_room_entries SET request_digest=? WHERE client_request_id='post-files'",
+          )
+          .run(legacyDigest);
+        expect(
+          peerCalls.filter((c) => c.tool === "t3_thread_send_attachments").at(-1)?.arguments.mode,
+        ).toBe("queue");
         expect(failed.failures?.[0]?.handle).toBe("remote-b");
         expect((yield* service.postUserMessage(broadcast)).wokenHandles).toEqual(["remote-b"]);
+        const retainedDigest = yield* historicalDigest("room-");
+        hostA.db
+          .prepare(
+            "UPDATE project_room_entries SET request_digest=? WHERE client_request_id='post-files'",
+          )
+          .run(retainedDigest);
+        expect((yield* service.postUserMessage(broadcast)).entry.id).toBe(failed.entry.id);
         const post = {
           roomId,
           text: "retry",
@@ -2842,6 +2876,7 @@ it.effect(
       const threadRecords = new Map<ThreadId, any>();
       const sentCalls: Array<{
         threadId: ThreadId;
+        mode: string;
         commandId: string;
         messageId: string;
         text: string;
@@ -2918,6 +2953,7 @@ it.effect(
               sendToThread: (input: any) => {
                 const runId = RunId.make(`run:adv-${++nextRunNum}`);
                 sentCalls.push({
+                  mode: input.mode,
                   threadId: input.threadId,
                   commandId: String(input.commandId),
                   messageId: String(input.messageId),
@@ -3098,6 +3134,50 @@ it.effect(
               mimeType: "image/png",
             },
           ];
+          const rebuild = () =>
+            Effect.map(Layer.build(Layer.fresh(testLayer)), (ctx) =>
+              Context.get(ctx, RoomService.RoomService),
+            );
+          const local = {
+            ...interrupted,
+            attachments,
+            clientRequestId: "local-files",
+            text: "local files",
+          };
+          db.exec(
+            "CREATE TEMP TRIGGER fail_local BEFORE INSERT ON project_room_entries WHEN NEW.client_request_id='local-files' BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+          );
+          yield* Effect.flip(service.sendSeat(local));
+          db.exec("DROP TRIGGER fail_local");
+          const restarted = yield* rebuild();
+          const changed = yield* Effect.result(
+            restarted.sendSeat({
+              ...local,
+              attachments: [{ ...attachments[0]!, id: "att_img_2" }],
+            }),
+          );
+          expect(changed).toMatchObject({ _tag: "Failure", failure: { requestMismatch: true } });
+          expect(sentCalls.filter((c) => c.text === local.text).map((c) => c.mode)).toEqual([
+            "queue",
+          ]);
+          const waiting = {
+            ...local,
+            seatId: leadSeat.seatId,
+            clientRequestId: "waiting",
+            text: "waiting",
+          };
+          const blocked = yield* Effect.result(restarted.sendSeat(waiting));
+          expect(blocked).toMatchObject({ _tag: "Failure", failure: { code: "conflict" } });
+          expect(yield* store.findEntryByClientRequestId(roomId, "waiting")).toBeNull();
+          sharedLocalWriteLockArbitrator.clear();
+          const afterRestart = yield* rebuild();
+          yield* afterRestart.sendSeat(waiting);
+          expect(sentCalls.filter((c) => c.text === "waiting").map((c) => c.mode)).toEqual([
+            "queue",
+          ]);
+          sharedLocalWriteLockArbitrator.clear();
+          yield* afterRestart.sendSeat(local);
+          expect(sentCalls.filter((c) => c.text === local.text)).toHaveLength(1);
           for (const change of [
             { text: "changed" },
             { attachments },
@@ -4018,7 +4098,7 @@ it.effect(
           expect(Exit.isFailure(staleWbExit)).toBe(true);
 
           // 9. Attachments in sendSeat and postUserMessage persist into entry.artifactRefs.
-          const sendWithAtt = yield* service.sendSeat({
+          const imageRequest = {
             roomId,
             seatId: editorSeat.seatId,
             text: "请看这张参考图",
@@ -4031,7 +4111,13 @@ it.effect(
                 sizeBytes: 1234,
               },
             ],
-          });
+          } as const;
+          expect((yield* Effect.flip(service.sendSeat(imageRequest))).code).toBe("conflict");
+          for (const holder of sharedLocalWriteLockArbitrator.listHolders()) {
+            for (const run of threadRecords.get(holder.threadId)!.runs) run.status = "completed";
+          }
+          const sendWithAtt = yield* service.sendSeat(imageRequest);
+
           expect(sendWithAtt.entry?.artifactRefs).toMatchObject([
             {
               label: "cover.png",
