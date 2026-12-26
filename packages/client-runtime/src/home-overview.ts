@@ -19,11 +19,12 @@ import {
   resolveThreadWorkingStartedAt,
   type EnvironmentThreadShell,
 } from "./state/models.ts";
-import type {
-  ChildThreadApproval,
-  PendingThreadRequests,
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
+import {
+  answerHoldsText,
+  type ChildThreadApproval,
+  type PendingThreadRequests,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
 } from "./state/threadRequests.ts";
 import { isThreadPlanReady } from "./state/threadInbox.ts";
 import { effectiveSnoozed, hasUnseenRunFailure } from "./state/threadSettled.ts";
@@ -413,9 +414,7 @@ export function homeReplyArrived(
   const request = runtimeRequests.find((item) => item.id === requestId);
   const taken =
     reply.questionId === null ? request?.feedback : request?.answers?.[reply.questionId];
-  return (Array.isArray(taken) ? taken : [taken]).some(
-    (item) => typeof item === "string" && item.trim() === reply.text.trim(),
-  );
+  return answerHoldsText(taken, reply.text);
 }
 
 /**

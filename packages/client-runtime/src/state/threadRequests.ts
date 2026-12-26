@@ -487,14 +487,22 @@ export interface ThreadRequestsResolved {
 
 export type ThreadUserInputAnswers = NonNullable<OrchestrationV2RuntimeRequest["answers"]>;
 
-/** Whether a question took these very answers, and not some given elsewhere. */
-export function tookSentAnswers(
-  sent: ThreadUserInputAnswers,
-  taken: ThreadUserInputAnswers,
-): boolean {
-  return Object.entries(sent).every(
-    ([questionId, answer]) => JSON.stringify(taken[questionId]) === JSON.stringify(answer),
+type TakenAnswer = ThreadUserInputAnswers[string] | undefined;
+
+/** Whether what a closed request took holds this very text. */
+export function answerHoldsText(taken: TakenAnswer, text: string): boolean {
+  return (Array.isArray(taken) ? taken : [taken]).some(
+    (item) => typeof item === "string" && item.trim() === text.trim(),
   );
+}
+
+/**
+ * What a closed request never got of a text typed for it: only what was added after `sent` went
+ * out, when it took that, and the whole text when it took something else or nothing.
+ */
+export function textNotTaken(text: string, sent: string | undefined, taken: TakenAnswer): string {
+  const went = sent ?? text;
+  return answerHoldsText(taken, went) ? textAddedSince(went, text) : text;
 }
 
 const threadRequestsResolvedListeners = new Set<(event: ThreadRequestsResolved) => void>();

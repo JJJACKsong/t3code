@@ -890,6 +890,43 @@ it.each(["decline", "answer"] as const)(
   },
 );
 
+describe.each(ORDERS)("an answer sent from the conversation, once %s", (_, last) => {
+  const send = async () => {
+    await open(ACTIONS.answer.start);
+    world.announcesLast = last;
+    let land = (_reply: Reply) => {};
+    world.replies = [new Promise<string>((resolve) => (land = resolve))];
+    app.typeInConversation("words");
+    const outcome = ACTIONS.answer.press(app.card()!);
+    await vi.waitFor(() => expect(world.replies).toEqual([]));
+    return { land, outcome };
+  };
+
+  it.each([
+    ["words", "nowhere"],
+    ["words and more", "chat: and more"],
+    ["something else", "chat: something else"],
+  ])("arrived without the phone knowing, then became %j", async (text, left) => {
+    const { land, outcome } = await send();
+    land("lost");
+    expect(await outcome).toBe("failed");
+    app.typeInConversation(text);
+    connection(true);
+    await becomes([[ACTIONS.answer.sends], "nothing", left]);
+  });
+
+  it("keeps what is written while it is on its way, and after it was accepted", async () => {
+    const { land, outcome } = await send();
+    app.typeInConversation("words and more");
+    land("late");
+    expect(await outcome).toBe("sent");
+    expect(app.text()).toBe("chat: and more");
+    app.typeInConversation("one more thing");
+    world.publish();
+    await becomes([[ACTIONS.answer.sends], "nothing", "chat: and more\n\none more thing"]);
+  });
+});
+
 describe("a question answered from the message box of its conversation", () => {
   const send = async () => {
     await open(ACTIONS.answer.start);

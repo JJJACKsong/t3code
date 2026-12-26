@@ -13,6 +13,7 @@ import {
   moveQuestionAttachmentsToThread,
   resolveQuestionImagePreparations,
 } from "./question-attachment-preparation";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   clearComposerDraft,
@@ -48,12 +49,9 @@ import {
   appendUnsentAnswers,
   displacedCustomAnswer,
   onThreadRequestsResolved,
-  pruneResolvedUserInputDrafts,
   questionAnswerModel,
-  resolvedQuestionDraftKeys,
   seedUserInputDraftAnswers,
-  tookSentAnswers,
-  unsentCustomAnswers,
+  textNotTaken,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
 import * as Atom from "effect/reactivity/Atom";
@@ -121,169 +119,134 @@ export function setUserInputDraftCustomAnswer(
   });
 }
 
-/** Drops a thread's answer and attachment drafts for every request outside `pendingRequestIds`. */
-function pruneResolvedRequestDrafts(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  pendingRequestIds: ReadonlyArray<RuntimeRequestId>,
-  unansweredRequestIds: ReadonlyArray<RuntimeRequestId> = [],
-): void {
-  const drafts = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
-  const prunedDrafts = pruneResolvedUserInputDrafts(
-    drafts,
-    environmentId,
-    threadId,
-    pendingRequestIds,
-  );
-  if (prunedDrafts !== drafts) appAtomRegistry.set(userInputDraftsByRequestKeyAtom, prunedDrafts);
-
-  const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
-  const attachmentDrafts = appAtomRegistry.get(questionAttachmentDraftsAtom(prefix));
-  const counts = { ...appAtomRegistry.get(questionAttachmentPreparationAtom) };
-  let changed = false;
-  const resolved = resolvedQuestionDraftKeys(
-    new Set([...Object.keys(attachmentDrafts), ...Object.keys(counts)]),
-    prefix,
-    pendingRequestIds,
-  );
-  const discard = new Set(resolvedQuestionDraftKeys(resolved, prefix, unansweredRequestIds));
-  const threadKey = scopedThreadKey(environmentId, threadId);
-  for (const key of resolved) {
-    resolveQuestionImagePreparations(key, discard.has(key) ? null : threadKey);
-    if (attachmentDrafts[key]) clearComposerDraft(key);
-    if (key in counts) {
-      delete counts[key];
-      changed = true;
-    }
-  }
-  if (changed) appAtomRegistry.set(questionAttachmentPreparationAtom, counts);
-}
-
-/** Answers already moved to their thread's draft, for a reply that is still open on the phone home. */
-export const returnedUserInputDrafts = new Map<
-  string,
-  Record<string, PendingUserInputDraftAnswer>
->();
-
-/**
- * A question closed by Stop, a provider timeout or a dismissal never sent
- * its typed answers or attachments, so they move to the thread's own draft before pruning.
- */
-function returnUnsentAnswersToThreadDraft(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  unansweredRequestIds: ReadonlyArray<RuntimeRequestId>,
-): void {
-  if (unansweredRequestIds.length === 0) return;
-  const threadKey = scopedThreadKey(environmentId, threadId);
-  const answers = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
-  for (const requestId of unansweredRequestIds) {
-    const key = userInputDraftKey(environmentId, threadId, requestId);
-    if (answers[key]) returnedUserInputDrafts.set(key, answers[key]);
-  }
-  const unsentAnswers = unsentCustomAnswers(answers, environmentId, threadId, unansweredRequestIds);
-  if (unsentAnswers.length > 0) {
-    setComposerDraftText(
-      threadKey,
-      appendUnsentAnswers(getComposerDraftSnapshot(threadKey).text, unsentAnswers),
-    );
-  }
-
-  const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
-  const drafts = appAtomRegistry.get(questionAttachmentDraftsAtom(prefix));
-  const otherRequestKeys = new Set(
-    resolvedQuestionDraftKeys(Object.keys(drafts), prefix, unansweredRequestIds),
-  );
-  const attachments = Object.entries(drafts).flatMap(([key, draft]) =>
-    otherRequestKeys.has(key) ? [] : draft.attachments,
-  );
-  appendUnsentQuestionAttachments(threadKey, attachments);
-}
+/** What was moved to a thread's draft, for a reply that is still open on the phone home. */
+export const returnedUserInputTexts = new Map<string, Readonly<Record<string, string>>>();
 
 type AskingThread = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type AskedQuestions = Pick<ThreadPendingUserInput, "requestId" | "questions">;
 
+/** What went out to a question, so what was written since is told from it. */
 interface SentAnswers {
   readonly answers: ThreadUserInputAnswers;
+  readonly texts: Readonly<Record<string, string>>;
+  readonly attachmentIds: ReadonlySet<string>;
   inFlight: boolean;
   /** Set once the question closed while the answers were on their way: what it took, if any. */
   closed?: { readonly taken: ThreadUserInputAnswers | undefined };
 }
 
-/** What this device answered, so text the question never took is told from text it did. */
 const sentAnswers = new Map<string, SentAnswers>();
 
-/** The thread's requests that hold typed answers or attachments. */
-function draftedRequestIds(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-): ReadonlyArray<RuntimeRequestId> {
-  const answers = Object.keys(appAtomRegistry.get(userInputDraftsByRequestKeyAtom)).flatMap(
-    (key) => {
-      const [environment, thread, requestId] = JSON.parse(key) as [string, string, string];
-      return environment === environmentId && thread === threadId ? [requestId] : [];
-    },
-  );
+/** The thread's questions that hold attachments, or images still being prepared. */
+function attachedQuestions({ environmentId, threadId }: AskingThread) {
   const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
-  const attachments = [
-    ...Object.keys(appAtomRegistry.get(questionAttachmentDraftsAtom(prefix))),
-    ...Object.keys(appAtomRegistry.get(questionAttachmentPreparationAtom)),
-  ].flatMap((key) =>
-    key.startsWith(prefix)
-      ? [(JSON.parse(decodeURIComponent(key.slice(prefix.length))) as [string, string])[0]]
-      : [],
+  const drafts = appAtomRegistry.get(questionAttachmentDraftsAtom(prefix));
+  const preparing = Object.keys(appAtomRegistry.get(questionAttachmentPreparationAtom)).filter(
+    (key) => key.startsWith(prefix),
   );
-  return [...new Set([...answers, ...attachments])].map((id) => RuntimeRequestId.make(id));
+  return [...new Set([...Object.keys(drafts), ...preparing])].map((key) => {
+    const [requestId, questionId] = JSON.parse(decodeURIComponent(key.slice(prefix.length))) as [
+      string,
+      string,
+    ];
+    return { key, requestId, questionId, attachments: drafts[key]?.attachments };
+  });
 }
 
-const wereTaken = (sent: SentAnswers | undefined, taken: ThreadUserInputAnswers | undefined) =>
-  sent !== undefined && taken !== undefined && tookSentAnswers(sent.answers, taken);
+const requestIdsOf = (keys: Iterable<string>, { environmentId, threadId }: AskingThread) =>
+  [...keys].flatMap((key) => {
+    const [environment, thread, requestId] = JSON.parse(key) as [string, string, string];
+    return environment === environmentId && thread === threadId ? [requestId] : [];
+  });
+
+/**
+ * Ends the drafts of closed questions. What a question never took moves to the thread's own draft:
+ * it was stopped, answered elsewhere, or written on after its answer went out.
+ */
+function endQuestionDrafts(
+  thread: AskingThread,
+  closed: ReadonlyMap<string, ThreadUserInputAnswers | undefined>,
+): void {
+  if (closed.size === 0) return;
+  const { environmentId, threadId } = thread;
+  const threadKey = scopedThreadKey(environmentId, threadId);
+  const drafts = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
+  const attached = attachedQuestions(thread).filter(({ requestId }) => closed.has(requestId));
+  const keys = new Set<string>();
+  const texts: string[] = [];
+  const attachments: DraftComposerAttachment[] = [];
+  for (const [requestId, taken] of closed) {
+    const key = userInputDraftKey(environmentId, threadId, requestId);
+    keys.add(key);
+    const sent = sentAnswers.get(key);
+    sentAnswers.delete(key);
+    const left = Object.entries(drafts[key] ?? {}).flatMap(([questionId, { customAnswer }]) => {
+      const text = textNotTaken(customAnswer ?? "", sent?.texts[questionId], taken?.[questionId]);
+      return text.trim() === "" ? [] : [[questionId, text] as const];
+    });
+    if (left.length > 0) returnedUserInputTexts.set(key, Object.fromEntries(left));
+    texts.push(...left.map(([, text]) => text.trim()));
+    for (const question of attached) {
+      if (question.requestId !== requestId) continue;
+      const { questionId } = question;
+      const took =
+        sent !== undefined &&
+        taken !== undefined &&
+        JSON.stringify(taken[questionId]) === JSON.stringify(sent.answers[questionId]);
+      attachments.push(
+        ...(question.attachments ?? []).filter(({ id }) => !(took && sent.attachmentIds.has(id))),
+      );
+    }
+  }
+  if (texts.length > 0) {
+    setComposerDraftText(
+      threadKey,
+      appendUnsentAnswers(getComposerDraftSnapshot(threadKey).text, texts),
+    );
+  }
+  if (attachments.length > 0) appendUnsentQuestionAttachments(threadKey, attachments);
+
+  if (Object.keys(drafts).some((key) => keys.has(key))) {
+    appAtomRegistry.set(
+      userInputDraftsByRequestKeyAtom,
+      Object.fromEntries(Object.entries(drafts).filter(([key]) => !keys.has(key))),
+    );
+  }
+  for (const { key, attachments: drafted } of attached) {
+    // Nothing goes out while an image is being prepared, so no question took this one.
+    resolveQuestionImagePreparations(key, threadKey);
+    if (drafted) clearComposerDraft(key);
+  }
+  const preparing = appAtomRegistry.get(questionAttachmentPreparationAtom);
+  if (attached.some(({ key }) => key in preparing)) {
+    const ended = new Set(attached.map(({ key }) => key));
+    appAtomRegistry.set(
+      questionAttachmentPreparationAtom,
+      Object.fromEntries(Object.entries(preparing).filter(([key]) => !ended.has(key))),
+    );
+  }
+}
 
 // Resolution can come from anywhere: another device, an interrupt, the turn
 // ending, or a reload over drafts for requests that resolved meanwhile.
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, takenAnswers }) => {
-  const kept = [...pendingRequestIds];
-  const unsent: RuntimeRequestId[] = [];
-  for (const requestId of draftedRequestIds(environmentId, threadId)) {
+  const thread = { environmentId, threadId };
+  const drafts = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
+  const closed = new Map<string, ThreadUserInputAnswers | undefined>();
+  for (const id of new Set([
+    ...requestIdsOf(Object.keys(drafts), thread),
+    ...requestIdsOf(sentAnswers.keys(), thread),
+    ...attachedQuestions(thread).map(({ requestId }) => requestId),
+  ])) {
+    const requestId = RuntimeRequestId.make(id);
     if (pendingRequestIds.includes(requestId)) continue;
-    const key = userInputDraftKey(environmentId, threadId, requestId);
-    const sent = sentAnswers.get(key);
     const taken = takenAnswers.get(requestId);
-    if (sent?.inFlight) {
-      sent.closed = { taken };
-      kept.push(requestId);
-      continue;
-    }
-    sentAnswers.delete(key);
-    if (!wereTaken(sent, taken)) unsent.push(requestId);
+    const sent = sentAnswers.get(userInputDraftKey(environmentId, threadId, requestId));
+    if (sent?.inFlight) sent.closed = { taken };
+    else closed.set(requestId, taken);
   }
-  returnUnsentAnswersToThreadDraft(environmentId, threadId, unsent);
-  pruneResolvedRequestDrafts(environmentId, threadId, kept, unsent);
+  endQuestionDrafts(thread, closed);
 });
-
-/** Drops a closed request's drafts, after moving what it never took to the thread's own draft. */
-function closeRequestDrafts(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  requestId: RuntimeRequestId,
-  outcome: "answered" | "unsent",
-) {
-  const current = appAtomRegistry.get(
-    environmentThreadDetails.pendingRequestsAtom({ environmentId, threadId }),
-  );
-  // Missing detail is not resolution.
-  if (current === null) return;
-  const unsent = outcome === "unsent" ? [requestId] : [];
-  returnUnsentAnswersToThreadDraft(environmentId, threadId, unsent);
-  pruneResolvedRequestDrafts(
-    environmentId,
-    threadId,
-    [...current.approvals, ...current.userInputs]
-      .map((request) => request.requestId)
-      .filter((id) => id !== requestId),
-    unsent,
-  );
-}
 
 /**
  * Sends a question's answers. Its drafts go as soon as the server accepts them, before the
@@ -295,16 +258,34 @@ export async function sendUserInputAnswers<R extends { readonly _tag: "Success" 
   answers: ThreadUserInputAnswers,
   send: () => Promise<R>,
 ): Promise<R> {
-  const { environmentId, threadId, requestId } = target;
-  const sent: SentAnswers = { answers, inFlight: true };
-  sentAnswers.set(userInputDraftKey(environmentId, threadId, requestId), sent);
+  const key = userInputDraftKey(target.environmentId, target.threadId, target.requestId);
+  const drafts = appAtomRegistry.get(userInputDraftsByRequestKeyAtom)[key] ?? {};
+  const sent: SentAnswers = {
+    answers,
+    texts: Object.fromEntries(
+      Object.entries(answers).map(([questionId, answer]) => {
+        const draft = drafts[questionId];
+        // A suggested answer sent as it was has no draft of its own.
+        return [questionId, draft ? (draft.customAnswer ?? "") : String(answer)];
+      }),
+    ),
+    attachmentIds: new Set(
+      attachedQuestions(target).flatMap(({ requestId, attachments }) =>
+        requestId === target.requestId ? (attachments ?? []).map(({ id }) => id) : [],
+      ),
+    ),
+    inFlight: true,
+  };
+  sentAnswers.set(key, sent);
   const result = await send();
   sent.inFlight = false;
   if (result._tag === "Success") {
-    closeRequestDrafts(environmentId, threadId, requestId, "answered");
+    // Without the thread's detail its drafts wait until that reports the question closed.
+    if (appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target)) !== null) {
+      endQuestionDrafts(target, new Map([[target.requestId, answers]]));
+    }
   } else if (sent.closed !== undefined) {
-    const outcome = wereTaken(sent, sent.closed.taken) ? "answered" : "unsent";
-    closeRequestDrafts(environmentId, threadId, requestId, outcome);
+    endQuestionDrafts(target, new Map([[target.requestId, sent.closed.taken]]));
   }
   return result;
 }

@@ -9,7 +9,7 @@ import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentThreadDetails } from "../../../state/threads";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
 import {
-  returnedUserInputDrafts,
+  returnedUserInputTexts,
   setUserInputDraftCustomAnswer,
   userInputDraftsByRequestKeyAtom,
 } from "../../../state/use-selected-thread-requests";
@@ -73,9 +73,9 @@ const settlementsAtom = Atom.make((get): ReadonlyArray<Settlement> => {
 /** Moves what is not there yet to the message box, once the user is done with it. */
 function returnReply({ key: replyKey, request, questionId }: HomeReply, text: string) {
   const key = answerDraftKey(request);
-  // The conversation moves the answers of a question nobody answered by itself.
-  const returned = questionId === null ? undefined : returnedUserInputDrafts.get(key)?.[questionId];
-  const left = textAddedSince(returned?.customAnswer ?? "", text);
+  // The conversation moves by itself what a closed question did not take.
+  const returned = questionId === null ? undefined : returnedUserInputTexts.get(key)?.[questionId];
+  const left = textAddedSince(returned ?? "", text);
   storeHomeReply(replyKey, "");
   const drafts = read(userInputDraftsByRequestKeyAtom);
   if (questionId !== null && drafts[key]?.[questionId] !== undefined) {
@@ -112,7 +112,7 @@ function settleHomeReplies() {
     }
   }
   // What the conversation moved only matters while a reply to it is still stored here.
-  if (read(homeRepliesAtom).length === 0) returnedUserInputDrafts.clear();
+  if (read(homeRepliesAtom).length === 0) returnedUserInputTexts.clear();
 }
 
 /** Follows answers edited or replaced by an option in the conversation or on the card. */
