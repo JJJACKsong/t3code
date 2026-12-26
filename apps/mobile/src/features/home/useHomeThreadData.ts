@@ -183,6 +183,7 @@ export function useHomeThreadData(
   const {
     layout: threadListLayout,
     items: baseThreadListItems,
+    pinnedMoves,
     contentOnlyThreadKeys: listContentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
@@ -330,6 +331,7 @@ export function useHomeThreadData(
     showMoreSettled,
     standaloneThreads,
     threadListLayout,
+    pinnedMoves,
     threadSearch,
     threadSearchMatchByKey,
     toggleProjectFolderShowAll,

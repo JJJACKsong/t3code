@@ -4,6 +4,11 @@ import {
   buildThreadListRowItems,
   type ThreadListRowItem,
 } from "@t3tools/client-runtime/state/thread-list";
+import {
+  computeThreadMoveAvailability,
+  createThreadMovePlanner,
+  threadStepAmong,
+} from "@t3tools/client-runtime/state/thread-order";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { RoomId, RoomSeatId, type ProjectRoomSummary } from "@t3tools/contracts/room";
 import { expect, it } from "vite-plus/test";
@@ -63,6 +68,15 @@ const workspaces: PhoneChatInput["workspaces"] = {
   keyOf: (projectKey) => projectKey.slice(projectKey.indexOf(":") + 1),
 };
 
+const pinnedMovesOf = (
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): PhoneChatInput["pinnedMoves"] => ({
+  ordered: threads.filter((entry) => entry.pinnedAt != null),
+  allThreads: threads,
+  section: "pinned",
+  reorderableEnvironmentIds: new Set([ENV]),
+});
+
 function build(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   input: Partial<PhoneChatInput> = {},
@@ -75,6 +89,7 @@ function build(
   });
   const { standaloneThreads } = partitionRoomThreads(cards, threads);
   return buildPhoneChatItems({
+    pinnedMoves: pinnedMovesOf(threads),
     environmentId: null,
     projectKeys: null,
     cards,
@@ -85,7 +100,7 @@ function build(
         thread: entry,
         variant: "card",
         snoozed: false,
-        pinned: false,
+        pinned: entry.pinnedAt != null,
         wokeAt: null,
         isLast: index === standaloneThreads.length - 1,
       })),
@@ -212,4 +227,90 @@ it("leaves a room's members on another machine out of a search on this one", () 
     "env-b · APP > writer in Covers",
   ]);
   expect(outline(build(threads, { ...search, environmentId: ENV }, spread))).toHaveLength(2);
+});
+
+it("moves a pinned thread among those its workspace shows, past pins of other workspaces", () => {
+  const pin = (entry: EnvironmentThreadShell, pinOrderKey: string) => ({
+    ...entry,
+    pinnedAt: at(1),
+    pinOrderKey,
+  });
+  const threads = [
+    pin(app("app-1", { latestUserMessageAt: at(8) }), "b"),
+    pin(site("site-1"), "d"),
+    pin(site("site-asks", { hasPendingApprovals: true }), "f"),
+    pin(site("site-2"), "h"),
+    pin(app("app-2"), "k"),
+    pin(site("site-3"), "p"),
+  ];
+  const built = build(threads, {}, null);
+  const offered = built.items.flatMap((item) =>
+    item.type === "list-thread"
+      ? [`${item.item.thread.id}${item.canMoveUp ? " up" : ""}${item.canMoveDown ? " down" : ""}`]
+      : [],
+  );
+  expect(offered).toEqual([
+    "site-asks",
+    "app-1 down",
+    "app-2 up",
+    "site-1 down",
+    "site-2 up down",
+    "site-3 up",
+  ]);
+
+  const moved = (id: string, direction: "up" | "down") => {
+    const movedId = `${ENV}:${id}`;
+    const among = built.pinnedAmong.find((keys) => keys.has(movedId))!;
+    const listed = threads.filter((entry) => among.has(`${ENV}:${entry.id}`));
+    const step = threadStepAmong(threads, listed, movedId, direction)!;
+    const keys = new Map(
+      createThreadMovePlanner(pinnedMovesOf(threads))(step.movedId, step.destination)!.map(
+        (assignment) => [assignment.id, assignment.orderKey],
+      ),
+    );
+    const keyOf = (entry: (typeof threads)[number]) =>
+      keys.get(`${ENV}:${entry.id}`) ?? entry.pinOrderKey;
+    const saved = threads.toSorted((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
+    return outline(build(saved, {}, null)).filter((line) => !line.startsWith("home"));
+  };
+  const others = ["# SITE", "site-1", "site-2", "site-3"];
+  expect(moved("app-2", "up")).toEqual(["SITE > site-asks", "# APP", "app-2", "app-1", ...others]);
+  expect(moved("app-1", "down")).toEqual(moved("app-2", "up"));
+  // The one that waits is listed elsewhere, so a step does not stop at its place.
+  expect(moved("site-2", "up")).toEqual([
+    "SITE > site-asks",
+    "# APP",
+    "app-1",
+    "app-2",
+    "# SITE",
+    "site-2",
+    "site-1",
+    "site-3",
+  ]);
+});
+
+it("steps past a whole group, also when its first member is listed elsewhere", () => {
+  const group = { id: "covers", name: "Covers" };
+  const row = (id: string, pinOrderKey: string, member = false) => ({
+    ...site(id, { pinnedAt: at(1), pinOrderKey }),
+    ...(member ? { group } : {}),
+  });
+  const ordered = [
+    row("asks", "b", true),
+    row("one", "d", true),
+    row("two", "f", true),
+    row("last", "h"),
+  ];
+  const listed = ordered.slice(1);
+  expect(threadStepAmong(ordered, listed, `${ENV}:last`, "up")).toEqual({
+    movedId: `${ENV}:last`,
+    destination: { targetId: `${ENV}:asks`, placement: "before" },
+  });
+  const among = new Set(listed.map((entry) => `${ENV}:${entry.id}`));
+  const moves = computeThreadMoveAvailability({ ...pinnedMovesOf(ordered), listed: [among] });
+  expect(Object.fromEntries(moves)).toEqual({
+    [`${ENV}:one`]: { canMoveUp: false, canMoveDown: true },
+    [`${ENV}:two`]: { canMoveUp: true, canMoveDown: true },
+    [`${ENV}:last`]: { canMoveUp: true, canMoveDown: false },
+  });
 });

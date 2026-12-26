@@ -1,6 +1,7 @@
 import { filterRoomCards, roomCardSeats, type RoomCard } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { createThreadListTimeLabelResolver } from "@t3tools/client-runtime/state/thread-list";
+import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
   arrangeWorkspaceConversations,
   roomConversationStanding,
@@ -39,6 +40,8 @@ type GroupHeading = Extract<ThreadListRowItem, { type: "list-group" }>;
 interface Conversation extends WorkspaceConversation {
   readonly environmentId: EnvironmentId;
   readonly heading: GroupHeading | null;
+  /** The threads it stands for; those of a closed group have no rows. */
+  readonly threadKeys: ReadonlyArray<string>;
   readonly rows: ReadonlyArray<FramedItem>;
 }
 
@@ -98,6 +101,19 @@ function threadRow(item: Extract<ThreadListRowItem, { type: "list-thread" }>): H
   };
 }
 
+/** Only a thread among its workspace's pinned ones has neighbours to change places with. */
+const movable =
+  (moves: ReturnType<typeof computeThreadMoveAvailability>) =>
+  (item: HomeListRowItem): HomeListRowItem => {
+    if (item.type !== "list-thread") return item;
+    const move = moves.get(threadKey(item.item.thread));
+    return {
+      ...item,
+      canMoveUp: move?.canMoveUp === true,
+      canMoveDown: move?.canMoveDown === true,
+    };
+  };
+
 /** The standing of a thread group, whose waiting threads are listed apart. */
 function groupStanding(standings: ReadonlyArray<ConversationStanding>): ConversationStanding {
   return {
@@ -114,12 +130,20 @@ export interface PhoneChatInput extends HomeListContext {
   /** The thread list's own rows, built from `standaloneThreads`. */
   readonly baseItems: ReadonlyArray<ThreadListRowItem>;
   readonly standaloneThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly pinnedMoves: Omit<Parameters<typeof computeThreadMoveAvailability>[0], "listed">;
   readonly workspaces: Workspaces;
   readonly names: WorkspaceNames;
   /** The order to keep while someone looks at the list, or null to sort afresh. */
   readonly keptOrder: WorkspaceOrder | null;
   readonly openByWorkspace: Readonly<Record<string, boolean>>;
   readonly shownInFull: ReadonlySet<string>;
+}
+
+export interface PhoneChatItems {
+  readonly items: ReadonlyArray<HomeListRowItem>;
+  readonly order: WorkspaceOrder | null;
+  /** The pinned threads each workspace shows, by thread key: moving one stays among them. */
+  readonly pinnedAmong: ReadonlyArray<ReadonlySet<string>>;
 }
 
 /**
@@ -129,7 +153,7 @@ export interface PhoneChatInput extends HomeListContext {
 export function buildPhoneChatItems(
   input: PhoneChatInput,
   resolve: MessageResolver = mSource,
-): { readonly items: ReadonlyArray<HomeListRowItem>; readonly order: WorkspaceOrder | null } {
+): PhoneChatItems {
   const { names, workspaces } = input;
   const searching = input.searchQuery.trim().length > 0;
   const context = {
@@ -163,6 +187,7 @@ export function buildPhoneChatItems(
     standing: threadStanding(row.item.thread),
     pinned,
     heading: null,
+    threadKeys: [threadKey(row.item.thread)],
     rows: [row],
   });
 
@@ -181,6 +206,7 @@ export function buildPhoneChatItems(
     standing: roomConversationStanding(card, input.now),
     pinned: false,
     heading: null,
+    threadKeys: [],
     rows: [
       {
         type: "home-room",
@@ -218,6 +244,7 @@ export function buildPhoneChatItems(
       standing: { ...AT_REST, waits: seat.tone === "attention" },
       pinned: false,
       heading: null,
+      threadKeys: [],
       rows: [
         {
           type: "home-room-seat",
@@ -261,6 +288,7 @@ export function buildPhoneChatItems(
         standing: { ...AT_REST, activityMs: Date.parse(item.pendingTask.createdAt) || 0 },
         pinned: true,
         heading: null,
+        threadKeys: [],
         rows: [{ ...item, showPendingDivider: false }],
       });
     } else if (item.type === "list-group") {
@@ -296,6 +324,7 @@ export function buildPhoneChatItems(
             rest.length === members.length
               ? item
               : { ...item, heading: { ...heading, count: rest.length } },
+          threadKeys: rest.map(threadKey),
           rows: rest.flatMap((thread) => rowByKey.get(threadKey(thread)) ?? []),
         });
       }
@@ -313,7 +342,11 @@ export function buildPhoneChatItems(
         placed(row, conversation, { waits: conversation.standing.waits }),
       ),
     );
-    return { items: withFrames([...found, ...shelves], new Set()), order: null };
+    return {
+      items: withFrames([...found, ...shelves].map(movable(new Map())), new Set()),
+      order: null,
+      pinnedAmong: [],
+    };
   }
 
   const conversations = [...unsent, ...threads, ...rooms, ...seats];
@@ -375,5 +408,14 @@ export function buildPhoneChatItems(
       });
     }
   }
-  return { items: withFrames([...items, ...shelves], breaks), order };
+  const pinnedAmong = sections.flatMap((section) => {
+    const keys = section.shown.flatMap((entry) => (entry.pinned ? entry.threadKeys : []));
+    return keys.length > 1 ? [new Set(keys)] : [];
+  });
+  const moves = computeThreadMoveAvailability({ ...input.pinnedMoves, listed: pinnedAmong });
+  return {
+    items: withFrames([...items, ...shelves].map(movable(moves)), breaks),
+    order,
+    pinnedAmong,
+  };
 }

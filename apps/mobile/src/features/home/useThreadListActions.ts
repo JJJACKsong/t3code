@@ -38,6 +38,7 @@ import {
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
+  threadStepAmong,
   threadDropLifecycle,
 } from "../threads/threadOrder";
 import { threadCanArchive } from "./threadArchive";
@@ -271,6 +272,12 @@ function confirmThreadDeletion(
   });
 }
 
+interface ThreadMoveOptions {
+  readonly skipActiveReorder?: boolean;
+  /** Keys of the rows shown together: a step up or down moves past one of these. */
+  readonly among?: ReadonlySet<string>;
+}
+
 export function useThreadListActions(): {
   readonly archiveThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
@@ -287,7 +294,7 @@ export function useThreadListActions(): {
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
-    options?: { readonly skipActiveReorder?: boolean },
+    options?: ThreadMoveOptions,
   ) => Promise<boolean>;
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -826,7 +833,7 @@ export function useThreadListActions(): {
   const moveThread = async (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
-    options?: { readonly skipActiveReorder?: boolean },
+    options?: ThreadMoveOptions,
   ) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not move thread")))) return false;
     if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
@@ -887,6 +894,15 @@ export function useThreadListActions(): {
       now: new Date().toISOString(),
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
     });
+    let movedId = scopedThreadKey(thread.environmentId, thread.id);
+    const among = options?.among;
+    if (among && typeof direction === "string") {
+      const listed = ordered.filter((row) => among.has(scopedThreadKey(row.environmentId, row.id)));
+      const step = threadStepAmong(ordered, listed, movedId, direction);
+      if (step === null) return false;
+      movedId = step.movedId;
+      direction = step.destination;
+    }
     const assignments = createThreadMovePlanner({
       allThreads: shells,
       ordered,
@@ -894,7 +910,7 @@ export function useThreadListActions(): {
       reorderableEnvironmentIds: new Set(
         [...configs.keys()].filter((environmentId) => connectedEnvironmentIds.has(environmentId)),
       ),
-    })(scopedThreadKey(thread.environmentId, thread.id), direction);
+    })(movedId, direction);
     if (assignments === null) return false;
     const lifecycle = threadDropLifecycle(thread, section, new Date().toISOString());
     const crossSection = !ordered.some(
@@ -916,7 +932,7 @@ export function useThreadListActions(): {
           createPendingThreadOrder({
             section,
             ordered,
-            movedId: scopedThreadKey(thread.environmentId, thread.id),
+            movedId,
             direction,
             assignments,
           }),

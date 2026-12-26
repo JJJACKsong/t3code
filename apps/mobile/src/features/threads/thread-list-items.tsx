@@ -30,7 +30,6 @@ import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
-import type { ThreadMoveDestination } from "./threadOrder";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -1818,10 +1817,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   /** The listed groups by name, for Add to group. */
   readonly threadGroups?: ReadonlyArray<ThreadGroup>;
   readonly reorderSupported?: boolean;
-  readonly onMoveThread?: (
-    thread: EnvironmentThreadShell,
-    direction: ThreadMoveDestination,
-  ) => void;
+  readonly onMoveThread?: (thread: EnvironmentThreadShell, direction: "up" | "down") => void;
   readonly canMoveUp?: boolean;
   readonly canMoveDown?: boolean;
   readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;

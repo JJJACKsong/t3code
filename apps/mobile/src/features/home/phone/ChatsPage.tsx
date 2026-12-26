@@ -2,7 +2,10 @@ import type { LegendListState } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useAtomValue } from "@effect/atom-react";
 import type { RoomCard } from "@t3tools/client-runtime/room-inbox";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import type { WorkspaceOrder } from "@t3tools/client-runtime/workspace-conversations";
 import { useMessages } from "gt-react-native";
 import { useImperativeHandle, useMemo, useState, type Ref } from "react";
@@ -10,6 +13,8 @@ import { View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-n
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 
+import { scopedThreadKey } from "../../../lib/scopedEntities";
+import { useStableCallback } from "../../../lib/useStableCallback";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { showMoreOlderSettled } from "../../../state/olderSettledShelf";
 import { workspacesAtom, type WorkspaceNames } from "../../../state/workspaces";
@@ -20,7 +25,6 @@ import { THREAD_LIST_ROW_LAYOUT } from "../../threads/threadListAnimations";
 import { HomeCatalogEmpty, HomeListEmpty } from "../HomeListEmpty";
 import {
   buildHomeWorkspaceItems,
-  type HomeListRowItem,
   type HomeView,
   type HomeWorkspaceHeadingItem,
 } from "../homeGroupFirstList";
@@ -39,7 +43,7 @@ import {
 } from "./chatRows";
 import { slideIn } from "../../../components/phone/motion";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
-import { buildPhoneChatItems } from "./phoneChatItems";
+import { buildPhoneChatItems, type PhoneChatItems } from "./phoneChatItems";
 import { useHeldWhileTouched } from "./useHeldWhileTouched";
 import { useWorkspaceActions } from "./useWorkspaceActions";
 
@@ -109,10 +113,11 @@ export function ChatsPage(props: {
     readonly order: WorkspaceOrder;
   } | null>(null);
   const keptOrder = kept?.key === orderKey ? kept.order : null;
-  const { items: current, order } = useMemo((): {
-    readonly items: ReadonlyArray<HomeListRowItem>;
-    readonly order: WorkspaceOrder | null;
-  } => {
+  const {
+    items: current,
+    order,
+    pinnedAmong,
+  } = useMemo((): PhoneChatItems => {
     const shared = {
       searchQuery: list.searchQuery,
       seatHitKeys: data.seatSearch.hitKeys,
@@ -132,6 +137,7 @@ export function ChatsPage(props: {
             m,
           ),
           order: null,
+          pinnedAmong: [],
         }
       : buildPhoneChatItems(
           {
@@ -141,6 +147,7 @@ export function ChatsPage(props: {
             cards: data.roomCards,
             showRoomSeats: data.showRoomSeats,
             standaloneThreads: data.standaloneThreads,
+            pinnedMoves: data.pinnedMoves,
             workspaces,
             names,
             keptOrder,
@@ -154,6 +161,7 @@ export function ChatsPage(props: {
     data.chatWorkspaceOpenByKey,
     data.loaded,
     data.now,
+    data.pinnedMoves,
     data.queuedThreadKeys,
     data.roomCards,
     data.roomTitleByThreadKey,
@@ -218,6 +226,11 @@ export function ChatsPage(props: {
     if (!next.delete(workspaceKey)) next.add(workspaceKey);
     props.onShownInFullChange(next);
   };
+  const moveThread = useStableCallback((thread: EnvironmentThreadShell, step: "up" | "down") => {
+    const key = scopedThreadKey(thread.environmentId, thread.id);
+    const among = pinnedAmong.find((keys) => keys.has(key));
+    if (among) void list.actions.moveThread(thread, step, { among });
+  });
   const rows = useHomeThreadRows({
     list,
     data,
@@ -231,6 +244,7 @@ export function ChatsPage(props: {
     paddingBottom,
     listMounted: hasAnything,
     onScroll: recordScroll,
+    ...(view === "conversations" ? { onMoveThread: moveThread } : {}),
     renderRoomRow: (item, openSeat) =>
       item.type === "home-waiting" ? (
         <ChatWaitingHeading />

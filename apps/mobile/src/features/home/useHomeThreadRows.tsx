@@ -77,6 +77,8 @@ export function useHomeThreadRows(input: {
   readonly roomThreadKeys?: ReadonlySet<string>;
   readonly fullSwipeWidth?: number | undefined;
   readonly face?: ThreadRowFace;
+  /** Takes over moving a pinned thread, for a list that does not show them all together. */
+  readonly onMoveThread?: (thread: EnvironmentThreadShell, step: "up" | "down") => void;
   readonly estimatedItemSize: number;
   readonly nativeTopInset: number;
   readonly paddingBottom: number;
@@ -523,7 +525,7 @@ export function useHomeThreadRows(input: {
         onPinThread={actions.pinThread}
         onUnpinThread={actions.unpinThread}
         onSetThreadAutoSettle={actions.setThreadAutoSettle}
-        onMoveThread={actions.moveThread}
+        onMoveThread={input.onMoveThread ?? actions.moveThread}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         simultaneousSwipeGesture={homeScrollGesture}
