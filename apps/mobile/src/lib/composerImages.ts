@@ -1,4 +1,8 @@
 import {
+  roomAttachmentLimitExceeded,
+  roomAttachmentLimitMessage,
+} from "@t3tools/client-runtime/room-inbox";
+import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
@@ -383,6 +387,7 @@ export async function removeDocumentPickerCacheFiles(uris: ReadonlyArray<string>
 }
 
 export async function pickComposerFiles(input: {
+  readonly room?: boolean;
   readonly existingCount: number;
   readonly maxBytes?: number;
   readonly acceptSelection?: () => boolean;
@@ -426,6 +431,19 @@ export async function pickComposerFiles(input: {
       return { files: [], error: null };
     }
 
+    if (
+      input.room &&
+      roomAttachmentLimitExceeded(
+        result.assets.map((file) => ({
+          type: imageMimeType({ name: file.name, mimeType: file.mimeType ?? "" })
+            ? "image"
+            : "file",
+          sizeBytes: file.size ?? 0,
+        })),
+        input.existingCount,
+      )
+    )
+      return { files: [], error: m(roomAttachmentLimitMessage) };
     const maxBytes = clampFileAttachmentUploadBytes(
       input.maxBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
     );
@@ -534,6 +552,7 @@ export async function pickComposerImages(input: {
 }
 
 export async function pickComposerMedia(input: {
+  readonly room?: boolean;
   readonly source?: ComposerMediaSource;
   readonly existingCount: number;
   readonly maxVideoBytes?: number;
@@ -588,11 +607,23 @@ export async function pickComposerMedia(input: {
   if (!result || result.canceled) return { attachments: [], error: null };
   try {
     if (input.acceptSelection?.() === false) return { attachments: [], error: null };
+    if (
+      input.room &&
+      roomAttachmentLimitExceeded(
+        result.assets.map((a) => ({
+          type: a.type === "video" ? "file" : "image",
+          sizeBytes: a.fileSize ?? 0,
+        })),
+        input.existingCount,
+      )
+    )
+      return { attachments: [], error: m(roomAttachmentLimitMessage) };
     return await prepareComposerMedia(
       result.assets,
       remainingSlots,
       input.maxVideoBytes,
       input.resizeImages,
+      input.room,
     );
   } finally {
     if (source !== "library") {
@@ -606,6 +637,7 @@ async function prepareComposerMedia(
   remainingSlots: number,
   maxVideoBytes: number | undefined,
   resizeImages: boolean | undefined,
+  room?: boolean,
 ) {
   const m = await getMessages();
   const attachments: DraftComposerAttachment[] = [];
@@ -656,6 +688,10 @@ async function prepareComposerMedia(
       sourceBytes = new File(asset.uri).size;
     } catch {
       sourceBytes = null;
+    }
+    if (room && (sourceBytes ?? 0) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      error = m(roomAttachmentLimitMessage);
+      continue;
     }
     // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
     const originalMimeType =
@@ -811,6 +847,7 @@ export async function convertPastedFilesToAttachments(input: {
 
 /** Leave out existingCount when the draft store caps after its duplicate check. */
 export async function convertPastedImagesToAttachments(input: {
+  readonly room?: boolean;
   readonly uris: ReadonlyArray<string>;
   readonly existingCount?: number;
   readonly previewNames?: ReadonlyArray<string>;
@@ -835,6 +872,10 @@ export async function convertPastedImagesToAttachments(input: {
         continue;
       }
       const file = new File(uri);
+      if (input.room && (file.size ?? 0) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+        error = m(roomAttachmentLimitMessage);
+        continue;
+      }
       const reportedMimeType = file.type;
       const originalName = input.previewNames?.[index];
       const previewBase64 = originalName === undefined ? undefined : await file.base64();
@@ -868,6 +909,7 @@ export async function convertPastedImagesToAttachments(input: {
       let base64 = fitted?.base64 ?? pastedBase64;
       let sourceUri = fitted?.uri ?? uri;
       if (
+        !input.room &&
         rendered === null &&
         estimateBase64ByteSize(base64) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
       ) {

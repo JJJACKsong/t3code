@@ -1168,6 +1168,19 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     expect(concurrent.structuredContent).toEqual(original.structuredContent);
     expect((yield* call("t3_attachment_discard", { attachmentId })).isError).toBe(false);
 
+    const linked = clientScope("full-access");
+    const restaged = {
+      ...input,
+      mode: "queue",
+      sourceAttachmentIds: [attachmentId],
+      attachments: [{ ...upload, id: "pending-12345678-1234-1234-1234-123456789abc" }],
+    };
+    const linkedRetry = yield* send(restaged, {
+      ...linked,
+      client: { ...linked.client!, linked: true },
+    });
+    expect(linkedRetry.structuredContent).toEqual(original.structuredContent);
+    expect(declaredFailure(yield* send(restaged))).toMatchObject({ code: "invalid_request" });
     const retry = yield* send(input);
     expect(retry.structuredContent).toEqual(original.structuredContent);
     expect(declaredFailure(yield* send(input, clientScope("approval-required")))).toMatchObject({
@@ -1250,6 +1263,19 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
     expect((yield* call("t3_attachment_discard", { attachmentId: tooLongId })).isError).toBe(false);
     expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
+    yield* threads.closeThread({
+      action: "archive",
+      threadId,
+      commandId: CommandId.make("archive-retry"),
+      byOwnAgent: false,
+    });
+    expect(
+      (yield* send(restaged, { ...linked, client: { ...linked.client!, linked: true } }))
+        .structuredContent,
+    ).toMatchObject({ runId: records.runs[0]!.id, messageId: records.messages[0]!.id });
+    expect(declaredFailure(yield* send({ ...input, clientRequestId: "archived" }))).toMatchObject({
+      code: "thread_not_sendable",
+    });
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(

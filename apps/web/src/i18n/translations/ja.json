@@ -231,6 +231,7 @@
   "fdd298e5952bda51": "キューに入れたメッセージを編集するには質問に回答してください",
   "84207cfdd492fd97": "コンテキストのみ、コードなし",
   "79ffc779b271fe0b": [["count", "plural", { "other": [["count"], " 個のファイル"] }]],
+  "8a3716d17ad95d43": "画像は10 MB、ファイルは50 MBまで、合計8件まで添付できます。大きなファイルはNASの保存場所を共有してください。",
   "ea21c65daf87e2cb": "このビューの名前を入力してください。",
   "e904762129dd1de6": [["max"], " 文字以内で入力してください。"],
   "171d2bd28d10fcc1": "この名前のビューはすでに存在します。",
@@ -13224,6 +13225,7 @@
   "9e108c5cd2869e04": "宛先が無効です。送信前に宛先を選択してください。",
   "f42836495b14c8be": "Inline context cannot be sent through room routing",
   "27705be9e2856096": ["Remove terminal, review, annotation, thread, or environment context, or open @", ["name"], " directly."],
+  "371a14acd78a83ee": "全員",
   "e09a36ef3ffd9115": "Unsaved",
   "5e46c3788a1e6f1e": ["Annotations (", { "i": 1, "v": "v" }, ")"],
   "4f113bb0bc732b3d": "Clear",
@@ -13643,7 +13645,6 @@
   "3ef7fcb04ec8612a": "Failed to save room settings",
   "6dbc157d55ae9077": "Failed to save room lead protection",
   "00acb2b283622243": ["Sent to @", ["name"]],
-  "a283f0d03c690caf": "送信を確認できません。まず会話を確認してください。アップロードの期限が切れ、メッセージが届いていない場合は、添付ファイルを削除し、もう一度添付して再送してください。",
   "201d23b39a70d0df": "Resume",
   "ca8f891ac99fc33d": ["Actions for task #", ["id"]],
   "8f2d2ae2bd5e7b33": "Direct connection required to start a thread",
@@ -13733,5 +13734,11 @@
   "1fefaf8c42b961a9": "Autosave is paused. Choose which draft to keep.",
   "67abf1d61660dbbf": "Keep this draft",
   "2c9922795e3e9df2": "Load latest draft",
-  "dc87438cef1fe168": "Could not reload this draft. Try again."
+  "dc87438cef1fe168": "Could not reload this draft. Try again.",
+  "2f41437b9eb0faea": [["name"], " に添付ファイルを送信中…"],
+  "d4d749d88feda68f": "添付ファイルを送るには相手の端末で T3 Code を更新してください。",
+  "f0312f5f30aa99ed": "相手の端末がオフラインです。再接続後にお試しください。",
+  "95ed84641b6776a0": "添付ファイルを利用できません。もう一度選択してください。",
+  "276d1ac63efe48f5": "アップロードできませんでした。下書きは保存されています。再試行してください。",
+  "989324efd4d62148": "送信を確認できません。再試行してください。"
 }

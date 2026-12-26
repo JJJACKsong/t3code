@@ -228,6 +228,40 @@ export type AttachmentClaimPlan =
     }
   | { readonly ok: false; readonly reason: string };
 
+export function roomAttachmentId(id: string) {
+  return id.replace(/^pending-/i, "room-");
+}
+
+// Room history outlives the pending sweep. Keep a stable link even when a retry gets new peer ids.
+export function roomAttachment(
+  attachmentsDir: string,
+  attachment: ChatAttachment,
+  retain: boolean,
+) {
+  if (parseThreadSegmentFromAttachmentId(attachment.id) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
+    return null;
+  const id = roomAttachmentId(attachment.id);
+  const retained = { ...attachment, id };
+  const path = resolveAttachmentPath({ attachmentsDir, attachment: retained });
+  if (!path) return null;
+  const matches = (file: string) => {
+    const info = NodeFS.lstatSync(file, { throwIfNoEntry: false });
+    return info?.isFile() && info.size === attachment.sizeBytes;
+  };
+  if (!matches(path)) {
+    const source = resolveAttachmentPathById({ attachmentsDir, attachmentId: attachment.id });
+    if (
+      !source ||
+      source !== resolveAttachmentPath({ attachmentsDir, attachment }) ||
+      !matches(source)
+    )
+      return null;
+    if (!retain) return attachment;
+    NodeFS.linkSync(source, path);
+  }
+  return retained;
+}
+
 export function planAttachmentClaim(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;

@@ -1644,6 +1644,44 @@ it("sends a seat reply through the real composer after switching to execution de
   using _send = answerRpc(WS_METHODS.projectRoomSendSeat, send);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
 
+  {
+    using _uploads = acceptAttachmentUploads();
+    let firstPost = true;
+    const post = vi.fn((_input: unknown) => {
+      const failed = firstPost;
+      firstPost = false;
+      return Effect.succeed({
+        failures: failed ? [{ handle: "api", message: "offline" }] : [],
+      });
+    });
+    using _post = answerRpc(WS_METHODS.projectRoomPostMessage, post);
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    const image = page.getByRole("img", { name: "shot.png" });
+    await expect.element(image).toBeVisible();
+    await page.getByRole("checkbox", { name: "Everyone" }).click();
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(/@api · The other machine is offline/)).toBeVisible();
+    await expect.element(image).toBeVisible();
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(image).not.toBeInTheDocument();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[0]?.[0]).toEqual(post.mock.calls[1]?.[0]);
+    expect(post.mock.calls[0]?.[0]).toMatchObject({
+      text: "",
+      toHandles: ["lead", "api"],
+      attachments: [{ id: "upload-1" }],
+    });
+  }
   await page.getByTestId("room-group-chat-view").getByRole("button", { name: "Reply" }).click();
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("keep target");

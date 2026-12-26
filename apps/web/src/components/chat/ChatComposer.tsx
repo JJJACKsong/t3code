@@ -119,6 +119,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { createPortal, flushSync } from "react-dom";
@@ -313,7 +314,12 @@ import {
   roomSendAttempt,
   savedRoomRequest,
   beginRoomSend,
+  roomAttachmentLimitMessage,
+  roomAttachmentLimitExceeded,
+  roomAttachmentFailure,
+  roomTransferMessage,
   isRoomSending,
+  subscribeRoomSends,
   retryAfterRoomMismatch,
   type RoomReply,
 } from "@t3tools/client-runtime/room-inbox";
@@ -880,8 +886,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!resolveRoomDraftConflict(composerDraftTarget, choice))
       toastManager.add({ type: "error", title: gt`Could not reload this draft. Try again.` });
   };
-  const [sendingRoomDrafts, setSendingRoomDrafts] = useState<ReadonlySet<string>>(new Set());
-  const isSendBusy = nativeSendBusy || sendingRoomDrafts.has(composerDraftTargetKey);
+  const sendingRoomDraft = useSyncExternalStore(subscribeRoomSends, () =>
+    isRoomSending(composerDraftTargetKey),
+  );
+  const isSendBusy = nativeSendBusy || sendingRoomDraft;
   const {
     heldRequestIds,
     onDraftChange: onTypingGuardDraftChange,
@@ -1446,6 +1454,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !composerDraft.replyTo && (roomGroupChatActive || roomRecipient.reply !== null);
   const recipientUnconfirmed = roomRecipient.needsRecipient(prompt);
   const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
+  const postRoomMessage = useAtomCommand(roomsEnvironment.postMessage, { reportFailure: false });
+  const canPostRoom = useAtomValue(roomsEnvironment.postMessage.permissionAtom(environmentId));
+  const [broadcastKey, setBroadcastKey] = useState<string | null>(null);
+  const broadcastId = JSON.stringify([
+    composerDraftTargetKey,
+    activeRoomTarget?.seatId,
+    composerImages[0]?.id ?? composerFiles[0]?.id,
+  ]);
+  const offerBroadcast =
+    roomGroupChatActive &&
+    roomDirectSend &&
+    !roomRecipient.reply &&
+    canPostRoom &&
+    roomSeats.length > 1 &&
+    composerImages.length + composerFiles.length > 0;
+  const everyone = offerBroadcast && broadcastKey === broadcastId;
   const roomSendTargetKey =
     activeRoomTarget !== null
       ? JSON.stringify([
@@ -3326,6 +3350,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           });
           return true;
         }
+        if (roomAttachmentLimitExceeded(directAttachments)) {
+          toastManager.add({ type: "warning", title: m(roomAttachmentLimitMessage) });
+          return true;
+        }
         const directText = promptRef.current;
         const explicitMode = dispatchMode === "queue" ? "queue" : undefined;
         const messageText = roomRecipient.reply
@@ -3338,8 +3366,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             seatId: targetSeat.seatId,
             text: messageText,
             version: roomDraft?.roomVersion,
-            dispatchMode: explicitMode ?? (targetSeat.letCook ? "queue" : "auto"),
+            dispatchMode: directAttachments.length
+              ? "queue"
+              : (explicitMode ?? (targetSeat.letCook ? "queue" : "auto")),
             payload: directAttachments,
+            toHandles: everyone ? roomSeats.map((s) => s.handle) : undefined,
           },
           randomUUID,
         );
@@ -3372,7 +3403,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }
           toastManager.add({
             type: "info",
-            title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
+            title: attempt.toHandles
+              ? gt`Everyone`
+              : gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
           });
         };
         const onDirectSendFailure = (failureCause: unknown) => {
@@ -3390,10 +3423,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 : "";
           toastManager.add({
             type: "error",
-            title: m(msg("Failed to send message.")),
+            title:
+              attempt.payload.length && retry === attempt
+                ? attempt.toHandles
+                  ? gt`Everyone`
+                  : "@" + targetSeat.handle
+                : m(msg("Failed to send message.")),
             ...(attempt.payload.length > 0 && retry === attempt
               ? {
-                  description: gt`Delivery is unconfirmed. Check the conversation first. If the upload expired and the message did not arrive, remove the attachment, add it again, and resend.`,
+                  description: Array.isArray(failureCause)
+                    ? failureCause
+                        .map((f) => "@" + f.handle + " · " + m(roomAttachmentFailure(f)))
+                        .join(" · ")
+                    : m(roomAttachmentFailure(failureCause)),
                 }
               : detailMessage.trim().length > 0
                 ? { description: detailMessage.trim() }
@@ -3403,7 +3445,40 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Route room direct sends through projectRoom.sendSeat so both local and remote seats
         // (and group-chat sends to @lead) record an owner bubble without duplicating into delta.
 
-        setSendingRoomDrafts((prev) => new Set(prev).add(composerDraftTargetKey));
+        const progress = attempt.payload.length
+          ? toastManager.add({
+              type: "info",
+              timeout: 0,
+              title: m(
+                roomTransferMessage(
+                  attempt.toHandles ? gt`Everyone` : targetSeat.name || targetSeat.handle,
+                ),
+              ),
+            })
+          : null;
+        const finishSend = () => {
+          if (progress !== null) toastManager.close(progress);
+          finish();
+        };
+        if (attempt.toHandles) {
+          void postRoomMessage({
+            environmentId,
+            input: {
+              roomId: activeRoom.roomId,
+              text: attempt.text,
+              attachments: attempt.payload,
+              toHandles: attempt.toHandles,
+              clientRequestId,
+            },
+          })
+            .then((result) => {
+              if (result._tag === "Failure") onDirectSendFailure(squashAtomCommandFailure(result));
+              else if (result.value.failures?.length) onDirectSendFailure(result.value.failures);
+              else onDirectSendSuccess();
+            }, onDirectSendFailure)
+            .finally(finishSend);
+          return true;
+        }
         void sendRoomSeat({
           environmentId,
           input: {
@@ -3419,14 +3494,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             if (result._tag === "Success") onDirectSendSuccess();
             else onDirectSendFailure(squashAtomCommandFailure(result));
           }, onDirectSendFailure)
-          .finally(() => {
-            finish();
-            setSendingRoomDrafts((prev) => {
-              const next = new Set(prev);
-              next.delete(composerDraftTargetKey);
-              return next;
-            });
-          });
+          .finally(finishSend);
         return true;
       }
     }
@@ -4200,6 +4268,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const { addComposerAttachments, stageComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
+      room: Boolean(
+        (roomDirectSend || activeRoomTarget?.isRedirected) &&
+        !activePendingProgress &&
+        !isEditingQueuedMessage,
+      ),
       activeThreadId,
       activePendingProgress,
       activePendingIsResponding,
@@ -5425,6 +5498,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Zero height, so the composer and its banners keep their place under the floating meter.
         <div className="relative">{dictationPill}</div>
       )}
+      {offerBroadcast ? (
+        <label className="flex items-center gap-2 px-3 py-1 text-sm">
+          <input
+            type="checkbox"
+            checked={composerDraft.roomSend ? Boolean(composerDraft.roomSend.toHandles) : everyone}
+            disabled={sendingRoomDraft || !!composerDraft.roomSend}
+            onChange={(e) => setBroadcastKey(e.target.checked ? broadcastId : null)}
+          />
+          {gt`Everyone`}
+        </label>
+      ) : null}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />

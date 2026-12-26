@@ -226,6 +226,7 @@
   "fdd298e5952bda51": "Answer the question to edit queued messages",
   "84207cfdd492fd97": "Context, no code",
   "79ffc779b271fe0b": [["count", "plural", { "one": [["count"], " file"], "other": [["count"], " files"] }]],
+  "8a3716d17ad95d43": "Images up to 10 MB, files up to 50 MB, and 8 attachments per message. For larger files, share the NAS location.",
   "ea21c65daf87e2cb": "Enter a name for this view.",
   "e904762129dd1de6": ["Use ", ["max"], " characters or fewer."],
   "171d2bd28d10fcc1": "A view with this name already exists.",
@@ -12600,6 +12601,7 @@
   "9e108c5cd2869e04": "Room recipient unavailable. Select a recipient before sending.",
   "f42836495b14c8be": "Inline context cannot be sent through room routing",
   "27705be9e2856096": ["Remove terminal, review, annotation, thread, or environment context, or open @", ["name"], " directly."],
+  "371a14acd78a83ee": "Everyone",
   "e09a36ef3ffd9115": "Unsaved",
   "5e46c3788a1e6f1e": ["Annotations (", { "i": 1, "v": "v" }, ")"],
   "4f113bb0bc732b3d": "Clear",
@@ -13019,7 +13021,6 @@
   "3ef7fcb04ec8612a": "Failed to save room settings",
   "6dbc157d55ae9077": "Failed to save room lead protection",
   "00acb2b283622243": ["Sent to @", ["name"]],
-  "a283f0d03c690caf": "Delivery is unconfirmed. Check the conversation first. If the upload expired and the message did not arrive, remove the attachment, add it again, and resend.",
   "306c2fb1bfb2b96b": "Workspace environments",
   "8d156a61d92b997c": "All",
   "3d5dab3f58636fe7": "Started by me",
@@ -13117,5 +13118,11 @@
   "1fefaf8c42b961a9": "Autosave is paused. Choose which draft to keep.",
   "67abf1d61660dbbf": "Keep this draft",
   "2c9922795e3e9df2": "Load latest draft",
-  "dc87438cef1fe168": "Could not reload this draft. Try again."
+  "dc87438cef1fe168": "Could not reload this draft. Try again.",
+  "2f41437b9eb0faea": ["Sending attachments to ", ["name"], "…"],
+  "d4d749d88feda68f": "Update T3 Code on the other machine before sending attachments.",
+  "f0312f5f30aa99ed": "The other machine is offline. Try again when it reconnects.",
+  "95ed84641b6776a0": "Attachment unavailable. Choose the file again.",
+  "276d1ac63efe48f5": "Attachment upload failed. Your draft was kept. Try again.",
+  "989324efd4d62148": "Delivery unconfirmed. Retry this message."
 }

@@ -2,6 +2,8 @@ import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestra
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 
+import { msg } from "gt-i18n";
+import { roomAttachmentLimitExceeded } from "@t3tools/contracts/room";
 import { RoomSeatId } from "@t3tools/contracts/room";
 import type {
   ProviderApprovalDecision,
@@ -29,6 +31,49 @@ import { foldSearchText } from "@t3tools/shared/path";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./state/threadSort.ts";
 import { resolveThreadListRowStatus } from "./state/threadStatus.ts";
+
+export { roomAttachmentLimitExceeded };
+
+export const roomAttachmentLimitMessage = msg(
+  "Images up to 10 MB, files up to 50 MB, and 8 attachments per message. For larger files, share the NAS location.",
+);
+export const roomTransferMessage = (name: string) => msg`Sending attachments to ${{ name }}…`;
+export const roomOfflineMessage = msg(
+  "The other machine is offline. Try again when it reconnects.",
+);
+export function roomAttachmentFailure(error: unknown) {
+  const detail =
+    typeof error === "object" && error !== null && "message" in error
+      ? String(error.message)
+      : String(error);
+  if (detail.includes("delivery unconfirmed"))
+    return msg("Delivery unconfirmed. Retry this message.");
+  if (detail.includes("delivery rejected")) return msg("Failed");
+  if (detail.includes("upgrade"))
+    return msg("Update T3 Code on the other machine before sending attachments.");
+  if (detail.includes("offline")) return roomOfflineMessage;
+  if (detail.includes("Maximum 8")) return roomAttachmentLimitMessage;
+  if (detail.includes("unavailable") || detail.includes("not found"))
+    return msg("Attachment unavailable. Choose the file again.");
+  if (detail.includes("upload"))
+    return msg("Attachment upload failed. Your draft was kept. Try again.");
+  return msg("Delivery unconfirmed. Retry this message.");
+}
+
+export function roomAttachmentState(
+  items: readonly {
+    type: string;
+    sizeBytes: number;
+    uploadedAttachmentId?: string;
+    uploadEnvironmentId?: EnvironmentId;
+  }[],
+  host: EnvironmentId,
+) {
+  if (roomAttachmentLimitExceeded(items)) return "limit";
+  if (items.some((a) => !a.uploadedAttachmentId || a.uploadEnvironmentId !== host))
+    return "pending";
+  return "ready";
+}
 
 const SEAT_STATE_PRIORITY: Readonly<Record<RoomSeatState, number>> = {
   waiting_owner: 0,
@@ -830,6 +875,7 @@ export const RoomSendAttempt = Schema.Struct({
   seatId: RoomSeatId,
   text: Schema.String,
   payload: Schema.Array(ChatAttachment),
+  toHandles: Schema.optional(Schema.Array(Schema.String)),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue"])),
 });
 export type RoomSendAttempt = typeof RoomSendAttempt.Type;
@@ -864,6 +910,7 @@ export function roomSendAttempt(
     seatId: string;
     text: string;
     payload?: readonly ChatAttachment[];
+    toHandles?: readonly string[] | undefined;
     dispatchMode?: "queue" | "auto";
   },
   newId: () => string,
@@ -881,6 +928,7 @@ export function roomSendAttempt(
     seatId: RoomSeatId.make(input.seatId),
     text: input.text,
     payload: input.payload ?? [],
+    ...(input.toHandles ? { toHandles: input.toHandles } : {}),
     ...(input.dispatchMode ? { dispatchMode: input.dispatchMode } : {}),
   };
 }
@@ -910,13 +958,24 @@ function isRoomSendMismatch(error: unknown) {
 }
 
 const sendingDrafts = new Set<string>();
+const sendListeners = new Set<() => void>();
+export function subscribeRoomSends(listener: () => void) {
+  sendListeners.add(listener);
+  return () => {
+    sendListeners.delete(listener);
+  };
+}
 export function isRoomSending(key: string) {
   return sendingDrafts.has(key);
 }
 export function beginRoomSend(key: string) {
   if (sendingDrafts.has(key)) return null;
   sendingDrafts.add(key);
-  return () => sendingDrafts.delete(key);
+  for (const listener of sendListeners) listener();
+  return () => {
+    sendingDrafts.delete(key);
+    for (const listener of sendListeners) listener();
+  };
 }
 
 export function roomEntryTarget(
