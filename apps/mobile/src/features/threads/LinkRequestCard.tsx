@@ -42,12 +42,14 @@ import {
   useEnvironmentScopeDenied,
   usePreparedConnection,
 } from "../../state/session";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
+import { RequestCard, SettledRequest } from "./RequestCard";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
 
 /** The same five levels as web's access picker: read-only, then the runtime modes. */
@@ -99,14 +101,7 @@ export function LinkRequestCard(props: {
         : display.outcome === "failed"
           ? "xmark"
           : "minus";
-  return (
-    <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
-      <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
-      <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
-        {display.label}
-      </Text>
-    </View>
-  );
+  return <SettledRequest icon={icon} iconColor={props.iconColor} label={display.label} />;
 }
 
 function PendingLinkRequest(props: {
@@ -140,36 +135,37 @@ function PendingLinkRequest(props: {
     }
   };
 
+  const no = {
+    label: gt({ context: "verb, refuses the link request" })`Decline`,
+    disabled: declining,
+    onPress: () => void decline(),
+  };
+
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
-      <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground">
-          {item.url === undefined
+    <>
+      <RequestCard
+        environmentId={props.environmentId}
+        asks="link"
+        title={
+          item.url === undefined
             ? gt`Link a machine to this environment`
-            : gt`Link ${{ target: linkDestination(item.url) }} to this environment`}
-        </Text>
-        {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">{item.reason}</Text>
-        ) : null}
-      </View>
-      {error !== null ? (
-        <Text
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          className="font-sans text-sm text-danger-foreground"
-        >
-          {error}
-        </Text>
-      ) : null}
-      {canAnswer ? (
-        <>
-          <Button
-            label={picksMachine(item) ? gt`Choose machine…` : gt`Review link…`}
-            disabled={declining}
-            onPress={() => setOpen(true)}
-            tone="primary"
-            fullWidth
-          />
+            : gt`Link ${{ target: linkDestination(item.url) }} to this environment`
+        }
+        reason={item.reason.trim() ? item.reason : undefined}
+        answers={
+          canAnswer
+            ? {
+                yes: {
+                  label: picksMachine(item) ? gt`Choose machine…` : gt`Review link…`,
+                  disabled: declining,
+                  onPress: () => setOpen(true),
+                },
+                no,
+                sending: declining,
+              }
+            : undefined
+        }
+        refusal={
           <View className="flex-row justify-end">
             <Pressable
               accessibilityRole="button"
@@ -177,19 +173,28 @@ function PendingLinkRequest(props: {
               disabled={declining}
               hitSlop={8}
               className="px-1 py-1 active:opacity-60 disabled:opacity-50"
-              onPress={() => void decline()}
+              onPress={no.onPress}
             >
-              <Text className="font-sans text-xs text-foreground-muted">
-                {gt({ context: "verb, refuses the link request" })`Decline`}
-              </Text>
+              <Text className="font-sans text-xs text-foreground-muted">{no.label}</Text>
             </Pressable>
           </View>
-        </>
-      ) : (
-        <Text className="font-sans text-xs text-foreground-muted">
-          <T>Only a session that manages access here can answer this.</T>
-        </Text>
-      )}
+        }
+      >
+        {error !== null ? (
+          <Text
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            className="font-sans text-sm text-danger-foreground"
+          >
+            {error}
+          </Text>
+        ) : null}
+        {canAnswer ? null : (
+          <Text className="font-sans text-xs text-foreground-muted">
+            <T>Only a session that manages access here can answer this.</T>
+          </Text>
+        )}
+      </RequestCard>
       {open ? (
         <LinkRequestSheet
           environmentId={props.environmentId}
@@ -197,7 +202,7 @@ function PendingLinkRequest(props: {
           onClose={() => setOpen(false)}
         />
       ) : null}
-    </View>
+    </>
   );
 }
 
@@ -600,6 +605,7 @@ function MachineRow(props: {
   readonly onPress: () => void;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const { machine } = props;
   const status = machine.linked
     ? gt`Linked`
@@ -608,6 +614,24 @@ function MachineRow(props: {
       : machine.connectOnly
         ? "T3 Connect"
         : gt`Not connected`;
+  if (phone) {
+    return (
+      <SettingsChoiceRow
+        label={machine.label}
+        leading={
+          <EnvironmentMachineSymbol
+            kind={machine.machine}
+            size={18}
+            tintColorClassName="accent-foreground-muted"
+          />
+        }
+        {...(status === null ? {} : { description: status })}
+        selected={props.selected}
+        disabled={props.disabled}
+        onPress={props.onPress}
+      />
+    );
+  }
   return (
     <Pressable
       accessibilityRole="radio"

@@ -255,6 +255,12 @@ import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
+import { ThreadAskContext } from "./phone/PhonePlanCard";
+import { questionForMessageBox, respondThroughCard, threadAskEntry } from "./phone/askEntry";
+import { ThreadAsks, useAskPlaceholder } from "./phone/ThreadAsks";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { answerFromMessageBox } from "../home/phone/homeRequests";
+import type { HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
@@ -594,6 +600,7 @@ function ThreadDetailBody(
 ) {
   const gt = useGT();
   const messages = useMessages();
+  const phone = useAndroidPhone();
   const formattingLocale = useFormattingLocale();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
@@ -1332,7 +1339,20 @@ function ThreadDetailBody(
     readonly requestId: RuntimeRequestId;
     readonly collapsed: boolean;
   } | null>(null);
-  const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
+  // On a phone the conversation asks at its end, and the message box stays to answer with.
+  const askEntry =
+    phone && !props.draftMode && props.selectedThreadDetailRef !== null
+      ? threadAskEntry(props.selectedThread)
+      : null;
+  const panelApproval = askEntry ? null : props.activePendingApproval;
+  const panelUserInput = askEntry ? null : props.activePendingUserInput;
+  const activeUserInputRequestId = panelUserInput?.requestId ?? null;
+  const messageBoxAnswers =
+    props.activePendingApprovals.length > 0 && panelUserInput === null
+      ? "approvals"
+      : askEntry && props.activePendingUserInput !== null
+        ? "question"
+        : null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
@@ -1341,9 +1361,13 @@ function ThreadDetailBody(
   const pendingMessageEditBlocked =
     composerSlotHidden ||
     queuedRunEditBlockedReason(
-      { openQuestionCount: activeUserInputRequestId === null ? 0 : 1 },
+      { openQuestionCount: props.activePendingUserInput === null ? 0 : 1 },
       messages,
     ) !== null;
+  const askPlaceholder = useAskPlaceholder(askEntry, {
+    approvals: props.activePendingApprovals,
+    question: props.activePendingUserInput,
+  });
   const [usageLimitsPanel, setUsageLimitsPanel] = useState<{
     readonly key: string;
     readonly threadKey: string;
@@ -1756,41 +1780,50 @@ function ThreadDetailBody(
     // Runs only once the send path has validated the draft and is about to deliver it, so an
     // empty submit, a queued-message edit, or `/feedback` leaves approvals alone.
     const approvalsToDecline = props.activePendingApprovals;
-    const declineBeforeDispatch =
-      approvalsToDecline.length > 0 && props.activePendingUserInput === null
-        ? async (text: string, hasAttachmentsOrContext: boolean) => {
-            if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
-              return false;
-            const feedbackTarget = approvalsToDecline[0];
-            if (feedbackTarget?.supportsFeedback) {
-              if (hasAttachmentsOrContext) {
-                Dialog.alert(
-                  gt`Approval feedback`,
-                  gt`Send approval feedback without attachments or added context.`,
-                );
-                return false;
-              }
-              return (await sendApprovalFeedback(feedbackTarget, text, props.onRespondToApproval))
-                ? ("responded" as const)
-                : false;
-            }
-            return (
-              props.respondingApprovalId === null &&
-              (await declinePendingApprovals(approvalsToDecline, props.onRespondToApproval)) &&
-              !scope.aborted &&
-              // A draft edited or pasted into during the decline isn't what the user sent.
-              stillSendable?.() !== false &&
-              // An approval that arrived during the decline would block the redirect; the draft
-              // stays so the next send declines it too.
-              !currentPendingApprovals().some(
-                (approval) =>
-                  !approvalsToDecline.some((declined) => declined.requestId === approval.requestId),
+    const respondToApproval = askEntry ? respondThroughCard(askEntry) : props.onRespondToApproval;
+    const answerBeforeDispatch =
+      messageBoxAnswers === "question"
+        ? async () => (askEntry ? answerQuestionFromMessageBox(askEntry) : false)
+        : messageBoxAnswers === "approvals"
+          ? async (text: string, hasAttachmentsOrContext: boolean) => {
+              if (
+                scope.aborted ||
+                stillSendable?.() === false ||
+                props.respondingApprovalId !== null
               )
-            );
-          }
-        : undefined;
+                return false;
+              const feedbackTarget = approvalsToDecline[0];
+              if (feedbackTarget?.supportsFeedback) {
+                if (hasAttachmentsOrContext) {
+                  Dialog.alert(
+                    gt`Approval feedback`,
+                    gt`Send approval feedback without attachments or added context.`,
+                  );
+                  return false;
+                }
+                return (await sendApprovalFeedback(feedbackTarget, text, respondToApproval))
+                  ? ("responded" as const)
+                  : false;
+              }
+              return (
+                props.respondingApprovalId === null &&
+                (await declinePendingApprovals(approvalsToDecline, respondToApproval)) &&
+                !scope.aborted &&
+                // A draft edited or pasted into during the decline isn't what the user sent.
+                stillSendable?.() !== false &&
+                // An approval that arrived during the decline would block the redirect; the draft
+                // stays so the next send declines it too.
+                !currentPendingApprovals().some(
+                  (approval) =>
+                    !approvalsToDecline.some(
+                      (declined) => declined.requestId === approval.requestId,
+                    ),
+                )
+              );
+            }
+          : undefined;
     let dismissingKeyboard = false;
-    const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
+    const messageId = await props.onSendMessage(followUp, answerBeforeDispatch, () => {
       if (
         scope.aborted ||
         Platform.OS !== "ios" ||
@@ -1843,6 +1876,34 @@ function ThreadDetailBody(
       });
     }
     return messageId;
+  };
+
+  const answerQuestionFromMessageBox = async (entry: HomeWaitingEntry) => {
+    const question = questionForMessageBox(entry);
+    if (question === null) return false;
+    if (getComposerDraftSnapshot(entry.key).context !== undefined) {
+      Dialog.alert(gt`Your answer`, gt`Send the answer without added context.`);
+      return false;
+    }
+    switch (await answerFromMessageBox(entry, question)) {
+      case "taken":
+        return "responded" as const;
+      case "failed":
+        Dialog.alert(gt`It did not go through. Your text is kept, try again.`);
+        return false;
+      case "takes no text":
+        Dialog.alert(gt`Pick one of the choices above`);
+        return false;
+      case "too many attachments":
+        Dialog.alert(gt`Too many attachments`);
+        return false;
+      case "still uploading":
+        Dialog.alert(
+          gt`Attachments are not ready`,
+          gt`Wait for uploads to finish, or retry failed uploads.`,
+        );
+        return false;
+    }
   };
 
   const handleEditPendingMessage = async (message: QueuedThreadMessage) => {
@@ -1981,6 +2042,7 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  const focusMessageBox = () => composerEditorRef.current?.focus();
   const feedProps = {
     toolCallVisibility,
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
@@ -2004,9 +2066,30 @@ function ThreadDetailBody(
       : undefined,
     pendingHandoff: props.pendingHandoff,
     statusLines,
-    footer: props.missingWorkspace ? (
-      <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
-    ) : null,
+    footer:
+      props.missingWorkspace || askEntry ? (
+        <>
+          {props.missingWorkspace ? (
+            <MissingWorkspaceCard
+              thread={props.selectedThread}
+              workspace={props.missingWorkspace}
+            />
+          ) : null}
+          {askEntry ? (
+            <ThreadAsks
+              entry={askEntry}
+              workspaceRoot={props.threadCwd}
+              onSay={focusMessageBox}
+              onOpenThread={(thread) =>
+                openLinkedThread({
+                  environmentId: String(thread.environmentId),
+                  threadId: String(thread.threadId),
+                })
+              }
+            />
+          ) : null}
+        </>
+      ) : null,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree:
       props.creationState?.kind === "preparing" &&
@@ -2095,20 +2178,22 @@ function ThreadDetailBody(
               />
             )}
           >
-            <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
-              <ColumnWidth width={columnWidth}>
-                <McpServerIconsProvider environmentId={props.environmentId}>
-                  {props.selectedThreadFeed !== undefined ? (
-                    <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
-                  ) : (
-                    <ThreadTimelineFeed
-                      {...feedProps}
-                      pendingCreationMessage={props.pendingCreationMessage ?? null}
-                    />
-                  )}
-                </McpServerIconsProvider>
-              </ColumnWidth>
-            </WorkspaceMutationIdProvider>
+            <ThreadAskContext value={askEntry && { entry: askEntry, onSay: focusMessageBox }}>
+              <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
+                <ColumnWidth width={columnWidth}>
+                  <McpServerIconsProvider environmentId={props.environmentId}>
+                    {props.selectedThreadFeed !== undefined ? (
+                      <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
+                    ) : (
+                      <ThreadTimelineFeed
+                        {...feedProps}
+                        pendingCreationMessage={props.pendingCreationMessage ?? null}
+                      />
+                    )}
+                  </McpServerIconsProvider>
+                </ColumnWidth>
+              </WorkspaceMutationIdProvider>
+            </ThreadAskContext>
           </RenderErrorBoundary>
         </View>
       ) : (
@@ -2268,10 +2353,12 @@ function ThreadDetailBody(
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
                     />
-                    <ChildThreadApprovals
-                      threadRef={props.selectedThreadDetailRef}
-                      maxHeight={pendingUserInputMaxHeight}
-                    />
+                    {askEntry ? null : (
+                      <ChildThreadApprovals
+                        threadRef={props.selectedThreadDetailRef}
+                        maxHeight={pendingUserInputMaxHeight}
+                      />
+                    )}
                     <ThreadGuestShareBar
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}
@@ -2358,7 +2445,7 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                       threadId={props.selectedThread.id}
                     />
-                    {props.activePendingApproval || props.activePendingUserInput ? (
+                    {panelApproval || panelUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"
                         style={
@@ -2374,9 +2461,9 @@ function ThreadDetailBody(
                         entering={FadeInDown.duration(220)}
                         exiting={FadeOut.duration(140)}
                       >
-                        {props.activePendingApproval ? (
+                        {panelApproval ? (
                           <Animated.ScrollView
-                            key={props.activePendingApproval.requestId}
+                            key={panelApproval.requestId}
                             style={approvalHeightStyle}
                             keyboardShouldPersistTaps="handled"
                             nestedScrollEnabled
@@ -2384,19 +2471,19 @@ function ThreadDetailBody(
                             <PendingApprovalCard
                               environmentId={props.environmentId}
                               canOperateThread={props.canOperateThread}
-                              approval={props.activePendingApproval}
+                              approval={panelApproval}
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}
                             />
                           </Animated.ScrollView>
                         ) : null}
-                        {props.activePendingUserInput ? (
+                        {panelUserInput ? (
                           <PendingUserInputCard
                             environmentId={props.environmentId}
                             threadId={props.selectedThread.id}
                             workspaceRoot={props.threadCwd}
                             canOperateThread={props.canOperateThread}
-                            pendingUserInput={props.activePendingUserInput}
+                            pendingUserInput={panelUserInput}
                             maxHeight={pendingUserInputMaxHeight}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}
@@ -2502,11 +2589,12 @@ function ThreadDetailBody(
                             : (props.promptSuggestion ?? null)
                         }
                         placeholder={
-                          props.activePendingApproval
+                          askPlaceholder ??
+                          (props.activePendingApproval
                             ? props.activePendingApproval.supportsFeedback
                               ? gt`Send feedback to decline this request`
                               : gt`Send a message to decline and redirect the agent`
-                            : gt`Ask anything`
+                            : gt`Ask anything`)
                         }
                         contentMaxWidth={contentMaxWidth}
                         draftControls={props.draftMode?.controls(draftViewportHeight)}
@@ -2528,10 +2616,7 @@ function ThreadDetailBody(
                         serverConfig={props.serverConfig}
                         queueCount={props.selectedThreadQueueCount}
                         activeThreadBusy={props.activeThreadBusy}
-                        redirectsApproval={
-                          props.activePendingApprovals.length > 0 &&
-                          props.activePendingUserInput === null
-                        }
+                        redirectsApproval={messageBoxAnswers !== null}
                         canStopThread={props.canStopThread}
                         environmentId={props.environmentId}
                         projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
@@ -2549,10 +2634,7 @@ function ThreadDetailBody(
                         interactionLocked={props.draftMode?.interactionLocked}
                         draftKey={props.composerDraftKey ?? undefined}
                         followUpBehavior={
-                          props.activePendingApprovals.length > 0 &&
-                          props.activePendingUserInput === null
-                            ? "steer"
-                            : props.followUpBehavior
+                          messageBoxAnswers === null ? props.followUpBehavior : "steer"
                         }
                         canSteerActiveTurn={props.canSteerActiveTurn}
                         hidden={composerSlotHidden}

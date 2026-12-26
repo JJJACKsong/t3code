@@ -28,6 +28,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 
+import { usePhoneColors } from "../../components/phone/phoneTheme";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
@@ -39,6 +40,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { RequestCard, SettledRequest } from "./RequestCard";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -83,12 +86,11 @@ export function SecretRequestCard(props: {
         ? "checkmark"
         : "minus";
   return (
-    <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
-      <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
-      <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
-        {item.label} · {display.label}
-      </Text>
-    </View>
+    <SettledRequest
+      icon={icon}
+      iconColor={props.iconColor}
+      label={`${item.label} · ${display.label}`}
+    />
   );
 }
 
@@ -99,6 +101,8 @@ function PendingSecretRequestForm(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const phone = useAndroidPhone();
+  const colors = usePhoneColors();
   const { item } = props;
   const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
     label: "answer secret request",
@@ -194,18 +198,58 @@ function PendingSecretRequestForm(props: {
       : reference.trim().length > 0;
   const link = secretRequestLink(item);
 
+  const privacy = (
+    <Pressable
+      accessibilityRole="button"
+      className="min-h-11 flex-1 flex-row items-center gap-1.5"
+      onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}
+    >
+      <SymbolView
+        name={PRIVATE_SYMBOL}
+        size={13}
+        tintColor={phone ? colors.onAccent : props.iconColor}
+        type="monochrome"
+      />
+      <Text
+        className="flex-1 font-sans text-xs text-foreground-muted"
+        style={phone ? { color: colors.onAccent } : undefined}
+        numberOfLines={phone ? 2 : 1}
+      >
+        {secretRequestPrivacyLabel(item, m)}
+      </Text>
+    </Pressable>
+  );
+  const no = {
+    label: gt({ context: "verb, refuses the secret request" })`Decline`,
+    disabled: submitting,
+    onPress: () => void send({ type: "decline" }),
+  };
+
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
-      <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground" numberOfLines={1}>
-          {item.label}
-        </Text>
-        {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
-            {item.reason}
-          </Text>
-        ) : null}
-      </View>
+    <RequestCard
+      environmentId={props.environmentId}
+      asks="secret"
+      title={item.label}
+      titleLines={1}
+      reason={item.reason.trim() ? item.reason : undefined}
+      reasonSelectable
+      answers={{
+        yes: {
+          label: gt`Save securely`,
+          disabled: submitting || !canSave,
+          onPress: () => save(values),
+        },
+        no,
+        sending: submitting,
+      }}
+      footnote={<View className="mt-1 flex-row">{privacy}</View>}
+      refusal={
+        <View className="flex-row items-center justify-between gap-2">
+          {privacy}
+          <Button {...no} tone="text" />
+        </View>
+      }
+    >
       {link !== null ? (
         <View className="gap-1.5">
           <Button
@@ -312,36 +356,6 @@ function PendingSecretRequestForm(props: {
           {error}
         </Text>
       ) : null}
-      <Button
-        label={gt`Save securely`}
-        tone="primary"
-        fullWidth
-        disabled={submitting || !canSave}
-        onPress={() => save(values)}
-      />
-      <View className="flex-row items-center justify-between gap-2">
-        <Pressable
-          accessibilityRole="button"
-          className="min-h-11 flex-1 flex-row items-center gap-1.5"
-          onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}
-        >
-          <SymbolView
-            name={PRIVATE_SYMBOL}
-            size={13}
-            tintColor={props.iconColor}
-            type="monochrome"
-          />
-          <Text className="flex-1 font-sans text-xs text-foreground-muted" numberOfLines={1}>
-            {secretRequestPrivacyLabel(item, m)}
-          </Text>
-        </Pressable>
-        <Button
-          label={gt({ context: "verb, refuses the secret request" })`Decline`}
-          tone="text"
-          disabled={submitting}
-          onPress={() => void send({ type: "decline" })}
-        />
-      </View>
-    </View>
+    </RequestCard>
   );
 }

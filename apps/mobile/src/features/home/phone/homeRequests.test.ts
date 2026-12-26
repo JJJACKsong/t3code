@@ -889,3 +889,59 @@ it.each(["decline", "answer"] as const)(
     await becomes([[ACTIONS[name].sends], "nothing", "chat: and more"]);
   },
 );
+
+describe("a question answered from the message box of its conversation", () => {
+  const send = async () => {
+    await open(ACTIONS.answer.start);
+    app.typeMessage("words");
+    const { entry, asked } = app.card()!;
+    let land = (_reply: Reply) => {};
+    world.replies = [new Promise<string>((resolve) => (land = resolve))];
+    const outcome = app.sends.answerFromMessageBox(entry, asked as Asked<"question">);
+    await vi.waitFor(() => expect(world.replies).toEqual([]));
+    return { land, outcome };
+  };
+
+  it("goes out once and leaves the box empty", async () => {
+    const { land, outcome } = await send();
+    land("ok");
+    expect(await outcome).toBe("taken");
+    await becomes([["mac answer q1 words"], "nothing", "nowhere"]);
+  });
+
+  it("comes back into the box, below what is written there since, when it is refused", async () => {
+    const { land, outcome } = await send();
+    app.typeMessage("and more");
+    land("refused");
+    expect(await outcome).toBe("failed");
+    expect(app.text()).toBe("chat: and more\n\nwords");
+    expect(app.page()).toBe("q1 failed");
+  });
+
+  it("is back in the box once when another client answered first", async () => {
+    const { land, outcome } = await send();
+    change(ACTIONS.answer.elsewhere);
+    land("ok");
+    await outcome;
+    await becomes([["mac answer q1 words (refused)"], "nothing", "chat: words"]);
+  });
+
+  it("stays in the box when the question takes only its own choices", async () => {
+    await open(ACTIONS.answer.start);
+    app.typeMessage("words");
+    const { entry, asked } = app.card()!;
+    const question = asked as Asked<"question">;
+    const closed = {
+      ...question,
+      question: {
+        ...question.question,
+        questions: question.question.questions.map((item) => ({
+          ...item,
+          allowCustomAnswer: false,
+        })),
+      },
+    };
+    expect(await app.sends.answerFromMessageBox(entry, closed)).toBe("takes no text");
+    expect(observe()).toEqual([[], "q1 asks", "chat: words"]);
+  });
+});

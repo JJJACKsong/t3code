@@ -10,12 +10,17 @@ import {
 } from "@t3tools/client-runtime/home-overview";
 import { createRequestGate, type RequestAvailability } from "@t3tools/client-runtime/request-gate";
 import { runAtomCommand, type AtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import {
+  buildPendingUserInputAnswers,
+  resolvePendingUserInputAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  appendUnsentAnswers,
   questionAnswerModel,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -35,16 +40,25 @@ import {
   threadEnvironment,
   unconfirmedEnvironmentAtom,
 } from "../../../state/threads";
-import { composerDraftsAtom } from "../../../state/use-composer-drafts";
+import { moveQuestionAttachmentsToThread } from "../../../state/question-attachment-preparation";
+import { questionAttachmentDraftKey } from "../../../state/question-attachments";
+import {
+  appendComposerDraftAttachments,
+  clearComposerDraftContent,
+  composerDraftsAtom,
+  getComposerDraftSnapshot,
+} from "../../../state/use-composer-drafts";
 import {
   readAnswerAttachments,
   readUserInputDrafts,
   sendUserInputAnswers,
   setUserInputDraftCustomAnswer,
+  userInputDraftsByRequestKeyAtom,
 } from "../../../state/use-selected-thread-requests";
 import {
   homeReplyKey,
   recordSentHomeReply,
+  returnToThreadDraft,
   storeHomeReply,
   takeSentHomeReply,
 } from "./homeReplies";
@@ -302,7 +316,7 @@ export function decideHomeRequest(
 ) {
   const { environmentId, threadId } = request.thread;
   return submit(entry, request, {
-    resumes: decision === "accept" || feedback !== undefined,
+    resumes: (decision !== "decline" && decision !== "cancel") || feedback !== undefined,
     typed: feedback === undefined ? [] : [[typedReplyKey(request, null), feedback]],
     send: () =>
       run(threadEnvironment.respondToApproval, {
@@ -351,6 +365,95 @@ export function answerHomeQuestions(
   });
 }
 
+/** The question of several that its card shows. Forgotten once no card does. */
+export const questionStepAtom = Atom.family((_requestKey: string) => Atom.make(0));
+
+/** On to the next question, or off with all the answers; back to the first one still open. */
+export function advanceHomeQuestions(
+  entry: HomeWaitingEntry,
+  request: Extract<HomeActiveRequest, { kind: "question" }>,
+): Promise<HomeSendOutcome> | null {
+  const { questions } = request.question;
+  const stepAtom = questionStepAtom(request.key);
+  const step = read(stepAtom);
+  if (step < questions.length - 1) {
+    appAtomRegistry.set(stepAtom, step + 1);
+    return null;
+  }
+  const sent = answerHomeQuestions(entry, request);
+  if (sent !== null) return sent;
+  const drafts = readUserInputDrafts(request.thread, request.question);
+  const open = questions.findIndex(
+    (question) =>
+      question.required !== false &&
+      resolvePendingUserInputAnswer(question, drafts[question.id]) === null,
+  );
+  appAtomRegistry.set(stepAtom, Math.max(0, open));
+  return null;
+}
+
+/** Answers the question its card shows with what the conversation's message box holds. */
+export async function answerFromMessageBox(
+  entry: HomeWaitingEntry,
+  request: Extract<HomeActiveRequest, { kind: "question" }>,
+): Promise<"taken" | "failed" | "takes no text" | "too many attachments" | "still uploading"> {
+  const { environmentId, threadId } = request.thread;
+  const { questions, requestId } = request.question;
+  const question = questions[Math.min(read(questionStepAtom(request.key)), questions.length - 1)];
+  if (question === undefined || question.allowCustomAnswer === false) return "takes no text";
+  const message = getComposerDraftSnapshot(scopedThreadKey(environmentId, threadId));
+  const attachmentKey = questionAttachmentDraftKey(environmentId, threadId, requestId, question.id);
+  const attached = questions.reduce(
+    (count, { id }) =>
+      count +
+      getComposerDraftSnapshot(questionAttachmentDraftKey(environmentId, threadId, requestId, id))
+        .attachments.length,
+    0,
+  );
+  if (attached + message.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+    return "too many attachments";
+  }
+  if (message.attachments.some((attachment) => !attachment.uploadedAttachmentId)) {
+    return "still uploading";
+  }
+  // The words are in one place at a time, so whoever settles the question moves them once.
+  const draftKey = answerDraftKey(homeRequestRef(request));
+  const written = readUserInputDrafts(request.thread, request.question)[question.id]?.customAnswer;
+  setUserInputDraftCustomAnswer(
+    draftKey,
+    question,
+    appendUnsentAnswers(written ?? "", [message.text.trim()]),
+  );
+  appendComposerDraftAttachments(attachmentKey, message.attachments);
+  clearComposerDraftContent(scopedThreadKey(environmentId, threadId));
+  const outcome = await advanceHomeQuestions(entry, request);
+  if (outcome === null || outcome === "sent") return "taken";
+  if (read(userInputDraftsByRequestKeyAtom)[draftKey]?.[question.id] !== undefined) {
+    editAnswerInMessageBox(request, question.id);
+  }
+  return "failed";
+}
+
+/** Puts what the question holds into the message box, to be written on there. False without room. */
+export function editAnswerInMessageBox(
+  request: Extract<HomeActiveRequest, { kind: "question" }>,
+  questionId: string,
+): boolean {
+  const { environmentId, threadId } = request.thread;
+  const { questions, requestId } = request.question;
+  const question = questions.find(({ id }) => id === questionId);
+  if (question === undefined) return true;
+  const threadKey = scopedThreadKey(environmentId, threadId);
+  const attachmentKey = questionAttachmentDraftKey(environmentId, threadId, requestId, questionId);
+  if (!moveQuestionAttachmentsToThread(attachmentKey, threadKey)) return false;
+  const written = readUserInputDrafts(request.thread, request.question)[questionId]?.customAnswer;
+  if (written) {
+    setUserInputDraftCustomAnswer(answerDraftKey(homeRequestRef(request)), question, "");
+    returnToThreadDraft(request.thread, written);
+  }
+  return true;
+}
+
 export function dismissHomeQuestions(
   entry: HomeWaitingEntry,
   request: Extract<HomeActiveRequest, { kind: "question" }>,
@@ -381,6 +484,15 @@ export function confirmHomePlan(
       }),
   });
 }
+
+/** Every way to answer a request, wherever its card is. */
+export const homeAnswers = {
+  decide: decideHomeRequest,
+  advance: advanceHomeQuestions,
+  answer: answerHomeQuestions,
+  dismiss: dismissHomeQuestions,
+  confirmPlan: confirmHomePlan,
+};
 
 const typedReplyKey = (request: HomeActiveRequest, questionId: string | null) =>
   homeReplyKey(homeRequestRef(request), questionId);

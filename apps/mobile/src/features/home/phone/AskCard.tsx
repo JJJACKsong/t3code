@@ -17,7 +17,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Pressable } from "react-native";
 import Animated, { type EntryExitAnimationFunction } from "react-native-reanimated";
 
@@ -36,6 +36,8 @@ import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { QuestionSteps } from "./QuestionSteps";
 import type { HomeRequests } from "./useHomeRequests";
+
+export type ApprovalRequest = Extract<HomeActiveRequest, { kind: "approval" }>;
 
 /** A reply the user types for a request, sent from the sheet. */
 export interface ReplyTarget {
@@ -104,6 +106,58 @@ function useReplacedElsewhere(request: HomeActiveRequest | null, states: HomeReq
   return replaced;
 }
 
+export const ASK_CARD = { borderRadius: 28, padding: 16, overflow: "hidden" } as const;
+
+/** Whether a request can be answered right now, and what to say when it cannot. */
+export function useAnswering(
+  request: HomeActiveRequest | null,
+  on: {
+    readonly environmentId: EnvironmentId;
+    readonly machine: string;
+    readonly link: HomeEnvironmentLink;
+  },
+  states: HomeRequests["states"],
+) {
+  const gt = useGT();
+  const { link, machine } = on;
+  const permitted = useEnvironmentScope(on.environmentId, AuthOrchestrationOperateScope);
+  const state = request ? states.get(request.key) : undefined;
+  const sending = state === "sending";
+  const failed = state === "failed";
+  const note =
+    link === "syncing"
+      ? gt`Connecting to ${{ machine }}…`
+      : link === "offline"
+        ? gt`${{ machine }} is not connected. You can answer once it is back.`
+        : !permitted && request !== null
+          ? gt`This connection cannot answer for you.`
+          : failed
+            ? gt`It did not go through. Try again.`
+            : null;
+  return { disabled: link !== "live" || !permitted || sending, sending, failed, note };
+}
+
+export function AnsweringNote(props: Omit<ReturnType<typeof useAnswering>, "disabled">) {
+  const colors = usePhoneColors();
+  return (
+    <>
+      {props.sending ? <SendingNote /> : null}
+      {props.note ? (
+        <PhoneText
+          size={13}
+          accessibilityLiveRegion="polite"
+          accessibilityRole={props.failed ? "alert" : undefined}
+          weight={props.failed ? "bold" : "regular"}
+          color={colors.onAccent}
+          style={{ marginTop: 10 }}
+        >
+          {props.note}
+        </PhoneText>
+      ) : null}
+    </>
+  );
+}
+
 const SENDING_NOTE_MS = 500;
 
 /** One thing that waits on the user, with the ways to deal with it right there. */
@@ -119,8 +173,7 @@ export function AskCard(props: AskCardProps) {
   const child = request?.child ?? null;
   const machine = props.machineName(environmentId);
   const link = props.machineLink(environmentId);
-  const permitted = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const state = request ? requests.states.get(request.key) : undefined;
+  const answering = useAnswering(request, { environmentId, machine, link }, requests.states);
   const elsewhere = environmentId !== entry.environmentId;
   const who = useWaitingLine(
     [props.workspace, child === null ? entryName(entry) : child.title].join(" · "),
@@ -132,29 +185,15 @@ export function AskCard(props: AskCardProps) {
   const replaced = useReplacedElsewhere(request, requests.states);
   const onOpen = () =>
     child !== null && request !== null ? props.onOpenThread(request.thread) : props.onOpen();
-  const online = link === "live";
-  const sending = state === "sending";
-  const disabled = !online || !permitted || sending;
-  const note = !online
-    ? link === "syncing"
-      ? gt`Connecting to ${{ machine }}…`
-      : gt`${{ machine }} is not connected. You can answer once it is back.`
-    : !permitted && request !== null
-      ? gt`This connection cannot answer for you.`
-      : state === "failed"
-        ? gt`It did not go through. Try again.`
-        : null;
   return (
     <Animated.View
       layout={REFLOW}
       entering={entering}
       exiting={collapse}
       style={{
+        ...ASK_CARD,
         backgroundColor: colors.accent,
-        borderRadius: 28,
-        padding: 16,
         marginBottom: props.last ? 0 : 8,
-        overflow: "hidden",
       }}
     >
       <Pressable
@@ -195,25 +234,16 @@ export function AskCard(props: AskCardProps) {
         // Keyed, so a press that began on one request never ends on the next.
         <Answer
           key={request.key}
-          {...props}
-          onOpen={onOpen}
+          entry={entry}
           request={request}
-          disabled={disabled}
+          answers={requests}
+          disabled={answering.disabled}
+          onOpen={onOpen}
+          onReply={props.onReply}
+          onShowText={props.onShowText}
         />
       )}
-      {sending ? <SendingNote /> : null}
-      {note ? (
-        <PhoneText
-          size={13}
-          accessibilityLiveRegion="polite"
-          accessibilityRole={state === "failed" ? "alert" : undefined}
-          weight={state === "failed" ? "bold" : "regular"}
-          color={colors.onAccent}
-          style={{ marginTop: 10 }}
-        >
-          {note}
-        </PhoneText>
-      ) : null}
+      <AnsweringNote {...answering} />
     </Animated.View>
   );
 }
@@ -240,12 +270,25 @@ function SendingNote() {
   ) : null;
 }
 
-interface AnswerProps extends AskCardProps {
-  readonly request: HomeActiveRequest;
+interface AnswerProps<R extends HomeActiveRequest = HomeActiveRequest> {
+  readonly entry: HomeWaitingEntry;
+  readonly request: R;
+  readonly answers: Pick<HomeRequests, "decide" | "advance" | "dismiss" | "confirmPlan">;
   readonly disabled: boolean;
+  /**
+   * Set where the card is in the conversation it asks from: it has the room to show everything,
+   * and draws the agent's markdown with this.
+   */
+  readonly renderMarkdown?: (markdown: string) => ReactNode;
+  readonly onOpen: () => void;
+  readonly onReply: (target: ReplyTarget) => void;
+  readonly onShowText: (content: FullText) => void;
+  /** Shows the choices that cover more than this one request. */
+  readonly onMoreChoices?: (request: ApprovalRequest) => void;
 }
 
-function Answer(props: AnswerProps) {
+/** What a request asks and the buttons that answer it. */
+export function Answer(props: AnswerProps) {
   const { entry, request } = props;
   switch (request.kind) {
     case "question":
@@ -253,8 +296,9 @@ function Answer(props: AnswerProps) {
         <QuestionSteps
           entry={entry}
           request={request}
-          requests={props.requests}
+          answers={props.answers}
           disabled={props.disabled}
+          renderMarkdown={props.renderMarkdown}
           onOpen={props.onOpen}
           onReply={(questionId) => props.onReply({ entry, request, questionId })}
         />
@@ -283,18 +327,18 @@ function useApprovalQuestion(approval: ThreadPendingApproval) {
   }
 }
 
+const WHOLE = { length: 4_000, namedRuns: 200, tailLength: 0, tailNamedRuns: 0 };
 const PREVIEW = { length: 600, namedRuns: 40, tailLength: 0, tailNamedRuns: 0 };
 /** Past this a preview may be cut on a narrow phone, so the whole text is one tap away. */
 const FITS_PREVIEW = 90;
 
-function Approval(
-  props: AnswerProps & { readonly request: Extract<HomeActiveRequest, { kind: "approval" }> },
-) {
+function Approval(props: AnswerProps<ApprovalRequest>) {
   const gt = useGT();
   const m = useMessages();
   const colors = usePhoneColors();
   const labels = useAnswerLabels();
-  const { entry, request, requests } = props;
+  const { answers, entry, onMoreChoices, request } = props;
+  const inThread = props.renderMarkdown !== undefined;
   const { approval } = request;
   const choices = homeApprovalChoices(approval);
   const question = useApprovalQuestion(approval);
@@ -307,6 +351,8 @@ function Approval(
     ? fullAccessOverrideExplanation(approval.fullAccessOverride, m)
     : null;
   const disabled = props.disabled || approval.responseCapability !== "live";
+  // The message box of a conversation speaks to that conversation, not to its subagents.
+  const takesReply = inThread ? request.child === null : choices.takesFeedback;
   return (
     <>
       <CardQuestion>{question}</CardQuestion>
@@ -314,6 +360,7 @@ function Approval(
         <TextPreview
           text={detail}
           code={isCode}
+          whole={inThread}
           moreLabel={isCode ? gt`See the full command` : gt`See all of it`}
           onPress={() => props.onShowText({ title: question, text: detail, code: isCode })}
         />
@@ -327,46 +374,54 @@ function Approval(
       )}
       {approval.responseCapability === "live" ? null : (
         <PhoneText size={13} color={colors.onAccent} style={{ marginBottom: 10 }}>
-          {gt`The agent stopped before you answered. Open the conversation to start it again.`}
+          {inThread
+            ? gt`The agent stopped before you answered. Send it a message to start it again.`
+            : gt`The agent stopped before you answered. Open the conversation to start it again.`}
         </PhoneText>
       )}
       <CardButtons>
         {choices.accept === null ? (
-          <CardButton primary label={labels.open} onPress={props.onOpen} />
+          inThread ? null : (
+            <CardButton primary label={labels.open} onPress={props.onOpen} />
+          )
         ) : (
           <CardButton
             primary
             label={labels.yes}
             disabled={disabled}
-            onPress={() => void requests.decide(entry, request, "accept")}
+            onPress={() => void answers.decide(entry, request, "accept")}
           />
         )}
         {choices.decline === null ? null : (
           <CardButton
             label={labels.no}
             disabled={disabled}
-            onPress={() => void requests.decide(entry, request, choices.decline!)}
+            onPress={() => void answers.decide(entry, request, choices.decline!)}
           />
         )}
         <CardButton
           label={labels.reply}
-          disabled={choices.takesFeedback && disabled}
-          onPress={() =>
-            choices.takesFeedback ? props.onReply({ entry, request }) : props.onOpen()
-          }
+          disabled={takesReply && disabled}
+          onPress={() => (takesReply ? props.onReply({ entry, request }) : props.onOpen())}
         />
+        {onMoreChoices && choices.others.length > 0 ? (
+          <CardButton
+            primary={choices.accept === null}
+            label={gt({ context: "button, shows further ways to allow a request" })`More choices`}
+            disabled={disabled}
+            onPress={() => onMoreChoices(request)}
+          />
+        ) : null}
       </CardButtons>
     </>
   );
 }
 
 /** The card shows how a plan begins; all of it is in the conversation. */
-function Plan(
-  props: AnswerProps & { readonly request: Extract<HomeActiveRequest, { kind: "plan" }> },
-) {
+function Plan(props: AnswerProps<Extract<HomeActiveRequest, { kind: "plan" }>>) {
   const gt = useGT();
   const labels = useAnswerLabels();
-  const { entry, request, requests } = props;
+  const { answers, entry, request } = props;
   const { markdown } = request.plan;
   const startsPlans =
     useEnvironmentServerConfig(request.thread.environmentId)?.environment.capabilities
@@ -388,7 +443,7 @@ function Plan(
             primary
             label={labels.startPlan}
             disabled={props.disabled}
-            onPress={() => void requests.confirmPlan(entry, request)}
+            onPress={() => void answers.confirmPlan(entry, request)}
           />
         ) : null}
         <CardButton primary={!startsPlans} label={labels.open} onPress={props.onOpen} />
@@ -419,15 +474,18 @@ function TextPreview(props: {
   readonly title?: string;
   readonly text: string;
   readonly code: boolean;
+  /** Shows as much of the text as a card can take, not just how it begins. */
+  readonly whole?: boolean;
   /** Offered below a text that may not fit. */
   readonly moreLabel?: string;
   readonly hint?: string;
   readonly onPress: () => void;
 }) {
   const colors = usePhoneColors();
-  const { text } = props;
-  const { parts } = approvalTextParts(text, PREVIEW);
-  const moreLabel = text.length > FITS_PREVIEW || text.includes("\n") ? props.moreLabel : undefined;
+  const { text, whole } = props;
+  const { parts, hiddenLength } = approvalTextParts(text, whole ? WHOLE : PREVIEW);
+  const cut = whole ? hiddenLength > 0 : text.length > FITS_PREVIEW || text.includes("\n");
+  const moreLabel = cut ? props.moreLabel : undefined;
   return (
     <Pressable
       accessibilityRole="button"
@@ -450,7 +508,7 @@ function TextPreview(props: {
         <PhoneText
           size={13}
           lineHeight={1.45}
-          numberOfLines={6}
+          numberOfLines={whole ? undefined : 6}
           className={props.code ? "font-mono" : undefined}
           color={colors.onAccent}
         >

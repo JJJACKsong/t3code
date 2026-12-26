@@ -1,27 +1,18 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom } from "@effect/atom-react";
 import type { HomeActiveRequest, HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
 import {
   isPendingUserInputOptionSelected,
   resolvePendingUserInputAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
-import {
-  seedUserInputDraftAnswers,
-  userInputDraftKey,
-  type ThreadUserInputQuestion,
-} from "@t3tools/client-runtime/state/thread-requests";
-import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
+import { part, plural, useGT, useMessages } from "gt-react-native";
+import type { ReactNode } from "react";
 import { View } from "react-native";
 
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import {
-  questionAttachmentDraftKey,
-  questionAttachmentDraftPrefix,
-} from "../../../state/question-attachments";
-import { questionAttachmentDraftsAtom } from "../../../state/use-composer-drafts";
-import {
   chooseUserInputOption,
-  userInputDraftsByRequestKeyAtom,
+  useUserInputDrafts,
 } from "../../../state/use-selected-thread-requests";
 import {
   CardButton,
@@ -32,14 +23,17 @@ import {
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { PressMorph } from "../../../components/phone/PressMorph";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { questionStepAtom } from "./homeRequests";
 import type { HomeRequests } from "./useHomeRequests";
 
 /** The agent's questions, one at a time. The last answer sends them all. */
 export function QuestionSteps(props: {
   readonly entry: HomeWaitingEntry;
   readonly request: Extract<HomeActiveRequest, { kind: "question" }>;
-  readonly requests: HomeRequests;
+  readonly answers: Pick<HomeRequests, "advance" | "dismiss">;
   readonly disabled: boolean;
+  /** Set in the conversation, where a choice is confirmed before it goes out. */
+  readonly renderMarkdown: ((markdown: string) => ReactNode) | undefined;
   readonly onOpen: () => void;
   readonly onReply: (questionId: string) => void;
 }) {
@@ -47,61 +41,51 @@ export function QuestionSteps(props: {
   const m = useMessages();
   const colors = usePhoneColors();
   const labels = useAnswerLabels();
-  const { entry, request, requests } = props;
+  const { answers, entry, renderMarkdown, request } = props;
+  const inThread = renderMarkdown !== undefined;
   const { environmentId, threadId } = request.thread;
   const { questions, requestId } = request.question;
-  const stored = useAtomValue(
-    userInputDraftsByRequestKeyAtom,
-    (all) => all[userInputDraftKey(environmentId, threadId, requestId)],
-  );
-  const drafts = seedUserInputDraftAnswers(questions, stored ?? {});
-  const attachments = useAtomValue(
-    questionAttachmentDraftsAtom(questionAttachmentDraftPrefix(environmentId, threadId)),
-  );
-  const [step, setStep] = useState(0);
+  const drafts = useUserInputDrafts(request.thread, request.question);
+  const [step, setStep] = useAtom(questionStepAtom(request.key));
   const question = questions[Math.min(step, questions.length - 1)];
-  // Files attached to an answer upload from the thread, so the answer is sent from there too.
-  const hasAttachments = questions.some(
-    ({ id }) =>
-      (attachments[questionAttachmentDraftKey(environmentId, threadId, requestId, id)]?.attachments
-        .length ?? 0) > 0,
-  );
+  // Files attached to an answer show in the conversation, so it is sent from there too.
+  const hasAttachments =
+    !inThread && questions.some(({ id }) => (drafts[id]?.attachmentCount ?? 0) > 0);
   if (!question || hasAttachments || request.question.responseCapability === "not_resumable") {
     return (
       <>
         <CardQuestion>{question?.question ?? gt`It needs an answer from you.`}</CardQuestion>
-        <CardButtons>
-          <CardButton primary label={labels.open} onPress={props.onOpen} />
-        </CardButtons>
+        {inThread ? (
+          <PhoneText size={13} color={colors.onAccent}>
+            {gt`The agent stopped before you answered. Send it a message to start it again.`}
+          </PhoneText>
+        ) : (
+          <CardButtons>
+            <CardButton primary label={labels.open} onPress={props.onOpen} />
+          </CardButtons>
+        )}
       </>
     );
   }
 
   const last = step >= questions.length - 1;
   const answered = resolvePendingUserInputAnswer(question, drafts[question.id]) !== null;
-  const advance = () => {
-    if (!last) {
-      setStep(step + 1);
-      return;
-    }
-    if (requests.answer(entry, request) === null) {
-      const open = questions.findIndex(
-        (item) =>
-          item.id !== question.id && resolvePendingUserInputAnswer(item, drafts[item.id]) === null,
-      );
-      setStep(Math.max(0, open));
-    }
-  };
+  const advance = () => void answers.advance(entry, request);
   const choose = (value: string) => {
     const taken = chooseUserInputOption({ environmentId, threadId, requestId, question, value }, m);
-    if (taken && !question.multiSelect) advance();
+    if (taken && !question.multiSelect && !inThread) advance();
   };
   const takesText = question.allowCustomAnswer !== false;
   const typed = drafts[question.id]?.customAnswer?.trim() ?? "";
-  // A choice advances by itself; checked boxes, typed text and a skipped question need a button.
-  const needsNext =
-    question.multiSelect || typed.length > 0 || question.options.length === 0 || !takesText;
+  const files = drafts[question.id]?.attachmentCount ?? 0;
   const optional = question.required === false;
+  const written = typed.length > 0 || files > 0;
+  // On Home a choice advances by itself; checked boxes, words and a skipped question need a button.
+  const offersNext =
+    written ||
+    question.multiSelect ||
+    (optional && (inThread || question.options.length === 0 || !takesText)) ||
+    (inThread && question.options.length > 0);
   return (
     <>
       {questions.length > 1 ? (
@@ -109,7 +93,23 @@ export function QuestionSteps(props: {
           {gt`Question ${{ step: step + 1 }} of ${{ total: questions.length }}`}
         </PhoneText>
       ) : null}
-      <CardQuestion>{question.question}</CardQuestion>
+      {renderMarkdown ? (
+        <View style={{ marginTop: 3, marginBottom: 14 }}>
+          {renderMarkdown(question.question)}
+          {question.header.trim() && question.header.trim() !== question.question.trim() ? (
+            <PhoneText size={13} color={colors.onAccent} style={{ marginTop: 4, opacity: 0.85 }}>
+              {question.header}
+            </PhoneText>
+          ) : null}
+          {question.multiSelect ? (
+            <PhoneText size={13} color={colors.onAccent} style={{ marginTop: 4, opacity: 0.85 }}>
+              {gt`Select all that apply`}
+            </PhoneText>
+          ) : null}
+        </View>
+      ) : (
+        <CardQuestion>{question.question}</CardQuestion>
+      )}
       {question.options.length > 0 ? (
         <View style={{ gap: 6, marginBottom: 6 }}>
           {question.options.map((option) => (
@@ -117,6 +117,7 @@ export function QuestionSteps(props: {
               key={option.value ?? option.label}
               option={option}
               multiSelect={question.multiSelect}
+              renderMarkdown={renderMarkdown}
               selected={isPendingUserInputOptionSelected(
                 question,
                 drafts[question.id],
@@ -131,20 +132,38 @@ export function QuestionSteps(props: {
       {typed ? (
         <PhoneText
           size={14}
-          numberOfLines={3}
+          numberOfLines={inThread ? undefined : 3}
           color={colors.onAccent}
           style={{ marginBottom: 10, marginHorizontal: 4 }}
         >
           {typed}
         </PhoneText>
       ) : null}
+      {files > 0 ? (
+        <PhoneText
+          size={13}
+          weight="bold"
+          color={colors.onAccent}
+          style={{ marginBottom: 10, marginHorizontal: 4 }}
+        >
+          {gt`${plural(
+            { count: files },
+            {
+              one: part`${{ count: files }} attachment`,
+              other: part`${{ count: files }} attachments`,
+            },
+          )}`}
+        </PhoneText>
+      ) : null}
       <CardButtons>
-        {needsNext && (question.multiSelect || typed || optional) ? (
+        {offersNext ? (
           <CardButton
             primary
             label={
               last
-                ? gt({ context: "button, sends the answers" })`Send`
+                ? inThread && question.options.length > 0 && !written
+                  ? gt({ context: "button, sends the choice that is marked" })`This one`
+                  : gt({ context: "button, sends the answers" })`Send`
                 : gt({ context: "button, goes to the next question" })`Next`
             }
             disabled={props.disabled || !(answered || optional)}
@@ -153,7 +172,7 @@ export function QuestionSteps(props: {
         ) : null}
         {takesText ? (
           <CardButton
-            primary={question.options.length === 0 && !typed}
+            primary={question.options.length === 0 && !written}
             label={labels.reply}
             disabled={props.disabled}
             onPress={() => props.onReply(question.id)}
@@ -163,7 +182,7 @@ export function QuestionSteps(props: {
           <CardButton
             label={labels.no}
             disabled={props.disabled}
-            onPress={() => void requests.dismiss(entry, request)}
+            onPress={() => void answers.dismiss(entry, request)}
           />
         ) : null}
         {step > 0 ? (
@@ -182,12 +201,13 @@ function Option(props: {
   readonly multiSelect: boolean;
   readonly selected: boolean;
   readonly disabled: boolean;
+  readonly renderMarkdown: ((markdown: string) => ReactNode) | undefined;
   readonly onPress: () => void;
 }) {
   const colors = usePhoneColors();
-  const { option, selected } = props;
+  const { option, renderMarkdown, selected } = props;
   const text = selected ? colors.onPrimary : colors.onAccent;
-  return (
+  const button = (
     <PressMorph
       accessibilityRole={props.multiSelect ? "checkbox" : "button"}
       accessibilityState={props.multiSelect ? { checked: selected } : { selected }}
@@ -212,5 +232,14 @@ function Option(props: {
         </PhoneText>
       ) : null}
     </PressMorph>
+  );
+  if (!renderMarkdown || !option.preview) return button;
+  return (
+    <View style={{ gap: 6 }}>
+      {button}
+      <View style={{ paddingHorizontal: 10, paddingBottom: 6 }}>
+        {renderMarkdown(option.preview)}
+      </View>
+    </View>
   );
 }

@@ -320,15 +320,17 @@ describe("homeOpenRequests", () => {
     expect(homeApprovalChoices({ options: [always, session, project, cancel] })).toMatchObject({
       accept: null,
       decline: "cancel",
+      others: [always, session, project],
     });
     expect(
       homeApprovalChoices({ options: [session, { decision: "accept", label: "Once" }] }),
-    ).toMatchObject({ accept: "accept", decline: null });
+    ).toMatchObject({ accept: "accept", decline: null, others: [session] });
     expect(homeApprovalChoices({ supportsFeedback: true })).toEqual({
       accept: "accept",
       acceptWarning: null,
       decline: "decline",
       takesFeedback: true,
+      others: [{ decision: "acceptForSession", label: null }],
     });
   });
 });

@@ -83,15 +83,18 @@ function proseDirectionStyle(text: string, setDirection: TextDirection | undefin
   } as const;
 }
 
-function QuestionText(props: {
+export function QuestionText(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly workspaceRoot: string | null;
   readonly setDirection: TextDirection | undefined;
   readonly preserveSoftBreaks?: boolean;
+  /** For a surface the usual text colors do not go with. */
+  readonly color?: string;
 }) {
   const styles = useMarkdownPreviewStyles();
+  const { color } = props;
   const markdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
   const navigation = useNavigation();
   const openPullRequest = useOpenPullRequest();
@@ -119,7 +122,18 @@ function QuestionText(props: {
   return (
     <SelectableMarkdownText
       markdown={markdown}
-      textStyle={styles.nativeTextStyle}
+      textStyle={
+        color === undefined
+          ? styles.nativeTextStyle
+          : {
+              ...styles.nativeTextStyle,
+              color,
+              strongColor: color,
+              mutedColor: color,
+              linkColor: color,
+              quoteMarkerColor: color,
+            }
+      }
       writingDirection={markdownProseDirection(markdown)}
       // Android's renderer aligns relative to each paragraph's direction.
       textAlign={

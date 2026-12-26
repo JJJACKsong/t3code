@@ -20,11 +20,10 @@ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orches
 import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { View, type ColorValue } from "react-native";
+import type { ColorValue } from "react-native";
 
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -37,6 +36,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { threadHasQueuedMessages, useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useHandoffProject } from "./useHandoffProject";
 import { LINK_ACCESS_CHOICES } from "./LinkRequestCard";
+import { RequestCard, SettledRequest } from "./RequestCard";
 
 const TITLE = msg("Move this thread");
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
@@ -57,12 +57,11 @@ export function HandoffRequestCard(props: {
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere" ? LOCK_SYMBOL : display.accepted ? "checkmark" : "minus";
   return (
-    <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
-      <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
-      <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
-        {m(TITLE)} · {display.label}
-      </Text>
-    </View>
+    <SettledRequest
+      icon={icon}
+      iconColor={props.iconColor}
+      label={`${m(TITLE)} · ${display.label}`}
+    />
   );
 }
 
@@ -202,21 +201,57 @@ function PendingHandoffRequest(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
-      <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground">
-          <T>Move this thread to another machine?</T>
-        </Text>
-        <Text className="font-sans text-xs text-foreground-muted">
-          {outboxWaiting
-            ? gt`A message is still waiting to send from this device. Send or discard it first.`
-            : targets.data === null
-              ? (targets.error ?? gt`Asking linked machines…`)
-              : options.length === 0 && linkable.length === 0
-                ? gt`This machine has no linked machines.`
-                : gt`It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.`}
-        </Text>
-      </View>
+    <RequestCard
+      environmentId={props.environmentId}
+      asks="move"
+      title={gt`Move this thread to another machine?`}
+      effect={
+        outboxWaiting
+          ? gt`A message is still waiting to send from this device. Send or discard it first.`
+          : targets.data === null
+            ? (targets.error ?? gt`Asking linked machines…`)
+            : options.length === 0 && linkable.length === 0
+              ? gt`This machine has no linked machines.`
+              : gt`It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.`
+      }
+      answers={{
+        yes: {
+          label: project.clone
+            ? gt`Add project and move`
+            : toLink === undefined
+              ? gt`Move`
+              : gt`Link and move`,
+          loading: busy === "move",
+          disabled:
+            busy !== null ||
+            outboxWaiting ||
+            !canMove ||
+            target === undefined ||
+            (needsProject && !project.projectId && !project.clone),
+          onPress: () => {
+            if (toLink !== undefined) void linkAndMove(toLink);
+            else if (project.clone) project.clone();
+            else if (chosen !== undefined)
+              void answer("move", () =>
+                move(chosen.environmentId, project.projectId ?? suggestedProject),
+              );
+          },
+        },
+        no: {
+          label: gt`Not now`,
+          loading: busy === "decline",
+          disabled: busy !== null || !canMove,
+          onPress: () =>
+            void answer("decline", () =>
+              cancel({
+                environmentId: props.environmentId,
+                input: { threadId: item.threadId, turnItemId: item.id },
+              }),
+            ),
+        },
+        sending: busy !== null,
+      }}
+    >
       {error !== null ? (
         <Text accessibilityRole="alert" className="font-sans text-sm text-danger-foreground">
           {error}
@@ -290,47 +325,6 @@ function PendingHandoffRequest(props: {
           {chosen?.reason ?? gt`No project is available on this machine.`}
         </Text>
       ) : null}
-      <Button
-        label={
-          project.clone
-            ? gt`Add project and move`
-            : toLink === undefined
-              ? gt`Move`
-              : gt`Link and move`
-        }
-        tone="primary"
-        fullWidth
-        loading={busy === "move"}
-        disabled={
-          busy !== null ||
-          outboxWaiting ||
-          !canMove ||
-          target === undefined ||
-          (needsProject && !project.projectId && !project.clone)
-        }
-        onPress={() => {
-          if (toLink !== undefined) void linkAndMove(toLink);
-          else if (project.clone) project.clone();
-          else if (chosen !== undefined)
-            void answer("move", () =>
-              move(chosen.environmentId, project.projectId ?? suggestedProject),
-            );
-        }}
-      />
-      <Button
-        label={gt`Not now`}
-        tone="text"
-        loading={busy === "decline"}
-        disabled={busy !== null || !canMove}
-        onPress={() =>
-          void answer("decline", () =>
-            cancel({
-              environmentId: props.environmentId,
-              input: { threadId: item.threadId, turnItemId: item.id },
-            }),
-          )
-        }
-      />
-    </View>
+    </RequestCard>
   );
 }

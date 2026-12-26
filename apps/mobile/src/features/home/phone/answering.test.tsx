@@ -125,7 +125,7 @@ vi.mock("../../threads/useNewTaskStart", () => ({
 vi.mock("../../threads/useRememberThreadProject", () => ({ useRememberThreadProject: () => {} }));
 
 import { makeThreadShellFixture } from "../../../test-fixtures";
-import { AskCard, type ReplyTarget } from "./AskCard";
+import { Answer, AskCard, type ReplyTarget } from "./AskCard";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
 import type { HomeRequests } from "./useHomeRequests";
@@ -260,6 +260,45 @@ it("names the machine and thread that run the command, and who handed it over", 
   expect(lines()).toContain("Runs on Mac mini");
   await page.render(card(requestsOf(approval("one")), true));
   expect(lines()).toContain("Runs on MacBook");
+});
+
+it("keeps the ways to allow more apart from yes, and shows the whole command in its conversation", async () => {
+  using page = mount();
+  const command = `run ${"long ".repeat(200)}end`;
+  const asking = approval("one");
+  const onMoreChoices = vi.fn();
+  const shown = (inThread: boolean, request = asking, replies = {}) => (
+    <Answer
+      entry={entry}
+      request={{ ...request, approval: { ...request.approval, detail: command } }}
+      answers={requestsOf(request)}
+      disabled={false}
+      onOpen={() => {}}
+      onReply={() => {}}
+      onShowText={() => {}}
+      {...(inThread ? { renderMarkdown: (markdown: string) => markdown, onMoreChoices } : {})}
+      {...replies}
+    />
+  );
+  const labels = () =>
+    [...page.container.querySelectorAll("button")].map((item) => item.textContent).slice(1);
+  await page.render(shown(false));
+  expect(page.container.textContent).not.toContain("end");
+  expect(labels()).toEqual(["Go ahead", "Not now", "Reply"]);
+  await page.render(shown(true));
+  expect(page.container.textContent).toContain(command);
+  expect(labels()).toEqual(["Go ahead", "Not now", "Reply", "More choices"]);
+  await page.press(page.button("More choices"));
+  expect(onMoreChoices).toHaveBeenCalledOnce();
+
+  // The message box of this conversation does not reach its subagent.
+  const onOpen = vi.fn();
+  const onReply = vi.fn();
+  const child = approval("one", { child: { title: "Run the tests" } });
+  await page.render(shown(true, child, { onOpen, onReply }));
+  await page.press(page.button("Reply"));
+  expect(onOpen).toHaveBeenCalledOnce();
+  expect(onReply).not.toHaveBeenCalled();
 });
 
 it("starts a plan only on a machine that takes it as one step", async () => {

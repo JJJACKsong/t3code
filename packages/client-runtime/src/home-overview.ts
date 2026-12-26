@@ -6,7 +6,10 @@ import {
   isListedThreadLineage,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
 import type { RoomId } from "@t3tools/contracts/room";
 import * as DateTime from "effect/DateTime";
 
@@ -415,7 +418,10 @@ export function homeReplyArrived(
   );
 }
 
-/** What a yes and a no on the home card may send. A yes covers this one request, never a rule. */
+/**
+ * What a yes and a no on a card may send. A yes covers this one request, never a rule: what covers
+ * more is among `others`.
+ */
 export function homeApprovalChoices(
   approval: Pick<ThreadPendingApproval, "options" | "supportsFeedback">,
 ): {
@@ -423,18 +429,34 @@ export function homeApprovalChoices(
   readonly acceptWarning: string | null;
   readonly decline: "decline" | "cancel" | null;
   readonly takesFeedback: boolean;
+  readonly others: ReadonlyArray<
+    Pick<ProviderApprovalOption, "decision" | "scope" | "warning"> & {
+      /** Null where the app names the choice itself. */
+      readonly label: string | null;
+    }
+  >;
 } {
   const { options } = approval;
   const offers = (decision: ProviderApprovalDecision) =>
     options?.find((option) => option.decision === decision && option.scope === undefined);
   const once = offers("accept");
+  const refusal = offers("decline") ?? offers("cancel");
   const decline =
-    options === undefined || offers("decline") ? "decline" : offers("cancel") ? "cancel" : null;
+    options === undefined
+      ? "decline"
+      : refusal === undefined
+        ? null
+        : refusal.decision === "cancel"
+          ? "cancel"
+          : "decline";
   return {
     accept: options === undefined || once ? "accept" : null,
     acceptWarning: once?.warning ?? null,
     decline,
     takesFeedback: approval.supportsFeedback === true && decline === "decline",
+    others: options?.filter((option) => option !== once && option !== refusal) ?? [
+      { decision: "acceptForSession", label: null },
+    ],
   };
 }
 

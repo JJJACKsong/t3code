@@ -5,6 +5,7 @@ import { FlatList } from "react-native-gesture-handler";
 
 import { AppText } from "../ui/AppText";
 import { PhoneSheet } from "./PhoneSheet";
+import { PhoneSheetWindow } from "./PhoneSheetWindow";
 import { PhoneText } from "./PhoneText";
 import { PressMorph } from "./PressMorph";
 import { usePhoneColors } from "./phoneTheme";
@@ -48,14 +49,17 @@ function chunksOf(text: string): ReadonlyArray<string> {
 export function FullTextSheet(props: {
   readonly open: boolean;
   readonly content: FullText | null;
+  /** Set where the sheet is opened from within a page's content. */
+  readonly inWindow?: boolean;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
   const { height } = useWindowDimensions();
   const { content } = props;
+  const Sheet = props.inWindow ? PhoneSheetWindow : PhoneSheet;
   return (
-    <PhoneSheet open={props.open} label={content?.title ?? ""} onClose={props.onClose}>
+    <Sheet open={props.open} label={content?.title ?? ""} onClose={props.onClose}>
       <PhoneText
         size={18}
         weight="bold"
@@ -94,7 +98,7 @@ export function FullTextSheet(props: {
           {gt`Close`}
         </PhoneText>
       </PressMorph>
-    </PhoneSheet>
+    </Sheet>
   );
 }
 

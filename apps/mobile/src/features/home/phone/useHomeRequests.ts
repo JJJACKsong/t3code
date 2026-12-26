@@ -5,10 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useAtomValueWhileVisible } from "../home-route-visibility";
 import { watchHomeReplies } from "./homeReplySettlement";
 import {
-  answerHomeQuestions,
-  confirmHomePlan,
-  decideHomeRequest,
-  dismissHomeQuestions,
+  homeAnswers,
   homeNodsAtom,
   homeRequestsOf,
   homeSendingAtom,
@@ -54,10 +51,7 @@ export function useHomeRequests(
         { loaded, request: sending.get(key) ?? requests[0] ?? null },
       ]),
     ),
-    decide: decideHomeRequest,
-    answer: answerHomeQuestions,
-    dismiss: dismissHomeQuestions,
-    confirmPlan: confirmHomePlan,
+    ...homeAnswers,
   };
 }
 

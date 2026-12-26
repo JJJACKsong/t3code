@@ -1,13 +1,13 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
-import { Modal, View } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { View } from "react-native";
 
 import { isAppSymbolName } from "../ui/AppSymbol.android";
 import { OverlayPortal } from "../ui/OverlayPortal";
 import { PhoneIconButton } from "./PhoneIconButton";
 import { SectionTitle } from "./PhoneRow";
 import { PhoneSheetLayer } from "./PhoneSheet";
+import { PhoneSheetWindow } from "./PhoneSheetWindow";
 import { SheetTitle } from "./SheetAction";
 import { SheetList, SheetScroll, type SheetListRow } from "./SheetList";
 
@@ -67,13 +67,14 @@ export function PhoneMenu(props: {
       onPress: () => props.onPress(action),
     };
   };
-  const sheet = (
-    <PhoneSheetLayer
-      open={props.open}
-      label={title ?? gt`Menu`}
-      onClose={props.onClose}
-      onClosed={props.onClosed}
-    >
+  const sheet = {
+    open: props.open,
+    label: title ?? gt`Menu`,
+    onClose: props.onClose,
+    onClosed: props.onClosed,
+  };
+  const content = (
+    <>
       {parent ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 12 }}>
           <PhoneIconButton
@@ -97,18 +98,18 @@ export function PhoneMenu(props: {
           </View>
         ))}
       </SheetScroll>
-    </PhoneSheetLayer>
+    </>
   );
-  if (props.inPage) return <OverlayPortal>{sheet}</OverlayPortal>;
+  if (props.inPage) {
+    return (
+      <OverlayPortal>
+        <PhoneSheetLayer {...sheet}>{content}</PhoneSheetLayer>
+      </OverlayPortal>
+    );
+  }
   return (
-    <Modal
-      transparent
-      statusBarTranslucent
-      navigationBarTranslucent
-      animationType="none"
-      onRequestClose={parent ? props.onBack : props.onClose}
-    >
-      <GestureHandlerRootView style={{ flex: 1 }}>{sheet}</GestureHandlerRootView>
-    </Modal>
+    <PhoneSheetWindow {...sheet} {...(parent ? { onBack: props.onBack } : {})}>
+      {content}
+    </PhoneSheetWindow>
   );
 }

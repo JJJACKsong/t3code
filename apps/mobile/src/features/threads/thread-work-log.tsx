@@ -573,6 +573,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       <ProposedPlanCard
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
+        planId={plan.planId}
         markdown={plan.markdown}
         renderMarkdown={(text) =>
           props.renderReasoning(text, { sourceId: MessageId.make(plan.id) })
