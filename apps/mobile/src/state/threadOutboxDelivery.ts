@@ -14,6 +14,7 @@ import {
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { runIsStillActive } from "@t3tools/client-runtime/state/thread-workflows";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -29,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -55,6 +57,7 @@ import {
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
+import { markLateFollowUp } from "./late-follow-ups";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
@@ -81,7 +84,12 @@ import {
   type ThreadOutboxCommandStage,
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
-import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+  threadFamilies,
+} from "./threads";
 import {
   appendComposerDraftAttachments,
   composerDraftsAtom,
@@ -1032,6 +1040,25 @@ export function createThreadOutboxDelivery(): {
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
     if (!hasAccess()) return;
+    const { intoRunId } = queuedMessage;
+    const live = findThread(
+      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      queuedMessage,
+    );
+    const late =
+      intoRunId !== undefined &&
+      !runIsStillActive(
+        intoRunId,
+        live ?? thread,
+        Option.getOrNull(
+          appAtomRegistry.get(
+            environmentThreadDetails.stateAtom({
+              environmentId: queuedMessage.environmentId,
+              threadId: queuedMessage.threadId,
+            }),
+          ).data,
+        ),
+      );
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: {
@@ -1059,7 +1086,7 @@ export function createThreadOutboxDelivery(): {
         runtimeMode: sendSettings.runtimeMode,
         interactionMode: sendSettings.interactionMode,
         createdAt: queuedMessage.createdAt,
-        dispatchMode: queuedMessage.dispatchMode ?? "start",
+        dispatchMode: late ? "queue" : (queuedMessage.dispatchMode ?? "start"),
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
         resendAfterSocketLoss: false,
       },
@@ -1071,6 +1098,12 @@ export function createThreadOutboxDelivery(): {
     }
     if (failure?.action === "restore") {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
+    }
+    if (late && live?.runtime?.activeRunId != null) {
+      markLateFollowUp(
+        scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
+        queuedMessage.messageId,
+      );
     }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
     const outcome = yield* completeQueuedMessageDelivery(

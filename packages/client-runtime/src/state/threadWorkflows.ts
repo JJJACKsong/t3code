@@ -11,7 +11,12 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
-import type { ThreadOutline, ThreadStructure } from "./models.ts";
+import {
+  threadRuntimeIsActive,
+  type ThreadOutline,
+  type ThreadRuntimeSummary,
+  type ThreadStructure,
+} from "./models.ts";
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
@@ -72,6 +77,27 @@ export interface ThreadQueueWorkflowState {
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
   return projection.runs.findLast((run) => ACTIVE_RUN_STATUSES.has(run.status)) ?? null;
+}
+
+/**
+ * Whether `runId` is the turn running now. The shell decides; the thread's detail counts only
+ * while the shell still shows an earlier run, since a cached detail can show a turn long over.
+ */
+export function runIsStillActive(
+  runId: Run["id"],
+  shell: {
+    readonly latestRun: { readonly runId: Run["id"] } | null;
+    readonly runtime: ThreadRuntimeSummary | null;
+  },
+  detail: Pick<Projection, "runs"> | null,
+): boolean {
+  if (shell.runtime?.activeRunId === runId && threadRuntimeIsActive(shell.runtime)) return true;
+  const active = detail === null ? null : resolveActiveThreadRun(detail);
+  if (active?.id !== runId) return false;
+  const shown = shell.latestRun?.runId;
+  if (shown === undefined) return true;
+  const shownRun = detail?.runs.find((run) => run.id === shown);
+  return shownRun !== undefined && shownRun.ordinal < active.ordinal;
 }
 
 /**

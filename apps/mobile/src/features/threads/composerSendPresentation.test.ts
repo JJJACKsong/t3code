@@ -2,6 +2,7 @@ import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/th
 import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { resolveComposerSendPresentation, type RunningTurnTakes } from "./composerSendPresentation";
 
 const idle = {
@@ -58,7 +59,12 @@ describe("resolveComposerSendPresentation", () => {
       providerTurns: [{ runAttemptId: "attempt", status: "running" }],
       turnItems: [],
     } as never);
-    return { live: takesLive, liveStopsTools: liveMessageStopsTools, restart: canRestart };
+    return {
+      runId: RunId.make("run"),
+      live: takesLive,
+      liveStopsTools: liveMessageStopsTools,
+      restart: canRestart,
+    };
   };
   const live = { supportsActiveSteering: true };
   const restarts = { supportsSteeringByInterruptRestart: true };

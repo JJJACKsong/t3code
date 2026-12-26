@@ -6433,6 +6433,7 @@
   "95954cda3130bded": "Send approval feedback without attachments or added context.",
   "3dc87739c7bec663": "Could not edit message",
   "2d70e3b344c65591": "The conversation couldn't be displayed",
+  "481ed01e715f8c30": "That turn is over. This one is queued.",
   "689c27b70c4e2f3b": "In the queue. It gets this when it's done.",
   "3931dd33281646aa": "Starting the task…",
   "1e4799a24780496c": "Copy prompt link",

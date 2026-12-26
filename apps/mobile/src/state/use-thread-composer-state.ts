@@ -7,6 +7,7 @@ import {
   CommandId,
   MessageId,
   type EnvironmentId,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
@@ -481,9 +482,14 @@ export function useThreadComposerState(input: {
   const sameProvider = queueWorkflow?.activeRun?.providerInstanceId === modelSelection?.instanceId;
   /** What the running turn takes under the provider now picked; null while it takes nothing. */
   const runningTurnTakes =
-    queueWorkflow == null || compactionBlocksSteer || stopRequested || freshContext
+    queueWorkflow == null ||
+    queueWorkflow.activeRun === null ||
+    compactionBlocksSteer ||
+    stopRequested ||
+    freshContext
       ? null
       : {
+          runId: queueWorkflow.activeRun.id,
           live: sameProvider ? queueWorkflow.takesLive : ("nothing" as const),
           liveStopsTools: queueWorkflow.liveMessageStopsTools,
           restart: queueWorkflow.canRestart,
@@ -734,6 +740,7 @@ export function useThreadComposerState(input: {
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
+    intoRunId?: RunId,
   ) => {
     if (
       selectedThreadShell &&
@@ -1040,6 +1047,10 @@ export function useThreadComposerState(input: {
         : followUpDispatchMode === null
           ? {}
           : { dispatchMode: followUpDispatchMode }),
+      ...(intoRunId !== undefined &&
+      (followUpDispatchMode === "steer" || followUpDispatchMode === "restart")
+        ? { intoRunId }
+        : {}),
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });

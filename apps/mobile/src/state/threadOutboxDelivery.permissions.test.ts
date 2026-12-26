@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -49,6 +50,7 @@ const state = vi.hoisted(() => ({
   modelUnavailable: vi.fn(() => false),
   familyMount: vi.fn(() => () => {}),
   threadShells: null as unknown as Atom.Writable<ReadonlyArray<unknown>>,
+  detailRuns: null as ReadonlyArray<unknown> | null,
   manager: null as unknown as ReturnType<
     typeof import("./thread-outbox-manager").createThreadOutboxManager
   >,
@@ -105,6 +107,7 @@ vi.mock("./server", async () => {
 vi.mock("./threads", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   const Effect = await import("effect/Effect");
+  const Option = await import("effect/Option");
   state.threadShells = Atom.make<ReadonlyArray<unknown>>([state.thread]).pipe(Atom.keepAlive);
   return {
     threadEnvironment: {
@@ -119,7 +122,12 @@ vi.mock("./threads", async () => {
       familyAtom: () => Atom.make(AsyncResult.success({})),
       refresh: vi.fn(),
     },
-    environmentThreadDetails: { stateAtom: () => Atom.make(null) },
+    environmentThreadDetails: {
+      stateAtom: () =>
+        Atom.make(() => ({
+          data: Option.fromNullishOr(state.detailRuns).pipe(Option.map((runs) => ({ runs }))),
+        })).pipe(Atom.setIdleTTL(0)),
+    },
   };
 });
 vi.mock("./git", async () => ({
@@ -183,6 +191,7 @@ vi.mock("./use-composer-drafts", async () => {
 
 import { usePendingTaskListActions } from "../features/home/usePendingTaskListActions";
 import { appAtomRegistry } from "./atom-registry";
+import { lateFollowUpsAtom } from "./late-follow-ups";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
@@ -266,6 +275,8 @@ beforeEach(() => {
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
   state.config.shellThreadFamilies = false;
+  state.detailRuns = null;
+  appAtomRegistry.set(lateFollowUpsAtom, {});
   state.modelUnavailable.mockReset().mockReturnValue(false);
   state.familyMount.mockReset().mockReturnValue(() => {});
   appAtomRegistry.set(state.threadShells, [state.thread]);
@@ -291,6 +302,69 @@ beforeEach(() => {
       pendingAttachmentIds: [],
     }),
   );
+});
+
+describe("a message meant for the running turn", () => {
+  const pressed = RunId.make("pressed");
+  const running = (runId: string) => ({
+    ...state.thread,
+    latestRun: { runId, status: "running" },
+    runtime: { activeRunId: runId, status: "running" },
+  });
+  const idleAfter = (runId: string) => ({
+    ...state.thread,
+    latestRun: { runId, status: "completed" },
+    runtime: { activeRunId: null, status: "idle" },
+  });
+  const run = (id: string, ordinal: number, status = "running") => ({ id, ordinal, status });
+
+  it.each([
+    { name: "still runs", shell: running("pressed"), detail: null, mode: "steer", says: false },
+    {
+      name: "gave way to another",
+      shell: running("next"),
+      detail: null,
+      mode: "queue",
+      says: true,
+    },
+    { name: "is over", shell: idleAfter("pressed"), detail: null, mode: "queue", says: false },
+    {
+      name: "is over, though a cached detail still shows it",
+      shell: running("next"),
+      detail: [run("pressed", 2)],
+      mode: "queue",
+      says: true,
+    },
+    {
+      name: "has just started, before the list shows it",
+      shell: idleAfter("earlier"),
+      detail: [run("earlier", 1, "completed"), run("pressed", 2)],
+      mode: "steer",
+      says: false,
+    },
+  ])("goes out as $mode when that turn $name", async ({ shell, detail, mode, says }) => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(message({ dispatchMode: "steer", intoRunId: pressed }));
+    // The turn changes hands while the message still uploads.
+    appAtomRegistry.set(state.threadShells, [running("pressed")]);
+    state.prepare.mockImplementationOnce(({ attachments }) =>
+      Effect.sync(() => {
+        appAtomRegistry.set(state.threadShells, [shell]);
+        state.detailRuns = detail;
+        return {
+          status: "ready",
+          attachments: [],
+          draftAttachments: attachments,
+          pendingAttachmentIds: [],
+        };
+      }),
+    );
+
+    await runDrain();
+
+    expect(state.start.mock.calls.map(([call]) => call.input.dispatchMode)).toEqual([mode]);
+    expect(Object.values(appAtomRegistry.get(lateFollowUpsAtom))).toEqual(says ? ["message"] : []);
+  });
 });
 
 describe("queued PR checkout", () => {

@@ -276,6 +276,7 @@ import { SideChatsSheet } from "./phone/SideChatsSheet";
 import { ThreadHintLine } from "./phone/ThreadHintLine";
 import { ThreadHints, type ThreadHint } from "./phone/ThreadHints";
 import { UsageLimitsSheet } from "./phone/UsageLimitsSheet";
+import { clearLateFollowUp, lateFollowUpsAtom } from "../../state/late-follow-ups";
 import { markReplyReturned } from "../../state/returned-files";
 import { sendTypedReply } from "../home/phone/homeRequests";
 import { useReplyProblem } from "../home/phone/useReplyProblem";
@@ -433,6 +434,7 @@ export interface ThreadDetailScreenProps {
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
+    intoRunId?: RunId,
   ) => Promise<MessageId | null>;
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
@@ -1809,6 +1811,7 @@ function ThreadDetailBody(
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    intoRunId?: RunId,
   ) => {
     if (askEntry && ask && props.queuedRunEdit === null) return sendToAsk(askEntry, ask);
     recordCrashBreadcrumb("send:start");
@@ -1923,7 +1926,7 @@ function ThreadDetailBody(
     let dismissingKeyboard = false;
     // Words that answer nothing never end the turn that waits, as telling it now would.
     const way = askWaits ? "queue" : followUp;
-    const messageId = await props.onSendMessage(way, answerBeforeDispatch, () => {
+    const onWillEnqueue = () => {
       if (
         scope.aborted ||
         Platform.OS !== "ios" ||
@@ -1934,7 +1937,13 @@ function ThreadDetailBody(
         return;
       setSendingWithKeyboard(true);
       dismissingKeyboard = true;
-    });
+    };
+    const messageId = await props.onSendMessage(
+      way,
+      answerBeforeDispatch,
+      onWillEnqueue,
+      intoRunId,
+    );
     if (messageId !== null && askEntry) {
       releaseTarget(askEntry, null);
       markReplyReturned(targetThreadKey, false);
@@ -2131,6 +2140,7 @@ function ThreadDetailBody(
   };
 
   const [queuedNote, setQueuedNote] = useState(0);
+  const lateFollowUp = useAtomValue(lateFollowUpsAtom)[selectedThreadKey];
   const focusMessageBox = () => composerEditorRef.current?.focus();
   const sayToConversation = () => {
     if (askEntry) aimAtConversation(askEntry);
@@ -2476,7 +2486,15 @@ function ThreadDetailBody(
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
                   {phone ? (
                     <>
-                      {queuedNote > 0 ? (
+                      {lateFollowUp !== undefined ? (
+                        <PassingNote
+                          key={lateFollowUp}
+                          lift={floatingControlLift}
+                          abovePill={showScrollToEndButton}
+                          message={gt`That turn is over. This one is queued.`}
+                          onGone={() => clearLateFollowUp(selectedThreadKey)}
+                        />
+                      ) : queuedNote > 0 ? (
                         <PassingNote
                           key={queuedNote}
                           lift={floatingControlLift}

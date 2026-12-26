@@ -13,7 +13,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -251,6 +251,8 @@ export interface ThreadComposerProps {
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    /** The turn that ran when Send was pressed, on phones. */
+    intoRunId?: RunId,
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
@@ -835,6 +837,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
+  // Dictation and pasted pictures can hold a send back until another turn runs.
+  const pressedIntoRef = useRef<RunId | undefined>(undefined);
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Native can accept a paste before the render that disables Send.
@@ -897,7 +901,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
+    const sent = await settlePromise(() =>
+      onSendMessage(followUp, stillSendable, pressedIntoRef.current),
+    );
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
@@ -931,8 +937,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   // Phones send the way they show. Elsewhere the way is resolved again as the message goes out.
   const chosenFollowUp = phone ? (sendPresentation.action ?? undefined) : undefined;
-  const submitDraft = (followUp: ActiveTurnComposerAction | undefined = chosenFollowUp) =>
-    isRecordingDictation ? handleDictationSend(followUp) : handleSend(followUp);
+  const submitDraft = (followUp: ActiveTurnComposerAction | undefined = chosenFollowUp) => {
+    pressedIntoRef.current = phone ? props.runningTurnTakes?.runId : undefined;
+    return isRecordingDictation ? handleDictationSend(followUp) : handleSend(followUp);
+  };
 
   const currentModelOption =
     modelOptions.find(

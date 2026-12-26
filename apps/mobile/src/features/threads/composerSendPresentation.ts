@@ -2,6 +2,7 @@ import {
   alternateComposerDispatchAction,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg, type Msg } from "gt-react-native";
 
@@ -11,6 +12,7 @@ import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 
 /** What a running turn does with a new message, as the server decides it. */
 export interface RunningTurnTakes {
+  readonly runId: RunId;
   readonly live: "nothing" | "words" | "anything";
   readonly liveStopsTools: boolean;
   readonly restart: boolean;
