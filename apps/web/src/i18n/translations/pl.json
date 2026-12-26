@@ -14446,7 +14446,6 @@
   "95ed84641b6776a0": "Załącznik niedostępny. Wybierz plik ponownie.",
   "276d1ac63efe48f5": "Przesyłanie nie powiodło się. Zachowano szkic. Spróbuj ponownie.",
   "9b1d2322664df2d8": "Nie udało się wysłać. Sprawdź pokój i ponów próbę z tą wersją roboczą.",
-  "989324efd4d62148": "Nie potwierdzono dostarczenia. Spróbuj ponownie.",
   "5ddf0a477d6389ba": "Pokój jest wstrzymany. Nie wysłano wiadomości.",
   "99502097f3304808": "Pokój jest zarchiwizowany. Przywróć go przed wysłaniem.",
   "46eaad1d375faba4": "Miejsce usunięto. Wybierz innego odbiorcę.",
@@ -14454,5 +14453,10 @@
   "758c8f730c4e347f": "Zarchiwizowane wątki nie mogą otrzymywać wiadomości. Przywróć wątek z archiwum, aby to wysłać.",
   "9210b9d2f2874eba": "Nie znaleziono rozmowy. Wybierz innego odbiorcę.",
   "c5af6c85b8dcf259": "Wiadomość przyjęta. Ponów próbę z tą wersją roboczą, aby odświeżyć historię pokoju.",
-  "5fb136be183a2427": "Wiadomość odrzucona. Sprawdź odbiorcę i popraw wiadomość przed ponownym wysłaniem."
+  "5fb136be183a2427": "Wiadomość odrzucona. Sprawdź odbiorcę i popraw wiadomość przed ponownym wysłaniem.",
+  "6806ff33a184d526": "Sprawdź komputer docelowy i sparuj go ponownie.",
+  "fc8c94a03ab57122": "Parowanie uległo zmianie. Sprawdź najpierw drugą rozmowę. Jeśli wiadomości nie ma, edytuj szkic i wyślij go jako nową wiadomość.",
+  "5f06fe5822002a9a": "Łączenie środowisk jest wyłączone. Sprawdź ustawienia obu komputerów.",
+  "67eafa0236074d1a": "Sprawdź ustawienia połączonego środowiska i spróbuj ponownie.",
+  "a1230a29c83f779b": "Dostarczenie niepotwierdzone. Sprawdź drugą rozmowę przed ponowną próbą."
 }

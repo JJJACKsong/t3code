@@ -135,8 +135,10 @@ import { RoomPeerSeatStateResult } from "../mcp/toolkits/room/tools.ts";
 import {
   attachmentError,
   peerAttachmentFailure,
+  linkAttachmentFailure,
   localAttachmentFailure,
 } from "./RoomAttachmentFailure.ts";
+import { makeRoomOwnerReceipts } from "./RoomOwnerReceipts.ts";
 import * as RoomStore from "./RoomStore.ts";
 import { makeOptionalRoomWorkflowBridge } from "./RoomWorkflowBridge.ts";
 import { sharedLocalWriteLockArbitrator } from "./RoomWriteLock.ts";
@@ -756,12 +758,16 @@ export const layer: Layer.Layer<
       interactionMode: seat.workspaceMode === "read_only" ? "plan" : "default",
     });
 
+    const { pendingReceipts, rememberReceipt, beginSubmission } = makeRoomOwnerReceipts();
     const remoteSeatCache = new Map<string, CachedRemoteSeatState>();
     const summaryCache = new Map<RoomId, ProjectRoomSummary>();
 
     const deliverToSeat = Effect.fn("RoomService.deliverToSeat")(function* (input: {
       readonly transfer?: {
         claim: { keep: boolean };
+        digest: string;
+        key: string | undefined;
+        pairingId?: string | undefined;
         epoch: Invalidation | undefined;
       };
       readonly seat: ProjectRoomSeat;
@@ -801,14 +807,14 @@ export const layer: Layer.Layer<
       });
       if (input.seat.environmentId !== localEnvironmentId) {
         const { links, mcp } = yield* requirePeerServices().pipe(
-          Effect.mapError((e) => (input.transfer ? attachmentError("offline", e.message) : e)),
+          Effect.mapError((e) => (input.transfer ? linkAttachmentFailure("disabled") : e)),
         );
         const resolved = yield* links
           .resolve(input.seat.environmentId)
           .pipe(
             Effect.mapError((cause) =>
               input.transfer
-                ? attachmentError("offline", "Peer offline", "orchestration_error")
+                ? linkAttachmentFailure(cause.reason)
                 : toOrchestrationError(
                     `Remote environment for @${input.seat.handle} is offline`,
                     cause,
@@ -821,7 +827,11 @@ export const layer: Layer.Layer<
           const client = http.value,
             fileSystem = fs.value,
             { attachmentsDir } = serverConfigOpt.value;
+          const { pairingId } = resolved;
+          if (input.transfer?.pairingId !== undefined && input.transfer.pairingId !== pairingId)
+            return yield* linkAttachmentFailure("pairing_changed");
           const peer = {
+            expectedPairingId: pairingId,
             environmentId: input.seat.environmentId,
             limits: peerCallLimits(input.seat),
           };
@@ -867,7 +877,9 @@ export const layer: Layer.Layer<
             staged.push({ ...upload, id: prepared.attachmentId });
           }
           yield* checkTarget;
-          if (input.transfer) input.transfer.claim.keep = true;
+          const transfer = input.transfer;
+          if (transfer) transfer.claim.keep = true;
+          const discard = transfer && beginSubmission(transfer.key, transfer.digest, pairingId);
           const result = yield* mcp
             .call({
               ...peer,
@@ -884,7 +896,11 @@ export const layer: Layer.Layer<
             })
             .pipe(
               Effect.timeout("1 minute"),
-              Effect.mapError((cause) => peerAttachmentFailure(cause, input.transfer?.claim)),
+              Effect.mapError((cause) => {
+                const error = peerAttachmentFailure(cause, input.transfer?.claim);
+                if (!transfer?.claim.keep) discard?.();
+                return error;
+              }),
             );
           return {
             delivery: result.status === "queued" ? "queued" : "started",
@@ -3013,15 +3029,6 @@ export const layer: Layer.Layer<
     const ownerRequestKey = (roomId: string, id: string) =>
       `direct:${roomId.length}:${roomId}:${id}`;
     const ownerLocks = new Map<string, { gate: Semaphore.Semaphore; users: number }>();
-    // Hold a confirmed delivery until its room entry is durable, including across a failed write.
-    const pendingReceipts = new Map<string, { runId: string | null; digest: string }>();
-    function rememberReceipt(key: string, digest: string, runId: string | null) {
-      if (pendingReceipts.size >= 512 && !pendingReceipts.has(key)) {
-        const oldest = pendingReceipts.keys().next().value;
-        if (oldest !== undefined) pendingReceipts.delete(oldest);
-      }
-      pendingReceipts.set(key, { runId, digest });
-    }
     function requestDigest(
       target: readonly string[],
       text: string,
@@ -4137,14 +4144,21 @@ export const layer: Layer.Layer<
       const dispatchMode = attachments.length
         ? "queue"
         : (input.dispatchMode ?? (seat.letCook ? "queue" : "auto"));
+      const transfer = {
+        claim,
+        epoch,
+        digest,
+        key: clientRequestId ? receiptKey : undefined,
+        pairingId: pending?.pairingId,
+      };
       const delivered =
-        pending ??
+        (pending?.pairingId === undefined ? pending : undefined) ??
         (yield* deliverToSeat({
           seat,
           text: input.text,
           mode: dispatchMode,
           attachments,
-          ...(attachments.length ? { transfer: { claim, epoch } } : {}),
+          ...(attachments.length ? { transfer } : {}),
           createdBy: "user",
           creationSource: "web",
           ...(clientRequestId === undefined ? {} : { clientRequestId }),

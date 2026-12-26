@@ -31,6 +31,14 @@ export interface PeerCallLimits {
   readonly interactionMode: ProviderInteractionMode;
 }
 
+type LinkReason = PeerLinkError["reason"] | "pairing_changed" | "settings";
+export type PeerCallFailure = OrchestratorMcpFailure & { readonly linkReason?: LinkReason };
+function connectionFailure(error: OrchestratorMcpFailure, linkReason: LinkReason) {
+  return Object.assign(new OrchestratorMcpFailure({ code: error.code, message: error.message }), {
+    linkReason,
+  });
+}
+
 /**
  * Calls a linked environment's T3 MCP tools as this environment's outside
  * agent. Each call carries the calling agent's limits in `T3-Mode-Limit`, so
@@ -42,6 +50,7 @@ export class PeerMcpClient extends Context.Service<
     /** Calls `tool` on the peer and decodes its structured result with `success`. */
     readonly call: <S extends Schema.Decoder<unknown>>(input: {
       readonly environmentId: EnvironmentId;
+      readonly expectedPairingId?: string;
       readonly tool: string;
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
@@ -49,7 +58,7 @@ export class PeerMcpClient extends Context.Service<
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
       readonly success: S;
-    }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
+    }) => Effect.Effect<S["Type"], PeerCallFailure>;
   }
 >()("t3/peer/PeerMcpClient") {}
 
@@ -156,7 +165,9 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   // One MCP session per peer and address, reused across calls. The peer keeps
   // sessions in memory, so a restart there answers 404 and we start a new one.
-  const sessions = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+  const sessions = yield* Ref.make<ReadonlyMap<string, { pairingId: string; sessionId: string }>>(
+    new Map(),
+  );
 
   const post = (url: string, token: string, body: unknown, headers: Record<string, string>) =>
     httpClient.execute(
@@ -210,18 +221,26 @@ const make = Effect.gen(function* () {
         limitHeader,
       );
       const sessionId = initialized.headers["mcp-session-id"];
-      if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
+      if (initialized.status === 403)
+        return yield* connectionFailure(linkedEnvironmentsOffThere, "disabled");
       if (initialized.status >= 500) {
         return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
       }
       if (initialized.status !== 200 || sessionId === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
-          message:
-            initialized.status === 401
-              ? "The linked environment no longer accepts this link. It may have been revoked there; link it again."
-              : `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
-        });
+        return yield* connectionFailure(
+          new OrchestratorMcpFailure({
+            code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
+            message:
+              initialized.status === 401
+                ? "The linked environment no longer accepts this link. It may have been revoked there; link it again."
+                : `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
+          }),
+          initialized.status === 401
+            ? "pairing_rejected"
+            : initialized.status === 404
+              ? "incompatible"
+              : "settings",
+        );
       }
       yield* recordLinkExpiry(link, initialized.headers);
       const notified = yield* post(
@@ -230,6 +249,16 @@ const make = Effect.gen(function* () {
         { jsonrpc: "2.0", method: "notifications/initialized" },
         { ...limitHeader, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
       );
+      if (notified.status === 401)
+        return yield* connectionFailure(
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "The linked environment no longer accepts this link.",
+          }),
+          "pairing_rejected",
+        );
+      if (notified.status === 403)
+        return yield* connectionFailure(linkedEnvironmentsOffThere, "disabled");
       if (notified.status >= 500) {
         return yield* new PeerGatewayError({ status: notified.status, toolRequestSent: false });
       }
@@ -249,6 +278,11 @@ const make = Effect.gen(function* () {
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
       const resolved = yield* links.resolve(input.environmentId);
+      if (input.expectedPairingId !== undefined && input.expectedPairingId !== resolved.pairingId)
+        return yield* connectionFailure(
+          new OrchestratorMcpFailure({ code: "invalid_request", message: "Pairing changed." }),
+          "pairing_changed",
+        );
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
       };
@@ -294,26 +328,35 @@ const make = Effect.gen(function* () {
             "mcp-protocol-version": PROTOCOL_VERSION,
           },
         );
-      const existing = (yield* Ref.get(sessions)).get(sessionKey);
+      const cached = (yield* Ref.get(sessions)).get(sessionKey);
+      const existing = cached?.pairingId === resolved.pairingId ? cached?.sessionId : undefined;
       const sessionId = existing ?? (yield* openSession(resolved, limitHeader));
       // The initialized session outlives a tool request, including a long wait or cancellation.
       if (existing === undefined) {
-        yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
+        yield* Ref.update(sessions, (current) =>
+          new Map(current).set(sessionKey, { pairingId: resolved.pairingId, sessionId }),
+        );
       }
       let response = yield* callOnce(sessionId);
       if (response.status === 404) {
         const renewed = yield* openSession(resolved, limitHeader);
-        yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
+        yield* Ref.update(sessions, (current) =>
+          new Map(current).set(sessionKey, { pairingId: resolved.pairingId, sessionId: renewed }),
+        );
         response = yield* callOnce(renewed);
       }
       if (response.status === 401) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message:
-            "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
-        });
+        return yield* connectionFailure(
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message:
+              "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
+          }),
+          "pairing_rejected",
+        );
       }
-      if (response.status === 403) return yield* linkedEnvironmentsOffThere;
+      if (response.status === 403)
+        return yield* connectionFailure(linkedEnvironmentsOffThere, "disabled");
       if (response.status >= 500) {
         return yield* new PeerGatewayError({ status: response.status, toolRequestSent: true });
       }
@@ -392,10 +435,16 @@ const make = Effect.gen(function* () {
         // A refusal is still an answer: the link works, so only this call fails.
         Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),
         Effect.catchTags({
-          PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
-          PeerSessionNotStarted: () => Effect.fail(transportFailure.sessionNotStarted),
+          PeerLinkError: (error) =>
+            Effect.fail(connectionFailure(fromLinkError(error), error.reason)),
+          PeerSessionNotStarted: () =>
+            Effect.fail(connectionFailure(transportFailure.sessionNotStarted, "unreachable")),
           PeerGatewayError: (error) =>
-            Effect.fail(transportFailure.gateway(error.status, error.toolRequestSent)),
+            Effect.fail(
+              error.toolRequestSent
+                ? transportFailure.gateway(error.status, true)
+                : connectionFailure(transportFailure.gateway(error.status, false), "unreachable"),
+            ),
           // Past the handshake, so the tool request left before the transport dropped.
           HttpClientError: () => Effect.fail(transportFailure.replyLost),
         }),

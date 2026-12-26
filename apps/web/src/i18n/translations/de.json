@@ -13913,7 +13913,6 @@
   "95ed84641b6776a0": "Anhang nicht verfügbar. Wähle die Datei erneut aus.",
   "276d1ac63efe48f5": "Upload fehlgeschlagen. Dein Entwurf bleibt erhalten. Versuche es erneut.",
   "9b1d2322664df2d8": "Senden fehlgeschlagen. Prüfe den Raum und versuche es mit diesem Entwurf erneut.",
-  "989324efd4d62148": "Zustellung unbestätigt. Erneut versuchen.",
   "5ddf0a477d6389ba": "Raum pausiert. Nachricht nicht gesendet.",
   "99502097f3304808": "Raum archiviert. Vor dem Senden wiederherstellen.",
   "46eaad1d375faba4": "Platz entfernt. Wähle einen anderen Empfänger.",
@@ -13921,5 +13920,10 @@
   "758c8f730c4e347f": "Archivierte Threads können keine Nachrichten empfangen. Hole den Thread aus dem Archiv, um dies zu senden.",
   "9210b9d2f2874eba": "Unterhaltung nicht gefunden. Wähle einen anderen Empfänger.",
   "c5af6c85b8dcf259": "Nachricht angenommen. Sende diesen Entwurf erneut, um den Raumverlauf zu aktualisieren.",
-  "5fb136be183a2427": "Nachricht abgelehnt. Prüfe den Empfänger und bearbeite die Nachricht vor dem erneuten Senden."
+  "5fb136be183a2427": "Nachricht abgelehnt. Prüfe den Empfänger und bearbeite die Nachricht vor dem erneuten Senden.",
+  "6806ff33a184d526": "Prüfe den Zielrechner und kopple ihn erneut.",
+  "fc8c94a03ab57122": "Kopplung geändert. Prüfe zuerst die andere Unterhaltung. Fehlt die Nachricht, bearbeite den Entwurf und sende ihn als neue Nachricht.",
+  "5f06fe5822002a9a": "Verknüpfte Umgebungen sind deaktiviert. Prüfe die Einstellungen auf beiden Rechnern.",
+  "67eafa0236074d1a": "Prüfe die Einstellungen der verknüpften Umgebung und versuche es erneut.",
+  "a1230a29c83f779b": "Zustellung unbestätigt. Prüfe vor dem erneuten Senden die andere Unterhaltung."
 }

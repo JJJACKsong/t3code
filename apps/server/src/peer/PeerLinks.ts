@@ -82,6 +82,7 @@ const certificateErrorCode = (error: unknown) => {
 
 /** A usable link: where to reach the peer and the token to send there. */
 export interface ResolvedPeerLink {
+  readonly pairingId: string;
   readonly link: PeerLink;
   /** The first address that answered as this peer. */
   readonly url: string;
@@ -838,6 +839,7 @@ const make = Effect.gen(function* () {
         });
       }
       return {
+        pairingId: row.value.secret_name,
         link: yield* withLabel(link, peer.label),
         url,
         token: new TextDecoder().decode(stored.value),

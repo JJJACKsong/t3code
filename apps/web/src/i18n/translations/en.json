@@ -13125,7 +13125,6 @@
   "95ed84641b6776a0": "Attachment unavailable. Choose the file again.",
   "276d1ac63efe48f5": "Attachment upload failed. Your draft was kept. Try again.",
   "9b1d2322664df2d8": "Could not send. Check the room and retry this draft.",
-  "989324efd4d62148": "Delivery unconfirmed. Retry this message.",
   "5ddf0a477d6389ba": "Room paused. Message not sent.",
   "99502097f3304808": "Room archived. Restore it before sending.",
   "46eaad1d375faba4": "Seat removed. Choose another recipient.",
@@ -13133,5 +13132,10 @@
   "758c8f730c4e347f": "Archived threads can't receive messages. Unarchive the thread to send this.",
   "9210b9d2f2874eba": "Thread not found. Choose another recipient.",
   "c5af6c85b8dcf259": "Message accepted. Retry this draft to refresh room history.",
-  "5fb136be183a2427": "Message rejected. Check the recipient and edit the message before sending again."
+  "5fb136be183a2427": "Message rejected. Check the recipient and edit the message before sending again.",
+  "6806ff33a184d526": "Check the target machine and pair it again.",
+  "fc8c94a03ab57122": "Pairing changed. Check the other thread first. If the message is missing, edit this draft and send it as a new message.",
+  "5f06fe5822002a9a": "Linked environments are disabled. Check settings on both machines.",
+  "67eafa0236074d1a": "Check the linked environment settings and try again.",
+  "a1230a29c83f779b": "Delivery unconfirmed. Check the other thread before retrying."
 }

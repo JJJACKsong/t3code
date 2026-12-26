@@ -83,11 +83,11 @@ export function RoomChatComposer(props: {
   const target = roomDestination(seats, lead, selection);
   const label =
     target === lead && target ? gt`Group lead` : target?.name || target?.handle || gt`Unavailable`;
+  const attachments = draft.attachments.length > 0;
   const blocked =
     !target ||
-    !canReplyToRoomSeat(target) ||
+    !canReplyToRoomSeat(target, attachments) ||
     (!selection && draft.roomSend && draft.roomSend.seatId !== target.seatId);
-  const attachments = draft.attachments.length > 0;
   const m = useMessages();
   const navigation = useNavigation();
   const [video, setVideo] = useState<VideoPreviewSource | null>(null);
@@ -214,7 +214,7 @@ export function RoomChatComposer(props: {
         <AppText className="text-warning-foreground">{m(roomAttachmentLimitMessage)}</AppText>
       ) : blocked ? (
         <AppText className="text-danger-foreground">
-          {target?.environmentStatus === "offline"
+          {!attachments && target?.environmentStatus === "offline"
             ? m(roomOfflineMessage)
             : gt`Choose an available recipient.`}
         </AppText>
@@ -222,7 +222,9 @@ export function RoomChatComposer(props: {
         <AppText accessibilityLiveRegion="polite" className="text-warning-foreground">
           {failure?.id === draft.roomSend.id
             ? failure.message
-            : gt`Delivery unconfirmed. Retry this message.`}
+            : attachments
+              ? m(roomAttachmentFailure(null))
+              : gt`Delivery unconfirmed. Retry this message.`}
         </AppText>
       ) : null}
       <TextInput
@@ -285,8 +287,11 @@ export function RoomChatComposer(props: {
                 <Pressable
                   key={s.seatId}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: s === target, disabled: !canReplyToRoomSeat(s) }}
-                  disabled={!canReplyToRoomSeat(s)}
+                  accessibilityState={{
+                    selected: s === target,
+                    disabled: !canReplyToRoomSeat(s, attachments),
+                  }}
+                  disabled={!canReplyToRoomSeat(s, attachments)}
                   className="flex-row items-center gap-2"
                   onPress={() =>
                     close(() => {
@@ -295,7 +300,7 @@ export function RoomChatComposer(props: {
                     })
                   }
                 >
-                  <SeatIdentity seat={s} />
+                  <SeatIdentity seat={s} hasAttachments={attachments} />
                   {s === target ? <AppText className="text-primary">✓</AppText> : null}
                 </Pressable>
               ))

@@ -47,10 +47,13 @@ function formatRoomSeatRoutingStatus(
   },
   roomPaused: boolean,
   gt: ReturnType<typeof useGT>,
+  hasAttachments = false,
 ): string {
   const parts: string[] = [];
   if (seat.environmentStatus === "offline") {
-    parts.push(gt({ context: "room seat status offline" })`offline`);
+    parts.push(
+      hasAttachments ? gt`Unavailable` : gt({ context: "room seat status offline" })`offline`,
+    );
   } else if (roomPaused) {
     parts.push(gt({ context: "room status paused" })`paused`);
   } else if (seat.state === "working" || seat.state === "cooking") {
@@ -83,6 +86,7 @@ export function RoomRecipientSwitcher(props: {
   readonly activeThreadId: ThreadId | null;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
   readonly roomPaused?: boolean | undefined;
+  readonly hasAttachments?: boolean;
   readonly groupChat?: boolean | undefined;
   readonly needsConfirmation?: boolean | undefined;
   readonly selectedSeatId: RoomSeatId | null;
@@ -123,7 +127,7 @@ export function RoomRecipientSwitcher(props: {
   // Sending anywhere but where the user would expect is spelled out next to the send button.
   const elsewhere = target !== null && (props.groupChat ? !target.isLead : target.isRedirected);
   const triggerLabel = target
-    ? `@${target.handle} · ${formatRoomSeatRoutingStatus(target, roomPaused, gt)}`
+    ? `@${target.handle} · ${formatRoomSeatRoutingStatus(target, roomPaused, gt, props.hasAttachments)}`
     : choose;
   const label = target ? gt`Send directly to ${{ target: triggerLabel }}` : choose;
 
@@ -160,7 +164,15 @@ export function RoomRecipientSwitcher(props: {
         </span>
         {!target ? null : target.environmentStatus === "offline" || roomPaused ? (
           <span className="text-3xs text-destructive">
-            {target.environmentStatus === "offline" ? <T>offline</T> : <T>paused</T>}
+            {target.environmentStatus === "offline" ? (
+              props.hasAttachments ? (
+                gt`Unavailable`
+              ) : (
+                <T>offline</T>
+              )
+            ) : (
+              <T>paused</T>
+            )}
           </span>
         ) : target.state === "working" || target.state === "cooking" ? (
           <span className="text-3xs text-warning-foreground">
@@ -179,7 +191,7 @@ export function RoomRecipientSwitcher(props: {
       <MenuPopup align="start">
         {props.seats.map((seat) => {
           const isActive = seat.seatId === target?.seatId;
-          const status = formatRoomSeatRoutingStatus(seat, roomPaused, gt);
+          const status = formatRoomSeatRoutingStatus(seat, roomPaused, gt, props.hasAttachments);
           return (
             <MenuItem key={seat.seatId} onClick={() => props.onSelectSeatId(seat.seatId)}>
               <span className="min-w-0 flex-1 truncate">

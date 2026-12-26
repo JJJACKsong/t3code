@@ -50,6 +50,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { PeerLinkError } from "@t3tools/contracts/peerLink";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1541,6 +1542,8 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         runtimeRequests: [],
       });
 
+      let pairingId = "original";
+      let linkFailure: PeerLinkError["reason"] = "unreachable";
       const fakePeerLinks = PeerLinks.PeerLinks.of({
         get: (envId: EnvironmentId) =>
           Effect.succeed(
@@ -1563,17 +1566,13 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         resolve: (envId: EnvironmentId) =>
           remoteOnline && envId === ENV_B
             ? Effect.succeed({
+                pairingId,
                 link: { environmentId: ENV_B, label: "Host B" },
                 url: "http://host-b.test",
                 token: "tok",
                 capabilities: {},
               })
-            : Effect.fail(
-                new ProjectRoomError({
-                  code: "orchestration_error",
-                  message: "Host B offline",
-                }),
-              ),
+            : Effect.fail(new PeerLinkError({ reason: linkFailure, message: "Host B offline" })),
       } as never);
 
       const fakePeerMcp = PeerMcpClient.PeerMcpClient.of({
@@ -2013,6 +2012,13 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         ).toHaveLength(3);
         for (const name of beforeInvalid.filter((n) => n.startsWith("pending-")))
           NodeFS.unlinkSync(NodePath.join(attachmentsDir, name));
+        pairingId = "replacement";
+        const changed = yield* Effect.result(service.sendSeat(direct));
+        expect(changed._tag === "Failure" && changed.failure.attachmentFailure).toBe(
+          "pairing_changed",
+        );
+        expect(peerCalls.filter((c) => c.tool === "t3_thread_send_attachments")).toHaveLength(1);
+        pairingId = "original";
         const [first, second] = yield* Effect.all(
           [service.sendSeat(direct), service.sendSeat(direct)],
           { concurrency: 2 },
@@ -2041,6 +2047,23 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           ),
         ).toBe(false);
         remoteOnline = false;
+        for (const [reason, expected] of [
+          ["expired", "pair_again"],
+          ["unknown_link", "pair_again"],
+          ["pairing_rejected", "pair_again"],
+          ["incompatible", "upgrade"],
+          ["disabled", "links_disabled"],
+          ["self", "pair_again"],
+          ["not_a_t3_environment", "pair_again"],
+          ["storage", "link_settings"],
+          ["unreachable", "offline"],
+        ] as const) {
+          linkFailure = reason;
+          expect(
+            (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: reason })))
+              .attachmentFailure,
+          ).toBe(expected);
+        }
         expect(
           (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "offline" }))).message,
         ).toContain("offline");

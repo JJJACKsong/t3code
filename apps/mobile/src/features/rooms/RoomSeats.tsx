@@ -24,13 +24,21 @@ import { searchThreadShellsAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 
-export function SeatIdentity({ seat }: { seat: ProjectRoomSeatView }) {
+export function SeatIdentity({
+  seat,
+  hasAttachments,
+}: {
+  seat: ProjectRoomSeatView;
+  hasAttachments?: boolean;
+}) {
   const gt = useGT();
   const labels = useSavedEnvironmentLabels();
   const name = seat.name || seat.handle;
   const status =
     seat.environmentStatus === "offline"
-      ? gt`Offline`
+      ? hasAttachments
+        ? gt`Unavailable`
+        : gt`Offline`
       : seat.environmentStatus === "connecting"
         ? gt`Connecting`
         : seat.state === "paused"

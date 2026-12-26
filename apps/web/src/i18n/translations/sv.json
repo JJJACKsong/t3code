@@ -13399,7 +13399,6 @@
   "95ed84641b6776a0": "Bilagan är inte tillgänglig. Välj filen igen.",
   "276d1ac63efe48f5": "Uppladdningen misslyckades. Utkastet har sparats. Försök igen.",
   "9b1d2322664df2d8": "Det gick inte att skicka. Kontrollera rummet och försök igen med det här utkastet.",
-  "989324efd4d62148": "Leveransen är inte bekräftad. Försök igen.",
   "5ddf0a477d6389ba": "Rummet är pausat. Meddelandet skickades inte.",
   "99502097f3304808": "Rummet är arkiverat. Återställ det innan du skickar.",
   "46eaad1d375faba4": "Platsen har tagits bort. Välj en annan mottagare.",
@@ -13407,5 +13406,10 @@
   "758c8f730c4e347f": "Arkiverade trådar kan inte ta emot meddelanden. Avarkivera tråden för att skicka detta.",
   "9210b9d2f2874eba": "Konversationen hittades inte. Välj en annan mottagare.",
   "c5af6c85b8dcf259": "Meddelandet har tagits emot. Försök igen med det här utkastet för att uppdatera rumshistoriken.",
-  "5fb136be183a2427": "Meddelandet avvisades. Kontrollera mottagaren och redigera meddelandet innan du skickar det igen."
+  "5fb136be183a2427": "Meddelandet avvisades. Kontrollera mottagaren och redigera meddelandet innan du skickar det igen.",
+  "6806ff33a184d526": "Kontrollera måldatorn och parkoppla den igen.",
+  "fc8c94a03ab57122": "Parkopplingen har ändrats. Kontrollera först den andra konversationen. Om meddelandet saknas kan du redigera utkastet och skicka det som ett nytt meddelande.",
+  "5f06fe5822002a9a": "Länkade miljöer är inaktiverade. Kontrollera inställningarna på båda datorerna.",
+  "67eafa0236074d1a": "Kontrollera inställningarna för den länkade miljön och försök igen.",
+  "a1230a29c83f779b": "Leveransen är inte bekräftad. Kontrollera den andra konversationen innan du försöker igen."
 }

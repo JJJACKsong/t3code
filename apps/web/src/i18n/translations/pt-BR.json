@@ -13619,7 +13619,6 @@
   "95ed84641b6776a0": "Anexo indisponível. Selecione o arquivo novamente.",
   "276d1ac63efe48f5": "Falha no envio. Seu rascunho foi mantido. Tente novamente.",
   "9b1d2322664df2d8": "Falha no envio. Verifique a sala e tente novamente com este rascunho.",
-  "989324efd4d62148": "Entrega não confirmada. Tente novamente.",
   "5ddf0a477d6389ba": "Sala pausada. A mensagem não foi enviada.",
   "99502097f3304808": "Sala arquivada. Restaure-a antes de enviar.",
   "46eaad1d375faba4": "O lugar foi removido. Escolha outro destinatário.",
@@ -13627,5 +13626,10 @@
   "758c8f730c4e347f": "Threads arquivadas não podem receber mensagens. Desarquive a thread para enviar isto.",
   "9210b9d2f2874eba": "Conversa não encontrada. Escolha outro destinatário.",
   "c5af6c85b8dcf259": "Mensagem aceita. Tente novamente com este rascunho para atualizar o histórico da sala.",
-  "5fb136be183a2427": "Mensagem recusada. Confira o destinatário e edite a mensagem antes de reenviar."
+  "5fb136be183a2427": "Mensagem recusada. Confira o destinatário e edite a mensagem antes de reenviar.",
+  "6806ff33a184d526": "Confira a máquina de destino e faça o pareamento novamente.",
+  "fc8c94a03ab57122": "O pareamento mudou. Confira primeiro a outra conversa. Se a mensagem não estiver lá, edite o rascunho e envie como nova mensagem.",
+  "5f06fe5822002a9a": "Os ambientes vinculados estão desativados. Confira as configurações das duas máquinas.",
+  "67eafa0236074d1a": "Confira as configurações do ambiente vinculado e tente novamente.",
+  "a1230a29c83f779b": "Entrega não confirmada. Confira a outra conversa antes de tentar novamente."
 }

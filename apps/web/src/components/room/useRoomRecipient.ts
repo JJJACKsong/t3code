@@ -72,7 +72,9 @@ export function useRoomRecipient(input: {
   const target =
     reply &&
     resolved &&
-    (reply.roomId !== roomId || input.room.paused || !canReplyToRoomSeat(resolved))
+    (reply.roomId !== roomId ||
+      input.room.paused ||
+      !canReplyToRoomSeat(resolved, draft.images.length + draft.files.length > 0))
       ? null
       : resolved;
   const remember = (seatId: RoomSeatId | null) => {

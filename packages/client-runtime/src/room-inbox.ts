@@ -70,8 +70,18 @@ export function roomAttachmentFailure(error: unknown) {
       return msg(
         "Message rejected. Check the recipient and edit the message before sending again.",
       );
+    case "pair_again":
+      return msg("Check the target machine and pair it again.");
+    case "pairing_changed":
+      return msg(
+        "Pairing changed. Check the other thread first. If the message is missing, edit this draft and send it as a new message.",
+      );
+    case "links_disabled":
+      return msg("Linked environments are disabled. Check settings on both machines.");
+    case "link_settings":
+      return msg("Check the linked environment settings and try again.");
     case "unconfirmed":
-      return msg("Delivery unconfirmed. Retry this message.");
+      return msg("Delivery unconfirmed. Check the other thread before retrying.");
     case "upgrade":
       return msg("Update T3 Code on the other machine before sending attachments.");
     case "offline":
@@ -83,7 +93,7 @@ export function roomAttachmentFailure(error: unknown) {
     default:
       if ("_tag" in failure && failure._tag === "ProjectRoomError")
         return msg("Could not send. Check the room and retry this draft.");
-      return msg("Delivery unconfirmed. Retry this message.");
+      return msg("Delivery unconfirmed. Check the other thread before retrying.");
   }
 }
 
@@ -461,7 +471,16 @@ export function roomReplyFor(
   };
 }
 
-export function canReplyToRoomSeat(seat: Pick<ProjectRoomSeatView, "environmentStatus" | "state">) {
+export function canReplyToRoomSeat(
+  seat: Pick<ProjectRoomSeatView, "environmentStatus" | "state">,
+  hasAttachments = false,
+) {
+  // An unavailable peer is also shown as paused. Only a fresh link resolution can say why.
+  if (
+    hasAttachments &&
+    (seat.environmentStatus === "offline" || seat.environmentStatus === "connecting")
+  )
+    return true;
   return (
     seat.state !== "paused" &&
     seat.state !== "error" &&

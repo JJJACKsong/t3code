@@ -3109,7 +3109,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routesToRoom &&
       (!activeRoomTarget ||
         activeRoom.roomId === null ||
-        activeRoomTarget.environmentStatus === "offline")
+        (activeRoomTarget.environmentStatus === "offline" &&
+          !composerImagesRef.current.length &&
+          !composerFilesRef.current.length))
     ) {
       event?.preventDefault();
       warnRecipientUnavailable();
@@ -5897,6 +5899,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {composerControls}
                     <RoomRecipientSwitcher
+                      hasAttachments={composerImages.length + composerFiles.length > 0}
                       environmentId={environmentId}
                       activeThreadId={activeThreadId}
                       seats={roomSeats}
@@ -5978,6 +5981,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {composerControls}
                     <RoomRecipientSwitcher
+                      hasAttachments={composerImages.length + composerFiles.length > 0}
                       environmentId={environmentId}
                       activeThreadId={activeThreadId}
                       seats={roomSeats}

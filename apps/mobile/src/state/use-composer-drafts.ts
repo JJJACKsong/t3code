@@ -2673,6 +2673,13 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
   return settings;
 }
 
+const hasRoomAttachmentsAtom = Atom.family((key: string | null) =>
+  Atom.make((get) => !!key && get(composerDraftAtom(key)).attachments.length > 0),
+);
+export function useHasRoomAttachments(key: string | null) {
+  return useAtomValue(hasRoomAttachmentsAtom(key));
+}
+
 const roomSendAtom = Atom.family((key: string | null) =>
   Atom.make((get) => (key ? get(composerDraftAtom(key)).roomSend : undefined)),
 );

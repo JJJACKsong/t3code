@@ -13659,7 +13659,6 @@
   "95ed84641b6776a0": "Adjunto no disponible. Vuelve a elegir el archivo.",
   "276d1ac63efe48f5": "Error al subir el adjunto. Se conservó el borrador. Inténtalo de nuevo.",
   "9b1d2322664df2d8": "No se pudo enviar. Revisa la sala y vuelve a intentar enviar este borrador.",
-  "989324efd4d62148": "Entrega sin confirmar. Vuelve a intentarlo.",
   "5ddf0a477d6389ba": "Sala en pausa. No se envió el mensaje.",
   "99502097f3304808": "Sala archivada. Restáurala antes de enviar.",
   "46eaad1d375faba4": "Se eliminó el puesto. Elige otro destinatario.",
@@ -13667,5 +13666,10 @@
   "758c8f730c4e347f": "Los hilos archivados no pueden recibir mensajes. Desarchiva el hilo para enviar esto.",
   "9210b9d2f2874eba": "No se encontró la conversación. Elige otro destinatario.",
   "c5af6c85b8dcf259": "Mensaje aceptado. Vuelve a enviar este borrador para actualizar el historial de la sala.",
-  "5fb136be183a2427": "Mensaje rechazado. Comprueba el destinatario y edita el mensaje antes de volver a enviarlo."
+  "5fb136be183a2427": "Mensaje rechazado. Comprueba el destinatario y edita el mensaje antes de volver a enviarlo.",
+  "6806ff33a184d526": "Comprueba el equipo de destino y vuelve a emparejarlo.",
+  "fc8c94a03ab57122": "Cambió el emparejamiento. Revisa primero la otra conversación. Si falta el mensaje, edita el borrador y envíalo como mensaje nuevo.",
+  "5f06fe5822002a9a": "Los entornos vinculados están desactivados. Revisa los ajustes de ambos equipos.",
+  "67eafa0236074d1a": "Revisa los ajustes del entorno vinculado e inténtalo de nuevo.",
+  "a1230a29c83f779b": "Entrega sin confirmar. Revisa la otra conversación antes de reintentar."
 }

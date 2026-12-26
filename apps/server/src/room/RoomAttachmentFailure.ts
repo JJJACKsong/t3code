@@ -1,4 +1,4 @@
-import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PeerCallFailure } from "../peer/PeerMcpClient.ts";
 import { ProjectRoomError } from "@t3tools/contracts/room";
 import type * as Effect from "effect/Effect";
 import type { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -36,10 +36,33 @@ export function localAttachmentFailure(
   );
 }
 
+export function linkAttachmentFailure(reason: NonNullable<PeerCallFailure["linkReason"]>) {
+  const failure = (
+    {
+      settings: "link_settings",
+      unreachable: "offline",
+      incompatible: "upgrade",
+      disabled: "links_disabled",
+      storage: "link_settings",
+      pairing_rejected: "pair_again",
+      expired: "pair_again",
+      unknown_link: "pair_again",
+      not_a_t3_environment: "pair_again",
+      self: "pair_again",
+      pairing_changed: "pairing_changed",
+    } as const
+  )[reason];
+  return attachmentError(failure, failure, "orchestration_error");
+}
+
 export function peerAttachmentFailure(
-  cause: OrchestratorMcpFailure | { readonly _tag: "TimeoutError" },
+  cause: PeerCallFailure | { readonly _tag: "TimeoutError" },
   claim?: { keep: boolean },
 ) {
+  if ("linkReason" in cause && cause.linkReason) {
+    if (claim) claim.keep = false;
+    return linkAttachmentFailure(cause.linkReason);
+  }
   const code = "code" in cause ? cause.code : undefined;
   const message = "message" in cause ? cause.message : "Attachment transfer timed out.";
   if (code === "thread_not_found") return attachmentError("thread_missing", message, "not_found");

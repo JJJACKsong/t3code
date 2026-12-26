@@ -1731,7 +1731,7 @@ function ThreadDetailBody(
         );
         return null;
       }
-      if (activeRoomTarget.environmentStatus === "offline") {
+      if (!draft.attachments.length && activeRoomTarget.environmentStatus === "offline") {
         Dialog.alert(
           gt`Remote seat offline`,
           gt`The target machine is offline. Your draft was kept.`,
@@ -2502,6 +2502,7 @@ function ThreadDetailBody(
                             {transfer ? messages(roomTransferMessage(transfer)) : null}
                           </AppText>
                           <RoomComposerBar
+                            draftKey={props.composerDraftKey}
                             environmentId={props.environmentId}
                             activeThreadId={props.selectedThread.id}
                             detail={roomDetail}

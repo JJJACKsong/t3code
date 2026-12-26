@@ -75,6 +75,7 @@ const layerFixedPeerLink = (
             lastError: null,
           },
           url: "https://peer.example",
+          pairingId: "fixture-id",
           token: "fixture",
           capabilities: box.capabilities,
         }),
@@ -88,6 +89,7 @@ const layerFixedPeerLink = (
 const probeThrough = Effect.fn(function* (
   http: HttpClient.HttpClient,
   links: Partial<PeerLinks.PeerLinks["Service"]> = {},
+  expectedPairingId?: string,
 ) {
   const box = descriptorOf("environment-box", "Box");
   const context = yield* Layer.build(
@@ -104,6 +106,7 @@ const probeThrough = Effect.fn(function* (
   return Context.get(context, PeerMcpClient.PeerMcpClient).call({
     environmentId: box.environmentId,
     tool: "probe",
+    ...(expectedPairingId ? { expectedPairingId } : {}),
     arguments: {},
     limits: { runtimeMode: "approval-required", interactionMode: "plan" },
     success: Result,
@@ -385,4 +388,22 @@ it.effect.each([
     // A lost transport says nothing lasting about the link, so the listing stays clean.
     expect(outcomes).toEqual([]);
   }),
+);
+
+it.effect(
+  "checks pairing again before contacting the peer and distinguishes expired access from disabled links",
+  () =>
+    Effect.gen(function* () {
+      const stale = yield* probeThrough(answering([]), {}, "replaced");
+      expect((yield* Effect.flip(stale)).linkReason).toBe("pairing_changed");
+      for (const [status, reason] of [
+        [401, "pairing_rejected"],
+        [403, "disabled"],
+      ] as const) {
+        for (const responses of [[status], [200, 202, status]]) {
+          const probe = yield* probeThrough(answering(responses));
+          expect((yield* Effect.flip(probe)).linkReason).toBe(reason);
+        }
+      }
+    }),
 );

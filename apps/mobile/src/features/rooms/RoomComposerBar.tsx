@@ -13,6 +13,7 @@ import { RoomRecipientBar } from "./RoomRecipientBar";
 
 /** The room's inbox pill and its recipients: one line above a phone's composer, two beside a list. */
 export function RoomComposerBar(props: {
+  readonly draftKey: string | null;
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId;
   readonly detail: ProjectRoomSnapshot | null;
@@ -39,6 +40,7 @@ export function RoomComposerBar(props: {
       {inline ? null : <View className="px-4 pb-1.5">{pill}</View>}
       {showsRecipients ? (
         <RoomRecipientBar
+          draftKey={props.draftKey}
           activeEnvironmentId={props.environmentId}
           activeThreadId={props.activeThreadId}
           seats={props.seats}

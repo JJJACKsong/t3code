@@ -1739,7 +1739,27 @@ it("distinguishes attachment failure reasons without parsing server text", () =>
   expect(failure("thread_archived")).toEqual(
     roomMsg("Archived threads can't receive messages. Unarchive the thread to send this."),
   );
-  expect(failure("unconfirmed")).toEqual(roomMsg("Delivery unconfirmed. Retry this message."));
+  expect(failure("unconfirmed")).toEqual(
+    roomMsg("Delivery unconfirmed. Check the other thread before retrying."),
+  );
+  expect(failure("pairing_changed")).toEqual(
+    roomMsg(
+      "Pairing changed. Check the other thread first. If the message is missing, edit this draft and send it as a new message.",
+    ),
+  );
+  expect(failure("pair_again")).toEqual(roomMsg("Check the target machine and pair it again."));
+  expect(failure("links_disabled")).toEqual(
+    roomMsg("Linked environments are disabled. Check settings on both machines."),
+  );
+  expect(failure("link_settings")).toEqual(
+    roomMsg("Check the linked environment settings and try again."),
+  );
+  expect(failure("offline")).toEqual(
+    roomMsg("The other machine is offline. Try again when it reconnects."),
+  );
+  expect(failure("upgrade")).toEqual(
+    roomMsg("Update T3 Code on the other machine before sending attachments."),
+  );
   expect(failure("paused")).toEqual(roomMsg("Room paused. Message not sent."));
   expect(failure("archived")).toEqual(roomMsg("Room archived. Restore it before sending."));
   expect(failure("removed")).toEqual(roomMsg("Seat removed. Choose another recipient."));
