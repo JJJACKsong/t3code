@@ -25,6 +25,7 @@ import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../keybindings";
+import { markAppShellMounted } from "../lib/desktopLook";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
@@ -483,6 +484,15 @@ export function AppSidebarLayout({
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
+        {/* First, so the no-drag controls drawn over it win. */}
+        <div
+          ref={markAppShellMounted}
+          aria-hidden
+          className={cn(
+            "fixed inset-x-0 top-0 h-(--workspace-content-top)",
+            isElectron && "drag-region",
+          )}
+        />
         {showSidebar ? (
           <>
             <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />

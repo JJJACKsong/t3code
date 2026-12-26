@@ -54,12 +54,10 @@ import {
 } from "./hooks/useSettings";
 import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
+import { markDocumentDesktopLook } from "./lib/desktopLook";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
-import {
-  syncDocumentElectronPlatformClasses,
-  syncDocumentWindowControlsOverlayClass,
-} from "./lib/windowControlsOverlay";
+import { syncDocumentWindowControlsOverlayClass } from "./lib/windowControlsOverlay";
 import { isLocalEnvironmentDisabled } from "./localEnvironment";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
@@ -290,7 +288,7 @@ export function startAppServices(): AppRouter {
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
 
   if (isElectron) {
-    syncDocumentElectronPlatformClasses(navigator.platform);
+    markDocumentDesktopLook();
     syncDocumentWindowControlsOverlayClass();
   }
 

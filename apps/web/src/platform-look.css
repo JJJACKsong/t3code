@@ -1,0 +1,310 @@
+/*
+ * The desktop app's native look. `lib/desktopLook.ts` marks the root with the platform (macOS or
+ * Windows) and with whether the OS draws a material behind the page. Every platform difference is
+ * a value here: the first block is what the web and Linux show, each platform block replaces some
+ * of it, and components only read the variables.
+ */
+:root {
+  /* Behind the sidebar and around the workspace. Transparent where the OS draws a material. */
+  --window-base: var(--app-chrome-background);
+  /* Space above the workspace that belongs to the window's title bar. */
+  --workspace-content-top: 0px;
+  --workspace-surface: var(--background);
+  /* Page containers inside the workspace, which would hide a translucent surface. */
+  --workspace-page: var(--background);
+  --workspace-radius: 0px;
+  --workspace-edge: 0px;
+  --workspace-header-edge: none;
+
+  --sidebar-panel-inset: 0px;
+  --sidebar-panel-radius: 0px;
+  --sidebar-panel-overflow: visible;
+  --sidebar-panel-shadow: none;
+  --sidebar-surround: none;
+  --sidebar-divider-width: 1px;
+  --sidebar-row-indicator-width: 0px;
+
+  --radius-floor: 0px;
+  --radius-ceiling: 9999px;
+
+  --composer-radius: calc(var(--radius) + 8px);
+  --composer-action-radius: 9999px;
+  --composer-elevation: 0 1px 2px rgb(0 0 0 / 5%);
+  --composer-accent-width: 1px;
+
+  --toolbar-capsule-height: 100%;
+  --toolbar-capsule-padding: 0px;
+  --toolbar-capsule-surface: transparent;
+  --toolbar-capsule-shadow: none;
+  --toolbar-capsule-filter: none;
+}
+
+/* The raised panel or bare column the sidebar draws on. */
+@utility sidebar-panel {
+  overflow: var(--sidebar-panel-overflow);
+  border-radius: var(--sidebar-panel-radius);
+  background-color: var(--sidebar-panel-surface, var(--sidebar));
+  background-image: var(--surface-grain);
+  background-size: var(--surface-grain-size);
+  box-shadow: var(--sidebar-panel-shadow);
+}
+
+/* The rule under a page header, drawn along its bottom edge. */
+@utility workspace-header {
+  background-color: var(--workspace-page);
+  background-image: var(--workspace-header-edge);
+  background-position: bottom;
+  background-repeat: no-repeat;
+  background-size: 100% 1px;
+}
+
+/* The accent bar on the row that is open. Zero wide unless the platform has one. */
+@utility sidebar-row-indicator {
+  &::before {
+    content: "";
+    position: absolute;
+    top: max(0.5rem, 50% - 0.75rem);
+    bottom: max(0.5rem, 50% - 0.75rem);
+    left: 0;
+    width: var(--sidebar-row-indicator-width);
+    border-radius: 9999px;
+    background: var(--primary);
+  }
+}
+
+@utility toolbar-capsule {
+  height: var(--toolbar-capsule-height);
+  padding-inline: var(--toolbar-capsule-padding);
+  border-radius: 9999px;
+  background-color: var(--toolbar-capsule-surface);
+  box-shadow: var(--toolbar-capsule-shadow);
+  -webkit-backdrop-filter: var(--toolbar-capsule-filter);
+  backdrop-filter: var(--toolbar-capsule-filter);
+}
+
+/* ---- Both platforms ---- */
+
+:root[data-desktop-platform] {
+  /* Opaque only near the end of the glass-opacity range, so 100% shows nothing behind the window. */
+  --window-base-alpha: max(0%, calc(var(--glass-opacity) * 5 - 400%));
+  /* The system material brings its own noise. */
+  --surface-grain: none;
+
+  /* These also beat the inline color `syncBrowserChromeTheme` writes. */
+  &,
+  & > body {
+    background-color: var(--window-base) !important;
+  }
+
+  /* See through the page only under the app shell: the boot screen and full-page errors stay
+     opaque. A thread pop-out copies these attributes but has no #root, so it does too. */
+  &[data-window-material][data-app-shell]:has(> body > #root) {
+    background-color: color-mix(
+      in srgb,
+      var(--window-base) var(--window-base-alpha),
+      transparent
+    ) !important;
+
+    & > body {
+      background-color: transparent !important;
+    }
+  }
+
+  & [data-app-sidebar] {
+    --sidebar-stage-fade: transparent;
+  }
+
+  /* Themes bring their own row colors. The default ones are opaque and would cover the material. */
+  &:not([data-theme-id]) [data-app-sidebar] {
+    --sidebar-control-surface: color-mix(in srgb, var(--foreground) 5%, transparent);
+    --sidebar-row-hover: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+    --sidebar-row-active: color-mix(in srgb, var(--foreground) 8%, transparent);
+    --sidebar-row-selected: color-mix(in srgb, var(--foreground) 6%, transparent);
+    --sidebar-border: color-mix(in srgb, var(--foreground) 10%, transparent);
+    --sidebar-row-ring: transparent;
+    /* Rows dim this to 75%, which must still read at 4.5:1 on the opaque panel. */
+    --sidebar-muted-foreground: var(--color-zinc-700);
+    --muted-foreground: var(--color-zinc-600);
+    --secondary-label: var(--color-zinc-600);
+
+    @variant dark {
+      --muted-foreground: #a3a3a3;
+      --sidebar-muted-foreground: #b4b4b8;
+      --secondary-label: #a0a0a6;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    --glass-opacity: 100% !important;
+    --glass-backdrop-filter: none !important;
+
+    &,
+    & [data-app-sidebar] {
+      --muted-foreground: color-mix(in srgb, var(--foreground) 80%, transparent) !important;
+    }
+
+    & [data-app-sidebar] {
+      --sidebar-muted-foreground: var(--sidebar-foreground) !important;
+      --secondary-label: var(--sidebar-foreground) !important;
+    }
+  }
+}
+
+/* ---- macOS: the sidebar is a glass panel floating in the window ---- */
+
+:root[data-desktop-platform="mac"] {
+  --radius: 0.625rem;
+  --control-radius: 0.625rem;
+
+  --composer-radius: 1.5rem;
+  --composer-elevation: 0 1px 2px rgb(20 20 60 / 5%), 0 10px 30px -6px rgb(20 20 60 / 14%);
+
+  --toolbar-capsule-height: 2.25rem;
+  --toolbar-capsule-padding: 0.25rem;
+  --toolbar-capsule-surface: color-mix(in srgb, var(--card) var(--glass-opacity), transparent);
+  --toolbar-capsule-filter: var(
+    --glass-backdrop-filter,
+    blur(var(--glass-blur)) saturate(var(--glass-saturation))
+  );
+  --toolbar-capsule-shadow:
+    inset 0 1px rgb(255 255 255 / 90%), 0 0 0 0.5px rgb(0 0 0 / 12%), 0 2px 10px rgb(20 20 60 / 9%);
+
+  @variant dark {
+    --composer-elevation: 0 14px 32px -14px rgb(0 0 0 / 80%);
+    --toolbar-capsule-surface: color-mix(
+      in srgb,
+      color-mix(in srgb, var(--background) 88%, white) var(--glass-opacity),
+      transparent
+    );
+    --toolbar-capsule-shadow:
+      inset 0 0.5px rgb(255 255 255 / 22%), 0 0 0 0.5px rgb(255 255 255 / 12%),
+      0 2px 10px rgb(0 0 0 / 40%);
+  }
+
+  &:not([data-theme-id]) {
+    --background: white;
+
+    @variant dark {
+      --background: #131315;
+      --card: #1f1f22;
+      --popover: #232326;
+      --surface-raised: #1f1f22;
+      --message-surface: #2a2a2e;
+    }
+  }
+
+  & [data-slot="sidebar-container"] {
+    /* Concentric with the window: its corner radius less this inset. */
+    --sidebar-panel-inset: 8px;
+    --sidebar-panel-radius: 18px;
+    --sidebar-panel-overflow: clip;
+    --sidebar-divider-width: 0px;
+    /* Glass over the material: at most half as clear as the setting, and solid at 100%. */
+    --sidebar-panel-solid: color-mix(in srgb, var(--sidebar) 98%, black);
+    --sidebar-panel-surface: color-mix(
+      in srgb,
+      var(--sidebar-panel-solid) max(14%, calc(var(--glass-opacity) * 2 - 100%)),
+      transparent
+    );
+    --sidebar-panel-shadow:
+      inset 0 1px rgb(255 255 255 / 95%), inset 0 0 0 0.5px rgb(255 255 255 / 70%),
+      0 0 0 0.5px rgb(0 0 0 / 10%), 0 6px 22px rgb(20 20 60 / 12%);
+    /* The material around the panel fades into the opaque chat, so no edge shows between them. */
+    --sidebar-surround: linear-gradient(
+      to right,
+      transparent 35%,
+      color-mix(in srgb, var(--workspace-surface) 60%, transparent) 78%,
+      var(--workspace-surface)
+    );
+
+    @variant dark {
+      --sidebar-panel-solid: color-mix(in srgb, var(--sidebar) 88%, white);
+      --sidebar-panel-surface: color-mix(
+        in srgb,
+        var(--sidebar-panel-solid) max(14%, calc(var(--glass-opacity) * 2 - 100%)),
+        transparent
+      );
+      --sidebar-panel-shadow:
+        inset 0 1px rgb(255 255 255 / 16%), inset 0 0 0 0.5px rgb(255 255 255 / 12%),
+        0 0 0 0.5px rgb(0 0 0 / 60%), 0 6px 22px rgb(0 0 0 / 40%);
+    }
+  }
+}
+
+/* ---- Windows: the sidebar sits on Mica and the workspace is a layer above it ---- */
+
+:root[data-desktop-platform="windows"] {
+  /* Leaves the window's own resize edge outside the page's scrollbars. */
+  --desktop-window-right-resize-inset: 6px;
+  --font-sans:
+    "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Inter Variable", system-ui,
+    sans-serif;
+
+  /* Fluent has two corners: 4px for controls, 8px for cards, menus and dialogs. */
+  --radius: 0.25rem;
+  --radius-floor: 0.25rem;
+  --radius-ceiling: 0.5rem;
+  --control-radius: 0.25rem;
+  --sidebar-row-indicator-width: 3px;
+
+  --composer-radius: 0.375rem;
+  --composer-action-radius: 0.25rem;
+  --composer-elevation: 0 2px 6px rgb(0 0 0 / 5%);
+  --composer-accent-width: 2px;
+  --composer-accent: var(--primary);
+
+  --workspace-edge: 1px;
+  --workspace-radius: 0.5rem;
+  /* Fades out before the resize inset, which the header cannot reach. */
+  --workspace-header-edge: linear-gradient(
+    to right,
+    var(--contrast-border) calc(100% - 6rem),
+    transparent
+  );
+  --workspace-page: transparent;
+  --workspace-surface: color-mix(
+    in srgb,
+    var(--background) max(55%, calc(var(--glass-opacity) * 1.4 - 40%)),
+    transparent
+  );
+
+  /* A theme's sidebar color stays visible as a tint over the material. */
+  &[data-theme-id] {
+    --window-base: var(--sidebar);
+    --window-base-alpha: max(60%, var(--glass-opacity));
+  }
+
+  &:not([data-theme-id]) {
+    --window-base: #f3f3f3;
+    --background: white;
+
+    @variant dark {
+      --window-base: #202020;
+      --background: #282828;
+      --card: #323232;
+      --popover: #2c2c2c;
+      --surface-raised: #333333;
+      --message-surface: #3a3a3a;
+    }
+  }
+
+  /* The app shell gives the title bar a strip of its own. A thread pop-out has no #root and
+     keeps the caption buttons in its chat header. */
+  &.wco[data-app-shell]:has(> body > #root) {
+    --workspace-content-top: var(--workspace-topbar-height);
+  }
+
+  & [data-slot="sidebar-container"] {
+    --sidebar-panel-surface: transparent;
+    --sidebar-divider-width: 0px;
+  }
+
+  /* That strip holds the caption buttons, so the workspace's own header reserves nothing. */
+  &.wco [data-slot="sidebar-inset"] {
+    --workspace-topbar-height: 48px;
+    --workspace-controls-top: 0px;
+    --workspace-controls-right: calc(var(--desktop-window-right-resize-inset) + 0.75rem);
+    --workspace-native-controls-inset: var(--workspace-gutter-end);
+    --workspace-titlebar-content-left: var(--workspace-gutter-start);
+  }
+}

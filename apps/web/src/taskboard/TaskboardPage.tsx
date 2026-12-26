@@ -521,11 +521,11 @@ export function TaskboardPage() {
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden bg-background">
+      <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden bg-workspace">
         <WorkspacePageHeader
           electron={isElectron}
           reserveNativeControls
-          className="relative bg-background"
+          className="relative workspace-header"
         >
           <WorkspaceBreadcrumb ariaLabel={gt`Board breadcrumb`}>
             <WorkspaceBreadcrumbItem current>
