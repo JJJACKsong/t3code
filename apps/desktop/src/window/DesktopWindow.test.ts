@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
@@ -140,6 +141,8 @@ function makeFakeBrowserWindow() {
     }),
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
+    setBackgroundMaterial: vi.fn(),
+    setVibrancy: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setBounds: vi.fn(),
     setFullScreen: vi.fn(),
@@ -162,7 +165,10 @@ function makeFakeBrowserWindow() {
     isMinimized: window.isMinimized,
     loadURL: window.loadURL,
     maximize: window.maximize,
+    setBackgroundColor: window.setBackgroundColor,
+    setBackgroundMaterial: window.setBackgroundMaterial,
     setBounds: window.setBounds,
+    setVibrancy: window.setVibrancy,
     unmaximize: window.unmaximize,
     openDevTools: webContents.openDevTools,
     reload: webContents.reload,
@@ -216,11 +222,13 @@ const layerDesktopServerExposure = Layer.succeed(DesktopServerExposure.DesktopSe
   getAdvertisedEndpoints: Effect.die("unexpected getAdvertisedEndpoints"),
 } satisfies DesktopServerExposure.DesktopServerExposure["Service"]);
 
-const layerElectronTheme = Layer.succeed(ElectronTheme.ElectronTheme, {
-  shouldUseDarkColors: Effect.succeed(false),
-  setSource: () => Effect.void,
-  onUpdated: () => Effect.void,
-} satisfies ElectronTheme.ElectronTheme["Service"]);
+const layerElectronTheme = (prefersOpaqueSurfaces: () => boolean) =>
+  Layer.succeed(ElectronTheme.ElectronTheme, {
+    shouldUseDarkColors: Effect.succeed(false),
+    prefersOpaqueSurfaces: Effect.sync(prefersOpaqueSurfaces),
+    setSource: () => Effect.void,
+    onUpdated: () => Effect.void,
+  } satisfies ElectronTheme.ElectronTheme["Service"]);
 
 const layerDesktopEnvironmentFor = (platform: NodeJS.Platform) =>
   DesktopEnvironment.layer({ ...environmentInput, platform }).pipe(
@@ -263,6 +271,8 @@ function layerTest(input: {
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
   readonly platform?: NodeJS.Platform;
+  readonly kernelRelease?: string;
+  readonly prefersOpaqueSurfaces?: () => boolean;
   readonly appearanceWindows?: ReadonlyArray<{
     readonly window: Electron.BrowserWindow;
     readonly titleBarOverlay: boolean;
@@ -376,7 +386,10 @@ function layerTest(input: {
           copyText: input.onCopyText ?? (() => Effect.void),
           showItemInFolder: () => Effect.void,
         } satisfies ElectronShell.ElectronShell["Service"]),
-        layerElectronTheme,
+        layerElectronTheme(input.prefersOpaqueSurfaces ?? (() => false)),
+        input.kernelRelease === undefined
+          ? Layer.empty
+          : Layer.succeed(HostProcess.KernelRelease, input.kernelRelease),
         layerElectronWindow,
         Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, {
           enabled: input.primaryPasteEnabled ?? true,
@@ -537,6 +550,53 @@ describe("DesktopWindow", () => {
             }),
           ),
         );
+      }),
+  );
+
+  it.effect.each([
+    { platform: "darwin", kernelRelease: "25.6.0" },
+    { platform: "win32", kernelRelease: "10.0.22631" },
+  ] as const)(
+    "drops the $platform window material while the OS asks for opaque surfaces",
+    ({ platform, kernelRelease }) =>
+      Effect.gen(function* () {
+        const main = makeFakeBrowserWindow();
+        const other = makeFakeBrowserWindow();
+        const createdWindowOptions: Array<Electron.BrowserWindowConstructorOptions> = [];
+        let opaque = false;
+        const layer = layerTest({
+          window: main.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          createdWindowOptions,
+          appearanceWindows: [
+            { window: main.window, titleBarOverlay: false },
+            { window: other.window, titleBarOverlay: false },
+          ],
+          platform,
+          kernelRelease,
+          prefersOpaqueSurfaces: () => opaque,
+        });
+        yield* Effect.gen(function* () {
+          const windows = yield* DesktopWindow.DesktopWindow;
+          yield* windows.ensureMain;
+          assert.equal(createdWindowOptions[0]?.backgroundColor, "#00000000");
+
+          opaque = true;
+          yield* windows.syncAppearance;
+          assert.deepEqual(main.setBackgroundColor.mock.lastCall, ["#ffffff"]);
+          opaque = false;
+          yield* windows.syncAppearance;
+          assert.deepEqual(main.setBackgroundColor.mock.lastCall, ["#00000000"]);
+
+          const material = platform === "darwin" ? main.setVibrancy : main.setBackgroundMaterial;
+          assert.deepEqual(
+            material.mock.calls,
+            platform === "darwin" ? [[null], ["sidebar"]] : [["none"], ["mica"]],
+          );
+          // The splash and other windows draw no page over a material, so they stay opaque.
+          assert.deepEqual(other.setBackgroundColor.mock.calls, [["#ffffff"], ["#ffffff"]]);
+        }).pipe(Effect.provide(layer));
       }),
   );
 

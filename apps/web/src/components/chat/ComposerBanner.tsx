@@ -57,7 +57,7 @@ function Surface({
         "relative isolate border-0 bg-transparent shadow-none [--chat-composer-attached-tint:transparent]",
         variantColors[variant],
         detached
-          ? "[--chat-composer-attachment-overlap:0px] before:rounded-2xl"
+          ? "[--chat-composer-attachment-overlap:0px] before:rounded-composer"
           : // Bleed the mask 1px past the seam to cover Chromium's fractional-pixel backdrop loss.
             "[--chat-composer-attachment-overlap:calc(1rem+1px)] before:rounded-t-2xl before:mask-t-from-transparent before:mask-t-from-4 before:mask-t-to-black before:mask-t-to-4",
         "before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:border before:border-(--chat-composer-attached-outline)",

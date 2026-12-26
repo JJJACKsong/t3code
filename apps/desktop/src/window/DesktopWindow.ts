@@ -51,6 +51,13 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import {
+  applyWindowMaterial,
+  getOpaqueWindowBackgroundColor,
+  getWindowMaterialOptions,
+  resolveSupportedWindowMaterial,
+  WINDOW_MATERIAL_ARGUMENT,
+} from "./WindowMaterial.ts";
 import * as WslImagePaste from "./WslImagePaste.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
@@ -75,6 +82,16 @@ class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyE
 // Match --workspace-topbar-height in apps/web/src/index.css; native macOS buttons stay 14 points at any zoom.
 const WORKSPACE_TOPBAR_HEIGHT = 52;
 const MACOS_WINDOW_BUTTON_RADIUS = 7;
+// Match --sidebar-panel-inset for macOS in apps/web/src/platform-look.css: page pixels, so they zoom.
+const MACOS_SIDEBAR_PANEL_INSET = 8;
+const MACOS_WINDOW_BUTTON_PANEL_PADDING = 12;
+
+function getMacosWindowButtonPosition(zoomFactor: number): Electron.Point {
+  return {
+    x: Math.round(MACOS_SIDEBAR_PANEL_INSET * zoomFactor + MACOS_WINDOW_BUTTON_PANEL_PADDING),
+    y: Math.round((WORKSPACE_TOPBAR_HEIGHT * zoomFactor) / 2 - MACOS_WINDOW_BUTTON_RADIUS),
+  };
+}
 
 function parseMailtoAddress(rawUrl: string): Option.Option<string> {
   let url: URL;
@@ -93,13 +110,7 @@ function parseMailtoAddress(rawUrl: string): Option.Option<string> {
 
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
   if (window.isDestroyed() || window.isFullScreen()) return;
-  window.setWindowButtonPosition({
-    x: 16,
-    y: Math.round(
-      (WORKSPACE_TOPBAR_HEIGHT * window.webContents.getZoomFactor()) / 2 -
-        MACOS_WINDOW_BUTTON_RADIUS,
-    ),
-  });
+  window.setWindowButtonPosition(getMacosWindowButtonPosition(window.webContents.getZoomFactor()));
 }
 
 const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linux
@@ -185,10 +196,6 @@ function getIconOption(
     onNone: () => ({}),
     onSome: (icon) => ({ icon }),
   });
-}
-
-function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
-  return shouldUseDarkColors ? "#000000" : "#ffffff";
 }
 
 type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
@@ -375,7 +382,7 @@ function buildConnectingSplashDataUrl(
   shouldUseDarkColors: boolean,
   progress: DatabaseMigrationProgress | null,
 ): string {
-  const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
+  const background = getOpaqueWindowBackgroundColor(shouldUseDarkColors);
   const label = shouldUseDarkColors ? "#9ca3af" : "#6b7280";
   const accent = shouldUseDarkColors ? "#f8fafc" : "#1f2937";
   const track = shouldUseDarkColors ? "rgba(248,250,252,0.18)" : "rgba(31,41,55,0.18)";
@@ -441,10 +448,7 @@ function getWindowTitleBarOptions(
   if (platform === "darwin") {
     return {
       titleBarStyle: "hiddenInset",
-      trafficLightPosition: {
-        x: 16,
-        y: WORKSPACE_TOPBAR_HEIGHT / 2 - MACOS_WINDOW_BUTTON_RADIUS,
-      },
+      trafficLightPosition: getMacosWindowButtonPosition(1),
     };
   }
 
@@ -463,13 +467,14 @@ function syncWindowAppearance(
   hasTitleBarOverlay: boolean,
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
+  applyBackground: (window: Electron.BrowserWindow) => void,
 ): Effect.Effect<void> {
   return Effect.sync(() => {
     if (window.isDestroyed()) {
       return;
     }
 
-    window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
+    applyBackground(window);
     const { titleBarOverlay } = getWindowTitleBarOptions(shouldUseDarkColors, platform);
     if (hasTitleBarOverlay && typeof titleBarOverlay === "object") {
       window.setTitleBarOverlay(titleBarOverlay);
@@ -532,6 +537,15 @@ export const make = Effect.gen(function* () {
   const threadPopouts = new Map<string, Electron.BrowserWindow>();
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
+  const supportedMaterial = resolveSupportedWindowMaterial(
+    environment.platform,
+    yield* HostProcess.KernelRelease,
+  );
+  const activeMaterial = Effect.map(electronTheme.prefersOpaqueSurfaces, (opaque) =>
+    opaque ? null : supportedMaterial,
+  );
+  // Only the main window shows the material; the splash and pop-outs paint their own opaque page.
+  const materialWindows = new WeakSet<Electron.BrowserWindow>();
 
   const dismissConnectingSplash = Effect.gen(function* () {
     const splash = yield* Ref.getAndSet(splashWindowRef, Option.none());
@@ -610,12 +624,13 @@ export const make = Effect.gen(function* () {
       show: false,
       autoHideMenuBar: true,
       ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
-      backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+      ...getWindowMaterialOptions(yield* activeMaterial, shouldUseDarkColors),
       ...iconOption,
       title: environment.displayName,
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
+        ...(supportedMaterial ? { additionalArguments: [WINDOW_MATERIAL_ARGUMENT] } : {}),
         scrollBounce: true,
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
         backgroundThrottling: false,
@@ -628,6 +643,7 @@ export const make = Effect.gen(function* () {
         disableHtmlFullscreenWindowResize: true,
       },
     });
+    materialWindows.add(window);
     if (yield* Ref.get(desktopState.quitting)) {
       yield* electronWindow.destroyAll;
       return Option.none();
@@ -904,7 +920,7 @@ export const make = Effect.gen(function* () {
           minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
           minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
           autoHideMenuBar: true,
-          backgroundColor: window.getBackgroundColor(),
+          backgroundColor: getOpaqueWindowBackgroundColor(shouldUseDarkColors),
           ...iconOption,
           // The chat draws its own header, like the main window.
           ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
@@ -1397,7 +1413,7 @@ export const make = Effect.gen(function* () {
       center: true,
       show: false,
       skipTaskbar: false,
-      backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+      backgroundColor: getOpaqueWindowBackgroundColor(shouldUseDarkColors),
       title: environment.displayName,
       webPreferences: {
         contextIsolation: true,
@@ -1569,12 +1585,32 @@ export const make = Effect.gen(function* () {
     }),
     syncAppearance: Effect.gen(function* () {
       shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+      const material = yield* activeMaterial;
+      const applyBackground = (window: Electron.BrowserWindow) => {
+        if (materialWindows.has(window)) {
+          applyWindowMaterial(window, supportedMaterial, material, shouldUseDarkColors);
+        } else {
+          window.setBackgroundColor(getOpaqueWindowBackgroundColor(shouldUseDarkColors));
+        }
+      };
       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
-        syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
+        syncWindowAppearance(
+          window,
+          titleBarOverlay,
+          shouldUseDarkColors,
+          environment.platform,
+          applyBackground,
+        ),
       );
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
       for (const popout of threadPopouts.values()) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+        yield* syncWindowAppearance(
+          popout,
+          true,
+          shouldUseDarkColors,
+          environment.platform,
+          applyBackground,
+        );
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

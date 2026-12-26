@@ -648,7 +648,7 @@ function RoomConversation(props: RoomGroupChatProps) {
   return (
     <div
       data-testid="room-group-chat-view"
-      className="relative mx-auto flex min-h-0 w-full max-w-(--chat-content-max-width) flex-1 flex-col bg-background"
+      className="relative mx-auto flex min-h-0 w-full max-w-(--chat-content-max-width) flex-1 flex-col bg-workspace"
     >
       {find.bar}
       {find.open ? history.loadButton : null}

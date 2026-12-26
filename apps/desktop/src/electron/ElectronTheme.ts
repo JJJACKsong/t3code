@@ -26,6 +26,8 @@ export class ElectronTheme extends Context.Service<
   ElectronTheme,
   {
     readonly shouldUseDarkColors: Effect.Effect<boolean>;
+    /** The OS asks for less transparency or more contrast, so windows must not show what is behind them. */
+    readonly prefersOpaqueSurfaces: Effect.Effect<boolean>;
     readonly setSource: (theme: DesktopTheme) => Effect.Effect<void, ElectronThemeSetSourceError>;
     readonly onUpdated: (listener: () => void) => Effect.Effect<void, never, Scope.Scope>;
   }
@@ -64,6 +66,12 @@ export const makeWith = Effect.fn("ElectronTheme.make")(function* (
 
   return ElectronTheme.of({
     shouldUseDarkColors: Effect.sync(() => Electron.nativeTheme.shouldUseDarkColors),
+    prefersOpaqueSurfaces: Effect.sync(
+      () =>
+        Electron.nativeTheme.prefersReducedTransparency ||
+        Electron.nativeTheme.shouldUseHighContrastColors ||
+        Electron.nativeTheme.inForcedColorsMode,
+    ),
     setSource: Effect.fn("ElectronTheme.setSource")(function (theme) {
       return Effect.try({
         try: () => {

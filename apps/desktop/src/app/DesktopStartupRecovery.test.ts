@@ -76,6 +76,7 @@ it.effect.each([false, true])("shows a refusal after a crash (started: %s)", (st
             ),
             Layer.succeed(ElectronTheme.ElectronTheme, {
               shouldUseDarkColors: Effect.succeed(false),
+              prefersOpaqueSurfaces: Effect.succeed(false),
             } as ElectronTheme.ElectronTheme["Service"]),
             Layer.succeed(ElectronWindow.ElectronWindow, {
               main: Deferred.succeed(mainSeen, undefined).pipe(Effect.as(Option.some(main))),
@@ -152,6 +153,7 @@ it.effect("installs the build the update action downloaded, not the one it offer
             ),
             Layer.succeed(ElectronTheme.ElectronTheme, {
               shouldUseDarkColors: Effect.succeed(false),
+              prefersOpaqueSurfaces: Effect.succeed(false),
             } as ElectronTheme.ElectronTheme["Service"]),
             Layer.succeed(ElectronWindow.ElectronWindow, {
               main: Effect.succeedNone,
