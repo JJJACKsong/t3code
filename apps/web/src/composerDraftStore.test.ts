@@ -860,6 +860,15 @@ describe("composerDraftStore context persistence", () => {
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
+    it("keeps approval mode saved in another tab across a debounced edit and undo", async () => {
+      const { uploader, editor } = await openTabs(seedText);
+      seedSettings(uploader);
+      await vi.advanceTimersByTimeAsync(300);
+      editor.setPrompt(threadRef, "draft!");
+      seedText(editor);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()).toMatchObject({ prompt: "draft", runtimeMode: "approval-required" });
+    });
     it("upgrades a legacy draft once when the first tab loads it", async () => {
       const first = await openStore();
       seedText(first.getState());
@@ -887,8 +896,13 @@ describe("composerDraftStore context persistence", () => {
         text: "draft",
         version: a.getState().getComposerDraft(threadRef)!.roomVersion!,
       };
-      expect(api.saveRoomSend(threadRef, attempt)).toBe(false);
+      const conflict = vi.fn();
+      expect(api.saveRoomSend(threadRef, attempt, conflict)).toBe(false);
+      expect(conflict).toHaveBeenCalledOnce();
+      expect(a.getState().getComposerDraft(threadRef)?.prompt).toBe("draft");
       expect(savedDraft()?.prompt).toBe("B new");
+      expect(api.loadLatestRoomDraft(threadRef)).toBe(true);
+      expect(a.getState().getComposerDraft(threadRef)?.prompt).toBe("B new");
     });
     it("keeps the timed-out room request when another preloaded tab only changes mode", async () => {
       const a = await openStore();

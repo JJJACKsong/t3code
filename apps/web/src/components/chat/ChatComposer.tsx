@@ -162,6 +162,7 @@ import {
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
+  loadLatestRoomDraft,
   saveRoomSend,
   settleRoomSend,
   useComposerThreadDraft,
@@ -3338,9 +3339,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const clientRequestId = attempt.id;
         const finish = beginRoomSend(composerDraftTargetKey);
         if (!finish) return false;
-        if (!saveRoomSend(composerDraftTarget, attempt)) {
+        let conflict = false;
+        if (
+          !saveRoomSend(composerDraftTarget, attempt, () => {
+            conflict = true;
+          })
+        ) {
           finish();
-          toastManager.add({ type: "error", title: m(msg("Failed to send message.")) });
+          if (conflict) {
+            toastManager.add({
+              type: "warning",
+              title: gt`This draft was updated in another tab.`,
+              description: gt`Loading the latest draft will replace your text here.`,
+              actionProps: {
+                children: gt`Load latest draft`,
+                onClick: () => {
+                  if (
+                    !composerMountedRef.current ||
+                    composerDraftTargetKeyRef.current !== composerDraftTargetKey ||
+                    getComposerDraft(composerDraftTarget) !== roomDraft ||
+                    !loadLatestRoomDraft(composerDraftTarget)
+                  ) {
+                    toastManager.add({
+                      type: "error",
+                      title: gt`Could not reload this draft. Try again.`,
+                    });
+                  }
+                },
+              },
+            });
+          } else toastManager.add({ type: "error", title: m(msg("Failed to send message.")) });
           return true;
         }
         const recipientChoice = roomRecipient.beginSend();

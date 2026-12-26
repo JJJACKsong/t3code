@@ -262,7 +262,7 @@ function mergeComposerDraftStates(
         (draft !== undefined &&
           !draft.roomSend &&
           !previous.roomSend &&
-          saved?.roomVersion !== previous.roomVersion &&
+          (!saved || !Equal.equals(saved, previous)) &&
           Equal.equals({ ...draft, roomVersion: previous.roomVersion }, previous)) ||
         (previous.roomSend !== undefined &&
           (draft === undefined || (!saved && draft.roomVersion === previous.roomVersion)) &&
@@ -373,6 +373,10 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
         try {
           if (composerDraftBaseStorage.getItem(name) === raw)
             composerDraftBaseStorage.setItem(name, JSON.stringify(parsed));
+          const latest = composerDraftBaseStorage.getItem(name);
+          return typeof latest !== "string"
+            ? null
+            : (JSON.parse(latest) as StorageValue<ComposerPersistState>);
         } catch {
           // Keep drafts readable. Room sends still require a matching saved revision.
         }
@@ -5507,7 +5511,43 @@ export function subscribeDraftThreadPromotion(input: {
   };
 }
 
-export function saveRoomSend(target: ComposerThreadTarget, attempt: RoomSendAttempt | undefined) {
+export function loadLatestRoomDraft(target: ComposerThreadTarget) {
+  const state = useComposerDraftStore.getState();
+  const key = resolveComposerDraftKey(state, target);
+  const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
+  if (!key || !baseline || state.sendingDraftsByThreadKey[key]) return false;
+  let stored;
+  try {
+    stored = readStoredComposerDraftState();
+  } catch {
+    return false;
+  }
+  if (!stored) return false;
+  const saved = normalizeCurrentPersistedComposerDraftStoreState(stored).draftsByThreadKey[key];
+  if (!saved && stored.draftsByThreadKey[key]) return false;
+  const drafts = { ...state.draftsByThreadKey };
+  const entries = { ...baseline.draftsByThreadKey };
+  if (saved) {
+    drafts[key] = toHydratedThreadDraft(saved);
+    entries[key] = saved;
+  } else {
+    delete drafts[key];
+    delete entries[key];
+  }
+  // Rebase only this editor. Other drafts may still have debounced changes.
+  const local = { ...baseline, draftsByThreadKey: entries };
+  if (composerDraftLastWrite) composerDraftLastWrite = { ...composerDraftLastWrite, local };
+  else composerDraftLoadedState = local;
+  composerDraftClearedKeys.delete(key);
+  useComposerDraftStore.setState({ draftsByThreadKey: drafts });
+  return true;
+}
+
+export function saveRoomSend(
+  target: ComposerThreadTarget,
+  attempt: RoomSendAttempt | undefined,
+  onConflict?: () => void,
+) {
   const state = useComposerDraftStore.getState();
   const key = resolveComposerDraftKey(state, target);
   if (!key) return false;
@@ -5522,8 +5562,10 @@ export function saveRoomSend(target: ComposerThreadTarget, attempt: RoomSendAtte
       (baseline && !saved) ||
       saved?.roomVersion !== baseline?.roomVersion ||
       saved?.roomSend?.id !== baseline?.roomSend?.id
-    )
+    ) {
+      onConflict?.();
       return false;
+    }
   } catch {
     return false;
   }
