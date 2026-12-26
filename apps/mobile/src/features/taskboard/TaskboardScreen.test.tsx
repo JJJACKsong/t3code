@@ -707,7 +707,7 @@ describe("TaskboardScreen", () => {
     mocks.snapshotResult = AsyncResult.success(snapshot);
     mocks.threadShells = [
       {
-        environmentId: EnvironmentId.make("env-1"),
+        environmentId: EnvironmentId.make("env-2"),
         id: ThreadId.make("thread-99"),
         projectId: ProjectId.make("proj-1"),
         title: "Timeline session",
@@ -792,21 +792,27 @@ describe("TaskboardScreen", () => {
     expect(mounted.host.querySelector('[data-testid="taskboard-row-103"]')).not.toBeNull();
     expect(mounted.host.textContent).toContain("Waiting on server schema");
 
-    // Clicking active row with linked thread navigates directly to that thread.
-    await act(async () => {
-      mounted.host
-        .querySelector<HTMLButtonElement>('[data-testid="taskboard-row-main-102"]')
-        ?.click();
-    });
-    expect(mocks.navDispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "PUSH",
-        payload: {
-          name: "Thread",
-          params: { environmentId: "env-1", threadId: "thread-99" },
-        },
-      }),
-    );
+    for (const hasPendingApprovals of [true, false]) {
+      mocks.threadShells = mocks.threadShells.map((shell) => ({ ...shell, hasPendingApprovals }));
+      await mounted.render();
+      // Clicking active row with linked thread navigates directly to that thread.
+      await act(async () => {
+        mounted.host
+          .querySelector<HTMLButtonElement>('[data-testid="taskboard-row-main-102"]')
+          ?.click();
+      });
+      expect(mocks.navDispatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: "PUSH",
+          payload: {
+            name: "Thread",
+            params: { environmentId: "env-2", threadId: "thread-99" },
+          },
+        }),
+      );
+
+      mocks.navDispatch.mockClear();
+    }
 
     // Trailing ⋯ button on linked row opens full detail modal.
     await act(async () => {

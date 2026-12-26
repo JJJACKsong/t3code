@@ -322,7 +322,12 @@ export function TaskboardPage() {
       search: ({ taskId: _id, ...rest }) => ({ ...rest, view: "canvas", canvasId }),
     });
   };
-  const { tasks: allTasks, moveTask } = useTaskMove(rpcEnvironmentId, snapshot);
+  const waitingIds = new Set(
+    snapshot?.tasks
+      .filter((task) => taskWaitingForUser(taskThreads.get(task.currentThreadId.trim())))
+      .map((task) => task.id),
+  );
+  const { tasks: allTasks, moveTask } = useTaskMove(rpcEnvironmentId, snapshot, waitingIds);
   const handleQuickAction = useTaskQuickAction(
     activeTarget?.kind === "direct" && !isReadOnly ? activeTarget.environmentId : null,
     allTasks,
@@ -484,9 +489,14 @@ export function TaskboardPage() {
     }
     const rawId = Number(event.dataTransfer.getData("text/plain"));
     const movingId = draggingTaskId ?? (Number.isInteger(rawId) && rawId > 0 ? rawId : null);
-    const beforeId = dropTargetStatus === targetStatus ? dropBeforeTaskId : null;
     clearDragState();
-    if (movingId !== null) void moveTask(movingId, targetStatus, beforeId);
+    if (movingId === null || dropTargetStatus !== targetStatus) return;
+    void moveTask(
+      movingId,
+      targetStatus,
+      dropBeforeTaskId,
+      tasksByStatus[targetStatus].map((task) => task.id),
+    );
   };
 
   const handleSelectEnvironment = (nextEnvironmentId: string | null) => {
@@ -880,6 +890,7 @@ export function TaskboardPage() {
                         status={status}
                         tasks={tasksByStatus[status]}
                         taskThreads={taskThreads}
+                        waitingIds={waitingIds}
                         environmentId={activeTarget.environmentId}
                         draggingTaskId={draggingTaskId}
                         dropTargetStatus={dropTargetStatus}

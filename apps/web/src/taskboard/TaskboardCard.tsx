@@ -1,4 +1,3 @@
-import { taskWaitingForUser } from "@t3tools/client-runtime/taskboard";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -167,8 +166,10 @@ function TaskThreadLink({
   environmentId,
   onNavigateThread,
 }: Pick<TaskboardCardProps, "shell" | "task" | "environmentId" | "onNavigateThread">) {
-  const waiting = taskWaitingForUser(shell);
-  const tracked = task.status === "doing" || waiting !== null;
+  const waiting = Boolean(
+    shell?.hasPendingUserInput || shell?.hasPendingApprovals || shell?.pendingSubagentRequest,
+  );
+  const tracked = task.status === "doing" || waiting;
   const running = threadRuntimeIsActive(shell?.runtime);
   const startedAtMs = Date.parse(shell?.runtime?.activityStartedAt ?? "");
 

@@ -21,36 +21,7 @@ export function resolveDefaultTaskboardEnvironmentId(input: {
   );
 }
 
-export function computeColumnReorder(input: {
-  readonly tasks: ReadonlyArray<Pick<TaskboardTask, "id" | "status" | "sortOrder">>;
-  readonly movingTaskId: number;
-  readonly targetStatus: typeof TaskboardActiveStatus.Type;
-  readonly beforeTaskId: number | null;
-}): { readonly orderedIds: number[]; readonly changed: boolean } {
-  const movingTask = input.tasks.find((task) => task.id === input.movingTaskId);
-  const currentTargetOrdered = input.tasks
-    .filter((task) => task.status === input.targetStatus)
-    .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
-    .map((task) => task.id);
-
-  const withoutMoved = currentTargetOrdered.filter((id) => id !== input.movingTaskId);
-  const orderedIds = [...withoutMoved];
-  const insertIndex =
-    input.beforeTaskId === null ? -1 : orderedIds.findIndex((id) => id === input.beforeTaskId);
-  if (insertIndex >= 0) {
-    orderedIds.splice(insertIndex, 0, input.movingTaskId);
-  } else {
-    orderedIds.push(input.movingTaskId);
-  }
-
-  const sameStatus = movingTask?.status === input.targetStatus;
-  const sameOrder =
-    sameStatus &&
-    currentTargetOrdered.length === orderedIds.length &&
-    currentTargetOrdered.every((id, idx) => id === orderedIds[idx]);
-
-  return { orderedIds, changed: !sameOrder };
-}
+export { computeColumnReorder } from "@t3tools/client-runtime/taskboard";
 
 /** The board as it will read once a move lands, so a dropped card stays where it was put. */
 export function applyOptimisticColumnMove<

@@ -727,10 +727,8 @@ export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | u
                 task={entry.task}
                 live={entry.live}
                 environmentId={
-                  entry.live.hasLiveThread
-                    ? (threadShellById.get(entry.task.currentThreadId.trim())?.environmentId ??
-                      activeTarget.environmentId)
-                    : activeTarget.environmentId
+                  threadShellById.get(entry.task.currentThreadId.trim())?.environmentId ??
+                  activeTarget.environmentId
                 }
                 nowMs={nowMs}
                 isLaunching={launchingTaskId === entry.task.id}

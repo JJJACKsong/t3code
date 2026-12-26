@@ -1,6 +1,7 @@
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   parseTaskboardQuickEntry,
+  type TaskboardActiveStatus,
   type TaskboardEvent,
   type TaskboardLinkedTask,
   type TaskboardTask,
@@ -38,6 +39,69 @@ function isUserRequest(status: string | null | undefined) {
 
 export function compareTaskAttention(a: string | null, b: string | null) {
   return Number(isUserRequest(b)) - Number(isUserRequest(a));
+}
+
+export function taskMoveGroups(ids: readonly number[], waitingIds: ReadonlySet<number>) {
+  const waiting: number[] = [];
+  const ordinary: number[] = [];
+  const groupFor = (id: number) => (waitingIds.has(id) ? waiting : ordinary);
+  for (const id of ids) groupFor(id).push(id);
+  return { waiting, ordinary, groupFor };
+}
+
+export function computeColumnReorder(input: {
+  readonly tasks: ReadonlyArray<Pick<TaskboardTask, "id" | "status" | "sortOrder">>;
+  readonly movingTaskId: number;
+  readonly targetStatus: typeof TaskboardActiveStatus.Type;
+  readonly beforeTaskId: number | null;
+  readonly waitingIds?: ReadonlySet<number>;
+  readonly dropColumn?: readonly number[] | undefined;
+}) {
+  const { movingTaskId, targetStatus, beforeTaskId, waitingIds = new Set<number>() } = input;
+  const moving = input.tasks.find((task) => task.id === movingTaskId);
+  const current = input.tasks
+    .filter((task) => task.status === targetStatus)
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+    .map((task) => task.id);
+  const unchanged = { orderedIds: current, changed: false };
+  if (
+    !moving ||
+    moving.status === "done" ||
+    beforeTaskId === movingTaskId ||
+    (beforeTaskId !== null && !current.includes(beforeTaskId))
+  )
+    return unchanged;
+  const { waiting, ordinary, groupFor } = taskMoveGroups(current, waitingIds);
+  const group = groupFor(movingTaskId);
+  const visible = input.dropColumn ?? [...waiting, ...ordinary];
+  if (beforeTaskId !== null && !visible.includes(beforeTaskId)) return unchanged;
+  if (moving.status !== targetStatus) {
+    const anchor =
+      beforeTaskId === null
+        ? undefined
+        : visible.slice(visible.indexOf(beforeTaskId)).find((id) => groupFor(id) === group);
+    const orderedIds = [...current];
+    orderedIds.splice(
+      anchor === undefined ? current.length : current.indexOf(anchor),
+      0,
+      movingTaskId,
+    );
+    return { orderedIds, changed: true };
+  }
+  // A drop at the bottom targets the last visible group. A button can also target its own group's end.
+  const target = beforeTaskId ?? input.dropColumn?.at(-1);
+  if (target !== undefined && groupFor(target) !== group) return unchanged;
+  if (input.dropColumn && !input.dropColumn.includes(movingTaskId)) return unchanged;
+  // Only permute slots belonging to this group. Resolving a request reveals the saved order.
+  const reordered = group.filter((id) => id !== movingTaskId);
+  reordered.splice(
+    beforeTaskId === null ? reordered.length : reordered.indexOf(beforeTaskId),
+    0,
+    movingTaskId,
+  );
+  let next = 0;
+  const orderedIds = current.map((id) => (groupFor(id) === group ? reordered[next++]! : id));
+  return { orderedIds, changed: orderedIds.some((id, index) => id !== current[index]) };
 }
 
 function basenameOfWorkspacePath(path: string): string {

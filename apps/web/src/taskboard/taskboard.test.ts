@@ -53,6 +53,34 @@ describe("computeColumnReorder", () => {
     makeTask({ id: 4, status: "doing", sortOrder: 10 }),
   ];
 
+  it("keeps temporary priority out of saved order, including drops after regrouping", () => {
+    const column = [1, 2, 3, 4].map((id) => makeTask({ id, sortOrder: id }));
+    const move = (
+      movingTaskId: number,
+      beforeTaskId: number | null,
+      waiting: number[],
+      dropColumn?: readonly number[],
+    ) =>
+      computeColumnReorder({
+        tasks: [...column, makeTask({ id: 5, status: "doing" })],
+        movingTaskId,
+        targetStatus: "todo",
+        beforeTaskId,
+        waitingIds: new Set(waiting),
+        dropColumn,
+      });
+    expect(move(1, 4, [4])).toEqual({ orderedIds: [1, 2, 3, 4], changed: false });
+    expect(move(4, 1, [4])).toEqual({ orderedIds: [1, 2, 3, 4], changed: false });
+    expect(move(2, null, [2, 4], [2, 4, 1, 3]).changed).toBe(false);
+    expect(move(5, 4, [4], [4, 2, 3]).orderedIds).toEqual([1, 5, 2, 3, 4]);
+    expect(move(1, 99, [4]).changed).toBe(false);
+    expect(move(4, 2, [2, 4]).orderedIds).toEqual([1, 4, 3, 2]);
+    expect(move(2, null, [2, 4]).orderedIds).toEqual([1, 4, 3, 2]);
+    expect(move(5, 4, [4]).orderedIds).toEqual([5, 1, 2, 3, 4]);
+    expect(move(5, 1, [5, 4]).orderedIds).toEqual([1, 2, 3, 4, 5]);
+    expect(move(1, 2, []).changed).toBe(false);
+  });
+
   it("reorders within the same column before a target card", () => {
     expect(
       computeColumnReorder({

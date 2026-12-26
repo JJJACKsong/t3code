@@ -72,18 +72,52 @@ class BoardLocked extends Schema.TaggedError<BoardLocked>()("BoardLocked", {
 }) {}
 
 /** The board's columns over the real move hook, with the server's board held in state. */
-function Board() {
+function Board({ priority = false }: { priority?: boolean }) {
   const [revision, setRevision] = useState(1);
-  const { tasks: shown, moveTask } = useTaskMove(environmentId, { tasks, revision });
+  const waitingIds = new Set(priority ? [4] : []);
+  const boardTasks = priority
+    ? [
+        tasks[0]!,
+        tasks[1]!,
+        makeTask({ id: 3, sortOrder: 20 }),
+        makeTask({ id: 4, sortOrder: 30, currentThreadId: "pending" }),
+        { ...tasks[2]!, id: 6 },
+      ]
+    : tasks;
+  const { tasks: shown, moveTask } = useTaskMove(
+    environmentId,
+    { tasks: boardTasks, revision },
+    waitingIds,
+  );
   return (
     <div className="flex flex-col gap-3">
       {COLUMNS.map((status) => (
         <TaskboardColumn
           key={status}
           status={status}
+          waitingIds={waitingIds}
+          taskThreads={
+            priority
+              ? (new Map([
+                  ["pending", { hasPendingApprovals: true }],
+                  [
+                    "thread-build",
+                    {
+                      hasPendingUserInput: true,
+                      pendingBackgroundTasks: [{ needsUserAction: true }],
+                    },
+                  ],
+                ]) as never)
+              : new Map()
+          }
           tasks={shown
             .filter((task) => task.status === status)
-            .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)}
+            .toSorted(
+              (a, b) =>
+                Number(waitingIds.has(b.id)) - Number(waitingIds.has(a.id)) ||
+                a.sortOrder - b.sortOrder ||
+                a.id - b.id,
+            )}
           canvasTitleById={new Map()}
           onOpenCanvas={ignore}
           onQuickAction={async () => {}}
@@ -100,7 +134,16 @@ function Board() {
           onDragOverCard={ignore}
           onDragOverColumn={ignore}
           onDragLeaveColumn={ignore}
-          onDropColumn={ignore}
+          onDropColumn={(target, event) => {
+            const before = (event.target as Element)
+              .closest("[data-task-id]")
+              ?.getAttribute("data-task-id");
+            void moveTask(
+              Number(event.dataTransfer.getData("text/plain")),
+              target,
+              before ? Number(before) : null,
+            );
+          }}
           onDragEndCard={ignore}
         />
       ))}
@@ -125,6 +168,32 @@ function renderBoard() {
     </ToastProvider>,
   );
 }
+
+it("disables shifts at group edges and keeps the existing waiting indicator for user actions", async () => {
+  using reorder = vi.spyOn(taskboardEnvironment.reorder, "run").mockReturnValue(Effect.never);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <Board priority />
+    </ToastProvider>,
+  );
+  await screen.getByRole("button", { name: "Actions for task #1" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Move up" })).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+  await screen.getByRole("button", { name: "Actions for task #4" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Move down" })).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+  const dataTransfer = new DataTransfer();
+  dataTransfer.setData("text/plain", "1");
+  screen
+    .getByRole("article", { name: /#4 Task/ })
+    .element()
+    .dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer }));
+  expect(cardIds(screen.container, "todo")).toEqual(["4", "1", "2", "3"]);
+  expect(reorder).not.toHaveBeenCalled();
+  await expect
+    .element(screen.getByRole("article", { name: /#6 Fix the build/ }).getByText("Waiting for you"))
+    .toBeVisible();
+});
 
 it("moves a card to another column from its menu and shows it there before the server answers", async () => {
   using reorder = vi.spyOn(taskboardEnvironment.reorder, "run").mockReturnValue(Effect.never);

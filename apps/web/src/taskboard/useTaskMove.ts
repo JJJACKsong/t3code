@@ -28,12 +28,14 @@ type ActiveStatus = typeof TaskboardActiveStatus.Type;
 export function useTaskMove(
   environmentId: EnvironmentId | null,
   snapshot: Pick<TaskboardSnapshot, "tasks" | "revision"> | null,
+  waitingIds: ReadonlySet<number> = new Set(),
 ): {
   readonly tasks: ReadonlyArray<TaskboardTask>;
   readonly moveTask: (
     taskId: number,
     status: ActiveStatus,
     beforeTaskId: number | null,
+    dropColumn?: readonly number[],
   ) => Promise<void>;
 } {
   const m = useMessages();
@@ -51,11 +53,18 @@ export function useTaskMove(
       ? applyOptimisticColumnMove(snapshotTasks, pendingMove)
       : snapshotTasks;
 
-  const moveTask = async (taskId: number, status: ActiveStatus, beforeTaskId: number | null) => {
+  const moveTask = async (
+    taskId: number,
+    status: ActiveStatus,
+    beforeTaskId: number | null,
+    dropColumn?: readonly number[],
+  ) => {
     if (environmentId === null || snapshot === null) return;
     const { orderedIds, changed } = computeColumnReorder({
       tasks,
       movingTaskId: taskId,
+      waitingIds,
+      dropColumn,
       targetStatus: status,
       beforeTaskId,
     });
