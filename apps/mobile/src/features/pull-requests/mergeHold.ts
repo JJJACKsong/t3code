@@ -5,7 +5,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../../state/atom-registry";
 
 export const MERGE_UNDO_MS = 4_000;
-/** A phone put away in between stops the clock. What it wakes up to this late no longer counts. */
+/** A phone put away stops the clock. After it stood still for this long a merge no longer counts. */
 const STILL_MEANT_MS = 10_000;
 const READ_LIMIT_MS = 30_000;
 /** Waits between the looks at a merge nobody confirmed; the last one repeats. */
@@ -33,10 +33,12 @@ export type MergeHold =
 export type MergeAnswer =
   | { readonly kind: "read"; readonly reading: MergeReading }
   | { readonly kind: "refused" | "unsent"; readonly message: string }
+  /** The last look before it went out ended it. */
+  | { readonly kind: "stopped"; readonly hold: MergeHold }
   | { readonly kind: "unknown" };
 
 export interface HeldMerge {
-  /** One pull request on one machine, whichever page it is merged from. */
+  /** One pull request on its host, whichever page or machine it is merged from. */
   readonly key: string;
   /** What the user saw when pressing. */
   readonly shown: Pick<PullRequestDetail, "headSha" | "baseBranch">;
@@ -44,7 +46,8 @@ export interface HeldMerge {
   readonly read: () => Promise<PullRequestDetail | null>;
   /** What speaks against merging it the way the user saw. */
   readonly against: (now: PullRequestDetail) => string | null;
-  readonly send: () => Promise<MergeAnswer>;
+  /** `stops` judges what is read of it at the very last. Nothing goes out unless it gives null. */
+  readonly send: (stops: (now: PullRequestDetail) => MergeHold | null) => Promise<MergeAnswer>;
   readonly ended: (went: boolean) => void;
 }
 
@@ -53,7 +56,21 @@ export const mergeHoldsAtom = Atom.make<ReadonlyMap<string, MergeHold>>(new Map(
   Atom.keepAlive,
   Atom.withLabel("mobile:merge-holds"),
 );
-const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const taken = new Map<string, () => void>();
+
+/** Notices when the phone was put away and nothing here ran for a while. */
+function watchClock() {
+  let seen = Date.now();
+  let stood = false;
+  const look = () => {
+    const now = Date.now();
+    stood ||= now - seen > STILL_MEANT_MS;
+    seen = now;
+    return stood;
+  };
+  const ticks = setInterval(look, 1_000);
+  return { stoodStill: look, stop: () => clearInterval(ticks) };
+}
 
 const setHold = (key: string, hold: MergeHold | null) =>
   appAtomRegistry.update(mergeHoldsAtom, (all) => {
@@ -72,51 +89,61 @@ const underWay = (key: string) => {
 export function holdMerge(merge: HeldMerge): void {
   const { key } = merge;
   if (underWay(key)) return;
-  const heldAt = Date.now();
   setHold(key, { phase: "holding" });
-  timers.set(
-    key,
-    setTimeout(() => {
-      timers.delete(key);
-      if (Date.now() - heldAt > STILL_MEANT_MS) setHold(key, { phase: "dropped", why: "left" });
-      else void carryOut(merge);
-    }, MERGE_UNDO_MS),
-  );
+  const clock = watchClock();
+  const timer = setTimeout(() => {
+    taken.delete(key);
+    void carryOut(merge, clock);
+  }, MERGE_UNDO_MS);
+  taken.set(key, () => {
+    clearTimeout(timer);
+    clock.stop();
+  });
 }
 
 /** Merges at once what the user has confirmed. */
 export function mergeNow(merge: HeldMerge): void {
-  if (!underWay(merge.key)) void carryOut(merge);
+  if (!underWay(merge.key)) void carryOut(merge, watchClock());
 }
 
 /** Takes a merge back that has not gone out. */
 export function undoMerge(key: string): void {
-  const timer = timers.get(key);
-  if (timer === undefined) return;
-  clearTimeout(timer);
-  timers.delete(key);
+  const takeBack = taken.get(key);
+  if (takeBack === undefined) return;
+  takeBack();
+  taken.delete(key);
   setHold(key, null);
 }
 
-async function carryOut(merge: HeldMerge): Promise<void> {
+async function carryOut(merge: HeldMerge, clock: ReturnType<typeof watchClock>): Promise<void> {
   const { key, shown } = merge;
   const end = (hold: MergeHold) => {
+    clock.stop();
     setHold(key, hold);
     merge.ended(hold.phase === "read" && hold.reading.state !== "closed");
   };
+  const stops = (now: PullRequestDetail): MergeHold | null => {
+    if (clock.stoodStill()) return { phase: "dropped", why: "left" };
+    if (hasLeftTheUser(now)) return { phase: "read", reading: now };
+    if (now.headSha === undefined || now.headSha !== shown.headSha)
+      return { phase: "dropped", why: "moved" };
+    if (now.baseBranch !== shown.baseBranch) return { phase: "dropped", why: "retargeted" };
+    const against = merge.against(now);
+    return against === null ? null : { phase: "failed", message: against };
+  };
+  if (clock.stoodStill()) return end({ phase: "dropped", why: "left" });
   setHold(key, { phase: "sending" });
   const askedAt = Date.now();
   const now = await merge.read();
+  if (clock.stoodStill()) return end({ phase: "dropped", why: "left" });
   if (now === null || Date.now() - askedAt > READ_LIMIT_MS)
     return end({ phase: "dropped", why: "unread" });
-  if (hasLeftTheUser(now)) return end({ phase: "read", reading: now });
-  if (now.headSha === undefined || now.headSha !== shown.headSha)
-    return end({ phase: "dropped", why: "moved" });
-  if (now.baseBranch !== shown.baseBranch) return end({ phase: "dropped", why: "retargeted" });
-  const against = merge.against(now);
-  if (against !== null) return end({ phase: "failed", message: against });
+  const stopped = stops(now);
+  if (stopped !== null) return end(stopped);
 
-  const answer = await merge.send();
+  const answer = await merge.send(stops);
+  clock.stop();
+  if (answer.kind === "stopped") return end(answer.hold);
   if (answer.kind === "unsent") return end({ phase: "failed", message: answer.message });
   if (answer.kind === "read" && hasLeftTheUser(answer.reading))
     return end({ phase: "read", reading: answer.reading });

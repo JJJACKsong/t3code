@@ -6213,6 +6213,8 @@
   "786ba7fdc0d8c3cb": "Toque duas vezes para abrir. Toque e segure para ver ações rápidas.",
   "66f3d1a4e9616bf6": ["Ver anexo: ", ["caption"]],
   "3bc652e25501d08d": "Na fila para o merge",
+  "8bb61d09627227ef": ["Ainda não está pronto: ", ["problems"], "."],
+  "29ea3fe192416902": "Mesclar mesmo assim",
   "9d1499418219e1eb": "Carregando detalhes do pull request",
   "ad14937d0c6903d6": "Editar",
   "67be8dbe33272c02": "O provedor não conseguiu concluir esta ação. Tente novamente.",

@@ -6249,6 +6249,8 @@
   "786ba7fdc0d8c3cb": "Toca dos veces para abrir. Mantén pulsado para ver acciones rápidas.",
   "66f3d1a4e9616bf6": ["Ver adjunto: ", ["caption"]],
   "3bc652e25501d08d": "En cola para fusionarse",
+  "8bb61d09627227ef": ["Aún no está listo: ", ["problems"], "."],
+  "29ea3fe192416902": "Fusionar de todos modos",
   "9d1499418219e1eb": "Cargando los detalles de la pull request",
   "ad14937d0c6903d6": "Editar",
   "67be8dbe33272c02": "El proveedor no pudo completar esta acción. Inténtalo de nuevo.",

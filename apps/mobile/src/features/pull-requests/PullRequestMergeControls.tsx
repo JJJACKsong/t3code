@@ -23,6 +23,7 @@ import {
   canPerformPullRequestAction,
 } from "@t3tools/client-runtime/pull-request-actions";
 import { mergeNow } from "./mergeHold";
+import { mergeProblems } from "./mergeStanding";
 import { pinnedMerge } from "./pinnedMerge";
 import {
   mergeUnavailableReason,
@@ -297,6 +298,10 @@ export function PullRequestMergeControls(props: {
   const confirm = (action: "merge" | "enable-auto-merge" | "disable-auto-merge") => {
     // The overview refreshes on focus, so the alert merges the head it was opened on.
     const shown = pr;
+    const missing =
+      phone && action === "merge"
+        ? [...new Set(mergeProblems(shown, permissions, m).map((problem) => problem.text))]
+        : [];
     const title =
       action === "merge"
         ? scope && scope.layers.length > 1
@@ -373,12 +378,16 @@ export function PullRequestMergeControls(props: {
                     other: part`${{ method: method ?? "" }}`,
                   },
                 )}.`;
-    Dialog.alert(title, message, [
+    const warning =
+      missing.length > 0 ? gt`It is not ready yet: ${{ problems: missing.join(", ") }}.` : null;
+    Dialog.alert(title, [warning, message].filter(Boolean).join("\n\n"), [
       { text: gt`Cancel`, style: "cancel" },
       {
         text:
           action === "merge"
-            ? label
+            ? warning
+              ? gt({ context: "button, merges although something is missing" })`Merge anyway`
+              : label
             : action === "enable-auto-merge"
               ? gt`Enable auto-merge`
               : cancelLabel,

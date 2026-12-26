@@ -109,6 +109,10 @@ const machine = {
   sent: [] as Array<{ readonly sha?: string; readonly base: string; readonly method: string }>,
   /** What the host does with a merge, and what the phone hears of it. */
   takes: (): "says so" | "says nothing" | Error => "says so",
+  /** What happens between the last two looks at it. */
+  meanwhile: () => {},
+  /** The machine takes its time to say how it stands. */
+  slow: null as Promise<void> | null,
 };
 const change = (next: Partial<PullRequestDetail>) => {
   machine.now = { ...machine.now, observedAt: (machine.now.observedAt ?? 0) + 1, ...next };
@@ -124,8 +128,11 @@ mocks.run = async (command, given) => {
     };
   };
   if (!machine.online) return LOST;
+  if (command === "readAnew") await machine.slow;
   if (command === "readAnew") return AsyncResult.success((machine.held = machine.now));
   if (command !== "runAction") return AsyncResult.success(undefined);
+  machine.meanwhile();
+  machine.held = machine.now;
   let method = input.mergeMethod ?? "";
   try {
     method = input.resolveMergeMethod?.(machine.held) ?? method;
@@ -149,9 +156,15 @@ const params = {
 const stack = { stack: null, supportsStackActions: false, isFresh: true, refresh: () => {} };
 
 /** Everything a page says about the merge, in the order it says it. */
-function Conversation(props: { readonly number: number; readonly pr: PullRequestDetail }) {
+function Conversation(props: {
+  readonly number: number;
+  readonly pr: PullRequestDetail;
+  /** The same one, known to another machine under an earlier name of its repository. */
+  readonly elsewhere?: boolean;
+}) {
+  const from = props.elsewhere ? { environmentId: "mini", repository: "example/store" } : {};
   const merging = useMergeWithUndo(
-    { ...params, number: props.number, host: "github.com" },
+    { ...params, ...from, number: props.number, host: "github.com" },
     props.pr,
     stack as never,
   );
@@ -159,7 +172,10 @@ function Conversation(props: { readonly number: number; readonly pr: PullRequest
   return createElement(
     "div",
     null,
-    createElement("button", { id: "merge", onClick: merging.merge }),
+    createElement("button", {
+      id: props.elsewhere ? "elsewhere" : "merge",
+      onClick: merging.merge,
+    }),
     createElement("button", { id: "undo", onClick: merging.undo }),
     createElement("output", null, said.stage ?? said.phase ?? merging.ended ?? "ready"),
   );
@@ -168,21 +184,24 @@ function Conversation(props: { readonly number: number; readonly pr: PullRequest
 let number = 0;
 let root: ReturnType<typeof createRoot>;
 let page: HTMLElement;
-const draw = (pr: PullRequestDetail = ready) =>
-  act(async () => {
+const draw = (given: PullRequestDetail = ready) => {
+  const pr = { ...given, number, url: `https://github.com/example/shop/pull/${number}` };
+  return act(async () => {
     root.render(
       createElement(
         RegistryContext.Provider,
         { value: appAtomRegistry },
-        createElement(Conversation, { number, pr: { ...pr, number } }),
+        createElement(Conversation, { number, pr }),
+        createElement(Conversation, { number, pr, elsewhere: true }),
         createElement(PullRequestMergeControls, {
-          pr: { ...pr, number },
+          pr,
           params: { ...params, number },
           stack: stack as never,
         }),
       ),
     );
   });
+};
 const press = (id: string) =>
   act(async () => page.querySelector<HTMLButtonElement>(`#${id}`)!.click());
 const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -194,7 +213,8 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // Merges outlive their page, so every test has a pull request of its own.
   number += 1;
-  Object.assign(machine, { now: ready, held: ready, online: true, sent: [] });
+  Object.assign(machine, { now: ready, held: ready, online: true, sent: [], slow: null });
+  machine.meanwhile = () => {};
   machine.takes = () => (change({ state: "merged" }), "says so");
   appAtomRegistry.set(shownAtom, AsyncResult.success(ready));
   page = document.createElement("div");
@@ -238,8 +258,30 @@ it("does not merge when the phone wakes up long after the press", async () => {
   expect(says()).toContain("you left the app");
 });
 
+it("does not merge when the phone was put away while it still read how it stands", async () => {
+  let answer = () => {};
+  machine.slow = new Promise<void>((resolve) => (answer = resolve));
+  await press("merge");
+  await wait(UNDO_MS);
+  vi.setSystemTime(Date.now() + 20_000);
+  await act(async () => answer());
+  await wait(UNDO_MS);
+  expect(machine.sent).toEqual([]);
+  expect(says()).toContain("you left the app");
+});
+
+it("still merges when the machine is slow and the phone is not put away", async () => {
+  let answer = () => {};
+  machine.slow = new Promise<void>((resolve) => (answer = resolve));
+  await press("merge");
+  await wait(UNDO_MS + 15_000);
+  await act(async () => answer());
+  await wait(UNDO_MS);
+  expect(machine.sent).toHaveLength(1);
+});
+
 // The phone and the machine's memory still say what they said when it was pressed.
-it.each([
+const CHANGES = [
   ["a check failed", { checks: [{ name: "test", status: "failure" }] }, "1 check failing"],
   ["it goes into another branch", { baseBranch: "release" }, "another branch"],
   ["new commits came in", { headSha: "b" }, "new commits"],
@@ -248,7 +290,32 @@ it.each([
     { mergeCapabilities: { merge: true, squash: false, rebase: false } },
     "no longer be merged that way",
   ],
-] as const)("merges nothing when %s after it was shown", async (_name, next, words) => {
+] as const;
+it.each(CHANGES)("merges nothing when %s right before it goes out", async (_name, next, words) => {
+  machine.meanwhile = () => change(next as unknown as Partial<PullRequestDetail>);
+  await press("merge");
+  await wait(UNDO_MS * 2);
+  expect(machine.sent).toEqual([]);
+  expect(says()).toContain(words);
+});
+
+it("merges what is not ready once that was confirmed, but not with a further problem", async () => {
+  const failing = { checks: [{ name: "test", status: "failure" }] } as never;
+  change(failing);
+  await draw(machine.now);
+  machine.meanwhile = () => change({ reviewDecision: "changes-requested" });
+  await press("page");
+  await wait(UNDO_MS);
+  expect(machine.sent).toEqual([]);
+  expect(says()).toContain("Changes requested");
+  change({ reviewDecision: undefined });
+  machine.meanwhile = () => {};
+  await press("page");
+  await wait(UNDO_MS);
+  expect(machine.sent).toHaveLength(1);
+});
+
+it.each(CHANGES)("merges nothing when %s after it was shown", async (_name, next, words) => {
   await press("merge");
   change(next as unknown as Partial<PullRequestDetail>);
   await wait(UNDO_MS * 2);
@@ -267,11 +334,16 @@ it("merges nothing when its current state cannot be read", async () => {
 it.each([
   ["merge", "page"],
   ["page", "merge"],
+  ["merge", "elsewhere"],
+  ["elsewhere", "page"],
 ])("merges once when it is pressed in two places, %s first", async (first, second) => {
   machine.takes = () => (change({ state: "merged" }), "says nothing");
+  let answer = () => {};
+  machine.slow = new Promise<void>((resolve) => (answer = resolve));
   await press(first);
   await press(second);
   await wait(UNDO_MS);
+  await act(async () => answer());
   await press(second);
   await wait(UNDO_MS * 3);
   expect(machine.sent).toHaveLength(1);

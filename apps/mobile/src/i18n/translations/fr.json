@@ -6277,6 +6277,8 @@
   "786ba7fdc0d8c3cb": "Touchez deux fois pour ouvrir. Appuyez longuement pour les actions rapides.",
   "66f3d1a4e9616bf6": ["Voir la pièce jointe : ", ["caption"]],
   "3bc652e25501d08d": "En attente de fusion",
+  "8bb61d09627227ef": ["Pas encore prêt : ", ["problems"], "."],
+  "29ea3fe192416902": "Fusionner quand même",
   "9d1499418219e1eb": "Chargement des détails de la pull request",
   "ad14937d0c6903d6": "Modifier",
   "67be8dbe33272c02": "Le fournisseur n’a pas pu effectuer cette action. Réessayez.",

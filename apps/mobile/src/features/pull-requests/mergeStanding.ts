@@ -11,36 +11,61 @@ import { pullRequestChecksSummary } from "./pullRequestStatus";
 export type MergeSubject = PullRequestActionSubject &
   Pick<PullRequestDetail, "provider" | "checks" | "headSha" | "mergeQueue" | "reviewDecision">;
 
+interface Connection {
+  readonly connected: boolean;
+  readonly canWrite: boolean;
+}
+
+/** One thing that speaks against a merge. The key tells it from one that came up later. */
+export interface MergeProblem {
+  readonly key: string;
+  readonly text: string;
+}
+
 /** What a pull request still lacks before one press may merge it; null when nothing is missing. */
-export function mergeLacks(
+export const mergeLacks = (
   pr: MergeSubject,
-  connection: { readonly connected: boolean; readonly canWrite: boolean },
+  connection: Connection,
   resolve: MessageResolver = mSource,
-): string | null {
-  if (!connection.connected) return resolve(msg("Reconnect to merge."));
+): string | null => mergeProblems(pr, connection, resolve)[0]?.text ?? null;
+
+/** Everything it still lacks, what stands in the way most first. */
+export function mergeProblems(
+  pr: MergeSubject,
+  connection: Connection,
+  resolve: MessageResolver = mSource,
+): ReadonlyArray<MergeProblem> {
+  const problem = (text: string, key = text): MergeProblem => ({ key, text });
+  if (!connection.connected) return [problem(resolve(msg("Reconnect to merge.")))];
   const unavailable = mergeUnavailableReason(
     pr,
     connection.canWrite,
     sourceControlClients.get(pr.provider).changeRequest,
     resolve,
   );
-  if (unavailable !== null) return unavailable;
+  if (unavailable !== null) return [problem(unavailable)];
   if (pr.mergeQueue || pr.autoMergeEnabled === true)
-    return resolve(msg("It merges by itself once it is ready."));
-  // Runs held back for approval report no check at all yet.
-  if ((pr.workflowApprovalsRequired ?? 0) > 0) return resolve(msg("Checks need attention"));
-  if (pr.checks.some((check) => BLOCKING_CHECKS.has(check.status)))
-    return pullRequestChecksSummary(pr, resolve).title;
-  if (pr.reviewDecision === "changes-requested" || pr.reviewDecision === "review-required")
-    return (
-      pullRequestListReviewStatus(
-        { reviewDecision: pr.reviewDecision, viewerReviewRequested: false },
-        resolve,
-      )?.accessibleLabel ?? null
-    );
-  // Without the commit to name, a newer one could be merged unseen.
-  if (pr.headSha === undefined) return resolve(msg("Open it to merge"));
-  return null;
+    return [problem(resolve(msg("It merges by itself once it is ready.")))];
+  const review =
+    pr.reviewDecision === "changes-requested" || pr.reviewDecision === "review-required"
+      ? pullRequestListReviewStatus(
+          { reviewDecision: pr.reviewDecision, viewerReviewRequested: false },
+          resolve,
+        )
+      : null;
+  const checks = pr.checks.filter((check) => BLOCKING_CHECKS.has(check.status));
+  return [
+    // Runs held back for approval report no check at all yet.
+    ...((pr.workflowApprovalsRequired ?? 0) > 0
+      ? [problem(resolve(msg("Checks need attention")))]
+      : []),
+    ...checks.map(({ name, status }) =>
+      problem(pullRequestChecksSummary(pr, resolve).title, `${status}:${name}`),
+    ),
+    ...(review ? [problem(review.accessibleLabel)] : []),
+    // Without the commit to name, a newer one could be merged unseen.
+    ...(pr.headSha === undefined ? [problem(resolve(msg("Open it to merge")))] : []),
+  ];
 }
 
 const BLOCKING_CHECKS: ReadonlySet<PullRequestDetail["checks"][number]["status"]> = new Set([

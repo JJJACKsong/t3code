@@ -6694,6 +6694,8 @@
   "786ba7fdc0d8c3cb": "Dotknij dwukrotnie, aby otworzyć. Dotknij i przytrzymaj, aby zobaczyć szybkie akcje.",
   "66f3d1a4e9616bf6": ["Zobacz załącznik: ", ["caption"]],
   "3bc652e25501d08d": "Czeka w kolejce do scalenia",
+  "8bb61d09627227ef": ["Jeszcze niegotowe: ", ["problems"], "."],
+  "29ea3fe192416902": "Scal mimo to",
   "9d1499418219e1eb": "Wczytywanie szczegółów pull requesta",
   "ad14937d0c6903d6": "Edytuj",
   "67be8dbe33272c02": "Dostawca nie mógł ukończyć tej akcji. Spróbuj ponownie.",

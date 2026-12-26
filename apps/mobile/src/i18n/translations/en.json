@@ -5767,6 +5767,8 @@
   "786ba7fdc0d8c3cb": "Double tap to open. Touch and hold for quick actions.",
   "66f3d1a4e9616bf6": ["View attachment: ", ["caption"]],
   "3bc652e25501d08d": "Queued to merge",
+  "8bb61d09627227ef": ["It is not ready yet: ", ["problems"], "."],
+  "29ea3fe192416902": "Merge anyway",
   "9d1499418219e1eb": "Loading pull request details",
   "ad14937d0c6903d6": "Edit",
   "67be8dbe33272c02": "The provider could not complete this action. Try again.",
