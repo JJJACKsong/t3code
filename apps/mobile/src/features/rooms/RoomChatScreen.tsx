@@ -31,8 +31,8 @@ import {
   type ProjectRoomSnapshot,
 } from "@t3tools/contracts/room";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { part, plural, useGT, useMessages } from "gt-react-native";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
@@ -47,6 +47,18 @@ import { roomsEnvironment } from "../../state/rooms";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
+import { OfflineBar, OfflinePage } from "../../components/phone/OfflineBar";
+import { ProgressWave } from "../../components/phone/PhoneRow";
+import { PhoneText } from "../../components/phone/PhoneText";
+import { usePhoneColors } from "../../components/phone/phoneTheme";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { EmptyState } from "../../components/ui/EmptyState";
+import type { ReplyTarget } from "../home/phone/AskCard";
+import { homeAnswers, homeSends, showHomeReply } from "../home/phone/homeRequests";
+import { ReplySheet } from "../home/phone/ReplySheet";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { RoomMoreSheet } from "./phone/RoomMoreSheet";
+import { RoomNote } from "./phone/RoomNote";
 type Params = { environmentId: string; roomId: string; title?: string };
 type Target = { environmentId: EnvironmentId; threadId: ThreadId };
 export function RoomChatScreen({ route }: StaticScreenProps<Params>) {
@@ -57,6 +69,8 @@ export function RoomChatScreen({ route }: StaticScreenProps<Params>) {
 function Working({ seat, count }: { seat: ProjectRoomSeatView; count: number }) {
   const gt = useGT();
   const m = useMessages();
+  const phone = useAndroidPhone();
+  const colors = usePhoneColors();
   const thread = useAtomValue(
     environmentThreadShells.threadShellAtom(scopeThreadRef(seat.environmentId, seat.threadId)),
   );
@@ -67,18 +81,64 @@ function Working({ seat, count }: { seat: ProjectRoomSeatView; count: number }) 
     count === 1
       ? gt`${{ name }} is working`
       : gt`${{ name }} and others are working (${{ count }} total)`;
-  return (
+  const words = start ? `${label} · ${formatDuration(now - Date.parse(start), m)}` : label;
+  return phone ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
+      <ProgressWave progressKey={String(thread?.source.itemCount ?? 0)} />
+      <PhoneText
+        size={13}
+        numberOfLines={1}
+        color={colors.textMuted}
+        style={{ flex: 1, fontVariant: ["tabular-nums"] }}
+      >
+        {words}
+      </PhoneText>
+    </View>
+  ) : (
     <AppText
       numberOfLines={1}
       className="text-center text-sm tabular-nums text-foreground-secondary"
     >
-      {start ? `${label} · ${formatDuration(now - Date.parse(start), m)}` : label}
+      {words}
     </AppText>
+  );
+}
+
+/** An answer to a member's request, typed over the room. Its text outlives the page. */
+function RoomReply(props: {
+  readonly reply: { readonly target: ReplyTarget; readonly open: boolean } | null;
+  readonly onClose: () => void;
+  readonly onOpenThread: (target: Target) => void;
+}) {
+  const states = useSyncExternalStore(homeSends.subscribe, homeSends.snapshot);
+  const open = props.reply?.open === true;
+  const target = props.reply?.target ?? null;
+  const shown = useRef<ReplyTarget | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the store of typed answers which one is on screen, so it is not moved away while written
+  useEffect(() => {
+    shown.current = open ? target : null;
+    showHomeReply(open && target ? target.request : null);
+    return () => {
+      shown.current = null;
+      showHomeReply(null);
+    };
+  }, [open, target]);
+  return (
+    <ReplySheet
+      target={target}
+      open={open}
+      requests={{ ...homeAnswers, states }}
+      onClose={props.onClose}
+      isShown={(item) => shown.current === item}
+      onOpenThread={props.onOpenThread}
+    />
   );
 }
 
 function RoomChat(params: Params) {
   const gt = useGT();
+  const phone = useAndroidPhone();
+  const colors = usePhoneColors();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const top = useBarOverlap();
@@ -116,6 +176,11 @@ function RoomChat(params: Params) {
   )
     setSent(null);
   const [jump, setJump] = useState(0);
+  const [showWaiting, setShowWaiting] = useState(0);
+  const [reply, setReply] = useState<{
+    readonly target: ReplyTarget;
+    readonly open: boolean;
+  } | null>(null);
   const canSend = useAtomValue(roomsEnvironment.sendSeat.permissionAtom(host));
   const canManage = useEnvironmentScope(host, AuthOrchestrationOperateScope);
   const running = detail ? selectRunningSeats(detail.seats) : [];
@@ -129,6 +194,10 @@ function RoomChat(params: Params) {
         threadId: target.threadId,
       }),
     );
+  const working =
+    running[0] && online && !detail?.room.pausedAt ? (
+      <Working seat={running[0]} count={running.length} />
+    ) : null;
   const unavailable = Boolean(query.error || (query.data && !detail && !archived));
   const notice = !online
     ? gt`Disconnected. Waiting to reconnect…`
@@ -141,22 +210,47 @@ function RoomChat(params: Params) {
           : detail.room.pausedAt
             ? gt`This room is paused.`
             : null;
+  const openInfo = () => {
+    Keyboard.dismiss();
+    setInfo(true);
+  };
+  const members = detail?.seats.length ?? 0;
+  const place = [
+    lead?.projectTitle,
+    detail
+      ? gt`${plural({ count: members }, { one: part`${{ count: members }} member`, other: part`${{ count: members }} members` })}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <View className="flex-1 bg-screen">
+    <View
+      className="flex-1 bg-screen"
+      style={phone ? { backgroundColor: colors.surface } : undefined}
+    >
       <AppBar
+        {...(phone
+          ? {
+              ...(place ? { subtitle: place } : {}),
+              ...(detail || archived
+                ? {
+                    actions: [
+                      {
+                        accessibilityLabel: gt`This group`,
+                        icon: "ellipsis" as const,
+                        onPress: openInfo,
+                      },
+                    ],
+                  }
+                : {}),
+            }
+          : {})}
         title={detail?.room.title ?? params.title ?? gt`Group chat`}
         nativeTitleContent={Boolean(detail || archived)}
         optionsVersion={[detail?.room.title, running.length, detail?.seats.length, archived]}
         titleContent={
-          detail || archived ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                Keyboard.dismiss();
-                setInfo(true);
-              }}
-              className="items-center"
-            >
+          !phone && (detail || archived) ? (
+            <Pressable accessibilityRole="button" onPress={openInfo} className="items-center">
               <AppText numberOfLines={1} className="font-t3-semibold text-foreground">
                 {detail?.room.title ?? params.title ?? gt`Group chat`} ▾
               </AppText>
@@ -170,7 +264,7 @@ function RoomChat(params: Params) {
           ) : undefined
         }
         trailing={
-          lead ? (
+          lead && !phone ? (
             <Pressable
               accessibilityRole="button"
               onPress={() => openThread(lead)}
@@ -186,7 +280,42 @@ function RoomChat(params: Params) {
           className="flex-1"
           style={{ marginTop: top, paddingBottom: Math.max(insets.bottom, 8) }}
         >
-          {notice ? (
+          {phone ? (
+            <>
+              {detail ? (
+                <OfflineBar environmentId={host} />
+              ) : (
+                <View style={{ flex: 1, justifyContent: "center" }}>
+                  {archived ? (
+                    <EmptyState
+                      variant="plain"
+                      icon="archivebox"
+                      title={gt`This room is archived.`}
+                      detail={gt`Archiving keeps all worktrees and threads intact. Restore to continue.`}
+                      actionLabel={gt`Restore room`}
+                      onAction={openInfo}
+                    />
+                  ) : phase === "offline" || phase === "error" ? (
+                    <OfflinePage environmentId={host} />
+                  ) : online && unavailable ? (
+                    <EmptyState
+                      variant="plain"
+                      tone="error"
+                      title={gt`Could not load group chat.`}
+                      detail={gt`Please try again.`}
+                      actionLabel={gt`Retry`}
+                      onAction={query.refresh}
+                    />
+                  ) : (
+                    <AppActivityIndicator
+                      size="large"
+                      accessibilityLabel={gt`Loading group chat…`}
+                    />
+                  )}
+                </View>
+              )}
+            </>
+          ) : notice ? (
             <AppText
               accessibilityLiveRegion="polite"
               className="p-3 text-center text-foreground-muted"
@@ -194,7 +323,7 @@ function RoomChat(params: Params) {
               {notice}
             </AppText>
           ) : null}
-          {online && unavailable ? (
+          {online && unavailable && (!phone || detail) ? (
             <Button label={gt`Retry`} tone="secondary" onPress={query.refresh} />
           ) : null}
           {detail ? (
@@ -211,14 +340,23 @@ function RoomChat(params: Params) {
               }}
               sent={sent && !roomEchoed(detail.entries, sent) ? sent : null}
               jump={jump}
+              showWaiting={showWaiting}
+              onReply={(target) => setReply({ target, open: true })}
             />
           ) : null}
           {detail && !archived ? (
-            <View className="gap-2 border-t border-border-subtle px-4 pt-2">
-              {running[0] && online && !detail?.room.pausedAt ? (
-                <Working seat={running[0]} count={running.length} />
-              ) : null}
+            <View className={phone ? "px-3" : "gap-2 border-t border-border-subtle px-4 pt-2"}>
+              {phone ? null : working}
               <RoomChatComposer
+                status={
+                  detail.room.pausedAt ? (
+                    <PhoneText size={13} accessibilityLiveRegion="polite" color={colors.textMuted}>
+                      {gt`Everyone is taking a break. Let them go on to write.`}
+                    </PhoneText>
+                  ) : (
+                    working
+                  )
+                }
                 preview={setPreview}
                 host={host}
                 detail={detail}
@@ -239,10 +377,34 @@ function RoomChat(params: Params) {
                 }}
               />
             </View>
+          ) : detail && phone ? (
+            <RoomNote
+              text={gt`This room is archived.`}
+              action={gt`Restore room`}
+              onPress={openInfo}
+            />
           ) : null}
         </View>
       </KeyboardAvoidingView>
-      {info ? (
+      {phone ? (
+        <>
+          <RoomMoreSheet
+            open={info}
+            environmentId={host}
+            detail={detail}
+            archivedRoom={query.data?.archivedRoom ?? null}
+            blocked={!canManage || !online || unavailable}
+            onClose={() => setInfo(false)}
+            onOpenThread={openThread}
+            onShowWaiting={() => setShowWaiting((n) => n + 1)}
+          />
+          <RoomReply
+            reply={reply}
+            onClose={() => setReply((shown) => shown && { ...shown, open: false })}
+            onOpenThread={openThread}
+          />
+        </>
+      ) : info ? (
         <RoomInboxSheet
           {...page.info}
           environmentId={host}

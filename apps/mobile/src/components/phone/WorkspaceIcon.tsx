@@ -10,19 +10,22 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { AppText } from "../ui/AppText";
 import { shapeLetters, workspaceLook } from "./workspaceLook";
 
-/** A workspace's own icon, or a shape and color that stay the same on every machine. */
-export const WorkspaceIcon = memo(function WorkspaceIcon(props: {
-  readonly workspaceKey: string;
+/** A shape, a color and a letter that stay the same wherever the key shows up. */
+export function LetterShape(props: {
+  readonly shapeKey: string;
   readonly title: string;
   readonly size: number;
 }) {
-  const { size, title, workspaceKey } = props;
+  const { size } = props;
   const dark = useAppearancePreferences().themeAppearance === "dark";
-  const scope = useAtomValue(workspacesAtom, ({ byKey }) => byKey.get(workspaceKey)?.scope);
-  const look = workspaceLook(workspaceKey, dark);
-  const letters = shapeLetters(title);
-  const shape = (
-    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+  const look = workspaceLook(props.shapeKey, dark);
+  const letters = shapeLetters(props.title);
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}
+    >
       <Svg width={size} height={size} viewBox="-60 -60 120 120" style={{ position: "absolute" }}>
         <Path d={look.path} fill={look.fill} />
       </Svg>
@@ -40,6 +43,17 @@ export const WorkspaceIcon = memo(function WorkspaceIcon(props: {
       </AppText>
     </View>
   );
+}
+
+/** A workspace's own icon, or a shape and color that stay the same on every machine. */
+export const WorkspaceIcon = memo(function WorkspaceIcon(props: {
+  readonly workspaceKey: string;
+  readonly title: string;
+  readonly size: number;
+}) {
+  const { size, title, workspaceKey } = props;
+  const scope = useAtomValue(workspacesAtom, ({ byKey }) => byKey.get(workspaceKey)?.scope);
+  const shape = <LetterShape shapeKey={workspaceKey} title={title} size={size} />;
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {scope && workspaceKey !== SCRATCH_PROJECT_SCOPE_KEY ? (

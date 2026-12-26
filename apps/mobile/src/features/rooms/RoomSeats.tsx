@@ -24,17 +24,11 @@ import { searchThreadShellsAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 
-export function SeatIdentity({
-  seat,
-  hasAttachments,
-}: {
-  seat: ProjectRoomSeatView;
-  hasAttachments?: boolean;
-}) {
+/** What each member is doing, and where it does it. */
+export function useSeatWords() {
   const gt = useGT();
   const labels = useSavedEnvironmentLabels();
-  const name = seat.name || seat.handle;
-  const status =
+  const status = (seat: ProjectRoomSeatView, hasAttachments?: boolean) =>
     seat.environmentStatus === "offline"
       ? hasAttachments
         ? gt`Unavailable`
@@ -52,6 +46,23 @@ export function SeatIdentity({
                 : seat.role === "lead"
                   ? gt`Idle, the lead will coordinate`
                   : gt`Idle`;
+  const place = (seat: ProjectRoomSeatView) =>
+    `${seat.projectTitle} · ${
+      seat.environmentLabel || labels.get(seat.environmentId) || seat.environmentId
+    }`;
+  return { status, place };
+}
+
+export function SeatIdentity({
+  seat,
+  hasAttachments,
+}: {
+  seat: ProjectRoomSeatView;
+  hasAttachments?: boolean;
+}) {
+  const gt = useGT();
+  const words = useSeatWords();
+  const name = seat.name || seat.handle;
   return (
     <View className="grow shrink flex-row items-center gap-3">
       <View className="size-9 items-center justify-center rounded-full bg-card-alt">
@@ -64,25 +75,23 @@ export function SeatIdentity({
           {name}
           {seat.role === "lead" ? " · " + gt`Group lead` : ""}
         </AppText>
-        <AppText className="text-xs text-foreground-muted">
-          {seat.projectTitle} ·{" "}
-          {seat.environmentLabel || labels.get(seat.environmentId) || seat.environmentId}
+        <AppText className="text-xs text-foreground-muted">{words.place(seat)}</AppText>
+        <AppText className="text-sm text-foreground-secondary">
+          {words.status(seat, hasAttachments)}
         </AppText>
-        <AppText className="text-sm text-foreground-secondary">{status}</AppText>
       </View>
     </View>
   );
 }
 
-export function AddRoomSeat({
-  detail,
-  host,
-  close,
-}: {
+interface AddSeatProps {
   detail: ProjectRoomSnapshot;
   host: EnvironmentId;
   close: () => void;
-}) {
+}
+
+/** The threads that can join the room, and the way to add one under a name. */
+export function useAddSeat({ detail, host, close }: AddSeatProps) {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -110,72 +119,82 @@ export function AddRoomSeat({
     query,
   );
   const [limit, setLimit] = useState(30);
+  const choose = (row: (typeof rows)[number]) => {
+    Keyboard.dismiss();
+    void Dialog.prompt({
+      title: gt`Add seat`,
+      message: [
+        row.project,
+        row.machine,
+        row.mode === "read_only" ? gt`Read-only` : row.mode === "local" ? gt`Local` : gt`Worktree`,
+        row.runtimeMode,
+        row.interactionMode,
+        gt`Thread permissions will stay the same.`,
+      ].join(" · "),
+      initialValue: row.title,
+      confirmText: gt`Add`,
+      onConfirm: (name) => {
+        if (!name.trim()) return;
+        const handle = normalizeRoomHandle(name);
+        if (detail.seats.some((s) => s.handle.toLowerCase() === handle.toLowerCase())) {
+          Dialog.alert(gt`Choose a different seat name.`);
+          return;
+        }
+        setBusy(true);
+        void add({
+          environmentId: host,
+          input: {
+            roomId: detail.room.id,
+            threadId: row.threadId,
+            ...(host === row.environmentId ? {} : { environmentId: row.environmentId }),
+            handle,
+            name: name.trim(),
+            workspaceMode: row.mode,
+          },
+        }).then((result) => {
+          setBusy(false);
+          if (result._tag === "Success") close();
+          else {
+            const cause = squashAtomCommandFailure(result);
+            Dialog.alert(
+              gt`Action failed`,
+              cause instanceof Error ? cause.message : gt`Please try again.`,
+            );
+          }
+        });
+      },
+    });
+  };
+  return {
+    query,
+    search: (value: string) => {
+      setQuery(value);
+      setLimit(30);
+    },
+    rows: rows.slice(0, limit),
+    showMore: rows.length > limit ? () => setLimit(limit + 30) : null,
+    disabled: busy || !permitted,
+    choose,
+  };
+}
+
+export function AddRoomSeat(props: AddSeatProps) {
+  const gt = useGT();
+  const adding = useAddSeat(props);
   return (
     <View className="gap-3">
       <TextInput
         className="rounded-xl bg-card-alt p-3 text-foreground"
         placeholder={gt`Search threads`}
-        value={query}
-        onChangeText={(value) => {
-          setQuery(value);
-          setLimit(30);
-        }}
+        value={adding.query}
+        onChangeText={adding.search}
       />
-      {rows.slice(0, limit).map((row) => (
+      {adding.rows.map((row) => (
         <Pressable
           accessibilityRole="button"
           key={JSON.stringify([row.environmentId, row.threadId])}
-          disabled={busy || !permitted}
-          onPress={() => {
-            Keyboard.dismiss();
-            void Dialog.prompt({
-              title: gt`Add seat`,
-              message: [
-                row.project,
-                row.machine,
-                row.mode === "read_only"
-                  ? gt`Read-only`
-                  : row.mode === "local"
-                    ? gt`Local`
-                    : gt`Worktree`,
-                row.runtimeMode,
-                row.interactionMode,
-                gt`Thread permissions will stay the same.`,
-              ].join(" · "),
-              initialValue: row.title,
-              confirmText: gt`Add`,
-              onConfirm: (name) => {
-                if (!name.trim()) return;
-                const handle = normalizeRoomHandle(name);
-                if (detail.seats.some((s) => s.handle.toLowerCase() === handle.toLowerCase())) {
-                  Dialog.alert(gt`Choose a different seat name.`);
-                  return;
-                }
-                setBusy(true);
-                void add({
-                  environmentId: host,
-                  input: {
-                    roomId: detail.room.id,
-                    threadId: row.threadId,
-                    ...(host === row.environmentId ? {} : { environmentId: row.environmentId }),
-                    handle,
-                    name: name.trim(),
-                    workspaceMode: row.mode,
-                  },
-                }).then((result) => {
-                  setBusy(false);
-                  if (result._tag === "Success") close();
-                  else {
-                    const cause = squashAtomCommandFailure(result);
-                    Dialog.alert(
-                      gt`Action failed`,
-                      cause instanceof Error ? cause.message : gt`Please try again.`,
-                    );
-                  }
-                });
-              },
-            });
-          }}
+          disabled={adding.disabled}
+          onPress={() => adding.choose(row)}
         >
           <AppText className="font-t3-medium text-foreground">{row.title}</AppText>
           <AppText className="text-foreground-muted">
@@ -183,11 +202,9 @@ export function AddRoomSeat({
           </AppText>
         </Pressable>
       ))}
-      {!rows.length ? <AppText>{gt`No matching threads`}</AppText> : null}
-      {rows.length > limit ? (
-        <Button label={gt`Show more`} onPress={() => setLimit(limit + 30)} />
-      ) : null}
-      <Button tone="secondary" label={gt`Cancel`} onPress={close} />
+      {!adding.rows.length ? <AppText>{gt`No matching threads`}</AppText> : null}
+      {adding.showMore ? <Button label={gt`Show more`} onPress={adding.showMore} /> : null}
+      <Button tone="secondary" label={gt`Cancel`} onPress={props.close} />
     </View>
   );
 }

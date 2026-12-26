@@ -15,6 +15,7 @@ import {
   syncRoomHistory,
   validRoomPage,
 } from "@t3tools/client-runtime/room-inbox";
+import { roomRequestStates } from "@t3tools/client-runtime/home-overview";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useNowMinuteMs } from "../../lib/clock";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -26,6 +27,14 @@ import {
   mountedApprovalDetail,
 } from "./PendingRoomRequestItem";
 import { RoomMessage } from "./RoomMessage";
+import { OwnerBubble, PhoneRoomMessage } from "./phone/PhoneRoomMessage";
+import { RoomAsk } from "./phone/RoomAsk";
+import { PhoneText } from "../../components/phone/PhoneText";
+import { usePhoneColors } from "../../components/phone/phoneTheme";
+import type { ReplyTarget } from "../home/phone/AskCard";
+import { homeSends } from "../home/phone/homeRequests";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { JumpPill } from "../threads/phone/OverMessageBox";
 
 import { useNavigation } from "@react-navigation/native";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -36,8 +45,17 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useThreadShells } from "../../state/entities";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { useGT, useMessages } from "gt-react-native";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  type ReactNode,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Pressable, View } from "react-native";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -50,6 +68,10 @@ type FeedProps = {
   actions: (item: RoomTimelineItem) => void;
   sent: RoomOutgoing | null;
   jump: number;
+  /** Counts the times the user asked to see what waits for them. */
+  showWaiting: number;
+  /** Phones: types an answer to a member's request. */
+  onReply: (target: ReplyTarget) => void;
   host: EnvironmentId;
   detail: ProjectRoomSnapshot;
   online: boolean;
@@ -59,6 +81,7 @@ type FeedProps = {
 };
 export function RoomFeed(props: FeedProps) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const { detail, host, online, foreground } = props;
 
   const getPage = useAtomCommand(roomsEnvironment.history, { reportFailure: false });
@@ -125,9 +148,12 @@ export function RoomFeed(props: FeedProps) {
   if (!ready)
     return (
       <View className="flex-1 justify-center px-4">
-        {button ?? (
-          <AppText className="text-center text-foreground-muted">{gt`Loading group chat…`}</AppText>
-        )}
+        {button ??
+          (phone ? (
+            <AppActivityIndicator size="large" accessibilityLabel={gt`Loading group chat…`} />
+          ) : (
+            <AppText className="text-center text-foreground-muted">{gt`Loading group chat…`}</AppText>
+          ))}
       </View>
     );
   return (
@@ -147,16 +173,14 @@ export function RoomFeed(props: FeedProps) {
 
 const REQUEST_VIEWABILITY = { itemVisiblePercentThreshold: 0 };
 
-function RequestRow(
-  props: React.ComponentProps<typeof PendingRoomRequestItem> & { foreground: boolean },
-) {
+function RequestRow(props: { foreground: boolean; children: ReactNode }) {
   const [visible, setVisible] = useState(false);
   const [height, setHeight] = useState(144);
   useViewabilityAmount(useCallback((token) => setVisible(token.sizeVisible > 0), []));
   // Keep the measured space when the card releases its thread subscription.
   return visible && props.foreground ? (
     <View className="py-1.5" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-      <PendingRoomRequestItem {...props} />
+      {props.children}
     </View>
   ) : (
     <View style={{ height }} />
@@ -174,6 +198,9 @@ function Timeline(
 ) {
   const { detail, host, foreground, online, view, atEnd, setAtEnd } = props;
   const gt = useGT();
+  const phone = useAndroidPhone();
+  const colors = usePhoneColors();
+  const answers = useSyncExternalStore(homeSends.subscribe, homeSends.snapshot);
   const locale = useFormattingLocale();
   const time = useMessageTimeFormatter();
   const now = useNowMinuteMs(foreground);
@@ -200,13 +227,32 @@ function Timeline(
     });
     return () => cancelAnimationFrame(frame);
   }, [loaded, props.jump]);
+  const lastShown = useRef(props.showWaiting);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list when the page's menu asks for it
+  useEffect(() => {
+    const first = detail.pendingRequests[0];
+    if (!loaded || !first || lastShown.current === props.showWaiting) return;
+    lastShown.current = props.showWaiting;
+    void list.current?.scrollToKey({
+      key: roomRequestKey(first),
+      animated: true,
+      viewPosition: 0,
+    });
+  }, [loaded, props.showWaiting, detail.pendingRequests]);
   const [seen, setSeen] = useState(detail.latestSeq);
+  const states = phone
+    ? roomRequestStates(detail.pendingRequests, answers)
+    : props.approvals.states;
   const [previousRequests, setPreviousRequests] = useState(detail.pendingRequests);
   const [handled, setHandled] = useState<string | null>(null);
   if (previousRequests !== detail.pendingRequests) {
     const remaining = new Set(detail.pendingRequests.map(roomRequestKey));
     const removed = previousRequests.find(
-      (r) => r.kind === "approval" && !remaining.has(roomRequestKey(r)),
+      (r) =>
+        r.kind === "approval" &&
+        !remaining.has(roomRequestKey(r)) &&
+        // What the user answered here needs no telling.
+        !(phone && roomRequestStates([r], answers).size > 0),
     );
     if (removed) setHandled(removed.name || removed.handle);
     setPreviousRequests(detail.pendingRequests);
@@ -223,7 +269,7 @@ function Timeline(
   const hint = roomApprovalHint(
     detail.pendingRequests,
     visible,
-    props.approvals.states,
+    states,
     online ? mountedApprovalDetail : undefined,
   );
   const hintLabel = hint?.failed
@@ -241,9 +287,13 @@ function Timeline(
       state && state.scrollLength > 0 && state.distanceFromEnd <= 2 && state.end >= rows.length - 1,
     );
   };
+  const [away, setAway] = useState(false);
+  const toEnd = () => void list.current?.scrollToEnd({ animated: true });
   const measure = () => {
     const end = atBottom();
     setAtEnd(end);
+    const state = list.current?.getState();
+    if (state) setAway(state.scrollLength > 0 && state.distanceFromEnd > state.scrollLength / 2);
     if (end) setSeen(detail.latestSeq);
   };
   const update = useEffectEvent(measure);
@@ -319,6 +369,7 @@ function Timeline(
         extraData={{
           cards,
           approvals: props.approvals,
+          phone,
           dates,
           unread: view.unread,
           seats: detail.seats,
@@ -330,19 +381,30 @@ function Timeline(
         renderItem={({ item }) => {
           if (item.type === "request")
             return (
-              <RequestRow
-                key={item.id}
-                chat
-                approvals={props.approvals}
-                foreground={foreground}
-                host={host}
-                seats={detail.seats}
-                request={item.request}
-                blocked={!online || Boolean(detail.room.archivedAt)}
-                onOpenThread={props.openThread}
-              />
+              <RequestRow key={item.id} foreground={foreground}>
+                {phone ? (
+                  <RoomAsk
+                    request={item.request}
+                    seats={detail.seats}
+                    disabled={!online || Boolean(detail.room.archivedAt)}
+                    onOpenThread={props.openThread}
+                    onReply={props.onReply}
+                  />
+                ) : (
+                  <PendingRoomRequestItem
+                    chat
+                    approvals={props.approvals}
+                    host={host}
+                    seats={detail.seats}
+                    request={item.request}
+                    blocked={!online || Boolean(detail.room.archivedAt)}
+                    onOpenThread={props.openThread}
+                  />
+                )}
+              </RequestRow>
             );
           const day = dates.get(item.seq);
+          const Message = phone ? PhoneRoomMessage : RoomMessage;
           return (
             <View>
               {day ? (
@@ -361,7 +423,7 @@ function Timeline(
                   <View className="h-px flex-1 bg-primary" />
                 </View>
               ) : null}
-              <RoomMessage
+              <Message
                 cards={cards.get(item.seq)}
                 host={host}
                 item={item}
@@ -375,7 +437,22 @@ function Timeline(
         }}
         ListFooterComponent={
           <View className="gap-3">
-            {props.sent ? (
+            {props.sent && phone ? (
+              <View style={{ alignSelf: "flex-end", maxWidth: "82%", marginTop: 12 }}>
+                <OwnerBubble>
+                  <PhoneText size={15} color={colors.onAccent}>
+                    {props.sent.text}
+                  </PhoneText>
+                </OwnerBubble>
+                <PhoneText
+                  size={12}
+                  color={colors.textMuted}
+                  style={{ alignSelf: "flex-end", paddingTop: 5, paddingHorizontal: 8 }}
+                >
+                  {props.sent.entryId ? gt`Sent` : gt`Sending…`}
+                </PhoneText>
+              </View>
+            ) : props.sent ? (
               <View className="self-end max-w-[88%] rounded-2xl bg-user-bubble p-3">
                 <AppText className="text-user-bubble-foreground">{props.sent.text}</AppText>
                 <AppText className="text-xs text-user-bubble-foreground">
@@ -402,23 +479,35 @@ function Timeline(
         }
       />
       {hint ? (
-        <View className="absolute bottom-2 self-center">
-          <Button
-            label={hintLabel}
-            onPress={() =>
-              void list.current?.scrollToKey({ key: hint.key, animated: true, viewPosition: 0 })
-            }
-          />
-        </View>
+        <JumpButton
+          label={hintLabel}
+          onPress={() =>
+            void list.current?.scrollToKey({ key: hint.key, animated: true, viewPosition: 0 })
+          }
+        />
       ) : !atEnd &&
         (detail.latestSeq > seen || detail.pendingRequests.some((r) => r.kind === "user_input")) ? (
-        <View className="absolute bottom-2 self-center">
-          <Button
-            label={gt`New messages`}
-            onPress={() => void list.current?.scrollToEnd({ animated: true })}
-          />
-        </View>
+        <JumpButton label={gt`New messages`} onPress={toEnd} />
+      ) : phone && loaded && away ? (
+        <JumpButton
+          label={gt({ context: "button, scrolls a chat to its newest message" })`Back to latest`}
+          onPress={toEnd}
+        />
       ) : null}
+    </View>
+  );
+}
+
+function JumpButton(props: { readonly label: string; readonly onPress: () => void }) {
+  const phone = useAndroidPhone();
+  return (
+    <View
+      pointerEvents="box-none"
+      className={
+        phone ? "absolute inset-x-3 bottom-2 items-center" : "absolute bottom-2 self-center"
+      }
+    >
+      {phone ? <JumpPill {...props} /> : <Button {...props} />}
     </View>
   );
 }

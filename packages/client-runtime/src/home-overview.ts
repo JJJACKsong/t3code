@@ -10,10 +10,11 @@ import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
 } from "@t3tools/contracts/providerPolicy";
-import type { RoomId } from "@t3tools/contracts/room";
+import type { ProjectRoomPendingRequestRef, RoomId } from "@t3tools/contracts/room";
 import * as DateTime from "effect/DateTime";
 
-import { roomCardSeats, type RoomCard, type RoomCardSeat } from "./room-inbox.ts";
+import type { RequestGateState } from "./request-gate.ts";
+import { roomCardSeats, roomRequestKey, type RoomCard, type RoomCardSeat } from "./room-inbox.ts";
 import {
   connectionPhaseStatus,
   resolveThreadWorkingStartedAt,
@@ -341,6 +342,19 @@ export function activeProposedPlan(
 
 export const homeRequestKey = (thread: ScopedThreadRef, requestId: string) =>
   `${thread.environmentId}:${thread.threadId}:${requestId}`;
+
+/** How the answers to a room's requests stand, by the key the room lists each under. */
+export function roomRequestStates(
+  requests: readonly ProjectRoomPendingRequestRef[],
+  answers: ReadonlyMap<string, RequestGateState>,
+): ReadonlyMap<string, RequestGateState> {
+  return new Map(
+    requests.flatMap((request) => {
+      const state = answers.get(homeRequestKey(request, request.requestId));
+      return state === undefined ? [] : [[roomRequestKey(request), state] as const];
+    }),
+  );
+}
 
 /** What a loaded thread and its subagents ask, in the order a card goes through it. */
 export function homeOpenRequests(input: {

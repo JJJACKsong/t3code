@@ -9,13 +9,14 @@ import {
   type ProjectRoomSeatView,
   type ProjectRoomSnapshot,
 } from "@t3tools/contracts/room";
-import { act, useImperativeHandle, type ReactNode } from "react";
+import { act, useImperativeHandle, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { ComposerEditorProps } from "../../native/T3ComposerEditor.types";
 
 const native = vi.hoisted(() => ({
+  mounts: 0,
   props: null as ComposerEditorProps | null,
   flush: async () => true,
 }));
@@ -26,6 +27,7 @@ const send = vi.hoisted(() => vi.fn());
 vi.mock("../../native/T3ComposerEditor", () => ({
   ComposerEditor: (props: ComposerEditorProps) => {
     native.props = props;
+    useState(() => (native.mounts += 1));
     useImperativeHandle(props.ref, () => ({
       focus: () => {},
       blur: () => {},
@@ -91,6 +93,26 @@ vi.mock("../settings/appearance/useScaledTextRole", () => ({
   useComposerTextRole: () => ({ fontSize: 16, lineHeight: 24 }),
 }));
 vi.mock("./RoomSeats", () => ({ SeatIdentity: () => null }));
+vi.mock("./phone/RoomComposerParts", () => ({
+  MessageSheet: () => null,
+  RecipientSheet: () => null,
+  RoomComposerLine: slot,
+  RoomReplyLine: () => null,
+}));
+vi.mock("../../components/phone/phoneTheme", () => ({ usePhoneColors: () => ({}) }));
+vi.mock("../../components/phone/PhoneComposerAction", () => ({
+  PhoneComposerAction: (props: {
+    accessibilityLabel: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button disabled={props.disabled} onClick={props.onPress}>
+      {props.accessibilityLabel}
+    </button>
+  ),
+}));
+const fold = vi.hoisted(() => ({ phone: false }));
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => fold.phone }));
 vi.mock("../../lib/composerImages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/composerImages")>()),
   convertPastedImagesToAttachments: convertImages,
@@ -196,25 +218,28 @@ async function renderComposer() {
   send.mockReset();
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () =>
-    root.render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <RoomChatComposer
-          preview={() => {}}
-          host={host}
-          detail={detail}
-          enabled
-          picker={false}
-          setPicker={() => {}}
-          item={null}
-          dismiss={() => {}}
-          process={() => {}}
-          outgoing={() => {}}
-        />
-      </RegistryContext.Provider>,
-    ),
-  );
+  const draw = () =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <RoomChatComposer
+            preview={() => {}}
+            host={host}
+            detail={detail}
+            enabled
+            picker={false}
+            setPicker={() => {}}
+            item={null}
+            dismiss={() => {}}
+            process={() => {}}
+            outgoing={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  await draw();
   return {
+    draw,
     sendButton: () => container.querySelector("button")!,
     [Symbol.asyncDispose]: async () => act(() => root.unmount()),
   };
@@ -312,6 +337,23 @@ it("sends the text an input method commits as Send is tapped", async () => {
   await act(async () => screen.sendButton().click());
   expect(send.mock.calls[0]![0].input.text).toBe("你好");
   expect(getComposerDraftSnapshot(key).text).toBe("");
+});
+
+it("keeps the message box when the phone unfolds, and sends from either side", async () => {
+  fold.phone = true;
+  await using screen = await renderComposer();
+  const { mounts } = native;
+  await act(async () => native.props!.onChangeText("half a message"));
+  fold.phone = false;
+  await screen.draw();
+  expect(native.mounts).toBe(mounts);
+  fold.phone = true;
+  await screen.draw();
+  send.mockResolvedValueOnce({ _tag: "Success", value: { delivered: true } });
+  await act(async () => screen.sendButton().click());
+  fold.phone = false;
+  expect(native.mounts).toBe(mounts);
+  expect(send.mock.calls[0]![0].input.text).toBe("half a message");
 });
 
 const uploaded = (id: string): DraftComposerFileAttachment => ({

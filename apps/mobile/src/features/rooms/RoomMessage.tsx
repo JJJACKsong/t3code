@@ -2,62 +2,32 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
-  buildArtifactAssetResource,
-  isImageArtifactRef,
-  roomEntryTarget,
   roomMessageBody,
   type RoomLinkCard,
   type RoomTimelineItem,
 } from "@t3tools/client-runtime/room-inbox";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectRoomArtifactRef, ProjectRoomSeatView } from "@t3tools/contracts/room";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
 import { useGT } from "gt-react-native";
 import { Image, Pressable, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
-import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { cn } from "../../lib/cn";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
-import { useAssetUrl } from "../../state/assets";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
-import { fileRoutePathSegments } from "../files/filePath";
+import {
+  roomArtifactPlace,
+  roomMessageSource,
+  useRoomArtifact,
+  type RoomArtifactProps,
+} from "./roomArtifact";
 
-type Preview = (source: FilePreviewSource) => void;
-function Artifact(props: {
-  file: ProjectRoomArtifactRef;
-  environmentId: EnvironmentId | null;
-  threadId: ThreadId | null;
-  preview: Preview;
-}) {
-  const { file, environmentId, threadId } = props;
-  const name = file.label || file.path;
+function Artifact(props: RoomArtifactProps) {
   const gt = useGT();
-  const navigation = useNavigation();
-  const image = isImageArtifactRef(file);
-  const resource = buildArtifactAssetResource(file, threadId);
-  const uri = useAssetUrl(environmentId, image ? resource : null);
-  if (!environmentId || !resource)
+  const { name, image, uri, available, open } = useRoomArtifact(props);
+  if (!available)
     return (
       <AppText className="text-xs text-foreground-muted">{gt`${{ name }} is unavailable`}</AppText>
     );
-  const open = () => {
-    if (image || file.mimeType === "application/pdf") {
-      props.preview({ kind: image ? "image" : "pdf", environmentId, resource, name });
-    } else if (resource._tag === "attachment") {
-      navigation.navigate("ThreadAttachment", {
-        environmentId,
-        ...(threadId ? { threadId } : {}),
-        attachmentId: resource.attachmentId,
-        name,
-        mimeType: file.mimeType || "application/octet-stream",
-        sizeBytes: String(file.sizeBytes ?? 0),
-      });
-    } else if (threadId)
-      navigation.navigate("ThreadFile", {
-        environmentId,
-        threadId,
-        path: fileRoutePathSegments(file.path),
-      });
-  };
   return (
     <Pressable
       accessibilityRole="button"
@@ -88,7 +58,7 @@ export function RoomMessage(props: {
   seats: readonly ProjectRoomSeatView[];
   host: EnvironmentId;
   time: string;
-  preview: Preview;
+  preview: RoomArtifactProps["preview"];
 }) {
   const navigation = useNavigation();
   const { item, seats } = props;
@@ -114,16 +84,8 @@ export function RoomMessage(props: {
       </Pressable>
     );
   const owner = item.type === "owner_bubble";
-  const source = roomEntryTarget(item, seats);
-  const seat =
-    source ??
-    (item.sourceThreadId === null
-      ? seats.find(
-          (s) =>
-            s.seatId === item.fromSeatId &&
-            (!item.sourceEnvironmentId || s.environmentId === item.sourceEnvironmentId),
-        )
-      : undefined);
+  const from = roomMessageSource(item, seats);
+  const { seat } = from;
   const name = seat?.name || item.fromHandle;
   const lead = seat?.role === "lead";
   const { quote, text } = roomMessageBody(item);
@@ -208,13 +170,7 @@ export function RoomMessage(props: {
             <Artifact
               key={JSON.stringify([file.attachmentId, file.path, index])}
               file={file}
-              environmentId={
-                owner && file.attachmentId
-                  ? props.host
-                  : (seat?.environmentId ??
-                    (owner && !item.fromSeatId && !item.sourceEnvironmentId ? props.host : null))
-              }
-              threadId={owner && file.attachmentId ? null : (source?.threadId ?? null)}
+              {...roomArtifactPlace(item, file, from, props.host)}
               preview={props.preview}
             />
           ))}

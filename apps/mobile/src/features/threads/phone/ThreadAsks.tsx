@@ -31,6 +31,7 @@ import {
   ASK_CARD,
   useAnswering,
   type ApprovalRequest,
+  type ReplyTarget,
 } from "../../home/phone/AskCard";
 import {
   editAnswerInMessageBox,
@@ -85,13 +86,24 @@ export function ThreadAsks(props: ThreadAsksProps) {
   return requests.map((request) => <ThreadAsk key={request.key} {...props} request={request} />);
 }
 
-function ThreadAsk(props: ThreadAsksProps & { readonly request: HomeActiveRequest }) {
+export function ThreadAsk(
+  props: ThreadAsksProps & {
+    readonly request: HomeActiveRequest;
+    /** Who asks, where several share the page. */
+    readonly member?: string;
+    readonly disabled?: boolean;
+    /** Takes a typed answer itself, where the message box speaks to others too. */
+    readonly onReply?: (target: ReplyTarget) => void;
+  },
+) {
   const gt = useGT();
   const colors = usePhoneColors();
   const { entry, request } = props;
   const states = useSyncExternalStore(homeSends.subscribe, homeSends.snapshot);
   const on = useMachine(request.thread.environmentId);
   const answering = useAnswering(request, on, states);
+  const disabled = answering.disabled || props.disabled === true;
+  const asking = [props.member, request.child?.title].filter(Boolean).join(" · ");
   const line = useAskLine(request, on.machine);
   const remembers = useEnvironmentScope(request.thread.environmentId, AuthSettingsWriteScope);
   const choices =
@@ -109,16 +121,16 @@ function ThreadAsk(props: ThreadAsksProps & { readonly request: HomeActiveReques
       <PhoneText size={13} color={colors.onAccent} style={{ opacity: 0.85 }}>
         {line}
       </PhoneText>
-      {request.child ? (
+      {asking ? (
         <PhoneText size={13} weight="bold" color={colors.onAccent}>
-          {gt`From ${{ name: request.child.title }}`}
+          {gt`From ${{ name: asking }}`}
         </PhoneText>
       ) : null}
       <Answer
         entry={entry}
         request={request}
         answers={homeAnswers}
-        disabled={answering.disabled}
+        disabled={disabled}
         renderMarkdown={(markdown) => (
           <QuestionText
             markdown={markdown}
@@ -131,7 +143,14 @@ function ThreadAsk(props: ThreadAsksProps & { readonly request: HomeActiveReques
           />
         )}
         onOpen={() => props.onOpenThread(request.thread)}
-        onReply={({ questionId }) => {
+        onReply={(target) => {
+          const { questionId } = target;
+          if (props.onReply) {
+            if (request.kind === "approval" && !homeApprovalChoices(request.approval).takesFeedback)
+              props.onOpenThread(request.thread);
+            else props.onReply(target);
+            return;
+          }
           if (
             request.kind === "question" &&
             questionId !== undefined &&
@@ -157,7 +176,7 @@ function ThreadAsk(props: ThreadAsksProps & { readonly request: HomeActiveReques
           entry={entry}
           request={request}
           choices={choices}
-          open={choosing && !answering.disabled}
+          open={choosing && !disabled}
           onClose={() => setChoosing(false)}
         />
       ) : null}

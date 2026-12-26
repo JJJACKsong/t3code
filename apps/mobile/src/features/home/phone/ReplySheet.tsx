@@ -23,7 +23,7 @@ import type { HomeRequests } from "./useHomeRequests";
 export function ReplySheet(props: {
   readonly target: ReplyTarget | null;
   readonly open: boolean;
-  readonly requests: HomeRequests;
+  readonly requests: Pick<HomeRequests, "states" | "answer" | "decide">;
   readonly onClose: () => void;
   /** Whether the sheet still shows this reply, asked once it went out. */
   readonly isShown: (target: ReplyTarget) => boolean;

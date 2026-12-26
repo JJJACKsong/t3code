@@ -12,7 +12,11 @@ import {
   type RoomTimelineSystemItem,
   type SidebarRoomGroupingProjection,
 } from "@t3tools/client-runtime/room-inbox";
-import type { ProjectRoomSnapshot, ProjectRoomSummary } from "@t3tools/contracts/room";
+import type {
+  ProjectRoomSeatView,
+  ProjectRoomSnapshot,
+  ProjectRoomSummary,
+} from "@t3tools/contracts/room";
 
 export {
   countOwnerUnreadSummaries,
@@ -28,6 +32,19 @@ export {
   type RoomTimelineSystemItem,
   type SidebarRoomGroupingProjection,
 };
+
+/** Who waits for the owner first, then who is at work. */
+export function sortSeatsForOwner(
+  seats: ReadonlyArray<ProjectRoomSeatView>,
+): ReadonlyArray<ProjectRoomSeatView> {
+  const rank = (seat: ProjectRoomSeatView) =>
+    seat.pendingRequestCount || seat.state === "waiting_owner"
+      ? 0
+      : seat.state === "working" || seat.state === "cooking"
+        ? 1
+        : 2;
+  return sortRoomSeatsByPriority(seats).sort((a, b) => rank(a) - rank(b));
+}
 
 export interface MobileRoomPillModel {
   readonly visible: boolean;

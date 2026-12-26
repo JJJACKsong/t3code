@@ -69,23 +69,38 @@ export function BackToLatest(props: {
   readonly onPress: () => void;
 }) {
   const gt = useGT();
-  const colors = usePhoneColors();
   return (
     <OverMessageBox lift={props.lift}>
-      <PressMorph
+      <JumpPill
         accessibilityLabel={gt`Scroll to end`}
-        backgroundColor={colors.accent}
-        radius={24}
-        pressedRadius={14}
+        label={gt({ context: "button, scrolls a chat to its newest message" })`Back to latest`}
         onPress={props.onPress}
-        style={{ boxShadow: colors.shadow }}
-        contentStyle={{ minHeight: 48, flexDirection: "row", gap: 6, paddingHorizontal: 18 }}
-      >
-        <SymbolView name="arrow.down" size={16} type="monochrome" tintColor={colors.onAccent} />
-        <PhoneText size={14} weight="semibold" inControl color={colors.onAccent}>
-          {gt({ context: "button, scrolls a chat to its newest message" })`Back to latest`}
-        </PhoneText>
-      </PressMorph>
+      />
     </OverMessageBox>
+  );
+}
+
+/** Leads down the page, floating over it. */
+export function JumpPill(props: {
+  readonly label: string;
+  readonly accessibilityLabel?: string;
+  readonly onPress: () => void;
+}) {
+  const colors = usePhoneColors();
+  return (
+    <PressMorph
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      backgroundColor={colors.accent}
+      radius={24}
+      pressedRadius={14}
+      onPress={props.onPress}
+      style={{ boxShadow: colors.shadow }}
+      contentStyle={{ minHeight: 48, flexDirection: "row", gap: 6, paddingHorizontal: 18 }}
+    >
+      <SymbolView name="arrow.down" size={16} type="monochrome" tintColor={colors.onAccent} />
+      <PhoneText size={14} weight="semibold" inControl color={colors.onAccent}>
+        {props.label}
+      </PhoneText>
+    </PressMorph>
   );
 }

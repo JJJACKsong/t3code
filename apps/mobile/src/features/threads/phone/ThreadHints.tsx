@@ -6,9 +6,9 @@ import { Keyboard, Pressable, View } from "react-native";
 import { PhoneButton } from "../../../components/phone/PhoneButton";
 import { ProgressWave } from "../../../components/phone/PhoneRow";
 import { PhoneSheetWindow } from "../../../components/phone/PhoneSheetWindow";
+import { PhoneSmallButton } from "../../../components/phone/PhoneSmallButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { ROW_GAP, rowCorners, usePhoneColors } from "../../../components/phone/phoneTheme";
-import { PressMorph } from "../../../components/phone/PressMorph";
 import { SheetTitle } from "../../../components/phone/SheetAction";
 import { SheetScroll } from "../../../components/phone/SheetList";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -90,34 +90,11 @@ function MoreButton(props: { readonly count: number; readonly onPress: () => voi
   const gt = useGT();
   const { count } = props;
   return (
-    <SmallButton
+    <PhoneSmallButton
       label={gt`${plural({ count }, { one: part`${{ count }} more`, other: part`${{ count }} more` })}`}
       accessibilityHint={gt`Shows everything that goes on in this conversation`}
       onPress={props.onPress}
     />
-  );
-}
-
-/** Drawn at 32 on a line of 48, all of which it answers to. */
-function SmallButton(props: ButtonProps) {
-  const colors = usePhoneColors();
-  return (
-    <PressMorph
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
-      {...(props.accessibilityHint ? { accessibilityHint: props.accessibilityHint } : {})}
-      backgroundColor={colors.raised}
-      radius={10}
-      pressedRadius={16}
-      disabled={props.disabled === true || props.loading === true}
-      hitSlop={{ top: 8, bottom: 8 }}
-      onPress={props.onPress}
-      style={{ flexShrink: 0, maxWidth: 180, alignSelf: "center" }}
-      contentStyle={{ minHeight: 32, minWidth: 48, paddingHorizontal: 11 }}
-    >
-      <PhoneText size={12.5} weight="semibold" inControl numberOfLines={1} color={colors.text}>
-        {props.label}
-      </PhoneText>
-    </PressMorph>
   );
 }
 
@@ -191,7 +168,7 @@ function HintLine(props: {
         </View>
       </Pressable>
       {action ? (
-        <SmallButton {...action} />
+        <PhoneSmallButton {...action} />
       ) : more > 0 ? (
         <MoreButton count={more} onPress={props.onMore} />
       ) : null}

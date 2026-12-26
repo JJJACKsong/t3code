@@ -35,7 +35,7 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -56,8 +56,19 @@ import {
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
 import { SeatIdentity } from "./RoomSeats";
+import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
+import { usePhoneColors } from "../../components/phone/phoneTheme";
+import {
+  MessageSheet,
+  RecipientSheet,
+  RoomComposerLine,
+  RoomReplyLine,
+} from "./phone/RoomComposerParts";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 
 const EDITOR_INSET = 8;
+/** As high as the buttons beside it on phones, which stand at 48. */
+const PHONE_EDITOR_INSET = 12;
 
 export function RoomChatComposer(props: {
   preview: (source: FilePreviewSource) => void;
@@ -70,9 +81,17 @@ export function RoomChatComposer(props: {
   dismiss: () => void;
   process: (seat: ProjectRoomSeatView, runId: string | null) => void;
   outgoing: (sent: RoomOutgoing | null) => void;
+  /** Phones: what the room is up to, on the line over the message. */
+  status?: ReactNode;
 }) {
   const gt = useGT();
-  const { host, detail, item } = props;
+  const phone = useAndroidPhone();
+  const phoneColors = usePhoneColors();
+  const { host, detail } = props;
+  // A sheet on its way out still shows the message it was opened for.
+  const [shownItem, setShownItem] = useState(props.item);
+  if (props.item && props.item !== shownItem) setShownItem(props.item);
+  const item = props.item ?? shownItem;
   const { room, seats } = detail;
   const key = roomChatKey(host, room.id);
   const draft = useComposerDraft(key);
@@ -119,6 +138,7 @@ export function RoomChatComposer(props: {
     room: true,
   });
   const state = roomAttachmentState(draft.attachments, host);
+  const editorInset = phone ? PHONE_EDITOR_INSET : EDITOR_INSET;
   const canSubmit = state === "ready" && (attachments || Boolean(draft.text.trim()));
   const paste = useSubmitAfterNativeImages({
     draftKey: key,
@@ -206,148 +226,261 @@ export function RoomChatComposer(props: {
     afterClose.current = action;
     setClosing(true);
   };
+  const choose = (seat: ProjectRoomSeatView) => {
+    if (seat !== target || selection?.reply || blocked)
+      setRoomSelection(key, { recipient: roomAddress(seat) });
+  };
+  const cancelReply = () =>
+    setRoomSelection(key, selection?.recipient ? { recipient: selection.recipient } : undefined);
+  const replyTo =
+    reply && source && !locked
+      ? {
+          detail:
+            source.role === "lead"
+              ? gt`Group lead`
+              : gt`Send directly to ${{ name: reply.name }} without waking the lead.`,
+          run: () =>
+            setRoomSelection(key, {
+              ...selection,
+              reply: { ...roomAddress(source), ...reply },
+            }),
+        }
+      : null;
+  const copy = () => void Clipboard.setStringAsync(body);
+  const process =
+    source && item && item.type !== "system_line"
+      ? {
+          detail: gt`Open ${{ name: source.name || source.handle }}’s thread`,
+          run: () => props.process(source, item.sourceRunId),
+        }
+      : null;
+  const problem =
+    sending && attachments
+      ? null
+      : state === "limit"
+        ? { text: m(roomAttachmentLimitMessage), blocks: false }
+        : blocked
+          ? {
+              text:
+                !attachments && target?.environmentStatus === "offline"
+                  ? m(roomOfflineMessage)
+                  : gt`Choose an available recipient.`,
+              blocks: true,
+            }
+          : draft.roomSend && !sending
+            ? {
+                text:
+                  failure?.id === draft.roomSend.id
+                    ? failure.message
+                    : attachments
+                      ? m(roomAttachmentFailure(null))
+                      : gt`Delivery unconfirmed. Retry this message.`,
+                blocks: false,
+              }
+            : null;
+  const attach = (
+    <ComposerAttachmentButton
+      disabled={locked}
+      {...(phone ? { size: "phone" as const } : {})}
+      supportsFiles={Boolean(config?.environment.capabilities.fileAttachments)}
+      onPickMedia={actions.onPickDraftMedia}
+      onPickFiles={actions.onPickDraftFiles}
+    />
+  );
+  const sendLabel = sending ? gt`Sending…` : draft.roomSend ? gt`Retry` : gt`Send`;
+  const sendDisabled =
+    !props.enabled ||
+    locked ||
+    Boolean(blocked) ||
+    !canSubmit ||
+    paste.pendingImages > 0 ||
+    paste.pendingText > 0;
+  const openPicker = () => {
+    Keyboard.dismiss();
+    setPicker(true);
+  };
   return (
     <>
-      {selection?.reply ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Cancel reply`}
-          disabled={locked}
-          onPress={() =>
-            setRoomSelection(
-              key,
-              selection.recipient ? { recipient: selection.recipient } : undefined,
-            )
+      <View
+        className={phone ? undefined : "gap-2"}
+        style={
+          phone
+            ? {
+                borderRadius: 30,
+                padding: 6,
+                backgroundColor: phoneColors.card,
+                boxShadow: phoneColors.shadow,
+              }
+            : undefined
+        }
+      >
+        {phone ? (
+          <RoomComposerLine
+            problem={problem?.text ?? null}
+            disabled={locked}
+            onPickRecipient={openPicker}
+          >
+            {sending && attachments
+              ? m(roomTransferMessage(label))
+              : (props.status ?? gt`Goes to ${{ name: label }}`)}
+          </RoomComposerLine>
+        ) : null}
+        {!selection?.reply ? null : phone ? (
+          <RoomReplyLine
+            text={`${gt`Replying to ${{ name: selection.reply.name }}`} · ${selection.reply.quote}`}
+            disabled={locked}
+            onCancel={cancelReply}
+          />
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Cancel reply`}
+            disabled={locked}
+            onPress={cancelReply}
+            className="flex-row items-center gap-2 bg-card-alt p-2"
+          >
+            <AppText numberOfLines={1} className="flex-1 text-foreground">
+              {gt`Replying to ${{ name: selection.reply.name }}`} · {selection.reply.quote}
+            </AppText>
+            <AppText>×</AppText>
+          </Pressable>
+        )}
+        <ComposerAttachmentStrip
+          environmentId={host}
+          attachments={draft.attachments}
+          onRemove={(id) => {
+            if (!locked) removeComposerDraftAttachment(key, id);
+          }}
+          onPressPreview={props.preview}
+          onPressVideo={(attachment, sourceIdentifier) =>
+            setVideo({ type: "local", attachment, sourceIdentifier })
           }
-          className="flex-row items-center gap-2 bg-card-alt p-2"
-        >
-          <AppText numberOfLines={1} className="flex-1 text-foreground">
-            {gt`Replying to ${{ name: selection.reply.name }}`} · {selection.reply.quote}
+          onPressDocument={(a) =>
+            navigation.navigate("ThreadAttachment", {
+              environmentId: host,
+              draftKey: key,
+              attachmentId: a.id,
+              name: a.name,
+              mimeType: a.mimeType,
+              sizeBytes: String(a.sizeBytes),
+            })
+          }
+        />
+        {phone ? null : sending && attachments ? (
+          <AppText accessibilityLiveRegion="polite">{m(roomTransferMessage(label))}</AppText>
+        ) : problem ? (
+          <AppText
+            accessibilityLiveRegion={draft.roomSend && !problem.blocks ? "polite" : "none"}
+            className={problem.blocks ? "text-danger-foreground" : "text-warning-foreground"}
+          >
+            {problem.text}
           </AppText>
-          <AppText>×</AppText>
-        </Pressable>
-      ) : null}
-      <ComposerAttachmentStrip
-        environmentId={host}
-        attachments={draft.attachments}
-        onRemove={(id) => {
-          if (!locked) removeComposerDraftAttachment(key, id);
-        }}
-        onPressPreview={props.preview}
-        onPressVideo={(attachment, sourceIdentifier) =>
-          setVideo({ type: "local", attachment, sourceIdentifier })
-        }
-        onPressDocument={(a) =>
-          navigation.navigate("ThreadAttachment", {
-            environmentId: host,
-            draftKey: key,
-            attachmentId: a.id,
-            name: a.name,
-            mimeType: a.mimeType,
-            sizeBytes: String(a.sizeBytes),
-          })
-        }
-      />
-      <VideoPreviewModal source={video} onRequestClose={() => setVideo(null)} />
-      {sending && attachments ? (
-        <AppText accessibilityLiveRegion="polite">{m(roomTransferMessage(label))}</AppText>
-      ) : state === "limit" ? (
-        <AppText className="text-warning-foreground">{m(roomAttachmentLimitMessage)}</AppText>
-      ) : blocked ? (
-        <AppText className="text-danger-foreground">
-          {!attachments && target?.environmentStatus === "offline"
-            ? m(roomOfflineMessage)
-            : gt`Choose an available recipient.`}
-        </AppText>
-      ) : draft.roomSend && !sending ? (
-        <AppText accessibilityLiveRegion="polite" className="text-warning-foreground">
-          {failure?.id === draft.roomSend.id
-            ? failure.message
-            : attachments
-              ? m(roomAttachmentFailure(null))
-              : gt`Delivery unconfirmed. Retry this message.`}
-        </AppText>
-      ) : null}
-      <View className="rounded-xl bg-card-alt px-3">
-        <ComposerEditor
-          ref={input}
-          plainText
-          multiline
-          readOnly={locked}
-          value={draft.text}
-          selection={caret}
-          placeholder={gt`Message ${{ name: label }}`}
-          contentInsetVertical={EDITOR_INSET}
-          textStyle={textStyle}
-          style={{ height: Math.ceil(editorHeight) + EDITOR_INSET * 2 }}
-          onContentSizeChange={(size) => setContentHeight(size.height)}
-          readResetGeneration={readResetGeneration}
-          enterBehavior={
-            AsyncResult.isSuccess(preferences) ? preferences.value.composerEnterBehavior : undefined
-          }
-          onSubmit={() => void submit()}
-          onChangeText={(text) => {
-            if (!editable()) return;
-            if (text) pinLead();
-            setComposerDraftText(key, text);
-          }}
-          onSelectionChange={(range) =>
-            rememberComposerDraftSelection(key, getComposerDraftSnapshot(key).text, range)
-          }
-          onPasteImagesPending={paste.imagesPending}
-          onPasteImages={(uris) => {
-            if (editable()) void paste.pasteImages(uris);
-          }}
-          onPasteText={
-            config?.environment.capabilities.fileAttachments
-              ? (event) => {
-                  if (!editable()) return;
-                  const finish = paste.beginTextPaste();
-                  void actions.onNativePasteText(event).then(finish, () => finish(false));
-                }
+        ) : null}
+        <View
+          className={phone ? "flex-row items-end" : "gap-2"}
+          style={
+            phone
+              ? { borderRadius: 26, padding: 2, backgroundColor: phoneColors.raised }
               : undefined
           }
-          onPasteContext={({ value, text, selection }) => {
-            if (!editable()) return;
-            pinLead();
-            insertComposerDraftText(key, text, { text: value, ...selection });
-          }}
-        />
-      </View>
-      <View className="flex-row items-center justify-between gap-2">
-        <ComposerAttachmentButton
-          disabled={locked}
-          supportsFiles={Boolean(config?.environment.capabilities.fileAttachments)}
-          onPickMedia={actions.onPickDraftMedia}
-          onPickFiles={actions.onPickDraftFiles}
-        />
-        <Pressable
-          accessibilityRole="button"
-          disabled={locked}
-          onPress={() => {
-            Keyboard.dismiss();
-            setPicker(true);
-          }}
-          className="min-h-11 flex-1 justify-center"
         >
-          <AppText numberOfLines={1} className="text-primary">
-            {gt`Send to ${{ name: label }}`} ▾
-          </AppText>
-        </Pressable>
-        <Button
-          disabled={
-            !props.enabled ||
-            locked ||
-            Boolean(blocked) ||
-            !canSubmit ||
-            paste.pendingImages > 0 ||
-            paste.pendingText > 0
-          }
-          label={sending ? gt`Sending…` : draft.roomSend ? gt`Retry` : gt`Send`}
-          onPress={() => void submit()}
-        />
+          {phone ? attach : null}
+          <View className={phone ? "min-w-0 flex-1" : "rounded-xl bg-card-alt px-3"}>
+            <ComposerEditor
+              ref={input}
+              plainText
+              multiline
+              readOnly={locked}
+              value={draft.text}
+              selection={caret}
+              placeholder={gt`Message ${{ name: label }}`}
+              contentInsetVertical={editorInset}
+              textStyle={textStyle}
+              style={{ height: Math.ceil(editorHeight) + editorInset * 2 }}
+              onContentSizeChange={(size) => setContentHeight(size.height)}
+              readResetGeneration={readResetGeneration}
+              enterBehavior={
+                AsyncResult.isSuccess(preferences)
+                  ? preferences.value.composerEnterBehavior
+                  : undefined
+              }
+              onSubmit={() => void submit()}
+              onChangeText={(text) => {
+                if (!editable()) return;
+                if (text) pinLead();
+                setComposerDraftText(key, text);
+              }}
+              onSelectionChange={(range) =>
+                rememberComposerDraftSelection(key, getComposerDraftSnapshot(key).text, range)
+              }
+              onPasteImagesPending={paste.imagesPending}
+              onPasteImages={(uris) => {
+                if (editable()) void paste.pasteImages(uris);
+              }}
+              onPasteText={
+                config?.environment.capabilities.fileAttachments
+                  ? (event) => {
+                      if (!editable()) return;
+                      const finish = paste.beginTextPaste();
+                      void actions.onNativePasteText(event).then(finish, () => finish(false));
+                    }
+                  : undefined
+              }
+              onPasteContext={({ value, text, selection }) => {
+                if (!editable()) return;
+                pinLead();
+                insertComposerDraftText(key, text, { text: value, ...selection });
+              }}
+            />
+          </View>
+          {phone ? (
+            <PhoneComposerAction
+              accessibilityLabel={sendLabel}
+              icon={draft.roomSend && !sending ? "arrow.clockwise" : "arrow.up"}
+              disabled={sendDisabled}
+              onPress={() => void submit()}
+            />
+          ) : (
+            <View className="flex-row items-center justify-between gap-2">
+              {attach}
+              <Pressable
+                accessibilityRole="button"
+                disabled={locked}
+                onPress={openPicker}
+                className="min-h-11 flex-1 justify-center"
+              >
+                <AppText numberOfLines={1} className="text-primary">
+                  {gt`Send to ${{ name: label }}`} ▾
+                </AppText>
+              </Pressable>
+              <Button disabled={sendDisabled} label={sendLabel} onPress={() => void submit()} />
+            </View>
+          )}
+        </View>
       </View>
-      {picker || item ? (
+      <VideoPreviewModal source={video} onRequestClose={() => setVideo(null)} />
+      {phone ? (
+        <>
+          <RecipientSheet
+            open={picker}
+            seats={seats}
+            chosen={target}
+            hasAttachments={attachments}
+            onChoose={choose}
+            onClose={() => setPicker(false)}
+          />
+          <MessageSheet
+            open={props.item !== null}
+            text={body}
+            reply={replyTo}
+            process={process}
+            onCopy={copy}
+            onClose={props.dismiss}
+            onWrite={() => input.current?.focus()}
+          />
+        </>
+      ) : null}
+      {!phone && (picker || props.item) ? (
         <Sheet
           title={picker ? gt`Send to` : gt`Message actions`}
           open={!closing}
@@ -374,12 +507,7 @@ export function RoomChatComposer(props: {
                   }}
                   disabled={!canReplyToRoomSeat(s, attachments)}
                   className="flex-row items-center gap-2"
-                  onPress={() =>
-                    close(() => {
-                      if (s !== target || selection?.reply || blocked)
-                        setRoomSelection(key, { recipient: roomAddress(s) });
-                    })
-                  }
+                  onPress={() => close(() => choose(s))}
                 >
                   <SeatIdentity seat={s} hasAttachments={attachments} />
                   {s === target ? <AppText className="text-primary">✓</AppText> : null}
@@ -390,41 +518,27 @@ export function RoomChatComposer(props: {
                 <AppText numberOfLines={5} className="rounded-xl bg-card-alt p-3 text-foreground">
                   {body}
                 </AppText>
-                {reply && source && !locked ? (
+                {replyTo ? (
                   <Pressable
                     accessibilityRole="button"
                     onPress={() =>
                       close(() => {
-                        setRoomSelection(key, {
-                          ...selection,
-                          reply: { ...roomAddress(source), ...reply },
-                        });
+                        replyTo.run();
                         input.current?.focus();
                       })
                     }
                   >
                     <AppText className="text-base text-primary">{gt`Reply`}</AppText>
-                    <AppText className="text-foreground-muted">
-                      {source.role === "lead"
-                        ? gt`Group lead`
-                        : gt`Send directly to ${{ name: reply.name }} without waking the lead.`}
-                    </AppText>
+                    <AppText className="text-foreground-muted">{replyTo.detail}</AppText>
                   </Pressable>
                 ) : null}
                 {body ? (
-                  <Button
-                    tone="secondary"
-                    label={gt`Copy`}
-                    onPress={() => close(() => void Clipboard.setStringAsync(body))}
-                  />
+                  <Button tone="secondary" label={gt`Copy`} onPress={() => close(copy)} />
                 ) : null}
-                {source && item && item.type !== "system_line" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => close(() => props.process(source, item.sourceRunId))}
-                  >
+                {process ? (
+                  <Pressable accessibilityRole="button" onPress={() => close(process.run)}>
                     <AppText className="text-base text-primary">{gt`View process`}</AppText>
-                    <AppText className="text-foreground-muted">{gt`Open ${{ name: source.name || source.handle }}’s thread`}</AppText>
+                    <AppText className="text-foreground-muted">{process.detail}</AppText>
                   </Pressable>
                 ) : null}
               </>

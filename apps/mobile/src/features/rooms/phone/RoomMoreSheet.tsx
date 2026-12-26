@@ -1,0 +1,504 @@
+import { useAtomValue } from "@effect/atom-react";
+import { roomEntryTarget, selectRunningSeats } from "@t3tools/client-runtime/room-inbox";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  ProjectRoomSeatView,
+  ProjectRoomSnapshot,
+  ProjectRoomSummary,
+} from "@t3tools/contracts/room";
+import { useGT } from "gt-react-native";
+import { useRef, useState } from "react";
+import { View, type TextInputInstance } from "react-native";
+
+import { PhoneButton } from "../../../components/phone/PhoneButton";
+import { PhoneSheetWindow } from "../../../components/phone/PhoneSheetWindow";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { PhoneTextArea } from "../../../components/phone/PhoneTextArea";
+import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { SheetAction, SheetTitle } from "../../../components/phone/SheetAction";
+import { SheetList, SheetScroll, type SheetListRow } from "../../../components/phone/SheetList";
+import * as Dialog from "../../../components/ui/Dialog";
+import { SearchField } from "../../../components/ui/SearchField";
+import { roomsEnvironment } from "../../../state/rooms";
+import { formatEntryKindLabel } from "../RoomInboxSheet";
+import { formatWatermarkBadge, sortSeatsForOwner } from "../roomInboxModel";
+import { useAddSeat, useSeatWords } from "../RoomSeats";
+import { useRoomActions } from "../useRoomActions";
+
+type Page =
+  | { readonly kind: "more" | "members" | "whiteboard" | "add" | "updates" }
+  | { readonly kind: "member" | "handoff"; readonly seat: ProjectRoomSeatView };
+
+const MORE: Page = { kind: "more" };
+
+interface RoomMoreProps {
+  readonly environmentId: EnvironmentId;
+  readonly detail: ProjectRoomSnapshot | null;
+  readonly archivedRoom: ProjectRoomSummary | null;
+  readonly blocked: boolean;
+  readonly onClose: () => void;
+  readonly onOpenThread: (thread: ScopedThreadRef) => void;
+  /** Leads to the first request in the room. */
+  readonly onShowWaiting: () => void;
+}
+
+/** Everything a room offers besides talking, behind one button. */
+export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean }) {
+  const gt = useGT();
+  const [page, setPage] = useState<Page>(MORE);
+  const back: Page | null =
+    page.kind === "more"
+      ? null
+      : page.kind === "member"
+        ? { kind: "members" }
+        : page.kind === "handoff"
+          ? { kind: "member", seat: page.seat }
+          : MORE;
+  return (
+    <PhoneSheetWindow
+      open={props.open}
+      closesKeyboard
+      label={gt`This group`}
+      onClose={props.onClose}
+      {...(back ? { onBack: () => setPage(back) } : {})}
+      onClosed={() => setPage(MORE)}
+    >
+      <RoomMore {...props} page={page} onPage={setPage} />
+    </PhoneSheetWindow>
+  );
+}
+
+function RoomMore(
+  props: RoomMoreProps & { readonly page: Page; readonly onPage: (page: Page) => void },
+) {
+  const { detail, page } = props;
+  const actions = useRoomActions(props);
+  const openThread = (thread: ScopedThreadRef) => {
+    props.onClose();
+    props.onOpenThread(thread);
+  };
+  // The member as the room has it now, not as it was when its row was pressed.
+  const seat =
+    "seat" in page
+      ? (detail?.seats.find((item) => item.seatId === page.seat.seatId) ?? page.seat)
+      : null;
+  const shared = { ...props, actions, openThread };
+  if (detail === null) return <More {...shared} />;
+  const inRoom = { ...shared, detail };
+  switch (page.kind) {
+    case "more":
+      return <More {...shared} />;
+    case "members":
+      return <Members {...inRoom} />;
+    case "member":
+      return <Member {...inRoom} seat={seat!} />;
+    case "handoff":
+      return <Handoff {...inRoom} seat={seat!} />;
+    case "whiteboard":
+      return <Whiteboard {...inRoom} />;
+    case "add":
+      return <AddMember {...inRoom} />;
+    case "updates":
+      return <Updates {...inRoom} />;
+  }
+}
+
+type Shared = Parameters<typeof RoomMore>[0] & {
+  readonly actions: ReturnType<typeof useRoomActions>;
+  readonly openThread: (thread: ScopedThreadRef) => void;
+};
+type InRoom = Shared & { readonly detail: ProjectRoomSnapshot };
+
+function More(props: Shared) {
+  const gt = useGT();
+  const { actions, detail } = props;
+  const words = useSeatWords();
+  const mayAdd = useAtomValue(roomsEnvironment.addSeat.permissionAtom(props.environmentId));
+  const lead = detail?.seats.find(
+    (seat) =>
+      seat.role === "lead" &&
+      seat.environmentId === props.environmentId &&
+      seat.threadId === detail.room.leadThreadId,
+  );
+  const running = detail ? selectRunningSeats(detail.seats).length : 0;
+  const waiting = detail?.pendingRequests.length ?? 0;
+  const look: ReadonlyArray<SheetListRow> = detail
+    ? [
+        {
+          key: "members",
+          icon: "person.2",
+          title: gt`Members`,
+          detail: detail.seats.map((seat) => seat.name || seat.handle).join(", "),
+          opens: true,
+          onPress: () => props.onPage({ kind: "members" }),
+        },
+        {
+          key: "whiteboard",
+          icon: "doc.text",
+          title: gt`Whiteboard`,
+          detail: detail.room.whiteboard || gt`Empty`,
+          opens: true,
+          onPress: () => props.onPage({ kind: "whiteboard" }),
+        },
+        {
+          key: "waiting",
+          icon: "questionmark.circle.fill",
+          title: gt`Waiting for me`,
+          detail:
+            waiting === 0
+              ? gt({ context: "how many things wait for the user" })`Nothing`
+              : String(waiting),
+          disabled: waiting === 0,
+          onPress: () => {
+            props.onClose();
+            props.onShowWaiting();
+          },
+        },
+        {
+          key: "updates",
+          icon: "bell.badge",
+          title: gt`Updates & alerts`,
+          detail:
+            actions.unreadCount > 0
+              ? gt`${{ count: actions.unreadCount }} new`
+              : String(actions.summaryCards.length),
+          opens: true,
+          onPress: () => props.onPage({ kind: "updates" }),
+        },
+        ...(lead
+          ? [
+              {
+                key: "lead",
+                icon: "list.bullet.indent",
+                title: gt`What the lead is doing`,
+                detail: words.status(lead),
+                onPress: () => props.openThread(lead),
+              } as const,
+            ]
+          : []),
+      ]
+    : [];
+  const act: ReadonlyArray<SheetListRow> = actions.isArchived
+    ? [
+        {
+          key: "restore",
+          icon: "arrow.uturn.backward",
+          title: gt`Restore room`,
+          detail: gt`Archiving keeps all worktrees and threads intact. Restore to continue.`,
+          disabled: actions.busy,
+          onPress: () => void actions.setArchived(false),
+        },
+      ]
+    : detail
+      ? [
+          {
+            key: "add",
+            icon: "plus",
+            title: gt`Add a member`,
+            disabled: actions.busy || !mayAdd,
+            opens: true,
+            onPress: () => props.onPage({ kind: "add" }),
+          },
+          actions.isPaused
+            ? {
+                key: "resume",
+                icon: "play",
+                title: gt`Let everyone go on`,
+                detail:
+                  detail.room.pauseReason ??
+                  gt`New agent wakes and workflow starts are blocked until resumed.`,
+                disabled: actions.busy,
+                onPress: () => void actions.setPaused(false),
+              }
+            : {
+                key: "pause",
+                icon: "pause",
+                title: gt`Have everyone take a break`,
+                detail: gt`What runs now goes on, and nothing new starts.`,
+                disabled: actions.busy,
+                onPress: () => void actions.setPaused(true),
+              },
+          {
+            key: "stop",
+            icon: "stop.fill",
+            title: gt`Stop all work`,
+            danger: true,
+            disabled: actions.busy || running === 0,
+            onPress: () =>
+              void Dialog.confirm({
+                title: gt`Stop all work in this room?`,
+                confirmText: gt`Stop all work`,
+                destructive: true,
+                onConfirm: () => void actions.stopAll(),
+              }),
+          },
+          {
+            key: "archive",
+            icon: "archivebox",
+            title: gt`Archive this group`,
+            danger: true,
+            disabled: actions.busy,
+            onPress: () =>
+              void Dialog.confirm({
+                title: gt`Archive this group?`,
+                message: gt`All worktrees and conversations stay, and you can restore it later.`,
+                confirmText: gt({ context: "button, puts a group chat into the archive" })`Archive`,
+                destructive: true,
+                onConfirm: () => void actions.setArchived(true),
+              }),
+          },
+        ]
+      : [];
+  return (
+    <>
+      <SheetTitle>{actions.room?.title ?? gt`This group`}</SheetTitle>
+      <SheetScroll>
+        <View style={{ gap: 14 }}>
+          {look.length > 0 ? <SheetList rows={look} /> : null}
+          {act.length > 0 ? <SheetList rows={act} /> : null}
+        </View>
+      </SheetScroll>
+    </>
+  );
+}
+
+function Members(props: InRoom) {
+  const gt = useGT();
+  const words = useSeatWords();
+  return (
+    <>
+      <SheetTitle>{gt`Members`}</SheetTitle>
+      <SheetScroll>
+        <SheetList
+          rows={sortSeatsForOwner(props.detail.seats).map((seat) => ({
+            key: seat.seatId,
+            title: [seat.name || seat.handle, seat.role === "lead" ? gt`Group lead` : null]
+              .filter(Boolean)
+              .join(" · "),
+            detail: `${words.status(seat)} · ${words.place(seat)}`,
+            opens: true,
+            onPress: () => props.onPage({ kind: "member", seat }),
+          }))}
+        />
+      </SheetScroll>
+    </>
+  );
+}
+
+function Member(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const words = useSeatWords();
+  const { seat } = props;
+  const watermark = formatWatermarkBadge(seat.contextWatermark);
+  const level = seat.contextWatermark?.level ?? "ok";
+  const facts = [
+    words.status(seat),
+    words.place(seat),
+    seat.workspaceMode === "worktree"
+      ? gt`Worktree`
+      : seat.workspaceMode === "local"
+        ? gt`Local`
+        : gt`Read-only`,
+  ];
+  return (
+    <>
+      <SheetTitle>{seat.name || seat.handle}</SheetTitle>
+      <View style={{ gap: 3, marginHorizontal: 6, marginBottom: 14 }}>
+        <PhoneText size={14} color={colors.text}>
+          {seat.responsibility || seat.threadTitle}
+        </PhoneText>
+        <PhoneText size={13} color={colors.textMuted}>
+          {facts.join(" · ")}
+        </PhoneText>
+        {watermark === null ? null : (
+          <PhoneText
+            size={13}
+            weight={level === "ok" ? "regular" : "bold"}
+            color={level === "urgent" ? colors.danger : colors.textMuted}
+          >
+            {`${gt`Context level`} ${watermark}`}
+          </PhoneText>
+        )}
+      </View>
+      <SheetList
+        rows={[
+          {
+            key: "open",
+            icon: "bubble.left",
+            title: gt`See what it is doing`,
+            onPress: () => props.openThread(seat),
+          },
+          {
+            key: "handoff",
+            icon: "arrow.triangle.2.circlepath",
+            title: gt`Hand off to a fresh context`,
+            detail: gt`Start a fresh context on the same seat thread while keeping role, branch, and permissions.`,
+            disabled:
+              props.actions.busy ||
+              props.actions.isArchived ||
+              seat.environmentStatus === "offline",
+            opens: true,
+            onPress: () => props.onPage({ kind: "handoff", seat }),
+          },
+        ]}
+      />
+    </>
+  );
+}
+
+function Handoff(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
+  const gt = useGT();
+  const { actions, seat } = props;
+  const [mode, setMode] = useState<"handoff" | "clean">("handoff");
+  const [note, setNote] = useState("");
+  return (
+    <>
+      <SheetTitle>{gt`Hand off ${{ name: seat.name || seat.handle }}`}</SheetTitle>
+      <View style={{ marginBottom: 12 }}>
+        <SheetList
+          rows={[
+            {
+              key: "handoff",
+              title: gt`Handoff card`,
+              selected: mode === "handoff",
+              onPress: () => setMode("handoff"),
+            },
+            {
+              key: "clean",
+              title: gt`Clean start`,
+              selected: mode === "clean",
+              onPress: () => setMode("clean"),
+            },
+          ]}
+        />
+      </View>
+      <PhoneTextArea
+        value={note}
+        placeholder={gt`Optional handoff note`}
+        accessibilityLabel={gt`Optional handoff note`}
+        onChangeText={setNote}
+      />
+      <SheetAction
+        label={gt`Confirm handoff`}
+        disabled={actions.busy}
+        onPress={() =>
+          void actions.handOff(seat.seatId, mode, note).then((handed) => {
+            if (handed) props.onClose();
+          })
+        }
+      />
+    </>
+  );
+}
+
+function Whiteboard(props: InRoom) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  return (
+    <>
+      <SheetTitle>{gt`Whiteboard`}</SheetTitle>
+      <SheetScroll>
+        <View style={{ padding: 16, backgroundColor: colors.card }}>
+          <PhoneText selectable size={15} color={colors.text}>
+            {props.detail.room.whiteboard || gt`Empty`}
+          </PhoneText>
+        </View>
+      </SheetScroll>
+    </>
+  );
+}
+
+function AddMember(props: InRoom) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const input = useRef<TextInputInstance>(null);
+  const adding = useAddSeat({
+    detail: props.detail,
+    host: props.environmentId,
+    close: () => props.onPage({ kind: "members" }),
+  });
+  return (
+    <>
+      <SheetTitle>{gt`Add a member`}</SheetTitle>
+      <View style={{ flexDirection: "row", marginBottom: 12 }}>
+        <SearchField
+          autoFocus={false}
+          inputRef={input}
+          accessibilityLabel={gt`Search threads`}
+          clearAccessibilityLabel={gt`Clear search`}
+          placeholder={gt`Search threads`}
+          value={adding.query}
+          onChangeText={adding.search}
+        />
+      </View>
+      <SheetScroll>
+        <SheetList
+          rows={adding.rows.map((row) => ({
+            key: JSON.stringify([row.environmentId, row.threadId]),
+            title: row.title,
+            detail: `${row.project} · ${row.machine}`,
+            disabled: adding.disabled || props.blocked,
+            onPress: () => adding.choose(row),
+          }))}
+        />
+        {adding.rows.length === 0 ? (
+          <PhoneText size={14} color={colors.textMuted} style={{ margin: 12 }}>
+            {gt`No matching threads`}
+          </PhoneText>
+        ) : null}
+        {adding.showMore ? (
+          <View style={{ marginTop: 10 }}>
+            <PhoneButton label={gt`Show more`} onPress={adding.showMore} />
+          </View>
+        ) : null}
+      </SheetScroll>
+    </>
+  );
+}
+
+function Updates(props: InRoom) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const { actions, detail } = props;
+  return (
+    <>
+      <SheetTitle>{gt`Updates & alerts`}</SheetTitle>
+      {actions.unreadCount > 0 ? (
+        <View style={{ marginBottom: 10 }}>
+          <PhoneButton
+            label={`${gt`Mark all read`} (${actions.unreadCount})`}
+            disabled={actions.busy}
+            onPress={() => void actions.markRead()}
+          />
+        </View>
+      ) : null}
+      <SheetScroll>
+        {actions.summaryCards.length === 0 ? (
+          <PhoneText size={14} color={colors.textMuted} style={{ margin: 12 }}>
+            {gt`No updates yet.`}
+          </PhoneText>
+        ) : (
+          <SheetList
+            rows={actions.summaryCards.map((entry) => {
+              const target = roomEntryTarget(entry, detail.seats);
+              return {
+                key: entry.id,
+                title: entry.text,
+                detail: `@${entry.fromHandle} · ${formatEntryKindLabel(entry.kind, gt)}`,
+                ...(entry.seq > detail.room.ownerLastReadSeq
+                  ? { icon: "circle.fill" as const, iconColor: colors.primary }
+                  : {}),
+                disabled: target === undefined,
+                onPress: () => {
+                  if (target) props.openThread(target);
+                },
+              };
+            })}
+          />
+        )}
+      </SheetScroll>
+    </>
+  );
+}

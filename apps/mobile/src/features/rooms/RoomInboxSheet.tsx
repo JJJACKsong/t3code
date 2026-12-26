@@ -1,22 +1,13 @@
 import { AddRoomSeat, SeatIdentity } from "./RoomSeats";
-import {
-  roomStopFailures,
-  roomEntryTarget,
-  roomRequestKey,
-} from "@t3tools/client-runtime/room-inbox";
+import { roomEntryTarget, roomRequestKey } from "@t3tools/client-runtime/room-inbox";
 import { PendingRoomRequestItem, type useRoomApprovals } from "./PendingRoomRequestItem";
 
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProjectRoomEntry,
   ProjectRoomSeatView,
   ProjectRoomSnapshot,
   ProjectRoomSummary,
-  RoomSeatId,
 } from "@t3tools/contracts/room";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -28,18 +19,11 @@ import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
-import { roomsEnvironment } from "../../state/rooms";
 
-import { useAtomCommand } from "../../state/use-atom-command";
+import { formatWatermarkBadge, sortSeatsForOwner } from "./roomInboxModel";
+import { useRoomActions } from "./useRoomActions";
 
-import {
-  countOwnerUnreadSummaries,
-  formatWatermarkBadge,
-  selectTurnSummaryCards,
-  sortRoomSeatsByPriority,
-} from "./roomInboxModel";
-
-function formatEntryKindLabel(
+export function formatEntryKindLabel(
   kind: ProjectRoomEntry["kind"],
   gt: ReturnType<typeof useGT>,
 ): string {
@@ -168,39 +152,17 @@ export function RoomInboxSheet(props: {
   }) => void;
 }) {
   const gt = useGT();
-  const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: false });
-  const stopRoom = useAtomCommand(roomsEnvironment.stopRoom, { reportFailure: false });
-  const archiveRoom = useAtomCommand(roomsEnvironment.archiveRoom, { reportFailure: false });
-  const pauseRoom = useAtomCommand(roomsEnvironment.pauseRoom, { reportFailure: false });
-  const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: false });
-  const handoffSeat = useAtomCommand(roomsEnvironment.handoffSeat, { reportFailure: false });
-
   const [expanded, setExpanded] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const busy = busyAction !== null || props.blocked;
+  const actions = useRoomActions(props);
+  const { busy, isArchived, isPaused, room: activeRoom, summaryCards, unreadCount } = actions;
   const [handoffTarget, setHandoffTarget] = useState<ProjectRoomSeatView | null>(null);
   const [handoffNote, setHandoffNote] = useState("");
   const [handoffMode, setHandoffMode] = useState<"handoff" | "clean">("handoff");
 
   const detail = props.detail;
   const { approvals } = props;
-  const archivedRoom = props.archivedRoom;
-  const activeRoom = detail?.room ?? archivedRoom?.room ?? null;
-  const isArchived = detail !== null ? detail.room.archivedAt !== null : archivedRoom !== null;
-  const isPaused = detail !== null && detail.room.pausedAt != null;
-
-  const rank = (s: ProjectRoomSeatView) =>
-    s.pendingRequestCount || s.state === "waiting_owner"
-      ? 0
-      : s.state === "working" || s.state === "cooking"
-        ? 1
-        : 2;
-  const sortedSeats =
-    detail !== null ? sortRoomSeatsByPriority(detail.seats).sort((a, b) => rank(a) - rank(b)) : [];
-  const summaryCards = detail !== null ? selectTurnSummaryCards(detail.entries, 50) : [];
-  const unreadCount =
-    detail !== null ? countOwnerUnreadSummaries(summaryCards, detail.room.ownerLastReadSeq) : 0;
+  const sortedSeats = detail !== null ? sortSeatsForOwner(detail.seats) : [];
 
   const runOpenThread = (target: {
     readonly environmentId: EnvironmentId;
@@ -210,117 +172,8 @@ export function RoomInboxSheet(props: {
     props.onOpenThread(target);
   };
 
-  const handleMarkRead = async () => {
-    if (detail === null || busy) return;
-    const latestSeq = summaryCards.reduce((max, entry) => Math.max(max, entry.seq), 0);
-    if (latestSeq <= detail.room.ownerLastReadSeq) return;
-    setBusyAction("mark-read");
-    const result = await markOwnerRead({
-      environmentId: props.environmentId,
-      input: { roomId: detail.room.id, seq: latestSeq },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      Dialog.alert(
-        gt`Action failed`,
-        failure instanceof Error ? failure.message : gt`Failed to mark read.`,
-      );
-    }
-    setBusyAction(null);
-  };
-
-  const handleTogglePause = async (paused: boolean) => {
-    if (detail === null || busy) return;
-    setBusyAction(paused ? "pause" : "resume");
-    const result = paused
-      ? await pauseRoom({ environmentId: props.environmentId, input: { roomId: detail.room.id } })
-      : await resumeRoom({ environmentId: props.environmentId, input: { roomId: detail.room.id } });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      Dialog.alert(
-        paused ? gt`Pause failed` : gt`Resume failed`,
-        failure instanceof Error ? failure.message : gt`Please try again.`,
-      );
-    }
-    setBusyAction(null);
-  };
-
-  const handleToggleArchive = async (archived: boolean) => {
-    if (activeRoom === null || busy) return;
-    setBusyAction(archived ? "archive" : "restore");
-    const result = await archiveRoom({
-      environmentId: props.environmentId,
-      input: { roomId: activeRoom.id, archived },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      Dialog.alert(
-        archived ? gt`Archive failed` : gt`Restore failed`,
-        failure instanceof Error ? failure.message : gt`Please try again.`,
-      );
-    }
-    setBusyAction(null);
-  };
-
-  const handleStopRoom = async () => {
-    if (detail === null || busy) return;
-    setBusyAction("stop");
-    const result = await stopRoom({
-      environmentId: props.environmentId,
-      input: { roomId: detail.room.id },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      Dialog.alert(
-        gt`Stop failed`,
-        failure instanceof Error ? failure.message : gt`Please try again.`,
-      );
-    } else if (
-      result._tag === "Success" &&
-      (result.value.allStopped === false || roomStopFailures(result.value.results ?? []).length > 0)
-    ) {
-      const failed = roomStopFailures(result.value.results ?? []).join(", ");
-      Dialog.alert(
-        gt`Some room seats failed to stop`,
-        failed.length > 0 ? failed : gt`Please check the remote seat status.`,
-      );
-    }
-    setBusyAction(null);
-  };
-
-  const handleConfirmHandoff = async (seatId: RoomSeatId) => {
-    if (detail === null || busy) return;
-    setBusyAction(`handoff:${seatId}`);
-    const note = handoffNote.trim();
-    const result = await handoffSeat({
-      environmentId: props.environmentId,
-      input: {
-        roomId: detail.room.id,
-        seatId,
-        contextMode: handoffMode,
-        ...(note.length > 0 ? { note } : {}),
-      },
-    });
-    setBusyAction(null);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      Dialog.alert(
-        gt`Handoff failed`,
-        failure instanceof Error
-          ? failure.message
-          : gt`Could not start a fresh context. The current generation was kept.`,
-      );
-      return;
-    }
-    if (result._tag === "Success") {
-      const status = result.value.status;
-      if (status === "queued" || status === "started") {
-        Dialog.alert(
-          status === "queued" ? gt`Handoff queued` : gt`Handoff started`,
-          gt`The new context generation will be committed once the run completes.`,
-        );
-      }
-    }
+  const confirmHandoff = async (seat: ProjectRoomSeatView) => {
+    if (!(await actions.handOff(seat.seatId, handoffMode, handoffNote))) return;
     setHandoffTarget(null);
     setHandoffNote("");
     setHandoffMode("handoff");
@@ -395,7 +248,7 @@ export function RoomInboxSheet(props: {
                       accessibilityRole="button"
                       disabled={busy}
                       testID="mobile-room-restore-button"
-                      onPress={() => void handleToggleArchive(false)}
+                      onPress={() => void actions.setArchived(false)}
                       className="self-start rounded-full bg-primary px-3 py-1.5 active:opacity-80"
                     >
                       <AppText className="text-xs font-t3-semibold text-primary-foreground">
@@ -421,7 +274,7 @@ export function RoomInboxSheet(props: {
                       accessibilityRole="button"
                       disabled={busy}
                       testID="mobile-room-resume-button"
-                      onPress={() => void handleTogglePause(false)}
+                      onPress={() => void actions.setPaused(false)}
                       className="self-start rounded-full bg-primary px-3 py-1.5 active:opacity-80"
                     >
                       <AppText className="text-xs font-t3-semibold text-primary-foreground">
@@ -480,7 +333,7 @@ export function RoomInboxSheet(props: {
                       <Pressable
                         accessibilityRole="button"
                         disabled={busy}
-                        onPress={() => void handleConfirmHandoff(handoffTarget.seatId)}
+                        onPress={() => void confirmHandoff(handoffTarget)}
                         className="rounded-full bg-primary px-3 py-1.5 active:opacity-80"
                       >
                         <AppText className="text-xs font-t3-semibold text-primary-foreground">
@@ -533,7 +386,7 @@ export function RoomInboxSheet(props: {
                           accessibilityRole="button"
                           disabled={busy}
                           testID="mobile-room-pause-toggle"
-                          onPress={() => void handleTogglePause(!isPaused)}
+                          onPress={() => void actions.setPaused(!isPaused)}
                           hitSlop={6}
                         >
                           <AppText className="text-xs font-t3-medium text-primary">
@@ -568,7 +421,7 @@ export function RoomInboxSheet(props: {
                           title: gt`Stop all work in this room?`,
                           confirmText: gt`Stop all work`,
                           destructive: true,
-                          onConfirm: () => void handleStopRoom(),
+                          onConfirm: () => void actions.stopAll(),
                         })
                       }
                       className="flex-1 items-center rounded-xl border border-danger-border bg-danger px-3 py-2.5 active:opacity-80"
@@ -580,7 +433,7 @@ export function RoomInboxSheet(props: {
                     <Pressable
                       accessibilityRole="button"
                       disabled={busy}
-                      onPress={() => void handleToggleArchive(true)}
+                      onPress={() => void actions.setArchived(true)}
                       className="flex-1 items-center rounded-xl border border-border-subtle bg-card px-3 py-2.5 active:opacity-80"
                     >
                       <AppText className="text-xs font-t3-semibold text-foreground">
@@ -600,7 +453,7 @@ export function RoomInboxSheet(props: {
                           accessibilityRole="button"
                           disabled={busy}
                           testID="mobile-room-mark-read-button"
-                          onPress={() => void handleMarkRead()}
+                          onPress={() => void actions.markRead()}
                           hitSlop={6}
                         >
                           <AppText className="text-xs font-t3-medium text-primary">
