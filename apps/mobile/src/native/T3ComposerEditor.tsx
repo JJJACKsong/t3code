@@ -21,6 +21,7 @@ export function ComposerEditor({
   placeholderHint: _placeholderHint,
   enterBehavior: _enterBehavior,
   readResetGeneration: _readResetGeneration,
+  plainText: _plainText,
   readOnly = false,
   onContentSizeChange,
   ...props

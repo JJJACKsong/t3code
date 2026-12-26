@@ -4,11 +4,9 @@ import {
   formatWatermarkBadge,
   projectRoomTimeline,
   projectSidebarRoomGrouping,
-  resolveRoomDirectSendTarget,
   selectAttentionSeats,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
-  type DirectSendTarget,
   type RoomTimelineBubbleItem,
   type RoomTimelineItem,
   type RoomTimelineSystemItem,
@@ -22,11 +20,9 @@ export {
   formatWatermarkBadge,
   projectRoomTimeline,
   projectSidebarRoomGrouping,
-  resolveRoomDirectSendTarget,
   selectAttentionSeats,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
-  type DirectSendTarget,
   type RoomTimelineBubbleItem,
   type RoomTimelineItem,
   type RoomTimelineSystemItem,
@@ -80,12 +76,4 @@ export function buildMobileRoomPillModel(input: {
     pendingCount: 0,
     hasAttention: false,
   };
-}
-
-export function formatMobileRecipientBadge(target: DirectSendTarget): string {
-  const handle = `@${target.name || target.handle}`;
-  if (target.isRemote && target.environmentLabel) {
-    return `${handle} · ${target.environmentLabel}`;
-  }
-  return handle;
 }

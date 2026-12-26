@@ -1,4 +1,3 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSnapshot, ProjectRoomSummary } from "@t3tools/contracts/room";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -7,8 +6,7 @@ import { AppText } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { buildMobileRoomPillModel } from "./roomInboxModel";
 
-export function RoomHeaderPill(props: {
-  readonly environmentId: EnvironmentId;
+export function ThreadRoomLink(props: {
   readonly detail: ProjectRoomSnapshot | null;
   readonly archivedRoom: ProjectRoomSummary | null;
   readonly onPress: () => void;
@@ -24,11 +22,9 @@ export function RoomHeaderPill(props: {
 
   return (
     <Pressable
-      testID="mobile-room-header-pill"
+      testID="mobile-thread-room-link"
       accessibilityRole="button"
-      accessibilityLabel={
-        model.isArchived ? gt`Archived project room` : gt`Open project room inbox`
-      }
+      accessibilityLabel={model.isArchived ? gt`Archived project room` : gt`Group chat`}
       onPress={props.onPress}
       hitSlop={6}
       className={cn(
@@ -42,7 +38,7 @@ export function RoomHeaderPill(props: {
     >
       {model.hasAttention ? <View className="size-1.5 rounded-full bg-warning-foreground" /> : null}
       <AppText numberOfLines={1} className="text-xs font-t3-medium text-foreground tabular-nums">
-        {model.isArchived ? gt`Archived room` : `${gt`Room`} · ${model.seatCount}`}
+        {model.isArchived ? gt`Archived room` : `${gt`Group chat`} · ${model.seatCount} ›`}
       </AppText>
       {badgeCount > 0 ? (
         <View

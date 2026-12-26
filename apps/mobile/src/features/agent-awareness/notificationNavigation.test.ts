@@ -2,6 +2,12 @@ import type { NotificationResponse } from "expo-notifications";
 import * as Notifications from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+
+import { appAtomRegistry } from "../../state/atom-registry";
+import { notificationRooms } from "../../state/rooms";
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { installAgentNotificationNavigation } from "./notificationNavigation";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
@@ -28,6 +34,19 @@ vi.mock("../../lib/rootNavigation", () => ({
 vi.mock("../../native/androidLaunchIntent", () => ({
   consumeAndroidLaunchIntent: vi.fn(),
 }));
+const roomList = vi.hoisted(() => ({ atom: null as unknown }));
+vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+  createEnvironmentRpcCommand: () => ({}),
+  createEnvironmentRpcQueryAtomFamily: () => () => roomList.atom,
+  createEnvironmentRpcSubscriptionAtomFamily: () => () => roomList.atom,
+}));
+vi.mock("../../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+vi.mock("../../state/server", () => ({ environmentServerConfigsAtom: {} }));
+vi.mock("../../state/presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const connected = Atom.make("connected");
+  return { environmentPresentations: { connectionPhaseAtom: () => connected } };
+});
 vi.mock("./androidNotifications", () => ({ setAndroidThreadOnScreen: vi.fn() }));
 
 function responseWithData(data: Record<string, unknown>, identifier = "notification-1") {
@@ -247,4 +266,13 @@ it("falls back to the thread when room lookup never completes", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+it("opens the group chat when the room list fails once and then recovers", async () => {
+  const rooms = Atom.make<AsyncResult.AsyncResult<unknown, Error>>(AsyncResult.initial(true));
+  roomList.atom = rooms;
+  const result = resolveRoomNotification("/threads/env/lead", notificationRooms);
+  appAtomRegistry.set(rooms, AsyncResult.failure(Cause.fail(new Error("offline"))));
+  const group = { leadThreadId: "lead", room: { id: "r", archivedAt: null } };
+  appAtomRegistry.set(rooms, AsyncResult.success({ rooms: [group] }));
+  expect(await result).toBe("/rooms/env/r");
 });

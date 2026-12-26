@@ -1,13 +1,9 @@
-import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
-import { AppText } from "../../components/ui/AppText";
 import {
-  roomAttachmentState,
-  roomTransferMessage,
-  roomAttachmentLimitMessage,
-  roomAttachmentFailure,
   roomProcessHistoryStep,
+  roomChatKey,
+  roomDestination,
 } from "@t3tools/client-runtime/room-inbox";
-import { useRoomApprovals } from "../rooms/PendingRoomRequestItem";
+import { ThreadRoomLink } from "../rooms/ThreadRoomLink";
 import { recordCrashBreadcrumb } from "../../lib/fatalCrashGuard";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
@@ -41,7 +37,12 @@ import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
-import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import {
+  StackActions,
+  useFocusEffect,
+  useIsFocused,
+  useNavigation,
+} from "@react-navigation/native";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useAppActive } from "../../lib/appState";
 import {
@@ -88,7 +89,6 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
-import type { RoomSeatId } from "@t3tools/contracts/room";
 
 import {
   appendCodexArtifactTemplateUsePrompt,
@@ -178,17 +178,14 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   captureComposerDraftInsertion,
   getComposerDraftSnapshot,
-  sendRoomDraft,
-  usePendingRoomSend,
-  updateRoomSend,
+  hasRoomDraftContent,
+  legacyRoomRecipient,
+  redirectLegacyRoomDraft,
   setFreshSessionPending,
   insertComposerDraftText,
 } from "../../state/use-composer-drafts";
 import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
-import { RoomComposerBar } from "../rooms/RoomComposerBar";
-import { RoomInboxSheet } from "../rooms/RoomInboxSheet";
-import { resolveRoomDirectSendTarget } from "../rooms/roomInboxModel";
 
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
@@ -623,35 +620,18 @@ function ThreadDetailBody(
   );
   const roomDetail = roomSubscription.data?.detail ?? null;
   const archivedRoom = roomSubscription.data?.archivedRoom ?? null;
-  const roomApprovals = useRoomApprovals(roomDetail?.pendingRequests ?? []);
-  const roomSeats = roomDetail?.seats ?? [];
-  const [roomInboxOpen, setRoomInboxOpen] = useState(false);
-  const pendingRoomSend = usePendingRoomSend(props.composerDraftKey);
-  const [roomSelection, setRoomSelection] = useState<{
-    key: string | null;
-    seatId: RoomSeatId | null;
-  } | null>(null);
-  const selectedRoomSeatId =
-    roomSelection?.key === props.composerDraftKey
-      ? roomSelection.seatId
-      : (pendingRoomSend?.seatId ?? null);
-  const sendRoomSeat = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
-  const activeRoomTarget =
-    !props.draftMode && roomDetail !== null && (roomSeats.length > 1 || selectedRoomSeatId !== null)
-      ? resolveRoomDirectSendTarget({
-          activeThreadId: props.selectedThread.id,
-          activeEnvironmentId: props.environmentId,
-          seats: roomSeats,
-          selectedSeatId: selectedRoomSeatId,
-        })
-      : null;
-  const [transfer, setTransfer] = useState<string | null>(null);
-  const roomActions = useComposerAttachmentActions({
-    room: true,
-    draftKey: props.composerDraftKey,
-    serverConfig: props.serverConfig,
-    locked: transfer !== null,
-  });
+  const room = roomDetail?.room ?? archivedRoom?.room;
+  const openRoom = () => {
+    if (!room) return;
+    Keyboard.dismiss();
+    navigation.dispatch(
+      StackActions.push("RoomChat", {
+        environmentId: props.environmentId,
+        roomId: room.id,
+        title: room.title,
+      }),
+    );
+  };
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
   const devicePreviewCount = useThreadDevicePreviewCount({
@@ -1702,76 +1682,64 @@ function ThreadDetailBody(
     recordCrashBreadcrumb("send:start");
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
-    if (
-      selectedRoomSeatId !== null &&
-      (activeRoomTarget === null ||
-        (pendingRoomSend?.seatId === selectedRoomSeatId &&
-          pendingRoomSend.roomId !== roomDetail?.room.id))
-    ) {
-      Dialog.alert(
-        gt`Direct send failed`,
-        roomDetail && !activeRoomTarget
-          ? messages(roomAttachmentFailure({ attachmentFailure: "removed" }))
-          : gt`Could not deliver to the target seat. Your draft was kept.`,
-      );
-      return null;
-    }
-    if (
-      activeRoomTarget !== null &&
-      activeRoomTarget.isRedirected &&
-      roomDetail !== null &&
-      props.composerDraftKey !== null
-    ) {
-      const draft = getComposerDraftSnapshot(props.composerDraftKey);
-      const state = roomAttachmentState(draft.attachments, props.environmentId);
-      if (state !== "ready") {
+    const key = props.composerDraftKey;
+    if (key) {
+      const draft = getComposerDraftSnapshot(key);
+      const recipient = legacyRoomRecipient(draft);
+      if (recipient !== undefined) {
+        const seat = draft.roomSelection
+          ? roomDestination(roomDetail?.seats ?? [], undefined, draft.roomSelection)
+          : roomDetail?.seats.find((s) => s.seatId === recipient);
+        const name = seat?.name || seat?.handle || draft.roomSelection?.reply?.name;
+        const openRoomId =
+          roomDetail && !roomDetail.room.archivedAt ? roomDetail.room.id : undefined;
+        const destination =
+          openRoomId && (!draft.roomSend || draft.roomSend.roomId === openRoomId)
+            ? roomChatKey(props.environmentId, openRoomId)
+            : null;
         Dialog.alert(
-          gt`Direct send failed`,
-          state === "limit"
-            ? messages(roomAttachmentLimitMessage)
-            : gt`Wait for attachments to finish uploading, or remove failed uploads.`,
-        );
-        return null;
-      }
-      if (!draft.attachments.length && activeRoomTarget.environmentStatus === "offline") {
-        Dialog.alert(
-          gt`Remote seat offline`,
-          gt`The target machine is offline. Your draft was kept.`,
-        );
-        return null;
-      }
-      const trimmed = draft.text.trim();
-      if (!trimmed && !draft.attachments.length) return null;
-      if (draft.attachments.length) setTransfer(activeRoomTarget.name || activeRoomTarget.handle);
-      await sendRoomDraft(
-        props.composerDraftKey,
-        roomDetail.room.id,
-        activeRoomTarget.seatId,
-        async (attempt) => {
-          const result = await sendRoomSeat({
-            environmentId: props.environmentId,
-            input: {
-              roomId: roomDetail.room.id,
-              seatId: attempt.seatId,
-              text: attempt.text,
-              attachments: attempt.payload,
-              clientRequestId: attempt.id,
+          gt`Where should this draft go?`,
+          name
+            ? gt`You wrote this draft for ${{ name }} in the group chat. Group messages are now sent from the group chat page.`
+            : gt`You wrote this draft for the group chat. Group messages are now sent from the group chat page.`,
+          [
+            { text: gt`Cancel`, style: "cancel" },
+            ...(destination
+              ? [
+                  {
+                    text: gt`Move to group chat`,
+                    onPress: () => {
+                      if (scope.aborted) return;
+                      if (redirectLegacyRoomDraft(key, draft, destination, seat)) {
+                        openRoom();
+                        return;
+                      }
+                      if (!hasRoomDraftContent(getComposerDraftSnapshot(destination))) {
+                        Dialog.alert(
+                          gt`Could not move this draft`,
+                          gt`The recipient is no longer in the group chat. Your draft was kept.`,
+                        );
+                        return;
+                      }
+                      Dialog.alert(
+                        gt`The group chat already has a draft`,
+                        gt`Both drafts are safe. Send or clear the group chat draft, then return here to move this draft.`,
+                      );
+                      openRoom();
+                    },
+                  },
+                ]
+              : []),
+            {
+              text: gt`Keep in this thread`,
+              onPress: () => {
+                if (!scope.aborted) redirectLegacyRoomDraft(key, draft, null);
+              },
             },
-          });
-          if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-          if (!result.value.delivered) throw new Error("Missing room delivery receipt");
-        },
-      )
-        .catch((error) => {
-          Dialog.alert(
-            draft.attachments.length ? "@" + activeRoomTarget.handle : gt`Direct send failed`,
-            draft.attachments.length
-              ? messages(roomAttachmentFailure(error))
-              : gt`Could not deliver to the target seat. Your draft was kept.`,
-          );
-        })
-        .finally(() => setTransfer(null));
-      return null;
+          ],
+        );
+        return null;
+      }
     }
     const hasUserMessage =
       selectedThreadFeed !== undefined
@@ -2498,34 +2466,14 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {!props.draftMode ? (
-                        <>
-                          <AppText className={transfer ? "text-center text-primary" : "hidden"}>
-                            {transfer ? messages(roomTransferMessage(transfer)) : null}
-                          </AppText>
-                          <RoomComposerBar
-                            draftKey={props.composerDraftKey}
-                            environmentId={props.environmentId}
-                            activeThreadId={props.selectedThread.id}
+                      {room ? (
+                        <View className="px-4 pb-1.5">
+                          <ThreadRoomLink
                             detail={roomDetail}
                             archivedRoom={archivedRoom}
-                            seats={roomSeats}
-                            selectedSeatId={selectedRoomSeatId}
-                            onSelectSeatId={(seatId) => {
-                              if (
-                                props.composerDraftKey &&
-                                pendingRoomSend &&
-                                seatId !== pendingRoomSend.seatId
-                              )
-                                updateRoomSend(props.composerDraftKey, pendingRoomSend.id);
-                              setRoomSelection({ key: props.composerDraftKey, seatId });
-                            }}
-                            onOpenInbox={() => {
-                              Keyboard.dismiss();
-                              setRoomInboxOpen(true);
-                            }}
+                            onPress={openRoom}
                           />
-                        </>
+                        </View>
                       ) : null}
                       {!props.draftMode ? (
                         <ThreadContextWindowPill
@@ -2621,26 +2569,10 @@ function ThreadDetailBody(
                         rowRef={composerRowRef}
                         rowHeight={composerRowHeight}
                         onChangeDraftMessage={props.onChangeDraftMessage}
-                        onPickDraftMedia={
-                          activeRoomTarget?.isRedirected
-                            ? roomActions.onPickDraftMedia
-                            : props.onPickDraftMedia
-                        }
-                        onPickDraftFiles={
-                          activeRoomTarget?.isRedirected
-                            ? roomActions.onPickDraftFiles
-                            : props.onPickDraftFiles
-                        }
-                        onNativePasteImages={
-                          activeRoomTarget?.isRedirected
-                            ? roomActions.onNativePasteImages
-                            : props.onNativePasteImages
-                        }
-                        onNativePasteText={
-                          activeRoomTarget?.isRedirected
-                            ? roomActions.onNativePasteText
-                            : props.onNativePasteText
-                        }
+                        onPickDraftMedia={props.onPickDraftMedia}
+                        onPickDraftFiles={props.onPickDraftFiles}
+                        onNativePasteImages={props.onNativePasteImages}
+                        onNativePasteText={props.onNativePasteText}
                         onRemoveDraftImage={props.onRemoveDraftImage}
                         onStopThread={props.onStopThread}
                         onResumeQueue={props.onResumeQueue}
@@ -2665,20 +2597,6 @@ function ThreadDetailBody(
           onClose={() => setGoalSheetThreadKey(null)}
           {...(canResumeGoal ? { onResume: () => void runGoalCommand("/goal resume") } : {})}
           {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
-        />
-      ) : null}
-      {roomInboxOpen && (roomDetail !== null || archivedRoom !== null) ? (
-        <RoomInboxSheet
-          approvals={roomApprovals}
-          visible={roomInboxOpen}
-          environmentId={props.environmentId}
-          threadId={props.selectedThread.id}
-          detail={roomDetail}
-          archivedRoom={archivedRoom}
-          onClose={() => setRoomInboxOpen(false)}
-          onOpenThread={(target) => {
-            openLinkedThread(target);
-          }}
         />
       ) : null}
     </View>
