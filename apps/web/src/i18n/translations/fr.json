@@ -13730,5 +13730,11 @@
   "fc8c94a03ab57122": "L’association a changé. Vérifiez d’abord l’autre conversation. Si le message manque, modifiez ce brouillon et envoyez-le comme nouveau message.",
   "5f06fe5822002a9a": "Les environnements liés sont désactivés. Vérifiez les paramètres des deux machines.",
   "67eafa0236074d1a": "Vérifiez les paramètres de l’environnement lié et réessayez.",
-  "a1230a29c83f779b": "Livraison non confirmée. Vérifiez l’autre conversation avant de réessayer."
+  "a1230a29c83f779b": "Livraison non confirmée. Vérifiez l’autre conversation avant de réessayer.",
+  "d60b6b409d88cae5": "Fusionnée",
+  "5c1d2b6a4c2adc66": "Vérifications réussies",
+  "157fff4c984665e4": "Vérifications en échec",
+  "0ebc3a7fd7185e43": "Vérifications en attente",
+  "42558e4258eb1462": "Tâche associée",
+  "71ccb8c8f4bf6f7d": "PR actuelle"
 }

@@ -1,3 +1,5 @@
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
+import { resolveThreadCurrentPullRequestLink } from "./threadPullRequests.ts";
 import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
@@ -1479,4 +1481,109 @@ export function roomProcessHistoryStep(
   const gap = history.gaps.find((g) => g.runId === runId) ?? history.gaps.find((g) => !g.runId);
   if (gap) return gap;
   return history.hasMoreHistory ? "earlier" : "missing";
+}
+
+type RoomTask = Pick<
+  TaskboardTask,
+  "id" | "title" | "status" | "currentThreadId" | "closedThreadId"
+>;
+type RoomThread = Pick<
+  EnvironmentThreadShell,
+  "id" | "environmentId" | "pullRequests" | "projectId"
+>;
+export type RoomLinkCard = {
+  label: string;
+  title: string;
+  status: string;
+  target:
+    | { environmentId: EnvironmentId; taskId: number }
+    | {
+        environmentId: EnvironmentId;
+        projectId: RoomThread["projectId"];
+        host: string;
+        repository: string;
+        number: number;
+      };
+};
+
+const taskLabels = {
+  todo: msg("To do"),
+  doing: msg("In progress"),
+  parked: msg("Parked"),
+  done: msg("Done"),
+};
+const prLabels = { open: msg("Open"), merged: msg("Merged"), closed: msg("Closed") };
+const checkLabels = {
+  passing: msg("Checks passing"),
+  failing: msg("Checks failing"),
+  pending: msg("Checks pending"),
+};
+
+export function roomLinkCards(
+  host: EnvironmentId,
+  items: readonly RoomTimelineItem[],
+  seats: readonly ProjectRoomSeatView[],
+  threads: readonly RoomThread[],
+  tasks: readonly RoomTask[],
+  resolve: (message: string) => string,
+) {
+  const environments = new Map<string, EnvironmentId | null>();
+  function remember(id: string, env: EnvironmentId) {
+    environments.set(id, environments.has(id) && environments.get(id) !== env ? null : env);
+  }
+  const shells = new Map<string, RoomThread>();
+  const key = (env: EnvironmentId, id: ThreadId) => JSON.stringify([env, id]);
+  for (const thread of threads) {
+    remember(thread.id, thread.environmentId);
+    shells.set(key(thread.environmentId, thread.id), thread);
+  }
+  for (const seat of seats) if (seat.threadId) remember(seat.threadId, seat.environmentId);
+  const latest = new Map<string, RoomTimelineBubbleItem>();
+  for (const item of items) {
+    if (item.type !== "member_bubble" || !item.sourceThreadId || item.isWorkflow) continue;
+    const env = item.sourceEnvironmentId ?? roomEntryTarget(item, seats)?.environmentId;
+    if (!env) continue;
+    remember(item.sourceThreadId, env);
+    latest.set(key(env, item.sourceThreadId), item);
+  }
+  const cards = new Map<number, RoomLinkCard[]>();
+  for (const task of tasks) {
+    const id = (task.status === "done" ? task.closedThreadId : task.currentThreadId).trim();
+    const env = environments.get(id);
+    if (!env) continue;
+    const item = latest.get(JSON.stringify([env, id]));
+    if (!item) continue;
+    const rows = cards.get(item.seq) ?? [];
+    rows.push({
+      label: resolve(msg("Linked task")),
+      title: task.title,
+      status: resolve(taskLabels[task.status]),
+      target: { environmentId: host, taskId: task.id },
+    });
+    cards.set(item.seq, rows);
+  }
+  for (const [ref, item] of latest) {
+    const thread = shells.get(ref);
+    if (!thread) continue;
+    const link = resolveThreadCurrentPullRequestLink(thread.pullRequests);
+    if (!link?.snapshot) continue;
+    const { state, title, checksState } = link.snapshot;
+    const rows = cards.get(item.seq) ?? [];
+    rows.push({
+      label: resolve(msg("Current PR")),
+      title: `#${link.number} ${title}`,
+      status: [resolve(prLabels[state]), checksState && resolve(checkLabels[checksState])]
+        .filter(Boolean)
+        .join(" · "),
+      target: {
+        environmentId: thread.environmentId,
+        projectId: thread.projectId,
+        host: link.host,
+        repository: link.repository,
+        number: link.number,
+      },
+    });
+    cards.set(item.seq, rows);
+  }
+  return cards;
 }

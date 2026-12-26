@@ -1,3 +1,4 @@
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
@@ -8,8 +9,14 @@ import type {
   ProjectRoomSnapshot,
 } from "@t3tools/contracts/room";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { T, useGT } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useNavigate } from "@tanstack/react-router";
+import { environmentThreadShells } from "~/state/threads";
+import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
+import { T, useGT, useMessages } from "gt-react";
 import {
+  ListTodoIcon,
   ArrowDownIcon,
   CopyIcon,
   CheckIcon,
@@ -26,6 +33,8 @@ import {
   canMarkRoomRead,
   ROOM_READ_DELAY_MS,
   roomDayBreaks,
+  roomLinkCards,
+  type RoomLinkCard,
   roomReplyFor,
   type RoomReply,
 } from "@t3tools/client-runtime/room-inbox";
@@ -152,6 +161,7 @@ function RoomImageArtifactCard(props: {
 }
 
 function TimelineBubble(props: {
+  readonly cards: readonly RoomLinkCard[] | undefined;
   readonly item: RoomTimelineBubbleItem;
   readonly onReply: () => void;
   readonly selected: boolean;
@@ -291,6 +301,9 @@ function TimelineBubble(props: {
           />
         ) : null}
 
+        {props.cards?.map((card) => (
+          <LinkCard key={"taskId" in card.target ? card.target.taskId : "pr"} card={card} />
+        ))}
         {imageRefs.length > 0 ? (
           <div className={cn("flex flex-wrap gap-1.5", isOwner ? "justify-end" : "justify-start")}>
             {imageRefs.map((ref, index) => (
@@ -471,6 +484,16 @@ function RoomConversation(props: RoomGroupChatProps) {
 
     return reply ? { ...item, text: reply } : item;
   });
+  const board = useAtomValue(taskboardEnvironment.snapshot(environmentId));
+  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const cards = roomLinkCards(
+    environmentId,
+    history.items,
+    detail.seats,
+    shells,
+    AsyncResult.getOrElse(board, () => null)?.tasks ?? [],
+    useMessages(),
+  );
   const days = roomDayBreaks(items, new Date(useNowMinuteMs()));
   const find = useRoomFind({
     environmentId,
@@ -723,6 +746,7 @@ function RoomConversation(props: RoomGroupChatProps) {
               <TimelineBubble
                 key={item.id}
                 item={item}
+                cards={cards.get(item.seq)}
                 onReply={() => {
                   const reply = roomReplyFor(item, detail.seats);
                   if (!reply || isPaused)
@@ -791,5 +815,46 @@ function RoomConversation(props: RoomGroupChatProps) {
         <ExpandedImageDialog preview={lightboxPreview} onClose={() => setLightboxPreview(null)} />
       ) : null}
     </div>
+  );
+}
+
+function LinkCard({ card }: { card: RoomLinkCard }) {
+  const navigate = useNavigate();
+  const { target, label, status, title } = card;
+  const Icon = "taskId" in target ? ListTodoIcon : PullRequestGlyph.pullRequest;
+  return (
+    <button
+      type="button"
+      className="flex w-full max-w-sm min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      onClick={() => {
+        if ("taskId" in target)
+          void navigate({
+            to: "/board",
+            search: { env: target.environmentId, taskId: target.taskId },
+          });
+        else
+          void navigate({
+            to: "/pull-requests",
+            search: {
+              involvement: "all",
+              state: "all",
+              selectedEnvironmentId: target.environmentId,
+              selectedProjectId: target.projectId,
+              selectedHost: target.host,
+              repository: target.repository,
+              number: target.number,
+            },
+          });
+      }}
+    >
+      <Icon aria-hidden className="size-4 shrink-0 text-primary" />
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          <span>{label}</span>
+          <span>{status}</span>
+        </span>
+        <span className="block truncate text-sm font-medium">{title}</span>
+      </span>
+    </button>
   );
 }

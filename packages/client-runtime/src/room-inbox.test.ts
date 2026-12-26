@@ -20,6 +20,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.ts";
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
+  roomLinkCards,
   roomChatKey,
   roomAttachmentLimitExceeded,
   roomSeatMode,
@@ -1086,4 +1087,32 @@ it("checks room attachment limits before sending without dropping excess picks",
   expect(roomAttachmentLimitExceeded([image, file], 7)).toBe(true);
   for (const item of [image, file])
     expect(roomAttachmentLimitExceeded([{ ...item, sizeBytes: item.sizeBytes + 1 }])).toBe(true);
+});
+
+it("shows all host tasks once and follows the closing thread when a task finishes", () => {
+  const id = ThreadId.make("writer");
+  const items = projectRoomTimeline(
+    [1, 2].map((seq) =>
+      makeEntry({ seq, sourceThreadId: id, sourceEnvironmentId: ENV_ID, text: "Update" }),
+    ),
+  );
+  const task = {
+    id: 1,
+    title: "Preview",
+    status: "doing" as const,
+    currentThreadId: id,
+    closedThreadId: "",
+  };
+  const done = { ...task, status: "done" as const, currentThreadId: "", closedThreadId: id };
+  const project = (tasks: Parameters<typeof roomLinkCards>[4]) =>
+    roomLinkCards(ENV_ID, items, [], [], tasks, String);
+  expect(project([]).size).toBe(0);
+  expect(project([{ ...done, closedThreadId: "other" }]).size).toBe(0);
+  const cards = project([task, { ...task, id: 2 }]);
+  expect([...cards.keys()]).toEqual([2]);
+  expect(cards.get(2)?.map((c) => c.target)).toEqual([
+    { environmentId: ENV_ID, taskId: 1 },
+    { environmentId: ENV_ID, taskId: 2 },
+  ]);
+  expect(project([done]).get(2)?.[0]?.status).toBe("Done");
 });

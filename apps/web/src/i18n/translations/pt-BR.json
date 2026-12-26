@@ -13631,5 +13631,11 @@
   "fc8c94a03ab57122": "O pareamento mudou. Confira primeiro a outra conversa. Se a mensagem não estiver lá, edite o rascunho e envie como nova mensagem.",
   "5f06fe5822002a9a": "Os ambientes vinculados estão desativados. Confira as configurações das duas máquinas.",
   "67eafa0236074d1a": "Confira as configurações do ambiente vinculado e tente novamente.",
-  "a1230a29c83f779b": "Entrega não confirmada. Confira a outra conversa antes de tentar novamente."
+  "a1230a29c83f779b": "Entrega não confirmada. Confira a outra conversa antes de tentar novamente.",
+  "d60b6b409d88cae5": "Mesclado",
+  "5c1d2b6a4c2adc66": "Verificações passando",
+  "157fff4c984665e4": "Verificações falhando",
+  "0ebc3a7fd7185e43": "Verificações pendentes",
+  "42558e4258eb1462": "Tarefa vinculada",
+  "71ccb8c8f4bf6f7d": "PR atual"
 }

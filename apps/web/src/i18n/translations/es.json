@@ -13671,5 +13671,11 @@
   "fc8c94a03ab57122": "Cambió el emparejamiento. Revisa primero la otra conversación. Si falta el mensaje, edita el borrador y envíalo como mensaje nuevo.",
   "5f06fe5822002a9a": "Los entornos vinculados están desactivados. Revisa los ajustes de ambos equipos.",
   "67eafa0236074d1a": "Revisa los ajustes del entorno vinculado e inténtalo de nuevo.",
-  "a1230a29c83f779b": "Entrega sin confirmar. Revisa la otra conversación antes de reintentar."
+  "a1230a29c83f779b": "Entrega sin confirmar. Revisa la otra conversación antes de reintentar.",
+  "d60b6b409d88cae5": "Fusionada",
+  "5c1d2b6a4c2adc66": "Comprobaciones correctas",
+  "157fff4c984665e4": "Comprobaciones con fallos",
+  "0ebc3a7fd7185e43": "Comprobaciones pendientes",
+  "42558e4258eb1462": "Tarea vinculada",
+  "71ccb8c8f4bf6f7d": "PR actual"
 }

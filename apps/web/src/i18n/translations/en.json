@@ -13137,5 +13137,11 @@
   "fc8c94a03ab57122": "Pairing changed. Check the other thread first. If the message is missing, edit this draft and send it as a new message.",
   "5f06fe5822002a9a": "Linked environments are disabled. Check settings on both machines.",
   "67eafa0236074d1a": "Check the linked environment settings and try again.",
-  "a1230a29c83f779b": "Delivery unconfirmed. Check the other thread before retrying."
+  "a1230a29c83f779b": "Delivery unconfirmed. Check the other thread before retrying.",
+  "d60b6b409d88cae5": "Merged",
+  "5c1d2b6a4c2adc66": "Checks passing",
+  "157fff4c984665e4": "Checks failing",
+  "0ebc3a7fd7185e43": "Checks pending",
+  "42558e4258eb1462": "Linked task",
+  "71ccb8c8f4bf6f7d": "Current PR"
 }

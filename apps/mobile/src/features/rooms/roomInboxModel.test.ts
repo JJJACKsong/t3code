@@ -1,6 +1,11 @@
 import { roomAttachmentFailure } from "@t3tools/client-runtime/room-inbox";
 import { msg as roomMsg } from "gt-react-native";
-import { roomEntryTarget, roomRequestSeat } from "@t3tools/client-runtime/room-inbox";
+import {
+  projectRoomTimeline,
+  roomLinkCards,
+  roomEntryTarget,
+  roomRequestSeat,
+} from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   RoomEntryId,
@@ -292,4 +297,77 @@ it("distinguishes attachment failure reasons without parsing server text", () =>
     roomMsg("Seat conversation changed. Check the recipient before retrying."),
   );
   expect(failure("missing")).toEqual(roomMsg("Attachment unavailable. Choose the file again."));
+});
+
+it("routes remote member cards to the host board and the exact remote PR", () => {
+  const id = ThreadId.make("remote-author");
+  const author = seat({ threadId: id, environmentId: ENV_REMOTE });
+  const items = projectRoomTimeline(
+    [1, 2].map((seq) => ({
+      ...entry(seq, "agent_post", "Update"),
+      sourceThreadId: id,
+      fromSeatId: author.seatId,
+    })),
+  );
+  const task = {
+    id: 1,
+    status: "doing" as const,
+    title: "Layout",
+    currentThreadId: id,
+    closedThreadId: "",
+  };
+  const link = {
+    host: "github.com",
+    repository: "org/editor",
+    number: 3,
+    url: "https://github.com/org/editor/pull/3",
+    source: "agent" as const,
+    linkedAt: NOW,
+    stack: null,
+    snapshot: {
+      state: "open" as const,
+      title: "Layout",
+      headBranch: "fix",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: NOW,
+      syncedAt: NOW,
+      checksState: "pending" as const,
+    },
+  };
+  const remote = { id, environmentId: ENV_REMOTE, projectId: PROJ_A, pullRequests: [link] };
+  const local = { ...remote, environmentId: ENV_LOCAL, pullRequests: [{ ...link, number: 4 }] };
+  const cards = roomLinkCards(ENV_LOCAL, items, [author], [remote], [task], String);
+  expect([...cards.keys()]).toEqual([2]);
+  expect(cards.get(2)?.map((c) => c.target)).toEqual([
+    { environmentId: ENV_LOCAL, taskId: 1 },
+    {
+      environmentId: ENV_REMOTE,
+      projectId: PROJ_A,
+      host: link.host,
+      repository: link.repository,
+      number: 3,
+    },
+  ]);
+  for (const [seats, threads] of [
+    [[author], [local, remote]],
+    [[author, seat({ threadId: id })], [remote]],
+  ] as const) {
+    const collision = roomLinkCards(ENV_LOCAL, items, seats, threads, [task], String);
+    expect(collision.get(2)?.map((c) => c.target)).toEqual([cards.get(2)?.[1]?.target]);
+  }
+  const merged = {
+    ...remote,
+    pullRequests: [
+      {
+        ...link,
+        snapshot: { ...link.snapshot, state: "merged" as const, checksState: "passing" as const },
+      },
+    ],
+  };
+  expect(
+    roomLinkCards(ENV_LOCAL, items, [author], [merged], [], String)
+      .get(2)
+      ?.map((c) => c.status),
+  ).toEqual(["Merged · Checks passing"]);
 });
