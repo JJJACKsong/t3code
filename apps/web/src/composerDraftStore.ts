@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { randomUUID } from "./lib/utils";
 import { RoomSendAttempt, ownsRoomSend, editRoomDraft } from "@t3tools/client-runtime/room-inbox";
 import {
@@ -171,6 +173,7 @@ let composerDraftPendingWrite: ComposerDraftWrite | null = null;
 // so it must not take over images another tab saved for the old one. A draft restored
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
 const composerDraftClearedKeys = new Set<string>();
+const conflictedDrafts = new Map<string, PersistedComposerThreadDraftState | undefined>();
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
@@ -307,8 +310,19 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
         composerDraftHasUserContent(draftsByThreadKey[key]),
     ),
   );
-  const merged =
+  let merged =
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
+  // Autosave and unload share this serializer. Never flush a conflicted editor,
+  // even when another thread triggered the write or the saved draft was deleted.
+  if (conflictedDrafts.size > 0) {
+    const entries = { ...merged.draftsByThreadKey };
+    for (const key of conflictedDrafts.keys()) {
+      const saved = stored?.draftsByThreadKey[key];
+      if (saved) entries[key] = saved;
+      else delete entries[key];
+    }
+    merged = { ...merged, draftsByThreadKey: entries };
+  }
   const text = JSON.stringify({ state: merged, version: value.version });
   composerDraftPendingWrite = { text, local, merged, cleared };
   return text;
@@ -365,7 +379,9 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
       let upgraded = false;
       for (const draft of Object.values(parsed.state.draftsByThreadKey ?? {})) {
         if (draft && typeof draft === "object" && !draft.roomVersion) {
-          Object.assign(draft, { roomVersion: randomUUID() });
+          Object.assign(draft, {
+            roomVersion: bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(draft)))),
+          });
           upgraded = true;
         }
       }
@@ -373,10 +389,6 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
         try {
           if (composerDraftBaseStorage.getItem(name) === raw)
             composerDraftBaseStorage.setItem(name, JSON.stringify(parsed));
-          const latest = composerDraftBaseStorage.getItem(name);
-          return typeof latest !== "string"
-            ? null
-            : (JSON.parse(latest) as StorageValue<ComposerPersistState>);
         } catch {
           // Keep drafts readable. Room sends still require a matching saved revision.
         }
@@ -5511,11 +5523,12 @@ export function subscribeDraftThreadPromotion(input: {
   };
 }
 
-export function loadLatestRoomDraft(target: ComposerThreadTarget) {
+export function resolveRoomDraftConflict(target: ComposerThreadTarget, choice: "latest" | "keep") {
   const state = useComposerDraftStore.getState();
   const key = resolveComposerDraftKey(state, target);
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
-  if (!key || !baseline || state.sendingDraftsByThreadKey[key]) return false;
+  if (!key || !baseline || !conflictedDrafts.has(key) || state.sendingDraftsByThreadKey[key])
+    return false;
   let stored;
   try {
     stored = readStoredComposerDraftState();
@@ -5527,13 +5540,16 @@ export function loadLatestRoomDraft(target: ComposerThreadTarget) {
   if (!saved && stored.draftsByThreadKey[key]) return false;
   const drafts = { ...state.draftsByThreadKey };
   const entries = { ...baseline.draftsByThreadKey };
-  if (saved) {
-    drafts[key] = toHydratedThreadDraft(saved);
-    entries[key] = saved;
-  } else {
-    delete drafts[key];
-    delete entries[key];
-  }
+  if (saved) entries[key] = saved;
+  else delete entries[key];
+  if (choice === "keep") {
+    const draft = drafts[key];
+    if (!draft || !Equal.equals(conflictedDrafts.get(key), stored.draftsByThreadKey[key]))
+      return false;
+    if (!draft.roomSend) drafts[key] = { ...draft, roomVersion: randomUUID() };
+  } else if (saved) drafts[key] = toHydratedThreadDraft(saved);
+  else delete drafts[key];
+  conflictedDrafts.delete(key);
   // Rebase only this editor. Other drafts may still have debounced changes.
   const local = { ...baseline, draftsByThreadKey: entries };
   if (composerDraftLastWrite) composerDraftLastWrite = { ...composerDraftLastWrite, local };
@@ -5559,10 +5575,12 @@ export function saveRoomSend(
   try {
     const saved = readStoredComposerDraftState()?.draftsByThreadKey[key];
     if (
+      conflictedDrafts.has(key) ||
       (baseline && !saved) ||
       saved?.roomVersion !== baseline?.roomVersion ||
       saved?.roomSend?.id !== baseline?.roomSend?.id
     ) {
+      conflictedDrafts.set(key, saved);
       onConflict?.();
       return false;
     }

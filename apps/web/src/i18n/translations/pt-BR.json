@@ -13608,7 +13608,8 @@
   "6d75a69da224010a": "Don’t interrupt the lead while it works",
   "b9d9873853862dcf": "How this room wakes agents and when a seat starts over with a fresh context.",
   "51bd6b790524f2c4": "This draft was updated in another tab.",
-  "648ab2d2c5176d12": "Loading the latest draft will replace your text here.",
+  "1fefaf8c42b961a9": "Autosave is paused. Choose which draft to keep.",
+  "67abf1d61660dbbf": "Keep this draft",
   "2c9922795e3e9df2": "Load latest draft",
   "dc87438cef1fe168": "Could not reload this draft. Try again."
 }

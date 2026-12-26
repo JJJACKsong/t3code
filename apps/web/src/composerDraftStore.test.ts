@@ -882,6 +882,65 @@ describe("composerDraftStore context persistence", () => {
       expect(savedDraft().roomVersion).toBe(version);
       expect((await openStore()).getState().getComposerDraft(threadRef)?.roomVersion).toBe(version);
     });
+    it("derives the same revision for independent upgrades of identical legacy content", async () => {
+      const first = await openStore();
+      seedText(first.getState());
+      await vi.advanceTimersByTimeAsync(300);
+      const old = JSON.parse((await sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY))!);
+      const draft = old.state.draftsByThreadKey[scopedThreadKey(threadRef)];
+      delete draft.roomVersion;
+      const upgrade = async () => {
+        sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(old));
+        return (await openStore()).getState().getComposerDraft(threadRef)?.roomVersion;
+      };
+      const version = await upgrade();
+      expect(await upgrade()).toBe(version);
+      draft.prompt = "different";
+      expect(await upgrade()).not.toBe(version);
+    });
+    it("quarantines a stale send across autosave and unload without blocking other drafts", async () => {
+      const a = await openStore();
+      const api = await import("./composerDraftStore");
+      seedText(a.getState());
+      await vi.advanceTimersByTimeAsync(300);
+      const b = await openStore();
+      b.getState().setPrompt(threadRef, "B new");
+      await vi.advanceTimersByTimeAsync(300);
+      a.getState().setPrompt(threadRef, "A unsaved");
+      const attempt = {
+        ...request,
+        text: "A unsaved",
+        version: a.getState().getComposerDraft(threadRef)!.roomVersion!,
+      };
+      expect(api.saveRoomSend(threadRef, attempt)).toBe(false);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft().prompt).toBe("B new");
+      const other = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other"));
+      a.getState().setPrompt(threadRef, "A later");
+      a.getState().setPrompt(other, "unrelated");
+      window.dispatchEvent(new Event("beforeunload"));
+      expect(savedDraft().prompt).toBe("B new");
+      expect(a.getState().getComposerDraft(threadRef)?.prompt).toBe("A later");
+      expect((await openStore()).getState().getComposerDraft(other)?.prompt).toBe("unrelated");
+      expect(api.resolveRoomDraftConflict(threadRef, "latest")).toBe(true);
+      expect(a.getState().getComposerDraft(threadRef)?.prompt).toBe("B new");
+      a.getState().setPrompt(threadRef, "resumed");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft().prompt).toBe("resumed");
+    });
+    it("resumes saving local text only after choosing to keep it", async () => {
+      const { uploader, editor } = await openTabs(seedText);
+      const api = await import("./composerDraftStore");
+      uploader.setPrompt(threadRef, "B");
+      await vi.advanceTimersByTimeAsync(300);
+      editor.setPrompt(threadRef, "A");
+      expect(api.saveRoomSend(threadRef, request)).toBe(false);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft().prompt).toBe("B");
+      expect(api.resolveRoomDraftConflict(threadRef, "keep")).toBe(true);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft().prompt).toBe("A");
+    });
     it("protects text saved before the stale tab starts its room send", async () => {
       const a = await openStore();
       const api = await import("./composerDraftStore");
@@ -901,7 +960,7 @@ describe("composerDraftStore context persistence", () => {
       expect(conflict).toHaveBeenCalledOnce();
       expect(a.getState().getComposerDraft(threadRef)?.prompt).toBe("draft");
       expect(savedDraft()?.prompt).toBe("B new");
-      expect(api.loadLatestRoomDraft(threadRef)).toBe(true);
+      expect(api.resolveRoomDraftConflict(threadRef, "latest")).toBe(true);
       expect(a.getState().getComposerDraft(threadRef)?.prompt).toBe("B new");
     });
     it("keeps the timed-out room request when another preloaded tab only changes mode", async () => {

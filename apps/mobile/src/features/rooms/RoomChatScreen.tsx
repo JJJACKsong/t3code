@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { LegendList, type LegendListRef, useViewabilityAmount } from "@legendapp/list/react-native";
 import {
   StackActions,
   useIsFocused,
@@ -31,7 +31,7 @@ import {
 } from "@t3tools/contracts/room";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
@@ -288,6 +288,24 @@ function RoomFeed(props: FeedProps) {
   );
 }
 
+const REQUEST_VIEWABILITY = { itemVisiblePercentThreshold: 0 };
+
+function RequestRow(
+  props: React.ComponentProps<typeof PendingRoomRequestItem> & { foreground: boolean },
+) {
+  const [visible, setVisible] = useState(false);
+  const [height, setHeight] = useState(144);
+  useViewabilityAmount(useCallback((token) => setVisible(token.sizeVisible > 0), []));
+  // Keep the measured space when the card releases its thread subscription.
+  return visible && props.foreground ? (
+    <View className="py-1.5" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
+      <PendingRoomRequestItem {...props} />
+    </View>
+  ) : (
+    <View style={{ height }} />
+  );
+}
+
 function Timeline(
   props: FeedProps & {
     view: ReturnType<typeof roomHistoryView>;
@@ -317,6 +335,14 @@ function Timeline(
     if (removed) setHandled(removed.name || removed.handle);
     setPreviousRequests(detail.pendingRequests);
   }
+  const rows = [
+    ...view.items,
+    ...detail.pendingRequests.map((request) => ({
+      type: "request" as const,
+      id: roomRequestKey(request),
+      request,
+    })),
+  ];
   const [initialIndex] = useState(() => view.items.findIndex((i) => i.seq === view.unread));
   const canOperate = useEnvironmentScope(host, AuthOrchestrationOperateScope);
   const mark = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: false });
@@ -324,10 +350,7 @@ function Timeline(
   const atBottom = () => {
     const state = list.current?.getState();
     return Boolean(
-      state &&
-      state.scrollLength > 0 &&
-      state.distanceFromEnd <= 2 &&
-      state.end >= view.items.length - 1,
+      state && state.scrollLength > 0 && state.distanceFromEnd <= 2 && state.end >= rows.length - 1,
     );
   };
   const measure = () => {
@@ -371,7 +394,8 @@ function Timeline(
     <View className="flex-1">
       <LegendList
         ref={list}
-        data={view.items}
+        data={rows}
+        viewabilityConfig={REQUEST_VIEWABILITY}
         renderScrollComponent={NativeScrollView}
         style={{ flex: 1 }}
         contentInsetAdjustmentBehavior="never"
@@ -396,8 +420,28 @@ function Timeline(
         ListEmptyComponent={
           <AppText className="py-6 text-center text-foreground-muted">{gt`No messages yet.`}</AppText>
         }
-        extraData={{ dates, unread: view.unread, seats: detail.seats, time }}
+        extraData={{
+          dates,
+          unread: view.unread,
+          seats: detail.seats,
+          time,
+          foreground,
+          online,
+          archived: detail.room.archivedAt,
+        }}
         renderItem={({ item }) => {
+          if (item.type === "request")
+            return (
+              <RequestRow
+                key={item.id}
+                foreground={foreground}
+                host={host}
+                seats={detail.seats}
+                request={item.request}
+                blocked={!online || Boolean(detail.room.archivedAt)}
+                onOpenThread={props.openThread}
+              />
+            );
           const day = dates.get(item.seq);
           return (
             <View>
@@ -444,16 +488,6 @@ function Timeline(
                 </AppText>
               </Pressable>
             ) : null}
-            {detail.pendingRequests.map((request) => (
-              <PendingRoomRequestItem
-                key={roomRequestKey(request)}
-                host={host}
-                seats={detail.seats}
-                request={request}
-                blocked={!online || !foreground || Boolean(detail.room.archivedAt)}
-                onOpenThread={props.openThread}
-              />
-            ))}
           </View>
         }
       />

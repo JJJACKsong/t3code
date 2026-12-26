@@ -162,7 +162,7 @@ import {
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
-  loadLatestRoomDraft,
+  resolveRoomDraftConflict,
   saveRoomSend,
   settleRoomSend,
   useComposerThreadDraft,
@@ -3347,25 +3347,40 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ) {
           finish();
           if (conflict) {
+            const toastId = `room-draft-conflict:${composerDraftTargetKey}`;
+            const resolveConflict = (choice: "latest" | "keep") => {
+              toastManager.close(toastId);
+              if (
+                !composerMountedRef.current ||
+                composerDraftTargetKeyRef.current !== composerDraftTargetKey ||
+                (getComposerDraft(composerDraftTarget) ?? undefined) !== roomDraft ||
+                !resolveRoomDraftConflict(composerDraftTarget, choice)
+              ) {
+                toastManager.add({
+                  type: "error",
+                  title: gt`Could not reload this draft. Try again.`,
+                });
+              }
+            };
             toastManager.add({
+              id: toastId,
               type: "warning",
+              timeout: 0,
               title: gt`This draft was updated in another tab.`,
-              description: gt`Loading the latest draft will replace your text here.`,
+              description: (
+                <>
+                  <span>{gt`Autosave is paused. Choose which draft to keep.`}</span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => resolveConflict("keep")}
+                  >{gt`Keep this draft`}</Button>
+                </>
+              ),
               actionProps: {
                 children: gt`Load latest draft`,
-                onClick: () => {
-                  if (
-                    !composerMountedRef.current ||
-                    composerDraftTargetKeyRef.current !== composerDraftTargetKey ||
-                    getComposerDraft(composerDraftTarget) !== roomDraft ||
-                    !loadLatestRoomDraft(composerDraftTarget)
-                  ) {
-                    toastManager.add({
-                      type: "error",
-                      title: gt`Could not reload this draft. Try again.`,
-                    });
-                  }
-                },
+                onClick: () => resolveConflict("latest"),
               },
             });
           } else toastManager.add({ type: "error", title: m(msg("Failed to send message.")) });
