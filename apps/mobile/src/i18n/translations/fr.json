@@ -5883,6 +5883,9 @@
     ]
   ],
   "758c8f730c4e347f": "Les fils archivés ne peuvent pas recevoir de messages. Désarchivez le fil pour envoyer ceci.",
+  "9210b9d2f2874eba": "Conversation introuvable. Choisissez un autre destinataire.",
+  "c5af6c85b8dcf259": "Message accepté. Réessayez avec ce brouillon pour actualiser l’historique du salon.",
+  "5fb136be183a2427": "Message refusé. Vérifiez le destinataire et modifiez le message avant de le renvoyer.",
   "464f5bbba5191b93": "Certains messages en file d’attente n’ont pas pu être chargés",
   "b46a3ef705cfc770": "Les enregistrements illisibles et les fichiers joints sont toujours sauvegardés. Les autres messages peuvent encore être envoyés.",
   "a2727c6c78833ec4": "Impossible de conserver les messages en file d’attente.",
@@ -8425,7 +8428,9 @@
   "2f41437b9eb0faea": ["Envoi des pièces jointes à ", ["name"], "…"],
   "d4d749d88feda68f": "Mettez à jour T3 Code sur l’autre appareil pour envoyer des pièces jointes.",
   "f0312f5f30aa99ed": "L’autre appareil est hors ligne. Réessayez à sa reconnexion.",
+  "e54827795f4ec1e3": "Vérifiez que vous pouvez envoyer des messages dans cette conversation.",
   "95ed84641b6776a0": "Pièce jointe indisponible. Sélectionnez à nouveau le fichier.",
   "276d1ac63efe48f5": "Échec du transfert. Le brouillon a été conservé. Réessayez.",
+  "9b1d2322664df2d8": "Échec de l’envoi. Vérifiez le salon et réessayez avec ce brouillon.",
   "04cc8c241c47c990": "Attendez la fin de l’envoi des pièces jointes, ou retirez les envois en échec."
 }

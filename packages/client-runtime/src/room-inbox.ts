@@ -41,11 +41,12 @@ export const roomTransferMessage = (name: string) => msg`Sending attachments to 
 export const roomOfflineMessage = msg(
   "The other machine is offline. Try again when it reconnects.",
 );
+const roomPermissionMessage = msg("Check your permission to send to this thread.");
 export function roomAttachmentFailure(error: unknown) {
-  const reason =
-    typeof error === "object" && error !== null && "attachmentFailure" in error
-      ? error.attachmentFailure
-      : undefined;
+  const failure = typeof error === "object" && error !== null ? error : {};
+  const reason = "attachmentFailure" in failure ? failure.attachmentFailure : undefined;
+  if ("_tag" in failure && failure._tag === "EnvironmentAuthorizationError")
+    return roomPermissionMessage;
   switch (reason) {
     case "paused":
       return msg("Room paused. Message not sent.");
@@ -59,8 +60,18 @@ export function roomAttachmentFailure(error: unknown) {
       return msg("Attachment unavailable. Choose the file again.");
     case "thread_archived":
       return msg("Archived threads can't receive messages. Unarchive the thread to send this.");
+    case "permission":
+      return roomPermissionMessage;
+    case "thread_missing":
+      return msg("Thread not found. Choose another recipient.");
+    case "accepted":
+      return msg("Message accepted. Retry this draft to refresh room history.");
     case "rejected":
-      return msg("Failed");
+      return msg(
+        "Message rejected. Check the recipient and edit the message before sending again.",
+      );
+    case "unconfirmed":
+      return msg("Delivery unconfirmed. Retry this message.");
     case "upgrade":
       return msg("Update T3 Code on the other machine before sending attachments.");
     case "offline":
@@ -70,6 +81,8 @@ export function roomAttachmentFailure(error: unknown) {
     case "upload":
       return msg("Attachment upload failed. Your draft was kept. Try again.");
     default:
+      if ("_tag" in failure && failure._tag === "ProjectRoomError")
+        return msg("Could not send. Check the room and retry this draft.");
       return msg("Delivery unconfirmed. Retry this message.");
   }
 }

@@ -10,6 +10,7 @@ import {
   firstRoomUnread,
 } from "../../../../packages/client-runtime/src/room-inbox.ts";
 import { expect, it } from "@effect/vitest";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
 import {
   EnvironmentId,
@@ -1452,6 +1453,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
       const SHARED_THREAD_ID = ThreadId.make("thread:same-id");
       const LEAD_A = ThreadId.make("thread:lead-a");
 
+      const localReceipts = new Map<string, string>();
       const sentLocal: Array<{ threadId: ThreadId; text: string; freshContext?: boolean }> = [];
       const peerCalls: Array<{
         tool: string;
@@ -1684,6 +1686,11 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
               };
             if (input.tool === "t3_thread_send_attachments") {
               const id = String(input.arguments.clientRequestId);
+              if (id === "denied")
+                return yield* new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message: "Denied",
+                });
               if (!acceptedUploads.has(id)) {
                 acceptedUploads.add(id);
                 return yield* new ProjectRoomError({
@@ -1763,6 +1770,19 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                   if (blockLocalSendDeferred !== null) {
                     yield* Deferred.await(blockLocalSendDeferred);
                   }
+                  if (input.commandId === "archived-local")
+                    return yield* new ThreadManagement.ThreadManagementThreadArchivedError({
+                      threadId: input.threadId,
+                    });
+                  if (input.commandId === "readback" && !localReceipts.has(input.commandId)) {
+                    localReceipts.set(input.commandId, input.attachments[0].id);
+                    return yield* new ThreadManagement.ThreadManagementDurableRunProjectionError({
+                      threadId: input.threadId,
+                      messageId: input.messageId,
+                    });
+                  }
+                  if (localReceipts.has(input.commandId))
+                    return { delivery: "queued", run: { id: "run:accepted" } };
                   sentLocal.push({
                     threadId: input.threadId,
                     text: input.text,
@@ -1945,6 +1965,32 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           text: "",
           clientRequestId: "files",
         };
+        const localId = createPendingAttachmentId();
+        const source = NodePath.join(attachmentsDir, localId + ".png");
+        NodeFS.writeFileSync(source, "image");
+        const localSend = {
+          ...direct,
+          seatId: leadSeat.seatId,
+          clientRequestId: "readback",
+          attachments: [{ ...attachments[0]!, id: localId }],
+        };
+        const archived = yield* Effect.flip(
+          service.sendSeat({ ...localSend, clientRequestId: "archived-local" }),
+        );
+        expect(archived.attachmentFailure).toBe("thread_archived");
+        expect(
+          NodeFS.existsSync(source.replace(localId, localId.replace("pending-", "room-"))),
+        ).toBe(false);
+        const failure = yield* Effect.flip(service.sendSeat(localSend));
+        expect(failure.attachmentFailure).toBe("accepted");
+        NodeFS.unlinkSync(source);
+        const retainedPath = NodePath.join(attachmentsDir, localReceipts.get("readback") + ".png");
+        expect(NodeFS.readFileSync(retainedPath, "utf8")).toBe("image");
+        const retried = yield* service.sendSeat(localSend);
+        expect(retried.runId).toBe("run:accepted");
+        expect((yield* service.sendSeat(localSend)).entry?.id).toBe(retried.entry?.id);
+        expect(localReceipts.size).toBe(1);
+        expect(sentLocal).toHaveLength(localBefore);
         const beforeInvalid = NodeFS.readdirSync(attachmentsDir);
         const invalid = {
           ...direct,
@@ -1964,8 +2010,9 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         yield* Effect.flip(service.sendSeat(direct));
         expect(
           NodeFS.readdirSync(attachmentsDir).filter((name) => name.startsWith("room-")),
-        ).toHaveLength(2);
-        for (const name of beforeInvalid) NodeFS.unlinkSync(NodePath.join(attachmentsDir, name));
+        ).toHaveLength(3);
+        for (const name of beforeInvalid.filter((n) => n.startsWith("pending-")))
+          NodeFS.unlinkSync(NodePath.join(attachmentsDir, name));
         const [first, second] = yield* Effect.all(
           [service.sendSeat(direct), service.sendSeat(direct)],
           { concurrency: 2 },
@@ -1978,6 +2025,21 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           ["queue", "files"],
         ]);
         expect(sentLocal.length).toBe(localBefore);
+        const deniedId = createPendingAttachmentId();
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, deniedId + ".png"), "image");
+        const denied = yield* Effect.flip(
+          service.sendSeat({
+            ...direct,
+            clientRequestId: "denied",
+            attachments: [{ ...attachments[0]!, id: deniedId }],
+          }),
+        );
+        expect(denied.attachmentFailure).toBe("permission");
+        expect(
+          NodeFS.existsSync(
+            NodePath.join(attachmentsDir, deniedId.replace("pending-", "room-") + ".png"),
+          ),
+        ).toBe(false);
         remoteOnline = false;
         expect(
           (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "offline" }))).message,
@@ -3582,10 +3644,14 @@ it.effect(
         runtimeRequests: [],
       });
 
+      const attachmentsDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "waiter-"));
+      const waitingId = createPendingAttachmentId("txt"),
+        imageId = createPendingAttachmentId();
       const testLayer = RoomService.layer.pipe(
         Layer.provideMerge(Layer.succeed(RoomStore, wrappedStore)),
         Layer.provide(
           Layer.mergeAll(
+            Layer.succeed(ServerConfig.ServerConfig, { attachmentsDir } as never),
             Layer.succeed(EventSink.EventSinkV2, {
               latestSequence: () => Effect.succeed(1),
               stream: () =>
@@ -3829,6 +3895,7 @@ it.effect(
 
           // `editor` has no scopePath -> overlaps `content/a` and `content/b` -> MUST wait in write-lock queue (NOT dispatched immediately!).
           const sentCountBeforeEditor = sentCalls.length;
+          NodeFS.writeFileSync(NodePath.join(attachmentsDir, waitingId + ".txt"), "wait");
           const waiting = {
             roomId,
             seatId: editorSeat.seatId,
@@ -3836,7 +3903,7 @@ it.effect(
             attachments: [
               {
                 type: "file" as const,
-                id: "att_wait",
+                id: waitingId,
                 name: "wait.txt",
                 mimeType: "text/plain",
                 sizeBytes: 4,
@@ -3844,6 +3911,11 @@ it.effect(
             ],
           };
           yield* service.sendSeat(waiting);
+          NodeFS.unlinkSync(NodePath.join(attachmentsDir, waitingId + ".txt"));
+          const retainedId = waitingId.replace("pending-", "room-");
+          expect(
+            NodeFS.readFileSync(NodePath.join(attachmentsDir, retainedId + ".txt"), "utf8"),
+          ).toBe("wait");
           expect(sentCalls.length).toBe(sentCountBeforeEditor);
           expect(sharedLocalWriteLockArbitrator.listWaiters().length).toBe(1);
           expect(sharedLocalWriteLockArbitrator.listWaiters()[0]!.seatId).toBe(editorSeat.seatId);
@@ -3873,7 +3945,7 @@ it.effect(
           yield* Deferred.await(drained);
           observerMilestone = null;
           expect(sentCalls.find((c) => c.threadId === editorThread && c.text === "")).toMatchObject(
-            { mode: "queue", attachments: waiting.attachments },
+            { mode: "queue", attachments: [{ ...waiting.attachments[0], id: retainedId }] },
           );
           expect(
             sharedLocalWriteLockArbitrator
@@ -4151,6 +4223,7 @@ it.effect(
           expect(Exit.isFailure(staleWbExit)).toBe(true);
 
           // 9. Attachments in sendSeat and postUserMessage persist into entry.artifactRefs.
+          NodeFS.writeFileSync(NodePath.join(attachmentsDir, imageId + ".png"), Buffer.alloc(1234));
           const sendWithAtt = yield* service.sendSeat({
             roomId,
             seatId: editorSeat.seatId,
@@ -4158,7 +4231,7 @@ it.effect(
             attachments: [
               {
                 type: "image",
-                id: "att_img_1" as any,
+                id: imageId,
                 name: "cover.png",
                 mimeType: "image/png",
                 sizeBytes: 1234,
@@ -4169,7 +4242,7 @@ it.effect(
             {
               label: "cover.png",
               type: "image",
-              attachmentId: "att_img_1",
+              attachmentId: imageId.replace("pending-", "room-"),
               mimeType: "image/png",
               sizeBytes: 1234,
             },
@@ -4232,6 +4305,7 @@ it.effect(
           void writerBSeat;
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       } finally {
+        NodeFS.rmSync(attachmentsDir, { recursive: true, force: true });
         sharedLocalWriteLockArbitrator.clear();
         db.close();
       }

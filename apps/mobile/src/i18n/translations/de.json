@@ -5999,6 +5999,9 @@
     ]
   ],
   "758c8f730c4e347f": "Archivierte Threads können keine Nachrichten empfangen. Hole den Thread aus dem Archiv, um dies zu senden.",
+  "9210b9d2f2874eba": "Unterhaltung nicht gefunden. Wähle einen anderen Empfänger.",
+  "c5af6c85b8dcf259": "Nachricht angenommen. Sende diesen Entwurf erneut, um den Raumverlauf zu aktualisieren.",
+  "5fb136be183a2427": "Nachricht abgelehnt. Prüfe den Empfänger und bearbeite die Nachricht vor dem erneuten Senden.",
   "464f5bbba5191b93": "Einige eingereihte Nachrichten konnten nicht geladen werden",
   "b46a3ef705cfc770": "Unlesbare Einträge und Anhangsdateien bleiben gespeichert. Andere Nachrichten können weiterhin gesendet werden.",
   "a2727c6c78833ec4": "Eingereihte Nachrichten konnten nicht beibehalten werden.",
@@ -8565,7 +8568,9 @@
   "2f41437b9eb0faea": ["Sende Anhänge an ", ["name"], "…"],
   "d4d749d88feda68f": "Aktualisiere T3 Code auf dem anderen Gerät, um Anhänge zu senden.",
   "f0312f5f30aa99ed": "Das andere Gerät ist offline. Versuche es erneut, wenn es wieder online ist.",
+  "e54827795f4ec1e3": "Prüfe, ob du in dieser Unterhaltung Nachrichten senden darfst.",
   "95ed84641b6776a0": "Anhang nicht verfügbar. Wähle die Datei erneut aus.",
   "276d1ac63efe48f5": "Upload fehlgeschlagen. Dein Entwurf bleibt erhalten. Versuche es erneut.",
+  "9b1d2322664df2d8": "Senden fehlgeschlagen. Prüfe den Raum und versuche es mit diesem Entwurf erneut.",
   "04cc8c241c47c990": "Warte, bis die Anhänge hochgeladen sind, oder entferne fehlgeschlagene Uploads."
 }

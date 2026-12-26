@@ -180,14 +180,21 @@ export const layer = McpToolAccess.toLayer(
                 switch (error._tag) {
                   case "OrchestratorMcpFailure":
                     return error;
-                  case "AttachmentSendConflictError":
+                  case "OrchestratorCommandRejectedError":
+                  case "OrchestratorCommandPreviouslyRejectedError":
                     return new OrchestratorMcpFailure({
                       code: "invalid_request",
+                      message: dispatchFailure(error).message,
+                    });
+                  case "ThreadManagementThreadArchivedError":
+                    return new OrchestratorMcpFailure({
+                      code: "thread_archived",
                       message: error.message,
                     });
+                  case "AttachmentSendConflictError":
                   case "AttachmentClaimError":
                     return new OrchestratorMcpFailure({
-                      code: "orchestration_error",
+                      code: "invalid_request",
                       message: error.message,
                     });
                   default:

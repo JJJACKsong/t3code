@@ -13655,12 +13655,17 @@
   "2f41437b9eb0faea": ["Enviando adjuntos a ", ["name"], "…"],
   "d4d749d88feda68f": "Actualiza T3 Code en el otro equipo para enviar adjuntos.",
   "f0312f5f30aa99ed": "El otro equipo está sin conexión. Inténtalo cuando se conecte.",
+  "e54827795f4ec1e3": "Comprueba si tienes permiso para enviar mensajes a esta conversación.",
   "95ed84641b6776a0": "Adjunto no disponible. Vuelve a elegir el archivo.",
   "276d1ac63efe48f5": "Error al subir el adjunto. Se conservó el borrador. Inténtalo de nuevo.",
+  "9b1d2322664df2d8": "No se pudo enviar. Revisa la sala y vuelve a intentar enviar este borrador.",
   "989324efd4d62148": "Entrega sin confirmar. Vuelve a intentarlo.",
   "5ddf0a477d6389ba": "Sala en pausa. No se envió el mensaje.",
   "99502097f3304808": "Sala archivada. Restáurala antes de enviar.",
   "46eaad1d375faba4": "Se eliminó el puesto. Elige otro destinatario.",
   "2dad3c6b4db226a7": "Cambió la conversación del puesto. Comprueba el destinatario antes de reintentar.",
-  "758c8f730c4e347f": "Los hilos archivados no pueden recibir mensajes. Desarchiva el hilo para enviar esto."
+  "758c8f730c4e347f": "Los hilos archivados no pueden recibir mensajes. Desarchiva el hilo para enviar esto.",
+  "9210b9d2f2874eba": "No se encontró la conversación. Elige otro destinatario.",
+  "c5af6c85b8dcf259": "Mensaje aceptado. Vuelve a enviar este borrador para actualizar el historial de la sala.",
+  "5fb136be183a2427": "Mensaje rechazado. Comprueba el destinatario y edita el mensaje antes de volver a enviarlo."
 }

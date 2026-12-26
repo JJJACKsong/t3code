@@ -1728,6 +1728,18 @@ it("sends a seat reply through the real composer after switching to execution de
 it("distinguishes attachment failure reasons without parsing server text", () => {
   const failure = (attachmentFailure: string) =>
     roomAttachmentFailure({ attachmentFailure, message: "not found" });
+  expect(failure("accepted")).toEqual(
+    roomMsg("Message accepted. Retry this draft to refresh room history."),
+  );
+  expect(failure("permission")).toEqual(roomMsg("Check your permission to send to this thread."));
+  expect(failure("thread_missing")).toEqual(roomMsg("Thread not found. Choose another recipient."));
+  expect(failure("rejected")).toEqual(
+    roomMsg("Message rejected. Check the recipient and edit the message before sending again."),
+  );
+  expect(failure("thread_archived")).toEqual(
+    roomMsg("Archived threads can't receive messages. Unarchive the thread to send this."),
+  );
+  expect(failure("unconfirmed")).toEqual(roomMsg("Delivery unconfirmed. Retry this message."));
   expect(failure("paused")).toEqual(roomMsg("Room paused. Message not sent."));
   expect(failure("archived")).toEqual(roomMsg("Room archived. Restore it before sending."));
   expect(failure("removed")).toEqual(roomMsg("Seat removed. Choose another recipient."));

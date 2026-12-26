@@ -1257,7 +1257,7 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     };
     const rejected = declaredFailure(yield* send(tooLong));
     expect(rejected).toMatchObject({
-      code: "orchestration_error",
+      code: "invalid_request",
       message: expect.stringContaining("after expanding quotes"),
     });
     expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);

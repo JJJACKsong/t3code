@@ -5627,6 +5627,9 @@
     ]
   ],
   "758c8f730c4e347f": "Arkiverade trådar kan inte ta emot meddelanden. Avarkivera tråden för att skicka detta.",
+  "9210b9d2f2874eba": "Konversationen hittades inte. Välj en annan mottagare.",
+  "c5af6c85b8dcf259": "Meddelandet har tagits emot. Försök igen med det här utkastet för att uppdatera rumshistoriken.",
+  "5fb136be183a2427": "Meddelandet avvisades. Kontrollera mottagaren och redigera meddelandet innan du skickar det igen.",
   "464f5bbba5191b93": "Vissa köade meddelanden kunde inte läsas in",
   "b46a3ef705cfc770": "Oläsbara poster och bilagefiler är fortfarande sparade. Andra meddelanden kan fortfarande skickas.",
   "a2727c6c78833ec4": "Kunde inte bevara köade meddelanden.",
@@ -8165,7 +8168,9 @@
   "2f41437b9eb0faea": ["Skickar bilagor till ", ["name"], "…"],
   "d4d749d88feda68f": "Uppdatera T3 Code på den andra enheten för att skicka bilagor.",
   "f0312f5f30aa99ed": "Den andra enheten är offline. Försök igen när den är ansluten.",
+  "e54827795f4ec1e3": "Kontrollera att du får skicka meddelanden i den här konversationen.",
   "95ed84641b6776a0": "Bilagan är inte tillgänglig. Välj filen igen.",
   "276d1ac63efe48f5": "Uppladdningen misslyckades. Utkastet har sparats. Försök igen.",
+  "9b1d2322664df2d8": "Det gick inte att skicka. Kontrollera rummet och försök igen med det här utkastet.",
   "04cc8c241c47c990": "Vänta tills bilagorna har laddats upp eller ta bort misslyckade uppladdningar."
 }

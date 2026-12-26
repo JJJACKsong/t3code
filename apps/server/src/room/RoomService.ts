@@ -132,6 +132,11 @@ import {
   formatTurnCompleteSummary,
 } from "./RoomDeltaBuilder.ts";
 import { RoomPeerSeatStateResult } from "../mcp/toolkits/room/tools.ts";
+import {
+  attachmentError,
+  peerAttachmentFailure,
+  localAttachmentFailure,
+} from "./RoomAttachmentFailure.ts";
 import * as RoomStore from "./RoomStore.ts";
 import { makeOptionalRoomWorkflowBridge } from "./RoomWorkflowBridge.ts";
 import { sharedLocalWriteLockArbitrator } from "./RoomWriteLock.ts";
@@ -661,11 +666,6 @@ export const layer: Layer.Layer<
     const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
     type Invalidation = { reason: "paused" | "archived" };
     const invalidations = new Map<RoomId, Invalidation>();
-    const attachmentError = (
-      attachmentFailure: NonNullable<ProjectRoomError["attachmentFailure"]>,
-      message: string,
-      code: ProjectRoomError["code"] = "invalid_input",
-    ) => new ProjectRoomError({ code, message, attachmentFailure });
     const pausedError = () =>
       attachmentError("paused", "Room paused. Message not sent.", "policy_blocked");
     const prepareAttachments = Effect.fn("RoomService.prepareAttachments")(function* (
@@ -800,7 +800,9 @@ export const layer: Layer.Layer<
           return yield* attachmentError("changed", "Seat conversation changed.");
       });
       if (input.seat.environmentId !== localEnvironmentId) {
-        const { links, mcp } = yield* requirePeerServices();
+        const { links, mcp } = yield* requirePeerServices().pipe(
+          Effect.mapError((e) => (input.transfer ? attachmentError("offline", e.message) : e)),
+        );
         const resolved = yield* links
           .resolve(input.seat.environmentId)
           .pipe(
@@ -841,7 +843,7 @@ export const layer: Layer.Layer<
               })
               .pipe(
                 Effect.timeout("30 seconds"),
-                Effect.mapError(() => attachmentError("upload", "Cannot prepare upload")),
+                Effect.mapError((cause) => peerAttachmentFailure(cause)),
               );
             if (!prepared.supportsMode)
               return yield* attachmentError(
@@ -882,19 +884,7 @@ export const layer: Layer.Layer<
             })
             .pipe(
               Effect.timeout("1 minute"),
-              Effect.mapError((cause) => {
-                if (!("code" in cause) || cause.code === "orchestration_error")
-                  return attachmentError(
-                    "unconfirmed",
-                    "Remote attachment delivery unconfirmed",
-                    "orchestration_error",
-                  );
-                if (input.transfer) input.transfer.claim.keep = false;
-                return attachmentError(
-                  cause.code === "thread_archived" ? "thread_archived" : "rejected",
-                  cause.message,
-                );
-              }),
+              Effect.mapError((cause) => peerAttachmentFailure(cause, input.transfer?.claim)),
             );
           return {
             delivery: result.status === "queued" ? "queued" : "started",
@@ -953,6 +943,7 @@ export const layer: Layer.Layer<
             .pipe(Effect.ignore);
           return yield* new ProjectRoomError({
             code: "policy_blocked",
+            ...(input.transfer ? { attachmentFailure: "permission" as const } : {}),
             message: reason,
           });
         }
@@ -996,6 +987,7 @@ export const layer: Layer.Layer<
                 commandId,
                 messageId,
               };
+              if (input.transfer) input.transfer.claim.keep = true;
               writeLocks.enqueueWaiter({
                 id: waiterId,
                 environmentId: input.seat.environmentId,
@@ -1020,6 +1012,7 @@ export const layer: Layer.Layer<
         }
       }
 
+      if (input.transfer) input.transfer.claim.keep = true;
       const sendExit = yield* Effect.exit(
         threads.sendToThread({
           projectId: input.seat.targetProjectId,
@@ -1041,7 +1034,9 @@ export const layer: Layer.Layer<
         }
         return yield* Effect.failCause(sendExit.cause).pipe(
           Effect.mapError((cause) =>
-            toOrchestrationError(`Failed to deliver message to @${input.seat.handle}`, cause),
+            input.transfer
+              ? localAttachmentFailure(cause, input.transfer.claim)
+              : toOrchestrationError(`Failed to deliver message to @${input.seat.handle}`, cause),
           ),
         );
       }
@@ -4162,22 +4157,28 @@ export const layer: Layer.Layer<
       yield* store
         .touchSeatLastActive({ roomId: room.id, seatId: seat.seatId, at: now })
         .pipe(Effect.ignore);
-      const entry = yield* store.appendEntry({
-        roomId: room.id,
-        kind: "owner_message",
-        fromHandle: "owner",
-        toHandles: [seat.handle],
-        wokenHandles: [seat.handle],
-        visibility: "private",
-        sourceThreadId: seat.threadId,
-        sourceRunId: delivered.runId as RunId | null,
-        injectToDelta: false,
-        ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
-        clientRequestId,
-        requestDigest: clientRequestId ? digest : undefined,
-        text: input.text,
-        now,
-      });
+      const entry = yield* store
+        .appendEntry({
+          roomId: room.id,
+          kind: "owner_message",
+          fromHandle: "owner",
+          toHandles: [seat.handle],
+          wokenHandles: [seat.handle],
+          visibility: "private",
+          sourceThreadId: seat.threadId,
+          sourceRunId: delivered.runId as RunId | null,
+          injectToDelta: false,
+          ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
+          clientRequestId,
+          requestDigest: clientRequestId ? digest : undefined,
+          text: input.text,
+          now,
+        })
+        .pipe(
+          Effect.mapError((e) =>
+            attachments.length ? attachmentError("accepted", e.message, "storage_error") : e,
+          ),
+        );
       pendingReceipts.delete(receiptKey);
       yield* publishUpdate(room.id);
       return {
