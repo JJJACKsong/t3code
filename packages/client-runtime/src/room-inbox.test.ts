@@ -24,6 +24,7 @@ import {
   canMarkRoomRead,
   createRoomApprovalGate,
   roomApprovalHint,
+  roomApprovalStatus,
   roomApprovalOptions,
   roomRequestKey,
   initialRoomHistory,
@@ -758,7 +759,7 @@ it("preserves the unread anchor through paging and live rollover and rejects sta
 });
 
 it("routes decisions to the exact environment and rejects repeated, offline and settled approvals", async () => {
-  const { submit } = createRoomApprovalGate();
+  const { submit, retain } = createRoomApprovalGate();
   const request = {
     environmentId: ENV_ID,
     threadId: ThreadId.make("same"),
@@ -798,6 +799,7 @@ it("routes decisions to the exact environment and rejects repeated, offline and 
   const duplicate = run(request, "decline");
   const other = run(remote, "decline");
   expect(await Promise.all([first, duplicate, other])).toEqual(["sent", "busy", "sent"]);
+  retain([]);
   expect(await run(remote, "decline", "resolved")).toBe("resolved");
   expect(await run(request, "accept", "offline")).toBe("offline");
   expect(calls).toEqual(["env:local/same/req/accept", "remote/same/req/decline"]);
@@ -855,9 +857,6 @@ it("keeps the outcome while an approval row unmounts and ignores late replies af
   gate.retain([]);
   await retry;
   expect(gate.snapshot().size).toBe(0);
-  gate.resolved(key);
-  expect(gate.snapshot().get(key)).toBe("resolved");
-  expect(roomApprovalHint([approvalRef], new Set(), gate.snapshot())).toBeNull();
 });
 it("keeps session and provider choices alongside primary room decisions", () => {
   const session = { decision: "acceptForSession" as const, label: "Session" };
@@ -879,4 +878,78 @@ it("points to hidden approvals and signals failed decisions without counting que
     roomApprovalHint(requests, new Set([roomRequestKey(approvalRef)]), statuses),
   ).toMatchObject({ count: 1, key: roomRequestKey(other), failed: true });
   expect(roomApprovalHint([other], new Set([roomRequestKey(other)]), statuses)).toBeNull();
+});
+
+const approvalId = RuntimeRequestId.make("req");
+const waiting = { live: true, requests: [{ id: approvalId, status: "pending" as const }] };
+const finished = { live: true, requests: [{ id: approvalId, status: "resolved" as const }] };
+const behind = { live: true, requests: [] };
+it("does not latch a missing approval when the room arrives before its thread", async () => {
+  const gate = createRoomApprovalGate();
+  await gate.submit(
+    approvalRef,
+    approvalId,
+    "accept",
+    () => "resolved",
+    async () => ({ _tag: "Success" as const }),
+  );
+  expect(gate.snapshot().size).toBe(0);
+  expect(roomApprovalHint([approvalRef], new Set(), gate.snapshot(), () => waiting)?.count).toBe(1);
+  expect(roomApprovalStatus(approvalRef, gate.snapshot(), behind)).toBe("loading");
+  expect(roomApprovalStatus(approvalRef, gate.snapshot(), waiting)).toBe("pending");
+});
+it("shows a thread-first approval only after its room request arrives", () => {
+  const states = new Map();
+  expect(roomApprovalHint([], new Set(), states, () => waiting)).toBeNull();
+  expect(roomApprovalStatus(approvalRef, states, waiting)).toBe("pending");
+  expect(roomApprovalHint([approvalRef], new Set(), states, () => waiting)?.count).toBe(1);
+});
+it("ignores stale details across disconnect and rechecks the current projection", () => {
+  const states = new Map();
+  for (const detail of [undefined, { ...finished, live: false }, behind]) {
+    expect(roomApprovalStatus(approvalRef, states, detail)).toBe("loading");
+    expect(roomApprovalHint([approvalRef], new Set(), states, () => detail)?.count).toBe(1);
+  }
+  expect(roomApprovalStatus(approvalRef, states, waiting)).toBe("pending");
+});
+it("hides a remotely resolved approval only with current evidence", () => {
+  const states = new Map();
+  expect(roomApprovalHint([approvalRef], new Set(), states, () => finished)).toBeNull();
+  expect(roomApprovalStatus(approvalRef, states, finished)).toBe("resolved");
+});
+it("never reopens a locally accepted approval during snapshot lag", async () => {
+  const gate = createRoomApprovalGate();
+  await gate.submit(
+    approvalRef,
+    approvalId,
+    "accept",
+    () => "live",
+    async () => ({ _tag: "Success" as const }),
+  );
+  expect(roomApprovalStatus(approvalRef, gate.snapshot(), waiting)).toBe("sent");
+  expect(
+    await gate.submit(
+      approvalRef,
+      approvalId,
+      "accept",
+      () => "live",
+      async () => ({ _tag: "Failure" as const }),
+    ),
+  ).toBe("sent");
+  expect(roomApprovalHint([approvalRef], new Set(), gate.snapshot(), () => waiting)).toBeNull();
+});
+it("distinguishes consecutive approvals on the same seat", () => {
+  const next = { ...approvalRef, requestId: "next" };
+  const detail = {
+    live: true,
+    requests: [
+      ...finished.requests,
+      { id: RuntimeRequestId.make("next"), status: "pending" as const },
+    ],
+  };
+  expect(roomApprovalHint([approvalRef, next], new Set(), new Map(), () => detail)).toMatchObject({
+    count: 1,
+    key: roomRequestKey(next),
+  });
+  expect(roomApprovalStatus(next, new Map(), detail)).toBe("pending");
 });

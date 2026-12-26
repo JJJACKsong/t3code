@@ -3,12 +3,14 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   createRoomApprovalGate,
   roomRequestSeat,
-  roomRequestKey,
+  roomApprovalStatus,
   roomApprovalOptions,
 } from "@t3tools/client-runtime/room-inbox";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomPendingRequestRef, ProjectRoomSeatView } from "@t3tools/contracts/room";
+import * as Option from "effect/Option";
+import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import { useGT } from "gt-react-native";
 import { useState, useEffect, useSyncExternalStore } from "react";
 import { View } from "react-native";
@@ -17,7 +19,11 @@ import { Button } from "../../components/ui/Button";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "../threads/PendingApprovalCard";
 
@@ -26,7 +32,27 @@ export function useRoomApprovals(requests: readonly ProjectRoomPendingRequestRef
   const states = useSyncExternalStore(gate.subscribe, gate.snapshot);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retire completed and removed requests from the page's external decision store
   useEffect(() => gate.retain(requests), [gate, requests]);
-  return { states, submit: gate.submit, resolved: gate.resolved };
+  return { states, submit: gate.submit };
+}
+
+function runtimeRequests(thread: EnvironmentThreadState) {
+  return thread.status === "live" ? Option.getOrUndefined(thread.data)?.runtimeRequests : undefined;
+}
+
+// Looking up an offscreen thread through registry.get would start a subscription.
+export function mountedApprovalDetail(request: ProjectRoomPendingRequestRef) {
+  const atom = environmentThreadDetails.stateAtom(
+    scopeThreadRef(request.environmentId, request.threadId),
+  );
+  const node = appAtomRegistry.getNodes().get(atom);
+  if (!node) return undefined;
+  const loaded: Option.Option<EnvironmentThreadState> = node.valueOption();
+  const requests = Option.isSome(loaded) ? runtimeRequests(loaded.value) : undefined;
+  if (!requests) return undefined;
+  const live =
+    appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(request.environmentId)) ===
+      "connected" && !appAtomRegistry.get(unconfirmedEnvironmentAtom(request.environmentId));
+  return { live, requests };
 }
 
 export function PendingRoomRequestItem(props: {
@@ -49,7 +75,9 @@ export function PendingRoomRequestItem(props: {
   const hostConnection = environmentPresentations.connectionPhaseAtom(host);
   const phase = useAtomValue(connection);
   const hostPhase = useAtomValue(hostConnection);
-  const live = useAtomValue(status) === "live";
+  const records = useAtomValue(environmentThreadDetails.stateAtom(ref), runtimeRequests);
+  const unconfirmed = unconfirmedEnvironmentAtom(environmentId);
+  const stale = useAtomValue(unconfirmed);
   const pending = useAtomValue(requests);
   const approval =
     request.kind === "approval"
@@ -58,34 +86,31 @@ export function PendingRoomRequestItem(props: {
   const canRespond = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const { states, submit } = props.approvals;
-  const key = roomRequestKey(request);
-  const state = states.get(key);
-  const markResolved = props.approvals.resolved;
-  const settled =
-    live && pending !== null && request.kind === "approval" && !approval && state !== "sending";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a live thread can settle a request before its room subscription catches up
-  useEffect(() => {
-    if (settled) markResolved(key);
-  }, [settled, markResolved, key]);
   const online =
     !props.blocked &&
+    !stale &&
+    !!seat &&
     phase === "connected" &&
     hostPhase === "connected" &&
     (!seat?.environmentStatus || seat.environmentStatus === "online");
   const name = request.name || request.handle;
-  const resolved = !seat || state === "resolved" || settled;
+  const state = roomApprovalStatus(request, states, records && { live: online, requests: records });
   const feedback =
-    state === "sent"
-      ? gt`Decision sent.`
-      : resolved
-        ? gt`This request is no longer pending.`
-        : !online
-          ? gt`Offline. Reconnect to respond.`
-          : state === "failed" || state === "offline"
-            ? gt`Could not confirm the decision. Check the thread before retrying.`
-            : state === "sending"
-              ? gt`Sending…`
-              : null;
+    request.kind !== "approval"
+      ? null
+      : state === "sent"
+        ? gt`Decision sent.`
+        : state === "sending"
+          ? gt`Sending…`
+          : state === "resolved"
+            ? gt`This request is no longer pending.`
+            : !online
+              ? gt`Offline. Reconnect to respond.`
+              : state === "loading" || !approval
+                ? gt`Loading…`
+                : state === "failed"
+                  ? gt`Could not confirm the decision. Check the thread before retrying.`
+                  : null;
   return (
     <View className="gap-2 rounded-2xl border border-warning-border bg-warning/60 p-3">
       <AppText className="text-base font-t3-semibold text-foreground">
@@ -93,7 +118,7 @@ export function PendingRoomRequestItem(props: {
           ? gt`${{ name }} needs your approval`
           : gt`${{ name }} has a question`}
       </AppText>
-      {approval && live && online && !resolved && state !== "sent" ? (
+      {approval && online && (state === "pending" || state === "failed" || state === "sending") ? (
         <PendingApprovalCard
           environmentId={environmentId}
           canOperateThread={canRespond}
@@ -121,14 +146,18 @@ export function PendingRoomRequestItem(props: {
                 if (
                   appAtomRegistry.get(connection) !== "connected" ||
                   appAtomRegistry.get(hostConnection) !== "connected" ||
+                  appAtomRegistry.get(unconfirmed) ||
                   appAtomRegistry.get(status) !== "live"
                 )
                   return "offline";
+                const current = roomApprovalStatus(request, states, mountedApprovalDetail(request));
+                if (current === "resolved") return "resolved";
+                if (current === "loading") return "offline";
                 return appAtomRegistry
                   .get(requests)
                   ?.approvals.some((a) => a.requestId === id && a.responseCapability === "live")
                   ? "live"
-                  : "resolved";
+                  : "offline";
               },
               respond,
             );

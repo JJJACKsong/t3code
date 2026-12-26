@@ -52,7 +52,11 @@ import { environmentThreadShells, unconfirmedEnvironmentAtom } from "../../state
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useMessageTimeFormatter } from "../threads/useMessageTimeFormatter";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
-import { PendingRoomRequestItem, useRoomApprovals } from "./PendingRoomRequestItem";
+import {
+  PendingRoomRequestItem,
+  useRoomApprovals,
+  mountedApprovalDetail,
+} from "./PendingRoomRequestItem";
 import { RoomMessage } from "./RoomMessage";
 
 type Params = { environmentId: string; roomId: string; title: string };
@@ -348,7 +352,12 @@ function Timeline(
     })),
   ];
   const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
-  const hint = roomApprovalHint(detail.pendingRequests, visible, props.approvals.states);
+  const hint = roomApprovalHint(
+    detail.pendingRequests,
+    visible,
+    props.approvals.states,
+    online ? mountedApprovalDetail : undefined,
+  );
   const hintLabel = hint?.failed
     ? gt`Approval failed. Review requests`
     : hint?.count === 1

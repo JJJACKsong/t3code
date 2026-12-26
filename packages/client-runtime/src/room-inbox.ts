@@ -1,3 +1,4 @@
+import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 
@@ -1069,7 +1070,27 @@ export function roomRequestSeat(
   );
 }
 
-type DecisionState = "sending" | "sent" | "failed" | "offline" | "resolved";
+type DecisionState = "sending" | "sent" | "failed";
+type ApprovalDetail = {
+  live: boolean;
+  requests: readonly Pick<OrchestrationV2RuntimeRequest, "id" | "status">[];
+};
+
+export function roomApprovalStatus(
+  request: ProjectRoomPendingRequestRef,
+  states: ReadonlyMap<string, DecisionState>,
+  detail: ApprovalDetail | undefined,
+) {
+  const action = states.get(roomRequestKey(request));
+  if (action === "sending" || action === "sent") return action;
+  const record = detail?.live ? detail.requests.find((r) => r.id === request.requestId) : undefined;
+  // Room and thread streams have independent cursors. Even a live thread can
+  // precede this request, so only a matching terminal record proves settlement.
+  if (!record) return "loading";
+  if (record.status !== "pending") return "resolved";
+  return action ?? "pending";
+}
+
 export function roomApprovalOptions(
   options: readonly ProviderApprovalOption[] | undefined,
   deny: string,
@@ -1099,17 +1120,12 @@ export function roomApprovalHint(
   requests: readonly ProjectRoomPendingRequestRef[],
   visible: ReadonlySet<string>,
   states: ReadonlyMap<string, DecisionState>,
+  detailFor?: (request: ProjectRoomPendingRequestRef) => ApprovalDetail | undefined,
 ) {
   const hidden = requests.filter((request) => {
-    const key = roomRequestKey(request);
-    const state = states.get(key);
-    return (
-      request.kind === "approval" &&
-      !visible.has(key) &&
-      state !== "sent" &&
-      state !== "resolved" &&
-      state !== "sending"
-    );
+    if (request.kind !== "approval" || visible.has(roomRequestKey(request))) return false;
+    const status = roomApprovalStatus(request, states, detailFor?.(request));
+    return status === "pending" || status === "failed" || status === "loading";
   });
   const first = hidden[0];
   if (!first) return null;
@@ -1119,7 +1135,7 @@ export function roomApprovalHint(
     count: hidden.length,
     failed: hidden.some((request) => {
       const state = states.get(roomRequestKey(request));
-      return state === "failed" || state === "offline";
+      return state === "failed";
     }),
   };
 }
@@ -1159,6 +1175,9 @@ export function createRoomApprovalGate() {
     if (request.kind !== "approval" || request.requestId !== requestId) return "resolved";
     const key = roomRequestKey(request);
     if (pending.has(key)) return "busy";
+    if (states.get(key) === "sent") return "sent";
+    const status = available();
+    if (status !== "live") return status;
     const token = Symbol();
     pending.set(key, token);
     const finish = (state: DecisionState) => {
@@ -1168,8 +1187,7 @@ export function createRoomApprovalGate() {
       }
       return state;
     };
-    const status = available();
-    if (status !== "live") return finish(status);
+
     publish(new Map(states).set(key, "sending"));
     try {
       const result = await send({
@@ -1177,7 +1195,8 @@ export function createRoomApprovalGate() {
         input: { threadId: request.threadId, requestId, decision },
       });
       if (result._tag === "Success") return finish("sent");
-      return finish(available() === "resolved" ? "resolved" : "failed");
+      finish("failed");
+      return available() === "resolved" ? "resolved" : "failed";
     } catch {
       return finish("failed");
     }
@@ -1185,11 +1204,6 @@ export function createRoomApprovalGate() {
   return {
     submit,
     retain,
-    resolved: (key: string) => {
-      const state = states.get(key);
-      if (state === "resolved" || state === "sent" || state === "sending") return;
-      publish(new Map(states).set(key, "resolved"));
-    },
     snapshot: () => states as ReadonlyMap<string, DecisionState>,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
