@@ -1,0 +1,91 @@
+import { useGT } from "gt-react-native";
+import { useEffect, useEffectEvent, type ReactNode } from "react";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  ReduceMotion,
+  useAnimatedStyle,
+  type SharedValue,
+} from "react-native-reanimated";
+
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { PhoneSnackbar } from "../../../components/phone/PhoneSnackbar";
+import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { PressMorph } from "../../../components/phone/PressMorph";
+import { SymbolView } from "../../../components/ui/AppSymbol";
+import { CONTROL_OVERLAY_OFFSET } from "../floating-working-control";
+
+const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
+const EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
+const NOTE_MS = 4_000;
+
+function OverMessageBox(props: {
+  readonly lift: SharedValue<number>;
+  readonly children: ReactNode;
+}) {
+  const { lift } = props;
+  const lifted = useAnimatedStyle(() => ({ transform: [{ translateY: -lift.value }] }));
+  return (
+    <Animated.View
+      pointerEvents="box-none"
+      entering={ENTERING}
+      exiting={EXITING}
+      style={{
+        position: "absolute",
+        zIndex: 20,
+        top: -CONTROL_OVERLAY_OFFSET,
+        left: 12,
+        right: 12,
+        alignItems: "center",
+      }}
+    >
+      <Animated.View style={lifted}>{props.children}</Animated.View>
+    </Animated.View>
+  );
+}
+
+/** Says once that something was done, and goes by itself. */
+export function PassingNote(props: {
+  readonly lift: SharedValue<number>;
+  readonly message: string;
+  readonly onGone: () => void;
+}) {
+  const gone = useEffectEvent(props.onGone);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times how long the note stays
+  useEffect(() => {
+    const timer = setTimeout(() => gone(), NOTE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <OverMessageBox lift={props.lift}>
+      <PhoneSnackbar message={props.message} singleLine />
+    </OverMessageBox>
+  );
+}
+
+/** Leads from further up in the conversation to its newest message. */
+export function BackToLatest(props: {
+  readonly lift: SharedValue<number>;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  return (
+    <OverMessageBox lift={props.lift}>
+      <PressMorph
+        accessibilityLabel={gt`Scroll to end`}
+        backgroundColor={colors.accent}
+        radius={24}
+        pressedRadius={14}
+        onPress={props.onPress}
+        style={{ boxShadow: colors.shadow }}
+        contentStyle={{ minHeight: 48, flexDirection: "row", gap: 6, paddingHorizontal: 18 }}
+      >
+        <SymbolView name="arrow.down" size={16} type="monochrome" tintColor={colors.onAccent} />
+        <PhoneText size={14} weight="semibold" inControl color={colors.onAccent}>
+          {gt({ context: "button, scrolls a chat to its newest message" })`Back to latest`}
+        </PhoneText>
+      </PressMorph>
+    </OverMessageBox>
+  );
+}

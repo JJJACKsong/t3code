@@ -470,6 +470,7 @@ export function useThreadComposerState(input: {
     selectStopRequested,
   );
   const canSteerActiveTurn = steerAwaitsStop && !stopRequested;
+  const canRestartActiveTurn = canSteerActiveTurn && queueWorkflow?.canRestart === true;
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;
@@ -977,8 +978,8 @@ export function useThreadComposerState(input: {
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
     const followUpAction = resolveComposerDispatchMode({
       running: activeThreadBusy && canSteerActiveTurn,
-      alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
-      activeTurnDefault,
+      alternateModifier: false,
+      activeTurnDefault: followUpOverride ?? activeTurnDefault,
     });
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
@@ -1185,6 +1186,7 @@ export function useThreadComposerState(input: {
     composerDraftKey,
     followUpBehavior,
     canSteerActiveTurn,
+    canRestartActiveTurn,
     queueHeld,
     resumableRunId,
     canResume,

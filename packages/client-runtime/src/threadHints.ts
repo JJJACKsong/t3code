@@ -4,6 +4,7 @@ export type ThreadHintSource =
   | "connection"
   | "creation-failed"
   | "send-failed"
+  | "attachment-refused"
   | "move-failed"
   | "stop-ignored"
   | "mode-refused"
@@ -44,6 +45,7 @@ const RANK: Readonly<Record<ThreadHintSource, number>> = {
   connection: 1,
   "creation-failed": 2,
   "send-failed": 2,
+  "attachment-refused": 2,
   "move-failed": 2,
   "stop-ignored": 2,
   "mode-refused": 2,

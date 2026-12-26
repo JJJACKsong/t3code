@@ -11,18 +11,17 @@ import { AppText as Text } from "./ui/AppText";
 import { ComposerInlineControl } from "./ComposerToolbar";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
-export function ComposerModelControl(props: {
+interface ModelControlInput {
   readonly modelOption: ModelOption | null;
   readonly selection: ModelSelection | null;
   readonly provider: ProviderDriverKind | undefined;
   readonly reportedSelection?: ModelSelection | null | undefined;
   readonly prompt: string;
   readonly surfaceColor: string;
-  readonly disabled?: boolean;
-  readonly size?: "regular" | "large";
-  readonly iconOnly?: boolean;
-  readonly onPress: () => void;
-}) {
+}
+
+/** What the control for the model and its traits says, however it is drawn. */
+export function useModelControlText(props: ModelControlInput) {
   const gt = useGT();
   const m = useMessages();
   const descriptors = resolveProviderOptionDescriptors({
@@ -53,45 +52,63 @@ export function ComposerModelControl(props: {
       })
     : null;
   const shortLabel = props.modelOption?.shortName ?? label;
+  return {
+    /** The account's name, where the model alone would not tell which it runs on. */
+    name: providerNameLabel,
+    model: shortLabel,
+    traits: summary,
+    accessibilityLabel: [
+      gt`Model and reasoning settings`,
+      label,
+      badge?.showBadge ? badge.displayName : null,
+      summary,
+    ]
+      .filter(Boolean)
+      .join(", "),
+    renderIcon: (size: number) =>
+      badge?.showBadge ? (
+        <ProviderInstanceIcon
+          iconUrl={props.modelOption?.providerIconUrl}
+          provider={props.modelOption?.providerDriver}
+          displayName={badge.displayName}
+          accentColor={badge.accentColor}
+          badgeText={badge.initials}
+          showBadge
+          surfaceColor={props.surfaceColor}
+          size={size}
+        />
+      ) : (
+        <ProviderIcon
+          iconUrl={props.modelOption?.providerIconUrl}
+          provider={props.modelOption?.providerDriver}
+          size={size}
+        />
+      ),
+  };
+}
+
+export function ComposerModelControl(
+  props: ModelControlInput & {
+    readonly disabled?: boolean;
+    readonly size?: "regular" | "large";
+    readonly iconOnly?: boolean;
+    readonly onPress: () => void;
+  },
+) {
+  const { accessibilityLabel, model, name, renderIcon, traits } = useModelControlText(props);
   return (
     <ComposerInlineControl
-      accessibilityLabel={[
-        gt`Model and reasoning settings`,
-        label,
-        badge?.showBadge ? badge.displayName : null,
-        summary,
-      ]
-        .filter(Boolean)
-        .join(", ")}
+      accessibilityLabel={accessibilityLabel}
       size={props.size}
       disabled={props.disabled}
       emphasized
-      renderIcon={(size) =>
-        badge?.showBadge ? (
-          <ProviderInstanceIcon
-            iconUrl={props.modelOption?.providerIconUrl}
-            provider={props.modelOption?.providerDriver}
-            displayName={badge.displayName}
-            accentColor={badge.accentColor}
-            badgeText={badge.initials}
-            showBadge
-            surfaceColor={props.surfaceColor}
-            size={size}
-          />
-        ) : (
-          <ProviderIcon
-            iconUrl={props.modelOption?.providerIconUrl}
-            provider={props.modelOption?.providerDriver}
-            size={size}
-          />
-        )
-      }
-      label={providerNameLabel ?? shortLabel}
-      labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
+      renderIcon={renderIcon}
+      label={name ?? model}
+      labelEllipsizeMode={name ? "middle" : undefined}
       iconOnly={props.iconOnly}
-      suffixWidth={providerNameLabel ? 96 : undefined}
+      suffixWidth={name ? 96 : undefined}
       suffix={
-        providerNameLabel ? (
+        name ? (
           <Text
             className={
               props.size === "large"
@@ -100,10 +117,10 @@ export function ComposerModelControl(props: {
             }
             numberOfLines={1}
           >
-            {shortLabel}
-            {summary ? ` · ${summary}` : ""}
+            {model}
+            {traits ? ` · ${traits}` : ""}
           </Text>
-        ) : summary ? (
+        ) : traits ? (
           <Text
             className={
               props.size === "large"
@@ -112,7 +129,7 @@ export function ComposerModelControl(props: {
             }
             numberOfLines={1}
           >
-            {summary}
+            {traits}
           </Text>
         ) : undefined
       }

@@ -817,6 +817,8 @@ function ThreadRouteHeader(
   );
 }
 
+type ActivityKind = "side-chats" | "background" | "hints";
+
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
     readonly detailStatus: ReturnType<typeof useSelectedThreadDetailStatus>;
@@ -947,6 +949,7 @@ function ThreadRouteContent(
       },
     };
   })();
+  const phone = useAndroidPhone();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
@@ -1630,20 +1633,26 @@ function ThreadRouteContent(
     contentPresentation.kind === "ready" && !threadHandoffClosesComposer(selectedThread?.handoff);
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
-  const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
+  // On a phone they open in a sheet, which lists the asking ones as well.
+  const canShowSideChats =
+    canShowActivity && sideChats.length > (phone ? 0 : pendingSideChats.length);
   const [activity, setActivity] = useState<{
     thread: string | null;
-    kind: "side-chats" | "background";
+    kind: ActivityKind;
   } | null>(null);
   if (
     activity &&
     (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
+      !(activity.kind === "hints"
+        ? phone
+        : activity.kind === "side-chats"
+          ? canShowSideChats
+          : canShowBackground && !phone))
   ) {
     setActivity(null);
   }
   const hideActivity = () => setActivity(null);
-  const toggleActivity = (kind: "side-chats" | "background") =>
+  const toggleActivity = (kind: ActivityKind) =>
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
@@ -1651,6 +1660,14 @@ function ThreadRouteContent(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
   const activityItems: AppBarMenuItem[] = [];
+  if (phone) {
+    activityItems.push({
+      id: "thread-state",
+      title: gt({ context: "sheet, what a conversation is up to" })`What's going on`,
+      icon: "info.circle",
+      onPress: () => toggleActivity("hints"),
+    });
+  }
   if (hasSubagents && !props.inspectorPresentation) {
     activityItems.push({
       id: "thread-agents",
@@ -1664,7 +1681,7 @@ function ThreadRouteContent(
       id: "thread-side-chats",
       title: m(msg("Side chats")),
       icon: "bubble.left.and.bubble.right",
-      selected: activity?.kind === "side-chats",
+      ...(phone ? {} : { selected: activity?.kind === "side-chats" }),
       onPress: () => toggleActivity("side-chats"),
     });
   }
@@ -1673,8 +1690,16 @@ function ThreadRouteContent(
       id: "thread-background-work",
       title: gt`Background work`,
       icon: "terminal",
-      selected: activity?.kind === "background",
-      onPress: () => toggleActivity("background"),
+      ...(phone ? {} : { selected: activity?.kind === "background" }),
+      onPress: phone
+        ? () => {
+            if (selectedThread)
+              navigation.navigate("ThreadBackgroundWork", {
+                environmentId: selectedThread.environmentId,
+                threadId: selectedThread.id,
+              });
+          }
+        : () => toggleActivity("background"),
     });
   }
   const activityMenu: AppBarMenu | null = activityItems.length
@@ -1756,7 +1781,10 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
-        sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
+        sideChats={phone || activity?.kind === "side-chats" ? sideChats : pendingSideChats}
+        {...(canShowSideChats ? { onShowSideChats: () => toggleActivity("side-chats") } : {})}
+        hintsAsked={activity?.kind === "hints"}
+        onHintsAnswered={hideActivity}
         onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
@@ -1812,6 +1840,7 @@ function ThreadRouteContent(
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}
         canSteerActiveTurn={composer.canSteerActiveTurn}
+        canRestartActiveTurn={composer.canRestartActiveTurn}
         isSavingQueuedEdit={composer.isSavingQueuedEdit}
         onCancelQueuedRunEdit={composer.cancelQueuedRunEdit}
         onRemoveQueuedEditAttachment={composer.onRemoveQueuedEditAttachment}

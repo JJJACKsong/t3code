@@ -18,7 +18,8 @@ export interface ComposerSendPresentation {
     | "arrow.turn.left.up";
   readonly action: ActiveTurnComposerAction | null;
   readonly alternate: ActiveTurnComposerAction | null;
-  readonly offersFollowUpChoice: boolean;
+  /** The ways to send into the running turn, the one a plain send takes first. */
+  readonly choices: ReadonlyArray<ActiveTurnComposerAction>;
 }
 
 const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
@@ -34,6 +35,10 @@ export function resolveComposerSendPresentation(
     readonly canSteer: boolean;
     readonly followUpBehavior: FollowUpBehavior;
     readonly deliveryDeferred: boolean;
+    /** Offers restarting the turn with the message. */
+    readonly canRestart?: boolean;
+    /** What the user picked for this one message. */
+    readonly chosen?: ActiveTurnComposerAction | null;
   },
   resolve: MessageResolver = mSource,
 ): ComposerSendPresentation {
@@ -43,7 +48,7 @@ export function resolveComposerSendPresentation(
       icon: "checkmark",
       action: null,
       alternate: null,
-      offersFollowUpChoice: false,
+      choices: [],
     };
   }
   if (!input.running) {
@@ -54,16 +59,23 @@ export function resolveComposerSendPresentation(
       icon: input.deliveryDeferred ? "tray.and.arrow.up" : "arrow.up",
       action: null,
       alternate: null,
-      offersFollowUpChoice: false,
+      choices: [],
     };
   }
-  const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
-  const alternate = alternateComposerDispatchAction(action);
+  const usual: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
+  const choices: ReadonlyArray<ActiveTurnComposerAction> = input.canSteer
+    ? [
+        usual,
+        alternateComposerDispatchAction(usual),
+        ...(input.canRestart === true ? (["restart"] as const) : []),
+      ]
+    : [usual];
+  const action = choices.find((choice) => choice === input.chosen) ?? usual;
   return {
     label: resolve(ACTION_LABEL[action]),
-    icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
+    icon: action === "queue" ? "list.number" : "arrow.turn.left.up",
     action,
-    alternate: input.canSteer ? alternate : null,
-    offersFollowUpChoice: input.canSteer,
+    alternate: input.canSteer ? alternateComposerDispatchAction(action) : null,
+    choices,
   };
 }

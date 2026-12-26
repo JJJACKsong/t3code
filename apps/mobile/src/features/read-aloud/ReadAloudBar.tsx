@@ -36,6 +36,38 @@ const WAVEFORM_BAR_IDS = Array.from({ length: WAVEFORM_BAR_COUNT }, (_, index) =
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(WAVEFORM_BAR_COUNT).fill(0);
 const BAR_SHAPE = { borderRadius: 22, borderCurve: "circular", overflow: "hidden" } as const;
 
+type ReadAloudStatus = "loading" | "playing" | "paused";
+
+/** The reply of this thread that is read aloud now. */
+export function useReadAloudIn(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): { readonly id: string; readonly status: ReadAloudStatus } | null {
+  const { id, status } = useSyncExternalStore(
+    readAloudController.subscribe,
+    readAloudController.getSnapshot,
+  );
+  return id?.startsWith(`${environmentId}:${threadId}:`) &&
+    (status === "loading" || status === "playing" || status === "paused")
+    ? { id, status }
+    : null;
+}
+
+export function useReadAloudWords() {
+  const gt = useGT();
+  return {
+    status: {
+      loading: gt`Preparing to read`,
+      playing: gt`Reading aloud`,
+      paused: gt`Paused`,
+    } satisfies Record<ReadAloudStatus, string>,
+    pause: gt`Pause reading`,
+    resume: gt`Resume reading`,
+    stop: gt`Stop reading`,
+    failed: gt`Could not read aloud`,
+  };
+}
+
 /**
  * Controls for the reply read aloud in this thread, above its composer while it is read: its
  * loudness, speed, pause and stop, and a way back to the word read once it is scrolled away.
@@ -44,33 +76,26 @@ export function ReadAloudBar(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
-  const state = useSyncExternalStore(
-    readAloudController.subscribe,
-    readAloudController.getSnapshot,
-  );
-  const id = state.id;
-  if (
-    !id?.startsWith(`${props.environmentId}:${props.threadId}:`) ||
-    (state.status !== "loading" && state.status !== "playing" && state.status !== "paused")
-  )
-    return null;
+  const reading = useReadAloudIn(props.environmentId, props.threadId);
+  if (reading === null) return null;
   return (
     <Animated.View
       className="shrink-0 px-3 pb-2"
       entering={FadeInDown.duration(180)}
       exiting={FadeOut.duration(120)}
     >
-      <ReadAloudBarControls id={id} status={state.status} />
+      <ReadAloudBarControls {...reading} />
     </Animated.View>
   );
 }
 
-function ReadAloudBarControls(props: {
+export function ReadAloudBarControls(props: {
   readonly id: string;
-  readonly status: "loading" | "playing" | "paused";
+  readonly status: ReadAloudStatus;
 }) {
   const { id, status } = props;
   const gt = useGT();
+  const words = useReadAloudWords();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
   const away = useSyncExternalStore(subscribeReadAloudAway, getReadAloudAway);
@@ -85,7 +110,7 @@ function ReadAloudBarControls(props: {
     });
   }, [levels]);
 
-  const reportError = () => alertReadAloudError(id, gt`Could not read aloud`);
+  const reportError = () => alertReadAloudError(id, words.failed);
   const changeSpeed = (speed: number) => {
     if (speed === settings.speed) return;
     void savePreferences({ readAloud: { ...settings, speed } });
@@ -112,7 +137,7 @@ function ReadAloudBarControls(props: {
           </View>
         ) : (
           <BarButton
-            label={status === "playing" ? gt`Pause reading` : gt`Resume reading`}
+            label={status === "playing" ? words.pause : words.resume}
             icon={status === "playing" ? "pause.fill" : "play.fill"}
             onPress={() => {
               if (status === "playing") return readAloudController.pause();
@@ -147,11 +172,7 @@ function ReadAloudBarControls(props: {
               className="min-w-0 shrink font-t3-medium text-sm text-foreground"
               numberOfLines={1}
             >
-              {status === "loading"
-                ? gt`Preparing to read`
-                : status === "paused"
-                  ? gt`Paused`
-                  : gt`Reading aloud`}
+              {words.status[status]}
             </Text>
           )}
         </View>
@@ -181,7 +202,7 @@ function ReadAloudBarControls(props: {
             />
           </View>
         </Menu>
-        <BarButton label={gt`Stop reading`} icon="stop.fill" onPress={readAloudController.stop} />
+        <BarButton label={words.stop} icon="stop.fill" onPress={readAloudController.stop} />
       </View>
     </ComposerSurface>
   );
