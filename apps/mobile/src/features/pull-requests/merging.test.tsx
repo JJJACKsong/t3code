@@ -10,6 +10,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   run: (_command: string, _input: never): Promise<unknown> => Promise.resolve(null),
+  dialogs: [] as Array<string>,
+  /** What happens while the user reads the question, before they say yes. */
+  whileAsked: () => {},
 }));
 
 vi.mock("react-native", () => ({
@@ -34,10 +37,16 @@ vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: Atom.make(AsyncResult.initial()),
   saveMobilePreferences: "save",
 }));
+vi.mock("@react-navigation/native", () => ({
+  useNavigation: () => ({ isFocused: () => true, navigate: () => {} }),
+}));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("./usePullRequestReviewDraft", () => ({
+  usePullRequestReviewDraft: () => ({ draft: { comments: [] } }),
+}));
 vi.mock("../../state/entities", () => ({ useEnvironmentServerConfig: () => null }));
-vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => true }));
 vi.mock("./usePullRequestPermissions", () => ({
-  usePullRequestPermissions: () => ({ connected: true, canWrite: true }),
+  usePullRequestPermissions: () => ({ connected: true, canWrite: true, verdicts: [] }),
 }));
 vi.mock("./usePullRequestDiff", () => ({
   pullRequestTarget: ({ environmentId, ...input }: { readonly environmentId: string }) => ({
@@ -51,33 +60,45 @@ vi.mock("./usePullRequestAction", () => ({
 vi.mock("../../components/phone/phoneTheme", () => ({
   doneHaptic: () => {},
   errorHaptic: () => {},
+  usePhoneColors: () => ({}),
 }));
-vi.mock("../../components/ui/AppText", () => ({
-  AppText: ({ children }: { readonly children?: ReactNode }) => createElement("p", null, children),
+vi.mock("../../components/phone/PhoneText", () => ({
+  PhoneText: ({ children }: { readonly children?: ReactNode }) =>
+    createElement("span", null, children),
 }));
-vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
-vi.mock("../../components/ui/SplitButton", () => ({
-  SplitButton: (props: {
-    readonly label: string;
-    readonly disabled?: boolean;
-    readonly onPress: () => void;
+vi.mock("../../components/phone/PressMorph", () => ({
+  PressMorph: (props: { readonly onPress: () => void; readonly children?: ReactNode }) =>
+    createElement("button", { onClick: props.onPress }, props.children),
+}));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+vi.mock("../../components/ui/AndroidAnchoredMenu.android", () => ({
+  AndroidAnchoredMenu: (props: {
+    readonly actions: ReadonlyArray<{ readonly id?: string; readonly title: string }>;
+    readonly onPressAction: (event: { nativeEvent: { event: string } }) => void;
   }) =>
-    createElement(
-      "button",
-      { disabled: props.disabled, onClick: props.onPress, id: "page" },
-      props.label,
+    props.actions.map(({ id = "", title }) =>
+      createElement(
+        "button",
+        { key: id, id, onClick: () => props.onPressAction({ nativeEvent: { event: id } }) },
+        title,
+      ),
     ),
 }));
 vi.mock("../../components/ui/Dialog", () => ({
   alert: (
-    _title: string,
-    _message: string,
-    buttons?: ReadonlyArray<{ readonly onPress?: () => void }>,
-  ) => buttons?.at(-1)?.onPress?.(),
+    title: string,
+    message: string,
+    buttons?: ReadonlyArray<{ readonly text: string; readonly onPress?: () => void }>,
+  ) => {
+    mocks.dialogs.push([title, message, buttons?.at(-1)?.text].join("\n"));
+    mocks.whileAsked();
+    buttons?.at(-1)?.onPress?.();
+  },
 }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { PullRequestMergeControls } from "./PullRequestMergeControls";
+import { PullRequestDock } from "./phone/PullRequestDock";
 import { useMergeWithUndo } from "./useMergeWithUndo";
 
 const UNDO_MS = 4_000;
@@ -105,6 +126,8 @@ const shownAtom = Atom.make(AsyncResult.success(ready)).pipe(Atom.keepAlive);
 const machine = {
   now: ready,
   held: ready,
+  /** The layer below it, where it is part of a stack. */
+  below: ready as PullRequestDetail | null,
   online: true,
   sent: [] as Array<{ readonly sha?: string; readonly base: string; readonly method: string }>,
   /** What the host does with a merge, and what the phone hears of it. */
@@ -117,11 +140,15 @@ const machine = {
 const change = (next: Partial<PullRequestDetail>) => {
   machine.now = { ...machine.now, observedAt: (machine.now.observedAt ?? 0) + 1, ...next };
 };
+let number = 0;
+const urlOf = (each: number) => `https://github.com/example/shop/pull/${each}`;
+const LAYER_BELOW = 9_000;
 const LOST = AsyncResult.failure(Cause.interrupt());
 
 mocks.run = async (command, given) => {
   const { input } = given as {
     readonly input: {
+      readonly number: number;
       readonly expectedHeadSha?: string;
       readonly mergeMethod?: string;
       readonly resolveMergeMethod?: (detail: PullRequestDetail) => string;
@@ -129,7 +156,12 @@ mocks.run = async (command, given) => {
   };
   if (!machine.online) return LOST;
   if (command === "readAnew") await machine.slow;
-  if (command === "readAnew") return AsyncResult.success((machine.held = machine.now));
+  if (command === "readAnew" && input.number === LAYER_BELOW)
+    return machine.below === null ? LOST : AsyncResult.success(machine.below);
+  if (command === "readAnew") {
+    machine.held = machine.now;
+    return AsyncResult.success({ ...machine.now, number, url: urlOf(number) });
+  }
   if (command !== "runAction") return AsyncResult.success(undefined);
   machine.meanwhile();
   machine.held = machine.now;
@@ -181,11 +213,14 @@ function Conversation(props: {
   );
 }
 
-let number = 0;
 let root: ReturnType<typeof createRoot>;
 let page: HTMLElement;
-const draw = (given: PullRequestDetail = ready) => {
-  const pr = { ...given, number, url: `https://github.com/example/shop/pull/${number}` };
+const draw = (given: PullRequestDetail = ready, stacked = false) => {
+  const layers = [
+    { number: LAYER_BELOW, state: "open", headSha: "x", headBranch: "one" },
+    { number, state: "open", headSha: "a", headBranch: "two" },
+  ];
+  const pr = { ...given, number, url: urlOf(number) };
   return act(async () => {
     root.render(
       createElement(
@@ -193,17 +228,33 @@ const draw = (given: PullRequestDetail = ready) => {
         { value: appAtomRegistry },
         createElement(Conversation, { number, pr }),
         createElement(Conversation, { number, pr, elsewhere: true }),
-        createElement(PullRequestMergeControls, {
-          pr,
-          params: { ...params, number },
-          stack: stack as never,
-        }),
+        createElement(
+          "div",
+          { id: "page" },
+          createElement(PullRequestDock, {
+            pr,
+            params: { ...params, number },
+            stack: (stacked
+              ? { ...stack, stack: { number: 7, base: "main", layers }, supportsStackActions: true }
+              : stack) as never,
+            agent: { canAsk: false, disabled: false, threads: [] } as never,
+            onHeightChange: () => {},
+          }),
+        ),
       ),
     );
   });
 };
 const press = (id: string) =>
-  act(async () => page.querySelector<HTMLButtonElement>(`#${id}`)!.click());
+  act(async () => {
+    const button =
+      id === "page"
+        ? [...page.querySelectorAll<HTMLButtonElement>("#page button")].find((each) =>
+            /^(Good, merge|Undo)/u.test(each.textContent),
+          )
+        : page.querySelector<HTMLButtonElement>(`#${id}`);
+    button?.click();
+  });
 const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 const says = () => page.querySelector("output")!.textContent;
 const pageSays = () => page.querySelector("#page")!.textContent;
@@ -214,7 +265,10 @@ beforeEach(async () => {
   // Merges outlive their page, so every test has a pull request of its own.
   number += 1;
   Object.assign(machine, { now: ready, held: ready, online: true, sent: [], slow: null });
+  machine.below = { ...ready, number: LAYER_BELOW, headSha: "x" };
   machine.meanwhile = () => {};
+  mocks.dialogs = [];
+  mocks.whileAsked = () => {};
   machine.takes = () => (change({ state: "merged" }), "says so");
   appAtomRegistry.set(shownAtom, AsyncResult.success(ready));
   page = document.createElement("div");
@@ -304,13 +358,15 @@ it("merges what is not ready once that was confirmed, but not with a further pro
   change(failing);
   await draw(machine.now);
   machine.meanwhile = () => change({ reviewDecision: "changes-requested" });
-  await press("page");
+  await press("merge-anyway");
+  expect(mocks.dialogs[0]).toContain("1 check failing");
+  expect(mocks.dialogs[0]).toContain("Merge anyway");
   await wait(UNDO_MS);
   expect(machine.sent).toEqual([]);
   expect(says()).toContain("Changes requested");
   change({ reviewDecision: undefined });
   machine.meanwhile = () => {};
-  await press("page");
+  await press("merge-anyway");
   await wait(UNDO_MS);
   expect(machine.sent).toHaveLength(1);
 });
@@ -347,7 +403,8 @@ it.each([
   await press(second);
   await wait(UNDO_MS * 3);
   expect(machine.sent).toHaveLength(1);
-  expect([says(), pageSays()]).toEqual(["merged", "Merged"]);
+  expect(says()).toBe("merged");
+  expect(pageSays()).toContain("Merged");
 });
 
 it("says it waits in the queue, until a later reading says otherwise", async () => {
@@ -401,4 +458,52 @@ it("says why the host refused, unless it merged all the same", async () => {
   await press("merge");
   await wait(UNDO_MS * 2);
   expect(says()).toBe("merged");
+});
+
+it("names what every layer of a stack still lacks before it merges them", async () => {
+  machine.below = {
+    ...ready,
+    number: LAYER_BELOW,
+    headSha: "x",
+    checks: [{ name: "lint", status: "failure" }],
+  } as never;
+  await draw(ready, true);
+  await press("page");
+  expect(mocks.dialogs[0]).toContain(`#${LAYER_BELOW}: 1 check failing`);
+  expect(mocks.dialogs[0]).toContain(`#${number}: nothing is missing`);
+  expect(mocks.dialogs[0]).toContain("Merge anyway");
+  await wait(UNDO_MS);
+  expect(machine.sent).toHaveLength(1);
+});
+
+it.each([
+  ["another check failed", { checks: [{ name: "lint", status: "failure" }] }, "1 check failing"],
+  ["new commits came in", { headSha: "y" }, "new commits"],
+  ["it goes into another branch", { baseBranch: "release" }, "another branch"],
+  ["it was merged", { state: "merged" }, "has been merged"],
+  ["it cannot be read", null, "could not be read"],
+])("merges no layer when %s below after it was confirmed", async (_name, next, words) => {
+  await draw(ready, true);
+  mocks.whileAsked = () => {
+    machine.below = next && ({ ...machine.below, ...next } as PullRequestDetail);
+  };
+  await press("page");
+  await wait(UNDO_MS);
+  expect(mocks.dialogs).toHaveLength(1);
+  expect(machine.sent).toEqual([]);
+  expect(says()).toContain(words);
+});
+
+it("does not offer to merge a stack that moved or cannot be read", async () => {
+  await draw(ready, true);
+  machine.below = { ...ready, number: LAYER_BELOW, headSha: "y" };
+  await press("page");
+  machine.below = null;
+  await press("page");
+  await wait(UNDO_MS);
+  expect(mocks.dialogs).toEqual([
+    expect.stringContaining("The stack changed"),
+    expect.stringContaining(`#${LAYER_BELOW} could not be read`),
+  ]);
+  expect(machine.sent).toEqual([]);
 });

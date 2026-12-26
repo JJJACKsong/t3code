@@ -21,6 +21,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { composerPullRequests } from "../../state/pull-requests";
 import type { HeldMerge, MergeAnswer, MergeHold } from "./mergeHold";
 import { mergeProblems } from "./mergeStanding";
+import { pullRequestLayerParams } from "./pullRequestStack";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 
 const ONLINE = { connected: true, canWrite: true };
@@ -32,6 +33,43 @@ export function mergeKeyOf(params: PullRequestParams, pr: PullRequestDetail | nu
   return threadPullRequestKeyOf(link ?? { host, repository, number });
 }
 
+/** Reads one past every cache; null when that did not work. */
+export async function readPullRequestAnew(
+  params: PullRequestParams,
+  number: number,
+): Promise<PullRequestDetail | null> {
+  const now = await runAtomCommand(
+    appAtomRegistry,
+    composerPullRequests.readAnew,
+    pullRequestTarget(pullRequestLayerParams(params, number)),
+    { label: "mobile read before merge", reportFailure: false },
+  );
+  return AsyncResult.isSuccess(now) ? now.value : null;
+}
+
+/** What came up since it was shown. */
+function newProblem(
+  shown: PullRequestDetail,
+  now: PullRequestDetail,
+  resolve: MessageResolver,
+): string | null {
+  const known = new Set(mergeProblems(shown, ONLINE, resolve).map(({ key }) => key));
+  return mergeProblems(now, ONLINE, resolve).find(({ key }) => !known.has(key))?.text ?? null;
+}
+
+/** What speaks against merging a layer below along with the one that was pressed. */
+function layerStops(
+  shown: PullRequestDetail,
+  now: PullRequestDetail | null,
+  resolve: MessageResolver,
+): string | null {
+  if (now === null) return resolve(msg("its current state could not be read"));
+  if (now.headSha === undefined || now.headSha !== shown.headSha)
+    return resolve(msg("new commits came in"));
+  if (now.baseBranch !== shown.baseBranch) return resolve(msg("it goes into another branch now"));
+  return newProblem(shown, now, resolve);
+}
+
 /** The merge of what the user sees: this commit, into this branch, in this way. */
 export function pinnedMerge(input: {
   readonly params: PullRequestParams;
@@ -40,26 +78,33 @@ export function pinnedMerge(input: {
   readonly stack?: {
     readonly stackNumber: number;
     readonly expectedStackHeads: ReadonlyArray<PullRequestStackHead>;
+    /** The layers that go with it, as the user saw them. */
+    readonly below: ReadonlyArray<PullRequestDetail>;
   };
   readonly resolve: MessageResolver;
 }): HeldMerge {
   const { params, pr, method, stack, resolve } = input;
   const target = pullRequestTarget(params);
   const detail = composerPullRequests.detail(target);
-  const shownProblems = new Set(mergeProblems(pr, ONLINE, resolve).map((problem) => problem.key));
+  const below = stack?.below ?? [];
+  let belowNow: ReadonlyArray<PullRequestDetail | null> = [];
   return {
     key: mergeKeyOf(params, pr),
     shown: { headSha: pr.headSha, baseBranch: pr.baseBranch },
     read: async () => {
-      const now = await runAtomCommand(appAtomRegistry, composerPullRequests.readAnew, target, {
-        label: "mobile read before merge",
-        reportFailure: false,
-      });
-      return AsyncResult.isSuccess(now) ? now.value : null;
+      const [now, ...others] = await Promise.all(
+        [pr, ...below].map(({ number }) => readPullRequestAnew(params, number)),
+      );
+      belowNow = others;
+      return now ?? null;
     },
     against: (now) => {
-      const added = mergeProblems(now, ONLINE, resolve).find(({ key }) => !shownProblems.has(key));
-      if (added) return added.text;
+      for (const [index, layer] of below.entries()) {
+        const why = layerStops(layer, belowNow[index] ?? null, resolve);
+        if (why !== null) return `#${layer.number}: ${why}`;
+      }
+      const added = newProblem(pr, now, resolve);
+      if (added !== null) return added;
       return allowedPullRequestMergeMethods(now).includes(method)
         ? null
         : resolve(msg("It can no longer be merged that way."));
@@ -85,7 +130,11 @@ export function pinnedMerge(input: {
                     return method;
                   },
                 }
-              : { ...stack, mergeMethod: method }),
+              : {
+                  stackNumber: stack.stackNumber,
+                  expectedStackHeads: stack.expectedStackHeads,
+                  mergeMethod: method,
+                }),
           },
         },
         { label: "mobile merge", reportFailure: false },
