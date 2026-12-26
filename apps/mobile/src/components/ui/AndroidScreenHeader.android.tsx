@@ -50,6 +50,7 @@ interface AndroidScreenHeaderProps {
   readonly title: string;
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
+  readonly subtitleStatus?: string | null;
   readonly subtitleAccent?: boolean;
   readonly actions?: ReadonlyArray<AndroidHeaderAction>;
   readonly leading?: ReactNode;
@@ -128,6 +129,7 @@ function PhoneScreenHeader(props: AndroidScreenHeaderProps) {
       title={props.title}
       titleContent={props.titleContent}
       subtitle={props.subtitle}
+      subtitleStatus={props.subtitleStatus}
       subtitleAccent={props.subtitleAccent}
       leading={
         props.onBack || props.leading ? (

@@ -1,6 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { openThreadStatus } from "@t3tools/client-runtime/home-overview";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -10,10 +11,7 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
-import {
-  resolveThreadListRowStatus,
-  resolveThreadRequest,
-} from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
   StackActions,
@@ -126,7 +124,10 @@ import type {
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
-import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  resolveProjectDisplayTitle,
+  SCRATCH_PROJECT_SCOPE_KEY,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   type EnvironmentProject,
@@ -743,13 +744,22 @@ function ThreadRouteHeader(
     readonly statusAccent: boolean;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
+    readonly connectionState: EnvironmentConnectionPhase;
   },
 ) {
+  const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
-    props;
+  const {
+    project,
+    statusLabel,
+    statusAccent,
+    environmentLabel,
+    originLabel,
+    connectionState,
+    ...headerProps
+  } = props;
   const projectTitle = project
     ? (scratchProjectDefaultLabel(project, m) ??
       resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
@@ -764,30 +774,45 @@ function ThreadRouteHeader(
       })
     : null;
   const { thread } = props;
-  const state =
-    phone && thread
-      ? threadRowStatusLabel(resolveThreadListRowStatus(thread), {
-          goalActive: thread.goal?.status === "active",
-          unread: true,
-        })?.label
-      : null;
+  const status = thread ? openThreadStatus(thread, connectionState) : null;
+  const goalActive = thread?.goal?.status === "active";
+  const label =
+    status === null || status === "needs-user"
+      ? undefined
+      : threadRowStatusLabel(status === "done" ? "ready" : status, {
+          goalActive,
+          unread: status === "done",
+        });
+  const ownStatusText =
+    status === "needs-user"
+      ? gt({ context: "tag on a conversation that waits for the user" })`Needs you`
+      : label && label.label !== null
+        ? m(label.label)
+        : null;
+  const statusText = status === "offline" ? ownStatusText : (statusLabel ?? ownStatusText);
+  // A project the workspace list does not know is not a loose chat.
+  const workspace =
+    workspaceKey === null
+      ? null
+      : workspaceKey === SCRATCH_PROJECT_SCOPE_KEY && !project?.isScratch
+        ? projectTitle
+        : workspaceTitle(workspaceKey);
   const place = phone
     ? [
-        workspaceKey === null ? null : workspaceTitle(workspaceKey),
+        workspace,
         workspaceKey !== null && (workspaces.byKey.get(workspaceKey)?.machineCount ?? 1) > 1
           ? environmentLabel
           : null,
         originLabel,
       ]
     : [projectTitle, environmentLabel, originLabel];
-  const subtitle = phone
-    ? [...place, statusLabel ?? (state ? m(state) : null)].filter(Boolean).join(" · ")
-    : (statusLabel ?? place.filter(Boolean).join(" · "));
+  const placeText = place.filter(Boolean).join(" · ");
   return (
     <ThreadHeader
       {...headerProps}
-      subtitle={subtitle}
-      subtitleAccent={statusLabel !== null && statusAccent}
+      subtitle={phone ? placeText : (statusLabel ?? placeText)}
+      subtitleStatus={phone ? statusText : null}
+      subtitleAccent={statusAccent && statusLabel !== null && !(phone && status === "offline")}
     />
   );
 }
@@ -1709,6 +1734,7 @@ function ThreadRouteContent(
                 statusAccent={syncingMessages}
                 environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
                 originLabel={headerOriginLabel}
+                connectionState={routeConnectionState}
                 gitControls={threadGitControlProps}
                 activityMenu={activityMenu}
                 hasThreadCwd={selectedThreadCwd !== null}

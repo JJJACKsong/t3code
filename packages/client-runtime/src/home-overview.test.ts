@@ -8,6 +8,7 @@ import {
   homeJustCleared,
   homeOpenRequests,
   homeReplyArrived,
+  openThreadStatus,
   projectHomeOverview,
   type HomeEnvironmentLink,
 } from "./home-overview.ts";
@@ -389,4 +390,50 @@ it("lets a thread put off for later wait again once it asks something new", () =
   expect(waits({ hasPendingUserInput: true, pendingUserInputAt: at(3) })).toBe(false);
   expect(waits({ hasPendingUserInput: true, pendingUserInputAt: at(7) })).toBe(true);
   expect(waits({ hasPendingApprovals: true })).toBe(true);
+});
+
+describe("openThreadStatus", () => {
+  const seen = { lastVisitedAt: at(50) };
+  const planReady = {
+    ...finishedRun(at(10)),
+    interactionMode: "plan",
+    hasActionableProposedPlan: true,
+  } as Partial<EnvironmentThreadShell>;
+  it.each<
+    [string, Partial<EnvironmentThreadShell>, EnvironmentThreadShell["connectionPhase"], unknown]
+  >([
+    ["a finished run on a machine that is gone", finishedRun(at(10)), "offline", "offline"],
+    ["a request on a machine that is gone", { hasPendingApprovals: true }, "error", "offline"],
+    ["an approval", { hasPendingApprovals: true }, "connected", "needs-user"],
+    ["a question", { hasPendingUserInput: true }, "connected", "needs-user"],
+    ["a plan to confirm", planReady, "connected", "needs-user"],
+    ["running work", working(at(10)), "connected", "working"],
+    ["work that waits for other chats", working(at(10), true), "connected", "waiting"],
+    [
+      "a failure",
+      {
+        ...finishedRun(at(10), "failed"),
+        runtime: { status: "failed" } as EnvironmentThreadShell["runtime"],
+      },
+      "connected",
+      "failed",
+    ],
+    [
+      "a used up limit",
+      {
+        ...finishedRun(at(10), "failed"),
+        runtime: {
+          status: "failed",
+          lastErrorClass: "usage_limit",
+        } as EnvironmentThreadShell["runtime"],
+      },
+      "connected",
+      "limited",
+    ],
+    ["a stopped run", finishedRun(at(10), "interrupted"), "connected", null],
+    ["a finished run", finishedRun(at(10)), "connected", "done"],
+    ["a chat without a run", {}, "connected", null],
+  ])("names %s", (id, state, phase, expected) => {
+    expect(openThreadStatus(thread(id, { ...state, ...seen }), phase)).toBe(expected);
+  });
 });

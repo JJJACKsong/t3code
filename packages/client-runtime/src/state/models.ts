@@ -168,8 +168,14 @@ export function resolveThreadConnectionStatus(
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   },
 ): "connecting" | "reconnecting" | "offline" | null {
-  if (!threadFollowsConnection(thread)) return null;
-  switch (thread.connectionPhase) {
+  return threadFollowsConnection(thread) ? connectionPhaseStatus(thread.connectionPhase) : null;
+}
+
+/** What a connection phase means for what is on screen, or null while it is current. */
+export function connectionPhaseStatus(
+  phase: EnvironmentThreadShell["connectionPhase"],
+): "connecting" | "reconnecting" | "offline" | null {
+  switch (phase) {
     case "connecting":
       return "connecting";
     case "reconnecting":

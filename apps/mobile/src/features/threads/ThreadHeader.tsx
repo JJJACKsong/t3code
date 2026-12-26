@@ -47,6 +47,7 @@ export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
   readonly subtitle: string;
+  readonly subtitleStatus?: string | null;
   readonly subtitleAccent?: boolean;
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
@@ -184,13 +185,9 @@ export function ThreadHeader(props: {
           },
           chat: [...(props.activityMenu?.items ?? []), ...titleMenu],
           rest: [
-            ...actions.map(({ accessibilityLabel, disabled, icon, id, onPress, subtitle }) => ({
-              id,
+            ...actions.map(({ accessibilityLabel, ...item }) => ({
+              ...item,
               title: accessibilityLabel,
-              icon,
-              subtitle,
-              disabled,
-              onPress,
             })),
             ...(gitMenu?.items ?? []),
             ...(terminalMenu?.items ?? []),
@@ -204,6 +201,7 @@ export function ThreadHeader(props: {
       title={props.title}
       titleMenu={moreMenu ? undefined : { items: titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
+      subtitleStatus={props.subtitleStatus}
       subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}
       backInSplitView={

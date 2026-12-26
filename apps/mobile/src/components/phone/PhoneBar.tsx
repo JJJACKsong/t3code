@@ -11,9 +11,11 @@ export const BAR_GAP = 8;
 function PhoneBarTitle(props: {
   readonly title: string;
   readonly subtitle?: string | null | undefined;
+  readonly subtitleStatus?: string | null | undefined;
   readonly subtitleAccent?: boolean | undefined;
 }) {
   const colors = usePhoneColors();
+  const subtitleColor = props.subtitleAccent ? colors.primaryText : colors.textMuted;
   return (
     <>
       <PhoneText
@@ -25,14 +27,29 @@ function PhoneBarTitle(props: {
       >
         {props.title}
       </PhoneText>
-      {props.subtitle ? (
-        <PhoneText
-          size={13}
-          numberOfLines={1}
-          color={props.subtitleAccent ? colors.primaryText : colors.textMuted}
-        >
-          {props.subtitle}
-        </PhoneText>
+      {props.subtitle || props.subtitleStatus ? (
+        <View style={{ flexDirection: "row" }}>
+          {props.subtitle ? (
+            <PhoneText
+              size={13}
+              numberOfLines={1}
+              color={props.subtitleStatus ? colors.textMuted : subtitleColor}
+              style={{ flexShrink: 1 }}
+            >
+              {props.subtitle}
+            </PhoneText>
+          ) : null}
+          {props.subtitleStatus ? (
+            <PhoneText
+              size={13}
+              numberOfLines={1}
+              color={subtitleColor}
+              style={{ flexShrink: 0, maxWidth: "100%" }}
+            >
+              {props.subtitle ? ` · ${props.subtitleStatus}` : props.subtitleStatus}
+            </PhoneText>
+          ) : null}
+        </View>
       ) : null}
     </>
   );
@@ -43,6 +60,7 @@ export function PhoneBar(props: {
   readonly title: string;
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null | undefined;
+  readonly subtitleStatus?: string | null | undefined;
   readonly subtitleAccent?: boolean | undefined;
   readonly leading?: ReactNode;
   readonly actions?: ReactNode;

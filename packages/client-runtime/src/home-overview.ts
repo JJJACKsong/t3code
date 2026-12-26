@@ -11,7 +11,11 @@ import type { RoomId } from "@t3tools/contracts/room";
 import * as DateTime from "effect/DateTime";
 
 import { roomCardSeats, type RoomCard, type RoomCardSeat } from "./room-inbox.ts";
-import { resolveThreadWorkingStartedAt, type EnvironmentThreadShell } from "./state/models.ts";
+import {
+  connectionPhaseStatus,
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "./state/models.ts";
 import type {
   ChildThreadApproval,
   PendingThreadRequests,
@@ -25,6 +29,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListStatus,
   resolveThreadRequest,
+  type ThreadListStatus,
 } from "./state/threadStatus.ts";
 
 /** `syncing` has a connection but not its threads yet, so nothing is known to be finished. */
@@ -442,11 +447,32 @@ export function homeResultSeenAt(thread: EnvironmentThreadShell): string {
     : thread.updatedAt;
 }
 
-/** Whether a thread asks for something the user did not put off. */
-export function threadNeedsUser(thread: EnvironmentThreadShell, now: string): boolean {
-  if (effectiveSnoozed(thread, { now })) return false;
+/** Whether a thread asks for something, put off or not. */
+function threadAsks(thread: EnvironmentThreadShell): boolean {
   const request = homeRequest(thread);
   return request !== null && !(request === "plan" && thread.settledOverride === "settled");
+}
+
+/** Whether a thread asks for something the user did not put off. */
+export const threadNeedsUser = (thread: EnvironmentThreadShell, now: string): boolean =>
+  !effectiveSnoozed(thread, { now }) && threadAsks(thread);
+
+/**
+ * What the bar over an open thread says of it, in the words of the thread list. Being open makes
+ * the thread seen, so unlike a row it goes on naming how the last run ended. Null when there is
+ * nothing to name: no run yet, or one that was stopped.
+ */
+export function openThreadStatus(
+  thread: EnvironmentThreadShell,
+  connectionPhase: EnvironmentThreadShell["connectionPhase"],
+): Exclude<ThreadListStatus, "ready"> | "needs-user" | "done" | null {
+  if (connectionPhaseStatus(connectionPhase) === "offline") return "offline";
+  if (threadAsks(thread)) return "needs-user";
+  const status = resolveThreadListStatus(thread);
+  if (status !== "ready") return status;
+  return thread.latestRun?.status === "completed" && thread.source.latestRunQuiet !== true
+    ? "done"
+    : null;
 }
 
 /** Whether a room member asks for something the user did not put off. Its tone leaves out plans. */
