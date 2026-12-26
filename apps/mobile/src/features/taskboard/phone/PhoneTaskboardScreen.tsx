@@ -27,7 +27,14 @@ export function PhoneTaskboardScreen(params: TaskboardParams) {
       environmentId={environmentId}
       attentionEnvironmentIds={NOBODY}
       onEnvironmentChange={setEnvironmentId}
-      taskId={params.taskId}
+      asked={
+        params.taskId === undefined
+          ? null
+          : {
+              environmentId: asked === undefined ? null : EnvironmentId.make(asked),
+              taskId: params.taskId,
+            }
+      }
       {...(navigation.canGoBack() ? { onBack: () => navigation.goBack() } : {})}
       onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
     />

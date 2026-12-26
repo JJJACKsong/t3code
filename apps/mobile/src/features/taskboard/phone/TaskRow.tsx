@@ -50,6 +50,8 @@ export function TaskRow(props: {
   /** Its machine is away, so nothing about the task can change. */
   readonly offline: boolean;
   readonly launching: boolean;
+  /** The thread that worked on it was deleted. */
+  readonly threadGone: boolean;
   /** Changes whenever the thread at work on it has something new. */
   readonly progress: string;
   readonly nowMs: number;
@@ -66,7 +68,11 @@ export function TaskRow(props: {
   const { live, task } = row;
   const line = useTaskLine(row, props.nowMs);
   const permissions = resolveMobileTaskboardPermissions(row.board);
-  const { rowAction, trailingAction } = resolveMobileTaskRowInteraction(task, permissions);
+  const { rowAction, trailingAction } = resolveMobileTaskRowInteraction(
+    task,
+    permissions,
+    props.threadGone,
+  );
   const waits = live.needsAttention;
   return (
     <PhoneRow

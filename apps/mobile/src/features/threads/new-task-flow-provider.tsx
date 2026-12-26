@@ -898,6 +898,7 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(draft.project?.task ? { task: draft.project.task } : {}),
       },
       createdAt: metadata.createdAt,
     };

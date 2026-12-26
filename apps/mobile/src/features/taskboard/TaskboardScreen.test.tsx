@@ -980,6 +980,44 @@ describe("TaskboardScreen", () => {
     await mounted.unmount();
   });
 
+  it("keeps the thread of a task whose summary is written later, and words typed while a note goes out", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    mocks.snapshotResult = AsyncResult.success(sampleSnapshot());
+    mocks.detailQuery.data = {
+      task: sampleTask({ status: "done", closeSummary: "Done", closedThreadId: "thread-7" }),
+      events: [],
+      links: [],
+    };
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={{ key: "board", name: "Taskboard", params: { taskId: 101 } } as never}
+      />
+    ));
+    await mounted.render();
+    const find = (selector: string) => mounted.host.querySelector<HTMLElement>(selector)!;
+    const press = (selector: string) => act(async () => find(selector).click());
+
+    mocks.runAtomCommand.mockClear().mockResolvedValue({ _tag: "Success" });
+    await press('[data-testid="detail-status-done"]');
+    await press('[data-testid="taskboard-close-confirm"] button');
+    expect(mocks.runAtomCommand.mock.calls[0]![2].input).toMatchObject({
+      id: 101,
+      summary: "Done",
+      threadId: "thread-7",
+    });
+
+    let arrive = (_: unknown) => {};
+    mocks.runAtomCommand.mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
+    const note = () => find('[data-testid="taskboard-append-message-input"]') as HTMLInputElement;
+    await act(async () => setInputValue(note(), "First note"));
+    await press('[data-testid="taskboard-append-submit"] button');
+    await act(async () => setInputValue(note(), "First note and a second"));
+    await act(async () => arrive({ _tag: "Success" }));
+    expect(note().value).toBe("and a second");
+    await mounted.unmount();
+  });
+
   it("reveals older events in batches without renumbering relays", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };

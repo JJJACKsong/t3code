@@ -70,6 +70,7 @@ import {
   threadOutboxRevision,
   updateThreadOutboxMessage,
 } from "./thread-outbox";
+import { taskboardEnvironment } from "./taskboard";
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
@@ -81,6 +82,7 @@ import {
   threadOutboxRetryDelayMs,
   type QueuedThreadCreation,
   type QueuedThreadMessage,
+  type StartedTask,
   type ThreadOutboxCommandStage,
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
@@ -640,6 +642,7 @@ function stampRecoveryDraftProject(queuedMessage: QueuedThreadMessage, draftKey:
       environmentId: queuedMessage.environmentId,
       projectId: queuedMessage.creation.projectId,
       createdAt: queuedMessage.createdAt,
+      ...(queuedMessage.creation.task ? { task: queuedMessage.creation.task } : {}),
     },
   });
 }
@@ -742,6 +745,25 @@ const deliveryCommand = <W, A, E>(
       return result;
     }),
   );
+
+/** Puts a task under the thread that just started on it, so its board shows it in progress. */
+const claimStartedTask = Effect.fn("ThreadOutbox.claimStartedTask")(function* (
+  task: StartedTask,
+  { environmentId, threadId }: QueuedThreadMessage,
+  m: M,
+) {
+  const claimed = yield* deliveryCommand(taskboardEnvironment.claim, {
+    environmentId: task.environmentId,
+    input: { id: task.id, threadId, threadTitle: task.title, actor: "user", envId: environmentId },
+  });
+  if (AsyncResult.isSuccess(claimed)) return;
+  setThreadComposerError(
+    scopedThreadKey(environmentId, threadId),
+    m(
+      msg`The thread started, but the board does not show it on task #${{ id: task.id }}. Ask the agent to claim the task.`,
+    ),
+  );
+});
 
 function reportCommandFailure(
   queuedMessage: QueuedThreadMessage,
@@ -1305,6 +1327,8 @@ export function createThreadOutboxDelivery(): {
       deliveryRevision,
       deliveredSequence(deliveryResult),
     );
+    if (creation.task && (outcome === "edited" || outcome === "removed"))
+      yield* claimStartedTask(creation.task, queuedMessage, m);
     if (outcome === "edited") {
       if (isEditingQueuedMessage(queuedMessage.messageId)) return;
       return yield* recoverEditedCreationAfterDelivery(persistedMessage);

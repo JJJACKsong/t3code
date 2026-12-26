@@ -11,9 +11,10 @@ import { useGT } from "gt-react-native";
 import { useContext, useEffect, useState } from "react";
 
 import { useEnvironments } from "../../../state/environments";
+import { environmentShell } from "../../../state/shell";
 import { taskboardEnvironment, useTaskboardPeerHosts } from "../../../state/taskboard";
 import type { StripEnvironment } from "../../home/phone/EnvironmentStrip";
-import { taskboardAnswered, taskboardRoute } from "../taskboard-mobile";
+import { taskboardAnswered, taskboardRoute, type ReachedBoard } from "../taskboard-mobile";
 
 type BoardResult = AsyncResult.AsyncResult<TaskboardSnapshot, unknown>;
 type BoardKey = readonly [EnvironmentId, targetEnvironmentId: EnvironmentId | null];
@@ -32,9 +33,16 @@ const boardResultsAtom = Atom.family((key: string) => {
   );
 });
 
-export interface Taskboard {
-  readonly board: TaskboardEnvironmentOption;
-  readonly offline: boolean;
+/** The machines whose list of threads is known in full, joined into one string. */
+const heardThreadsAtom = Atom.family((key: string) =>
+  Atom.make((get) =>
+    (JSON.parse(key) as ReadonlyArray<EnvironmentId>)
+      .filter((id) => get(environmentShell.stateValueAtom(id)).status === "live")
+      .join("\0"),
+  ).pipe(Atom.withLabel("mobile-taskboard:heard-threads")),
+);
+
+export interface Taskboard extends ReachedBoard {
   /** The user's own machine that has to be connected for this board; null when all it takes is. */
   readonly away: EnvironmentId | null;
   readonly result: BoardResult;
@@ -109,6 +117,14 @@ export function useTaskboards(
     };
   });
 
+  const heardThreads = useAtomValue(
+    heardThreadsAtom(
+      JSON.stringify(
+        shown.flatMap(({ kind, environmentId }) => (kind === "direct" ? [environmentId] : [])),
+      ),
+    ),
+  );
+
   const [asked, setAsked] = useState<ReadonlyMap<EnvironmentId, BoardResult> | null>(null);
   const isRefreshing =
     asked !== null &&
@@ -127,6 +143,11 @@ export function useTaskboards(
     environmentId,
     strip,
     boards,
+    /** The boards of every machine, chosen or not. */
+    reached: options.map((board): ReachedBoard => ({ board, offline: isOffline(board) })),
+    /** No further machine is still being looked for. */
+    isSettled: isReady && !peerListsLoading,
+    heardThreads: new Set(heardThreads.split("\0")),
     /** The chosen machine may yet turn up behind another one. */
     isLoading:
       !isReady ||

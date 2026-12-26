@@ -29,6 +29,7 @@ import {
   resolveMobileTaskRowSummary,
   resolveMobileTaskboardPermissions,
   selectVisibleDirectEnvironments,
+  startedTask,
   stepTaskboardEnvironmentOption,
   taskboardAnswered,
   taskboardEnvironmentOptionKey,
@@ -70,6 +71,22 @@ function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
 }
 
 describe("taskboard-mobile pure logic", () => {
+  it("finds what was begun for a task by its machine and number", () => {
+    const mac = EnvironmentId.make("mac");
+    const task = { environmentId: mac, id: 7, title: "#7 Water plants" };
+    const project = { environmentId: mac, projectId: ProjectId.make("home"), createdAt: "" };
+    const drafts = {
+      "new-task:other": { project: { ...project, task: { ...task, id: 8 } } },
+      "new-task:asked": { project: { ...project, task } },
+    };
+    expect(startedTask(task, drafts, [])).toMatchObject({
+      kind: "draft",
+      draftId: "new-task:asked",
+    });
+    const mini = { ...task, environmentId: EnvironmentId.make("mini") };
+    expect(startedTask(mini, drafts, [])).toBeNull();
+  });
+
   it("filters, searches, and sorts done tasks", () => {
     const tasks = [
       makeTask({ id: 3, status: "todo", repo: "web", sortOrder: 200, title: "Web polish" }),
@@ -562,6 +579,11 @@ describe("taskboard-mobile pure logic", () => {
     ).toEqual({ rowAction: "detail", trailingAction: "none" });
     expect(
       resolveMobileTaskRowInteraction(staleTask, { canLaunch: true, isReadOnly: false }),
+    ).toEqual({ rowAction: "detail", trailingAction: "details" });
+
+    // The thread was deleted, so there is only the task left to look at.
+    expect(
+      resolveMobileTaskRowInteraction(approvalTask, { canLaunch: true, isReadOnly: false }, true),
     ).toEqual({ rowAction: "detail", trailingAction: "details" });
 
     // Environment swipe stepping wraps cleanly

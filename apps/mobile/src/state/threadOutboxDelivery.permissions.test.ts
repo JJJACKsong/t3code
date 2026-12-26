@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   interaction: vi.fn(),
   prepare: vi.fn(),
   checkout: vi.fn(),
+  claim: vi.fn(),
   removeStoredMessage: vi.fn(async () => {}),
   pendingTaskConfirm: vi.fn<(request: { onConfirm: () => void }) => void>(),
   // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
@@ -135,6 +136,9 @@ vi.mock("./git", async () => ({
     preparePullRequestThread: state.command(await import("effect/Effect"), state.checkout),
   },
 }));
+vi.mock("./taskboard", async () => ({
+  taskboardEnvironment: { claim: state.command(await import("effect/Effect"), state.claim) },
+}));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../lib/modelOptions", () => ({ isModelSelectionUnavailable: state.modelUnavailable }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
@@ -195,6 +199,7 @@ import { lateFollowUpsAtom } from "./late-follow-ups";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
+import { threadComposerErrorsAtom } from "./thread-composer-error";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
@@ -290,6 +295,7 @@ beforeEach(() => {
     state.runtime,
     state.interaction,
     state.checkout,
+    state.claim,
   ]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
@@ -615,6 +621,30 @@ describe("queued task launches", () => {
     expect(state.start).toHaveBeenCalledTimes(2);
     expect(resent.commandId).toBe(first.commandId);
     expect(resent.message.messageId).toBe(first.message.messageId);
+    expect(remaining()).toEqual([]);
+  });
+
+  it("puts the task it was started for under the new thread once that runs", async () => {
+    setOperateGrant("secondary", true);
+    const task = { environmentId: EnvironmentId.make("primary"), id: 7, title: "#7 Water plants" };
+    state.claim.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("away"))));
+    await state.manager.enqueue(queuedTask({ task }));
+    await runDrain();
+
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.claim).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "primary",
+      input: {
+        id: 7,
+        threadId: "new-thread",
+        threadTitle: "#7 Water plants",
+        actor: "user",
+        envId: "secondary",
+      },
+    });
+    expect(
+      appAtomRegistry.get(threadComposerErrorsAtom)["secondary:new-thread"]?.message,
+    ).toContain("#7");
     expect(remaining()).toEqual([]);
   });
 

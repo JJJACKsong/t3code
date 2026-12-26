@@ -102,7 +102,9 @@ import {
 import {
   decodeQueuedThreadMessage,
   encodeQueuedThreadMessage,
+  StartedTaskSchema,
   type QueuedThreadMessage,
+  type StartedTask,
 } from "./thread-outbox-model";
 import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
 import {
@@ -553,6 +555,8 @@ export interface ComposerDraftProject {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly createdAt: string;
+  /** The task its thread takes over once it starts. */
+  readonly task?: StartedTask;
 }
 
 export interface ComposerDraftContent {
@@ -605,6 +609,7 @@ const ComposerDraftProjectSchema = Schema.Struct({
   environmentId: EnvironmentIdSchema,
   projectId: ProjectIdSchema,
   createdAt: Schema.String,
+  task: Schema.optional(StartedTaskSchema),
 });
 
 // Recovery can exceed send limits; keep payloads reloadable and let send guards request trimming.
@@ -2473,12 +2478,14 @@ export function removeComposerDraftsForEnvironment(
 export function createNewTaskDraft(project: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly task?: StartedTask | undefined;
 }): string {
   const draftKey = newTaskDraftKey(newDraftId());
   const stamp: ComposerDraftProject = {
     environmentId: project.environmentId,
     projectId: project.projectId,
     createdAt: new Date().toISOString(),
+    ...(project.task ? { task: project.task } : {}),
   };
   updateComposerDrafts((current) => ({
     ...current,
@@ -2545,6 +2552,7 @@ export function retargetNewTaskDraft(
           environmentId: project.environmentId,
           projectId: project.projectId,
           createdAt: stamp?.createdAt ?? new Date().toISOString(),
+          ...(stamp?.task ? { task: stamp.task } : {}),
         },
       },
     };

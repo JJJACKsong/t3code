@@ -6,6 +6,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskboardDetail, TaskboardTask } from "@t3tools/contracts/taskboard";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -33,6 +34,8 @@ interface Mark {
   readonly done: boolean;
   /** When its machine wrote it down; null while it has not. */
   readonly at: string | null;
+  /** The row that was marked done, which is what taking it back restores. */
+  readonly row?: TaskboardRow;
 }
 
 /**
@@ -69,17 +72,19 @@ export function useMarkDone(props: {
 
   /** Sends one change of a task and shows it as `done` from now on. Null when it did not get there. */
   const send = async <Input extends object, E>(
-    { board, key }: TaskboardRow,
+    row: TaskboardRow,
     done: boolean,
     command: AtomCommand<
-      { readonly environmentId: typeof board.environmentId; readonly input: Input },
+      { readonly environmentId: EnvironmentId; readonly input: Input },
       TaskboardDetail,
       E
     >,
     input: Input,
   ): Promise<string | null> => {
+    const { board, key } = row;
     if (underWay.current.has(key)) return null;
     underWay.current.add(key);
+    const before = marks.get(key) ?? null;
     mark(key, { done, at: null });
     const { environmentId, target } = taskboardRoute(board);
     const result = await runAtomCommand(
@@ -94,11 +99,11 @@ export function useMarkDone(props: {
     underWay.current.delete(key);
     if (result._tag === "Success") {
       const at = result.value.task.updatedAt;
-      mark(key, { done, at });
+      mark(key, { done, at, ...(done ? { row } : {}) });
       doneHaptic();
       return at;
     }
-    mark(key, null);
+    mark(key, before);
     errorHaptic();
     show({
       failed: true,
@@ -109,10 +114,13 @@ export function useMarkDone(props: {
     return null;
   };
 
-  const undo = async () => {
-    const closed = notice?.closed;
-    if (!closed) return;
-    const { at, row } = closed;
+  /** The mark on a task that its board does not show yet. */
+  const unseen = ({ key, task }: TaskboardRow): Mark | undefined => {
+    const made = marks.get(key);
+    return made && (made.at === null || task.updatedAt < made.at) ? made : undefined;
+  };
+
+  const takeBack = async (row: TaskboardRow, at: string) => {
     if ((props.latest(row.key)?.updatedAt ?? at) > at) {
       show({ message: gt`This task went on since, so it stays as it is now.` });
       return;
@@ -123,16 +131,20 @@ export function useMarkDone(props: {
 
   return {
     notice,
-    undo,
-    dismissNotice: () => show(null),
-    isDone: ({ key, task }: TaskboardRow) => {
-      const made = marks.get(key);
-      return made && (made.at === null || task.updatedAt < made.at)
-        ? made.done
-        : task.status === "done";
+    undo: async () => {
+      if (notice?.closed) await takeBack(notice.closed.row, notice.closed.at);
     },
+    dismissNotice: () => show(null),
+    isDone: (row: TaskboardRow) => unseen(row)?.done ?? row.task.status === "done",
     toggle: async (row: TaskboardRow) => {
       const { task } = row;
+      // Until the board shows the last tap, `task` is what was there before it.
+      const made = unseen(row);
+      if (made?.done) {
+        if (made.row && made.at !== null) await takeBack(made.row, made.at);
+        return;
+      }
+      if (made && task.status === "done") return;
       if (task.status === "done") {
         const input = { id: task.id, status: "todo" as const };
         if ((await send(row, false, taskboardEnvironment.reopen, input)) !== null)

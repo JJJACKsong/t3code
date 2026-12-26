@@ -128,6 +128,22 @@ it("marks a task done once and puts it back as it was", async () => {
   expect(page.hook.notice).toBeNull();
 });
 
+it("takes a task back that is tapped again before its board shows it done", async () => {
+  using mounted = mountHook();
+  const { page } = mounted;
+  mocks.run.mockResolvedValueOnce(answer(closedAt));
+  await act(async () => void page.hook.toggle(row));
+  mocks.run.mockResolvedValueOnce({ _tag: "Failure", cause: { reasons: [] } });
+  await act(async () => void page.hook.toggle(row));
+  // It did not get there, so the task is still done and the next tap tries again.
+  expect(page.hook.isDone(row)).toBe(true);
+  mocks.run.mockResolvedValueOnce(answer("2026-01-01T02:00:01.000Z"));
+  await act(async () => void page.hook.toggle(row));
+  expect(page.hook.isDone(row)).toBe(false);
+  expect(mocks.run.mock.calls.map((call) => call[1].label)).toEqual(["close", "update", "update"]);
+  expect(mocks.run.mock.calls[2]![2].input).toMatchObject({ id: 7, status: "doing" });
+});
+
 it("leaves a task alone that went on after it was marked done", async () => {
   using mounted = mountHook();
   const { page } = mounted;

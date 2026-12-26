@@ -21,10 +21,13 @@ import {
 } from "@t3tools/contracts/taskboard";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import * as Cause from "effect/Cause";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
+import type { QueuedThreadMessage, StartedTask } from "../../state/thread-outbox-model";
+import type { ComposerDraft } from "../../state/use-composer-drafts";
 
 function matchesTaskSearchQuery(
   task: Pick<TaskboardTask, "id" | "title" | "description" | "repo" | "closeSummary" | "nextStep">,
@@ -637,11 +640,14 @@ export function resolveMobileTaskRowSummary(
 export function resolveMobileTaskRowInteraction(
   task: Pick<TaskboardTask, "status" | "currentThreadId">,
   permissions: Pick<MobileTaskboardPermissions, "canLaunch" | "isReadOnly">,
+  /** Its thread was deleted, so there is nothing to open. */
+  threadGone = false,
 ): {
   readonly rowAction: "thread" | "detail";
   readonly trailingAction: "details" | "launch" | "none";
 } {
-  const hasActiveThread = task.status !== "done" && task.currentThreadId.trim().length > 0;
+  const hasActiveThread =
+    !threadGone && task.status !== "done" && task.currentThreadId.trim().length > 0;
   if (hasActiveThread) {
     return { rowAction: "thread", trailingAction: "details" };
   }
@@ -742,6 +748,90 @@ export function mergeTaskboards(
 }
 
 export type MergedTaskboard = ReturnType<typeof mergeTaskboards>;
+
+/** A board, and whether it can be reached now. */
+export interface ReachedBoard {
+  readonly board: TaskboardEnvironmentOption;
+  readonly offline: boolean;
+}
+
+/**
+ * Where a new task goes. The machine it was written for stays the one even while it is away, so
+ * the task never lands on another.
+ */
+export function newTaskTarget(
+  boards: ReadonlyArray<ReachedBoard>,
+  chosen: TaskboardEnvironmentOption | null,
+): {
+  readonly board: TaskboardEnvironmentOption;
+  readonly obstacle: "offline" | "read-only" | null;
+} | null {
+  if (chosen === null) return null;
+  const now = boards.find(({ board }) => board.environmentId === chosen.environmentId);
+  if (!now || now.offline) return { board: now?.board ?? chosen, obstacle: "offline" };
+  return {
+    board: now.board,
+    obstacle: resolveMobileTaskboardPermissions(now.board).canCreate ? null : "read-only",
+  };
+}
+
+/**
+ * The board of a task that was asked for by its number. Every machine counts for itself, so the
+ * same number on another one is another task. Undefined when its machine is not here.
+ */
+export function askedTaskBoard<Board extends ReachedBoard>(
+  boards: ReadonlyArray<Board>,
+  environmentId: EnvironmentId | null,
+): Board | undefined {
+  if (environmentId === null) return boards.length === 1 ? boards[0] : undefined;
+  return boards.find(({ board }) => board.environmentId === environmentId);
+}
+
+/** What was already begun for a task: a draft that is not sent yet, or a thread on its way. */
+export function startedTask(
+  task: Pick<StartedTask, "environmentId" | "id">,
+  drafts: Readonly<Record<string, Pick<ComposerDraft, "project">>>,
+  creations: ReadonlyArray<QueuedThreadMessage>,
+) {
+  const same = (other: StartedTask | undefined) =>
+    other?.id === task.id && other.environmentId === task.environmentId;
+  const creation = creations.find((message) => same(message.creation?.task));
+  if (creation) return { kind: "thread" as const, creation };
+  for (const [draftId, { project }] of Object.entries(drafts))
+    if (project && same(project.task)) return { kind: "draft" as const, draftId, project };
+  return null;
+}
+
+/** An older server knows no taskboard and turns down the very question for it. */
+export function taskboardUnsupported(cause: Cause.Cause<unknown>): boolean {
+  const error = Cause.squash(cause);
+  return /unknown request tag/iu.test(error instanceof Error ? error.message : String(error));
+}
+
+/** Closes a task with what the user wrote, and keeps the thread that did the work on it. */
+export function closeTaskInput(
+  task: TaskboardTask,
+  written: { readonly summary: string; readonly prUrl: string; readonly commitSha: string },
+) {
+  const [threadId, threadTitle] =
+    task.status === "done" && task.closedThreadId.trim()
+      ? [task.closedThreadId.trim(), ""]
+      : [task.currentThreadId.trim(), task.currentThreadTitle];
+  const prUrl = written.prUrl.trim();
+  const commitSha = written.commitSha.trim();
+  return {
+    id: task.id,
+    summary: written.summary.trim(),
+    ...(prUrl ? { prUrl } : {}),
+    ...(commitSha ? { commitSha } : {}),
+    ...(threadId ? { threadId, ...(threadTitle ? { threadTitle } : {}) } : {}),
+  };
+}
+
+/** What is left of a field once `sent` went out: only what was typed since. */
+export function withoutSent(now: string, sent: string): string {
+  return now.startsWith(sent) ? now.slice(sent.length).trimStart() : now;
+}
 
 /** Closes a task without asking for anything; what an earlier close wrote down stays. */
 export function markDoneInput(task: TaskboardTask, summary: string) {

@@ -29,7 +29,12 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
 import { useEnvironmentQuery } from "../../state/query";
 import { taskboardEnvironment } from "../../state/taskboard";
-import { canTransitionTaskStatus, type MobileTaskboardPermissions } from "./taskboard-mobile";
+import {
+  canTransitionTaskStatus,
+  closeTaskInput,
+  withoutSent,
+  type MobileTaskboardPermissions,
+} from "./taskboard-mobile";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { TaskboardCard } from "./TaskboardCard";
 import { TaskboardDetailScroll } from "./TaskboardDetailScroll";
@@ -341,10 +346,11 @@ function TaskboardDetailContent(props: {
       return;
     }
     const ok = await runMutation(taskboardEnvironment.close, {
-      id: task.id,
-      summary: closeSummary.trim(),
-      ...(closePrUrl.trim() ? { prUrl: closePrUrl.trim() } : {}),
-      ...(closeCommit.trim() ? { commitSha: closeCommit.trim() } : {}),
+      ...closeTaskInput(task, {
+        summary: closeSummary,
+        prUrl: closePrUrl,
+        commitSha: closeCommit,
+      }),
       actor: "user",
       envId: taskEnvId,
     });
@@ -374,8 +380,8 @@ function TaskboardDetailContent(props: {
             envId: taskEnvId,
           });
     if (ok) {
-      setAppendMessage("");
-      setAppendSha("");
+      setAppendMessage((now) => withoutSent(now, appendMessage));
+      setAppendSha((now) => withoutSent(now, appendSha));
     }
   };
 

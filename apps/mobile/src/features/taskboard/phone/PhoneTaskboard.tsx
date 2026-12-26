@@ -18,14 +18,13 @@ import {
 import { LayoutAnimationConfig } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { OfflineBar, OfflinePage } from "../../../components/phone/OfflineBar";
+import { OfflineBar, OfflinePage, TroubleBar } from "../../../components/phone/OfflineBar";
 import { PhoneChip } from "../../../components/phone/PhoneChip";
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { doneHaptic, errorHaptic, usePhoneColors } from "../../../components/phone/phoneTheme";
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../../components/ui/EmptyState";
-import { ErrorBanner } from "../../../components/ui/ErrorBanner";
 import { Notice } from "../../../components/ui/Notice";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { Toast } from "../../../components/ui/Toast";
@@ -38,10 +37,13 @@ import { EnvironmentStrip, type StripEnvironment } from "../../home/phone/Enviro
 import { PhoneHeader } from "../../home/phone/PhoneHeader";
 import { useHeldWhileTouched } from "../../home/phone/useHeldWhileTouched";
 import {
+  askedTaskBoard,
   computeActiveRepoCounts,
   mergeTaskboards,
+  newTaskTarget,
   resolveMobileTaskboardPermissions,
   taskboardRoute,
+  taskboardUnsupported,
 } from "../taskboard-mobile";
 import { TaskboardDetailModal } from "../TaskboardDetailModal";
 import { useCreateTask } from "../useCreateTask";
@@ -64,8 +66,11 @@ export interface PhoneTaskboardProps {
   readonly environmentId: EnvironmentId | null;
   readonly attentionEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-  /** The task that opens along with its board. */
-  readonly taskId?: number | undefined;
+  /** The task that opens along with its board; no machine means the only one there is. */
+  readonly asked?: {
+    readonly environmentId: EnvironmentId | null;
+    readonly taskId: number;
+  } | null;
   readonly paddingBottom?: number;
   readonly scrollerRef?: Ref<{ readonly toTop: () => void }>;
   readonly onBack?: () => void;
@@ -84,10 +89,17 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
 
   /** A machine of another user account or host, which only this page can choose. */
   const [linked, setLinked] = useState<EnvironmentId | null>(null);
-  const { boards, environmentId, isLoading, isRefreshing, refresh, strip } = useTaskboards(
-    props.environments,
-    linked ?? props.environmentId,
-  );
+  const {
+    boards,
+    environmentId,
+    heardThreads,
+    isLoading,
+    isRefreshing,
+    isSettled,
+    reached,
+    refresh,
+    strip,
+  } = useTaskboards(props.environments, linked ?? props.environmentId);
   const changeEnvironment = (next: EnvironmentId | null) => {
     const own = next === null || props.environments.some((item) => item.environmentId === next);
     setLinked(own ? null : next);
@@ -143,7 +155,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   const creation = useCreateTask();
   const [writing, setWriting] = useState(false);
   const [dropped, setDropped] = useState(false);
-  const [draft, setDraft] = useState<NewTaskDraft>({ line: "", environmentId: null, repo: "" });
+  const [draft, setDraft] = useState<NewTaskDraft>({ line: "", board: null, repo: "" });
   const [openTask, setOpenTask] = useState<{
     readonly environmentId: EnvironmentId;
     readonly taskId: number;
@@ -154,27 +166,37 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     onClose: ({ board, task }) =>
       setOpenTask({ environmentId: board.environmentId, taskId: task.id, closing: true }),
   });
-  const [asked, setAsked] = useState(props.taskId ?? null);
-  if (asked !== null && boards.length === 1 && environmentId !== null) {
+  const [asked, setAsked] = useState(props.asked ?? null);
+  const [missing, setMissing] = useState<number | null>(null);
+  const askedBoard = asked ? askedTaskBoard(reached, asked.environmentId)?.board : undefined;
+  if (asked !== null && (askedBoard || isSettled)) {
     setAsked(null);
-    setOpenTask({ environmentId, taskId: asked });
+    if (askedBoard) setOpenTask({ environmentId: askedBoard.environmentId, taskId: asked.taskId });
+    else setMissing(asked.taskId);
   }
   const detail = openTask
-    ? boards.find(({ board }) => board.environmentId === openTask.environmentId)
+    ? reached.find(({ board }) => board.environmentId === openTask.environmentId)
     : undefined;
 
-  const writable = boards.flatMap(({ board, offline }) =>
-    offline || !resolveMobileTaskboardPermissions(board).canCreate ? [] : [board],
+  const target = newTaskTarget(reached, draft.board);
+  const writable = reached.flatMap(({ board, offline }) =>
+    board.environmentId === target?.board.environmentId ||
+    (!offline && resolveMobileTaskboardPermissions(board).canCreate)
+      ? [board]
+      : [],
   );
-  const target =
-    writable.find((board) => board.environmentId === draft.environmentId) ?? writable[0];
+  const inSight = writable.find((item) =>
+    boards.some(({ board }) => board.environmentId === item.environmentId),
+  );
   const targetRepos =
-    boards.find(({ board }) => board.environmentId === target?.environmentId)?.snapshot?.repos ??
-    [];
+    boards.find(({ board }) => board.environmentId === target?.board.environmentId)?.snapshot
+      ?.repos ?? [];
   // A tag chosen for another machine is not in sight, so it must not go along.
   const shownDraft = targetRepos.includes(draft.repo) ? draft : { ...draft, repo: "" };
   const write = () => {
-    if (repo && draft.line === "") setDraft({ ...draft, repo });
+    // A machine is only picked for a task that has no words yet.
+    if (draft.line === "" || draft.board === null)
+      setDraft({ ...draft, board: inSight ?? null, repo });
     setWriting(true);
   };
   const submit = async (board: TaskboardEnvironmentOption) => {
@@ -208,7 +230,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
           onSubmit: () => Keyboard.dismiss(),
         }}
         actions={
-          writable.length > 0 ? (
+          inSight || draft.line !== "" ? (
             <PhoneIconButton
               variant="tonal"
               accessibilityLabel={gt`Write down a task`}
@@ -267,7 +289,15 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
             contentContainerStyle={{ paddingHorizontal: 16, paddingBottom }}
             refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={refresh} />}
           >
-            <BoardNotes boards={boards} />
+            {missing !== null ? (
+              <View style={{ marginHorizontal: -16 }}>
+                <TroubleBar
+                  text={gt`Task #${{ id: missing }} is on a machine that is not connected to this phone, so it can't be shown.`}
+                  action={{ label: gt`OK`, onPress: () => setMissing(null) }}
+                />
+              </View>
+            ) : null}
+            <BoardNotes boards={isLoading ? [] : boards} onRetry={refresh} />
             {boards.length === 0 && !isLoading ? (
               <EmptyState
                 variant="plain"
@@ -285,7 +315,9 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
                 </PhoneText>
               </View>
             ) : boards.every(({ snapshot }) => snapshot === null) ? (
-              <NothingHeard boards={boards} onRetry={refresh} />
+              boards.length === 1 ? (
+                <NothingHeard board={boards[0]!} onRetry={refresh} />
+              ) : null
             ) : (
               <LayoutAnimationConfig key={environmentId ?? "all"} skipEntering skipExiting>
                 <TaskSections
@@ -297,9 +329,10 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
                     closeSearch();
                     setView({ ...view, repo: "" });
                   }}
-                  onWrite={writable.length > 0 ? write : undefined}
+                  onWrite={inSight ? write : undefined}
                   rowProps={(row) => {
                     const thread = threads.get(row.task.currentThreadId.trim());
+                    const { board, task } = row;
                     const open = () =>
                       setOpenTask({ environmentId: row.board.environmentId, taskId: row.task.id });
                     return {
@@ -309,6 +342,10 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
                       launching:
                         actions.launching?.taskId === row.task.id &&
                         actions.launching.environmentId === row.board.environmentId,
+                      threadGone:
+                        board.kind === "direct" &&
+                        heardThreads.has(board.environmentId) &&
+                        !threads.has(task.currentThreadId.trim()),
                       progress: String(thread?.source.itemCount ?? 0),
                       nowMs,
                       onMark: () => void toggle(row),
@@ -342,7 +379,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
         open={writing}
         draft={shownDraft}
         boards={writable}
-        board={target}
+        target={target}
         repos={targetRepos}
         submitting={creation.submitting}
         error={
@@ -385,33 +422,49 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
 }
 
 /** What the user has to know about the boards below before they read them. */
-function BoardNotes(props: { readonly boards: ReadonlyArray<Taskboard> }) {
+function BoardNotes(props: {
+  readonly boards: ReadonlyArray<Taskboard>;
+  readonly onRetry: () => void;
+}) {
   const gt = useGT();
   const m = useMessages();
-  const colors = usePhoneColors();
   const { boards } = props;
-  // A machine that says nothing yet has no place among the tasks, so it is named instead.
-  const silent = boards.filter(({ offline, snapshot }) => offline && snapshot === null);
+  const retry = { label: gt`Retry`, onPress: props.onRetry };
   return (
     <>
-      {boards.map(({ board, away, offline, result, snapshot }) => {
-        if (snapshot === null) return null;
+      {boards.map((item) => {
+        const { board, away, offline, result, snapshot } = item;
+        const machine = board.label;
+        // The one board of the page says so in the place of its tasks.
+        if (snapshot === null && boards.length === 1) return null;
         const { isPeerTarget, isReadOnly } = resolveMobileTaskboardPermissions(board);
+        const unheard = snapshot === null;
         return (
           <View key={board.environmentId} style={{ marginHorizontal: -16 }}>
             {away ? (
-              <OfflineBar environmentId={away} />
+              <OfflineBar environmentId={away} missing={unheard} />
             ) : offline ? (
-              <Notice
-                tone="warning"
-                message={gt`${{ machine: board.label }} can't be reached. This is what was here before.`}
+              <TroubleBar
+                text={
+                  unheard
+                    ? gt`${{ machine }} can't be reached, so what is on it is missing here.`
+                    : gt`${{ machine }} can't be reached. This is what was here before.`
+                }
+                action={retry}
               />
             ) : result._tag === "Failure" ? (
-              <ErrorBanner
-                message={`${board.label}: ${formatEnvironmentQueryError(result.cause, m)}`}
+              <TroubleBar
+                text={
+                  taskboardUnsupported(result.cause)
+                    ? gt`${{ machine }} runs a version of T3 Code without tasks. Update it to see them here.`
+                    : gt`The tasks of ${{ machine }} could not be loaded: ${{ reason: formatEnvironmentQueryError(result.cause, m) }}`
+                }
+                action={retry}
               />
+            ) : unheard ? (
+              <TroubleBar text={gt`Still loading the tasks of ${{ machine }}…`} />
             ) : null}
-            {isReadOnly ? (
+            {unheard ? null : isReadOnly ? (
               <Notice
                 message={gt`Read-only linked environment. Viewing tasks and timelines only.`}
                 icon="info.circle"
@@ -425,44 +478,32 @@ function BoardNotes(props: { readonly boards: ReadonlyArray<Taskboard> }) {
           </View>
         );
       })}
-      {silent.length > 0 && silent.length < boards.length ? (
-        <PhoneText size={13} color={colors.textMuted} style={{ marginHorizontal: 6 }}>
-          {gt`Not connected, so their tasks are missing here: ${{ machines: silent.map(({ board }) => board.label).join(", ") }}`}
-        </PhoneText>
-      ) : null}
     </>
   );
 }
 
-function NothingHeard(props: {
-  readonly boards: ReadonlyArray<Taskboard>;
-  readonly onRetry: () => void;
-}) {
+/** The page of one machine that has not told its tasks. */
+function NothingHeard(props: { readonly board: Taskboard; readonly onRetry: () => void }) {
   const gt = useGT();
   const m = useMessages();
-  const failed = props.boards.find(({ offline, result }) => !offline && result._tag === "Failure");
-  if (failed?.result._tag === "Failure") {
-    return (
-      <EmptyState
-        variant="plain"
-        tone="error"
-        title={gt`Could not load taskboard`}
-        detail={formatEnvironmentQueryError(failed.result.cause, m)}
-        actionLabel={gt`Retry`}
-        onAction={props.onRetry}
-      />
-    );
-  }
-  const [first] = props.boards;
-  if (first?.away) return <OfflinePage environmentId={first.away} />;
-  return first ? (
+  const { away, board, offline, result } = props.board;
+  if (away) return <OfflinePage environmentId={away} />;
+  const machine = board.label;
+  const failed = !offline && result._tag === "Failure" ? result.cause : null;
+  return (
     <EmptyState
       variant="plain"
       tone="error"
-      title={gt`${{ machine: first.board.label }} can't be reached`}
-      detail={gt`What is here shows up once it is connected.`}
+      title={failed ? gt`Could not load taskboard` : gt`${{ machine }} can't be reached`}
+      detail={
+        !failed
+          ? gt`What is here shows up once it is connected.`
+          : taskboardUnsupported(failed)
+            ? gt`${{ machine }} runs a version of T3 Code without tasks. Update it to see them here.`
+            : formatEnvironmentQueryError(failed, m)
+      }
       actionLabel={gt`Retry`}
       onAction={props.onRetry}
     />
-  ) : null;
+  );
 }

@@ -62,7 +62,7 @@ export function TaskboardTimeline(props: {
   const gt = useGT();
   const resolve = useMessages();
   const phone = useAndroidPhone();
-  const tag = phone ? "min-h-9 rounded-full px-3" : "rounded-md border px-2 py-0.5";
+  const tag = phone ? "min-h-12 rounded-full px-4" : "rounded-md border px-2 py-0.5";
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(ACTIVITY_PAGE_SIZE);
   const { ordered, roundByEventId } = projectTaskTimeline(props.task, props.events);
@@ -93,7 +93,10 @@ export function TaskboardTimeline(props: {
           testID="taskboard-load-earlier"
           accessibilityRole="button"
           onPress={() => setVisibleCount((count) => count + ACTIVITY_PAGE_SIZE)}
-          className="mb-3 min-h-11 flex-row items-center justify-center gap-1.5 rounded-xl bg-subtle active:opacity-70"
+          className={cn(
+            "mb-3 flex-row items-center justify-center gap-1.5 bg-subtle active:opacity-70",
+            phone ? "min-h-12 rounded-full" : "min-h-11 rounded-xl",
+          )}
         >
           <SymbolView name="chevron.up" size={12} tintColorClassName="accent-primary" />
           <Text className="text-xs font-t3-medium text-primary-text">
@@ -208,7 +211,7 @@ export function TaskboardTimeline(props: {
                         className={cn(
                           "flex-row items-center gap-1 active:opacity-70",
                           phone
-                            ? "min-h-9 rounded-full bg-screen px-3"
+                            ? "min-h-12 rounded-full bg-screen px-4"
                             : "rounded-md bg-subtle px-2 py-0.5",
                         )}
                       >

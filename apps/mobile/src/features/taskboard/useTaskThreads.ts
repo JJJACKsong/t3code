@@ -17,16 +17,23 @@ import { useEffect, useRef, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
+import { pendingThreadCreationOutcomesAtom } from "../../state/pending-thread-creation";
 import { projectEnvironment } from "../../state/projects";
 import { useTaskboardPeerHosts } from "../../state/taskboard";
+import { threadOutboxManager } from "../../state/thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  composerDraftsAtom,
   createNewTaskDraft,
+  getComposerDraftSnapshot,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { linkedThreadRouteParams } from "../threads/linkedThreadRoute";
+import { startedTask } from "./taskboard-mobile";
 
 interface TaskHistory {
   readonly events?: ReadonlyArray<TaskboardEvent> | undefined;
@@ -37,6 +44,7 @@ interface TaskHistory {
 export function useTaskThreads() {
   const gt = useGT();
   const navigation = useNavigation();
+  const phone = useAndroidPhone();
   const projects = useProjects();
   const { directEnvironments } = useTaskboardPeerHosts();
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
@@ -80,12 +88,12 @@ export function useTaskThreads() {
       const current = attempt.current + 1;
       attempt.current = current;
       setLaunching({ environmentId, taskId: task.id });
-      const prepared = await prepareDraft(task, history, environmentId, projectFor);
+      const prepared = await prepareStart(task, history, environmentId, projectFor, phone);
       if (current !== attempt.current) return;
       setLaunching(null);
-      if ("draft" in prepared) {
+      if ("thread" in prepared) {
         onLeave();
-        navigation.dispatch(StackActions.push("Thread", { draft: prepared.draft }));
+        navigation.dispatch(StackActions.push("Thread", prepared.thread));
         return;
       }
       Dialog.alert(
@@ -119,7 +127,7 @@ export function useTaskThreads() {
   };
 }
 
-async function prepareDraft(
+async function prepareStart(
   task: TaskboardTask,
   { events = [], links = [] }: TaskHistory,
   environmentId: EnvironmentId,
@@ -127,26 +135,57 @@ async function prepareDraft(
     task: TaskboardTask,
     environmentId: EnvironmentId,
   ) => Promise<EnvironmentProject | null>,
+  /** The thread takes the task over once it starts, and what was begun for it is opened again. */
+  claims: boolean,
 ): Promise<
-  | { readonly draft: NonNullable<ReactNavigation.RootParamList["Thread"]>["draft"] }
+  | { readonly thread: NonNullable<ReactNavigation.RootParamList["Thread"]> }
   | { readonly reason: "no_project" | "error"; readonly message?: string | undefined }
 > {
   try {
+    const title = buildTaskThreadTitle(task);
+    const claimed = claims ? { environmentId, id: task.id, title } : undefined;
+    const prompt = buildTaskRelayPrompt(task, events, { links });
+    const draftOf = (
+      draftId: string,
+      at: { readonly environmentId: EnvironmentId; readonly projectId: string },
+    ) => ({
+      thread: {
+        draft: {
+          requestId: uuidv4(),
+          environmentId: String(at.environmentId),
+          projectId: at.projectId,
+          title,
+          draftId,
+        },
+      },
+    });
+    await waitForComposerDraftsLoaded();
+    const begun = claimed && beganOn(claimed);
+    if (begun?.kind === "thread") {
+      const { environmentId: machine, threadId } = begun.creation;
+      return { thread: { environmentId: String(machine), threadId: String(threadId) } };
+    }
+    if (begun) {
+      const draft = getComposerDraftSnapshot(begun.draftId);
+      if (draft.text.trim() === "" && draft.attachments.length === 0)
+        setComposerDraftText(begun.draftId, prompt);
+      return draftOf(begun.draftId, begun.project);
+    }
     const project = await projectFor(task, environmentId);
     if (!project) return { reason: "no_project" };
-    await waitForComposerDraftsLoaded();
-    const draftId = createNewTaskDraft({ environmentId, projectId: project.id });
-    setComposerDraftText(draftId, buildTaskRelayPrompt(task, events, { links }));
-    return {
-      draft: {
-        requestId: uuidv4(),
-        environmentId: String(environmentId),
-        projectId: String(project.id),
-        title: buildTaskThreadTitle(task),
-        draftId,
-      },
-    };
+    const draftId = createNewTaskDraft({ environmentId, projectId: project.id, task: claimed });
+    setComposerDraftText(draftId, prompt);
+    return draftOf(draftId, { environmentId, projectId: project.id });
   } catch (error) {
     return { reason: "error", message: error instanceof Error ? error.message : undefined };
   }
+}
+
+function beganOn(task: { readonly environmentId: EnvironmentId; readonly id: number }) {
+  const queued = appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  const outcomes = Object.values(appAtomRegistry.get(pendingThreadCreationOutcomesAtom));
+  return startedTask(task, appAtomRegistry.get(composerDraftsAtom), [
+    ...Object.values(queued).flat(),
+    ...outcomes.flatMap((outcome) => (outcome.kind === "delivered" ? [outcome.message] : [])),
+  ]);
 }

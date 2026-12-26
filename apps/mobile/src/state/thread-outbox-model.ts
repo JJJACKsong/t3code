@@ -49,6 +49,14 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 // v4 file-backed writes require native baselines with embedded readers and storage guards.
 const THREAD_OUTBOX_SCHEMA_VERSION = 4;
 
+/** A task on a machine's board that a new thread takes over once it starts. */
+export const StartedTaskSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  id: Schema.Int,
+  title: Schema.String,
+});
+export type StartedTask = typeof StartedTaskSchema.Type;
+
 const QueuedThreadCreationSchema = Schema.Struct({
   projectId: ProjectId,
   projectTitle: Schema.optional(Schema.String),
@@ -60,6 +68,7 @@ const QueuedThreadCreationSchema = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
+  task: Schema.optional(StartedTaskSchema),
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
@@ -99,6 +108,7 @@ export interface QueuedThreadCreation {
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */
   readonly startsFromRepositoryDefaults?: boolean;
+  readonly task?: StartedTask;
 }
 
 export interface QueuedThreadMessage {

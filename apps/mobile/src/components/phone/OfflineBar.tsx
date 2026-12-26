@@ -27,12 +27,12 @@ function useReach(environmentId: EnvironmentId) {
   };
 }
 
-/** Over a page whose machine is away: what is below is what was there before. */
-export function OfflineBar(props: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
+/** One sentence on what is wrong with the page below, and the button that can help. */
+export function TroubleBar(props: {
+  readonly text: string;
+  readonly action?: { readonly label: string; readonly onPress: () => void } | undefined;
+}) {
   const colors = usePhoneColors();
-  const { machine, connected, connecting, reconnect, label } = useReach(props.environmentId);
-  if (connected) return null;
   return (
     <View
       accessibilityLiveRegion="polite"
@@ -51,25 +51,42 @@ export function OfflineBar(props: { readonly environmentId: EnvironmentId }) {
       }}
     >
       <PhoneText size={14} weight="semibold" color={colors.onTertiary} style={{ flex: 1 }}>
-        {connecting
-          ? gt`Connecting to ${{ machine }}. This is what was here before.`
-          : gt`${{ machine }} can't be reached. This is what was here before.`}
+        {props.text}
       </PhoneText>
-      {connecting ? null : (
+      {props.action ? (
         <PressMorph
           backgroundColor={themeColorWithAlpha(colors.onTertiary, 0.15)}
           radius={24}
           pressedRadius={14}
-          onPress={reconnect}
+          onPress={props.action.onPress}
           contentStyle={{ minHeight: 48, paddingHorizontal: 16 }}
         >
           <PhoneText size={14} weight="bold" inControl color={colors.onTertiary}>
-            {label}
+            {props.action.label}
           </PhoneText>
         </PressMorph>
-      )}
+      ) : null}
     </View>
   );
+}
+
+/** Over a page whose machine is away: what is below is what was there before. */
+export function OfflineBar(props: {
+  readonly environmentId: EnvironmentId;
+  /** Nothing of that machine was there before. */
+  readonly missing?: boolean;
+}) {
+  const gt = useGT();
+  const { machine, connected, connecting, reconnect, label } = useReach(props.environmentId);
+  if (connected) return null;
+  const text = props.missing
+    ? connecting
+      ? gt`Connecting to ${{ machine }}. What is on it is missing here until then.`
+      : gt`${{ machine }} can't be reached, so what is on it is missing here.`
+    : connecting
+      ? gt`Connecting to ${{ machine }}. This is what was here before.`
+      : gt`${{ machine }} can't be reached. This is what was here before.`;
+  return <TroubleBar text={text} action={connecting ? undefined : { label, onPress: reconnect }} />;
 }
 
 /** A page whose machine is away and that has nothing from before. */
