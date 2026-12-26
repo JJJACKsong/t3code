@@ -13123,5 +13123,6 @@
   "f0312f5f30aa99ed": "The other machine is offline. Try again when it reconnects.",
   "95ed84641b6776a0": "Attachment unavailable. Choose the file again.",
   "276d1ac63efe48f5": "Attachment upload failed. Your draft was kept. Try again.",
-  "989324efd4d62148": "Delivery unconfirmed. Retry this message."
+  "989324efd4d62148": "Delivery unconfirmed. Retry this message.",
+  "f671acfc8bd63bc7": "Another seat is using the workspace. Your message was not sent. Your draft was kept. Try again later."
 }

@@ -3,6 +3,7 @@ import {
   roomOfflineMessage,
   roomAttachmentLimitMessage,
   roomAttachmentFailure,
+  roomWorkspaceBusy,
   roomAttachmentState,
   roomTransferMessage,
   canReplyToRoomSeat,
@@ -133,7 +134,8 @@ export function RoomChatComposer(props: {
       });
     } catch (error) {
       const id = getComposerDraftSnapshot(key).roomSend?.id;
-      if (id && attachments) setFailure({ id, message: m(roomAttachmentFailure(error)) });
+      if (id && (attachments || roomWorkspaceBusy(error)))
+        setFailure({ id, message: m(roomAttachmentFailure(error)) });
       props.outgoing(null);
     }
   };

@@ -108,7 +108,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as FileSystem from "effect/FileSystem";
 import { AttachmentCreateUploadUrlResult } from "@t3tools/contracts/assets";
 import { uploadAttachment } from "../peer/uploadAttachment.ts";
-import { roomAttachmentId, roomAttachment, resolveAttachmentPathById } from "../attachmentStore.ts";
+import {
+  roomLinkClaim,
+  roomAttachmentId,
+  roomAttachment,
+  resolveAttachmentPathById,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -661,7 +666,7 @@ export const layer: Layer.Layer<
     const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
     const prepareAttachments = Effect.fn("RoomService.prepareAttachments")(function* (
       items: readonly ChatAttachment[] = [],
-      retain = true,
+      claim?: ReturnType<typeof roomLinkClaim>,
     ) {
       if (roomAttachmentLimitExceeded(items))
         return yield* new ProjectRoomError({
@@ -673,7 +678,7 @@ export const layer: Layer.Layer<
       const { attachmentsDir } = serverConfigOpt.value;
       return yield* Effect.forEach(items, (a) =>
         Effect.try({
-          try: () => roomAttachment(attachmentsDir, a, retain),
+          try: () => roomAttachment(attachmentsDir, a, claim),
           catch: (cause) => toOrchestrationError("Cannot retain room attachment", cause),
         }).pipe(
           Effect.filterOrFail(
@@ -710,6 +715,9 @@ export const layer: Layer.Layer<
         };
       });
     };
+
+    const retainedRefs = (items: readonly ChatAttachment[]) =>
+      attachmentsToArtifactRefs(items.map((a) => ({ ...a, id: roomAttachmentId(a.id) })));
 
     const resolveActiveProviderThread = (
       records: {
@@ -755,6 +763,8 @@ export const layer: Layer.Layer<
     const summaryCache = new Map<RoomId, ProjectRoomSummary>();
 
     const deliverToSeat = Effect.fn("RoomService.deliverToSeat")(function* (input: {
+      readonly onRefusal?: Effect.Effect<void>;
+      readonly beforeDispatch?: Effect.Effect<readonly ChatAttachment[], ProjectRoomError>;
       readonly seat: ProjectRoomSeat;
       readonly text: string;
       readonly mode: "auto" | "queue";
@@ -770,6 +780,8 @@ export const layer: Layer.Layer<
       },
       ProjectRoomError
     > {
+      const peerRefusal = (cause: { code: string }) =>
+        cause.code !== "orchestration_error" && input.onRefusal ? input.onRefusal : Effect.void;
       if (input.seat.environmentId !== localEnvironmentId) {
         const { links, mcp } = yield* requirePeerServices();
         const resolved = yield* links
@@ -839,6 +851,7 @@ export const layer: Layer.Layer<
             );
             staged.push({ ...upload, id: prepared.attachmentId });
           }
+          if (input.beforeDispatch) yield* input.beforeDispatch;
           const result = yield* mcp
             .call({
               ...peer,
@@ -854,6 +867,7 @@ export const layer: Layer.Layer<
               success: Schema.Struct({ runId: Schema.String, status: Schema.String }),
             })
             .pipe(
+              Effect.tapError(peerRefusal),
               Effect.timeout(input.clientRequestId ? "1 minute" : Duration.infinity),
               Effect.mapError((cause) =>
                 toOrchestrationError("Remote attachment delivery unconfirmed", cause),
@@ -864,6 +878,7 @@ export const layer: Layer.Layer<
             runId: result.runId,
           };
         }
+        if (input.beforeDispatch) yield* input.beforeDispatch;
         const remoteResult = yield* mcp
           .call({
             environmentId: input.seat.environmentId,
@@ -881,6 +896,7 @@ export const layer: Layer.Layer<
             success: OrchestratorMcpThreadSendResult,
           })
           .pipe(
+            Effect.tapError(peerRefusal),
             Effect.mapError((cause) =>
               toOrchestrationError(
                 `Failed to deliver message to remote seat @${input.seat.handle}`,
@@ -946,8 +962,8 @@ export const layer: Layer.Layer<
               if (attempt.acquired) {
                 return { deferred: false as const };
               }
-              // An in-memory waiter cannot acknowledge a room upload. The draft owns retries.
-              if (input.attachments?.length)
+              // Owner drafts must remain retryable until the thread accepts the message.
+              if (input.beforeDispatch)
                 return yield* new ProjectRoomError({
                   code: "conflict",
                   message: "Workspace busy. Retry when the other seat finishes.",
@@ -989,17 +1005,33 @@ export const layer: Layer.Layer<
       }
 
       const sendExit = yield* Effect.exit(
-        threads.sendToThread({
-          projectId: input.seat.targetProjectId,
-          commandId,
-          threadId: input.seat.threadId,
-          messageId,
-          text: input.text,
-          attachments: input.attachments ?? [],
-          mode: input.mode,
-          ...(input.freshContext === true ? { freshContext: true } : {}),
-          createdBy: input.createdBy,
-          creationSource: input.creationSource,
+        Effect.gen(function* () {
+          const attachments = input.beforeDispatch
+            ? yield* input.beforeDispatch
+            : (input.attachments ?? []);
+          return yield* threads
+            .sendToThread({
+              projectId: input.seat.targetProjectId,
+              commandId,
+              threadId: input.seat.threadId,
+              messageId,
+              text: input.text,
+              attachments,
+              mode: input.mode,
+              ...(input.freshContext === true ? { freshContext: true } : {}),
+              createdBy: input.createdBy,
+              creationSource: input.creationSource,
+            })
+            .pipe(
+              Effect.tapError((cause) =>
+                input.onRefusal &&
+                (cause._tag === "ThreadManagementThreadArchivedError" ||
+                  cause._tag === "ThreadManagementThreadNotFoundError" ||
+                  cause._tag === "ThreadManagementProviderInstanceDisabledError")
+                  ? input.onRefusal
+                  : Effect.void,
+              ),
+            );
         }),
       );
       if (Exit.isFailure(sendExit)) {
@@ -3005,8 +3037,8 @@ export const layer: Layer.Layer<
         requestMismatch: true,
         message: "This request ID belongs to a different room message.",
       });
-    // Reserve the request before dispatch. Until room history is committed, a restart can
-    // replay the same command or reuse its accepted result, but never substitute a new payload.
+    // No row until the last reversible step. A pending row means the send may have
+    // reached the thread. Keep it and its files until history records the receipt.
     const deliverOwnerMessage = Effect.fn("RoomService.deliverOwnerMessage")(function* ({
       room,
       seat,
@@ -3026,21 +3058,36 @@ export const layer: Layer.Layer<
       clientRequestId: string | undefined;
       dispatchMode?: "auto" | "queue" | undefined;
     }) {
-      if (key) {
-        const receipt = yield* store.ownerDelivery(room.id, key, digest);
-        if (receipt?.digest !== digest) return yield* mismatch();
-        if (receipt.accepted) return { runId: receipt.runId };
-      }
+      const receipt = key ? yield* store.ownerDelivery(room.id, key) : null;
+      if (receipt && receipt.digest !== digest) return yield* mismatch();
+      if (receipt?.accepted) return { runId: receipt.runId };
+      const claim = roomLinkClaim();
+      const onRefusal = receipt
+        ? Effect.void
+        : Effect.andThen(
+            claim.release,
+            key ? store.finishOwnerDelivery(room.id, key).pipe(Effect.ignore) : Effect.void,
+          );
+      const beforeDispatch = Effect.gen(function* () {
+        if (key && !receipt) {
+          const reserved = yield* store.ownerDelivery(room.id, key, digest);
+          if (reserved?.digest !== digest) return yield* mismatch();
+        }
+        return yield* prepareAttachments(attachments, claim).pipe(Effect.onError(() => onRefusal));
+      });
+      const sources = yield* prepareAttachments(attachments);
       yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
       const delivered = yield* deliverToSeat({
         seat,
         text,
-        attachments,
+        attachments: sources,
+        beforeDispatch,
+        onRefusal,
         clientRequestId,
         mode: attachments.length ? "queue" : (dispatchMode ?? (seat.letCook ? "queue" : "auto")),
         createdBy: "user",
         creationSource: "web",
-      });
+      }).pipe(Effect.ensuring(claim.keep));
       if (key) yield* store.acceptOwnerDelivery(room.id, key, delivered.runId);
       return delivered;
     });
@@ -3077,6 +3124,7 @@ export const layer: Layer.Layer<
     const postUserMessage: RoomServiceShape["postUserMessage"] = Effect.fn(
       "RoomService.postUserMessage",
     )(function* (input) {
+      const text = input.text.trim();
       const room = yield* store.getRoom(input.roomId);
       if (room === null) {
         return yield* new ProjectRoomError({
@@ -3100,8 +3148,8 @@ export const layer: Layer.Layer<
       const requested = new Set((input.toHandles ?? []).map((h) => h.toLowerCase()));
       const targetSeats = seats.filter((s) => requested.has(s.handle.toLowerCase()));
       const visibility: RoomVisibility = input.visibility ?? "room";
-      const attachments = yield* prepareAttachments(input.attachments);
-      const attachmentRefs = attachmentsToArtifactRefs(attachments);
+      const attachments = input.attachments ?? [];
+      const attachmentRefs = retainedRefs(attachments);
       const target = [
         "post",
         visibility,
@@ -3109,13 +3157,9 @@ export const layer: Layer.Layer<
         ...[...requested].sort(),
         ...targetSeats.map((s) => s.seatId).sort(),
       ];
-      const digest = requestDigest(
-        target,
-        input.text,
-        attachmentsToArtifactRefs(input.attachments),
-      );
+      const digest = requestDigest(target, text, attachmentsToArtifactRefs(input.attachments));
       // The first attachment release hashed retained ids instead of upload ids.
-      const retainedDigest = requestDigest(target, input.text, attachmentRefs);
+      const retainedDigest = requestDigest(target, text, attachmentRefs);
       if (
         existing &&
         (existing.sourceThreadId !== null ||
@@ -3136,23 +3180,30 @@ export const layer: Layer.Layer<
           ))
       )
         return yield* mismatch();
-      if (!existing) yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now });
+      const claim = roomLinkClaim();
       let entry =
         existing ??
-        (yield* store.appendEntry({
-          clientRequestId,
-          requestDigest: clientRequestId ? digest : undefined,
-          roomId: room.id,
-          kind: "owner_message",
-          fromHandle: "owner",
-          toHandles: targetSeats.map((s) => s.handle),
-          wokenHandles: [],
-          visibility,
-          injectToDelta: true,
-          ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
-          text: input.text,
-          now,
-        }));
+        (yield* Effect.gen(function* () {
+          yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now });
+          const retained = yield* prepareAttachments(attachments, claim);
+          return yield* store.appendEntry({
+            clientRequestId,
+            requestDigest: clientRequestId ? digest : undefined,
+            roomId: room.id,
+            kind: "owner_message",
+            fromHandle: "owner",
+            toHandles: targetSeats.map((s) => s.handle),
+            wokenHandles: [],
+            visibility,
+            injectToDelta: true,
+            ...(retained.length ? { artifactRefs: attachmentsToArtifactRefs(retained) } : {}),
+            text,
+            now,
+          });
+        }).pipe(
+          Effect.tapError(() => claim.release),
+          Effect.ensuring(claim.keep),
+        ));
 
       const failures: { handle: string; message: string }[] = [];
       const wokenHandles: string[] = [...entry.wokenHandles];
@@ -3161,12 +3212,15 @@ export const layer: Layer.Layer<
           !wokenHandles.includes(handle) && !targetSeats.some((seat) => seat.handle === handle),
       );
       for (const seat of targetSeats) {
-        if (wokenHandles.includes(seat.handle)) continue;
         const deliveryId = clientRequestId ? `room_post:${entry.id}:${seat.seatId}` : undefined;
+        if (wokenHandles.includes(seat.handle)) {
+          if (deliveryId) yield* store.finishOwnerDelivery(room.id, deliveryId);
+          continue;
+        }
         const delivered = yield* deliverOwnerMessage({
           room,
           seat,
-          text: input.text,
+          text,
           attachments,
           digest,
           key: deliveryId,
@@ -3186,14 +3240,17 @@ export const layer: Layer.Layer<
           continue;
         }
         wokenHandles.push(seat.handle);
-        const updated = yield* store.updateEntryWokenHandles({ entryId: entry.id, wokenHandles });
+        const updated = yield* store.updateEntryWokenHandles({
+          entryId: entry.id,
+          wokenHandles,
+          deliveryKey: deliveryId,
+        });
         if (!updated)
           return yield* new ProjectRoomError({
             code: "not_found",
             message: "Room entry disappeared.",
           });
         entry = updated;
-        if (deliveryId) yield* store.finishOwnerDelivery(room.id, deliveryId);
       }
       yield* publishUpdate(room.id);
       const snapshot = yield* buildSnapshot(room.id);
@@ -4112,6 +4169,7 @@ export const layer: Layer.Layer<
                 : null)) !== digest
           )
             return yield* mismatch();
+          yield* store.finishOwnerDelivery(room.id, receiptKey);
           return {
             seatId: seat.seatId,
             environmentId: seat.environmentId,
@@ -4123,8 +4181,7 @@ export const layer: Layer.Layer<
           };
         }
       }
-      const remote = seat.environmentId !== localEnvironmentId;
-      const attachments = yield* prepareAttachments(input.attachments, !remote);
+      const attachments = input.attachments ?? [];
       const delivered = yield* deliverOwnerMessage({
         room,
         seat,
@@ -4135,9 +4192,7 @@ export const layer: Layer.Layer<
         clientRequestId,
         dispatchMode: input.dispatchMode,
       });
-      const attachmentRefs = attachmentsToArtifactRefs(
-        remote ? yield* prepareAttachments(input.attachments) : attachments,
-      );
+      const attachmentRefs = retainedRefs(attachments);
       const now = yield* nowIso;
       // Owner direct message resets hop budget and updates lastActiveAt after delivery.
       yield* store.updateRoom({ roomId: room.id, hopsUsedSinceHuman: 0, now }).pipe(Effect.ignore);
@@ -4153,6 +4208,7 @@ export const layer: Layer.Layer<
         visibility: "private",
         sourceThreadId: seat.threadId,
         sourceRunId: delivered.runId as RunId | null,
+        deliveryKey: clientRequestId ? receiptKey : undefined,
         injectToDelta: false,
         ...(attachmentRefs.length > 0 ? { artifactRefs: attachmentRefs } : {}),
         clientRequestId,
@@ -4160,7 +4216,7 @@ export const layer: Layer.Layer<
         text: input.text,
         now,
       });
-      if (clientRequestId) yield* store.finishOwnerDelivery(room.id, receiptKey);
+
       yield* publishUpdate(room.id);
       return {
         seatId: seat.seatId,

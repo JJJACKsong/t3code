@@ -232,11 +232,32 @@ export function roomAttachmentId(id: string) {
   return id.replace(/^pending-/i, "room-");
 }
 
+// Only links created by active attempts are disposable. A single committed or
+// ambiguous send protects a shared link even if another concurrent send fails.
+const pendingRoomLinks = new Map<string, number>();
+export function roomLinkClaim() {
+  const paths = new Set<string>();
+  const finish = (rollback: boolean) =>
+    Effect.sync(() => {
+      for (const path of paths) {
+        const count = pendingRoomLinks.get(path);
+        if (!count) continue;
+        if (rollback && count > 1) pendingRoomLinks.set(path, count - 1);
+        else {
+          pendingRoomLinks.delete(path);
+          if (rollback) NodeFS.rmSync(path, { force: true });
+        }
+      }
+      paths.clear();
+    });
+  return { paths, keep: finish(false), release: finish(true) };
+}
+
 // Room history outlives the pending sweep. Keep a stable link even when a retry gets new peer ids.
 export function roomAttachment(
   attachmentsDir: string,
   attachment: ChatAttachment,
-  retain: boolean,
+  claim: ReturnType<typeof roomLinkClaim> | undefined,
 ) {
   if (parseThreadSegmentFromAttachmentId(attachment.id) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
     return null;
@@ -256,8 +277,13 @@ export function roomAttachment(
       !matches(source)
     )
       return null;
-    if (!retain) return attachment;
+    if (!claim) return attachment;
     NodeFS.linkSync(source, path);
+    pendingRoomLinks.set(path, 0);
+  }
+  if (claim && pendingRoomLinks.has(path) && !claim.paths.has(path)) {
+    claim.paths.add(path);
+    pendingRoomLinks.set(path, (pendingRoomLinks.get(path) ?? 0) + 1);
   }
   return retained;
 }

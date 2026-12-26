@@ -1,3 +1,6 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import * as Schema from "effect/Schema";
+import { ProjectRoomPostMessageInput } from "@t3tools/contracts/room";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as HttpClient from "effect/http/HttpClient";
@@ -1515,6 +1518,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           id: LEAD_A,
           projectId: PROJ_A,
           title: "Lead A",
+          worktreePath: null,
           lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: LEAD_A },
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -1682,6 +1686,11 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
               };
             if (input.tool === "t3_thread_send_attachments") {
               const id = String(input.arguments.clientRequestId);
+              if (id === "refused")
+                return yield* new OrchestratorMcpFailure({
+                  code: "thread_not_sendable",
+                  message: "archived",
+                });
               if (!acceptedUploads.has(id)) {
                 acceptedUploads.add(id);
                 return yield* new ProjectRoomError({
@@ -1944,21 +1953,90 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           clientRequestId: "files",
         };
         expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upgrade");
+        const receipts = () =>
+          hostA.db
+            .prepare("SELECT accepted FROM project_room_deliveries WHERE room_id=?")
+            .all(roomId);
+        const links = () =>
+          NodeFS.readdirSync(attachmentsDir).filter((name) => name.startsWith("room-"));
+        const holder = sharedLocalWriteLockArbitrator.tryAcquire({
+          environmentId: ENV_A,
+          workspacePath: "/tmp/repo",
+          scopePath: null,
+          roomId,
+          seatId: seatB.seatId,
+          threadId: SHARED_THREAD_ID,
+          runId: null,
+          nowMs: 0,
+          isHolderLive: () => false,
+        });
+        expect(holder.acquired).toBe(true);
+        try {
+          const abandoned = { ...direct, seatId: leadSeat.seatId, clientRequestId: "abandoned" };
+          expect((yield* Effect.flip(service.sendSeat(abandoned))).code).toBe("conflict");
+          expect(yield* hostA.store.findEntryByClientRequestId(roomId, "abandoned")).toBeNull();
+        } finally {
+          sharedLocalWriteLockArbitrator.releaseBySeat(seatB.seatId);
+        }
+        expect(receipts()).toEqual([]);
+        expect(links()).toEqual([]);
         expect(received).toEqual([]);
         supportsMode = true;
         expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upload");
         expect(received).toEqual(["image", "file"]);
         expect(peerCalls.some((c) => c.tool === "t3_thread_send_attachments")).toBe(false);
+        expect(receipts()).toEqual([]);
+        expect(links()).toEqual([]);
         failAt = 0;
+        yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "refused" }));
+        expect(receipts()).toEqual([]);
+        expect(links()).toEqual([]);
         yield* Effect.flip(service.sendSeat(direct));
+        expect(receipts()).toEqual([{ accepted: 0 }]);
+        expect(links()).toHaveLength(2);
+        const restart = () =>
+          Effect.map(Layer.build(Layer.fresh(testLayer)), (ctx) =>
+            Context.get(ctx, RoomService.RoomService),
+          );
+        const unknown = yield* restart();
+        hostA.db.exec(
+          "CREATE TEMP TRIGGER fail_history BEFORE INSERT ON project_room_entries WHEN NEW.client_request_id='files' BEGIN SELECT RAISE(ABORT,'lost history'); END",
+        );
+        yield* Effect.flip(unknown.sendSeat(direct));
+        hostA.db.exec("DROP TRIGGER fail_history");
+        expect(receipts()).toEqual([{ accepted: 1 }]);
+        for (const a of attachments)
+          NodeFS.unlinkSync(
+            NodePath.join(attachmentsDir, a.id + (a.type === "image" ? ".png" : ".bin")),
+          );
+        hostA.db.exec(
+          "CREATE TEMP TRIGGER fail_cleanup BEFORE DELETE ON project_room_deliveries BEGIN SELECT RAISE(ABORT,'lost cleanup'); END",
+        );
+        const interrupted = yield* restart();
+        yield* Effect.flip(interrupted.sendSeat(direct));
+        expect(yield* hostA.store.findEntryByClientRequestId(roomId, "files")).toBeNull();
+        expect(receipts()).toEqual([{ accepted: 1 }]);
+        hostA.db.exec("DROP TRIGGER fail_cleanup");
+        const accepted = yield* restart();
         const [first, second] = yield* Effect.all(
-          [service.sendSeat(direct), service.sendSeat(direct)],
+          [accepted.sendSeat(direct), accepted.sendSeat(direct)],
           { concurrency: 2 },
         );
         expect(first.entry?.id).toBe(second.entry?.id);
+        expect(receipts()).toEqual([]);
+        hostA.db
+          .prepare(
+            "INSERT INTO project_room_deliveries SELECT room_id, ?, request_digest, 1, source_run_id FROM project_room_entries WHERE client_request_id='files'",
+          )
+          .run(`direct:${roomId.length}:${roomId}:files`);
+        const committed = yield* restart();
+        expect((yield* committed.sendSeat(direct)).entry?.id).toBe(first.entry?.id);
+        expect(receipts()).toEqual([]);
+        expect(links()).toHaveLength(2);
         expect(first.entry?.artifactRefs?.map((a) => a.label)).toEqual(["image", "file"]);
         const sends = peerCalls.filter((c) => c.tool === "t3_thread_send_attachments");
         expect(sends.map((c) => [c.arguments.mode, c.arguments.clientRequestId])).toEqual([
+          ["queue", "refused"],
           ["queue", "files"],
           ["queue", "files"],
         ]);
@@ -2041,6 +2119,16 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           )
           .run(retainedDigest);
         expect((yield* service.postUserMessage(broadcast)).entry.id).toBe(failed.entry.id);
+        const decode = Schema.decodeUnknownEffect(ProjectRoomPostMessageInput);
+        const trimmed = yield* service.postUserMessage({
+          roomId,
+          text: "hello",
+          clientRequestId: "trim",
+        });
+        const replayTrim = yield* decode({ roomId, text: "  hello\n", clientRequestId: "trim" });
+        expect(replayTrim.text).toBe("hello");
+        expect((yield* service.postUserMessage(replayTrim)).entry.id).toBe(trimmed.entry.id);
+        expect((yield* decode({ roomId, text: "   ", attachments })).text).toBe("");
         const post = {
           roomId,
           text: "retry",
@@ -3166,11 +3254,31 @@ it.effect(
             clientRequestId: "waiting",
             text: "waiting",
           };
+          const textWait = {
+            ...waiting,
+            clientRequestId: "text-wait",
+            text: "text waiting",
+            attachments: [],
+          };
+          const textResult = yield* Effect.result(restarted.sendSeat(textWait));
+          expect(textResult._tag).toBe("Failure");
+          expect(yield* store.findEntryByClientRequestId(roomId, "text-wait")).toBeNull();
           const blocked = yield* Effect.result(restarted.sendSeat(waiting));
+          expect
+            .soft(
+              db
+                .prepare(
+                  "SELECT * FROM project_room_deliveries WHERE delivery_key LIKE '%:waiting' OR delivery_key LIKE '%:text-wait'",
+                )
+                .all(),
+            )
+            .toEqual([]);
           expect(blocked).toMatchObject({ _tag: "Failure", failure: { code: "conflict" } });
           expect(yield* store.findEntryByClientRequestId(roomId, "waiting")).toBeNull();
           sharedLocalWriteLockArbitrator.clear();
           const afterRestart = yield* rebuild();
+          yield* afterRestart.sendSeat(textWait);
+          expect(sentCalls.filter((c) => c.text === textWait.text)).toHaveLength(1);
           yield* afterRestart.sendSeat(waiting);
           expect(sentCalls.filter((c) => c.text === "waiting").map((c) => c.mode)).toEqual([
             "queue",

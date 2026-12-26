@@ -41,7 +41,19 @@ export const roomTransferMessage = (name: string) => msg`Sending attachments to 
 export const roomOfflineMessage = msg(
   "The other machine is offline. Try again when it reconnects.",
 );
+export function roomWorkspaceBusy(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    error.message === "Workspace busy. Retry when the other seat finishes."
+  );
+}
 export function roomAttachmentFailure(error: unknown) {
+  if (roomWorkspaceBusy(error))
+    return msg(
+      "Another seat is using the workspace. Your message was not sent. Your draft was kept. Try again later.",
+    );
   const detail = error instanceof Error ? error.message : String(error);
   if (detail.includes("upgrade"))
     return msg("Update T3 Code on the other machine before sending attachments.");

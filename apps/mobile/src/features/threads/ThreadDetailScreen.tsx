@@ -5,6 +5,7 @@ import {
   roomTransferMessage,
   roomAttachmentLimitMessage,
   roomAttachmentFailure,
+  roomWorkspaceBusy,
   roomProcessHistoryStep,
 } from "@t3tools/client-runtime/room-inbox";
 import { useRoomApprovals } from "../rooms/PendingRoomRequestItem";
@@ -1762,7 +1763,7 @@ function ThreadDetailBody(
         .catch((error) => {
           Dialog.alert(
             gt`Direct send failed`,
-            draft.attachments.length
+            draft.attachments.length || roomWorkspaceBusy(error)
               ? messages(roomAttachmentFailure(error))
               : gt`Could not deliver to the target seat. Your draft was kept.`,
           );

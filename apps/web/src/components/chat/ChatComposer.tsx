@@ -317,6 +317,7 @@ import {
   roomAttachmentLimitMessage,
   roomAttachmentLimitExceeded,
   roomAttachmentFailure,
+  roomWorkspaceBusy,
   roomTransferMessage,
   isRoomSending,
   subscribeRoomSends,
@@ -3403,7 +3404,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           toastManager.add({
             type: "error",
             title: m(msg("Failed to send message.")),
-            ...(attempt.payload.length > 0 && retry === attempt
+            ...((roomWorkspaceBusy(failureCause) || attempt.payload.length > 0) && retry === attempt
               ? {
                   description: m(roomAttachmentFailure(failureCause)),
                 }

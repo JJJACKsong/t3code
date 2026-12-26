@@ -1,3 +1,4 @@
+import { roomAttachmentFailure } from "@t3tools/client-runtime/room-inbox";
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -184,4 +185,12 @@ describe("roomInbox.logic", () => {
     expect(target?.workspaceMode).toBe("local");
     expect(target?.letCook).toBe(true);
   });
+});
+
+it("explains that a workspace conflict kept the unsent draft", () => {
+  expect(
+    roomAttachmentFailure(new Error("Workspace busy. Retry when the other seat finishes.")),
+  ).toBe(
+    "Another seat is using the workspace. Your message was not sent. Your draft was kept. Try again later.",
+  );
 });

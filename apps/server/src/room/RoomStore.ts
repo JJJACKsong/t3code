@@ -655,6 +655,7 @@ export interface AddSeatRecordInput {
 }
 
 export interface AppendRoomEntryInput {
+  readonly deliveryKey?: string | undefined;
   readonly id?: RoomEntryId;
   readonly roomId: RoomId;
   readonly kind: RoomEntryKind;
@@ -876,6 +877,7 @@ export interface RoomStoreShape {
     },
   ) => Effect.Effect<ProjectRoomEntry | null, ProjectRoomError>;
   readonly updateEntryWokenHandles: (input: {
+    readonly deliveryKey?: string | undefined;
     readonly entryId: RoomEntryId;
     readonly wokenHandles: ReadonlyArray<string>;
     readonly proposedWakeHandles?: ReadonlyArray<string> | undefined;
@@ -1418,6 +1420,28 @@ export function makeRoomStoreFromDatabase(
       try: fn,
       catch: (cause) => (isRoomError(cause) ? cause : toStorageError(operation, cause)),
     });
+
+  // Publishing history and consuming its receipt must survive a crash together.
+  function recordDelivery<A extends ProjectRoomEntry | null>(
+    key: string | undefined,
+    write: () => A,
+  ): A {
+    if (!key) return write();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const entry = write();
+      if (entry)
+        db.prepare("DELETE FROM project_room_deliveries WHERE room_id=? AND delivery_key=?").run(
+          entry.roomId,
+          key,
+        );
+      db.exec("COMMIT");
+      return entry;
+    } catch (cause) {
+      db.exec("ROLLBACK");
+      throw cause;
+    }
+  }
 
   const readRoom = (roomId: RoomId): ProjectRoom | null => {
     const row = db.prepare("SELECT * FROM project_rooms WHERE id = ?").get(roomId) as
@@ -2213,45 +2237,47 @@ export function makeRoomStoreFromDatabase(
       const id = (input.id ?? `rent_${yield* resolveUuid()}`) as RoomEntryId;
       const injectFlag =
         input.injectToDelta ?? (input.kind !== "system" && input.kind !== "owner_message");
-      return yield* runSync("appendEntry", () => {
-        const row = db
-          .prepare(
-            `INSERT INTO project_room_entries (
+      return yield* runSync("appendEntry", () =>
+        recordDelivery(input.deliveryKey, () => {
+          const row = db
+            .prepare(
+              `INSERT INTO project_room_entries (
                 id, room_id, kind, from_seat_id, from_handle, to_handles_json,
                 woken_handles_json, proposed_wake_handles_json, visibility,
                 source_thread_id, source_run_id, run_status, inject_to_delta,
                 artifact_refs_json, client_request_id, request_digest, text, created_at
               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               RETURNING *`,
-          )
-          .get(
-            id,
-            input.roomId,
-            input.kind,
-            input.fromSeatId ?? null,
-            input.fromHandle,
-            JSON.stringify(input.toHandles),
-            JSON.stringify(input.wokenHandles),
-            JSON.stringify(input.proposedWakeHandles ?? []),
-            input.visibility,
-            input.sourceThreadId ?? null,
-            input.sourceRunId ?? null,
-            input.runStatus ?? null,
-            injectFlag ? 1 : 0,
-            input.artifactRefs && input.artifactRefs.length > 0
-              ? JSON.stringify(input.artifactRefs)
-              : null,
-            input.clientRequestId ?? null,
-            input.requestDigest ?? null,
-            input.text,
+            )
+            .get(
+              id,
+              input.roomId,
+              input.kind,
+              input.fromSeatId ?? null,
+              input.fromHandle,
+              JSON.stringify(input.toHandles),
+              JSON.stringify(input.wokenHandles),
+              JSON.stringify(input.proposedWakeHandles ?? []),
+              input.visibility,
+              input.sourceThreadId ?? null,
+              input.sourceRunId ?? null,
+              input.runStatus ?? null,
+              injectFlag ? 1 : 0,
+              input.artifactRefs && input.artifactRefs.length > 0
+                ? JSON.stringify(input.artifactRefs)
+                : null,
+              input.clientRequestId ?? null,
+              input.requestDigest ?? null,
+              input.text,
+              input.now,
+            ) as unknown as EntryRow;
+          db.prepare("UPDATE project_rooms SET updated_at = ? WHERE id = ?").run(
             input.now,
-          ) as unknown as EntryRow;
-        db.prepare("UPDATE project_rooms SET updated_at = ? WHERE id = ?").run(
-          input.now,
-          input.roomId,
-        );
-        return mapEntry(row);
-      });
+            input.roomId,
+          );
+          return mapEntry(row);
+        }),
+      );
     }),
 
     appendEntryIfAbsent: (input) => {
@@ -2375,22 +2401,24 @@ export function makeRoomStoreFromDatabase(
     }),
 
     updateEntryWokenHandles: (input) =>
-      runSync("updateEntryWokenHandles", () => {
-        const sets = ["woken_handles_json = ?"];
-        const params: string[] = [JSON.stringify(input.wokenHandles)];
-        if (input.proposedWakeHandles !== undefined) {
-          sets.push("proposed_wake_handles_json = ?");
-          params.push(JSON.stringify(input.proposedWakeHandles));
-        }
-        if (input.kind !== undefined) {
-          sets.push("kind = ?");
-          params.push(input.kind);
-        }
-        const row = db
-          .prepare(`UPDATE project_room_entries SET ${sets.join(", ")} WHERE id = ? RETURNING *`)
-          .get(...params, input.entryId) as unknown as EntryRow | undefined;
-        return row ? mapEntry(row) : null;
-      }),
+      runSync("updateEntryWokenHandles", () =>
+        recordDelivery(input.deliveryKey, () => {
+          const sets = ["woken_handles_json = ?"];
+          const params: string[] = [JSON.stringify(input.wokenHandles)];
+          if (input.proposedWakeHandles !== undefined) {
+            sets.push("proposed_wake_handles_json = ?");
+            params.push(JSON.stringify(input.proposedWakeHandles));
+          }
+          if (input.kind !== undefined) {
+            sets.push("kind = ?");
+            params.push(input.kind);
+          }
+          const row = db
+            .prepare(`UPDATE project_room_entries SET ${sets.join(", ")} WHERE id = ? RETURNING *`)
+            .get(...params, input.entryId) as unknown as EntryRow | undefined;
+          return row ? mapEntry(row) : null;
+        }),
+      ),
 
     listEntries: (input) =>
       runSync("listEntries", () => {
