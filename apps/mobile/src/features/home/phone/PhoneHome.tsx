@@ -44,7 +44,7 @@ import { NowPage } from "./NowPage";
 import { MoreButton, PhoneHeader } from "./PhoneHeader";
 import { PHONE_TABS, PhoneTabBar, usePhoneTabBarClearance, type PhoneTab } from "./PhoneTabBar";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
-import { continueQuickTask, openQuickTask, pointQuickTask, type QuickTask } from "./quickTask";
+import { continueQuickTask, openQuickTask, openQuickTaskIn, type QuickTask } from "./quickTask";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
 import { useHomeOverview } from "./useHomeOverview";
@@ -208,11 +208,11 @@ export function PhoneHome() {
   const newTask = () => {
     // Without a project there is nowhere to send to; the full composer helps to add one.
     if (source.projects.length === 0) return source.startNewTask();
-    setTask(openQuickTask(task, source.projects));
+    setTask(openQuickTask(source.projects));
     setSheet("task");
   };
   const newTaskIn = (project: EnvironmentProject) => {
-    setTask(pointQuickTask(openQuickTask(task, source.projects), project));
+    setTask(openQuickTaskIn(project));
     setSheet("task");
   };
   const taskSent = (sent: QuickTask, message: QueuedThreadMessage) => {

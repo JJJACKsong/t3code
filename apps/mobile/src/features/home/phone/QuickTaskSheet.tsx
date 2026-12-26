@@ -1,8 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  groupProjectByMachine,
-  pickableProjectGroups,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -29,6 +26,7 @@ import { PhoneText } from "../../../components/phone/PhoneText";
 import { PhoneTextArea } from "../../../components/phone/PhoneTextArea";
 import { FAST_SPRING, tapHaptic, usePhoneColors } from "../../../components/phone/phoneTheme";
 import { pointQuickTask, type QuickTask } from "./quickTask";
+import { taskPlaces } from "./taskPlaces";
 import { SheetAction, SheetError, SheetTitle } from "../../../components/phone/SheetAction";
 import { SheetList, SheetScroll } from "../../../components/phone/SheetList";
 
@@ -92,7 +90,7 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
 
   if (picking || project === null) {
     const choices = pickableProjectGroups(flow.projectScopes).flatMap((scope) =>
-      groupProjectByMachine(scope.projects).map((project) => ({ title: scope.title, project })),
+      taskPlaces(scope.projects).map((place) => ({ title: scope.title, ...place })),
     );
     return (
       <>
@@ -107,10 +105,12 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
               rows={choices.map((choice) => ({
                 key: scopedProjectKey(choice.project.environmentId, choice.project.id),
                 title: choice.title,
-                detail:
-                  props.machineCount > 1
-                    ? props.machineName(choice.project.environmentId)
-                    : undefined,
+                detail: [
+                  props.machineCount > 1 ? props.machineName(choice.project.environmentId) : null,
+                  choice.folder,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
                 selected:
                   project?.environmentId === choice.project.environmentId &&
                   project.id === choice.project.id,
@@ -132,12 +132,16 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
     );
   }
 
-  const name =
-    flow.projectScopes.find((scope) =>
-      scope.projectRefs.some(
-        (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
-      ),
-    )?.title ?? project.title;
+  const scope = flow.projectScopes.find(({ projectRefs }) =>
+    projectRefs.some(
+      (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
+    ),
+  );
+  const name = scope?.title ?? project.title;
+  const folder = taskPlaces(scope?.projects ?? []).find(
+    (place) =>
+      place.project.environmentId === project.environmentId && place.project.id === project.id,
+  )?.folder;
   const machine = props.machineName(project.environmentId);
   const send = async () => {
     if (flow.prompt.trim().length === 0 && flow.attachments.length === 0) {
@@ -174,7 +178,7 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
             setPicking(true);
           }}
           style={{
-            minHeight: 38,
+            minHeight: 48,
             paddingHorizontal: 16,
             paddingVertical: 6,
             justifyContent: "center",
@@ -187,6 +191,11 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
             // On a line of its own, so no project name is long enough to push it out.
             <PhoneText size={13} color={colors.onAccent}>
               {gt({ context: "the computer a task runs on" })`On ${{ machine }}`}
+            </PhoneText>
+          ) : null}
+          {folder ? (
+            <PhoneText size={13} color={colors.onAccent}>
+              {gt({ context: "the folder on disk a task runs in" })`In the folder ${{ folder }}`}
             </PhoneText>
           ) : null}
         </Pressable>
@@ -245,7 +254,7 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
           onPress={() => {
             if (flow.draftKey !== null) props.onMoreOptions(flow.draftKey, project);
           }}
-          style={{ minHeight: 44, paddingHorizontal: 18, justifyContent: "center" }}
+          style={{ minHeight: 48, paddingHorizontal: 18, justifyContent: "center" }}
         >
           <PhoneText size={14} weight="semibold" color={colors.textMuted}>
             {gt`More options`}

@@ -593,6 +593,8 @@ export interface ThreadListGroupHeading {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   /** `<environment id>:<thread id>` of the threads under the heading, also while collapsed. */
   readonly threadKeys: ReadonlyArray<string>;
+  /** Its actions stay with `threadKeys`; other lists unpin what the group has pinned anywhere. */
+  readonly onlyListed?: boolean;
 }
 
 export type ThreadGroupHeadingAction = "pin" | "settle" | "snooze" | "wake";
@@ -651,7 +653,7 @@ export function threadGroupHeadingPermissions(input: {
  * group menu does: Pin and Settle turn into Unpin and Reopen in their own sections.
  */
 export function resolveThreadGroupHeadingAction(input: {
-  readonly heading: Pick<ThreadListGroupHeading, "section" | "group" | "threadKeys">;
+  readonly heading: Pick<ThreadListGroupHeading, "section" | "group" | "threadKeys" | "onlyListed">;
   readonly action: ThreadGroupHeadingAction;
   /** Every loaded thread shell. */
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
@@ -671,11 +673,13 @@ export function resolveThreadGroupHeadingAction(input: {
     case "pin":
       return {
         kind: heading.section === "pinned" ? "unpin" : "pin",
-        threads: threadGroupPinTargets(
-          { section: heading.section, groupId: heading.group.id },
-          members,
-          pinnedThreadsByGroup(input.threads),
-        ),
+        threads: heading.onlyListed
+          ? members
+          : threadGroupPinTargets(
+              { section: heading.section, groupId: heading.group.id },
+              members,
+              pinnedThreadsByGroup(input.threads),
+            ),
       };
     case "settle":
       return { kind: heading.section === "settled" ? "unsettle" : "settle", threads: members };

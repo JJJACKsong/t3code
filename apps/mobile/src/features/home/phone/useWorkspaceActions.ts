@@ -13,6 +13,7 @@ import { useSettingsEnvironmentFilter } from "../../settings/settings-environmen
 import { openSettings } from "../../settings/settings-navigation";
 import { useOrganizeProject } from "../../settings/useOrganizeProject";
 import type { HomeListSource } from "../useHomeListSource";
+import { usualTaskPlace } from "./taskPlaces";
 
 /** What holding a workspace's heading offers. Each is also reached from a page of its own. */
 export function useWorkspaceActions(
@@ -92,10 +93,9 @@ export function useWorkspaceActions(
     const scope = byKey.get(workspaceKey)?.scope;
     if (!scope) return;
     if (action === "new") {
-      const here = scope.projects.find(
-        (project) => project.environmentId === list.selectedEnvironmentId,
+      onNewTaskIn(
+        readNewThreadProject(usualTaskPlace(scope, list.selectedEnvironmentId, connected)),
       );
-      onNewTaskIn(readNewThreadProject(here ?? scope.representative));
     } else if (action === "only") {
       list.onProjectChange(workspaceKey);
     } else if (action === "pin") {

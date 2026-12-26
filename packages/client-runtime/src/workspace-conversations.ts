@@ -51,6 +51,8 @@ export interface WorkspaceConversation {
   readonly key: string;
   readonly workspaceKey: string;
   readonly standing: ConversationStanding;
+  /** Each thread a group of them stands for; a conversation of its own is the only one. */
+  readonly members: ReadonlyArray<ConversationStanding>;
   /** Pinned ones lead their workspace, in the order they are given. */
   readonly pinned: boolean;
 }
@@ -66,12 +68,21 @@ export interface WorkspaceSection<T> {
   readonly expanded: boolean;
   /** Empty while collapsed. */
   readonly shown: ReadonlyArray<T>;
+  /** This and the counts below are of threads, however they are grouped. */
   readonly hidden: number;
   /** Everything is shown because the user asked for it, so it can be cut short again. */
   readonly canShowFewer: boolean;
   readonly total: number;
   readonly running: number;
+  /** Ended with something the user has not looked at, and not running again. */
+  readonly unseen: number;
 }
+
+const countMembers = (
+  conversations: ReadonlyArray<WorkspaceConversation>,
+  counts: (standing: ConversationStanding) => boolean = () => true,
+) =>
+  conversations.reduce((sum, conversation) => sum + conversation.members.filter(counts).length, 0);
 
 const rankOf = ({ pinned, standing }: WorkspaceConversation) =>
   pinned ? 0 : standing.running || standing.unseen ? 1 : 2;
@@ -149,10 +160,11 @@ export function arrangeWorkspaceConversations<T extends WorkspaceConversation>(i
           workspaceKey: key,
           expanded,
           shown,
-          hidden: listed.length - shown.length,
+          hidden: countMembers(listed) - countMembers(shown),
           canShowFewer: expanded && cut && full,
-          total: listed.length,
-          running: listed.filter((member) => member.standing.running).length,
+          total: countMembers(listed),
+          running: countMembers(listed, ({ running }) => running),
+          unseen: countMembers(listed, ({ running, unseen }) => unseen && !running),
         },
       ];
     }),

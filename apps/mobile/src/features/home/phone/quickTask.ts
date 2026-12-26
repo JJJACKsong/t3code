@@ -1,5 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { uuidv4 } from "../../../lib/uuid";
 import { appAtomRegistry } from "../../../state/atom-registry";
@@ -19,16 +20,50 @@ export interface QuickTask {
   readonly draftId: string | null;
 }
 
+type ProjectTarget = Pick<EnvironmentProject, "environmentId" | "id">;
+
+/** The drafts written in the sheet, last opened first. A foldable drops Home when it opens. */
+const quickDraftIdsAtom = Atom.make<ReadonlyArray<string>>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:quick-draft-ids"),
+);
+
 const newFlowKey = () => `quick-task:${uuidv4()}`;
 
-/** Points the task's draft at a project, taking its text along. */
-export function pointQuickTask(
-  task: QuickTask,
-  project: Pick<EnvironmentProject, "environmentId" | "id">,
-): QuickTask {
-  const target = { environmentId: project.environmentId, projectId: project.id };
-  if (task.draftId === null) return { ...task, draftId: createNewTaskDraft(target) };
-  retargetNewTaskDraft(task.draftId, target);
+const openDraft = (draftId: string): QuickTask => {
+  appAtomRegistry.update(quickDraftIdsAtom, (ids) => [
+    draftId,
+    ...ids.filter((id) => id !== draftId),
+  ]);
+  return { flowKey: newFlowKey(), draftId };
+};
+
+/** A sent draft lost its project along with its text. */
+const keptDrafts = () =>
+  appAtomRegistry.get(quickDraftIdsAtom).flatMap((id) => {
+    const draft = getComposerDraftSnapshot(id);
+    return draft.project ? [{ id, draft, project: draft.project }] : [];
+  });
+
+/** Opens what was written for a project before, or a new draft; those of others stay as they are. */
+export function openQuickTaskIn(project: ProjectTarget): QuickTask {
+  const kept = keptDrafts().find(
+    (draft) =>
+      draft.project.environmentId === project.environmentId &&
+      draft.project.projectId === project.id,
+  );
+  return openDraft(
+    kept?.id ?? createNewTaskDraft({ environmentId: project.environmentId, projectId: project.id }),
+  );
+}
+
+/** The user chose where the open task goes, and its text goes along. */
+export function pointQuickTask(task: QuickTask, project: ProjectTarget): QuickTask {
+  if (task.draftId === null) return openQuickTaskIn(project);
+  retargetNewTaskDraft(task.draftId, {
+    environmentId: project.environmentId,
+    projectId: project.id,
+  });
   return task;
 }
 
@@ -37,16 +72,13 @@ export function continueQuickTask(task: QuickTask): QuickTask {
   return { ...task, flowKey: newFlowKey() };
 }
 
-/** Text left from last time stays with its project; otherwise the last used project is preset. */
-export function openQuickTask(
-  previous: QuickTask | null,
-  projects: ReadonlyArray<EnvironmentProject>,
-): QuickTask {
+/** Goes back to what was written last; with nothing written, the last used project is preset. */
+export function openQuickTask(projects: ReadonlyArray<EnvironmentProject>): QuickTask {
+  const written = keptDrafts().find(
+    ({ draft }) => draft.text.trim() !== "" || draft.attachments.length > 0,
+  );
+  if (written) return openDraft(written.id);
   const flowKey = newFlowKey();
-  const draft = previous?.draftId ? getComposerDraftSnapshot(previous.draftId) : null;
-  // A sent draft is gone, and its id with it.
-  const task = { flowKey, draftId: draft?.project ? previous!.draftId : null };
-  if (draft?.project && (draft.text.trim() !== "" || draft.attachments.length > 0)) return task;
   const preferences = appAtomRegistry.get(mobilePreferencesAtom);
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   const { environmentId, projectId } = newTaskDestination({
@@ -61,5 +93,5 @@ export function openQuickTask(
   const project = projects.find(
     (candidate) => candidate.environmentId === environmentId && candidate.id === projectId,
   );
-  return project ? pointQuickTask(task, project) : task;
+  return project ? openQuickTaskIn(project) : { flowKey, draftId: null };
 }

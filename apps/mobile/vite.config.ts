@@ -65,6 +65,7 @@ const reactTests = [
   "src/features/home/home-list-options.test.tsx",
   "src/features/home/home-route-visibility.test.tsx",
   "src/features/home/phone/answering.test.tsx",
+  "src/features/home/phone/useHeldWhileTouched.test.tsx",
   "src/components/phone/phoneParts.test.tsx",
   "src/i18n/I18nProvider.test.tsx",
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",

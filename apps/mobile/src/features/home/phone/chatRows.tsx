@@ -296,28 +296,44 @@ export const ChatWorkspaceHeading = memo(function ChatWorkspaceHeading(props: {
   const { item } = props;
   const pop = useSharedValue(1);
   const popped = useAnimatedStyle(() => ({ transform: [{ scale: pop.get() }] }));
-  const count =
-    item.expanded === false
-      ? gt`${plural(
-          { count: item.total },
+  const running =
+    item.running > 0
+      ? gt({ context: "line under what waits: how much work runs" })`${plural(
+          { count: item.running },
           {
-            one: part`${{ count: item.total }} chat`,
-            other: part`${{ count: item.total }} chats`,
+            one: part`${{ count: item.running }} running`,
+            other: part`${{ count: item.running }} running`,
           },
         )}`
-      : item.running > 0
-        ? gt({ context: "line under what waits: how much work runs" })`${plural(
-            { count: item.running },
-            {
-              one: part`${{ count: item.running }} running`,
-              other: part`${{ count: item.running }} running`,
-            },
-          )}`
-        : "";
+      : "";
+  const total = gt`${plural(
+    { count: item.total },
+    {
+      one: part`${{ count: item.total }} chat`,
+      other: part`${{ count: item.total }} chats`,
+    },
+  )}`;
+  // Closed, the rows that would show this are out of sight.
+  const unseen =
+    item.expanded === false && item.unseen > 0
+      ? gt({
+          context: "beside a closed workspace: chats that ended and were not looked at",
+        })`${plural(
+          { count: item.unseen },
+          {
+            one: part`${{ count: item.unseen }} unseen`,
+            other: part`${{ count: item.unseen }} unseen`,
+          },
+        )}`
+      : "";
+  const news = [running, unseen].filter(Boolean);
+  const count = item.expanded === false && news.length === 0 ? total : news.join(" · ");
   const heading = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[item.title, count].filter(Boolean).join(", ")}
+      accessibilityLabel={[item.title, ...(item.expanded === false ? [total] : []), ...news].join(
+        ", ",
+      )}
       accessibilityState={item.expanded === null ? undefined : { expanded: item.expanded }}
       accessibilityActions={props.actions.map((action) => ({
         name: action.id ?? "",
@@ -337,6 +353,7 @@ export const ChatWorkspaceHeading = memo(function ChatWorkspaceHeading(props: {
       }
       hitSlop={{ bottom: HEADING_GAP }}
       style={{
+        minHeight: 48,
         flexDirection: "row",
         alignItems: "center",
         gap: 10,

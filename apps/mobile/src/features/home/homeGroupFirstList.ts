@@ -94,6 +94,7 @@ export interface HomeWorkspaceHeadingItem {
   readonly expanded: boolean | null;
   readonly total: number;
   readonly running: number;
+  readonly unseen: number;
 }
 
 export interface HomeWorkspaceMoreItem {
@@ -173,7 +174,8 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
       previous.first === item.first &&
       previous.expanded === item.expanded &&
       previous.total === item.total &&
-      previous.running === item.running
+      previous.running === item.running &&
+      previous.unseen === item.unseen
     );
   }
   if (previous.type === "home-workspace-more" && item.type === "home-workspace-more") {

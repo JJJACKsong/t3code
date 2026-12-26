@@ -1,7 +1,9 @@
 import { projectRoomCards } from "@t3tools/client-runtime/room-inbox";
+import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   buildThreadListRowItems,
+  resolveThreadGroupHeadingAction,
   type ThreadListRowItem,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -163,26 +165,89 @@ it("lists what waits first with its workspace, the rest under the workspace it b
   ]);
 });
 
-it("lists a thread that waits apart from its closed group, which counts the others", () => {
-  const group = { id: "covers", name: "Covers", color: null } as never;
-  const threads = [
-    site("asks", { group, hasPendingApprovals: true }),
-    site("done", { group, latestUserMessageAt: at(1) }),
-  ];
-  const heading: ThreadListRowItem = {
-    type: "list-group",
-    key: "list-group:covers",
-    sharedWakeLabelText: undefined,
-    heading: {
-      group,
-      count: 2,
-      section: "active",
-      threadKeys: [`${ENV}:asks`, `${ENV}:done`],
-    } as never,
+const group = { id: "covers", name: "Covers", color: null } as never;
+const headingOf = (
+  members: ReadonlyArray<EnvironmentThreadShell>,
+  section: "active" | "pinned" = "active",
+): Extract<ThreadListRowItem, { type: "list-group" }> => ({
+  type: "list-group",
+  key: "list-group:covers",
+  sharedWakeLabelText: undefined,
+  heading: {
+    key: "group:covers",
+    group,
+    section,
+    count: members.length,
+    partial: false,
+    collapsed: true,
+    active: false,
+    dot: null,
+    pullRequestCount: 0,
+    sharedWakeAt: null,
+    environmentIds: [...new Set(members.map((member) => member.environmentId))],
+    threadKeys: members.map((member) => `${member.environmentId}:${member.id}`),
+  },
+});
+
+it.each(["active", "pinned"] as const)(
+  "acts on the %s group's threads it lists, not on the one that waits",
+  (section) => {
+    const pinnedAt = section === "pinned" ? at(1) : null;
+    const threads = [
+      site("asks", { group, pinnedAt, hasPendingApprovals: true }),
+      site("one", { group, pinnedAt }),
+      site("two", { group, pinnedAt, latestUserMessageAt: at(1) }),
+    ];
+    const built = build(threads, { baseItems: [headingOf(threads, section)] }, null);
+    expect(outline(built)).toEqual(["home-waiting", "SITE > asks", "# SITE", "list-group"]);
+    const listed = built.items.at(-1);
+    if (listed?.type !== "list-group") throw new Error("the group is listed last");
+    expect(listed.heading.count).toBe(2);
+    for (const action of ["pin", "settle"] as const) {
+      const plan = resolveThreadGroupHeadingAction({
+        heading: listed.heading,
+        action,
+        threads,
+        now: at(9),
+      });
+      expect("threads" in plan && plan.threads.map(({ id }) => id)).toEqual(["one", "two"]);
+    }
+  },
+);
+
+it("lists a group of several workspaces once, where it moved last, each row with its own", () => {
+  const busy = {
+    group,
+    runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
   };
-  const built = build(threads, { baseItems: [heading] }, null);
-  expect(outline(built)).toEqual(["home-waiting", "SITE > asks", "# SITE", "list-group"]);
-  expect(built.items.at(-1)).toMatchObject({ heading: { count: 1 } });
+  const threads = [
+    app("mine", { ...busy, latestUserMessageAt: at(1) }),
+    site("theirs", { ...busy, environmentId: OTHER, latestUserMessageAt: at(8) }),
+    app("far", { ...busy, environmentId: OTHER, latestUserMessageAt: at(2) }),
+  ];
+  const rows = build(threads, {}, null).items.filter((item) => item.type === "list-thread");
+  const built = build(threads, { baseItems: [headingOf(threads), ...rows] }, null);
+  expect(outline(built)).toEqual([
+    "# SITE",
+    "list-group",
+    "env-a · APP > mine",
+    "SITE > theirs",
+    "env-b · APP > far",
+  ]);
+  expect(built.items[0]).toMatchObject({ total: 3, running: 3 });
+});
+
+it("keeps a room with its lead's workspace, also while the list shows only one", () => {
+  const threads = [app("lead"), site("writer")];
+  const only = (project: string) => ({
+    projectKeys: new Set([scopedProjectKey(ENV, ProjectId.make(project))]),
+  });
+  expect(outline(build(threads))).toEqual(["# APP", "Covers"]);
+  expect(outline(build(threads, only("app")))).toEqual(["# APP", "Covers"]);
+  expect(outline(build(threads, only("site")))).toEqual([]);
+  // Nobody knows where the lead works, whatever its member does.
+  const [heading] = build([site("writer")]).items;
+  expect(heading).toMatchObject({ workspaceKey: SCRATCH_PROJECT_SCOPE_KEY });
 });
 
 it("keeps the one workspace of a project filter open and whole", () => {

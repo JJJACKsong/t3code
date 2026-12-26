@@ -1,4 +1,4 @@
-import { roomCardSeats, type RoomCard } from "@t3tools/client-runtime/room-inbox";
+import type { RoomCard } from "@t3tools/client-runtime/room-inbox";
 import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
 import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -35,13 +35,9 @@ export const threadWorkspaceKey = (
   { environmentId, projectId }: ProjectMember,
 ) => keyOf(scopedProjectKey(environmentId, projectId));
 
-/** A room belongs where its lead works, or where anyone of it is known to. */
-export function roomWorkspaceKey(workspaces: Pick<Workspaces, "keyOf">, card: RoomCard): string {
-  const thread = roomCardSeats(card).find((seat) => seat.thread !== null)?.thread;
-  return thread
-    ? threadWorkspaceKey(workspaces, thread)
-    : workspaces.keyOf([...card.projectKeys][0] ?? "");
-}
+/** A room belongs where its lead works, and to no project while nobody knows where that is. */
+export const roomWorkspaceKey = (workspaces: Pick<Workspaces, "keyOf">, { lead }: RoomCard) =>
+  lead.thread ? threadWorkspaceKey(workspaces, lead.thread) : SCRATCH_PROJECT_SCOPE_KEY;
 
 export function buildWorkspaces(scopes: ReadonlyArray<HomeProjectScope>): Workspaces {
   const keyByProject = new Map(

@@ -16,18 +16,20 @@ const talk = (
   standing: Partial<ConversationStanding> & { readonly pinned?: boolean } = {},
 ): WorkspaceConversation => {
   const { pinned = false, ...rest } = standing;
+  const whole = {
+    waits: false,
+    waitingSinceMs: null,
+    running: false,
+    unseen: false,
+    activityMs: NOW_MS - hoursAgo * HOUR,
+    ...rest,
+  };
   return {
     key,
     workspaceKey: key.slice(0, key.indexOf("/")),
     pinned,
-    standing: {
-      waits: false,
-      waitingSinceMs: null,
-      running: false,
-      unseen: false,
-      activityMs: NOW_MS - hoursAgo * HOUR,
-      ...rest,
-    },
+    standing: whole,
+    members: [whole],
   };
 };
 
