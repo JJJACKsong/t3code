@@ -7,7 +7,8 @@ import type { MessageId } from "@t3tools/contracts/baseSchemas";
 const PENDING_JUMP_MS = 30_000;
 let pending: {
   readonly threadKey: string;
-  readonly messageId: MessageId;
+  readonly messageId: MessageId | null;
+  readonly runId?: string;
   readonly at: number;
 } | null = null;
 const listeners = new Set<() => void>();
@@ -19,6 +20,16 @@ function notify() {
 export function requestThreadMessageJump(threadKey: string, messageId: MessageId): void {
   pending = { threadKey, messageId, at: Date.now() };
   notify();
+}
+
+export function requestThreadRunJump(threadKey: string, runId: string) {
+  pending = { threadKey, runId, messageId: null, at: Date.now() };
+  notify();
+}
+export function pendingThreadRunJump(threadKey: string) {
+  return pending?.threadKey === threadKey && Date.now() - pending.at < PENDING_JUMP_MS
+    ? (pending.runId ?? null)
+    : null;
 }
 
 /** The message this thread should open at, if a palette pick asked for one. */

@@ -80,6 +80,7 @@ function Artifact(props: {
 
 export function RoomMessage(props: {
   item: RoomTimelineItem;
+  actions: () => void;
   seats: readonly ProjectRoomSeatView[];
   host: EnvironmentId;
   time: string;
@@ -87,9 +88,25 @@ export function RoomMessage(props: {
 }) {
   const { item, seats } = props;
   const styles = useMarkdownPreviewStyles();
+  const gt = useGT();
+  const menu = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Message actions`}
+      hitSlop={8}
+      onPress={props.actions}
+    >
+      <AppText className="px-2 text-foreground-muted">•••</AppText>
+    </Pressable>
+  );
   if (item.type === "system_line")
     return (
-      <AppText className="py-2 text-center text-xs text-foreground-muted">{item.text}</AppText>
+      <Pressable accessible={false} onLongPress={props.actions} className="flex-row items-center">
+        <AppText className="flex-1 py-2 text-center text-xs text-foreground-muted">
+          {item.text}
+        </AppText>
+        {menu}
+      </Pressable>
     );
   const owner = item.type === "owner_bubble";
   const source = roomEntryTarget(item, seats);
@@ -106,7 +123,11 @@ export function RoomMessage(props: {
   const lead = seat?.role === "lead";
   const { quote, text } = roomMessageBody(item);
   return (
-    <View className={cn("my-2 flex-row gap-2.5", owner && "justify-end")}>
+    <Pressable
+      accessible={false}
+      onLongPress={props.actions}
+      className={cn("my-2 flex-row gap-2.5", owner && "justify-end")}
+    >
       {owner ? null : (
         <View
           accessible={false}
@@ -130,6 +151,7 @@ export function RoomMessage(props: {
             <AppText className="shrink font-t3-semibold text-foreground">{name}</AppText>
           )}
           <AppText className="text-xs tabular-nums text-foreground-muted">{props.time}</AppText>
+          {menu}
         </View>
         <View className={owner ? "gap-2 rounded-2xl bg-user-bubble px-3 py-2" : "gap-2"}>
           {quote ? (
@@ -142,9 +164,7 @@ export function RoomMessage(props: {
           ) : null}
           {text ? (
             owner ? (
-              <AppText selectable className="text-base text-user-bubble-foreground">
-                {text}
-              </AppText>
+              <AppText className="text-base text-user-bubble-foreground">{text}</AppText>
             ) : (
               <SelectableMarkdownText
                 markdown={text}
@@ -167,6 +187,6 @@ export function RoomMessage(props: {
           ))}
         </View>
       </View>
-    </View>
+    </Pressable>
   );
 }

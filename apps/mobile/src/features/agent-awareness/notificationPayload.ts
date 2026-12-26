@@ -84,6 +84,27 @@ export function threadDeepLinkOnScreen(pathname: string): string | null {
 export function extractAgentNotificationDeepLink(response: unknown): string | null {
   const data = dataFromNotificationResponse(response);
   const deepLink = data?.deepLink;
+  try {
+    if (
+      typeof data?.roomId === "string" &&
+      data.roomId &&
+      typeof data.environmentId === "string" &&
+      data.environmentId
+    )
+      return (
+        "/rooms/" + encodeURIComponent(data.environmentId) + "/" + encodeURIComponent(data.roomId)
+      );
+    const match = typeof deepLink === "string" && /^\/rooms\/([^/?#]+)\/([^/?#]+)$/u.exec(deepLink);
+    if (match && match[1] && match[2])
+      return (
+        "/rooms/" +
+        encodeURIComponent(decodeURIComponent(match[1])) +
+        "/" +
+        encodeURIComponent(decodeURIComponent(match[2]))
+      );
+  } catch {
+    return null;
+  }
   if (typeof deepLink === "string") {
     const normalizedDeepLink = normalizeThreadDeepLink(deepLink);
     if (normalizedDeepLink) {

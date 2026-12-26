@@ -20,6 +20,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.ts";
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
+  roomChatKey,
+  roomCandidates,
+  roomDestination,
+  roomEchoed,
+  roomStopFailures,
   roomSendAttempt,
   canMarkRoomRead,
   createRoomApprovalGate,
@@ -952,4 +957,61 @@ it("distinguishes consecutive approvals on the same seat", () => {
     key: roomRequestKey(next),
   });
   expect(roomApprovalStatus(next, new Map(), detail)).toBe("pending");
+});
+
+it("isolates room recipients, restores the previous selection and never redirects a stale reply", () => {
+  const lead = { seatId: "lead", environmentId: "a", threadId: "1" };
+  const writer = { seatId: "writer", environmentId: "b", threadId: "1" };
+  const other = { ...writer, seatId: "other" };
+  expect(new Set([roomChatKey("a", "1"), roomChatKey("b", "1"), roomChatKey("a", "2")]).size).toBe(
+    3,
+  );
+  const seats = [lead, writer, other];
+  expect(roomDestination(seats, lead, undefined)).toBe(lead);
+  const selection = { recipient: other };
+  expect(roomDestination(seats, lead, selection)).toBe(other);
+  const reply = { ...selection, reply: writer };
+  expect(roomDestination(seats, lead, reply)).toBe(writer);
+  expect(roomDestination([lead, { ...writer, environmentId: "a" }], lead, reply)).toBeUndefined();
+  expect(roomDestination(seats, lead, { ...reply, reply: undefined })).toBe(other);
+});
+it("excludes members by machine and thread and searches project and machine", () => {
+  const row = {
+    environmentId: "a",
+    threadId: "1",
+    title: "Plan",
+    project: "Studio",
+    machine: "Mac",
+  };
+  const remote = { ...row, environmentId: "b" };
+  for (const q of ["mac", "STUDIO", "plan"])
+    expect(
+      roomCandidates(
+        [
+          row,
+          remote,
+          remote,
+          { ...remote, threadId: "2", parentThreadId: "1" },
+          { ...remote, threadId: "3", archivedAt: NOW },
+        ],
+        [row],
+        q,
+      ),
+    ).toEqual([remote]);
+});
+it("hides an optimistic message only for a new owner echo to the same seat", () => {
+  const entry = makeEntry({ seq: 3, kind: "owner_message", toHandles: ["writer"] });
+  const sent = { after: 2, handle: "writer", text: entry.text };
+  expect(roomEchoed([entry], sent)).toBe(true);
+  expect(roomEchoed([entry], { ...sent, after: 3 })).toBe(false);
+  expect(roomEchoed([entry], { ...sent, handle: "lead" })).toBe(false);
+});
+it("names failed and unconfirmed stops", () => {
+  expect(
+    roomStopFailures([
+      { handle: "a", outcome: "idle" },
+      { handle: "b", outcome: "failed" },
+      { handle: "c", outcome: "unknown" },
+    ]),
+  ).toEqual(["@b", "@c"]);
 });

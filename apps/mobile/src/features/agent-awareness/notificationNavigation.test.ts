@@ -218,3 +218,11 @@ describe("installAgentNotificationNavigation", () => {
     expect(consumeLaunchIntent).not.toHaveBeenCalled();
   });
 });
+
+it("opens a group notification in the same room as its deep link", () => {
+  for (const data of [
+    { roomId: "a/b", environmentId: "e", threadId: "lead" },
+    { deepLink: "/rooms/e/a%2Fb" },
+  ])
+    expect(extractAgentNotificationDeepLink(responseWithData(data))).toBe("/rooms/e/a%2Fb");
+});

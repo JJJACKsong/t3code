@@ -1,4 +1,9 @@
-import { roomEntryTarget, roomRequestKey } from "@t3tools/client-runtime/room-inbox";
+import { AddRoomSeat, SeatIdentity } from "./RoomSeats";
+import {
+  roomStopFailures,
+  roomEntryTarget,
+  roomRequestKey,
+} from "@t3tools/client-runtime/room-inbox";
 import { PendingRoomRequestItem, useRoomApprovals } from "./PendingRoomRequestItem";
 
 import {
@@ -71,7 +76,6 @@ function SeatRow(props: {
   const watermarkBadge = formatWatermarkBadge(props.seat.contextWatermark);
   const watermarkLevel = props.seat.contextWatermark?.level ?? "ok";
   const isOffline = props.seat.environmentStatus === "offline";
-  const isConnecting = props.seat.environmentStatus === "connecting";
 
   return (
     <View className="gap-2 rounded-xl border border-border-subtle bg-card p-3">
@@ -86,15 +90,8 @@ function SeatRow(props: {
           }
           className="flex-1 gap-1 active:opacity-75"
         >
+          <SeatIdentity seat={props.seat} />
           <View className="flex-row flex-wrap items-center gap-1.5">
-            <AppText numberOfLines={1} className="text-sm font-t3-semibold text-foreground">
-              {`@${props.seat.name || props.seat.handle}`}
-            </AppText>
-            {props.seat.role === "lead" ? (
-              <View className="rounded-full bg-primary/15 px-1.5 py-0.5">
-                <AppText className="text-3xs font-t3-medium text-primary">{gt`Lead`}</AppText>
-              </View>
-            ) : null}
             <View className="rounded-full border border-border-subtle bg-grouped-card px-1.5 py-0.5">
               <AppText className="text-3xs text-foreground-muted">
                 {props.seat.workspaceMode === "worktree"
@@ -104,26 +101,6 @@ function SeatRow(props: {
                     : gt`Read-only`}
               </AppText>
             </View>
-            {props.seat.isRemote && props.seat.environmentLabel ? (
-              <View className="rounded-full border border-border-subtle bg-grouped-card px-1.5 py-0.5">
-                <AppText className="text-3xs text-foreground-muted">
-                  {props.seat.environmentLabel}
-                </AppText>
-              </View>
-            ) : null}
-            {isOffline ? (
-              <View className="rounded-full border border-danger-border bg-danger px-1.5 py-0.5">
-                <AppText className="text-3xs font-t3-medium text-danger-foreground">
-                  {gt`Offline`}
-                </AppText>
-              </View>
-            ) : isConnecting ? (
-              <View className="rounded-full border border-warning-border bg-warning px-1.5 py-0.5">
-                <AppText className="text-3xs font-t3-medium text-warning-foreground">
-                  {gt`Connecting`}
-                </AppText>
-              </View>
-            ) : null}
             {watermarkBadge !== null ? (
               <View
                 className={cn(
@@ -151,7 +128,7 @@ function SeatRow(props: {
             ) : null}
           </View>
           <AppText numberOfLines={1} className="text-xs text-foreground-muted">
-            {props.seat.responsibility || props.seat.projectTitle || props.seat.threadTitle}
+            {props.seat.responsibility || props.seat.threadTitle}
           </AppText>
         </Pressable>
 
@@ -180,7 +157,8 @@ function SeatRow(props: {
 export function RoomInboxSheet(props: {
   readonly visible: boolean;
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly threadId?: ThreadId;
+  readonly blocked?: boolean;
   readonly detail: ProjectRoomSnapshot | null;
   readonly archivedRoom: ProjectRoomSummary | null;
   readonly onClose: () => void;
@@ -197,7 +175,10 @@ export function RoomInboxSheet(props: {
   const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: false });
   const handoffSeat = useAtomCommand(roomsEnvironment.handoffSeat, { reportFailure: false });
 
+  const [expanded, setExpanded] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const busy = busyAction !== null || Boolean(props.blocked);
   const [handoffTarget, setHandoffTarget] = useState<ProjectRoomSeatView | null>(null);
   const [handoffNote, setHandoffNote] = useState("");
   const [handoffMode, setHandoffMode] = useState<"handoff" | "clean">("handoff");
@@ -209,7 +190,14 @@ export function RoomInboxSheet(props: {
   const isArchived = detail !== null ? detail.room.archivedAt !== null : archivedRoom !== null;
   const isPaused = detail !== null && detail.room.pausedAt != null;
 
-  const sortedSeats = detail !== null ? sortRoomSeatsByPriority(detail.seats) : [];
+  const rank = (s: ProjectRoomSeatView) =>
+    s.pendingRequestCount || s.state === "waiting_owner"
+      ? 0
+      : s.state === "working" || s.state === "cooking"
+        ? 1
+        : 2;
+  const sortedSeats =
+    detail !== null ? sortRoomSeatsByPriority(detail.seats).sort((a, b) => rank(a) - rank(b)) : [];
   const summaryCards = detail !== null ? selectTurnSummaryCards(detail.entries, 50) : [];
   const unreadCount =
     detail !== null ? countOwnerUnreadSummaries(summaryCards, detail.room.ownerLastReadSeq) : 0;
@@ -223,7 +211,7 @@ export function RoomInboxSheet(props: {
   };
 
   const handleMarkRead = async () => {
-    if (detail === null || busyAction !== null) return;
+    if (detail === null || busy) return;
     const latestSeq = summaryCards.reduce((max, entry) => Math.max(max, entry.seq), 0);
     if (latestSeq <= detail.room.ownerLastReadSeq) return;
     setBusyAction("mark-read");
@@ -242,7 +230,7 @@ export function RoomInboxSheet(props: {
   };
 
   const handleTogglePause = async (paused: boolean) => {
-    if (detail === null || busyAction !== null) return;
+    if (detail === null || busy) return;
     setBusyAction(paused ? "pause" : "resume");
     const result = paused
       ? await pauseRoom({ environmentId: props.environmentId, input: { roomId: detail.room.id } })
@@ -258,7 +246,7 @@ export function RoomInboxSheet(props: {
   };
 
   const handleToggleArchive = async (archived: boolean) => {
-    if (activeRoom === null || busyAction !== null) return;
+    if (activeRoom === null || busy) return;
     setBusyAction(archived ? "archive" : "restore");
     const result = await archiveRoom({
       environmentId: props.environmentId,
@@ -275,7 +263,7 @@ export function RoomInboxSheet(props: {
   };
 
   const handleStopRoom = async () => {
-    if (detail === null || busyAction !== null) return;
+    if (detail === null || busy) return;
     setBusyAction("stop");
     const result = await stopRoom({
       environmentId: props.environmentId,
@@ -287,11 +275,11 @@ export function RoomInboxSheet(props: {
         gt`Stop failed`,
         failure instanceof Error ? failure.message : gt`Please try again.`,
       );
-    } else if (result._tag === "Success" && result.value.allStopped === false) {
-      const failed = (result.value.results ?? [])
-        .filter((r) => r.outcome === "failed" || r.outcome === "unknown")
-        .map((r) => `@${r.handle}`)
-        .join(", ");
+    } else if (
+      result._tag === "Success" &&
+      (result.value.allStopped === false || roomStopFailures(result.value.results ?? []).length > 0)
+    ) {
+      const failed = roomStopFailures(result.value.results ?? []).join(", ");
       Dialog.alert(
         gt`Some room seats failed to stop`,
         failed.length > 0 ? failed : gt`Please check the remote seat status.`,
@@ -301,7 +289,7 @@ export function RoomInboxSheet(props: {
   };
 
   const handleConfirmHandoff = async (seatId: RoomSeatId) => {
-    if (detail === null || busyAction !== null) return;
+    if (detail === null || busy) return;
     setBusyAction(`handoff:${seatId}`);
     const note = handoffNote.trim();
     const result = await handoffSeat({
@@ -361,6 +349,40 @@ export function RoomInboxSheet(props: {
                 contentContainerStyle={{ gap: 16, paddingHorizontal: 16, paddingBottom: 28 }}
                 keyboardShouldPersistTaps="handled"
               >
+                {detail ? (
+                  <View className="gap-3">
+                    <AppText className="font-t3-semibold text-foreground">{gt`Whiteboard`}</AppText>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded }}
+                      onPress={() => setExpanded(!expanded)}
+                    >
+                      <AppText
+                        numberOfLines={expanded ? undefined : 1}
+                        className="text-foreground-secondary"
+                      >
+                        {detail.room.whiteboard || gt`Empty`}
+                      </AppText>
+                    </Pressable>
+                    {!isArchived ? (
+                      adding && !props.blocked ? (
+                        <AddRoomSeat
+                          host={props.environmentId}
+                          detail={detail}
+                          close={() => setAdding(false)}
+                        />
+                      ) : (
+                        <Pressable
+                          disabled={busy}
+                          accessibilityRole="button"
+                          onPress={() => setAdding(true)}
+                        >
+                          <AppText className="py-2 text-primary">{gt`Add seat`}</AppText>
+                        </Pressable>
+                      )
+                    ) : null}
+                  </View>
+                ) : null}
                 {isArchived && activeRoom !== null ? (
                   <View className="gap-2 rounded-xl border border-border-subtle bg-grouped-card p-3">
                     <AppText className="text-sm font-t3-semibold text-foreground">
@@ -371,7 +393,7 @@ export function RoomInboxSheet(props: {
                     </AppText>
                     <Pressable
                       accessibilityRole="button"
-                      disabled={busyAction !== null}
+                      disabled={busy}
                       testID="mobile-room-restore-button"
                       onPress={() => void handleToggleArchive(false)}
                       className="self-start rounded-full bg-primary px-3 py-1.5 active:opacity-80"
@@ -397,7 +419,7 @@ export function RoomInboxSheet(props: {
                     </AppText>
                     <Pressable
                       accessibilityRole="button"
-                      disabled={busyAction !== null}
+                      disabled={busy}
                       testID="mobile-room-resume-button"
                       onPress={() => void handleTogglePause(false)}
                       className="self-start rounded-full bg-primary px-3 py-1.5 active:opacity-80"
@@ -457,7 +479,7 @@ export function RoomInboxSheet(props: {
                     <View className="flex-row items-center gap-2">
                       <Pressable
                         accessibilityRole="button"
-                        disabled={busyAction !== null}
+                        disabled={busy}
                         onPress={() => void handleConfirmHandoff(handoffTarget.seatId)}
                         className="rounded-full bg-primary px-3 py-1.5 active:opacity-80"
                       >
@@ -489,6 +511,7 @@ export function RoomInboxSheet(props: {
                     {detail.pendingRequests.map((request) => (
                       <PendingRoomRequestItem
                         key={roomRequestKey(request)}
+                        blocked={Boolean(props.blocked) || isArchived}
                         approvals={approvals}
                         seats={detail.seats}
                         host={props.environmentId}
@@ -508,7 +531,7 @@ export function RoomInboxSheet(props: {
                       {!isArchived ? (
                         <Pressable
                           accessibilityRole="button"
-                          disabled={busyAction !== null}
+                          disabled={busy}
                           testID="mobile-room-pause-toggle"
                           onPress={() => void handleTogglePause(!isPaused)}
                           hitSlop={6}
@@ -523,7 +546,7 @@ export function RoomInboxSheet(props: {
                       <SeatRow
                         key={seat.seatId}
                         seat={seat}
-                        isBusy={busyAction !== null}
+                        isBusy={busy}
                         onOpenThread={runOpenThread}
                         onRequestHandoff={(target) => {
                           setHandoffTarget(target);
@@ -535,6 +558,37 @@ export function RoomInboxSheet(props: {
                   </View>
                 ) : null}
 
+                {detail !== null && !isArchived ? (
+                  <View className="flex-row items-center gap-2 pt-2">
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={busy}
+                      onPress={() =>
+                        void Dialog.confirm({
+                          title: gt`Stop all work in this room?`,
+                          confirmText: gt`Stop all work`,
+                          destructive: true,
+                          onConfirm: () => void handleStopRoom(),
+                        })
+                      }
+                      className="flex-1 items-center rounded-xl border border-danger-border bg-danger px-3 py-2.5 active:opacity-80"
+                    >
+                      <AppText className="text-xs font-t3-semibold text-danger-foreground">
+                        {gt`Stop all work`}
+                      </AppText>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={busy}
+                      onPress={() => void handleToggleArchive(true)}
+                      className="flex-1 items-center rounded-xl border border-border-subtle bg-card px-3 py-2.5 active:opacity-80"
+                    >
+                      <AppText className="text-xs font-t3-semibold text-foreground">
+                        {gt`Archive room`}
+                      </AppText>
+                    </Pressable>
+                  </View>
+                ) : null}
                 {detail !== null ? (
                   <View className="gap-2">
                     <View className="flex-row items-center justify-between gap-2">
@@ -544,7 +598,7 @@ export function RoomInboxSheet(props: {
                       {unreadCount > 0 ? (
                         <Pressable
                           accessibilityRole="button"
-                          disabled={busyAction !== null}
+                          disabled={busy}
                           testID="mobile-room-mark-read-button"
                           onPress={() => void handleMarkRead()}
                           hitSlop={6}
@@ -605,31 +659,6 @@ export function RoomInboxSheet(props: {
                         );
                       })
                     )}
-                  </View>
-                ) : null}
-
-                {detail !== null && !isArchived ? (
-                  <View className="flex-row items-center gap-2 pt-2">
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={busyAction !== null}
-                      onPress={() => void handleStopRoom()}
-                      className="flex-1 items-center rounded-xl border border-danger-border bg-danger px-3 py-2.5 active:opacity-80"
-                    >
-                      <AppText className="text-xs font-t3-semibold text-danger-foreground">
-                        {gt`Stop room`}
-                      </AppText>
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={busyAction !== null}
-                      onPress={() => void handleToggleArchive(true)}
-                      className="flex-1 items-center rounded-xl border border-border-subtle bg-card px-3 py-2.5 active:opacity-80"
-                    >
-                      <AppText className="text-xs font-t3-semibold text-foreground">
-                        {gt`Archive room`}
-                      </AppText>
-                    </Pressable>
                   </View>
                 ) : null}
               </ScrollView>

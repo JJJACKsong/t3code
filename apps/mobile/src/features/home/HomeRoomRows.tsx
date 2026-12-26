@@ -1,4 +1,5 @@
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
+import { useNavigation } from "@react-navigation/native";
 import {
   roomCardSeats,
   type RoomCard,
@@ -229,13 +230,16 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
   const m = useMessages();
   const { card, expanded, timeLabel } = props;
   const navigation = useNavigation();
-  const chatLabel = gt`View group chat`;
+  const chatLabel = gt`Process`;
   const openChat = () =>
     navigation.dispatch(
-      StackActions.push("RoomChat", {
-        environmentId: card.environmentId,
-        roomId: card.roomId,
-        title: card.title,
+      selectWorkspaceDetail({
+        name: "RoomChat",
+        params: {
+          environmentId: card.environmentId,
+          roomId: card.roomId,
+          title: card.title,
+        },
       }),
     );
   const frame = useThreadListCardFrame(props.cardGroupPosition, card.status === "attention");
@@ -263,14 +267,14 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
           .join(", ")}
         // VoiceOver cannot focus the toggle inside the accessible row.
         accessibilityActions={[
-          { name: "openChat", label: chatLabel },
+          { name: "process", label: chatLabel },
           ...(seatCount > 1 ? [{ name: "toggleSeats", label: toggleLabel }] : []),
         ]}
         onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === "openChat") openChat();
+          if (event.nativeEvent.actionName === "process") props.onOpenSeat(card.lead);
           if (event.nativeEvent.actionName === "toggleSeats") toggle();
         }}
-        onPress={() => props.onOpenSeat(card.lead)}
+        onPress={openChat}
         className={cn(frame.className, "active:opacity-70")}
         style={frame.style}
       >
@@ -304,7 +308,7 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
             </AppText>
             <Pressable
               accessibilityRole="button"
-              onPress={openChat}
+              onPress={() => props.onOpenSeat(card.lead)}
               className="-my-2.5 px-2 py-2.5 active:opacity-60"
             >
               <AppText className="text-xs font-t3-medium text-primary">{chatLabel}</AppText>

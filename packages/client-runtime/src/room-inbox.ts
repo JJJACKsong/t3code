@@ -1236,3 +1236,97 @@ export function buildArtifactAssetResource(
   }
   return null;
 }
+
+const RoomAddress = Schema.Struct({
+  seatId: RoomSeatId,
+  environmentId: Schema.String,
+  threadId: Schema.String,
+});
+export const RoomSelection = Schema.Struct({
+  // A timeout can leave the owner entry in the live window before the retry starts.
+  afterSeq: Schema.optional(Schema.Number),
+  recipient: Schema.optional(RoomAddress),
+  reply: Schema.optional(
+    Schema.Struct({ ...RoomAddress.fields, name: Schema.String, quote: Schema.String }),
+  ),
+});
+export type RoomSelection = typeof RoomSelection.Type;
+export function roomDraftBody(text: string, selection: RoomSelection | undefined) {
+  const reply = selection?.reply;
+  return reply
+    ? "> " + reply.name.replace(/\s+/gu, " ") + ": " + reply.quote + "\n\n" + text.trim()
+    : selection
+      ? text.trim()
+      : text;
+}
+export function roomChatPrefix(host: string) {
+  return JSON.stringify(["room", host]) + "/";
+}
+export function roomChatKey(host: string, roomId: string) {
+  return roomChatPrefix(host) + JSON.stringify(roomId);
+}
+type Address = { environmentId: string; threadId: string; seatId: string };
+export function roomAddress({ seatId, environmentId, threadId }: typeof RoomAddress.Type) {
+  return { seatId, environmentId, threadId };
+}
+export function roomDestination<T extends Address>(
+  seats: readonly T[],
+  lead: T | undefined,
+  selection: { recipient?: Address | undefined; reply?: Address | undefined } | undefined,
+) {
+  const address = selection?.reply ?? selection?.recipient;
+  if (!address) return lead;
+  return seats.find(
+    (s) =>
+      s.seatId === address.seatId &&
+      s.threadId === address.threadId &&
+      s.environmentId === address.environmentId,
+  );
+}
+export function roomCandidates<
+  T extends {
+    environmentId: string;
+    threadId: string;
+    title: string;
+    project: string;
+    machine: string;
+    archivedAt?: string | null;
+    parentThreadId?: string | null;
+  },
+>(
+  threads: readonly T[],
+  seats: readonly { environmentId: string; threadId: string }[],
+  query: string,
+) {
+  const key = (s: { environmentId: string; threadId: string }) =>
+    JSON.stringify([s.environmentId, s.threadId]);
+  const used = new Set(seats.map(key));
+  const search = foldSearchText(query.trim());
+  return threads.filter((t) => {
+    if (t.archivedAt || t.parentThreadId || used.has(key(t))) return false;
+    used.add(key(t));
+    return !search || foldSearchText([t.title, t.project, t.machine].join(" ")).includes(search);
+  });
+}
+export function roomStopFailures(results: readonly { handle: string; outcome: string }[]) {
+  return results
+    .filter((r) => r.outcome === "failed" || r.outcome === "unknown")
+    .map((r) => "@" + r.handle);
+}
+export type RoomOutgoing = {
+  after: number;
+  handle: string;
+  text: string;
+  entryId?: string | undefined;
+};
+export function roomEchoed(entries: readonly ProjectRoomEntry[], sent: RoomOutgoing) {
+  return entries.some((e) =>
+    sent.entryId
+      ? e.id === sent.entryId
+      : e.seq > sent.after &&
+        e.kind === "owner_message" &&
+        e.text === sent.text &&
+        e.toHandles.length === 1 &&
+        e.toHandles[0] === sent.handle,
+  );
+}

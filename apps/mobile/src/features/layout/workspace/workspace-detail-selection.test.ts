@@ -25,6 +25,7 @@ const router = { ...base, ...workspaceDetailRouter(base) };
 const options = {
   routeNames: [
     "Home",
+    "RoomChat",
     "Thread",
     "ThreadFiles",
     "PullRequest",
@@ -157,5 +158,17 @@ describe("workspaceDetailLinkAction", () => {
         routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAppearance" }],
       }),
     ).toBeUndefined();
+  });
+});
+
+it("selects group links as workspace details on phone and split layouts", () => {
+  const room = { name: "RoomChat", params: { environmentId: "a", roomId: "r" } } as const;
+  const selected = select(select(home(), threadA), room);
+  expect(page(selected)).toEqual({ names: ["Home", "RoomChat"], index: 1 });
+  const switched = select(selected, { ...room, params: { ...room.params, environmentId: "b" } });
+  expect(switched.routes[1]?.params).toEqual({ environmentId: "b", roomId: "r" });
+  expect(workspaceDetailLinkAction({ routes: [room] })).toEqual({
+    type: "SELECT_WORKSPACE_DETAIL",
+    payload: { detail: room },
   });
 });
