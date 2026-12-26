@@ -39,7 +39,7 @@ export function roomMemberStandings(
   card: RoomCard,
   now: string,
 ): ReadonlyMap<string, ConversationStanding> {
-  const members = new Map(
+  return new Map(
     roomCardSeats(card).map((seat) => [
       seat.key,
       seat.thread
@@ -53,12 +53,6 @@ export function roomMemberStandings(
           },
     ]),
   );
-  // What they wrote to the room itself has no thread of its own, so its lead stands for it.
-  const lead = members.get(card.lead.key);
-  if (card.unread && lead && ![...members.values()].some(({ unseen }) => unseen)) {
-    members.set(card.lead.key, { ...lead, unseen: true });
-  }
-  return members;
 }
 
 /** A room waits as long as the member that has waited longest. */
@@ -83,6 +77,8 @@ export interface WorkspaceConversation {
    * stand for, as a room and its listed member do, counts once.
    */
   readonly members: ReadonlyMap<string, ConversationStanding>;
+  /** It holds messages of its own the user has not read, whatever its members do. */
+  readonly unread: boolean;
   /** Pinned ones lead their workspace, in the order they are given. */
   readonly pinned: boolean;
 }
@@ -96,40 +92,27 @@ export interface WorkspaceOrder {
 export interface WorkspaceSection<T> {
   readonly workspaceKey: string;
   readonly expanded: boolean;
-  /** Empty while collapsed. */
+  /** Empty while collapsed. A room that waits is here too when nothing else is left to list. */
   readonly shown: ReadonlyArray<T>;
   /** The threads behind the rows that are cut. */
   readonly hidden: number;
   /** Everything is shown because the user asked for it, so it can be cut short again. */
   readonly canShowFewer: boolean;
-  /** Its threads that do not wait for the user, however they are listed; so are the counts below. */
+  /** Its threads that do not wait for the user, however they are listed. */
   readonly total: number;
   readonly running: number;
-  /** Ended with something the user has not looked at, and not running again. */
+  /** Threads that ended with something the user has not looked at, and rooms with unread messages. */
   readonly unseen: number;
 }
 
-/** Each thread the conversations stand for, once. */
-function membersOf(conversations: ReadonlyArray<WorkspaceConversation>) {
-  const members = new Map<string, ConversationStanding>();
-  for (const conversation of conversations) {
-    for (const [key, standing] of conversation.members) {
-      const known = members.get(key);
-      members.set(
-        key,
-        known
-          ? {
-              ...standing,
-              waits: known.waits || standing.waits,
-              running: known.running || standing.running,
-              unseen: known.unseen || standing.unseen,
-            }
-          : standing,
-      );
-    }
-  }
-  return [...members.values()];
-}
+const restsPartly = ({ members }: WorkspaceConversation) =>
+  [...members.values()].some(({ waits }) => !waits);
+
+/** Each thread the conversations stand for that does not wait for the user, once. */
+const threadsAtRest = (conversations: ReadonlyArray<WorkspaceConversation>) =>
+  [...new Map(conversations.flatMap(({ members }) => [...members])).values()].filter(
+    ({ waits }) => !waits,
+  );
 
 const rankOf = ({ pinned, standing }: WorkspaceConversation) =>
   pinned ? 0 : standing.running || standing.unseen ? 1 : 2;
@@ -192,8 +175,11 @@ export function arrangeWorkspaceConversations<T extends WorkspaceConversation>(i
       .filter((conversation) => conversation.standing.waits)
       .sort((a, b) => (since(a) === since(b) ? 0 : since(a) - since(b))),
     sections: workspaces.flatMap(({ key, activityMs, members }): WorkspaceSection<T>[] => {
-      const listed = members.filter((member) => !member.standing.waits);
-      if (listed.length === 0) return [];
+      const resting = members.filter(restsPartly);
+      if (resting.length === 0) return [];
+      const apart = resting.filter((member) => !member.standing.waits);
+      // Members of a room that waits need a way to them, also when they have no rows of their own.
+      const listed = apart.length > 0 ? apart : resting;
       const recent =
         input.nowMs - activityMs < QUIET_AFTER_MS || listed.some((member) => rankOf(member) < 2);
       const expanded = input.openByWorkspace[key] ?? (recent || pinnedWorkspaceKeys.has(key));
@@ -203,17 +189,19 @@ export function arrangeWorkspaceConversations<T extends WorkspaceConversation>(i
       const full = !cut || input.shownInFull.has(key);
       const shown = !expanded ? [] : full ? listed : brief;
       const inView = new Set(shown);
-      const atRest = membersOf(members).filter((member) => !member.waits);
+      const atRest = threadsAtRest(resting);
       return [
         {
           workspaceKey: key,
           expanded,
           shown,
-          hidden: membersOf(listed.filter((member) => !inView.has(member))).length,
+          hidden: threadsAtRest(listed.filter((member) => !inView.has(member))).length,
           canShowFewer: expanded && cut && full,
           total: atRest.length,
           running: atRest.filter(({ running }) => running).length,
-          unseen: atRest.filter(({ running, unseen }) => unseen && !running).length,
+          unseen:
+            atRest.filter(({ running, unseen }) => unseen && !running).length +
+            resting.filter(({ unread }) => unread).length,
         },
       ];
     }),

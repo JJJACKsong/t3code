@@ -187,10 +187,11 @@ export function buildPhoneChatItems(
   const threadStanding = (thread: EnvironmentThreadShell) =>
     threadConversationStanding(thread, input.now);
   const single = (
-    conversation: Omit<Conversation, "members" | "heading"> &
-      Partial<Pick<Conversation, "members">>,
+    conversation: Omit<Conversation, "members" | "heading" | "unread"> &
+      Partial<Pick<Conversation, "members" | "unread">>,
   ): Conversation => ({
     members: new Map([[conversation.key, conversation.standing]]),
+    unread: false,
     ...conversation,
     heading: null,
   });
@@ -235,6 +236,7 @@ export function buildPhoneChatItems(
       workspaceKey: roomWorkspaceKey(workspaces, card),
       standing: roomConversationStanding(card, input.now),
       members: roomMemberStandings(card, input.now),
+      unread: card.unread,
       pinned: false,
       rows: [
         {
@@ -332,6 +334,7 @@ export function buildPhoneChatItems(
       ...belongs(newest),
       standing,
       members,
+      unread: false,
       pinned,
       heading: {
         ...item,
@@ -440,10 +443,14 @@ export function buildPhoneChatItems(
     });
     let grouped = false;
     for (const conversation of section.shown) {
-      const { heading, rows } = conversation;
+      const { heading } = conversation;
+      const rows = placedIn(conversation, { underHeading: true }).map((row) =>
+        // The same room is among what waits as well.
+        conversation.standing.waits ? { ...row, key: `${row.key}:members` } : row,
+      );
       if (grouped && heading === null && rows[0]) breaks.add(rows[0].key);
       if (heading) items.push(heading);
-      items.push(...placedIn(conversation, { underHeading: true }));
+      items.push(...rows);
       grouped = heading !== null;
     }
     if (section.expanded && !only && (section.hidden > 0 || section.canShowFewer)) {

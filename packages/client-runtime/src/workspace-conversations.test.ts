@@ -28,6 +28,7 @@ const talk = (
     key,
     workspaceKey: key.slice(0, key.indexOf("/")),
     pinned,
+    unread: false,
     standing: whole,
     members: new Map([[key, whole]]),
   };

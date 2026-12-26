@@ -253,6 +253,103 @@ it("counts each member of a room as a chat, whether or not the list shows them",
   expect(counts(true, asking)).toEqual(["APP 2 1 1"]);
 });
 
+it("lists a room under its workspace while only its lead asks, so the member at work is found", () => {
+  const threads = [
+    app("lead", { hasPendingApprovals: true }),
+    app("writer", {
+      runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
+    }),
+  ];
+  const built = build(threads);
+  expect(outline(built)).toEqual(["home-waiting", "env-a · APP > Covers", "# APP", "Covers"]);
+  expect(new Set(built.items.map(({ key }) => key)).size).toBe(built.items.length);
+  expect(outline(build(threads, { showRoomSeats: true }))).toEqual([
+    "home-waiting",
+    "env-a · APP > Covers",
+    "# APP",
+    "writer in Covers",
+  ]);
+});
+
+it("counts the same, whatever the list shows of its rooms", () => {
+  // A fixed sequence of its own, so a failure comes back.
+  let seed = 7;
+  const chance = (part: number) => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return seed / 2_147_483_647 < part;
+  };
+  const anyThread = (id: string, more: Partial<EnvironmentThreadShell> = {}) =>
+    (chance(0.5) ? app : site)(id, {
+      hasPendingApprovals: chance(0.3),
+      ...(chance(0.4)
+        ? {
+            runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
+          }
+        : {}),
+      ...(chance(0.4)
+        ? {
+            latestRun: { status: "completed", completedAt: at(5) } as never,
+            lastVisitedAt: at(1),
+          }
+        : {}),
+      ...more,
+    });
+  const facts = ({ hasPendingApprovals, latestRun, projectId, runtime }: EnvironmentThreadShell) =>
+    [projectId, hasPendingApprovals, runtime?.status, latestRun?.status].join();
+  for (let round = 0; round < 500; round += 1) {
+    const grouped = [anyThread("one", { group }), anyThread("two", { group })];
+    const threads = [
+      anyThread("lead"),
+      ...(chance(0.8) ? [anyThread("writer")] : []),
+      ...(chance(0.5) ? [anyThread("alone")] : []),
+      ...(chance(0.5) ? grouped : []),
+    ];
+    const summary = {
+      ...ROOM,
+      ownerUnreadCount: chance(0.5) ? 1 : 0,
+      attentionCount: chance(0.3) ? 1 : 0,
+    };
+    const loose = threads.filter(({ id }) => id === "alone");
+    const rows = build(loose, { openByWorkspace: { app: true, site: true } }, null).items.filter(
+      (item) => item.type === "list-thread",
+    );
+    const headings = (showRoomSeats: boolean) =>
+      build(
+        threads,
+        {
+          showRoomSeats,
+          baseItems: [...(threads.includes(grouped[0]!) ? [headingOf(grouped)] : []), ...rows],
+        },
+        summary,
+      )
+        .items.flatMap((item) =>
+          item.type === "home-workspace"
+            ? [[item.title, item.total, item.running, item.unseen].join(" ")]
+            : [],
+        )
+        .sort();
+    const shown = headings(true);
+    expect(headings(false), threads.map(facts).join(" | ")).toEqual(shown);
+    const resting = threads.filter(({ hasPendingApprovals }) => !hasPendingApprovals);
+    expect(
+      shown.reduce((sum, line) => sum + Number(line.split(" ")[1]), 0),
+      threads.map(facts).join(" | "),
+    ).toBe(resting.length + (threads.some(({ id }) => id === "writer") ? 0 : 1));
+  }
+});
+
+it("counts the unread messages of a room apart from what its lead runs", () => {
+  const runs = {
+    runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
+  };
+  const [heading] = build(
+    [app("lead", runs), app("writer")],
+    {},
+    { ...ROOM, ownerUnreadCount: 2 },
+  ).items;
+  expect(heading).toMatchObject({ total: 2, running: 1, unseen: 1 });
+});
+
 it("lists a group of several workspaces once, where it moved last, each row with its own", () => {
   const busy = {
     group,
