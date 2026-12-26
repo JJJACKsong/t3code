@@ -17,10 +17,13 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
 } from "@t3tools/client-runtime/pull-request-actions";
+import { mergeNow } from "./mergeHold";
+import { pinnedMerge } from "./pinnedMerge";
 import {
   mergeUnavailableReason,
   MERGE_METHODS,
@@ -35,6 +38,7 @@ import {
   singlePullRequestMergeAllowed,
 } from "./pullRequestStack";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
+import { useSharedMerge } from "./useMergeWithUndo";
 import { usePullRequestAction } from "./usePullRequestAction";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
@@ -60,7 +64,12 @@ export function PullRequestMergeControls(props: {
   const refreshDetail = useAtomRefresh(composerPullRequests.detail(target));
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
   const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
-  const [busy, setBusy] = useState(false);
+  const phone = useAndroidPhone();
+  const sharedMerge = useSharedMerge(props.params, pr);
+  const shared = phone ? sharedMerge : null;
+  const stage = shared?.stage ?? null;
+  const [writing, setBusy] = useState(false);
+  const busy = writing || stage === "sending" || stage === "checking";
   const pending = useRef(false);
   const methods = allowedPullRequestMergeMethods(pr);
   const method = resolveMergeMethod(
@@ -95,7 +104,7 @@ export function PullRequestMergeControls(props: {
           ? gt`Couldn't check stack membership. Refresh before merging.`
           : gt`Checking stack membership…`
         : null);
-  const canMerge = !pr.mergeQueue && !busy && method !== undefined && !reason;
+  const canMerge = !pr.mergeQueue && !busy && stage === null && method !== undefined && !reason;
   const label = method
     ? scope && scope.layers.length > 1
       ? gt`${select(
@@ -169,6 +178,13 @@ export function PullRequestMergeControls(props: {
                   : checkingStack && !busy
                     ? { label: gt`Checking stack…`, icon: PullRequestGlyph.merged }
                     : null;
+  // Read after the merge went out, while the page still holds what it read before.
+  const sharedLabel =
+    stage === "merged"
+      ? gt({ context: "pull request state" })`Merged`
+      : stage === "queued"
+        ? gt`Queued to merge`
+        : null;
   const cancelLabel = pr.mergeQueue ? gt`Remove from queue` : gt`Disable auto-merge`;
   const autoAction = pr.autoMergeEnabled ? "disable-auto-merge" : "enable-auto-merge";
   // A stack auto-merge request on this layer also covers the open layers below it.
@@ -179,6 +195,7 @@ export function PullRequestMergeControls(props: {
     pr.capabilities.stackAutoMerge === true;
   const canAutoMerge =
     !busy &&
+    stage !== "holding" &&
     (autoAction === "disable-auto-merge" ||
       (stack.stack ? stackAutoMerge && scope !== null && !scope.reason : canMergeSingle)) &&
     permissions.canWrite &&
@@ -186,7 +203,7 @@ export function PullRequestMergeControls(props: {
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
-    shownHeadSha: string | undefined,
+    shown: PullRequestDetail,
   ) => {
     if (
       pending.current ||
@@ -194,6 +211,22 @@ export function PullRequestMergeControls(props: {
       (action === "merge" ? !canMerge : !canAutoMerge)
     )
       return;
+    if (phone && action === "merge" && method) {
+      mergeNow(
+        pinnedMerge({
+          params: props.params,
+          pr: shown,
+          method,
+          ...(stack.stack && scope
+            ? {
+                stack: { stackNumber: stack.stack.number, expectedStackHeads: scope.heads },
+              }
+            : {}),
+          resolve: m,
+        }),
+      );
+      return;
+    }
     pending.current = true;
     setBusy(true);
     const response = await runAction({
@@ -202,8 +235,8 @@ export function PullRequestMergeControls(props: {
         ...target.input,
         action,
         // A merge lands the head on screen and refuses one that moved; a stack pins its other layers.
-        ...(action !== "disable-auto-merge" && shownHeadSha
-          ? { expectedHeadSha: shownHeadSha }
+        ...(action !== "disable-auto-merge" && shown.headSha
+          ? { expectedHeadSha: shown.headSha }
           : {}),
         // A cancel needs no pinned heads, so it keeps the stack scope even while the stack refreshes.
         ...(stack.stack &&
@@ -263,7 +296,7 @@ export function PullRequestMergeControls(props: {
   };
   const confirm = (action: "merge" | "enable-auto-merge" | "disable-auto-merge") => {
     // The overview refreshes on focus, so the alert merges the head it was opened on.
-    const shownHeadSha = pr.headSha;
+    const shown = pr;
     const title =
       action === "merge"
         ? scope && scope.layers.length > 1
@@ -349,7 +382,7 @@ export function PullRequestMergeControls(props: {
             : action === "enable-auto-merge"
               ? gt`Enable auto-merge`
               : cancelLabel,
-        onPress: () => void perform(action, shownHeadSha),
+        onPress: () => void perform(action, shown),
       },
     ]);
   };
@@ -357,24 +390,44 @@ export function PullRequestMergeControls(props: {
     <View className="gap-2 border-t border-border-subtle p-3">
       <SplitButton
         label={
-          busy || stateAction.busy
-            ? gt`Working…`
-            : !permissions.connected
-              ? gt`Reconnect to merge`
-              : (status?.label ?? label)
+          stage === "holding"
+            ? gt({
+                context: "button, takes a merge back before it goes out",
+              })`Undo, about to merge`
+            : stage === "checking"
+              ? gt`Not sure yet, checking…`
+              : busy || stateAction.busy
+                ? gt`Working…`
+                : !permissions.connected
+                  ? gt`Reconnect to merge`
+                  : (status?.label ?? sharedLabel ?? label)
         }
         accessibilityLabel={
-          status
-            ? status.label
-            : scope
-              ? pullRequestStackMergeLabel(label, scope.layers.length, pr.number, m)
-              : label
+          stage === "holding"
+            ? gt({
+                context: "button, takes a merge back before it goes out",
+              })`Undo, about to merge`
+            : status
+              ? status.label
+              : scope
+                ? pullRequestStackMergeLabel(label, scope.layers.length, pr.number, m)
+                : label
         }
         icon={status?.icon ?? PullRequestGlyph.merged}
-        disabled={status?.action ? stateAction.busy : !canMerge || status !== null}
+        disabled={
+          stage === "holding"
+            ? false
+            : status?.action
+              ? stateAction.busy
+              : !canMerge || status !== null
+        }
         loading={busy || stateAction.busy || (!status?.action && checkingStack)}
         onPress={() =>
-          status?.action ? void stateAction.perform(status.action) : confirm("merge")
+          stage === "holding"
+            ? shared?.undo()
+            : status?.action
+              ? void stateAction.perform(status.action)
+              : confirm("merge")
         }
         menuTitle={gt`Merge options`}
         actions={
@@ -406,6 +459,11 @@ export function PullRequestMergeControls(props: {
           } else if (id === autoAction && canAutoMerge) confirm(autoAction);
         }}
       />
+      {shared?.ended ? (
+        <Text className="px-1 text-xs text-danger-foreground" accessibilityLiveRegion="polite">
+          {shared.ended}
+        </Text>
+      ) : null}
       {permissions.connected && !status && reason ? (
         <Text className="px-1 text-xs text-foreground-muted">{reason}</Text>
       ) : null}

@@ -7,7 +7,7 @@ import {
   resolveThreadCurrentPullRequest,
   type ThreadCurrentPullRequest,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { part, plural, useGT } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
@@ -19,6 +19,7 @@ import { useReconciledThreadPullRequests } from "../../../state/pull-request-obs
 import { composerPullRequests } from "../../../state/pull-requests";
 import { useEnvironmentQuery } from "../../../state/query";
 import { environmentThreadDetails } from "../../../state/threads";
+import { MERGE_METHODS } from "../../pull-requests/pullRequestActions";
 import { useMergeWithUndo } from "../../pull-requests/useMergeWithUndo";
 import { pullRequestTarget } from "../../pull-requests/usePullRequestDiff";
 import { usePullRequestLiveChecks } from "../../pull-requests/usePullRequestLiveChecks";
@@ -130,6 +131,7 @@ function PullRequestResult(props: {
 }) {
   const { thread, current } = props;
   const gt = useGT();
+  const m = useMessages();
   const colors = usePhoneColors();
   const link = linkOf(current);
   const params = {
@@ -150,66 +152,83 @@ function PullRequestResult(props: {
   const pr = usePullRequestLiveChecks(params, detail.data);
   const stack = usePullRequestStack(params, pr);
   const merging = useMergeWithUndo(params, pr, stack);
-  const { phase } = merging;
-  const merged = alreadyMerged || pr?.state === "merged" || phase === "merged";
+  const { method } = merging;
+  const stage = alreadyMerged ? "merged" : merging.stage;
   const lacks =
     merging.lacks ?? (current.kind === "single" ? null : gt`Open it to merge its stack`);
   const title = pr?.title ?? link.snapshot?.title;
-  const place = merged ? (
-    <View
-      style={{
-        minHeight: 48,
-        borderRadius: 24,
-        paddingHorizontal: 12,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: colors.accent,
-      }}
-    >
-      <PhoneText size={15} weight="bold" color={colors.onAccent}>
-        {gt({ context: "the pull request has been merged" })`Merged ✓`}
-      </PhoneText>
-    </View>
-  ) : phase === "holding" ? (
-    <PhoneButton
-      fullWidth
-      tone="primary"
-      label={gt({ context: "button, takes a merge back before it goes out" })`Undo, about to merge`}
-      onPress={merging.undo}
-    />
-  ) : phase === "sending" ? (
-    <PhoneButton fullWidth tone="primary" loading label={gt`Merging…`} onPress={() => {}} />
-  ) : pr === null ? (
-    <PhoneButton
-      fullWidth
-      tone="text"
-      loading={detail.isPending}
-      label={gt({ context: "button, opens the pull request" })`Take a look`}
-      onPress={open}
-    />
-  ) : lacks !== null ? (
-    <PhoneButton
-      fullWidth
-      tone="text"
-      label={lacks}
-      accessibilityHint={gt`Opens the pull request`}
-      onPress={open}
-    />
-  ) : (
-    <PhoneButton
-      fullWidth
-      tone="primary"
-      label={gt({ context: "button, merges the pull request" })`Good, merge it`}
-      onPress={merging.merge}
-    />
-  );
+  const place =
+    stage === "merged" ? (
+      <View
+        style={{
+          minHeight: 48,
+          borderRadius: 24,
+          paddingHorizontal: 12,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: colors.accent,
+        }}
+      >
+        <PhoneText size={15} weight="bold" color={colors.onAccent}>
+          {gt({ context: "the pull request has been merged" })`Merged ✓`}
+        </PhoneText>
+      </View>
+    ) : stage === "holding" ? (
+      <PhoneButton
+        fullWidth
+        tone="primary"
+        label={gt({
+          context: "button, takes a merge back before it goes out",
+        })`Undo, about to merge`}
+        onPress={merging.undo}
+      />
+    ) : stage === "sending" ? (
+      <PhoneButton fullWidth tone="primary" loading label={gt`Merging…`} onPress={() => {}} />
+    ) : stage === "checking" ? (
+      <PhoneButton fullWidth loading label={gt`Not sure yet, checking…`} onPress={() => {}} />
+    ) : stage === "queued" ? (
+      <PhoneButton
+        fullWidth
+        tone="text"
+        label={gt`Queued to merge`}
+        accessibilityHint={gt`Opens the pull request`}
+        onPress={open}
+      />
+    ) : pr === null ? (
+      <PhoneButton
+        fullWidth
+        tone="text"
+        loading={detail.isPending}
+        label={gt({ context: "button, opens the pull request" })`Take a look`}
+        onPress={open}
+      />
+    ) : lacks !== null ? (
+      <PhoneButton
+        fullWidth
+        tone="text"
+        label={lacks}
+        accessibilityHint={gt`Opens the pull request`}
+        onPress={open}
+      />
+    ) : (
+      <PhoneButton
+        fullWidth
+        tone="primary"
+        label={gt({ context: "button, merges the pull request" })`Good, merge it`}
+        onPress={merging.merge}
+      />
+    );
   return (
     <ResultFrame
       title={title === undefined ? `#${link.number}` : `#${link.number} ${title}`}
-      detail={pr === null ? link.repository : `${link.repository} → ${pr.baseBranch}`}
+      detail={
+        pr === null
+          ? link.repository
+          : `${link.repository} → ${pr.baseBranch}${lacks === null && method ? ` · ${m(MERGE_METHODS[method].title)}` : ""}`
+      }
       onOpen={open}
     >
-      {merging.ended === null || merged ? null : (
+      {merging.ended === null || stage === "merged" ? null : (
         <PhoneText
           size={13}
           color={colors.danger}
