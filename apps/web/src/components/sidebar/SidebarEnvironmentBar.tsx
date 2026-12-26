@@ -17,12 +17,15 @@ import {
 export function SidebarEnvironmentBar({
   scope,
   options,
+  waitingEnvironmentIds,
   localEnvironmentId,
   primaryEnvironmentId,
   onScopeChange,
 }: {
   readonly scope: SidebarEnvironmentScope;
   readonly options: ReadonlyArray<SidebarEnvironmentOption>;
+  /** Machines where something waits on the user. */
+  readonly waitingEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly localEnvironmentId: EnvironmentId | null;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly onScopeChange: (storedValue: string) => void;
@@ -103,6 +106,17 @@ export function SidebarEnvironmentBar({
                   className="size-3 shrink-0"
                 />
                 <span className="min-w-0 truncate">{option.label}</span>
+                {/* The list below shows what waits on the machines it covers. */}
+                {scope.environmentId !== null &&
+                !isSelected &&
+                waitingEnvironmentIds.has(option.environmentId) ? (
+                  <span
+                    role="img"
+                    aria-label={gt({ context: "sidebar section" })`Waiting on you`}
+                    data-testid="sidebar-environment-waiting"
+                    className="size-1.5 shrink-0 rounded-full bg-warning"
+                  />
+                ) : null}
                 {option.isConnected ? null : (
                   <span
                     aria-label={gt`Offline`}

@@ -4,6 +4,7 @@ import {
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { isThreadPlanReady } from "@t3tools/client-runtime/state/thread-inbox";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
@@ -42,7 +43,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
-import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
@@ -231,7 +231,10 @@ export type SidebarListItem =
       readonly section: SidebarSection;
       /** The thread group this row lists under. */
       readonly group?: string;
-      /** A member of a collapsed group. It keeps its place in the order and draws no row. */
+      /**
+       * Keeps its place in the order and draws no row here: a member of a collapsed group, or a
+       * thread the attention groups list.
+       */
       readonly hidden?: true;
     }
   | {
@@ -1357,12 +1360,7 @@ export function resolveThreadStatusPill(input: {
 
   if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
 
-  const hasPlanReadyPrompt =
-    !thread.hasPendingUserInput &&
-    thread.interactionMode === "plan" &&
-    isLatestRunSettled(thread.latestRun, thread.runtime) &&
-    thread.hasActionableProposedPlan;
-  if (hasPlanReadyPrompt) {
+  if (isThreadPlanReady(thread)) {
     return {
       label: msg("Plan Ready"),
       colorClass: "text-violet-600 dark:text-violet-300/90",

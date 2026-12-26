@@ -2,6 +2,7 @@ import {
   AVAILABLE_CONNECTION_STATE,
   connectionProjectionPhase,
 } from "@t3tools/client-runtime/connection";
+import { homeEnvironmentLink, type HomeEnvironment } from "@t3tools/client-runtime/home-overview";
 import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
@@ -67,6 +68,39 @@ export const liveShellEnvironmentIdsAtom = Atom.make((get) => {
   previousLiveEnvironmentIds = next;
   return next;
 }).pipe(Atom.withLabel("web-live-shell-environment-ids"));
+
+/** Each enabled machine and whether its threads reflect it now. */
+export const homeEnvironmentsAtom = Atom.make((get) => {
+  const next = Array.from(
+    enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)),
+    (environmentId): HomeEnvironment => {
+      const connection = AsyncResult.getOrElse(
+        get(environmentCatalog.stateAtom(environmentId)),
+        () => AVAILABLE_CONNECTION_STATE,
+      );
+      return {
+        environmentId,
+        link: homeEnvironmentLink({
+          connected: connection.phase === "connected",
+          // An enabled environment only reads as available until its supervisor publishes.
+          connecting: ["available", "connecting", "backoff"].includes(connection.phase),
+          // The first retries of a dropped connection usually land, so they report nothing yet.
+          failed: connection.attempt > 2,
+          current: get(environmentShell.statusAtom(environmentId)) === "live",
+        }),
+      };
+    },
+  );
+  const previous = Option.getOrNull(get.self<ReadonlyArray<HomeEnvironment>>());
+  return previous !== null &&
+    previous.length === next.length &&
+    next.every(
+      (item, index) =>
+        item.environmentId === previous[index]?.environmentId && item.link === previous[index].link,
+    )
+    ? previous
+    : next;
+}).pipe(Atom.withLabel("web-home-environments"));
 
 export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);

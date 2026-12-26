@@ -292,7 +292,6 @@ import {
 } from "./sidebar/sidebarFilters.logic";
 import {
   buildHybridProjectFolders,
-  partitionHybridActiveThreads,
   shouldShowThreadEnvironmentLabel,
   type HybridProjectFolder,
 } from "./sidebar/SidebarHybrid.logic";
@@ -344,6 +343,13 @@ import {
   SidebarRoomLeadStrip,
   sidebarRoomRowId,
 } from "./sidebar/SidebarRoomGroupBar";
+import {
+  sidebarAttentionRowId,
+  SidebarAttentionSeatRow,
+  SidebarUnreachableRow,
+} from "./sidebar/SidebarAttentionRows";
+import type { SidebarAttentionRow } from "./sidebar/sidebarAttention.logic";
+import { useSidebarAttention } from "./sidebar/useSidebarAttention";
 import { projectSidebarRoomGrouping } from "./room/roomInbox.logic";
 
 declare module "@tanstack/react-router" {
@@ -1235,6 +1241,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renamingThreadRef !== null && canOperateRenamingThread
       ? scopedThreadKey(renamingThreadRef)
       : null;
+  // An open project folder can draw a thread's row a second time; the title is edited in one.
+  const [renamingRowId, setRenamingRowId] = useState<string | null>(null);
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
@@ -1597,29 +1605,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     loadedThreads: threads,
   });
   const hybridModeEnabled = !boringSidebarEnabled && scopedProjectGroups.length === 0;
-  const {
-    inProgressThreads: hybridInProgressThreads,
-    recentActiveThreads: hybridRecentActiveThreads,
-  } = hybridModeEnabled
-    ? partitionHybridActiveThreads({
-        activeThreads: activeThreads.filter(
-          (thread) =>
-            !outlines.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
-        ),
-        workingThreads: workingThreads.filter(
-          (thread) =>
-            !outlines.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
-        ),
-        pinnedThreads,
-      })
-    : { inProgressThreads: EMPTY_THREADS, recentActiveThreads: activeThreads };
   const hybridProjectFolders = hybridModeEnabled
     ? buildHybridProjectFolders({
         projects:
           excludedEnvironmentIds.size === 0
             ? projects
             : projects.filter((project) => !excludedEnvironmentIds.has(project.environmentId)),
-        activeThreads: [...hybridInProgressThreads, ...hybridRecentActiveThreads],
+        activeThreads: [...workingThreads, ...activeThreads].filter(
+          (thread) => !outlines.has(threadShellKey(thread)),
+        ),
         environmentLabelById,
         isScratch: (project) => project.isScratch === true,
         sortOrder: sidebarProjectSortOrder,
@@ -1777,6 +1771,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleThreadKeys: new Set(listedThreadByKey.keys()),
     expandedRoomIds,
   });
+  const { attentionRows, unreachableEnvironmentIds, waitingEnvironmentIds } = useSidebarAttention({
+    allThreads,
+    launchingThreadKeys: promotingDraftThreadKeys,
+    origin,
+    delegatedUnderParent,
+    scopedProjectKeys,
+    environmentId: environmentScopeId,
+    roomsByEnvironment,
+    now: snoozeNow,
+    routeKey: routeRowThreadKey,
+    sectionByKey: sectionByThreadKey,
+    workingThreads,
+  });
+  const attentionKeys = new Set(attentionRows.map((row) => row.key));
+  // Thread groups are folders the user made, so they keep every member. Elsewhere a thread the
+  // attention groups list is not listed again.
+  const listedAbove = (thread: EnvironmentThreadShell) => {
+    const key = threadShellKey(thread);
+    return attentionKeys.has(key) && !outlines.has(key);
+  };
+  const shelvedWorkingCount = workingThreads.filter((thread) => !listedAbove(thread)).length;
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
@@ -1786,7 +1801,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       list.flatMap((thread): SidebarListItem[] => {
         const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
         const outline = outlines.get(key);
-        if (!outline) return [{ kind: "thread", key, section }];
+        if (!outline) {
+          return [
+            { kind: "thread", key, section, ...(listedAbove(thread) ? { hidden: true } : {}) },
+          ];
+        }
         const group = outline.group.id;
         return [
           ...(outline.members[0] === thread
@@ -1829,7 +1848,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const activeRows = rowsOf(activeThreads, "active");
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(...activeRows);
-    if (workingThreads.length > 0) {
+    if (shelvedWorkingCount > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
     }
@@ -1851,11 +1870,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : item.section +
           ":" +
           item.key +
-          (item.kind === "thread" && item.group
-            ? ":" + item.group + (item.hidden ? ":hidden" : "")
-            : item.kind === "group" && item.collapsed
+          (item.kind === "group"
+            ? item.collapsed
               ? ":collapsed"
-              : ""),
+              : ""
+            : (item.group ? ":" + item.group : "") + (item.hidden ? ":hidden" : "")),
     )
     .join("\n");
   const [sidebarListItemsState, setSidebarListItems] = useState(sidebarListItemsFresh);
@@ -1868,6 +1887,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     sidebarListItems = sidebarListItemsFresh;
   }
   const visibleRows = buildSidebarVisibleRows({
+    attention: attentionRows,
+    unreachable: unreachableEnvironmentIds.length > 0,
     items: sidebarListItems,
     listedKeys: listedThreadByKey,
     sectionByKey: sectionByThreadKey,
@@ -1878,14 +1899,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       seatKeys: roomGrouping.memberKeysByLeadKey.get(leadKey) ?? [],
       expanded: badge.expanded,
     })),
-    hybrid: hybridModeEnabled
-      ? {
-          folders: hybridProjectFolders.map((folder) => ({
-            folder,
-            collapsed: projectExpandedById[folder.expansionKey] !== true,
-          })),
-          inProgressThreads: hybridInProgressThreads,
-        }
+    hybridFolders: hybridModeEnabled
+      ? hybridProjectFolders.map((folder) => ({
+          folder,
+          collapsed: projectExpandedById[folder.expansionKey] !== true,
+        }))
       : null,
     projectFolders,
   });
@@ -1896,6 +1914,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const thread = sectionThreadByKey.get(key);
     if (thread !== undefined && !threadByKey.has(key)) threadByKey.set(key, thread);
   }
+  // A row that moved while its title was edited passes the editor on to the row it has now.
+  const renamingInAttention =
+    renamingThreadKey !== null &&
+    attentionKeys.has(renamingThreadKey) &&
+    (renamingRowId !== renamingThreadKey ||
+      !visibleRows.some((row) => row.kind === "thread" && row.key === renamingThreadKey));
   const threadByKeyRef = useRef(threadByKey);
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
   const settledThreadKeysRef = useRef(settledThreadKeys);
@@ -2047,6 +2071,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
     setRenamingThreadRef(threadRef);
+    setRenamingRowId(
+      document.activeElement?.closest<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow ??
+        null,
+    );
     setRenamingTitle(title);
     renamingOriginalTitleRef.current = title;
   });
@@ -2614,7 +2642,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleThreadDragStart = (event: DragStartEvent) => {
     const sortableId = String(event.active.id);
     const fixed = sortableId.startsWith(FIXED_ROW_ID_PREFIX);
-    const activeKey = fixed ? sortableId.slice(FIXED_ROW_ID_PREFIX.length) : sortableId;
+    const activeKey = fixed
+      ? sortableId.slice(FIXED_ROW_ID_PREFIX.length).replace(/^attention:/, "")
+      : sortableId;
     contextDragKeyRef.current = activeKey;
     // A group moves within its section only, so its drag shows no section labels.
     const draggedGroup = groupOutlines.has(activeKey);
@@ -2724,6 +2754,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listsNoThreads =
     showThreadList &&
     draftIds.length === 0 &&
+    attentionRows.length === 0 &&
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0;
   // Settled threads count only while the list has no Settled shelf to look in.
@@ -2743,6 +2774,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     listsNoThreads &&
     (filteredThreadCount > 0 ||
       (!hasProjectFolders &&
+        unreachableEnvironmentIds.length === 0 &&
         hybridProjectFolders.length === 0 &&
         (settledCount === 0 || scopedProjectGroups.length > 0)));
   const showEmptyState = useComposerDraftStore(
@@ -2783,11 +2815,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
-    shiftGuardRef.current?.update();
     // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
+    const scrolledBy = listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
+    shiftGuardRef.current?.update(scrolledBy);
   }, [listMotionPass, shelfLayoutKey, shiftGuardRef, previousShelfLayoutKeyRef, listMotionRef]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
@@ -4043,6 +4075,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               <SidebarEnvironmentBar
                 scope={environmentScope}
                 options={environmentOptions}
+                waitingEnvironmentIds={waitingEnvironmentIds}
                 localEnvironmentId={localId}
                 primaryEnvironmentId={primaryEnvironmentId}
                 onScopeChange={(next) => changeListFilters(() => setEnvironmentScope(next))}
@@ -4247,9 +4280,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         folderKey,
                         pinnedInFolder,
                         seatOf,
-                      }: SidebarVisibleThreadRow) => {
+                        attention,
+                      }: SidebarVisibleThreadRow & {
+                        readonly attention?: SidebarAttentionRow;
+                      }) => {
                         const thread = threadByKey.get(threadKey);
                         if (!thread) return null;
+                        const isRenaming =
+                          renamingThreadKey === threadKey &&
+                          renamingInAttention === (attention !== undefined);
                         const isCard =
                           section === "active" || section === "pinned" || section === "working";
                         const parentRow =
@@ -4258,33 +4297,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             : folderKey !== undefined
                               ? sidebarFolderRowId(folderKey)
                               : undefined;
-                        const fixed = pinnedInFolder === true || seatOf !== undefined;
+                        const rowId = attention ? sidebarAttentionRowId(threadKey) : threadKey;
+                        const fixed =
+                          pinnedInFolder === true ||
+                          seatOf !== undefined ||
+                          attention !== undefined;
                         const seat =
                           seatOf === undefined
                             ? undefined
                             : roomGrouping.seatSummaryByThreadKey.get(threadKey);
-                        const outline = seatOf === undefined ? outlines.get(threadKey) : undefined;
-                        const rowVariant = outline
-                          ? "outline"
-                          : parentRow
-                            ? folderRowsMultiline && seatOf === undefined
-                              ? "folder-multiline"
-                              : "folder"
-                            : isCard
-                              ? "card"
-                              : "slim";
+                        const outline =
+                          seatOf === undefined && !attention ? outlines.get(threadKey) : undefined;
+                        const rowVariant = attention
+                          ? "attention"
+                          : outline
+                            ? "outline"
+                            : parentRow
+                              ? folderRowsMultiline && seatOf === undefined
+                                ? "folder-multiline"
+                                : "folder"
+                              : isCard
+                                ? "card"
+                                : "slim";
                         return (
                           <MemoSortableThreadRow
-                            key={threadKey}
-                            sortableId={fixed ? FIXED_ROW_ID_PREFIX + threadKey : threadKey}
+                            key={rowId}
+                            sortableId={fixed ? FIXED_ROW_ID_PREFIX + rowId : threadKey}
                             contextDrag={isContextDrag}
                             sortableDisabled={
-                              renamingThreadKey === threadKey ||
+                              isRenaming ||
                               !draggableThreadKeys.has(threadKey) ||
                               optimisticDrop !== null
                             }
                             thread={thread}
                             variant={rowVariant}
+                            attention={attention}
                             seatHandle={seat?.handle}
                             seatContextPercent={
                               seat?.contextRatio != null &&
@@ -4308,13 +4355,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
                             }
                             layout={rowLayout}
-                            section={section}
+                            section={attention ? undefined : section}
                             navigationParent={
                               outline?.id ??
                               parentRow ??
+                              (!attention &&
                               (section === "working" ||
-                              section === "snoozed" ||
-                              section === "settled"
+                                section === "snoozed" ||
+                                section === "settled")
                                 ? `shelf:${section}`
                                 : undefined)
                             }
@@ -4349,7 +4397,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                             isActive={routeRowThreadKey === threadKey}
                             revealRef={
-                              routeRowThreadKey === threadKey ? revealActiveRow : undefined
+                              routeRowThreadKey === threadKey &&
+                              (attention !== undefined || !attentionKeys.has(threadKey))
+                                ? revealActiveRow
+                                : undefined
                             }
                             isRouteThread={routeThreadKey === threadKey}
                             readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
@@ -4385,8 +4436,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onRenameTitleChange={setRenamingTitle}
                             onCommitRename={commitThreadRename}
                             onCancelRename={cancelThreadRename}
-                            isRenaming={renamingThreadKey === threadKey}
-                            renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
+                            isRenaming={isRenaming}
+                            renamingTitle={isRenaming ? renamingTitle : ""}
                             onContextMenu={handleThreadContextMenu}
                             onSettle={attemptSettleStable}
                             onActionSweepStart={startActionSweep}
@@ -4398,6 +4449,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onFileDropThreads={handleFileDrop}
                           />
                         );
+                      };
+                      const sectionLabels = {
+                        waiting: gt({ context: "sidebar section" })`Waiting on you`,
+                        running: gt({ context: "sidebar section" })`In progress`,
+                        finished: gt({ context: "sidebar section" })`Just finished`,
+                        folders: gt`Projects`,
+                        activity: gt({ context: "hybrid sidebar section" })`Recent activity`,
                       };
                       const from =
                         isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
@@ -4423,21 +4481,45 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           items.push(renderThreadRow(row));
                           continue;
                         }
+                        if (row.kind === "attention") {
+                          const { row: attention } = row;
+                          items.push(
+                            attention.roomChat === null ? (
+                              renderThreadRow({
+                                kind: "thread",
+                                key: attention.key,
+                                section: sectionByThreadKey.get(attention.key) ?? "active",
+                                attention,
+                              })
+                            ) : (
+                              <SidebarAttentionSeatRow
+                                key={sidebarAttentionRowId(attention.key)}
+                                row={attention}
+                                onOpen={navigateToThread}
+                              />
+                            ),
+                          );
+                          continue;
+                        }
+                        if (row.kind === "unreachable") {
+                          items.push(
+                            <SidebarUnreachableRow
+                              key="attention-unreachable"
+                              labels={unreachableEnvironmentIds.map(
+                                (id) => environmentLabelById.get(id) ?? id,
+                              )}
+                            />,
+                          );
+                          continue;
+                        }
                         if (row.kind === "label") {
                           items.push(
                             <li
                               key={`label:${row.label}`}
-                              data-testid={`sidebar-hybrid-${row.label}-header`}
-                              className={cn(
-                                "list-none px-(--sidebar-row-content-inset) pb-0.5 text-2xs font-medium text-sidebar-muted-foreground",
-                                row.label === "folders" ? "pt-1" : "pt-2.5",
-                              )}
+                              data-testid={`sidebar-label-${row.label}`}
+                              className="list-none px-(--sidebar-row-content-inset) pt-2.5 pb-0.5 text-2xs font-medium text-sidebar-muted-foreground first:pt-1"
                             >
-                              {row.label === "folders"
-                                ? gt`Projects`
-                                : row.label === "in-progress"
-                                  ? gt({ context: "hybrid sidebar section" })`In progress`
-                                  : gt({ context: "hybrid sidebar section" })`Recent activity`}
+                              {sectionLabels[row.label]}
                             </li>,
                           );
                           continue;
@@ -4664,7 +4746,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 marker="working-header"
                                 className="mt-auto"
                                 label={gt({ context: "sidebar section" })`Working`}
-                                count={workingThreads.length}
+                                count={shelvedWorkingCount}
                                 toggle={{
                                   expanded: workingShelfExpanded,
                                   onToggle: toggleWorkingShelf,
@@ -4677,7 +4759,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <SidebarSectionHeader
                                 key="snoozed-shelf-header"
                                 marker="snoozed-header"
-                                className={cn(workingThreads.length === 0 && "mt-auto")}
+                                className={cn(shelvedWorkingCount === 0 && "mt-auto")}
                                 label={gt({ context: "sidebar section" })`Snoozed`}
                                 count={snoozedThreads.length}
                                 toggle={{
@@ -4693,7 +4775,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 key="settled-shelf-header"
                                 marker="settled-header"
                                 className={cn(
-                                  workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
+                                  shelvedWorkingCount + snoozedThreads.length === 0 && "mt-auto",
                                 )}
                                 label={gt({ context: "sidebar section" })`Settled`}
                                 count={settledCount}

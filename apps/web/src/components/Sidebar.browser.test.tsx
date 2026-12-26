@@ -43,6 +43,7 @@ import { I18nProvider } from "../i18n/I18nProvider";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
+  useHomeEnvironments,
   useProjects,
   useQuietThreadShells,
   useServerConfigEnvironmentIds,
@@ -1544,6 +1545,9 @@ describe("sidebar thread card layout", () => {
       threadId === ThreadId.make("thread-linked") ? RUNNING_TERMINALS : [],
     );
     stack.defer(() => vi.mocked(useThreadRunningTerminalIds).mockRestore());
+    // No machine reports in here, so the Working shelf holds the running thread as a card.
+    writeLocalStorageValue("t3code:sidebar:working-expanded", true, false, Schema.Boolean);
+    stack.defer(() => removeLocalStorageItem("t3code:sidebar:working-expanded"));
     // A server config is what lets rows show linked pull requests and issues.
     vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId, remoteId]));
     vi.mocked(useProjects).mockReturnValue([shortProject, longProject]);
@@ -1566,10 +1570,6 @@ describe("sidebar thread card layout", () => {
         </div>
       </SidebarProvider>,
     );
-    await expect.element(screen.getByTestId("sidebar-hybrid-in-progress-header")).toBeVisible();
-    expect(
-      screen.container.querySelectorAll('[data-thread-item][data-sidebar-section="working"]'),
-    ).toHaveLength(1);
     for (const state of states) {
       await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
     }
@@ -1716,6 +1716,10 @@ describe("sidebar thread card layout", () => {
       workingWithSubagents,
       workingWithoutSubagents,
     ]);
+    vi.mocked(useHomeEnvironments).mockReturnValue([
+      { environmentId: proj.environmentId, link: "live" },
+    ]);
+    stack.defer(() => vi.mocked(useHomeEnvironments).mockRestore());
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
@@ -1735,10 +1739,8 @@ describe("sidebar thread card layout", () => {
       </SidebarProvider>,
     );
 
-    await expect.element(screen.getByTestId("sidebar-hybrid-in-progress-header")).toBeVisible();
-    expect(
-      screen.container.querySelectorAll('[data-thread-item][data-sidebar-section="working"]'),
-    ).toHaveLength(2);
+    await expect.element(screen.getByTestId("sidebar-label-running")).toBeVisible();
+    expect(screen.getByTestId("sidebar-row-attention").elements()).toHaveLength(2);
     await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
     await expect.element(screen.getByText(workingWithoutSubagents.title)).toBeVisible();
 

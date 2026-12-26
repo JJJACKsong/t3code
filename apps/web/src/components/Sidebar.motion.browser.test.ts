@@ -33,4 +33,36 @@ describe("sidebar list motion", () => {
     expect(viewport.scrollTop).toBe(0);
     motion.dispose();
   });
+
+  it("holds the rows on screen still when one arrives above them, except near the top", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "height: 200px; overflow: auto; overflow-anchor: none";
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; margin: 0";
+    const newRow = () => {
+      const row = document.createElement("li");
+      row.style.height = "40px";
+      return row;
+    };
+    for (let index = 0; index < 20; index++) list.append(newRow());
+    viewport.append(list);
+    screen.container.append(viewport);
+    const motion = createSidebarListMotion(list);
+    motion.update(false);
+
+    viewport.scrollTop = 200;
+    const watched = list.children[6]!;
+    const before = watched.getBoundingClientRect().top;
+    list.prepend(newRow());
+    expect(motion.update(true)).toBe(40);
+    expect(watched.getBoundingClientRect().top).toBe(before);
+
+    viewport.scrollTop = 0;
+    list.prepend(newRow());
+    expect(motion.update(true)).toBe(0);
+    expect(viewport.scrollTop).toBe(0);
+    motion.dispose();
+  });
 });
