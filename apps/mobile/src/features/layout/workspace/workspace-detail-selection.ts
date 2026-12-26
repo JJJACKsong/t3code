@@ -101,6 +101,15 @@ function pushOntoShownDetail(
 ): StackNavigationState<ParamListBase> | undefined {
   if (action.type !== "PUSH") return undefined;
   const { name, params } = action.payload as { readonly name: string; readonly params?: object };
+  if (name === "RoomChat") {
+    const index = state.routes.findLastIndex(
+      (route, i) =>
+        i <= state.index &&
+        route.key !== nativelyPoppingRoute &&
+        showsDetail(route, { name, params } as WorkspaceDetail),
+    );
+    return index < 0 ? undefined : { ...state, index, routes: state.routes.slice(0, index + 1) };
+  }
   if (name !== "PullRequest" && name !== "Issue") return undefined;
   const top = state.routes[state.index];
   if (!top || top.key === nativelyPoppingRoute) return undefined;

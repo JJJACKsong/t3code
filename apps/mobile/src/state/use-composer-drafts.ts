@@ -2686,6 +2686,10 @@ export function legacyRoomRecipient(draft: ComposerDraft) {
   );
 }
 
+export function hasRoomDraftContent(draft: ComposerDraft) {
+  return draft.text.length > 0 || draft.attachments.length > 0 || draft.roomSend?.id != null;
+}
+
 export function redirectLegacyRoomDraft(
   key: string,
   expected: ComposerDraft,
@@ -2713,7 +2717,7 @@ export function redirectLegacyRoomDraft(
       });
     }
     if (
-      current[destination] ||
+      (current[destination] && hasRoomDraftContent(current[destination])) ||
       (draft.roomSend && !draft.roomSelection && seat?.seatId !== draft.roomSend.seatId)
     )
       return current;

@@ -1896,6 +1896,7 @@ describe("mobile composer drafts", () => {
     const attempt = await prepareRoomSend(key, "r", seat.seatId);
     const draft = getComposerDraftSnapshot(key);
     expect(legacyRoomRecipient(draft)).toBe(seat.seatId);
+    setRoomSelection(group, { recipient: { ...seat, seatId: RoomSeatId.make("other") } });
     setComposerDraftText(group, "existing");
     expect(redirectLegacyRoomDraft(key, draft, group, seat)).toBe(false);
     expect(getComposerDraftSnapshot(group).text).toBe("existing");

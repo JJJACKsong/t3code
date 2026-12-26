@@ -3,7 +3,6 @@ import {
   roomChatKey,
   roomDestination,
 } from "@t3tools/client-runtime/room-inbox";
-import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 import { ThreadRoomLink } from "../rooms/ThreadRoomLink";
 import { recordCrashBreadcrumb } from "../../lib/fatalCrashGuard";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
@@ -38,7 +37,12 @@ import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
-import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import {
+  StackActions,
+  useFocusEffect,
+  useIsFocused,
+  useNavigation,
+} from "@react-navigation/native";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useAppActive } from "../../lib/appState";
 import {
@@ -174,6 +178,7 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   captureComposerDraftInsertion,
   getComposerDraftSnapshot,
+  hasRoomDraftContent,
   legacyRoomRecipient,
   redirectLegacyRoomDraft,
   setFreshSessionPending,
@@ -620,9 +625,10 @@ function ThreadDetailBody(
     if (!room) return;
     Keyboard.dismiss();
     navigation.dispatch(
-      selectWorkspaceDetail({
-        name: "RoomChat",
-        params: { environmentId: props.environmentId, roomId: room.id, title: room.title },
+      StackActions.push("RoomChat", {
+        environmentId: props.environmentId,
+        roomId: room.id,
+        title: room.title,
       }),
     );
   };
@@ -1700,7 +1706,9 @@ function ThreadDetailBody(
                     if (!redirectLegacyRoomDraft(key, draft, destination, seat))
                       Dialog.alert(
                         gt`Group chat`,
-                        gt`Could not deliver to the target seat. Your draft was kept.`,
+                        hasRoomDraftContent(getComposerDraftSnapshot(destination))
+                          ? gt`Both drafts are safe. Send or clear the group chat draft, then return here to move this draft.`
+                          : gt`Could not deliver to the target seat. Your draft was kept.`,
                       );
                     openRoom();
                   },

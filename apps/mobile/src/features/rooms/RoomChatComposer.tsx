@@ -1,3 +1,6 @@
+import { replaceTextSelection } from "@t3tools/client-runtime/text-paste";
+import { ComposerEditor, type ComposerEditorHandle } from "../../native/T3ComposerEditor";
+import { useSubmitAfterNativeImages } from "../threads/useSubmitAfterNativeImages";
 import { useAtomValue } from "@effect/atom-react";
 import {
   roomOfflineMessage,
@@ -30,14 +33,7 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState, useSyncExternalStore } from "react";
-import {
-  Keyboard,
-  type TextInputInstance,
-  Pressable,
-  ScrollView,
-  TextInput,
-  View,
-} from "react-native";
+import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
@@ -46,6 +42,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   composerDraftsLoadedAtom,
   getComposerDraftSnapshot,
+  rememberComposerDraftSelection,
+  useComposerDraftResetGeneration,
   removeComposerDraftAttachment,
   sendRoomDraft,
   setComposerDraftText,
@@ -73,7 +71,9 @@ export function RoomChatComposer(props: {
   const draft = useComposerDraft(key);
   const loaded = useAtomValue(composerDraftsLoadedAtom);
   const send = useAtomCommand(roomsEnvironment.sendSeat, { reportFailure: false });
-  const input = useRef<TextInputInstance>(null);
+  const input = useRef<ComposerEditorHandle>(null);
+  const [height, setHeight] = useState(24);
+  const readResetGeneration = useComposerDraftResetGeneration(key);
   const { picker, setPicker } = props;
   const sending = useSyncExternalStore(subscribeRoomSends, () => isRoomSending(key));
   const lead = seats.find(
@@ -136,6 +136,19 @@ export function RoomChatComposer(props: {
       if (id && attachments) setFailure({ id, message: m(roomAttachmentFailure(error)) });
       props.outgoing(null);
     }
+  };
+  const paste = useSubmitAfterNativeImages({
+    draftKey: key,
+    readResetGeneration,
+    blocked: locked || !props.enabled || Boolean(blocked),
+    onPasteImages: actions.onNativePasteImages,
+    onSubmit: () => void submit(),
+  });
+  const changeText = (text: string) => {
+    if (locked || isRoomSending(key)) return;
+    if (text && !selection && lead && !draft.roomSend)
+      setRoomSelection(key, { recipient: roomAddress(lead) });
+    setComposerDraftText(key, text);
   };
   const source =
     item && item.type !== "system_line"
@@ -227,19 +240,38 @@ export function RoomChatComposer(props: {
               : gt`Delivery unconfirmed. Retry this message.`}
         </AppText>
       ) : null}
-      <TextInput
-        ref={input}
-        multiline
-        editable={!locked}
-        value={draft.text}
-        placeholder={gt`Message ${{ name: label }}`}
-        className="max-h-28 rounded-xl bg-card-alt px-3 py-2 text-base text-foreground"
-        onChangeText={(text) => {
-          if (text && !selection && lead && !draft.roomSend)
-            setRoomSelection(key, { recipient: roomAddress(lead) });
-          setComposerDraftText(key, text);
-        }}
-      />
+      <View className="rounded-xl bg-card-alt px-3 py-2">
+        <ComposerEditor
+          ref={input}
+          multiline
+          editable={!locked}
+          value={draft.text}
+          placeholder={gt`Message ${{ name: label }}`}
+          style={{ height }}
+          onContentSizeChange={({ height }) =>
+            setHeight(Math.max(24, Math.min(96, Math.ceil(height))))
+          }
+          readResetGeneration={readResetGeneration}
+          onChangeText={changeText}
+          onSelectionChange={(range) =>
+            rememberComposerDraftSelection(key, getComposerDraftSnapshot(key).text, range)
+          }
+          onPasteImagesPending={paste.imagesPending}
+          onPasteImages={(uris) => {
+            if (!locked && !isRoomSending(key)) void paste.pasteImages(uris);
+          }}
+          onPasteText={
+            config?.environment.capabilities.fileAttachments
+              ? (event) => {
+                  if (locked || isRoomSending(key)) return;
+                  const finish = paste.beginTextPaste();
+                  void actions.onNativePasteText(event).then(finish, () => finish(false));
+                }
+              : undefined
+          }
+          onPasteContext={(event) => changeText(replaceTextSelection(event).value)}
+        />
+      </View>
       <View className="flex-row items-center justify-between gap-2">
         <ComposerAttachmentButton
           disabled={locked}
@@ -261,9 +293,18 @@ export function RoomChatComposer(props: {
           </AppText>
         </Pressable>
         <Button
-          disabled={!props.enabled || locked || Boolean(blocked) || !canSubmit}
+          disabled={
+            !props.enabled ||
+            locked ||
+            Boolean(blocked) ||
+            !canSubmit ||
+            paste.pendingImages > 0 ||
+            paste.pendingText > 0
+          }
           label={sending ? gt`Sending…` : draft.roomSend ? gt`Retry` : gt`Send`}
-          onPress={() => void submit()}
+          onPress={() => {
+            if (!paste.deferSend()) void submit();
+          }}
         />
       </View>
       {picker || item ? (
