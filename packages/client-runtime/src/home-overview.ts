@@ -1,5 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import type { RoomId } from "@t3tools/contracts/room";
@@ -13,6 +14,7 @@ import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "./state/threadRequests.ts";
+import { isThreadPlanReady } from "./state/threadInbox.ts";
 import { effectiveSnoozed, hasUnseenRunFailure } from "./state/threadSettled.ts";
 import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./state/threadSort.ts";
 import {
@@ -29,7 +31,8 @@ export interface HomeEnvironment {
   readonly link: HomeEnvironmentLink;
 }
 
-export type HomeRequestKind = NonNullable<ReturnType<typeof resolveThreadRequest>>;
+/** `plan` is a proposed plan to confirm; the others are what `resolveThreadRequest` names. */
+export type HomeRequestKind = NonNullable<ReturnType<typeof resolveThreadRequest>> | "plan";
 
 interface HomeEntry {
   /** `${environmentId}:${threadId}` */
@@ -58,7 +61,7 @@ export interface HomeRunningEntry extends HomeEntry {
 
 export interface HomeFinishedEntry extends HomeEntry {
   readonly thread: EnvironmentThreadShell;
-  readonly outcome: "completed" | "failed" | "plan";
+  readonly outcome: "completed" | "failed";
   readonly finishedMs: number;
 }
 
@@ -78,11 +81,25 @@ export interface HomeOverview {
 
 const RUNNING_STATUSES: ReadonlySet<string> = new Set(["preparing", "working", "waiting"]);
 
+function homeRequest(thread: EnvironmentThreadShell): HomeRequestKind | null {
+  const request = resolveThreadRequest(thread);
+  if (request !== null) return request;
+  return isThreadPlanReady(thread) &&
+    !(thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) &&
+    !hasUnseenRunFailure(thread) &&
+    !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+    ? "plan"
+    : null;
+}
+
 function waitingSinceMs(thread: EnvironmentThreadShell): number | null {
   const request = thread.source.pendingRuntimeRequest;
   if (request) return DateTime.toEpochMillis(request.createdAt);
   return toSortableTimestamp(
-    thread.pendingUserInputAt ?? resolveThreadActivityTimestamp(thread) ?? undefined,
+    thread.pendingUserInputAt ??
+      (isThreadPlanReady(thread) ? thread.latestRun?.completedAt : null) ??
+      resolveThreadActivityTimestamp(thread) ??
+      undefined,
   );
 }
 
@@ -156,8 +173,12 @@ export function projectHomeOverview(input: {
       threadId: thread.id,
       room: roomOf(key),
     };
-    const request = resolveThreadRequest(thread);
+    // Snoozing or settling a plan or a result is how a user puts it away.
+    const putAway =
+      thread.settledOverride === "settled" || effectiveSnoozed(thread, { now: input.now });
+    const request = homeRequest(thread);
     if (request !== null) {
+      if (request === "plan" && putAway) continue;
       allWaiting.push({ ...entry, thread, request, sinceMs: waitingSinceMs(thread) });
       continue;
     }
@@ -175,17 +196,14 @@ export function projectHomeOverview(input: {
       });
       continue;
     }
-    // Snoozing or settling a result is how a user puts it away.
-    if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now: input.now })) {
-      continue;
-    }
+    if (putAway) continue;
     // Without a visit on record the thread is imported history, not news.
     const failed = Boolean(thread.lastVisitedAt) && hasUnseenRunFailure(thread);
     if (!failed && !hasUnseenCompletion(thread)) continue;
     finished.push({
       ...entry,
       thread,
-      outcome: failed ? "failed" : thread.hasActionableProposedPlan ? "plan" : "completed",
+      outcome: failed ? "failed" : "completed",
       finishedMs: toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? undefined) ?? 0,
     });
   }
@@ -347,11 +365,7 @@ export function mergeHomeConversations<
     })),
     ...items.map((item) => ({
       conversation: { type: "threads" as const, item },
-      rank: item.threads.some((thread) => resolveThreadRequest(thread) !== null)
-        ? 0
-        : item.pinned
-          ? 1
-          : 2,
+      rank: item.threads.some((thread) => homeRequest(thread) !== null) ? 0 : item.pinned ? 1 : 2,
       activityMs: Math.max(
         0,
         ...item.threads.map(
