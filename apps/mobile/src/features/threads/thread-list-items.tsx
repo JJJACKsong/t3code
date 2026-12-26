@@ -71,6 +71,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ComponentType,
   type ReactNode,
 } from "react";
 import {
@@ -81,6 +82,7 @@ import {
   View,
   type GestureResponderEvent,
   type TextLayoutEvent,
+  type ViewStyle,
 } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
@@ -1423,6 +1425,27 @@ function rowPropsEqual<
   );
 }
 
+/** A list's own shell and content for its rows, which keep their swipes, menu and selection. */
+export interface ThreadRowFace {
+  readonly frame: Readonly<Record<ThreadListCardGroupPosition, ViewStyle>>;
+  readonly backgroundColor: string;
+  readonly Content: ComponentType<ThreadRowFaceContentProps>;
+}
+
+export interface ThreadRowFaceContentProps {
+  readonly thread: EnvironmentThreadShell;
+  readonly statusLabel: string | null;
+  readonly timeLabel: string;
+  readonly snoozeWakeLabel: string | null;
+  readonly roomTitle: string | null;
+  readonly unread: boolean;
+  readonly dimmed: boolean;
+  /** Null outside multi-select. */
+  readonly checkbox: ReactNode;
+  readonly searchExcerpt: ReactNode;
+  readonly indicators: ReactNode;
+}
+
 export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly pendingTask: PendingNewTask;
   readonly rowLayout: SidebarRowLayout;
@@ -1446,6 +1469,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly onSwipeableClose: (methods: SwipeableMethods) => void;
   readonly activationKey?: string;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
+  readonly face?: Pick<ThreadRowFace, "frame" | "backgroundColor">;
 }) {
   const { pendingTask, rowLayout, onSelectPendingTask, onDeletePendingTask } = props;
   const { width: windowWidth } = useWindowDimensions();
@@ -1454,9 +1478,18 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected ?? false;
-  const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected, {
+  const listAppearance = getThreadListRowAppearance(theme, sidebarPane, selected, {
     cardGroupPosition: props.cardGroupPosition,
   });
+  const { face } = props;
+  const rowAppearance = face
+    ? {
+        ...listAppearance,
+        cardStyle: { backgroundColor: face.backgroundColor },
+        swipeBackgroundColor: face.backgroundColor,
+        swipeContainerStyle: face.frame[props.cardGroupPosition ?? "solo"],
+      }
+    : listAppearance;
   const gt = useGT();
   const m = useMessages();
   const isDraft = pendingTask.kind === "draft";
@@ -1747,6 +1780,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
   /** A sample row in the layout editor: no swipe actions, context menu, or live lookups. */
   readonly preview?: boolean;
+  readonly face?: ThreadRowFace;
 }) {
   const { width: windowWidth } = useWindowDimensions();
   const metrics = useThreadRowMetrics();
@@ -1818,9 +1852,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected, {
     cardGroupPosition: props.cardGroupPosition,
   });
+  const Face = props.face;
 
-  const swipeContainerStyle =
-    grouped && rowAppearance.swipeContainerStyle
+  const swipeContainerStyle = Face
+    ? Face.frame[props.cardGroupPosition ?? "solo"]
+    : grouped && rowAppearance.swipeContainerStyle
       ? { ...rowAppearance.swipeContainerStyle, marginVertical: 0 }
       : rowAppearance.swipeContainerStyle;
 
@@ -2693,6 +2729,40 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
+  const indicators = (
+    <>
+      {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+      {pinnedRow ? (
+        <SymbolView
+          name="pin"
+          size={11}
+          tintColorClassName={
+            selected
+              ? selectedThreadRowColors.mutedIconTintClassName
+              : rowAppearance.mutedIconTintClassName
+          }
+          type="monochrome"
+        />
+      ) : null}
+      {hostPressure ? (
+        <ThreadHostPressureIcon
+          note={hostPressure}
+          tintColorClassName={
+            selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
+          }
+        />
+      ) : null}
+    </>
+  );
+  const searchExcerpt = props.searchMatch ? (
+    <ThreadSearchMatchExcerpt
+      sidebar={sidebarPane}
+      match={props.searchMatch}
+      query={props.searchQuery ?? ""}
+      selected={selected}
+    />
+  ) : null;
+
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
@@ -2723,41 +2793,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 {props.roomTitle ?? gt`Room`}
               </Text>
             ) : null}
-            {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-            {pinnedRow ? (
-              <SymbolView
-                name="pin"
-                size={11}
-                tintColorClassName={
-                  selected
-                    ? selectedThreadRowColors.mutedIconTintClassName
-                    : rowAppearance.mutedIconTintClassName
-                }
-                type="monochrome"
-              />
-            ) : null}
-            {hostPressure ? (
-              <ThreadHostPressureIcon
-                note={hostPressure}
-                tintColorClassName={
-                  selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
-                }
-              />
-            ) : null}
+            {indicators}
           </>
         ) : undefined
       }
       status={statusNode}
-      belowTitle={
-        props.searchMatch ? (
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
-        ) : null
-      }
+      belowTitle={searchExcerpt}
     />
   );
 
@@ -2817,8 +2858,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const selectionHint = multiSelected ? gt`Deselects this thread.` : gt`Selects this thread.`;
   const rowBackgroundClassName = rowAppearance.className;
-  const cardStyle =
-    multiSelected && !selected
+  const cardStyle = Face
+    ? { backgroundColor: Face.backgroundColor }
+    : multiSelected && !selected
       ? { ...rowAppearance.cardStyle, backgroundColor: theme["--color-thread-hover"] }
       : rowAppearance.cardStyle;
   const slimStyle =
@@ -2848,13 +2890,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
   });
   const rowContent = (close: () => void) =>
-    variant === "card" || props.outline ? (
+    variant === "card" || props.outline || Face ? (
       <RowPressable
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}
         interactionOpacity={rowAppearance.interactionOpacity}
         className={cn(
-          rowBackgroundClassName,
+          !Face && rowBackgroundClassName,
           grouped && "min-h-[44px] justify-center android:min-h-[48px]",
         )}
         accessibilityHint={
@@ -2889,7 +2931,20 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             sidebarPane={sidebarPane}
           />
         ) : null}
-        {sidebarPane ? (
+        {Face ? (
+          <Face.Content
+            thread={thread}
+            statusLabel={statusLabel?.label ?? null}
+            timeLabel={timeLabel}
+            snoozeWakeLabel={snoozedRow && !pendingSync ? (snoozeWakeLabelText ?? null) : null}
+            roomTitle={props.roomTitle ?? null}
+            unread={isUnread}
+            dimmed={fadeCard || syncDimmed || isRegeneratingTitle}
+            checkbox={selectionCheckbox}
+            searchExcerpt={searchExcerpt}
+            indicators={hasTopTrailing ? indicators : null}
+          />
+        ) : sidebarPane ? (
           selectableCardContent
         ) : (
           <View>
@@ -3005,14 +3060,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 {providerNameLabel}
               </Text>
             ) : null}
-            {props.searchMatch ? (
-              <ThreadSearchMatchExcerpt
-                sidebar={sidebarPane}
-                match={props.searchMatch}
-                query={props.searchQuery ?? ""}
-                selected={selected}
-              />
-            ) : null}
+            {searchExcerpt}
           </View>
           {pinnedRow ? (
             <SymbolView
@@ -3111,8 +3159,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         <ThreadSwipeable
           dormant={dormant}
           threadKey={`${thread.environmentId}:${thread.id}`}
-          backgroundColor={rowAppearance.swipeBackgroundColor}
-          compactActions={variant !== "card"}
+          backgroundColor={Face ? Face.backgroundColor : rowAppearance.swipeBackgroundColor}
+          compactActions={variant !== "card" && !Face}
           containerStyle={swipeContainerStyle}
           enableTrackpadSwipe
           fullSwipeAction={buttons.primary === null ? "none" : "primary"}

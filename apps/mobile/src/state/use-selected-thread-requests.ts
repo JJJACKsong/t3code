@@ -1,6 +1,7 @@
 import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
 
+import type { MessageResolver } from "../i18n/messages";
 import { useEnvironmentServerConfig } from "./entities";
 import {
   questionAttachmentDraftKey,
@@ -61,7 +62,7 @@ import { readEnvironmentScope } from "./session";
 
 const EMPTY_PENDING_REQUESTS: PendingThreadRequests = { approvals: [], userInputs: [] };
 
-const userInputDraftsByRequestKeyAtom = Atom.make<
+export const userInputDraftsByRequestKeyAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:user-input-drafts"));
 
@@ -89,7 +90,7 @@ function setUserInputDraftOption(
   return displacedCustomAnswer(draft, next);
 }
 
-function setUserInputDraftCustomAnswer(
+export function setUserInputDraftCustomAnswer(
   requestKey: string,
   question: ThreadUserInputQuestion,
   customAnswer: string,
@@ -192,7 +193,7 @@ onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unanswer
  * Drops `answeredRequestId`'s drafts as soon as the server accepts the
  * response, before the projection push that resolves it lands.
  */
-function collectAnsweredRequestDrafts(
+export function collectAnsweredRequestDrafts(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   answeredRequestId: RuntimeRequestId,
@@ -209,6 +210,48 @@ function collectAnsweredRequestDrafts(
       .map((request) => request.requestId)
       .filter((requestId) => requestId !== answeredRequestId),
   );
+}
+
+/** Takes an option as the question's answer. False when it was not taken, which the user is told. */
+export function chooseUserInputOption(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly requestId: RuntimeRequestId;
+    readonly question: ThreadUserInputQuestion;
+    readonly value: string;
+  },
+  m: MessageResolver,
+): boolean {
+  const { environmentId, threadId, requestId, question } = input;
+  const threadKey = scopedThreadKey(environmentId, threadId);
+  // The option replaces the custom answer, which can be attachments alone. Left on the
+  // question they would be sent with the option, so they move to the thread's own draft,
+  // and the option is not taken while they cannot: still being prepared, or no room.
+  if (question.allowCustomAnswer !== false) {
+    const key = questionAttachmentDraftKey(environmentId, threadId, requestId, question.id);
+    if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) {
+      Dialog.alert(m(msg("Attachments are not ready")));
+      return false;
+    }
+    if (!moveQuestionAttachmentsToThread(key, threadKey)) {
+      Dialog.alert(m(msg("Too many attachments")));
+      return false;
+    }
+  }
+  // The typed text is the user's own words: keep it in the thread's draft, not nowhere.
+  const displaced = setUserInputDraftOption(
+    userInputDraftKey(environmentId, threadId, requestId),
+    question,
+    input.value,
+  );
+  if (displaced) {
+    setComposerDraftText(
+      threadKey,
+      appendUnsentAnswers(getComposerDraftSnapshot(threadKey).text, [displaced]),
+    );
+  }
+  return true;
 }
 
 export function useSelectedThreadRequests() {
@@ -309,48 +352,17 @@ export function useSelectedThreadRequests() {
     question: ThreadUserInputQuestion,
     value: string,
   ) => {
-    if (!selectedThreadShell) {
-      return;
-    }
-
-    const requestKey = userInputDraftKey(
-      selectedThreadShell.environmentId,
-      selectedThreadShell.id,
-      requestId,
-    );
-    // The option replaces the custom answer, which can be attachments alone. Left on the
-    // question they would be sent with the option, so they move to the thread's own draft,
-    // and the option is not taken while they cannot: still being prepared, or no room.
-    if (question.allowCustomAnswer !== false) {
-      const key = questionAttachmentDraftKey(
-        selectedThreadShell.environmentId,
-        selectedThreadShell.id,
+    if (!selectedThreadShell) return;
+    chooseUserInputOption(
+      {
+        environmentId: selectedThreadShell.environmentId,
+        threadId: selectedThreadShell.id,
         requestId,
-        question.id,
-      );
-      if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) {
-        Dialog.alert(m(msg("Attachments are not ready")));
-        return;
-      }
-      if (
-        !moveQuestionAttachmentsToThread(
-          key,
-          scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
-        )
-      ) {
-        Dialog.alert(m(msg("Too many attachments")));
-        return;
-      }
-    }
-    // The typed text is the user's own words: keep it in the thread's draft, not nowhere.
-    const displaced = setUserInputDraftOption(requestKey, question, value);
-    if (displaced) {
-      const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-      setComposerDraftText(
-        threadKey,
-        appendUnsentAnswers(getComposerDraftSnapshot(threadKey).text, [displaced]),
-      );
-    }
+        question,
+        value,
+      },
+      m,
+    );
   };
 
   const onChangeUserInputCustomAnswer = (
