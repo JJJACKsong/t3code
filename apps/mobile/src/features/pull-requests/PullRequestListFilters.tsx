@@ -311,6 +311,11 @@ export function usePullRequestListFilters(props: {
       author ?? "",
     ),
   ];
+  // What a phone's chips turn on and off themselves.
+  const quickCount =
+    Number(value.state === "all") +
+    Number(value.involvement !== "all") +
+    Number(value.filters.checks === "failing");
   const customized = count > 0 || value.sort !== "updated" || props.environmentId !== null;
   // The Android header's filter button opens every filter.
   const headerMenu: PullRequestFilterMenu | null =
@@ -352,7 +357,12 @@ export function usePullRequestListFilters(props: {
   return {
     headerMenu,
     select,
+    resetAll: () => select(id("reset", "environment")),
+    quick: (field: "involvement" | "state" | "checks", next: string) => select(id(field, next)),
     count,
+    customizedFurther:
+      count > quickCount || value.sort !== "updated" || props.environmentId !== null,
+    checks: value.filters.checks,
     more,
     reset,
     environmentLabel:

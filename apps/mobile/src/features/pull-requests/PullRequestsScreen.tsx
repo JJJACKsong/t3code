@@ -20,12 +20,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { EmptyState } from "../../components/ui/EmptyState";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useWorkspaceState } from "../../state/workspace";
 import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
+import { FoldedNotice } from "../../components/phone/FoldedNotice";
+import { OfflineBar, OfflinePage } from "../../components/phone/OfflineBar";
+import { useProjectPlace } from "../../state/use-workspace-names";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { ListEmptyState } from "../layout/workspace/ListEmptyState";
+import { PhonePullRequestFilters } from "./phone/PhonePullRequestFilters";
+import { PhonePullRequestRow } from "./phone/PhonePullRequestRow";
 import { PullRequestListRow } from "./PullRequestListRow";
 import {
   PullRequestListFilters,
@@ -100,11 +106,17 @@ export function PullRequestsScreen(
      * Places the list under a header that opens the full filter menu (the Android toolbar). The
      * filters live here, so the header gets them in the same render as the list.
      */
-    readonly renderFrame?: (filters: PullRequestFilterMenu | null, list: ReactNode) => ReactNode;
+    readonly renderFrame?: (
+      filters: PullRequestFilterMenu | null,
+      list: ReactNode,
+      /** How many there are, once known. */
+      summary: string | null,
+    ) => ReactNode;
   } = {},
 ) {
   const navigation = useNavigation();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const primaryColumn = use(NativePrimaryColumnContext);
   const workspace = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.tabs.pullRequests)!;
@@ -291,26 +303,93 @@ export function PullRequestsScreen(
         labelColors,
       }),
   });
-  const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
-    <PullRequestListRow
-      item={item}
-      onSelect={selectPullRequest}
-      getActions={actions}
-      onAction={select}
-      busy={busyKey === pullRequestKey(item)}
-      selected={selectedKey === pullRequestKey(item)}
-      sidebar={sidebar}
+  const placeOf = useProjectPlace(
+    environmentId,
+    environments.map((item) => ({
+      environmentId: item.environmentId,
+      label: item.environmentLabel,
+    })),
+  );
+  const renderPullRequest = ({
+    item,
+    index,
+  }: {
+    readonly item: EnvironmentPullRequestListEntry;
+    readonly index: number;
+  }) =>
+    phone ? (
+      <PhonePullRequestRow
+        item={item}
+        place={placeOf(item, item.repository).title}
+        first={index === 0}
+        last={index === entries.length - 1}
+        onSelect={selectPullRequest}
+        getActions={actions}
+        onAction={select}
+        busy={busyKey === pullRequestKey(item)}
+      />
+    ) : (
+      <PullRequestListRow
+        item={item}
+        onSelect={selectPullRequest}
+        getActions={actions}
+        onAction={select}
+        busy={busyKey === pullRequestKey(item)}
+        selected={selectedKey === pullRequestKey(item)}
+        sidebar={sidebar}
+      />
+    );
+  const savedViewsMenu = (
+    <SavedViewsMenu
+      read={(preferences) => preferences.pullRequestSavedViews}
+      write={(pullRequestSavedViews) => ({ pullRequestSavedViews })}
+      list="pullRequest"
+      suggestedName={controls.involvement === "reviewing" ? gt`PRs Requesting My Review` : ""}
+      matches={pullRequestViewMatches}
+      scope={{
+        environmentId,
+        controls,
+        query: tab.searchMode === "resting" ? "" : tab.query,
+      }}
+      onApply={async (view) => {
+        await listControls.applyView(view);
+        workspace.dispatch(
+          view.query.trim()
+            ? { type: "search", tab: "pullRequests" }
+            : { type: "cancel", tab: "pullRequests", scrollToTop: true },
+        );
+        workspace.dispatch({
+          type: "query",
+          tab: "pullRequests",
+          query: view.query.trim(),
+        });
+        void listRef.current?.scrollToOffset({
+          offset: Platform.OS === "ios" ? -insets.top : 0,
+          animated: false,
+        });
+      }}
     />
   );
+  const offlineIds = targets
+    .map((target) => target.environmentId)
+    .filter((id) => !connectedEnvironmentIds.has(id));
+  const count = `${entries.length}${result.hasMore ? "+" : ""}`;
+  const summary =
+    entries.length === 0
+      ? null
+      : controls.state === "open"
+        ? gt({ context: "how many pull requests are open" })`${{ count }} open`
+        : gt({ context: "how many pull requests the list shows" })`${{ count }} shown`;
+  const ListError = phone ? FoldedNotice : PullRequestListError;
   const list = (
     <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={`${selectedKey}:${busyKey}`}
+        extraData={`${selectedKey}:${busyKey}:${entries.length}:${phone}`}
         keyExtractor={pullRequestKey}
         itemsAreEqual={pullRequestListRowsAreEqual}
-        estimatedItemSize={88}
+        estimatedItemSize={phone ? 78 : 88}
         drawDistance={1_000}
         maintainVisibleContentPosition={result.continued ? maintainVisiblePosition : false}
         onEndReached={() => void result.loadMore()}
@@ -353,47 +432,24 @@ export function PullRequestsScreen(
         ListHeaderComponentStyle={{ zIndex: 1 }}
         ListHeaderComponent={
           <>
-            <PullRequestListFilters
-              sidebar={sidebar}
-              savedViewsMenu={
-                <SavedViewsMenu
-                  read={(preferences) => preferences.pullRequestSavedViews}
-                  write={(pullRequestSavedViews) => ({ pullRequestSavedViews })}
-                  list="pullRequest"
-                  suggestedName={
-                    controls.involvement === "reviewing" ? gt`PRs Requesting My Review` : ""
-                  }
-                  matches={pullRequestViewMatches}
-                  scope={{
-                    environmentId,
-                    controls,
-                    query: tab.searchMode === "resting" ? "" : tab.query,
-                  }}
-                  onApply={async (view) => {
-                    await listControls.applyView(view);
-                    workspace.dispatch(
-                      view.query.trim()
-                        ? { type: "search", tab: "pullRequests" }
-                        : { type: "cancel", tab: "pullRequests", scrollToTop: true },
-                    );
-                    workspace.dispatch({
-                      type: "query",
-                      tab: "pullRequests",
-                      query: view.query.trim(),
-                    });
-                    void listRef.current?.scrollToOffset({
-                      offset: Platform.OS === "ios" ? -insets.top : 0,
-                      animated: false,
-                    });
-                  }}
-                />
-              }
-              filters={filters}
-            />
+            {phone ? (
+              <PhonePullRequestFilters savedViewsMenu={savedViewsMenu} filters={filters} />
+            ) : (
+              <PullRequestListFilters
+                sidebar={sidebar}
+                savedViewsMenu={savedViewsMenu}
+                filters={filters}
+              />
+            )}
+            {phone
+              ? offlineIds
+                  .filter((id) => entries.some((entry) => entry.environmentId === id))
+                  .map((id) => <OfflineBar key={id} environmentId={id} />)
+              : null}
             {result.data?.errors.length ? (
               <View key={JSON.stringify(targets)}>
                 {result.data.errors.map((error) => (
-                  <PullRequestListError
+                  <ListError
                     key={`${error.environmentId} ${error.projectTitle} ${error.message}`}
                     message={`${error.projectTitle || environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt({ context: "fallback name for a server" })`Environment`}: ${error.message}`}
                   />
@@ -435,35 +491,39 @@ export function PullRequestsScreen(
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>
-          ) : searchFailed ? null : (
-            <View className="px-8 py-12">
-              <EmptyState
-                title={
-                  result.error
-                    ? gt`Couldn't load pull requests`
-                    : targets.length && connectedTargets.length === 0
-                      ? gt`Environment offline`
-                      : targets.length
-                        ? query
-                          ? gt`No results`
-                          : gt`No matching pull requests`
-                        : gt`Connect an environment`
-                }
-                detail={
-                  result.error ??
-                  (targets.length && connectedTargets.length === 0
-                    ? gt`Reconnect to load pull requests that aren't saved on this device.`
+          ) : searchFailed ? null : phone && targets.length === 1 && offlineIds.length === 1 ? (
+            <OfflinePage environmentId={offlineIds[0]!} />
+          ) : (
+            <ListEmptyState
+              title={
+                result.error
+                  ? gt`Couldn't load pull requests`
+                  : targets.length && connectedTargets.length === 0
+                    ? gt`Environment offline`
                     : targets.length
-                      ? gt`Pull requests from the selected environments' projects appear here.`
-                      : gt`Add an environment in Settings to browse its pull requests.`)
-                }
-                variant="plain"
-              />
-            </View>
+                      ? query
+                        ? gt`No results`
+                        : gt`No matching pull requests`
+                      : gt`Connect an environment`
+              }
+              detail={
+                result.error ??
+                (targets.length && connectedTargets.length === 0
+                  ? gt`Reconnect to load pull requests that aren't saved on this device.`
+                  : targets.length
+                    ? gt`Pull requests from the selected environments' projects appear here.`
+                    : gt`Add an environment in Settings to browse its pull requests.`)
+              }
+              failed={result.error !== null}
+              unreachable={connectedTargets.length === 0}
+              filtered={filters.headerMenu?.customized === true}
+              onRetry={() => void result.onRefresh()}
+              onReset={filters.resetAll}
+            />
           )
         }
       />
     </View>
   );
-  return props.renderFrame ? props.renderFrame(filters.headerMenu, list) : list;
+  return props.renderFrame ? props.renderFrame(filters.headerMenu, list, summary) : list;
 }

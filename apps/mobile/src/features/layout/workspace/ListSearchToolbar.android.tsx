@@ -19,6 +19,8 @@ import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequ
 export function ListSearchToolbar(props: {
   readonly tab: SharedSlotTab;
   readonly filters?: PullRequestFilterMenu | null;
+  /** Phones: how many the list has, under the title. */
+  readonly summary?: string | null;
   readonly onRequestVisibility?: () => void;
 }) {
   const gt = useGT();
@@ -65,15 +67,25 @@ export function ListSearchToolbar(props: {
   }, [searching, closeSearch, navigation, isTabActive, section]);
   return (
     <AppBar
-      title="T3 Code"
-      onBack={phone ? () => selectTab("threads") : undefined}
-      titleContent={
-        <WorkspaceConnectionTitle
-          grow
-          onPress={() => openSettings(navigation, "SettingsEnvironments")}
-          brand={<SharedSlotTitle tab={section} />}
-        />
-      }
+      {...(phone
+        ? {
+            title:
+              section === "issues"
+                ? gt({ context: "short menu entry for issues" })`Issue`
+                : gt({ context: "short menu entry for pull requests" })`PR`,
+            subtitle: props.summary,
+            onBack: () => selectTab("threads"),
+          }
+        : {
+            title: "T3 Code",
+            titleContent: (
+              <WorkspaceConnectionTitle
+                grow
+                onPress={() => openSettings(navigation, "SettingsEnvironments")}
+                brand={<SharedSlotTitle tab={section} />}
+              />
+            ),
+          })}
       search={{
         value: tab.query,
         onChangeText: (query) => dispatch({ type: "query", tab: section, query }),
@@ -87,7 +99,7 @@ export function ListSearchToolbar(props: {
         onClose: closeSearch,
       }}
       menus={
-        filters
+        filters && !phone
           ? [
               {
                 title: section === "issues" ? gt`Filter issues` : gt`Filter pull requests`,

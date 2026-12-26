@@ -34,16 +34,23 @@ export interface WorkspaceLook {
   readonly text: string;
 }
 
+/** A filled shape in this hue and what is written on it. */
+export function shapeColors(hue: number, dark: boolean) {
+  const color = (chroma: number, tone: number) => hexFromArgb(Hct.from(hue, chroma, tone).toInt());
+  return {
+    fill: dark ? color(36, 40) : color(24, 85),
+    text: dark ? color(16, 95) : color(20, 20),
+  };
+}
+
 /** The shape and colors of a workspace without an icon. Its key alone decides them. */
 export function workspaceLook(key: string, dark: boolean): WorkspaceLook {
   const scratch = key === SCRATCH_PROJECT_SCOPE_KEY;
   const code = hash(key);
   const hue = scratch ? SCRATCH_HUE : (code % HUES) * (360 / HUES);
-  const color = (chroma: number, tone: number) => hexFromArgb(Hct.from(hue, chroma, tone).toInt());
   return {
     path: scratch ? CIRCLE : SHAPES[Math.floor(code / HUES) % SHAPES.length]!,
-    fill: dark ? color(36, 40) : color(24, 85),
-    text: dark ? color(16, 95) : color(20, 20),
+    ...shapeColors(hue, dark),
   };
 }
 

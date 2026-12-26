@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useCallback, useMemo } from "react";
 
-import { workspacesAtom, type WorkspaceNames } from "./workspaces";
+import { threadWorkspaceKey, workspacesAtom, type WorkspaceNames } from "./workspaces";
 
 /** What every page calls a workspace. */
 export function useWorkspaceTitle(): WorkspaceNames["titleOf"] {
@@ -14,7 +15,7 @@ export function useWorkspaceTitle(): WorkspaceNames["titleOf"] {
 }
 
 export function useWorkspaceNames(
-  selectedEnvironmentId: EnvironmentId | null,
+  selectedEnvironmentId: string | null,
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
 ): WorkspaceNames {
   const titleOf = useWorkspaceTitle();
@@ -31,4 +32,30 @@ export function useWorkspaceNames(
           : null,
     };
   }, [byKey, environments, selectedEnvironmentId, titleOf]);
+}
+
+interface ProjectPlace {
+  /** Null for a project that is in no workspace here. */
+  readonly workspaceKey: string | null;
+  /** The workspace, led by the machine where that tells two of a kind apart. */
+  readonly title: string;
+}
+
+/** Where something a project holds belongs; `fallback` names it when no workspace does. */
+export function useProjectPlace(
+  selectedEnvironmentId: string | null,
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
+) {
+  const workspaces = useAtomValue(workspacesAtom);
+  const names = useWorkspaceNames(selectedEnvironmentId, environments);
+  return (
+    item: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+    fallback: string,
+  ): ProjectPlace => {
+    const key = threadWorkspaceKey(workspaces, item);
+    if (key === SCRATCH_PROJECT_SCOPE_KEY) return { workspaceKey: null, title: fallback };
+    const machine = names.machineOf(key, item.environmentId);
+    const title = names.titleOf(key);
+    return { workspaceKey: key, title: machine ? `${machine} · ${title}` : title };
+  };
 }

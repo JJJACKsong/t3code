@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, View, type GestureResponderEvent } from "react-native";
 import Animated, {
   useAnimatedProps,
   useSharedValue,
@@ -72,20 +72,23 @@ export function PhoneRow(props: {
   readonly last: boolean;
   readonly accessibilityLabel?: string;
   readonly entering?: EntryExitAnimationFunction;
-  readonly onPress?: () => void;
+  /** A list that reuses its rows moves them itself. */
+  readonly still?: boolean;
+  readonly disabled?: boolean;
+  readonly onPress?: (event: GestureResponderEvent) => void;
+  readonly onLongPress?: () => void;
   readonly trailing?: ReactNode;
 }) {
   const colors = usePhoneColors();
   const entering = useEntering(props.entering);
+  const { still } = props;
   const tone = props.tone ?? "plain";
   const fill = tone === "plain" ? colors.card : tone === "accent" ? colors.accent : colors.tertiary;
   const text =
     tone === "plain" ? colors.text : tone === "accent" ? colors.onAccent : colors.onTertiary;
   return (
     <Animated.View
-      layout={REFLOW}
-      entering={entering}
-      exiting={putAway}
+      {...(still ? {} : { layout: REFLOW, entering, exiting: putAway })}
       style={[
         {
           flexDirection: "row",
@@ -102,8 +105,9 @@ export function PhoneRow(props: {
         accessibilityRole={props.onPress ? "button" : undefined}
         accessibilityLabel={props.accessibilityLabel}
         android_ripple={{ color: `${text}22` }}
-        disabled={!props.onPress}
+        disabled={!props.onPress || props.disabled === true}
         onPress={props.onPress}
+        onLongPress={props.onLongPress}
         style={{
           flex: 1,
           minWidth: 0,

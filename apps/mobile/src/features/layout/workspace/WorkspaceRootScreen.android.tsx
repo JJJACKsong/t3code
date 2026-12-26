@@ -117,18 +117,18 @@ function WorkspaceRoot() {
       </>
     ) : tab === "issues" ? (
       <IssuesScreen
-        renderFrame={(filters, list) => (
+        renderFrame={(filters, list, summary) => (
           <>
-            <ListSearchToolbar tab="issues" filters={filters} />
+            <ListSearchToolbar tab="issues" filters={filters} summary={summary} />
             <ScreenContent>{list}</ScreenContent>
           </>
         )}
       />
     ) : (
       <PullRequestsScreen
-        renderFrame={(filters, list) => (
+        renderFrame={(filters, list, summary) => (
           <>
-            <ListSearchToolbar tab="pullRequests" filters={filters} />
+            <ListSearchToolbar tab="pullRequests" filters={filters} summary={summary} />
             <ScreenContent>{list}</ScreenContent>
           </>
         )}
