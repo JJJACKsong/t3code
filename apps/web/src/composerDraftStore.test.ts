@@ -937,9 +937,14 @@ describe("composerDraftStore context persistence", () => {
       expect(api.saveRoomSend(threadRef, request)).toBe(false);
       await vi.advanceTimersByTimeAsync(300);
       expect(savedDraft().prompt).toBe("B");
-      expect(api.resolveRoomDraftConflict(threadRef, "keep")).toBe(true);
+      editor.setPrompt(threadRef, "A continued");
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft().prompt).toBe("A");
+      expect(api.useComposerDraftStore.getState().hasRoomDraftConflict(threadRef)).toBe(true);
+      expect(savedDraft().prompt).toBe("B");
+      expect(api.resolveRoomDraftConflict(threadRef, "keep")).toBe(true);
+      expect(api.useComposerDraftStore.getState().hasRoomDraftConflict(threadRef)).toBe(false);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft().prompt).toBe("A continued");
     });
     it("protects text saved before the stale tab starts its room send", async () => {
       const a = await openStore();

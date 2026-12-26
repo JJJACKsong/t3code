@@ -173,7 +173,6 @@ let composerDraftPendingWrite: ComposerDraftWrite | null = null;
 // so it must not take over images another tab saved for the old one. A draft restored
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
 const composerDraftClearedKeys = new Set<string>();
-const conflictedDrafts = new Map<string, PersistedComposerThreadDraftState | undefined>();
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
@@ -314,6 +313,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
   // Autosave and unload share this serializer. Never flush a conflicted editor,
   // even when another thread triggered the write or the saved draft was deleted.
+  const { conflictedDrafts } = value.state.capturedState;
   if (conflictedDrafts.size > 0) {
     const entries = { ...merged.draftsByThreadKey };
     for (const key of conflictedDrafts.keys()) {
@@ -742,6 +742,8 @@ interface ProjectDraftSession extends DraftSessionState {
 export type ComposerThreadTarget = ScopedThreadRef | DraftId;
 
 interface ComposerDraftStoreState {
+  conflictedDrafts: ReadonlyMap<string, PersistedComposerThreadDraftState | undefined>;
+  hasRoomDraftConflict: (target: ComposerThreadTarget) => boolean;
   draftsByThreadKey: Record<string, ComposerThreadDraftState>;
   draftThreadsByThreadKey: Record<string, DraftThreadState>;
   logicalProjectDraftThreadKeyByLogicalProjectKey: Record<string, string>;
@@ -3174,6 +3176,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         stickyModelSelectionByProvider: {},
         stickyOptionsByModelByProvider: {},
         stickyActiveProvider: null,
+        conflictedDrafts: new Map(),
+        hasRoomDraftConflict: (target) => {
+          const key = resolveComposerDraftKey(get(), target);
+          return !!key && get().conflictedDrafts.has(key);
+        },
         getComposerDraft: (target) => getComposerDraftState(get(), target),
         getDraftSessionByLogicalProjectKey: (logicalProjectKey, groupId) => {
           const normalizedLogicalProjectKey = logicalProjectDraftKey(logicalProjectKey);
@@ -5527,6 +5534,7 @@ export function resolveRoomDraftConflict(target: ComposerThreadTarget, choice: "
   const state = useComposerDraftStore.getState();
   const key = resolveComposerDraftKey(state, target);
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
+  const conflictedDrafts = new Map(state.conflictedDrafts);
   if (!key || !baseline || !conflictedDrafts.has(key) || state.sendingDraftsByThreadKey[key])
     return false;
   let stored;
@@ -5555,7 +5563,7 @@ export function resolveRoomDraftConflict(target: ComposerThreadTarget, choice: "
   if (composerDraftLastWrite) composerDraftLastWrite = { ...composerDraftLastWrite, local };
   else composerDraftLoadedState = local;
   composerDraftClearedKeys.delete(key);
-  useComposerDraftStore.setState({ draftsByThreadKey: drafts });
+  useComposerDraftStore.setState({ draftsByThreadKey: drafts, conflictedDrafts });
   return true;
 }
 
@@ -5575,12 +5583,14 @@ export function saveRoomSend(
   try {
     const saved = readStoredComposerDraftState()?.draftsByThreadKey[key];
     if (
-      conflictedDrafts.has(key) ||
+      state.conflictedDrafts.has(key) ||
       (baseline && !saved) ||
       saved?.roomVersion !== baseline?.roomVersion ||
       saved?.roomSend?.id !== baseline?.roomSend?.id
     ) {
-      conflictedDrafts.set(key, saved);
+      useComposerDraftStore.setState({
+        conflictedDrafts: new Map(state.conflictedDrafts).set(key, saved),
+      });
       onConflict?.();
       return false;
     }

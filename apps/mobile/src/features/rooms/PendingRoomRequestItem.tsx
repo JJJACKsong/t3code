@@ -1,11 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { createRoomApprovalGate, roomRequestSeat } from "@t3tools/client-runtime/room-inbox";
+import {
+  createRoomApprovalGate,
+  roomRequestSeat,
+  roomRequestKey,
+  roomApprovalOptions,
+} from "@t3tools/client-runtime/room-inbox";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomPendingRequestRef, ProjectRoomSeatView } from "@t3tools/contracts/room";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -16,10 +21,18 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "../threads/PendingApprovalCard";
 
-const submit = createRoomApprovalGate();
+export function useRoomApprovals(requests: readonly ProjectRoomPendingRequestRef[]) {
+  const [gate] = useState(createRoomApprovalGate);
+  const states = useSyncExternalStore(gate.subscribe, gate.snapshot);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retire completed and removed requests from the page's external decision store
+  useEffect(() => gate.retain(requests), [gate, requests]);
+  return { states, submit: gate.submit, resolved: gate.resolved };
+}
 
 export function PendingRoomRequestItem(props: {
   readonly request: ProjectRoomPendingRequestRef;
+  readonly approvals: ReturnType<typeof useRoomApprovals>;
+  readonly chat?: boolean;
   readonly seats: readonly ProjectRoomSeatView[];
   readonly host: EnvironmentId;
   readonly blocked?: boolean;
@@ -44,17 +57,23 @@ export function PendingRoomRequestItem(props: {
       : undefined;
   const canRespond = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
-  const [state, setState] = useState<
-    "idle" | "sending" | "sent" | "failed" | "offline" | "resolved" | "busy"
-  >("idle");
+  const { states, submit } = props.approvals;
+  const key = roomRequestKey(request);
+  const state = states.get(key);
+  const markResolved = props.approvals.resolved;
+  const settled =
+    live && pending !== null && request.kind === "approval" && !approval && state !== "sending";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a live thread can settle a request before its room subscription catches up
+  useEffect(() => {
+    if (settled) markResolved(key);
+  }, [settled, markResolved, key]);
   const online =
     !props.blocked &&
     phase === "connected" &&
     hostPhase === "connected" &&
     (!seat?.environmentStatus || seat.environmentStatus === "online");
   const name = request.name || request.handle;
-  const resolved =
-    !seat || state === "resolved" || (live && pending && request.kind === "approval" && !approval);
+  const resolved = !seat || state === "resolved" || settled;
   const feedback =
     state === "sent"
       ? gt`Decision sent.`
@@ -64,7 +83,7 @@ export function PendingRoomRequestItem(props: {
           ? gt`Offline. Reconnect to respond.`
           : state === "failed" || state === "offline"
             ? gt`Could not confirm the decision. Check the thread before retrying.`
-            : state === "busy" || state === "sending"
+            : state === "sending"
               ? gt`Sending…`
               : null;
   return (
@@ -79,21 +98,22 @@ export function PendingRoomRequestItem(props: {
           environmentId={environmentId}
           canOperateThread={canRespond}
           approval={
-            approval.options
-              ? approval
-              : {
+            props.chat
+              ? {
                   ...approval,
-                  options: [
-                    { decision: "decline", label: gt`Deny` },
-                    { decision: "accept", label: gt`Allow` },
-                  ],
+                  options: roomApprovalOptions(
+                    approval.options,
+                    gt`Deny`,
+                    gt`Allow`,
+                    gt`Allow session`,
+                  ),
                 }
+              : approval
           }
           respondingApprovalId={state === "sending" ? approval.requestId : null}
           onRespond={async (id, decision) => {
             if (!canRespond || id !== requestId || state === "sending") return;
-            setState("sending");
-            const outcome = await submit(
+            await submit(
               request,
               id,
               decision,
@@ -112,7 +132,6 @@ export function PendingRoomRequestItem(props: {
               },
               respond,
             );
-            setState(outcome);
           }}
         />
       ) : (

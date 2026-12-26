@@ -17,6 +17,7 @@ import {
   roomDayBreaks,
   roomHistoryView,
   roomRequestKey,
+  roomApprovalHint,
   selectRunningSeats,
   syncRoomHistory,
   validRoomPage,
@@ -51,7 +52,7 @@ import { environmentThreadShells, unconfirmedEnvironmentAtom } from "../../state
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useMessageTimeFormatter } from "../threads/useMessageTimeFormatter";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
-import { PendingRoomRequestItem } from "./PendingRoomRequestItem";
+import { PendingRoomRequestItem, useRoomApprovals } from "./PendingRoomRequestItem";
 import { RoomMessage } from "./RoomMessage";
 
 type Params = { environmentId: string; roomId: string; title: string };
@@ -204,6 +205,7 @@ type FeedProps = {
 function RoomFeed(props: FeedProps) {
   const gt = useGT();
   const { detail, host, online, foreground } = props;
+  const approvals = useRoomApprovals(detail.pendingRequests);
   const getPage = useAtomCommand(roomsEnvironment.history, { reportFailure: false });
   const [history, setHistory] = useState(() => initialRoomHistory(detail));
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
@@ -276,6 +278,7 @@ function RoomFeed(props: FeedProps) {
   return (
     <Timeline
       key={generation}
+      approvals={approvals}
       {...props}
       view={view}
       earlier={button}
@@ -308,6 +311,7 @@ function RequestRow(
 
 function Timeline(
   props: FeedProps & {
+    approvals: ReturnType<typeof useRoomApprovals>;
     view: ReturnType<typeof roomHistoryView>;
     earlier: React.ReactElement | null;
     load: () => void;
@@ -343,6 +347,13 @@ function Timeline(
       request,
     })),
   ];
+  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
+  const hint = roomApprovalHint(detail.pendingRequests, visible, props.approvals.states);
+  const hintLabel = hint?.failed
+    ? gt`Approval failed. Review requests`
+    : hint?.count === 1
+      ? gt`${{ name: hint.name }} is waiting for approval`
+      : gt`${{ count: hint?.count ?? 0 }} awaiting approval`;
   const [initialIndex] = useState(() => view.items.findIndex((i) => i.seq === view.unread));
   const canOperate = useEnvironmentScope(host, AuthOrchestrationOperateScope);
   const mark = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: false });
@@ -396,6 +407,14 @@ function Timeline(
         ref={list}
         data={rows}
         viewabilityConfig={REQUEST_VIEWABILITY}
+        onViewableItemsChanged={({ viewableItems }) => {
+          const keys = viewableItems
+            .filter((token) => token.item.type === "request")
+            .map((token) => token.key);
+          setVisible((old) =>
+            old.size === keys.length && keys.every((key) => old.has(key)) ? old : new Set(keys),
+          );
+        }}
         renderScrollComponent={NativeScrollView}
         style={{ flex: 1 }}
         contentInsetAdjustmentBehavior="never"
@@ -421,6 +440,7 @@ function Timeline(
           <AppText className="py-6 text-center text-foreground-muted">{gt`No messages yet.`}</AppText>
         }
         extraData={{
+          approvals: props.approvals,
           dates,
           unread: view.unread,
           seats: detail.seats,
@@ -434,6 +454,8 @@ function Timeline(
             return (
               <RequestRow
                 key={item.id}
+                chat
+                approvals={props.approvals}
                 foreground={foreground}
                 host={host}
                 seats={detail.seats}
@@ -491,7 +513,17 @@ function Timeline(
           </View>
         }
       />
-      {!atEnd && (detail.latestSeq > seen || detail.pendingRequests.length > 0) ? (
+      {hint ? (
+        <View className="absolute bottom-2 self-center">
+          <Button
+            label={hintLabel}
+            onPress={() =>
+              void list.current?.scrollToKey({ key: hint.key, animated: true, viewPosition: 0 })
+            }
+          />
+        </View>
+      ) : !atEnd &&
+        (detail.latestSeq > seen || detail.pendingRequests.some((r) => r.kind === "user_input")) ? (
         <View className="absolute bottom-2 self-center">
           <Button
             label={gt`New messages`}

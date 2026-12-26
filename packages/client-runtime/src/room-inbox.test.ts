@@ -23,6 +23,9 @@ import {
   roomSendAttempt,
   canMarkRoomRead,
   createRoomApprovalGate,
+  roomApprovalHint,
+  roomApprovalOptions,
+  roomRequestKey,
   initialRoomHistory,
   prependRoomPage,
   roomHistoryView,
@@ -755,7 +758,7 @@ it("preserves the unread anchor through paging and live rollover and rejects sta
 });
 
 it("routes decisions to the exact environment and rejects repeated, offline and settled approvals", async () => {
-  const submit = createRoomApprovalGate();
+  const { submit } = createRoomApprovalGate();
   const request = {
     environmentId: ENV_ID,
     threadId: ThreadId.make("same"),
@@ -820,4 +823,60 @@ it("routes decisions to the exact environment and rejects repeated, offline and 
       },
     ),
   ).toBe("resolved");
+});
+
+const approvalRef = {
+  environmentId: ENV_ID,
+  threadId: ThreadId.make("t"),
+  seatId: RoomSeatId.make("s"),
+  requestId: "req",
+  kind: "approval" as const,
+  name: "Editor",
+  handle: RoomHandle.make("editor"),
+  title: "Run?",
+};
+it("keeps the outcome while an approval row unmounts and ignores late replies after removal", async () => {
+  const gate = createRoomApprovalGate();
+  const key = roomRequestKey(approvalRef);
+  const submit = () =>
+    gate.submit(
+      approvalRef,
+      RuntimeRequestId.make("req"),
+      "accept",
+      () => "live",
+      async () => ({ _tag: "Failure" as const }),
+    );
+  const pending = submit();
+  expect(gate.snapshot().get(key)).toBe("sending");
+  expect(await submit()).toBe("busy");
+  await pending;
+  expect(gate.snapshot().get(key)).toBe("failed");
+  const retry = submit();
+  gate.retain([]);
+  await retry;
+  expect(gate.snapshot().size).toBe(0);
+  gate.resolved(key);
+  expect(gate.snapshot().get(key)).toBe("resolved");
+  expect(roomApprovalHint([approvalRef], new Set(), gate.snapshot())).toBeNull();
+});
+it("keeps session and provider choices alongside primary room decisions", () => {
+  const session = { decision: "acceptForSession" as const, label: "Session" };
+  expect(roomApprovalOptions(undefined, "Deny", "Allow", "Session").map((o) => o.decision)).toEqual(
+    ["decline", "accept", "acceptForSession"],
+  );
+  expect(roomApprovalOptions([session], "Deny", "Allow", "Session")).toEqual([session]);
+});
+it("points to hidden approvals and signals failed decisions without counting questions", () => {
+  const other = { ...approvalRef, environmentId: EnvironmentId.make("remote") };
+  const statuses = new Map([[roomRequestKey(other), "failed" as const]]);
+  const requests = [{ ...approvalRef, kind: "user_input" as const }, approvalRef, other];
+  expect(roomApprovalHint(requests, new Set(), statuses)).toMatchObject({
+    count: 2,
+    key: roomRequestKey(approvalRef),
+    failed: true,
+  });
+  expect(
+    roomApprovalHint(requests, new Set([roomRequestKey(approvalRef)]), statuses),
+  ).toMatchObject({ count: 1, key: roomRequestKey(other), failed: true });
+  expect(roomApprovalHint([other], new Set([roomRequestKey(other)]), statuses)).toBeNull();
 });

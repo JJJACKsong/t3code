@@ -1,5 +1,5 @@
 import { roomEntryTarget, roomRequestKey } from "@t3tools/client-runtime/room-inbox";
-import { PendingRoomRequestItem } from "./PendingRoomRequestItem";
+import { PendingRoomRequestItem, useRoomApprovals } from "./PendingRoomRequestItem";
 
 import {
   isAtomCommandInterrupted,
@@ -203,6 +203,7 @@ export function RoomInboxSheet(props: {
   const [handoffMode, setHandoffMode] = useState<"handoff" | "clean">("handoff");
 
   const detail = props.detail;
+  const approvals = useRoomApprovals(detail?.pendingRequests ?? []);
   const archivedRoom = props.archivedRoom;
   const activeRoom = detail?.room ?? archivedRoom?.room ?? null;
   const isArchived = detail !== null ? detail.room.archivedAt !== null : archivedRoom !== null;
@@ -488,6 +489,7 @@ export function RoomInboxSheet(props: {
                     {detail.pendingRequests.map((request) => (
                       <PendingRoomRequestItem
                         key={roomRequestKey(request)}
+                        approvals={approvals}
                         seats={detail.seats}
                         host={props.environmentId}
                         request={request}

@@ -2,7 +2,10 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 
 import { RoomSeatId } from "@t3tools/contracts/room";
-import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
 import type { EnvironmentId, ThreadId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProjectRoomArtifactRef,
@@ -1051,13 +1054,7 @@ export function roomMessageBody(item: RoomTimelineBubbleItem) {
 }
 
 export function roomRequestKey(request: ProjectRoomPendingRequestRef) {
-  return JSON.stringify([
-    request.environmentId,
-    request.threadId,
-    request.seatId,
-    request.kind,
-    request.requestId,
-  ]);
+  return JSON.stringify([request.environmentId, request.threadId, request.requestId]);
 }
 
 export function roomRequestSeat(
@@ -1072,9 +1069,80 @@ export function roomRequestSeat(
   );
 }
 
+type DecisionState = "sending" | "sent" | "failed" | "offline" | "resolved";
+export function roomApprovalOptions(
+  options: readonly ProviderApprovalOption[] | undefined,
+  deny: string,
+  allow: string,
+  session: string,
+): readonly ProviderApprovalOption[] {
+  if (!options)
+    return [
+      { decision: "decline", label: deny },
+      { decision: "accept", label: allow },
+      { decision: "acceptForSession", label: session },
+    ];
+  const rank = (option: ProviderApprovalOption) =>
+    option.decision === "decline" ? 0 : option.decision === "accept" ? 1 : 2;
+  return [...options]
+    .sort((a, b) => rank(a) - rank(b))
+    .map((option) =>
+      option.decision === "decline"
+        ? { ...option, label: deny }
+        : option.decision === "accept"
+          ? { ...option, label: allow }
+          : option,
+    );
+}
+
+export function roomApprovalHint(
+  requests: readonly ProjectRoomPendingRequestRef[],
+  visible: ReadonlySet<string>,
+  states: ReadonlyMap<string, DecisionState>,
+) {
+  const hidden = requests.filter((request) => {
+    const key = roomRequestKey(request);
+    const state = states.get(key);
+    return (
+      request.kind === "approval" &&
+      !visible.has(key) &&
+      state !== "sent" &&
+      state !== "resolved" &&
+      state !== "sending"
+    );
+  });
+  const first = hidden[0];
+  if (!first) return null;
+  return {
+    key: roomRequestKey(first),
+    name: first.name || first.handle,
+    count: hidden.length,
+    failed: hidden.some((request) => {
+      const state = states.get(roomRequestKey(request));
+      return state === "failed" || state === "offline";
+    }),
+  };
+}
+
 export function createRoomApprovalGate() {
-  const pending = new Set<string>();
-  return async function submit<T extends { _tag: "Success" | "Failure" }>(
+  let states = new Map<string, DecisionState>();
+  const listeners = new Set<() => void>();
+  const publish = (next: Map<string, DecisionState>) => {
+    states = next;
+    for (const listener of listeners) listener();
+  };
+  const pending = new Map<string, symbol>();
+  function retain(requests: readonly ProjectRoomPendingRequestRef[]) {
+    const keys = new Set(requests.map(roomRequestKey));
+    const next = new Map(states);
+    for (const key of states.keys())
+      if (!keys.has(key)) {
+        next.delete(key);
+        pending.delete(key);
+      }
+    if (next.size !== states.size) publish(next);
+  }
+  async function submit<T extends { _tag: "Success" | "Failure" }>(
     request: ProjectRoomPendingRequestRef,
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
@@ -1090,21 +1158,45 @@ export function createRoomApprovalGate() {
   ) {
     if (request.kind !== "approval" || request.requestId !== requestId) return "resolved";
     const key = roomRequestKey(request);
-    const status = available();
-    if (status !== "live") return status;
     if (pending.has(key)) return "busy";
-    pending.add(key);
+    const token = Symbol();
+    pending.set(key, token);
+    const finish = (state: DecisionState) => {
+      if (pending.get(key) === token) {
+        pending.delete(key);
+        publish(new Map(states).set(key, state));
+      }
+      return state;
+    };
+    const status = available();
+    if (status !== "live") return finish(status);
+    publish(new Map(states).set(key, "sending"));
     try {
       const result = await send({
         environmentId: request.environmentId,
         input: { threadId: request.threadId, requestId, decision },
       });
-      if (result._tag === "Success") return "sent";
-      const current = available();
-      return current === "live" ? "failed" : current;
-    } finally {
-      pending.delete(key);
+      if (result._tag === "Success") return finish("sent");
+      return finish(available() === "resolved" ? "resolved" : "failed");
+    } catch {
+      return finish("failed");
     }
+  }
+  return {
+    submit,
+    retain,
+    resolved: (key: string) => {
+      const state = states.get(key);
+      if (state === "resolved" || state === "sent" || state === "sending") return;
+      publish(new Map(states).set(key, "resolved"));
+    },
+    snapshot: () => states as ReadonlyMap<string, DecisionState>,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
   };
 }
 
