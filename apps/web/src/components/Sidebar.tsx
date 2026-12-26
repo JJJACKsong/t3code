@@ -273,12 +273,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
-import {
-  outlineGroupId,
-  outlineSection,
-  SidebarThreadGroup,
-  useSidebarOutlines,
-} from "./sidebar/SidebarThreadGroup";
+import { SidebarThreadGroup, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -346,8 +341,10 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { SidebarRoomLinkRow } from "./sidebar/SidebarRoomRows";
 import {
+  isSidebarRoomRowId,
   roomThreadSection,
   roomTitleByLeadKey,
+  rowRenameTarget,
   scopeSidebarRooms,
   sidebarRoomRowId,
   sidebarSeatRowId,
@@ -617,6 +614,8 @@ function routeThreadOnly(
 function useSidebarThreads(input: {
   /** Set when the origin filter or the rooms keep some of these out of `threads`. */
   readonly allThreadsBeforeFilter?: readonly EnvironmentThreadShell[] | undefined;
+  /** The listed rooms' members on every machine, since a room's row speaks for all of them. */
+  readonly roomThreads: readonly EnvironmentThreadShell[];
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
@@ -654,7 +653,10 @@ function useSidebarThreads(input: {
   );
   // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
   // A thread the origin filter hides, or one in a room, still wakes into what waits on the user.
-  const snoozeWakeClock = useSnoozeWakeClock(input.allThreadsBeforeFilter ?? threads);
+  const snoozeWakeClock = useSnoozeWakeClock([
+    ...(input.allThreadsBeforeFilter ?? threads),
+    ...input.roomThreads,
+  ]);
   const [settledShelfExpanded, setSettledShelfExpanded] = useLocalStorage(
     SETTLED_SHELF_EXPANDED_KEY,
     false,
@@ -1640,6 +1642,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarThreads({
     allThreadsBeforeFilter:
       origin !== "all" || roomThreadByKey.size > 0 ? environmentThreads : undefined,
+    roomThreads: [...roomThreadByKey.values()],
     projectScopeKey,
     scopedProjectKeys,
     serverConfigs,
@@ -1690,7 +1693,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ],
     routeKey: routeRowThreadKey,
     settledThreads,
-    loadedThreads: threads,
+    loadedThreads: singleThreads,
   });
   const hybridModeEnabled = !boringSidebarEnabled && scopedProjectGroups.length === 0;
   const hybridProjectFolders = hybridModeEnabled
@@ -1711,7 +1714,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const expanded = projectExpandedById[folder.expansionKey] === true;
     setProjectExpanded([folder.expansionKey], !expanded);
   };
-  const pinnedByGroup = pinnedThreadsByGroup(threads);
+  const pinnedByGroup = pinnedThreadsByGroup(singleThreads);
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     threadGroupPinTargets(
       { section: outline.section, groupId: outline.group.id },
@@ -1842,6 +1845,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
+  const groupOutlinesRef = useRef(groupOutlines);
   const [storedExpandedRooms, setStoredExpandedRooms] = useLocalStorage(
     EXPANDED_ROOMS_KEY,
     NO_EXPANDED_ROOMS,
@@ -2014,8 +2018,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const revealedRowId = (
     openThreadRows.find((row) => row.rowId === openedRow?.rowId) ?? openThreadRows[0]
   )?.rowId;
-  // A row that moved while its title was edited passes the editor on to the row it has now.
-  const renamingRows = threadRows.filter((row) => row.threadKey === renamingThreadKey);
+  // A row that moved while its title was edited passes the editor on to the row it has now. A
+  // room's row names something else than the thread's other rows, so it takes no part in that.
+  const renamingRows = threadRows.filter(
+    (row) =>
+      row.threadKey === renamingThreadKey &&
+      (row.rowId === renaming?.rowId ||
+        (renaming?.room === null && !isSidebarRoomRowId(row.rowId))),
+  );
   const shownRenamingRowId = (
     renamingRows.find((row) => row.rowId === renaming?.rowId) ?? renamingRows[0]
   )?.rowId;
@@ -2169,16 +2179,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const startThreadRename = useStableCallback(
     (threadRef: ScopedThreadRef, threadTitle: string, rowId: string) => {
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-      const row = visibleRows.find(
-        (row) =>
-          (row.kind === "room" && sidebarRoomRowId(row.room.key) === rowId) ||
-          (row.kind === "seat" && sidebarSeatRowId(row.room.key, row.seat.key) === rowId),
-      );
-      const seat = row?.kind === "seat" && row.seat.seatId !== null ? row.seat : null;
-      const room = row?.kind === "room" || (row?.kind === "seat" && seat) ? row.room : null;
-      const title = seat?.name ?? room?.title ?? threadTitle;
+      const target = rowRenameTarget(rooms, rowId);
+      if (target === null) return;
+      const title = target === "thread" ? threadTitle : target.name;
       setRenamingThreadRef(threadRef);
-      setRenaming({ rowId, room: room && { room, seatId: seat?.seatId ?? null } });
+      setRenaming({ rowId, room: target === "thread" ? null : target });
       setRenamingTitle(title);
       renamingOriginalTitleRef.current = title;
     },
@@ -2491,20 +2496,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const cancelThreadDrag = () => {
     dragSensorRef.current?.cancel();
   };
-  // A dragged heading carries the listed threads of its group. The callbacks below read refs
-  // only: a render value here would stop the compiler from caching them.
-  const groupDragThreads = (key: string) => {
-    const groupId = outlineGroupId(key);
-    const section = outlineSection(key);
-    // A group can list in two sections. The heading carries the rows under it only.
-    return groupId === undefined
-      ? []
-      : [...threadByKeyRef.current.values()].filter(
-          (thread) =>
-            thread.group?.id === groupId &&
-            sectionByThreadKeyRef.current.get(threadShellKey(thread)) === section,
-        );
-  };
+  // A dragged heading carries the threads under it. The callbacks below read refs only: a render
+  // value here would stop the compiler from caching them.
+  const groupDragThreads = (key: string) => groupOutlinesRef.current.get(key)?.members ?? [];
   const contextDragThreads = (): ReadonlyArray<ScopedThreadRef> => {
     const key = contextDragKeyRef.current;
     if (key === null) return [];
@@ -2639,6 +2633,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threadRowsRef.current = threadRows;
     threadByKeyRef.current = threadByKey;
     sectionByThreadKeyRef.current = sectionByThreadKey;
+    groupOutlinesRef.current = groupOutlines;
   });
   const startActionSweep = useStableCallback(
     (
@@ -3782,7 +3777,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   threadCanStartHandoff(thread.handoff) &&
                   readCanMoveThreads(threadRef.environmentId),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-                canRename: !fromSearch,
+                canRename: rowId !== null && rowRenameTarget(rooms, rowId) !== null,
                 // With Labs off, an open window still offers its way back.
                 canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                 isPoppedOut: wasPoppedOut,
@@ -4850,7 +4845,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }}
                               newThreadDestinations={() =>
                                 threadGroupDestinations({
-                                  members: threads.filter(
+                                  members: singleThreads.filter(
                                     (t) =>
                                       t.group?.id === outline.group.id && t.archivedAt === null,
                                   ),
@@ -4880,7 +4875,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 void handleNewThread(projectRef, { group: outline.group });
                               }}
                               onEdit={(kind) => {
-                                const members = threads.filter(
+                                const members = singleThreads.filter(
                                   (t) => t.group?.id === outline.group.id && t.archivedAt === null,
                                 );
                                 if (checkThreadOperations(members, undefined, messages))

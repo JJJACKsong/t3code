@@ -115,6 +115,23 @@ export const sidebarRoomSeats = (room: SidebarRoom) => [room.lead, ...room.membe
 export const sidebarRoomRowId = (roomKey: string) => `room:${roomKey}`;
 export const sidebarSeatRowId = (roomKey: string, threadKey: string) =>
   `seat:${roomKey}:${threadKey}`;
+export const isSidebarRoomRowId = (rowId: string) => /^(room|seat):/.test(rowId);
+
+/**
+ * What renaming a row changes. Null for a member the server gave no id for and for a room's row
+ * that is gone: neither may fall back to the title of the thread behind it.
+ */
+export function rowRenameTarget(rooms: readonly SidebarRoom[], rowId: string) {
+  if (!isSidebarRoomRowId(rowId)) return "thread";
+  for (const room of rooms) {
+    if (sidebarRoomRowId(room.key) === rowId) return { room, seatId: null, name: room.title };
+    for (const { key, name, seatId } of sidebarRoomSeats(room)) {
+      if (seatId !== null && sidebarSeatRowId(room.key, key) === rowId)
+        return { room, seatId, name };
+    }
+  }
+  return null;
+}
 
 const STANDING_ORDER: Readonly<Record<SidebarRoom["standing"], number>> = {
   waiting: 0,

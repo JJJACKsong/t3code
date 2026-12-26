@@ -51,7 +51,11 @@ import {
 import { appAtomRegistry, AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { roomSummariesByEnvironmentAtom } from "../state/rooms";
-import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
@@ -982,6 +986,27 @@ describe("a thread listed at the top and again in its open project", () => {
           // The browser follows every release with a click, which the drag swallows.
           document.body.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
         }),
+      /** Drags a row past the sidebar's far edge and lets go there. */
+      dragOut: async (rowId: string) => {
+        screen.container.style.width = "300px";
+        const box = row(rowId).getBoundingClientRect();
+        const at = (type: string, x: number, buttons: number) =>
+          new PointerEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            isPrimary: true,
+            pointerId: 1,
+            button: 0,
+            buttons,
+            clientX: x,
+            clientY: box.y + box.height / 2,
+          });
+        const out = window.innerWidth - 10;
+        await act(() => void row(rowId).dispatchEvent(at("pointerdown", box.x + 60, 1)));
+        await act(() => void document.dispatchEvent(at("pointermove", box.x + 80, 1)));
+        await act(() => void document.dispatchEvent(at("pointermove", out, 1)));
+        await act(() => void document.dispatchEvent(at("pointerup", out, 0)));
+      },
       settled: () => settle.mock.calls.map(([call]) => call.input.threadId),
       selected: () => [...useThreadSelectionStore.getState().selectedThreadKeys].toSorted(),
       /** The result is read, so its row at the top goes. */
@@ -1105,20 +1130,28 @@ describe("a thread listed at the top and again in its open project", () => {
     const roomRow = "room:local:covers";
     const seatRow = (key: string) => `seat:local:covers:${key}`;
 
-    async function openRoom(stack: AsyncDisposableStack) {
+    // The lead and its members have no row of their own, also not in their open project.
+    const listed = {
+      threads: [x, a, { ...b, hasPendingApprovals: true }, c],
+      rows: [roomRow, keyOf(c)],
+    };
+
+    async function openRoom(stack: AsyncDisposableStack, shown = listed, shownSummary = summary) {
       stack.defer(() => {
         appAtomRegistry.set(roomSummariesByEnvironmentAtom as never, new Map() as never);
         removeLocalStorageItem("t3code:sidebar:expanded-rooms");
       });
       appAtomRegistry.set(
         roomSummariesByEnvironmentAtom as never,
-        new Map([[web.environmentId, [summary]]]) as never,
+        new Map([[web.environmentId, [shownSummary]]]) as never,
       );
-      // The lead and its members have no row of their own, also not in their open project.
-      const list = await openList(stack, {
-        threads: [x, a, { ...b, hasPendingApprovals: true }, c],
-        rows: [roomRow, keyOf(c)],
+      // Hooks, so they are granted before the sidebar mounts.
+      const scopes = [vi.mocked(useEnvironmentScope), vi.mocked(readEnvironmentScope)];
+      for (const scope of scopes) scope.mockReturnValue(true);
+      stack.defer(() => {
+        for (const scope of scopes) scope.mockReset();
       });
+      const list = await openList(stack, shown);
       const toggle = () =>
         list.row(roomRow).querySelector<HTMLElement>('button[aria-label="Members of Covers"]')!;
       return { ...list, toggle };
@@ -1173,11 +1206,7 @@ describe("a thread listed at the top and again in its open project", () => {
       const localApi = vi
         .mocked(readLocalApi)
         .mockReturnValue({ contextMenu: { show }, dialogs: { confirm } } as never);
-      const scope = vi.mocked(readEnvironmentScope).mockReturnValue(true);
-      stack.defer(() => {
-        localApi.mockReset();
-        scope.mockReset();
-      });
+      stack.defer(() => void localApi.mockReset());
       const choose = async (rowId: string, action: string) => {
         show.mockReset().mockResolvedValue(action);
         confirm.mockClear();
@@ -1218,6 +1247,110 @@ describe("a thread listed at the top and again in its open project", () => {
       await list.moveTo(idle);
       await list.release(idle);
       expect(list.settled().toSorted()).toEqual([a.id, b.id].toSorted());
+    });
+
+    it("keeps a member out of what its thread group carries and unpins", async () => {
+      await using stack = new AsyncDisposableStack();
+      const inGroup = { group: { id: "g", name: "Launch" }, pinnedAt: "2026-01-01T00:00:00.000Z" };
+      const d = { ...threadShell(web.id, 4), ...inGroup, pinnedOrderKey: "db" };
+      const list = await openRoom(stack, {
+        threads: [x, a, { ...b, ...inGroup }, { ...c, ...inGroup, pinnedOrderKey: "da" }, d],
+        rows: [roomRow, keyOf(c), keyOf(d)],
+      });
+      await userEvent.click(page.elementLocator(list.toggle()));
+      await vi.waitFor(() => expect(list.row(seatRow(keyOf(b)))).not.toBeNull());
+
+      const composer = document.createElement("div");
+      Object.assign(composer.style, { position: "fixed", inset: "0 0 0 auto", width: "40px" });
+      composer.setAttribute("data-thread-context-drop", "true");
+      document.body.append(composer);
+      stack.defer(() => composer.remove());
+      const dropped = vi.fn();
+      composer.addEventListener(THREAD_CONTEXT_DROP_EVENT, (event) =>
+        dropped((event as CustomEvent).detail),
+      );
+      await list.dragOut("group:pinned:g");
+      expect(dropped).toHaveBeenCalledWith(
+        [c, d].map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id })),
+      );
+
+      const localApi = vi
+        .mocked(readLocalApi)
+        .mockReturnValue({ dialogs: { confirm: vi.fn().mockResolvedValue(true) } } as never);
+      stack.defer(() => void localApi.mockReset());
+      await userEvent.click(page.getByRole("button", { name: "Group actions for Launch" }));
+      await userEvent.click(page.getByRole("menuitem", { name: "Unpin group" }));
+      await vi.waitFor(() => expect(list.settled().toSorted()).toEqual([c.id, d.id].toSorted()));
+    });
+
+    it("renames a room, and nothing in place of a member it cannot name", async () => {
+      await using stack = new AsyncDisposableStack();
+      const list = await openRoom(stack, listed, { ...summary, seatSummaries: undefined });
+      const show = vi.fn().mockResolvedValue(null);
+      const localApi = vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as never);
+      stack.defer(() => void localApi.mockReset());
+      const menuRenames = async (rowId: string) => {
+        show.mockClear();
+        await userEvent.click(page.elementLocator(list.row(rowId)), {
+          button: "right",
+          position: { x: 40, y: 8 },
+        });
+        await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+        const items = show.mock.calls[0]![0] as { id: string; disabled?: boolean }[];
+        return !items.find(({ id }) => id === "rename")!.disabled;
+      };
+      await userEvent.click(page.elementLocator(list.toggle()));
+      const member = seatRow(keyOf(a));
+      await vi.waitFor(() => expect(list.row(member)).not.toBeNull());
+      expect(await menuRenames(member)).toBe(false);
+      list.row(member).focus();
+      await userEvent.keyboard("{F2}");
+      await userEvent.dblClick(page.elementLocator(list.row(member)), {
+        position: { x: 40, y: 8 },
+      });
+      expect(page.getByRole("textbox", { name: /title|name/i }).elements()).toEqual([]);
+
+      expect(await menuRenames(roomRow)).toBe(true);
+      list.row(roomRow).focus();
+      await userEvent.keyboard("{F2}");
+      await expect.element(page.getByRole("textbox", { name: "Room title" })).toHaveValue("Covers");
+      // The room is gone, so its editor must not carry on as the editor of the lead's thread.
+      await act(() =>
+        appAtomRegistry.set(roomSummariesByEnvironmentAtom as never, new Map() as never),
+      );
+      await vi.waitFor(() => expect(list.row(keyOf(x))).not.toBeNull());
+      expect(page.getByRole("textbox", { name: /title|name/i }).elements()).toEqual([]);
+    });
+
+    it("lists a member's question again when its snooze ends on a machine out of scope", async () => {
+      await using stack = new AsyncDisposableStack();
+      stack.use(fakeTimers());
+      vi.setSystemTime("2026-01-03T00:00:00.000Z");
+      writeLocalStorageValue(SCOPE_KEY, "local", "all", Schema.String);
+      stack.defer(() => removeLocalStorageItem(SCOPE_KEY));
+      vi.mocked(usePrimaryEnvironmentId).mockReturnValue(web.environmentId);
+      stack.defer(() => void vi.mocked(usePrimaryEnvironmentId).mockReset());
+      vi.mocked(useEnvironmentIdentities).mockReturnValue([
+        { environmentId: web.environmentId, label: "Laptop" },
+        { environmentId: elsewhere.environmentId, label: "Mini" },
+      ]);
+      stack.defer(() => void vi.mocked(useEnvironmentIdentities).mockReset());
+      const snoozed = {
+        ...threadShell(web.id, 9),
+        ...elsewhere,
+        id: elsewhere.threadId,
+        hasPendingUserInput: true,
+        pendingUserInputAt: "2026-01-01T00:00:00.000Z",
+        snoozedAt: "2026-01-02T00:00:00.000Z",
+        snoozedUntil: "2026-01-03T00:00:30.000Z",
+      };
+      const list = await openRoom(stack, {
+        threads: [x, a, b, c, snoozed],
+        rows: [roomRow, keyOf(c)],
+      });
+      expect(list.row(roomRow).textContent).not.toContain("Export needs an answer");
+      await act(() => void vi.advanceTimersByTime(30_000));
+      expect(list.row(roomRow).textContent).toContain("Export needs an answer");
     });
   });
 });
