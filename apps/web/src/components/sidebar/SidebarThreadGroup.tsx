@@ -126,11 +126,6 @@ function resolveHeadingStatus(
   return best;
 }
 
-/** The group of a heading's row id. Undefined for a thread row. */
-export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
-/** The section a heading's row id lists in. */
-export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
-
 // Snoozed and Settled hold threads set aside, so their groups start collapsed.
 const startsCollapsed = (section: SidebarSection) => section === "snoozed" || section === "settled";
 

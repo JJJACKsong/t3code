@@ -24,8 +24,10 @@ import { type M, useMessages, msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
+  archiveThreadQuestion,
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
+  deleteThreadQuestion,
   isThreadTriageAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
@@ -41,6 +43,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { readLedRoomTitle } from "../state/rooms";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -145,6 +148,7 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
     const groups = joinableGroups([thread]);
+    const ledRoom = readLedRoomTitle(threadRef);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
@@ -165,6 +169,7 @@ export function useThreadActionMenu(input: {
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
+        leadsRoom: ledRoom !== undefined,
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
         supports,
         snoozePresets,
@@ -386,9 +391,9 @@ export function useThreadActionMenu(input: {
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
         case "archive": {
-          if (confirmThreadArchive) {
+          if (confirmThreadArchive || ledRoom !== undefined) {
             const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(m(msg`Archive thread "${{ title: thread.title }}"?`)),
+              api.dialogs.confirm(archiveThreadQuestion(thread.title, ledRoom, m)),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
@@ -410,15 +415,11 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "delete": {
-          if (confirmThreadDelete) {
+          if (confirmThreadDelete || ledRoom !== undefined) {
             const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(
-                [
-                  m(msg`Delete thread "${{ title: thread.title }}"?`),
-                  m(msg("This permanently clears conversation history for this thread.")),
-                ].join("\n"),
-                { variant: "destructive" },
-              ),
+              api.dialogs.confirm(deleteThreadQuestion(thread.title, ledRoom, m), {
+                variant: "destructive",
+              }),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }

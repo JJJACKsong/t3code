@@ -10,15 +10,31 @@ The app remembers your choices on this device. New environments appear by defaul
 
 ## See what needs you
 
-On web and desktop, the top of the sidebar lists threads that wait on you, run, or just finished:
+On web and desktop, the top of the sidebar lists threads that wait on you, your project rooms, and threads that run or just finished:
 
 - **Waiting on you**: Each row says whether the thread needs an approval, an answer, or a plan confirmed.
+- **Rooms**: One row for each project room. See [Project rooms](#project-rooms).
 - **In progress**: Each row shows how long the thread has been running.
 - **Just finished**: Results you have not opened yet. Failed runs are marked. A thread leaves this list after you open it and move on.
 
 A thread in one of these lists does not repeat in the lists below, but it still shows inside an open project folder or thread group. Your project and environment filters apply here too. The filter for who started a thread covers **In progress** and **Just finished** only: **Waiting on you** always includes threads an agent started. With that filter on, an agent's thread leaves once it no longer waits on you. If you have it open, it stays until you open another thread. An environment you filtered out shows a dot on its button when something there waits on you.
 
 If T3 Code cannot reach an environment, the sidebar says so, since something there may be waiting. Click the notice to check the connection.
+
+### Project rooms
+
+On web and desktop, **Rooms** keeps rooms apart from single threads. It shows only when you have a room.
+
+- Click a room to open its chat. Click its arrow to list its members, then a member to open that member's own thread. If the member is on a machine you are not connected to, the room's chat opens.
+- A room that waits on you comes first and says who needs what, such as **Design needs approval**. Rooms with members at work come next, then a room you pinned, then the rest by recent activity.
+- With many rooms, **Show more** lists the rest. A room that waits on you, or that you have open, is always listed.
+- The filter for who started a thread never hides a room that waits on you. Your project and environment filters apply.
+
+The lead and the members show only here, not in project folders, groups, or the other lists. When you archive a room, when its lead's thread is archived or deleted, or while its details cannot load, their threads return to those lists. Search finds the threads by their own titles.
+
+A room's menu acts on its lead's thread. If you settle or snooze it, the room moves behind **Show more** until something in it runs or waits on you; reopen or wake it from the same menu. **Rename** changes the name of the room, or of the member when you use it on a member.
+
+**Archive lead's thread** and **Delete lead's thread** do not archive or delete the room, but a room opens on its lead's thread. Without that thread, the room leaves **Rooms** and its other members return to your thread lists. Restore an archived lead in **Settings → Archive** to bring the room back; after you delete the lead, it does not come back. While the lead's machine is offline, the room stays listed. T3 Code always asks first, also from the menu in the room's header and when you delete several threads at once. To put the whole room away, open it and choose **Archive room**.
 
 ## Start a thread
 
@@ -78,7 +94,7 @@ Enable **Settings → Labs → Thread groups** for each machine. The setting bel
 - **Ask an agent**: Agents can read each thread's group and add or remove threads, on this machine and on linked machines. Ask one to organize your threads, or schedule a task that keeps them organized. Agents can also choose an icon for a group.
 - **What each row shows**: On web and desktop, grouped rows follow your sidebar row settings and show the provider icon without the model name. On mobile, rows show only the details that differ between the group's threads.
 - **Collapse a group**: Click or tap its heading. Groups in **Snoozed** and **Settled** start collapsed. On web and desktop, a collapsed group shows its most urgent thread status in place of the count. Mobile shows a status dot. Working and waiting threads take priority over unread results. The thread you have open stays visible. Each device remembers which groups you opened or closed.
-- **Act on the group**: Right-click the group's heading or open its **⋯** menu (web/desktop), or long press the heading or tap its **⋯** (mobile). It ungroups the group's threads, or opens **Edit group** to change its name and icon. Pin, settle, reopen, snooze, and wake act on the threads under that heading. **Unpin group** in **Pinned** unpins every pinned thread in the group, also threads in other projects and snoozed threads. Snoozed threads stay snoozed. A group with threads in more than one section has a heading in each. Each thread still has its own menu and hover controls. **Settled** lists a large group one page at a time: a count such as **10+** means more of the group's settled threads are below **Show more**.
+- **Act on the group**: Right-click the group's heading or open its **⋯** menu (web/desktop), or long press the heading or tap its **⋯** (mobile). It ungroups the group's threads, or opens **Edit group** to change its name and icon. Pin, settle, reopen, snooze, and wake act on the threads under that heading. **Unpin group** in **Pinned** unpins every pinned thread in the group, also threads in other projects and snoozed threads. Snoozed threads stay snoozed. On web and desktop, group actions leave out the lead and members of a room, which list under the room. A group with threads in more than one section has a heading in each. Each thread still has its own menu and hover controls. **Settled** lists a large group one page at a time: a count such as **10+** means more of the group's settled threads are below **Show more**.
 - **Order**: A group stays in place while its threads run, ask for input, or finish, also with the **Working** section on. The first thread in the group lists first, and new threads join below the others. Snoozed and settled threads stay in their sections.
 - **Snoozed groups**: A thread you add to a group whose open threads on that machine are all snoozed is snoozed with them, until the latest wake time set when it joins. Settled and archived threads do not count, and a thread that waits on you stays awake.
 

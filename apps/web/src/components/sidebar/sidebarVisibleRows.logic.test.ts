@@ -6,6 +6,7 @@ import { makeThreadFixture } from "../../test-fixtures";
 import type { SidebarListItem, SidebarSection } from "../Sidebar.logic";
 import type { HybridProjectFolder } from "./SidebarHybrid.logic";
 import type { SidebarAttentionGroup, SidebarAttentionRow } from "./sidebarAttention.logic";
+import type { SidebarRoom, SidebarRoomSeat } from "./sidebarRooms.logic";
 import { threadKeysBetweenRows } from "../../threadSelectionStore";
 import {
   buildSidebarVisibleRows,
@@ -38,28 +39,43 @@ const attention = (id: string, group: SidebarAttentionGroup): SidebarAttentionRo
   request: group === "waiting" ? "approval" : null,
   atMs: 0,
   failed: false,
-  roomTitle: null,
-  roomChat: null,
   pastOriginFilter: false,
 });
 const folder = (id: string, threads: readonly string[]) =>
   ({ group: { projectKey: id }, threads: threads.map(thread) }) as unknown as HybridProjectFolder;
-const room = (lead: string, seats: readonly string[], expanded = false) => ({
-  roomId: RoomId.make(`room:${lead}`),
-  leadKey: key(lead),
-  seatKeys: seats.map(key),
-  expanded,
+const seat = (id: string, kind: "waiting" | "idle" = "idle"): SidebarRoomSeat => ({
+  key: key(id),
+  environmentId: EnvironmentId.make("local"),
+  threadId: ThreadId.make(id),
+  seatId: null,
+  name: id,
+  state: kind === "waiting" ? { kind, request: "approval" } : { kind },
+  contextPercent: null,
+});
+const room = (
+  id: string,
+  members: readonly SidebarRoomSeat[] = [],
+  standing: SidebarRoom["standing"] = "idle",
+): SidebarRoom => ({
+  key: `local:${id}`,
+  environmentId: EnvironmentId.make("local"),
+  roomId: RoomId.make(id),
+  title: id,
+  standing,
+  paused: false,
+  unreadCount: 0,
+  activityMs: 0,
+  lead: seat(`${id}-lead`),
+  members,
 });
 
 function build(overrides: Partial<Parameters<typeof buildSidebarVisibleRows>[0]>) {
-  const items = overrides.items ?? [];
-  const threads = items.flatMap((row) => (row.kind === "thread" ? [row] : []));
   return buildSidebarVisibleRows({
-    items,
-    listedKeys: new Set(threads.map((row) => row.key)),
-    sectionByKey: new Map(threads.map((row) => [row.key, row.section])),
+    items: [],
     routeKey: null,
     rooms: [],
+    expandedRoomKeys: new Set(),
+    showsAllRooms: false,
     attention: [],
     unreachable: false,
     hybridFolders: null,
@@ -67,8 +83,9 @@ function build(overrides: Partial<Parameters<typeof buildSidebarVisibleRows>[0]>
     ...overrides,
   });
 }
+const HELD = { has: () => true };
 const ids = (rows: ReturnType<typeof build>) =>
-  visibleThreadRows(rows).map((row) => row.rowId.replace("local:", ""));
+  visibleThreadRows(rows, HELD).map((row) => row.rowId.replaceAll("local:", ""));
 const shown = (rows: ReturnType<typeof build>) =>
   rows.flatMap((row) => {
     switch (row.kind) {
@@ -79,7 +96,11 @@ const shown = (rows: ReturnType<typeof build>) =>
       case "thread":
         return [row.key.slice("local:".length)];
       case "room":
-        return ["room"];
+        return [row.room.title];
+      case "seat":
+        return [`- ${row.seat.name}`];
+      case "rooms-more":
+        return [row.showsAll ? "less" : `${row.hiddenCount} more`];
       default:
         return [];
     }
@@ -139,102 +160,96 @@ describe("buildSidebarVisibleRows", () => {
     ]);
   });
 
-  it("carries a room up with its lead unless a folder still lists the lead", () => {
+  it("gives rooms a section of their own, a member that waits first in an open one", () => {
+    const covers = room("covers", [seat("draw"), seat("design", "waiting")], "waiting");
     const input = {
-      items: [above("lead"), item("seat"), item("other")],
-      attention: [attention("lead", "running")],
-      rooms: [room("lead", ["lead", "seat"], true)],
+      items: [item("idle")],
+      attention: [attention("asks", "waiting"), attention("runs", "running")],
+      rooms: [covers, room("picks", [seat("write")])],
     };
-    expect(shown(build(input))).toEqual(["running:", "lead", "room", "seat", "activity:", "other"]);
-    const hybridFolders = [{ folder: folder("web", ["lead"]), collapsed: false }];
-    expect(shown(build({ ...input, hybridFolders }))).toEqual([
+    expect(shown(build({ ...input, expandedRoomKeys: new Set([covers.key]) }))).toEqual([
+      "waiting:",
+      "asks",
+      "rooms:",
+      "covers",
+      "- design",
+      "- draw",
+      "picks",
       "running:",
-      "lead",
-      "folders:",
-      "lead",
-      "room",
-      "seat",
+      "runs",
       "activity:",
-      "other",
+      "idle",
+    ]);
+    // A closed room still shows the member the user has open.
+    expect(shown(build({ ...input, routeKey: key("write") })).slice(2, 6)).toEqual([
+      "rooms:",
+      "covers",
+      "picks",
+      "- write",
+    ]);
+    expect(shown(build({ items: [item("idle")] }))).toEqual(["idle"]);
+  });
+
+  it("never keeps a room that waits, or the open one, behind Show more", () => {
+    const waiting = Array.from({ length: 6 }, (_, index) => room(`w${index}`, [], "waiting"));
+    const rooms = [...waiting, room("idle"), room("open"), room("settled", [], "away")];
+    const listed = ["rooms:", ...waiting.map((row) => row.title), "open"];
+    const input = { rooms, routeKey: key("open-lead") };
+    expect(shown(build(input))).toEqual([...listed, "2 more"]);
+    expect(shown(build({ ...input, showsAllRooms: true }))).toEqual([
+      "rooms:",
+      ...rooms.map((row) => row.title),
+      "less",
+    ]);
+    // A room put away stays there even when there is room for it.
+    expect(shown(build({ rooms: [room("a"), room("b", [], "away")] }))).toEqual([
+      "rooms:",
+      "a",
+      "1 more",
     ]);
   });
 
-  it("ranges from the row used when an open room or group lists the thread again", () => {
-    const rows = visibleThreadRows(
-      build({
-        items: [
-          item("lead"),
-          item("seat"),
-          { kind: "group", key: "group:g", section: "active" } as SidebarListItem,
-          { ...item("member"), group: "g" } as SidebarListItem,
-          item("last"),
-        ],
-        attention: [attention("seat", "waiting"), attention("member", "running")],
-        rooms: [room("lead", ["lead", "seat"], true)],
-      }),
-    );
-    const rowIds = rows.map((row) => row.rowId.replace("local:", ""));
+  it("ranges from the row used when a thread has another", () => {
+    const covers = room("covers", [seat("design"), seat("draw")]);
+    const picks = room("picks", [seat("design")]);
+    const visible = build({
+      items: [
+        { kind: "group", key: "group:g", section: "active" } as SidebarListItem,
+        { ...item("member"), group: "g" } as SidebarListItem,
+        item("last"),
+      ],
+      attention: [attention("asks", "waiting"), attention("member", "running")],
+      rooms: [covers, picks],
+      expandedRoomKeys: new Set([covers.key, picks.key]),
+    });
+    const rows = visibleThreadRows(visible, HELD);
+    const rowIds = ids(visible);
     expect(rowIds).toEqual([
-      "attention:seat",
+      "attention:asks",
+      "room:covers",
+      "seat:covers:design",
+      "seat:covers:draw",
+      "room:picks",
+      "seat:picks:design",
       "attention:member",
-      "lead",
-      "seat",
       "member",
       "last",
     ]);
     const range = (from: string, to: string) =>
       threadKeysBetweenRows(rows, rows[rowIds.indexOf(from)]!.rowId, rows[rowIds.indexOf(to)]!);
-    expect(range("seat", "member")).toEqual([key("seat"), key("member")]);
+    expect(range("seat:covers:design", "seat:covers:draw")).toEqual([key("design"), key("draw")]);
     expect(range("last", "member")).toEqual([key("member"), key("last")]);
-    expect(range("attention:member", "seat")).toEqual([key("member"), key("lead"), key("seat")]);
+    expect(range("attention:member", "seat:picks:design")).toEqual([key("design"), key("member")]);
+    // A member whose thread this client does not hold has nothing to select.
+    expect(
+      visibleThreadRows(visible, new Set([key("draw")])).map((row) => row.threadKey),
+    ).not.toContain(key("design"));
 
     // Opened some other way, such as from the command palette, it starts at the closest row.
     const start = (openedRow: (typeof rows)[number] | null, to: string) =>
-      openThreadRow(rows, { openThreadKey: key("seat"), openedRow, toRowId: key(to) })?.rowId;
-    expect(start(null, "last")).toBe(key("seat"));
-    expect(start(rows[0]!, "last")).toBe(rows[0]!.rowId);
-  });
-
-  it("folds seats under their lead and keeps the open seat there while the room is closed", () => {
-    const items = [item("coder"), item("lead"), item("other"), item("reviewer")];
-    const rooms = (expanded: boolean) => [room("lead", ["lead", "reviewer", "coder"], expanded)];
-    expect(ids(build({ items, rooms: rooms(false) }))).toEqual(["lead", "other"]);
-    expect(ids(build({ items, rooms: rooms(false), routeKey: key("coder") }))).toEqual([
-      "lead",
-      "coder",
-      "other",
-    ]);
-    expect(ids(build({ items, rooms: rooms(true) }))).toEqual([
-      "lead",
-      "reviewer",
-      "coder",
-      "other",
-    ]);
-  });
-
-  it("never loses a seat whose lead has no row", () => {
-    const hiddenLead: SidebarListItem = {
-      kind: "thread",
-      key: key("lead"),
-      section: "active",
-      group: "g",
-      hidden: true,
-    };
-    const items = [hiddenLead, item("seat")];
-    const rooms = [room("lead", ["seat"], true)];
-    // The lead is in a shelf that is closed.
-    expect(ids(build({ items: [item("seat")], rooms }))).toEqual(["seat"]);
-    // The lead is in a closed thread group: only the open seat needs a row.
-    expect(ids(build({ items, rooms }))).toEqual([]);
-    expect(ids(build({ items, rooms, routeKey: key("seat") }))).toEqual(["seat"]);
-    // A lead that sits in another listed room keeps its own seats flat.
-    expect(
-      ids(
-        build({
-          items: [item("lead"), item("seat"), item("nested")],
-          rooms: [room("lead", ["seat"], true), room("seat", ["nested"], true)],
-        }),
-      ),
-    ).toEqual(["lead", "seat", "nested"]);
+      openThreadRow(rows, { openThreadKey: key("member"), openedRow, toRowId: key(to) })?.rowId;
+    expect(start(null, "last")).toBe(key("member"));
+    const top = rows[rowIds.indexOf("attention:member")]!;
+    expect(start(top, "last")).toBe(top.rowId);
   });
 });

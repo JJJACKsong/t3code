@@ -2,10 +2,10 @@ import {
   homeRequest,
   projectHomeOverview,
   type HomeEnvironment,
+  type HomeOverview,
   type HomeRequestKind,
-  type HomeWaitingEntry,
 } from "@t3tools/client-runtime/home-overview";
-import { projectRoomCards, roomCardSeats } from "@t3tools/client-runtime/room-inbox";
+import { roomCardSeats, type RoomCard } from "@t3tools/client-runtime/room-inbox";
 import {
   filterThreadOrigin,
   resolveThreadWorkingStartedAt,
@@ -16,8 +16,6 @@ import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/th
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProjectRoomSummary } from "@t3tools/contracts/room";
 
 import { resolveThreadLastVisitedAt, threadShellKey, type SidebarSection } from "../Sidebar.logic";
 
@@ -30,10 +28,6 @@ export interface SidebarAttentionRow {
   /** When it started asking, running, or finished. */
   readonly atMs: number | null;
   readonly failed: boolean;
-  /** The room and seat a member's row is named after. */
-  readonly roomTitle: string | null;
-  /** The room chat to open for a seat whose thread this client does not hold. */
-  readonly roomChat: ScopedThreadRef | null;
   /** The origin filter hides this thread from every other list. */
   readonly pastOriginFilter: boolean;
 }
@@ -51,13 +45,18 @@ export interface SidebarAttention {
   readonly waitingEnvironmentIds: ReadonlySet<EnvironmentId>;
   /** Threads of the rows past the origin filter, which the sidebar's own lists do not hold. */
   readonly pastFilterThreadByKey: ReadonlyMap<string, EnvironmentThreadShell>;
+  /** What the rows were read from, with room members and every machine. */
+  readonly overview: Pick<HomeOverview, "waiting" | "running" | "finished">;
+  /** Threads the origin filter lets through. */
+  readonly withinFilter: ReadonlySet<string>;
 }
 
 const isoToMs = (iso: string | null) => (iso === null ? null : Date.parse(iso));
 
 /**
  * The shared overview, as the rows above the sidebar's lists. What waits on the user is listed
- * whoever started it; the origin filter covers the rest.
+ * whoever started it; the origin filter covers the rest. Members of `roomCards` take part in the
+ * overview but have no row here: their rooms show them.
  */
 export function projectSidebarAttention(input: {
   readonly allThreads: readonly EnvironmentThreadShell[];
@@ -66,7 +65,8 @@ export function projectSidebarAttention(input: {
   readonly delegatedUnderParent: ReadonlySet<string>;
   /** The open thread, once listed past the origin filter: it keeps a row until the user leaves. */
   readonly openPastFilterKey: string | null;
-  readonly roomsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>;
+  /** Rooms in the project scope, on every machine. */
+  readonly roomCards: readonly RoomCard[];
   readonly environments: readonly HomeEnvironment[];
   readonly environmentId: EnvironmentId | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
@@ -78,25 +78,26 @@ export function projectSidebarAttention(input: {
   const withinFilter = new Set(
     filterThreadOrigin(input.allThreads, input.origin).map(threadShellKey),
   );
+  const seats = input.roomCards.flatMap(roomCardSeats);
+  const seatKeys = new Set(seats.map((seat) => seat.key));
+  const seatThreads = new Map(
+    seats.flatMap((seat) => (seat.thread === null ? [] : [[seat.key, seat.thread] as const])),
+  );
+  const withLaunch = (thread: EnvironmentThreadShell) =>
+    input.launchingThreadKeys.includes(threadShellKey(thread)) ? asLaunchingThread(thread) : thread;
   const threads = filterVisibleThreadListThreads(
     input.allThreads.filter((thread) => {
       const key = threadShellKey(thread);
-      return withinFilter.has(key) || key === openPastFilterKey || homeRequest(thread) !== null;
+      return (
+        !seatKeys.has(key) &&
+        (withinFilter.has(key) || key === openPastFilterKey || homeRequest(thread) !== null)
+      );
     }),
     { scopedProjectKeys, delegatedUnderParent: input.delegatedUnderParent },
-  ).map((thread) =>
-    input.launchingThreadKeys.includes(threadShellKey(thread)) ? asLaunchingThread(thread) : thread,
-  );
-  const rooms = projectRoomCards({
-    roomsByEnvironment: input.roomsByEnvironment,
-    threads: input.allThreads,
-    projectTitleByKey: new Map(),
-  }).filter(
-    (card) =>
-      scopedProjectKeys === null || [...card.projectKeys].some((key) => scopedProjectKeys.has(key)),
-  );
+  ).map(withLaunch);
+  // Read for every machine: a room on the chosen one can have members elsewhere.
   const overview = projectHomeOverview({
-    threads: threads.map((thread) => {
+    threads: [...threads, ...[...seatThreads.values()].map(withLaunch)].map((thread) => {
       const local = input.localVisitedAtByKey[threadShellKey(thread)];
       if (local === undefined) return thread;
       const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, local);
@@ -104,49 +105,33 @@ export function projectSidebarAttention(input: {
         ? thread
         : { ...thread, lastVisitedAt: lastVisitedAt ?? null };
     }),
-    rooms,
+    rooms: input.roomCards,
     environments: input.environments,
-    environmentId: input.environmentId,
+    environmentId: null,
     now: input.now,
   });
-  const roomByKey = new Map(rooms.map((card) => [card.key, card]));
-  const rowOf = (
-    entry: Pick<HomeWaitingEntry, "key" | "thread" | "room">,
-  ): Pick<SidebarAttentionRow, "key" | "roomTitle" | "roomChat" | "pastOriginFilter"> => {
-    const card = entry.room
-      ? roomByKey.get(`${entry.room.environmentId}:${entry.room.roomId}`)
-      : undefined;
-    return {
-      key: entry.key,
-      roomTitle: !entry.room
-        ? null
-        : card?.lead.key === entry.key || !entry.room.seatName
-          ? entry.room.title
-          : `${entry.room.title} · ${entry.room.seatName}`,
-      roomChat:
-        entry.thread === null && card
-          ? { environmentId: card.lead.environmentId, threadId: card.lead.threadId }
-          : null,
-      pastOriginFilter: entry.thread !== null && !withinFilter.has(entry.key),
-    };
-  };
+  const inScope = (environmentId: EnvironmentId) =>
+    input.environmentId === null || environmentId === input.environmentId;
+  const isRow = (entry: { readonly key: string; readonly environmentId: EnvironmentId }) =>
+    !seatKeys.has(entry.key) && inScope(entry.environmentId);
+  const rowOf = (key: string) => ({ key, pastOriginFilter: !withinFilter.has(key) });
   const rows: SidebarAttentionRow[] = [
-    ...overview.waiting.map((entry) => ({
-      ...rowOf(entry),
+    ...overview.waiting.filter(isRow).map((entry) => ({
+      ...rowOf(entry.key),
       group: "waiting" as const,
       request: entry.request,
       atMs: entry.sinceMs,
       failed: false,
     })),
-    ...overview.running.map((entry) => ({
-      ...rowOf(entry),
+    ...overview.running.filter(isRow).map((entry) => ({
+      ...rowOf(entry.key),
       group: "running" as const,
       request: null,
       atMs: entry.startedMs,
       failed: false,
     })),
-    ...overview.finished.map((entry) => ({
-      ...rowOf(entry),
+    ...overview.finished.filter(isRow).map((entry) => ({
+      ...rowOf(entry.key),
       group: "finished" as const,
       request: null,
       atMs: entry.finishedMs,
@@ -158,19 +143,15 @@ export function projectSidebarAttention(input: {
     open !== undefined &&
     openPastFilterKey !== null &&
     !withinFilter.has(openPastFilterKey) &&
-    (input.environmentId === null || open.environmentId === input.environmentId) &&
+    inScope(open.environmentId) &&
     !rows.some((row) => row.key === openPastFilterKey) &&
     open.settledOverride !== "settled" &&
     !effectiveSnoozed(open, { now: input.now })
   ) {
     // Read already, so the overview is done with it, but no list below would show it either.
     const working = isThreadWorking(open);
-    const room = rooms.flatMap((card) => {
-      const seat = roomCardSeats(card).find((member) => member.key === openPastFilterKey);
-      return seat ? [{ ...card, seatName: seat.name }] : [];
-    })[0];
     rows.push({
-      ...rowOf({ key: openPastFilterKey, thread: open, room: room ?? null }),
+      ...rowOf(openPastFilterKey),
       group: working ? "running" : "finished",
       request: null,
       atMs: isoToMs(
@@ -189,8 +170,10 @@ export function projectSidebarAttention(input: {
         return pastFilterKeys.has(key) ? [[key, thread] as const] : [];
       }),
     ),
-    unreachableEnvironmentIds: overview.unreachableEnvironmentIds,
+    unreachableEnvironmentIds: overview.unreachableEnvironmentIds.filter(inScope),
     waitingEnvironmentIds: overview.attentionEnvironmentIds,
+    overview,
+    withinFilter,
   };
 }
 
