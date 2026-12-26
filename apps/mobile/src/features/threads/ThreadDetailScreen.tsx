@@ -257,6 +257,7 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ThreadAskContext } from "./phone/PhonePlanCard";
 import { questionForMessageBox, respondThroughCard, threadAskEntry } from "./phone/askEntry";
+import { ResultCard } from "./phone/ResultCard";
 import { ThreadAsks, useAskPlaceholder } from "./phone/ThreadAsks";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
@@ -1390,6 +1391,14 @@ function ThreadDetailBody(
     phone && !props.draftMode && props.selectedThreadDetailRef !== null
       ? threadAskEntry(props.selectedThread)
       : null;
+  const showsResult =
+    askEntry !== null &&
+    contentReady &&
+    !props.activeThreadBusy &&
+    !props.selectedThread.hasPendingApprovals &&
+    !props.selectedThread.hasPendingUserInput &&
+    !props.selectedThread.hasActionableProposedPlan &&
+    props.selectedThread.latestRun?.status === "completed";
   const panelApproval = askEntry ? null : props.activePendingApproval;
   const panelUserInput = askEntry ? null : props.activePendingUserInput;
   const activeUserInputRequestId = panelUserInput?.requestId ?? null;
@@ -2220,6 +2229,7 @@ function ThreadDetailBody(
               }
             />
           ) : null}
+          {showsResult ? <ResultCard thread={props.selectedThread} /> : null}
         </>
       ) : null,
     worktreeSetup: props.worktreeSetup,
