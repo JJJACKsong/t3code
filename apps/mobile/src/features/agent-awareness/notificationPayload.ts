@@ -116,3 +116,30 @@ export function routeAgentNotificationResponseOnce(input: {
     input.handledResponseIds.add(responseId);
   }
 }
+
+type Group = { leadThreadId: string; room: { id: string; archivedAt: string | null } };
+export async function resolveRoomNotification(
+  path: string,
+  lookup: (environmentId: string, signal: AbortSignal) => Promise<readonly Group[]>,
+) {
+  const match = /^(\/|t3code(?:-dev|-preview)?:\/\/)threads\/([^/?#]+)\/([^/?#]+)$/u.exec(path);
+  if (!match?.[2] || !match[3]) return path;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 1200);
+  try {
+    const threadId = decodeURIComponent(match[3]);
+    const rooms = await Promise.race([
+      lookup(decodeURIComponent(match[2]), abort.signal),
+      new Promise<readonly Group[]>((resolve) =>
+        abort.signal.addEventListener("abort", () => resolve([]), { once: true }),
+      ),
+    ]);
+    const lead = rooms.find((r) => !r.room.archivedAt && r.leadThreadId === threadId);
+    return lead ? match[1] + "rooms/" + match[2] + "/" + encodeURIComponent(lead.room.id) : path;
+  } catch {
+    return path;
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+  }
+}

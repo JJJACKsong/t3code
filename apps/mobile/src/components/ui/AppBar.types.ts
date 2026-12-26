@@ -85,7 +85,8 @@ export interface AppBarProps {
     readonly items: ReadonlyArray<AppBarMenuItem>;
     readonly paneWidth: number;
   };
-  /** Android: replaces the title text, such as the brand title. iOS ignores it. */
+  readonly nativeTitleContent?: boolean;
+  /** Android by default. Opt into a custom native iOS title for interactive content. */
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
   /** Draws the subtitle in the accent color. */

@@ -20,6 +20,15 @@ import { describe, expect, it } from "vite-plus/test";
 import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.ts";
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
+  roomChatKey,
+  roomSeatMode,
+  activeRoomMembers,
+  roomChatPresentation,
+  roomProcessHistoryStep,
+  roomCandidates,
+  roomDestination,
+  roomEchoed,
+  roomStopFailures,
   roomSendAttempt,
   canMarkRoomRead,
   createRoomApprovalGate,
@@ -952,4 +961,119 @@ it("distinguishes consecutive approvals on the same seat", () => {
     key: roomRequestKey(next),
   });
   expect(roomApprovalStatus(next, new Map(), detail)).toBe("pending");
+});
+
+it("isolates room recipients, restores the previous selection and never redirects a stale reply", () => {
+  const lead = { seatId: "lead", environmentId: "a", threadId: "1" };
+  const writer = { seatId: "writer", environmentId: "b", threadId: "1" };
+  const other = { ...writer, seatId: "other" };
+  expect(new Set([roomChatKey("a", "1"), roomChatKey("b", "1"), roomChatKey("a", "2")]).size).toBe(
+    3,
+  );
+  const seats = [lead, writer, other];
+  expect(roomDestination(seats, lead, undefined)).toBe(lead);
+  const selection = { recipient: other };
+  expect(roomDestination(seats, lead, selection)).toBe(other);
+  const reply = { ...selection, reply: writer };
+  expect(roomDestination(seats, lead, reply)).toBe(writer);
+  expect(roomDestination([lead, { ...writer, environmentId: "a" }], lead, reply)).toBeUndefined();
+  expect(roomDestination(seats, lead, { ...reply, reply: undefined })).toBe(other);
+});
+it("excludes members by machine and thread and searches project and machine", () => {
+  const row = {
+    environmentId: "a",
+    threadId: "1",
+    title: "Plan",
+    project: "Studio",
+    machine: "Mac",
+  };
+  const remote = { ...row, environmentId: "b" };
+  for (const q of ["mac", "STUDIO", "plan"])
+    expect(
+      roomCandidates(
+        [
+          row,
+          remote,
+          remote,
+          { ...remote, threadId: "2", parentThreadId: "1" },
+          { ...remote, threadId: "3", archivedAt: NOW },
+        ],
+        [row],
+        q,
+      ),
+    ).toEqual([remote]);
+});
+it("hides an optimistic message only for a new owner echo to the same seat", () => {
+  const entry = makeEntry({ seq: 3, kind: "owner_message", toHandles: ["writer"] });
+  const sent = { after: 2, handle: "writer", text: entry.text };
+  expect(roomEchoed([entry], sent)).toBe(true);
+  expect(roomEchoed([entry], { ...sent, after: 3 })).toBe(false);
+  expect(roomEchoed([entry], { ...sent, handle: "lead" })).toBe(false);
+});
+it("names failed and unconfirmed stops", () => {
+  expect(
+    roomStopFailures([
+      { handle: "a", outcome: "idle" },
+      { handle: "b", outcome: "failed" },
+      { handle: "c", outcome: "unknown" },
+    ]),
+  ).toEqual(["@b", "@c"]);
+});
+
+it("keeps existing local and remote thread modes and excludes other active seats", () => {
+  const root = {
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    worktreePath: null,
+  } as const;
+  expect(roomSeatMode(root)).toBe("local");
+  expect(roomSeatMode({ ...root, interactionMode: "plan" })).toBe("read_only");
+  expect(roomSeatMode({ ...root, worktreePath: "/work" })).toBe("worktree");
+  const remote = EnvironmentId.make("remote");
+  const threadId = ThreadId.make("writer");
+  const group = {
+    ...makeRoomSummary({ leadThreadId: ThreadId.make("lead"), seatThreadIds: [threadId] }),
+    seatThreadRefs: [{ environmentId: remote, threadId }],
+  };
+  const members = activeRoomMembers(new Map([[ENV_ID, [group]]]));
+  expect(members).toContainEqual({ environmentId: remote, threadId });
+  expect(members).not.toContainEqual({ environmentId: ENV_ID, threadId });
+  expect(members).toContainEqual({ environmentId: ENV_ID, threadId: group.leadThreadId });
+});
+it("blocks read receipts while the recipient picker is open", () => {
+  const page = (picker: boolean) =>
+    roomChatPresentation(createRoomApprovalGate(), true, {
+      preview: false,
+      info: false,
+      message: false,
+      picker,
+    });
+  expect(page(true).feed.foreground).toBe(false);
+  expect(page(false).feed.foreground).toBe(true);
+});
+it.each(["feed", "info"] as const)("shares approval locks from %s", async (first) => {
+  const gate = createRoomApprovalGate();
+  const page = (info: boolean) =>
+    roomChatPresentation(gate, true, { preview: false, info, message: false, picker: false });
+  const other = first === "feed" ? "info" : "feed";
+  const submit = (surface: "feed" | "info") =>
+    page(surface === "info")[surface].approvals.submit(
+      approvalRef,
+      RuntimeRequestId.make("req"),
+      "accept",
+      () => "live",
+      async () => ({ _tag: "Success" as const }),
+    );
+  const sent = submit(first);
+  expect(await submit(other)).toBe("busy");
+  await sent;
+  expect(await submit(other)).toBe("sent");
+});
+
+it("loads missing process history and stops when a run cannot be located", () => {
+  const history = { hasMoreHistory: true, gaps: [{ runId: "run", seamItemId: "gap" }] };
+  expect(roomProcessHistoryStep("run", history, 0)).toEqual(history.gaps[0]);
+  expect(roomProcessHistoryStep(null, history, 0)).toBe("earlier");
+  expect(roomProcessHistoryStep(null, history, 1)).toBe("missing");
+  expect(roomProcessHistoryStep("run", { hasMoreHistory: false, gaps: [] }, 1)).toBe("missing");
 });

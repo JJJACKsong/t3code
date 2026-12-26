@@ -1,3 +1,5 @@
+import { roomProcessHistoryStep } from "@t3tools/client-runtime/room-inbox";
+import { useRoomApprovals } from "../rooms/PendingRoomRequestItem";
 import { recordCrashBreadcrumb } from "../../lib/fatalCrashGuard";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
@@ -201,6 +203,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
+  pendingThreadRunJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
 import {
@@ -612,6 +615,7 @@ function ThreadDetailBody(
   );
   const roomDetail = roomSubscription.data?.detail ?? null;
   const archivedRoom = roomSubscription.data?.archivedRoom ?? null;
+  const roomApprovals = useRoomApprovals(roomDetail?.pendingRequests ?? []);
   const roomSeats = roomDetail?.seats ?? [];
   const [roomInboxOpen, setRoomInboxOpen] = useState(false);
   const pendingRoomSend = usePendingRoomSend(props.composerDraftKey);
@@ -1165,9 +1169,34 @@ function ThreadDetailBody(
   const rowsRef = selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+  const processJump = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    pendingThreadRunJump(selectedThreadKey),
+  );
+  const jumpRun = processJump?.runId;
+  const selectRun = useMemo(
+    () => (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) => {
+      for (const { item } of rows)
+        if (
+          item.runId === jumpRun &&
+          (item.type === "assistant_message" || item.type === "user_message")
+        )
+          return item.messageId;
+      return null;
+    },
+    [jumpRun],
+  );
+  const runMessage = useQuietVisibleTurnItemsValue(
+    jumpRun ? props.selectedThreadDetailRef : null,
+    selectRun,
+  );
+  const runEntry = jumpRun
+    ? selectedThreadFeed?.find((e) => e.type === "message" && e.message.runId === jumpRun)
+    : undefined;
+  const explicitMessage = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
+  const jumpMessageId =
+    explicitMessage ?? (runEntry?.type === "message" ? runEntry.message.id : runMessage);
   const selectJumpMessageInRows = useMemo(
     () => (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
       rows.some(({ item }) => {
@@ -1190,8 +1219,31 @@ function ThreadDetailBody(
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
+  const processPages = useRef(0);
+  const missingProcess = useEffectEvent(() => {
+    if (!processJump || pendingThreadRunJump(selectedThreadKey) !== processJump) return;
+    finishThreadMessageJump(selectedThreadKey);
+    Dialog.alert(gt`Could not find that turn. Opened the thread.`);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bound native history requests even when a transport never returns
+  useEffect(() => {
+    processPages.current = 0;
+    if (!processJump) return;
+    const timeout = setTimeout(() => missingProcess(), 15000);
+    return () => clearTimeout(timeout);
+  }, [processJump]);
   const loadEarlierForJump = useEffectEvent(() => {
     if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
+    else if (processJump && historyForJump) {
+      const step = roomProcessHistoryStep(
+        processJump.runId,
+        historyForJump,
+        processPages.current++,
+      );
+      if (step === "missing") missingProcess();
+      else if (step === "earlier") historyForJump.onLoadEarlier();
+      else void historyForJump.onLoadGap(step.seamItemId).catch(() => missingProcess());
+    }
   });
   // A message the feed lacks is above its top, in a gap an earlier jump left, or inside a deferred turn.
   const jumpHistoryUnloaded =
@@ -1201,10 +1253,16 @@ function ThreadDetailBody(
       historyForJump.hasDeferredTurnWork);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
   useEffect(() => {
-    if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
+    if (
+      (!processJump && jumpMessageId === null) ||
+      jumpMessageLoaded ||
+      contentPresentationKind !== "ready"
+    )
+      return;
     if (historyForJump?.loading) return;
     if (!jumpHistoryUnloaded || historyForJump?.error !== null) {
-      finishThreadMessageJump(selectedThreadKey);
+      if (processJump) missingProcess();
+      else finishThreadMessageJump(selectedThreadKey);
       return;
     }
     loadEarlierForJump();
@@ -1213,6 +1271,7 @@ function ThreadDetailBody(
     historyForJump?.error,
     historyForJump?.loading,
     jumpHistoryUnloaded,
+    processJump,
     jumpMessageId,
     jumpMessageLoaded,
     selectedThreadKey,
@@ -2568,6 +2627,7 @@ function ThreadDetailBody(
       ) : null}
       {roomInboxOpen && (roomDetail !== null || archivedRoom !== null) ? (
         <RoomInboxSheet
+          approvals={roomApprovals}
           visible={roomInboxOpen}
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}

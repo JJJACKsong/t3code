@@ -1,3 +1,6 @@
+import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
+import { useNavigation } from "@react-navigation/native";
+import { roomSummariesByEnvironmentAtom } from "../../state/rooms";
 import { useActiveRoomThreadKeys } from "../rooms/useProjectRoomThreadKeys";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import {
@@ -540,6 +543,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { onSelectThread, onOpenThreadPullRequests, onNewThreadInProject, searchQuery } = props;
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
+  const navigation = useNavigation();
+  const rooms = useAtomValue(roomSummariesByEnvironmentAtom);
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
     const messageId = contentOnlyThreadKeys.has(key)
@@ -549,7 +554,21 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
     }
     rememberSearch(searchQuery);
-    onSelectThread(thread);
+    const group = rooms
+      .get(thread.environmentId)
+      ?.find((r) => !r.room.archivedAt && r.leadThreadId === thread.id);
+    if (group && !messageId)
+      navigation.dispatch(
+        selectWorkspaceDetail({
+          name: "RoomChat",
+          params: {
+            environmentId: thread.environmentId,
+            roomId: group.room.id,
+            title: group.room.title,
+          },
+        }),
+      );
+    else onSelectThread(thread);
     openSwipeableRef.current?.close();
   };
   const handleOpenThreadPullRequests = (

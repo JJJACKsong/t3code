@@ -740,7 +740,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: IssueFilterSearchScreen,
       options: SEARCH_SHEET_ROUTE,
     }),
-    RoomChat: createNativeStackScreen({ screen: RoomChatScreen, options: pageRoute() }),
+    RoomChat: createNativeStackScreen({
+      screen: RoomChatScreen,
+      linking: "rooms/:environmentId/:roomId",
+      options: pageRoute(),
+    }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,
       linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },

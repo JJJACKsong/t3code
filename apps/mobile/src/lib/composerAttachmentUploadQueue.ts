@@ -1,3 +1,4 @@
+import { roomChatPrefix } from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
@@ -32,6 +33,10 @@ export function composerDraftEnvironmentId(
   }>,
   draft?: { readonly project?: { readonly environmentId: EnvironmentId } },
 ): EnvironmentId | null {
+  if (draftKey.startsWith('["room",')) {
+    for (const id of environmentIds) if (draftKey.startsWith(roomChatPrefix(id))) return id;
+    return null;
+  }
   if (draftKey.startsWith("pending-task:")) {
     return (
       queuedMessages.find((message) => `pending-task:${message.messageId}` === draftKey)

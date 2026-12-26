@@ -1,3 +1,5 @@
+import { roomChatKey } from "@t3tools/client-runtime/room-inbox";
+import { RoomSeatId } from "@t3tools/contracts/room";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
@@ -208,6 +210,7 @@ import {
   flushComposerDrafts,
   prepareRoomSend,
   sendRoomDraft,
+  setRoomSelection,
   settleRoomSend,
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
@@ -1143,6 +1146,7 @@ describe("mobile composer drafts", () => {
       };
       appAtomRegistry.set(composerDraftsAtom, {
         [key]: { text: "Unsent notes", attachments: [file] },
+        [roomChatKey(environmentId, "group")]: { text: "unsent group", attachments: [file] },
         "direct-environment:thread-1": DRAFT,
         "pending-task:queued-1": { text: "Edited queued task", attachments: [file] },
       });
@@ -1166,11 +1170,18 @@ describe("mobile composer drafts", () => {
       resetComposerDraftsLoadState();
       await waitForComposerDraftsLoaded();
       await restoreCloudComposerDrafts("account-b");
+      expect(getComposerDraftSnapshot(roomChatKey(environmentId, "group")).text).toBe("");
       expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
       expect(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)).toEqual({});
       const enqueue = vi.spyOn(threadOutboxManager, "enqueue").mockResolvedValue();
       onTestFinished(() => enqueue.mockRestore());
       await restoreCloudComposerDrafts("account-a");
+      expect(getComposerDraftSnapshot(roomChatKey(environmentId, "group")).text).toContain(
+        "unsent group",
+      );
+      expect(getComposerDraftSnapshot(roomChatKey(environmentId, "group")).attachments).toEqual([
+        file,
+      ]);
       expect(getComposerDraftSnapshot(key)).toEqual(
         type === "image"
           ? { text: "Unsent notes", attachments: [file] }
@@ -1846,6 +1857,8 @@ describe("mobile composer drafts", () => {
     expect(
       removeComposerDraftsForEnvironment(
         {
+          [roomChatKey(environmentId, "r")]: DRAFT,
+          [roomChatKey(retainedEnvironmentId, "r")]: DRAFT,
           [`${environmentId}:thread-cloud`]: DRAFT,
           "new-task:cloud-draft": cloudDraft,
           [`${retainedEnvironmentId}:thread-local`]: DRAFT,
@@ -1854,9 +1867,39 @@ describe("mobile composer drafts", () => {
         environmentId,
       ),
     ).toEqual({
+      [roomChatKey(retainedEnvironmentId, "r")]: DRAFT,
       [`${retainedEnvironmentId}:thread-local`]: DRAFT,
       "new-task:local-draft": localDraft,
     });
+  });
+
+  it("keeps a direct reply through a timeout and settles after navigation without touching another draft", async () => {
+    const key = roomChatKey("e", "r");
+    const reply = {
+      seatId: RoomSeatId.make("writer"),
+      name: "Writer",
+      quote: "hi",
+      environmentId: "other",
+      threadId: "1",
+    };
+    setRoomSelection(key, { reply, afterSeq: 42 });
+    setComposerDraftText(key, "answer");
+    const timeout = vi.fn(async () => {
+      throw new Error("timeout");
+    });
+    await expect(sendRoomDraft(key, "r", "writer", timeout)).rejects.toThrow("timeout");
+    const saved = decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument()));
+    expect(saved.drafts[key]?.roomSelection).toEqual({ reply, afterSeq: 42 });
+    const first = saved.drafts[key]?.roomSend;
+    expect(first).toMatchObject({ seatId: "writer", text: "> Writer: hi\n\nanswer" });
+    appAtomRegistry.set(composerDraftsAtom, saved.drafts);
+    await sendRoomDraft(key, "r", "writer", async (attempt) => {
+      expect(attempt).toEqual(first);
+      setComposerDraftText("e:1", "private");
+    });
+    expect(getComposerDraftSnapshot(key).text).toBe("");
+    expect(getComposerDraftSnapshot(key).roomSelection).toBeUndefined();
+    expect(getComposerDraftSnapshot("e:1").text).toBe("private");
   });
 
   it("restores an unacknowledged room send from disk before retrying", async () => {
