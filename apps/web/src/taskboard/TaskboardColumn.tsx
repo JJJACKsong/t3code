@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskboardActiveStatus, TaskboardTask } from "@t3tools/contracts/taskboard";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { T, useGT } from "gt-react";
 import { CircleDotIcon, PauseCircleIcon, PlayCircleIcon, PlusIcon } from "lucide-react";
 import { memo, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
@@ -13,6 +14,7 @@ import { resolveShiftBeforeTaskId } from "./taskboard.logic";
 
 interface TaskboardColumnProps {
   readonly status: typeof TaskboardActiveStatus.Type;
+  readonly taskThreads?: ReadonlyMap<string, EnvironmentThreadShell | null>;
   readonly tasks: ReadonlyArray<TaskboardTask>;
   readonly repos?: ReadonlyArray<string>;
   readonly canvasTitleById: ReadonlyMap<number, string>;
@@ -61,6 +63,7 @@ interface TaskboardColumnProps {
 export const TaskboardColumn = memo(function TaskboardColumn({
   status,
   tasks,
+  taskThreads,
   repos = [],
   canvasTitleById,
   onOpenCanvas,
@@ -273,6 +276,7 @@ export const TaskboardColumn = memo(function TaskboardColumn({
               onQuickAction={onQuickAction}
               key={task.id}
               task={task}
+              shell={taskThreads?.get(task.currentThreadId.trim()) ?? null}
               environmentId={environmentId}
               isDragging={draggingTaskId === task.id}
               isDropBefore={isDropTarget && dropBeforeTaskId === task.id}

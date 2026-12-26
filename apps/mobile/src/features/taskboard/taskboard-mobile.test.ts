@@ -12,6 +12,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { MessageResolver } from "../../i18n/messages";
 import {
+  indexTaskThreads,
   mergeTaskboardEnvironmentOptions,
   resolveActiveTaskboardEnvironment,
 } from "@t3tools/client-runtime/taskboard";
@@ -344,27 +345,60 @@ describe("taskboard-mobile pure logic", () => {
     });
   });
 
+  const makeShell = (overrides: Partial<EnvironmentThreadShell>): EnvironmentThreadShell =>
+    ({
+      environmentId: EnvironmentId.make("env-1"),
+      id: ThreadId.make("t-1"),
+      projectId: ProjectId.make("p-1"),
+      title: "Thread",
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      pendingSubagentRequest: null,
+      pendingGuestMessageCount: 0,
+      pendingBackgroundTasks: [],
+      runningSubagentCount: 0,
+      latestRun: null,
+      runtime: null,
+      lastVisitedAt: null,
+      source: {},
+      ...overrides,
+    }) as EnvironmentThreadShell;
+
+  it("prioritizes only unambiguous pending questions and restores board order on resolution", () => {
+    const tasks = [
+      makeTask({ id: 1, status: "todo", sortOrder: 1 }),
+      makeTask({ id: 2, status: "todo", sortOrder: 2, currentThreadId: "t-1" }),
+    ];
+    const order = (...shells: EnvironmentThreadShell[]) => {
+      const index = indexTaskThreads(shells);
+      return buildMobileTaskboardSections(tasks, {
+        nowMs: 0,
+        resolve: mockResolve,
+        lookupThreadShell: (id) => index.get(id) ?? null,
+      }).todo.map(({ task, live }) => [task.id, live.visualState]);
+    };
+    const ordinary = [
+      [1, "todo"],
+      [2, "todo"],
+    ];
+    const pending = makeShell({ hasPendingUserInput: true });
+    expect(order()).toEqual(ordinary);
+    expect(order(pending)).toEqual([
+      [2, "input"],
+      [1, "todo"],
+    ]);
+    expect(order(makeShell({ hasPendingApprovals: true }))).toEqual([
+      [2, "approval"],
+      [1, "todo"],
+    ]);
+    expect(order(makeShell({}))).toEqual(ordinary);
+    expect(order(pending, makeShell({ environmentId: EnvironmentId.make("env-2") }))).toEqual(
+      ordinary,
+    );
+  });
+
   it("derives live task state, keeps grouped counts self-consistent, and handles row interactions", () => {
     const nowMs = Date.parse("2026-12-22T12:00:00.000Z");
-    const makeShell = (overrides: Partial<EnvironmentThreadShell>): EnvironmentThreadShell =>
-      ({
-        environmentId: EnvironmentId.make("env-1"),
-        id: ThreadId.make("t-1"),
-        projectId: ProjectId.make("p-1"),
-        title: "Thread",
-        hasPendingApprovals: false,
-        hasPendingUserInput: false,
-        pendingSubagentRequest: null,
-        pendingGuestMessageCount: 0,
-        pendingBackgroundTasks: [],
-        runningSubagentCount: 0,
-        latestRun: null,
-        runtime: null,
-        lastVisitedAt: null,
-        source: {},
-        ...overrides,
-      }) as EnvironmentThreadShell;
-
     const approvalTask = makeTask({
       id: 1,
       status: "doing",

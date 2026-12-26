@@ -55,6 +55,8 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { isElectron } from "~/env";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { cn } from "~/lib/utils";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
+import { environmentThreadShells } from "~/state/threads";
 import { useProjects } from "~/state/entities";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environments";
@@ -67,6 +69,9 @@ import { TaskboardDoneDrawer } from "./TaskboardDoneDrawer";
 import { TaskboardOverviewStrip } from "./TaskboardOverviewStrip";
 import { boardSearchForView, type BoardViewMode } from "./boardSearch";
 import {
+  indexTaskThreads,
+  taskWaitingForUser,
+  compareTaskAttention,
   mergeTaskboardEnvironmentOptions,
   parseQuickEntryInput,
   resolveActiveTaskboardEnvironment,
@@ -77,6 +82,8 @@ import { TaskboardSendToAgentDialog } from "./TaskboardSendToAgentDialog";
 import { useNavigateToTaskThread } from "./useLaunchTaskThread";
 import { useTaskMove } from "./useTaskMove";
 import { useTaskQuickAction } from "./useTaskQuickAction";
+
+const boardShells = quietThreadShellList(environmentThreadShells.threadShellsAtom);
 
 const LazyCanvasWorkspace = lazy(() =>
   import("../canvas/CanvasWorkspace").then((mod) => ({ default: mod.CanvasWorkspace })),
@@ -102,6 +109,7 @@ export function TaskboardPage() {
   const search = useSearch({ from: "/_chat/board" });
   const activeView: BoardViewMode = search.view === "canvas" ? "canvas" : "board";
   const projects = useProjects();
+  const taskThreads = indexTaskThreads(useAtomValue(boardShells));
   const { environments } = useEnvironments();
   const connectedIds = useConnectedEnvironmentIds();
   const defaultEnvironmentId = useDefaultTaskboardEnvironmentId();
@@ -347,8 +355,10 @@ export function TaskboardPage() {
       else if (task.status === "doing") doingTasks.push(task);
       else if (task.status === "parked") parkedTasks.push(task);
     }
+    const waiting = (task: TaskboardTask) =>
+      taskWaitingForUser(taskThreads.get(task.currentThreadId.trim()));
     const compareActive = (a: TaskboardTask, b: TaskboardTask) =>
-      a.sortOrder - b.sortOrder || a.id - b.id;
+      compareTaskAttention(waiting(a), waiting(b)) || a.sortOrder - b.sortOrder || a.id - b.id;
     todoTasks.sort(compareActive);
     doingTasks.sort(compareActive);
     parkedTasks.sort(compareActive);
@@ -869,6 +879,7 @@ export function TaskboardPage() {
                         onQuickAction={handleQuickAction}
                         status={status}
                         tasks={tasksByStatus[status]}
+                        taskThreads={taskThreads}
                         environmentId={activeTarget.environmentId}
                         draggingTaskId={draggingTaskId}
                         dropTargetStatus={dropTargetStatus}

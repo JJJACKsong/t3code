@@ -11,6 +11,9 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "../state/runtime.ts";
 export {
+  indexTaskThreads,
+  taskWaitingForUser,
+  compareTaskAttention,
   type QuickEntryParseResult,
   parseMobileQuickEntry,
   parseQuickEntryInput,

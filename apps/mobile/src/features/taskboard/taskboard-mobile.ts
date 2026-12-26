@@ -1,4 +1,6 @@
 import {
+  taskWaitingForUser,
+  compareTaskAttention,
   isStaleDoingTask,
   type TaskboardEnvironmentOption,
 } from "@t3tools/client-runtime/taskboard";
@@ -311,6 +313,18 @@ export function resolveMobileTaskLiveState(
   nowMs: number,
   resolve: MessageResolver,
 ): MobileTaskLiveState {
+  const waiting =
+    task.status !== "done" && task.currentThreadId.trim() ? taskWaitingForUser(threadShell) : null;
+  if (waiting) {
+    return {
+      visualState: waiting,
+      needsAttention: true,
+      hasLiveThread: true,
+      elapsedLabel: null,
+      subagentCount: threadShell?.runningSubagentCount ?? 0,
+      threadStatus: waiting,
+    };
+  }
   if (task.status === "todo") {
     return {
       visualState: "todo",
@@ -342,8 +356,6 @@ export function resolveMobileTaskLiveState(
     const subagentCount = liveShell.runningSubagentCount ?? 0;
 
     if (
-      threadStatus === "approval" ||
-      threadStatus === "input" ||
       threadStatus === "action" ||
       threadStatus === "request" ||
       threadStatus === "failed" ||
@@ -491,10 +503,7 @@ export function buildMobileTaskboardSections(
     if (!matchesTaskSearchQuery(task, query)) continue;
 
     const trimmedThreadId = task.currentThreadId.trim();
-    const shell =
-      task.status === "doing" && trimmedThreadId.length > 0
-        ? input.lookupThreadShell(trimmedThreadId)
-        : null;
+    const shell = trimmedThreadId.length > 0 ? input.lookupThreadShell(trimmedThreadId) : null;
     const live = resolveMobileTaskLiveState(task, shell, input.nowMs, input.resolve);
     const entry: MobileTaskRowEntry = { task, live };
 
@@ -508,17 +517,22 @@ export function buildMobileTaskboardSections(
     }
   }
 
+  const byAttention = (a: MobileTaskRowEntry, b: MobileTaskRowEntry) =>
+    compareTaskAttention(a.live.visualState, b.live.visualState);
   const bySortOrder = (a: MobileTaskRowEntry, b: MobileTaskRowEntry) =>
     a.task.sortOrder - b.task.sortOrder || a.task.id - b.task.id;
 
   attention.sort(
     (a, b) =>
+      byAttention(a, b) ||
       attentionUrgencyRank(a.live.visualState) - attentionUrgencyRank(b.live.visualState) ||
       bySortOrder(a, b),
   );
   doing.sort(bySortOrder);
-  todo.sort(bySortOrder);
-  parked.sort(bySortOrder);
+  const byPriority = (a: MobileTaskRowEntry, b: MobileTaskRowEntry) =>
+    byAttention(a, b) || bySortOrder(a, b);
+  todo.sort(byPriority);
+  parked.sort(byPriority);
 
   return {
     attention,

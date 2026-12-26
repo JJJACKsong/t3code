@@ -11,6 +11,34 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import * as DateTime from "effect/DateTime";
 import { msg, type M } from "gt-i18n";
 import type { EnvironmentProject } from "../state/shell.ts";
+import { resolveThreadRequest, type ThreadListStatusInput } from "../state/threadStatus.ts";
+
+export function indexTaskThreads<T extends { readonly id: string; readonly environmentId: string }>(
+  shells: readonly T[],
+) {
+  const index = new Map<string, T | null>();
+  for (const shell of shells) {
+    const previous = index.get(shell.id);
+    index.set(
+      shell.id,
+      previous === undefined || previous?.environmentId === shell.environmentId ? shell : null,
+    );
+  }
+  return index;
+}
+
+export function taskWaitingForUser(shell: ThreadListStatusInput | null | undefined) {
+  const request = shell && resolveThreadRequest(shell);
+  return isUserRequest(request) ? request : null;
+}
+
+function isUserRequest(status: string | null | undefined) {
+  return status === "approval" || status === "input";
+}
+
+export function compareTaskAttention(a: string | null, b: string | null) {
+  return Number(isUserRequest(b)) - Number(isUserRequest(a));
+}
 
 function basenameOfWorkspacePath(path: string): string {
   const normalized = path.replace(/[\\/]+$/u, "");
