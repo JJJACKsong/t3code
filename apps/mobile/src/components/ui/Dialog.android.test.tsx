@@ -8,12 +8,21 @@ const renderedClicks = vi.hoisted(() => [] as Array<() => void>);
 
 vi.mock("@expo/ui/jetpack-compose", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
+  const Dialog = (props: {
+    readonly children?: ReactNode;
+    readonly onDismissRequest?: () => void;
+  }) => (
+    <div>
+      <button aria-label="outside" onClick={props.onDismissRequest} />
+      {props.children}
+    </div>
+  );
   const Button = (props: { readonly children?: ReactNode; readonly onClick?: () => void }) => {
     if (props.onClick) renderedClicks.push(props.onClick);
     return <button onClick={props.onClick}>{props.children}</button>;
   };
   return {
-    AlertDialog: Object.assign(Slot, {
+    AlertDialog: Object.assign(Dialog, {
       Title: Slot,
       Text: Slot,
       DismissButton: Slot,
@@ -71,4 +80,31 @@ it("keeps presenting dialogs after an older root's Host unmounts", () => {
   act(() => Dialog.alert("Saved", undefined, [{ text: "OK" }]));
 
   expect(current.container.textContent).toContain("Saved");
+});
+
+it("tells a dialog that was closed without a choice from one that was turned down", () => {
+  const { container } = mountHost();
+  const heard: string[] = [];
+  const ask = () =>
+    act(() =>
+      Dialog.confirm({
+        title: "Save this key privately?",
+        cancelText: "Paste as text",
+        confirmText: "Save privately",
+        onConfirm: () => heard.push("confirm"),
+        onCancel: () => heard.push("cancel"),
+        onDismiss: () => heard.push("dismiss"),
+      }),
+    );
+  const press = (label: string) =>
+    act(() =>
+      [...container.querySelectorAll("button")]
+        .find((item) => (item.textContent || item.ariaLabel) === label)!
+        .click(),
+    );
+  ask();
+  press("outside");
+  ask();
+  press("Paste as text");
+  expect(heard).toEqual(["dismiss", "cancel"]);
 });

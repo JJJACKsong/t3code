@@ -61,6 +61,7 @@ function submitRequest(dialog: DialogRequest) {
 
 function closeUnanswered(dialog: DialogRequest) {
   if (dialog.kind === "alert") dialog.request.options?.onDismiss?.();
+  else if (dialog.kind === "confirm" && dialog.request.onDismiss) dialog.request.onDismiss();
   else dialog.request.onCancel?.();
 }
 
@@ -111,9 +112,14 @@ export function Host() {
   const m = useMessages();
   const presented = useSyncExternalStore(subscribe, getPresented, getPresented);
 
-  const handleCancel = () => {
+  const handleDismiss = () => {
     if (!presented || !dismiss(presented.id)) return;
     closeUnanswered(presented);
+  };
+
+  const handleCancel = () => {
+    if (!presented || presented.kind === "alert" || !dismiss(presented.id)) return;
+    presented.request.onCancel?.();
   };
 
   const handleConfirm = (nativeInputValue?: string) => {
@@ -150,6 +156,7 @@ export function Host() {
           action.onPress?.();
         }}
         onCancel={handleCancel}
+        onDismiss={handleDismiss}
         onConfirm={handleConfirm}
       />
     );
@@ -164,6 +171,7 @@ export function Host() {
       }
       inputPlaceholder={presented.kind === "text-input" ? presented.request.placeholder : undefined}
       onCancel={handleCancel}
+      onDismiss={handleDismiss}
       onConfirm={handleConfirm}
     />
   ) : null;
@@ -227,7 +235,7 @@ function DialogPresentation(props: DialogPresentationProps) {
   return (
     <NativeThemeHost ignoreSafeAreaKeyboardInsets style={{ height: 0, width: 0 }}>
       <AlertDialog
-        onDismissRequest={props.onCancel}
+        onDismissRequest={props.onDismiss}
         properties={{
           dismissOnBackPress: props.dismissable ?? true,
           dismissOnClickOutside: props.dismissable ?? true,
@@ -324,5 +332,6 @@ interface DialogPresentationProps {
   readonly inputInitialValue?: string;
   readonly inputPlaceholder?: string;
   readonly onCancel: () => void;
+  readonly onDismiss: () => void;
   readonly onConfirm: (inputValue?: string) => void;
 }

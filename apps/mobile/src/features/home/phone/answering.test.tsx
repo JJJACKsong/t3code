@@ -16,7 +16,14 @@ import { expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   startsPlans: false,
   flow: {} as Record<string, unknown>,
-  confirm: vi.fn<(request: { onConfirm: () => void; onCancel: () => void }) => void>(),
+  confirm:
+    vi.fn<
+      (request: {
+        readonly onConfirm: () => void;
+        readonly onCancel: () => void;
+        readonly onDismiss: () => void;
+      }) => void
+    >(),
   storeKey: vi.fn(async (_input: unknown) => ({
     _tag: "Success",
     value: { file: "/private/key" },
@@ -580,8 +587,12 @@ it("asks about a pasted key before the reply holds it", async () => {
   expect(mocks.storeKey.mock.calls).toMatchObject([[{ input: { threadId: "lead", value: key } }]]);
   expect(page.container.querySelector("textarea")!.value).toMatch(/^log in with GITHUB_TOKEN \(/);
   expect(written.join()).not.toContain(key);
-  // The user may still want it in the text.
   await page.type("");
+  await page.type(key);
+  await act(async () => mocks.confirm.mock.lastCall![0].onDismiss());
+  expect(page.container.querySelector("textarea")!.value).toBe("");
+  expect(written.join()).not.toContain(key);
+  // The user may still want it in the text.
   await page.type(key);
   expect(page.container.querySelector("textarea")!.value).toBe("");
   await act(async () => mocks.confirm.mock.lastCall![0].onCancel());

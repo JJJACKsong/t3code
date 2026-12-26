@@ -151,6 +151,8 @@ export function useSecurePastedKeys(input: {
         if (input.asksFirst)
           insertComposerDraftText(input.draftKey, next.slice(paste.start, paste.end), target);
       },
+      // A dialog closed without a choice leaves the draft as if nothing was pasted.
+      ...(input.asksFirst ? { onDismiss: done } : {}),
       onConfirm: () => void secure(paste, target).finally(done),
     });
     return true;

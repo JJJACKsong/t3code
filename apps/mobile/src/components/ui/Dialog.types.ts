@@ -6,6 +6,8 @@ export type ConfirmDialogRequest = {
   readonly destructive?: boolean;
   readonly onConfirm: () => void;
   readonly onCancel?: () => void;
+  /** Android: closed without a choice, by going back or a tap beside it. Counts as cancel when absent. */
+  readonly onDismiss?: () => void;
 };
 
 export type TextInputDialogRequest = {
