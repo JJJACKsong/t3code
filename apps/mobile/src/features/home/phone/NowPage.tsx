@@ -83,7 +83,7 @@ export function NowPage(props: NowPageProps) {
 
 function NowContent(props: NowPageProps) {
   const gt = useGT();
-  const { arrival, overview, requests, results, unsent } = props;
+  const { arrival, overview, requests, results } = props;
   const [limits, setLimits] = useState({
     waiting: PAGE_ROWS,
     running: PAGE_ROWS,
@@ -95,9 +95,11 @@ function NowContent(props: NowPageProps) {
   const others = overview.waiting.filter((entry) => !cardKeys.has(entry.key));
   const rest = others.slice(0, limits.waiting);
   const hiddenWaiting = others.length - rest.length;
+  const unsent = props.unsent.slice(0, limits.running);
   const running = overview.running.slice(0, limits.running);
   const shownResults = results.slice(0, limits.results);
-  const hiddenRunning = overview.running.length - running.length;
+  const hiddenRunning =
+    props.unsent.length + overview.running.length - unsent.length - running.length;
   const hiddenResults = results.length - shownResults.length;
   const runningFrom = 1 + cards.length + rest.length;
   const resultsFrom = runningFrom + 1 + unsent.length + running.length;

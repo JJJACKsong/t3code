@@ -506,14 +506,16 @@ export function homeResultSeenAt(thread: EnvironmentThreadShell): string {
     : thread.updatedAt;
 }
 
-/** Whether a room member asks for something the user did not put off. Its tone leaves out plans. */
-export function seatNeedsUser(seat: RoomCardSeat, now: string): boolean {
-  const { thread } = seat;
-  if (thread === null) return seat.tone === "attention";
+/** Whether a thread asks for something the user did not put off. */
+function threadNeedsUser(thread: EnvironmentThreadShell, now: string): boolean {
   if (effectiveSnoozed(thread, { now })) return false;
   const request = homeRequest(thread);
   return request !== null && !(request === "plan" && thread.settledOverride === "settled");
 }
+
+/** Whether a room member asks for something the user did not put off. Its tone leaves out plans. */
+export const seatNeedsUser = (seat: RoomCardSeat, now: string): boolean =>
+  seat.thread === null ? seat.tone === "attention" : threadNeedsUser(seat.thread, now);
 
 const roomNeedsUser = (card: RoomCard, now: string): boolean =>
   roomCardSeats(card).some((seat) => seatNeedsUser(seat, now));
@@ -541,7 +543,7 @@ export function mergeHomeConversations<
     })),
     ...items.map((item) => ({
       conversation: { type: "threads" as const, item },
-      rank: item.threads.some((thread) => homeRequest(thread) !== null) ? 0 : item.pinned ? 1 : 2,
+      rank: item.threads.some((thread) => threadNeedsUser(thread, now)) ? 0 : item.pinned ? 1 : 2,
       activityMs: Math.max(
         0,
         ...item.threads.map(

@@ -447,6 +447,24 @@ it("puts a room on top while a member's plan waits, until the user puts it away"
   );
 });
 
+it("keeps a member put off for later off the top until it asks something new", () => {
+  const recent = thread("recent", { latestUserMessageAt: at(9) });
+  const first = (asks: Partial<EnvironmentThreadShell>) => {
+    const member = thread("member", {
+      latestUserMessageAt: at(1),
+      snoozedAt: at(5),
+      snoozedUntil: "2026-01-03T09:00:00.000Z",
+      ...asks,
+    });
+    const items = [recent, member].map((item) => ({ threads: [item], pinned: false }));
+    const [top] = mergeHomeConversations([], items, NOW);
+    return top?.type === "threads" ? top.item.threads[0]?.id : null;
+  };
+  expect(first({ hasPendingUserInput: true, pendingUserInputAt: at(3) })).toBe("recent");
+  expect(first({ hasPendingUserInput: true, pendingUserInputAt: at(7) })).toBe("member");
+  expect(first({ hasPendingApprovals: true })).toBe("member");
+});
+
 it("reads the first line that says something out of a message", () => {
   expect(messageHeadline("\n---\n## **Done**: see [the PR](https://x.y/1)\nmore")).toBe(
     "Done: see the PR",

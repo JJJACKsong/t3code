@@ -12,6 +12,7 @@ import {
   retryAfterRoomMismatch,
 } from "@t3tools/client-runtime/room-inbox";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { textAddedSince } from "@t3tools/client-runtime/state/thread-requests";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
@@ -2417,7 +2418,7 @@ export function clearComposerDraftContent(
 export function keepComposerDraftAdditions(draftKey: string, sent: ComposerDraft): boolean {
   const draft = getComposerDraftSnapshot(draftKey);
   const continued = draft.text.startsWith(sent.text);
-  const text = continued ? draft.text.slice(sent.text.length).trimStart() : draft.text;
+  const text = textAddedSince(sent.text, draft.text);
   const sentIds = new Set(sent.attachments.map((attachment) => attachment.id));
   const attachments = continued
     ? draft.attachments.filter((attachment) => !sentIds.has(attachment.id))

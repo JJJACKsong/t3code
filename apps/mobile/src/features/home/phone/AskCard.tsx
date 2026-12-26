@@ -103,7 +103,7 @@ export function AskCard(props: AskCardProps) {
   const elsewhere = environmentId !== entry.environmentId;
   const who = useWaitingLine(
     child === null ? entryName(entry) : child.title,
-    props.showsMachine || elsewhere ? machine : null,
+    props.showsMachine && !elsewhere ? machine : null,
     child !== null && request?.kind === "approval"
       ? Date.parse(request.approval.createdAt)
       : entry.sinceMs,
@@ -145,6 +145,11 @@ export function AskCard(props: AskCardProps) {
         <PhoneText size={13} numberOfLines={2} color={colors.onAccent} style={{ opacity: 0.85 }}>
           {who}
         </PhoneText>
+        {elsewhere ? (
+          <PhoneText size={13} weight="bold" color={colors.onAccent}>
+            {gt`Runs on ${{ machine }}`}
+          </PhoneText>
+        ) : null}
         {child === null ? null : (
           <PhoneText size={13} numberOfLines={2} color={colors.onAccent} style={{ opacity: 0.85 }}>
             {elsewhere

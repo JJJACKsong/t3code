@@ -50,6 +50,7 @@ import {
   collectAnsweredRequestDrafts,
   userInputDraftsByRequestKeyAtom,
 } from "../../../state/use-selected-thread-requests";
+import { useAtomValueWhileVisible } from "../home-route-visibility";
 
 /** Requests answerable on the page. Each keeps its thread loaded, so the rest only open theirs. */
 const ANSWERABLE = 3;
@@ -114,6 +115,13 @@ const homeRequestsAtom = Atom.family((key: string) => {
   ).pipe(Atom.withLabel("mobile:home-requests"));
 });
 
+const requestsOf = (entries: ReadonlyArray<HomeWaitingEntry>) =>
+  homeRequestsAtom(
+    JSON.stringify(
+      entries.map((entry) => [entry.environmentId, entry.threadId, entry.request === "plan"]),
+    ),
+  );
+
 function availability(request: HomeActiveRequest): RequestAvailability {
   const { thread } = request;
   const read = appAtomRegistry;
@@ -150,6 +158,8 @@ function availability(request: HomeActiveRequest): RequestAvailability {
 export function useHomeRequests(
   overview: HomeOverview,
   options: {
+    /** While Home is covered the cards keep what they showed, without following their threads. */
+    readonly visible: boolean;
     /** While false nothing new loads, and answers on their way still count. */
     readonly shown: boolean;
     readonly settleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -165,19 +175,14 @@ export function useHomeRequests(
 
   const answeredEntries = new Set([...answers.values()].map((answer) => answer.entryKey));
   const loadable = overview.waiting.filter((entry) => entry.thread !== null);
-  const loading = [
-    ...loadable.filter((entry) => answeredEntries.has(entry.key)),
-    ...(options.shown
-      ? loadable.filter((entry) => !answeredEntries.has(entry.key)).slice(0, ANSWERABLE)
-      : []),
-  ];
-  const threads = useAtomValue(
-    homeRequestsAtom(
-      JSON.stringify(
-        loading.map((entry) => [entry.environmentId, entry.threadId, entry.request === "plan"]),
-      ),
-    ),
-  );
+  const answered = loadable.filter((entry) => answeredEntries.has(entry.key));
+  const open = options.shown
+    ? loadable.filter((entry) => !answeredEntries.has(entry.key)).slice(0, ANSWERABLE)
+    : [];
+  // An answer has to be seen landing, wherever the user went meanwhile.
+  const answeredThreads = useAtomValue(requestsOf(answered));
+  const openThreads = useAtomValueWhileVisible(requestsOf(open), options.visible);
+  const threads = new Map([...openThreads, ...answeredThreads]);
   const states = useSyncExternalStore(gate.subscribe, gate.snapshot);
 
   const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval, {
@@ -335,7 +340,7 @@ export function useHomeRequests(
   };
 
   const known = new Map(
-    loading.flatMap((entry): ReadonlyArray<readonly [string, HomeEntryRequests]> => {
+    [...answered, ...open].flatMap((entry): ReadonlyArray<readonly [string, HomeEntryRequests]> => {
       const thread = threads.get(entry.key);
       return thread && entry.thread
         ? [

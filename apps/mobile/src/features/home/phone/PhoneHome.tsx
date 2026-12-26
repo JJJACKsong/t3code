@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/home-overview";
 import type { RoomCard } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, View, type TextInputInstance } from "react-native";
@@ -119,6 +120,7 @@ export function PhoneHome() {
   const environmentId = source.selectedEnvironmentId;
   const { overview: live, environments, nowMs } = useHomeOverview(visible, environmentId);
   const requests = useHomeRequests(live, {
+    visible,
     shown: page.name === "now",
     settleThread: source.actions.settleThread,
   });
@@ -232,14 +234,13 @@ export function PhoneHome() {
       },
     });
   };
+  const openAsking = ({ environmentId, threadId }: ScopedThreadRef) =>
+    source.openThread({ environmentId: String(environmentId), threadId: String(threadId) });
   // A card names its room, a row names its thread; each opens what it names.
   const open = (entry: HomeWaitingEntry | HomeRunningEntry | HomeFinishedEntry) => {
     if ("finishedMs" in entry) void markSeen(entry, { quiet: true });
     if ("request" in entry && entry.room !== null) return openRoom(entry.room);
-    source.openThread({
-      environmentId: String(entry.environmentId),
-      threadId: String(entry.threadId),
-    });
+    openAsking(entry);
   };
   const openEnvironments = () =>
     source.catalogState.hasConnections
@@ -338,12 +339,7 @@ export function PhoneHome() {
                       onOpen={open}
                       onOpenUnsent={source.openPendingTask}
                       onOpenEnvironments={openEnvironments}
-                      onOpenThread={(thread) =>
-                        source.openThread({
-                          environmentId: String(thread.environmentId),
-                          threadId: String(thread.threadId),
-                        })
-                      }
+                      onOpenThread={openAsking}
                       onSeen={(entry) => void markSeen(entry)}
                       onReply={(target) => {
                         setReply(target);
@@ -427,9 +423,8 @@ export function PhoneHome() {
           target={reply}
           requests={requests}
           onClose={closeSheet}
-          onSent={(target) => {
-            if (openSheet.current === target) closeSheet();
-          }}
+          isShown={(target) => openSheet.current === target}
+          onOpenThread={openAsking}
         />
         <FullTextSheet open={sheet === "text"} content={fullText} onClose={closeSheet} />
       </View>

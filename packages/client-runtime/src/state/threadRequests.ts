@@ -441,6 +441,11 @@ export function displacedCustomAnswer(
   return text.length > 0 && after.customAnswer !== before?.customAnswer ? text : "";
 }
 
+/** What a text gained after `sent` of it went out. One changed instead of continued counts whole. */
+export function textAddedSince(sent: string, text: string): string {
+  return text.startsWith(sent) ? text.slice(sent.length).trimStart() : text;
+}
+
 /** The composer text with unsent answers after it, each in its own paragraph. */
 export function appendUnsentAnswers(draftText: string, answers: ReadonlyArray<string>): string {
   const text = draftText.trimEnd();

@@ -1,4 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
+import { RegistryContext } from "@effect/atom-react";
 import type { HomeActiveRequest, HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
 import {
   EnvironmentId,
@@ -6,11 +7,16 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({ flow: {} as Record<string, unknown> }));
+const mocks = vi.hoisted(() => ({
+  flow: {} as Record<string, unknown>,
+  setAnswer: vi.fn(),
+  setComposerDraftText: vi.fn(),
+}));
 
 vi.mock("react-native", () => ({
   Pressable: (props: {
@@ -72,7 +78,9 @@ vi.mock("../../../components/ComposerAttachmentStrip", () => ({
       createElement("button", { key: item.id, onClick: () => props.onRemove(item.id) }, item.name),
     ),
 }));
-vi.mock("../../../lib/scopedEntities", () => ({}));
+vi.mock("../../../lib/scopedEntities", () => ({
+  scopedThreadKey: (environmentId: string, threadId: string) => `${environmentId}:${threadId}`,
+}));
 vi.mock("../../../state/projectClones", () => ({ useProjectClone: () => null }));
 vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../../state/use-remote-environment-registry", () => ({
@@ -80,8 +88,15 @@ vi.mock("../../../state/use-remote-environment-registry", () => ({
 }));
 vi.mock("../../../state/use-selected-thread-requests", async () => {
   const { make } = await import("effect/reactivity/Atom");
-  return { userInputDraftsByRequestKeyAtom: make({}) };
+  return {
+    setUserInputDraftCustomAnswer: mocks.setAnswer,
+    userInputDraftsByRequestKeyAtom: make({}),
+  };
 });
+vi.mock("../../../state/use-composer-drafts", () => ({
+  getComposerDraftSnapshot: () => ({ text: "Written before" }),
+  setComposerDraftText: mocks.setComposerDraftText,
+}));
 vi.mock("../../threads/new-task-flow-provider", () => ({
   NewTaskFlowProvider: ({ children }: { readonly children?: ReactNode }) => children,
   useNewTaskFlow: () => mocks.flow,
@@ -92,6 +107,7 @@ vi.mock("../../threads/useNewTaskStart", () => ({
 vi.mock("../../threads/useRememberThreadProject", () => ({ useRememberThreadProject: () => {} }));
 
 import { makeThreadShellFixture } from "../../../test-fixtures";
+import { userInputDraftsByRequestKeyAtom } from "../../../state/use-selected-thread-requests";
 import { AskCard } from "./AskCard";
 import { QuickTaskSheet } from "./QuickTaskSheet";
 import { ReplySheet } from "./ReplySheet";
@@ -209,7 +225,11 @@ it("names the machine and thread that run the command, and who handed it over", 
   });
   await page.render(card(requestsOf(asking)));
   expect(page.container.textContent).toMatch(
-    /^Run the tests · Mac mini, waiting .*Handed over by Ship the release on MacBook/,
+    /^Run the tests, waiting .*Handed over by Ship the release on MacBook/,
+  );
+  // A line of its own, so a long title never pushes the machine out of sight.
+  expect([...page.container.querySelectorAll("p")].map((line) => line.textContent)).toContain(
+    "Runs on Mac mini",
   );
 });
 
@@ -223,7 +243,7 @@ it("leaves the next reply alone when the one before it arrives", async () => {
       }),
   });
   const onClose = vi.fn();
-  const onSent = vi.fn();
+  const isShown = vi.fn(() => false);
   const targets = [approval("one"), approval("two")].map((request) => ({ entry, request }));
   const sheet = (index: number) => (
     <ReplySheet
@@ -231,7 +251,8 @@ it("leaves the next reply alone when the one before it arrives", async () => {
       target={targets[index]!}
       requests={requests}
       onClose={onClose}
-      onSent={onSent}
+      isShown={isShown}
+      onOpenThread={() => {}}
     />
   );
   await page.render(sheet(0));
@@ -241,11 +262,79 @@ it("leaves the next reply alone when the one before it arrives", async () => {
   await page.type("not this one either");
   await act(async () => land("sent"));
   expect(page.container.querySelector("textarea")!.value).toBe("not this one either");
-  // The page closes the sheet only while it still shows this target.
-  expect(onSent).toHaveBeenCalledExactlyOnceWith(targets[0]);
+  expect(isShown).toHaveBeenCalledExactlyOnceWith(targets[0]);
   expect(onClose).not.toHaveBeenCalled();
   await page.render(sheet(0));
   expect(page.container.querySelector("textarea")!.value).toBe("");
+});
+
+const question = {
+  kind: "question",
+  key: "mac:lead:ask",
+  thread: { environmentId: MAC, threadId: ThreadId.make("lead") },
+  child: null,
+  question: {
+    requestId: RuntimeRequestId.make("ask"),
+    questions: [{ id: "q", question: "Which branch?", options: [] }],
+  },
+} as unknown as HomeActiveRequest;
+
+it.each([
+  ["an approval", approval("one")],
+  ["a question", question],
+])("keeps what is added to the reply to %s while it goes out", async (_name, request) => {
+  using page = mount();
+  mocks.setComposerDraftText.mockClear();
+  let land = (_result: "sent") => {};
+  const send = () =>
+    new Promise<"sent">((resolve) => {
+      land = resolve;
+    });
+  const onClose = vi.fn();
+  const onOpenThread = vi.fn();
+  const registry = AtomRegistry.make();
+  let shown = true;
+  const sheet = (
+    <RegistryContext.Provider value={registry}>
+      <ReplySheet
+        open
+        target={{ entry, request }}
+        requests={requestsOf(request, { decide: send, answer: send })}
+        onClose={onClose}
+        isShown={() => shown}
+        onOpenThread={onOpenThread}
+      />
+    </RegistryContext.Provider>
+  );
+  const reply = async () => {
+    await page.type("use the other branch");
+    await page.press(page.button("Send"));
+    await page.type("use the other branch and run the tests");
+    await act(async () => {
+      registry.set(userInputDraftsByRequestKeyAtom, {});
+      land("sent");
+    });
+  };
+  await page.render(sheet);
+  mocks.setAnswer.mockImplementation((key, { id }, customAnswer) =>
+    registry.set(userInputDraftsByRequestKeyAtom, { [key]: { [id]: { customAnswer } } }),
+  );
+  await reply();
+  expect(page.container.querySelector("textarea")!.value).toBe("and run the tests");
+  expect(onClose).not.toHaveBeenCalled();
+
+  // The request takes nothing more, so the rest goes on in its conversation.
+  await page.press(page.button("Take a look"));
+  const kept = ["mac:lead", "Written before\n\nand run the tests"];
+  expect(mocks.setComposerDraftText.mock.calls).toEqual([kept]);
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(request.thread);
+
+  // Closed before it landed: there is no sheet left to keep the rest in.
+  shown = false;
+  await reply();
+  expect(mocks.setComposerDraftText.mock.calls).toEqual([kept, kept]);
+  expect(onClose).toHaveBeenCalledOnce();
 });
 
 it("shows what is attached to a new task and lets it go", async () => {
