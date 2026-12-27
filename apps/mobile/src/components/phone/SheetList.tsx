@@ -29,6 +29,8 @@ export interface SheetListRow {
   readonly detail?: string | undefined;
   readonly icon?: AppSymbolName | undefined;
   readonly iconColor?: string | undefined;
+  /** In the icon's place, a mark with colors of its own. */
+  readonly leading?: ReactNode;
   /** Set on rows that are one choice of several. */
   readonly selected?: boolean | undefined;
   readonly danger?: boolean | undefined;
@@ -106,7 +108,9 @@ export function SheetList(props: { readonly rows: ReadonlyArray<SheetListRow> })
                 type="monochrome"
                 tintColor={row.iconColor ?? textOf(row)}
               />
-            ) : null}
+            ) : (
+              row.leading
+            )}
             <View style={{ flex: 1, minWidth: 0 }}>
               <PhoneText size={15} weight="semibold" numberOfLines={2} color={textOf(row)}>
                 {row.title}

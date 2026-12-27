@@ -51,6 +51,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChipRow } from "../../components/phone/ChipRow";
 import { PhoneChip } from "../../components/phone/PhoneChip";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { providerMenuImage } from "../../components/ui/menuActionItems";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -74,6 +75,7 @@ import type { UsageChartMetric } from "./usageChartData";
 import {
   PROVIDER_LABEL,
   PROVIDER_ORDER,
+  usageProviderDriver,
   useProviderColors,
   useUsageMixColors,
 } from "./usageProviders";
@@ -190,9 +192,13 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
   );
-  const sourceMessages = usageSourceMessages(
-    selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-    m,
+  const sources = selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []);
+  // Phones put a logo to every message, so each provider's are gathered on their own.
+  const sourceMessages = (phone ? PROVIDER_ORDER : [null]).flatMap((provider) =>
+    usageSourceMessages(
+      provider ? sources.filter(({ fingerprint }) => fingerprint.provider === provider) : sources,
+      m,
+    ).map((text) => ({ provider, text })),
   );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
@@ -279,6 +285,14 @@ function UsageScreen(props: {
     items: [null, ...PROVIDER_ORDER].map((provider) => ({
       id: `provider:${provider ?? "all"}`,
       title: provider === null ? gt`All providers` : PROVIDER_LABEL[provider],
+      ...(phone
+        ? {
+            icon:
+              provider === null
+                ? "square.grid.2x2"
+                : providerMenuImage(usageProviderDriver(provider)),
+          }
+        : {}),
       selected: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
       onPress: () => setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider)),
     })),
@@ -457,11 +471,20 @@ function UsageScreen(props: {
                     </Text>
                   ) : (
                     <>
-                      {sourceMessages.map((message) => (
-                        <Text key={message} className="text-sm text-foreground-muted">
-                          {message}
-                        </Text>
-                      ))}
+                      {sourceMessages.map(({ provider, text }) =>
+                        provider ? (
+                          <View key={`${provider}:${text}`} className="flex-row gap-2">
+                            <ProviderIcon provider={usageProviderDriver(provider)} size={16} />
+                            <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
+                              {text}
+                            </Text>
+                          </View>
+                        ) : (
+                          <Text key={text} className="text-sm text-foreground-muted">
+                            {text}
+                          </Text>
+                        ),
+                      )}
                       <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
                         {wide ? (
                           <View className="flex-row gap-6">
@@ -740,7 +763,7 @@ function UsageRows({
               columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-4" : "w-1/2 pl-4",
             )}
           >
-            <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
+            <ProviderIcon provider={usageProviderDriver(provider)} size={20} />
             <View className="min-w-0 flex-1 gap-0.5">
               <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
                 {name}

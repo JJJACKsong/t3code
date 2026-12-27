@@ -20,6 +20,7 @@ import { View } from "react-native";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { PressMorph } from "../../../components/phone/PressMorph";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { ProviderIcon } from "../../../components/ProviderIcon";
 import { WaveProgress } from "../../../components/phone/WaveProgress";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import type { MessageResolver } from "../../../i18n/messages";
@@ -84,6 +85,7 @@ export function PhoneLimitPools(props: {
             <LimitCard
               key={`${pool.driver}:${window.kind}:${window.id}`}
               pool={window}
+              driver={pool.driver}
               label={
                 details?.label === null
                   ? who
@@ -109,6 +111,7 @@ export function PhoneLimitPools(props: {
 
 function LimitCard(props: {
   readonly pool: LimitPoolWindow;
+  readonly driver: LimitPool["driver"];
   readonly label: string;
   readonly description: string | undefined;
   readonly now: number;
@@ -139,6 +142,12 @@ function LimitCard(props: {
   const body = (
     <>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <ProviderIcon
+          provider={props.driver}
+          iconUrl={pool.columns.find(({ account }) => account.iconUrl)?.account.iconUrl}
+          size={24}
+          color={color}
+        />
         <PhoneText size={14} color={muted} style={{ flex: 1 }}>
           {props.label}
         </PhoneText>
@@ -205,7 +214,7 @@ function LimitCard(props: {
         {pool.members.map(({ account, window }) => (
           <AccountLine
             key={account.key}
-            name={accountName(account, m)}
+            account={account}
             amount={
               showUsed
                 ? gt`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`
@@ -224,7 +233,7 @@ function LimitCard(props: {
 }
 
 function AccountLine(props: {
-  readonly name: string;
+  readonly account: LimitAccount;
   readonly amount: string;
   readonly sentence: string | null;
   readonly credits: number;
@@ -234,6 +243,8 @@ function AccountLine(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { account } = props;
+  const name = accountName(account, m);
   return (
     <PressMorph
       backgroundColor={themeColorWithAlpha(props.color, 0.07)}
@@ -241,7 +252,7 @@ function AccountLine(props: {
       pressedRadius={10}
       onPress={props.onPress}
       accessibilityLabel={[
-        props.name,
+        name,
         props.amount,
         props.sentence,
         props.credits > 0 ? creditsLabel(props.credits, m) : null,
@@ -252,9 +263,15 @@ function AccountLine(props: {
       contentStyle={{ minHeight: 48, paddingHorizontal: 14, paddingVertical: 7 }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10, alignSelf: "stretch" }}>
+        <ProviderIcon
+          provider={account.driver}
+          iconUrl={account.iconUrl}
+          size={20}
+          color={props.color}
+        />
         <View style={{ flex: 1 }}>
           <PhoneText size={15} weight="semibold" numberOfLines={2} color={props.color}>
-            {props.name}
+            {name}
           </PhoneText>
           {props.sentence ? (
             <PhoneText size={13} color={props.mutedColor}>

@@ -2,12 +2,15 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
+import { ProviderIcon } from "../ProviderIcon";
 import { isAppSymbolName } from "../ui/AppSymbol.android";
+import { providerOfMenuImage } from "../ui/menuActionItems";
 import { OverlayPortal } from "../ui/OverlayPortal";
 import { PhoneIconButton } from "./PhoneIconButton";
 import { SectionTitle } from "./PhoneRow";
 import { PhoneSheetLayer } from "./PhoneSheet";
 import { PhoneSheetWindow } from "./PhoneSheetWindow";
+import { usePhoneColors } from "./phoneTheme";
 import { SheetTitle } from "./SheetAction";
 import { SheetList, SheetScroll, type SheetListRow } from "./SheetList";
 
@@ -50,15 +53,25 @@ export function PhoneMenu(props: {
   readonly onClosed: () => void;
 }) {
   const gt = useGT();
+  const colors = usePhoneColors();
   const { parent } = props;
   const title = parent?.title ?? props.title;
   const rowOf = (action: MenuAction, index: number): SheetListRow => {
+    const provider = providerOfMenuImage(action.image);
     const chosen = action.subactions?.find((choice) => choice.state === "on");
     return {
       key: action.id ?? `${index}-${action.title}`,
       title: action.title,
       detail: action.subtitle ?? chosen?.title,
       icon: action.image && isAppSymbolName(action.image) ? action.image : undefined,
+      leading:
+        provider === null ? undefined : (
+          <ProviderIcon
+            provider={provider}
+            size={22}
+            color={action.state === "on" ? colors.onAccent : colors.text}
+          />
+        ),
       iconColor: typeof action.imageColor === "string" ? action.imageColor : undefined,
       selected: action.state === undefined ? undefined : action.state === "on",
       danger: action.attributes?.destructive === true,

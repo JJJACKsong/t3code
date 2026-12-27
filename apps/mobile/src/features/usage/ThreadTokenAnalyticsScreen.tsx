@@ -39,8 +39,14 @@ import {
   type ThreadTokenAnalyticsScope,
   type VisibleTurnRow,
 } from "./thread-token-analytics";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
-import { PROVIDER_LABEL, usageProviderKind, useUsageMixColors } from "./usageProviders";
+import {
+  PROVIDER_LABEL,
+  usageProviderDriver,
+  usageProviderKind,
+  useUsageMixColors,
+} from "./usageProviders";
 
 export type ThreadTokenAnalyticsParams = {
   readonly environmentId: string;
@@ -67,11 +73,6 @@ const TONE_TEXT_CLASS: Record<ContextUsageTone, string> = {
   warning: "text-warning-foreground",
   error: "text-danger-foreground",
 };
-
-function providerDisplayName(driver: string): string {
-  const kind = usageProviderKind(driver);
-  return kind ? PROVIDER_LABEL[kind] : driver;
-}
 
 const useCardClass = () =>
   useAndroidPhone()
@@ -213,6 +214,7 @@ function ModelBreakdownCard(props: {
 }) {
   const cardClass = useCardClass();
   const gt = useGT();
+  const phone = useAndroidPhone();
   if (props.models.length === 0) return null;
   const maxTokens = Math.max(1, ...props.models.map((item) => item.totalTokens));
 
@@ -227,6 +229,7 @@ function ModelBreakdownCard(props: {
       <View className="gap-3">
         {props.models.map((item) => {
           const shareRatio = Math.min(1, Math.max(0, item.totalTokens / maxTokens));
+          const kind = usageProviderKind(item.provider);
           const cacheHitRate = computeSummaryCacheHitRate({
             totals: item.totalTotals,
             cacheHitRate: item.cacheHitRate,
@@ -251,8 +254,17 @@ function ModelBreakdownCard(props: {
                 />
               </View>
               <View className="flex-row items-center justify-between gap-2">
-                <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-                  {gt`${{ provider: providerDisplayName(item.provider) }} · ${{ turns: formatCount(item.turnCount, props.locale) }} turns · ${{ cache: formatPercent(cacheHitRate) }} cache`}
+                {phone ? (
+                  <ProviderIcon
+                    provider={kind ? usageProviderDriver(kind) : item.provider}
+                    size={16}
+                  />
+                ) : null}
+                <Text
+                  className="min-w-0 flex-1 text-xs text-foreground-muted"
+                  numberOfLines={phone ? 2 : 1}
+                >
+                  {gt`${{ provider: kind ? PROVIDER_LABEL[kind] : item.provider }} · ${{ turns: formatCount(item.turnCount, props.locale) }} turns · ${{ cache: formatPercent(cacheHitRate) }} cache`}
                 </Text>
                 <Text className="text-xs tabular-nums text-foreground-muted">
                   {formatTokens(item.totalTokens)}

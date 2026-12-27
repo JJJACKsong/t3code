@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
+import type { ReactNode } from "react";
 import { View } from "react-native";
 
 import { useRetryEnvironment } from "../../features/connection/useRetryEnvironment";
@@ -30,6 +31,7 @@ function useReach(environmentId: EnvironmentId) {
 /** One sentence on what is wrong with the page below, and the button that can help. */
 export function TroubleBar(props: {
   readonly text: string;
+  readonly icon?: ReactNode;
   readonly action?: { readonly label: string; readonly onPress: () => void } | undefined;
 }) {
   const colors = usePhoneColors();
@@ -50,6 +52,7 @@ export function TroubleBar(props: {
         backgroundColor: colors.tertiary,
       }}
     >
+      {props.icon}
       <PhoneText size={14} weight="semibold" color={colors.onTertiary} style={{ flex: 1 }}>
         {props.text}
       </PhoneText>

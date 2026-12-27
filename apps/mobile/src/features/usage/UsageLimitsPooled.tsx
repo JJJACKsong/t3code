@@ -18,7 +18,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
-  collectLimitNotices,
+  collectLimitNoticesByProvider,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
@@ -34,6 +34,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { TroubleBar } from "../../components/phone/OfflineBar";
+import { usePhoneColors } from "../../components/phone/phoneTheme";
 import { WaveProgress } from "../../components/phone/WaveProgress";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
@@ -579,11 +580,12 @@ export function UsageLimitsSection({
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
-  const notices = collectLimitNotices(selected, m);
+  const notices = collectLimitNoticesByProvider(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
   const phone = useAndroidPhone();
+  const phoneColors = usePhoneColors();
   const nothing =
     pools.length === 0 &&
     notices.length === 0 &&
@@ -609,7 +611,20 @@ export function UsageLimitsSection({
       {phone && (notices.length > 0 || failedLabels.length > 0) ? (
         <View style={{ marginHorizontal: -16 }}>
           {notices.map((notice) => (
-            <TroubleBar key={notice} text={notice} />
+            <TroubleBar
+              key={notice.text}
+              text={notice.text}
+              icon={
+                notice.driver ? (
+                  <ProviderIcon
+                    provider={notice.driver}
+                    iconUrl={notice.iconUrl}
+                    size={20}
+                    color={phoneColors.onTertiary}
+                  />
+                ) : null
+              }
+            />
           ))}
           {failedLabels.length > 0 ? (
             <TroubleBar
@@ -627,7 +642,14 @@ export function UsageLimitsSection({
       ) : null}
       {quotaSources.map((source) => (
         <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
-          <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
+          <View className="flex-row items-center gap-2">
+            {phone ? (
+              <SymbolView name="chart.bar.xaxis" size={20} tintColor={phoneColors.textMuted} />
+            ) : null}
+            <Text className="min-w-0 shrink text-base font-t3-medium text-foreground">
+              {source.label}
+            </Text>
+          </View>
           {source.quotaAccounts?.map((account) => (
             <View key={account.id} className="gap-1">
               <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
@@ -722,7 +744,19 @@ export function UsageLimitsSection({
               : "gap-3 rounded-xl border border-border-subtle p-4"
           }
         >
-          <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
+          <View className="flex-row items-center gap-2">
+            {phone ? (
+              <ProviderIcon
+                provider={link.driver}
+                iconUrl={link.iconUrl}
+                size={24}
+                color={phoneColors.text}
+              />
+            ) : null}
+            <Text className="min-w-0 shrink text-base font-t3-medium text-foreground">
+              {link.label}
+            </Text>
+          </View>
           <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
           {link.message ? (
             <Text className="text-sm text-foreground-muted">{link.message}</Text>
@@ -753,8 +787,8 @@ export function UsageLimitsSection({
           />
           <View className="min-w-0 flex-1 gap-0.5">
             {notices.map((notice) => (
-              <Text key={notice} className="text-sm font-t3-medium text-warning-foreground">
-                {notice}
+              <Text key={notice.text} className="text-sm font-t3-medium text-warning-foreground">
+                {notice.text}
               </Text>
             ))}
             {failedLabels.length > 0 ? (
@@ -818,7 +852,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
           <>
             <View className="gap-2">
               <View className="flex-row items-center gap-2">
-                <ProviderIcon provider={account.driver} size={24} />
+                <ProviderIcon provider={account.driver} iconUrl={account.iconUrl} size={24} />
                 <Text className="flex-1 text-xl font-t3-bold text-foreground">
                   {account.displayName ??
                     providerClients.get(account.driver)?.label ??

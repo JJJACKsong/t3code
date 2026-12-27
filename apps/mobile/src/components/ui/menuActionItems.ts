@@ -1,6 +1,14 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import type { AppBarMenuItem } from "./AppBar.types";
 
+const PROVIDER_IMAGE = "provider:";
+
+/** A menu row's icon that is a provider's logo. Only the phones' menu can draw it. */
+export const providerMenuImage = (driver: string) => `${PROVIDER_IMAGE}${driver}`;
+
+export const providerOfMenuImage = (image: string | undefined) =>
+  image?.startsWith(PROVIDER_IMAGE) ? image.slice(PROVIDER_IMAGE.length) : null;
+
 /** Adapts a `MenuAction` tree and its selection handler to `AppBar` menu items. */
 export function appBarMenuItemsFromActions(
   actions: ReadonlyArray<MenuAction>,
