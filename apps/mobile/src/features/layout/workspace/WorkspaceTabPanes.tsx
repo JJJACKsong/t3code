@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -10,7 +10,6 @@ import Animated, {
 import { useReduceMotionEnabled } from "../../../lib/appState";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 
-const TAB_SHIFT = 28;
 const TAB_TRANSITION_MS = 220;
 const TAB_SETTLE_MS = 240;
 
@@ -29,6 +28,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly renderTab: (tab: Tab) => ReactNode;
 }) {
   const reduceMotion = useReduceMotionEnabled();
+  const windowWidth = useWindowDimensions().width;
+  const [measuredWidth, setMeasuredWidth] = useState(0);
+  const paneWidth = measuredWidth > 0 ? measuredWidth : windowWidth > 0 ? windowWidth : 360;
   const shouldAnimate = props.animate === true && !reduceMotion;
   const [visited, setVisited] = useState<readonly Tab[]>(() => [props.selected]);
   if (!visited.includes(props.selected)) {
@@ -70,7 +72,13 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   }, [shouldAnimate, transition.outgoing, transition.token]);
 
   return (
-    <View className="flex-1">
+    <View
+      className="flex-1 overflow-hidden"
+      onLayout={(event) => {
+        const nextWidth = event.nativeEvent.layout.width;
+        if (nextWidth > 0 && nextWidth !== measuredWidth) setMeasuredWidth(nextWidth);
+      }}
+    >
       {props.tabs.map((tab) =>
         visited.includes(tab) ? (
           <WorkspaceTabPane
@@ -80,6 +88,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
             outgoing={shouldAnimate && tab === transition.outgoing}
             animate={shouldAnimate}
             direction={transition.direction}
+            width={paneWidth}
             transitionToken={transition.token}
             backgroundColor={props.backgroundColor}
             renderTab={props.renderTab}
@@ -98,6 +107,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
   readonly outgoing: boolean;
   readonly animate: boolean;
   readonly direction: 1 | -1;
+  readonly width: number;
   readonly transitionToken: number;
   readonly backgroundColor: string | undefined;
   readonly renderTab: (tab: Tab) => ReactNode;
@@ -109,23 +119,66 @@ function WorkspaceTabPane<Tab extends string>(props: {
     activeRef.current = props.active;
   }, [props.active]);
 
-  const offset = useSharedValue(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the one-way opaque slide when a pane becomes active on Android phones
+  const isEnteringOnMount = props.active && props.animate && props.transitionToken > 0;
+  const handledTokenRef = useRef(
+    isEnteringOnMount ? props.transitionToken - 1 : props.transitionToken,
+  );
+  const offset = useSharedValue(isEnteringOnMount ? props.direction * props.width : 0);
+  // Kept on the UI thread so an incoming pane stays hidden until its off-screen start offset is set.
+  const shown = useSharedValue(isEnteringOnMount ? 0 : props.active ? 1 : 0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes each transition token once for full-width UI-thread slides and avoids replaying settled panes when animate toggles
   useLayoutEffect(() => {
-    if (!props.active || !props.animate || props.transitionToken === 0) {
+    if (!props.active && !props.outgoing) {
+      handledTokenRef.current = props.transitionToken;
+      shown.set(0);
       offset.set(0);
       return;
     }
-    offset.set(props.direction * TAB_SHIFT);
+    if (handledTokenRef.current === props.transitionToken) {
+      if (!props.animate) {
+        offset.set(0);
+        shown.set(props.active ? 1 : 0);
+      }
+      return;
+    }
+    handledTokenRef.current = props.transitionToken;
+    if (!props.animate) {
+      offset.set(0);
+      shown.set(props.active ? 1 : 0);
+      return;
+    }
+    if (props.active) {
+      if (shown.get() === 0) offset.set(props.direction * props.width);
+      shown.set(1);
+      offset.set(
+        withTiming(0, {
+          duration: TAB_TRANSITION_MS,
+          easing: Easing.out(Easing.cubic),
+        }),
+      );
+      return;
+    }
+    shown.set(1);
     offset.set(
-      withTiming(0, {
+      withTiming(-props.direction * props.width, {
         duration: TAB_TRANSITION_MS,
         easing: Easing.out(Easing.cubic),
       }),
     );
-  }, [offset, props.active, props.animate, props.direction, props.transitionToken]);
+  }, [
+    offset,
+    props.active,
+    props.animate,
+    props.direction,
+    props.outgoing,
+    props.transitionToken,
+    props.width,
+    shown,
+  ]);
 
   const slideStyle = useAnimatedStyle(() => ({
+    opacity: shown.get(),
     transform: [{ translateX: offset.get() }],
   }));
 
@@ -140,7 +193,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
             ? { backgroundColor: props.backgroundColor }
             : null,
           visible ? (props.active ? styles.active : styles.outgoing) : styles.hidden,
-          props.animate && props.active ? slideStyle : null,
+          props.animate ? slideStyle : null,
         ]}
         pointerEvents={props.active ? "auto" : "none"}
         importantForAccessibility={props.active ? "auto" : "no-hide-descendants"}

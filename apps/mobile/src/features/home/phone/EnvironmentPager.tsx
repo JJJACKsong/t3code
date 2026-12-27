@@ -36,24 +36,32 @@ export function EnvironmentPager(props: {
   const opacity = useSharedValue(1);
   const latest = useRef(selectedEnvironmentId);
   const shown = useRef(selectedEnvironmentId);
-  // The page moves out only once a swipe actually resolves to another environment.
+  const pendingDirectionRef = useRef<1 | -1 | null>(null);
+  // The page moves out only once the parent commits a different environment.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs the committed page in from the side its machine lies on, however it was chosen
   useLayoutEffect(() => {
+    const pendingDirection = pendingDirectionRef.current;
+    pendingDirectionRef.current = null;
     latest.current = selectedEnvironmentId;
     const from = shown.current;
-    if (from === selectedEnvironmentId) return;
+    if (from === selectedEnvironmentId) {
+      if (pendingDirection !== null) {
+        x.set(reduceMotion ? 0 : withSpring(0, FAST_SPRING));
+        opacity.set(1);
+      }
+      return;
+    }
     shown.current = selectedEnvironmentId;
     if (reduceMotion) {
       x.set(0);
       opacity.set(1);
       return;
     }
-    if (opacity.get() === 1) {
-      const order = [null, ...environmentIds];
-      const forward = order.indexOf(selectedEnvironmentId) > order.indexOf(from);
-      x.set(forward ? ARRIVE_FROM : -ARRIVE_FROM);
-      opacity.set(0);
-    }
+    const order = [null, ...environmentIds];
+    const direction =
+      pendingDirection ?? (order.indexOf(selectedEnvironmentId) > order.indexOf(from) ? 1 : -1);
+    x.set(direction * ARRIVE_FROM);
+    opacity.set(0);
     x.set(withSpring(0, SLOW_SPRING));
     opacity.set(withSpring(1, SLOW_SPRING));
   }, [environmentIds, opacity, reduceMotion, selectedEnvironmentId, x]);
@@ -63,14 +71,15 @@ export function EnvironmentPager(props: {
       ? undefined
       : stepEnvironmentScopeFromRef(latest, environmentIds, direction, withAll);
     if (next === undefined) {
+      pendingDirectionRef.current = null;
       x.set(reduceMotion ? 0 : withSpring(0, FAST_SPRING));
       opacity.set(1);
       return;
     }
-    if (!reduceMotion) {
-      x.set(direction * ARRIVE_FROM);
-      opacity.set(0);
-    }
+    // Keep the current page visible until the parent commits a different environment so A->B->A never leaves opacity at 0.
+    pendingDirectionRef.current = direction;
+    x.set(reduceMotion ? 0 : withSpring(0, FAST_SPRING));
+    opacity.set(1);
     props.onChange(next);
   });
   // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is a gesture factory, not a React component.

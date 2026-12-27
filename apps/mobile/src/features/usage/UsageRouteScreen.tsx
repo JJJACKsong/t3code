@@ -392,9 +392,13 @@ function UsageScreen(props: {
           }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
-            showingLimits || canReadDiagnostics ? (
+            phone || showingLimits || canReadDiagnostics ? (
               <RefreshControl
-                refreshing={showingLimits ? limits.refreshing : refreshingUsage}
+                enabled={showingLimits || canReadDiagnostics}
+                refreshing={
+                  (showingLimits || canReadDiagnostics) &&
+                  (showingLimits ? limits.refreshing : refreshingUsage)
+                }
                 onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
               />
             ) : undefined

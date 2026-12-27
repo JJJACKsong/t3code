@@ -447,7 +447,10 @@ vi.mock("./quickTask", () => ({
   })),
   openQuickTask: vi.fn(() => {
     mocks.quickTaskSeq += 1;
-    return { flowKey: `quick-task:${mocks.quickTaskSeq}`, draftId: null };
+    return {
+      flowKey: `quick-task:${mocks.quickTaskSeq}`,
+      draftId: `draft-${mocks.quickTaskSeq}`,
+    };
   }),
   openQuickTaskIn: vi.fn(),
 }));
@@ -900,30 +903,30 @@ it("ignores a stale quick-task send callback after closing A and reopening B, an
       (button) => button.textContent === "NewTaskFab",
     )!;
 
-  // Open task A, close A, reopen task B.
+  // Open task A, capture A's real onSent callback, close A, reopen task B.
   await act(async () => newTaskFab().click());
   const taskA = mocks.lastQuickTask!.task!;
+  const onSentA = mocks.lastQuickTask!.onSent;
   expect(taskA.flowKey).toBe("quick-task:1");
+  expect(taskA.draftId).toBe("draft-1");
   await act(async () => mocks.lastQuickTask!.onClose());
   await act(async () => newTaskFab().click());
   const taskB = mocks.lastQuickTask!.task!;
+  const onSentB = mocks.lastQuickTask!.onSent;
   expect(taskB.flowKey).toBe("quick-task:2");
+  expect(taskB.draftId).toBe("draft-2");
   expect(container.querySelector('[data-testid="quick-task-sheet"]')?.textContent).toBe(
     "quick-task:2",
   );
 
-  // Late callback from A must NOT close B.
-  await act(async () =>
-    mocks.lastQuickTask!.onSent(taskA, { environmentId: ENV, threadId: ThreadId.make("t-a") }),
-  );
+  // Late callback captured from A must NOT close B.
+  await act(async () => onSentA(taskA, { environmentId: ENV, threadId: ThreadId.make("t-a") }));
   expect(container.querySelector('[data-testid="quick-task-sheet"]')?.textContent).toBe(
     "quick-task:2",
   );
 
   // Current callback from B DOES close B.
-  await act(async () =>
-    mocks.lastQuickTask!.onSent(taskB, { environmentId: ENV, threadId: ThreadId.make("t-b") }),
-  );
+  await act(async () => onSentB(taskB, { environmentId: ENV, threadId: ThreadId.make("t-b") }));
   expect(container.querySelector('[data-testid="quick-task-sheet"]')).toBeNull();
 
   // More -> Filter sets immediateExit on MoreSheet so scrims do not stack.

@@ -13,7 +13,11 @@ interface Draft {
   readonly project?: Target;
 }
 
-const store = vi.hoisted(() => ({ registry: null as never, drafts: null as never }));
+const store = vi.hoisted(() => ({
+  registry: null as never,
+  drafts: null as never,
+  sending: null as never,
+}));
 
 vi.mock("../../../lib/uuid", () => {
   let next = 0;
@@ -31,6 +35,15 @@ vi.mock("../../../state/preferences", () => ({
 vi.mock("../../../state/new-thread-project", () => ({
   readNewThreadProject: (project: EnvironmentProject) => project,
 }));
+vi.mock("../../../state/new-task-sends", async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  store.sending = A.keepAlive(A.make<ReadonlySet<string>>(new Set<string>())) as never;
+  return {
+    newTaskSendingAtom: A.family((draftKey: string) =>
+      A.make((get) => get(sendingAtom()).has(draftKey)),
+    ),
+  };
+});
 vi.mock("../../../state/use-composer-drafts", () => {
   store.drafts = Atom.keepAlive(Atom.make<Record<string, Draft>>({})) as never;
   let next = 0;
@@ -51,6 +64,7 @@ import { openQuickTask, openQuickTaskIn, pointQuickTask, type QuickTask } from "
 const EMPTY: Draft = { text: "", attachments: [] };
 const registry = () => store.registry as AtomRegistry.AtomRegistry;
 const draftsAtom = () => store.drafts as Atom.Writable<Record<string, Draft>>;
+const sendingAtom = () => store.sending as Atom.Writable<ReadonlySet<string>>;
 const all = () => registry().get(draftsAtom());
 const put = (id: string, draft: Draft) => registry().set(draftsAtom(), { ...all(), [id]: draft });
 const project = (id: string, machine = "mac") =>
@@ -62,7 +76,10 @@ const projects = [project("a"), project("b")];
 const draftOf = ({ draftId }: QuickTask) => all()[draftId!]!;
 const write = (task: QuickTask, text: string) => put(task.draftId!, { ...draftOf(task), text });
 
-beforeEach(() => registry().set(draftsAtom(), {}));
+beforeEach(() => {
+  registry().set(draftsAtom(), {});
+  registry().set(sendingAtom(), new Set());
+});
 
 it("opens a project's own draft and leaves what was written for another one alone", () => {
   const inA = openQuickTask(projects, null);
@@ -126,4 +143,23 @@ it("starts nowhere rather than on another machine than the one on screen", () =>
   write(onMac, "for the mac, written later");
   expect(openQuickTask(everywhere, mini).draftId).toBe(onMini.draftId);
   expect(openQuickTask(everywhere, null).draftId).toBe(onMac.draftId);
+});
+
+it("never reuses a draft that is currently sending when reopening the quick-task sheet", () => {
+  const taskA = openQuickTaskIn(project("a"));
+  write(taskA, "task A in flight");
+  registry().set(sendingAtom(), new Set([taskA.draftId!]));
+
+  const reopened = openQuickTask(projects, null);
+  const inSameProject = openQuickTaskIn(project("a"));
+  expect(reopened.draftId).not.toBe(taskA.draftId);
+  expect(inSameProject.draftId).not.toBe(taskA.draftId);
+  write(inSameProject, "task B");
+
+  // Completing A clears only A's draft; B keeps its project and text.
+  const nextDrafts = { ...all() };
+  delete nextDrafts[taskA.draftId!];
+  registry().set(draftsAtom(), nextDrafts);
+  registry().set(sendingAtom(), new Set());
+  expect(draftOf(inSameProject)).toMatchObject({ text: "task B", project: { projectId: "a" } });
 });

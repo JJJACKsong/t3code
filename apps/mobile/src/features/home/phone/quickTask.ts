@@ -4,6 +4,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { uuidv4 } from "../../../lib/uuid";
 import { appAtomRegistry } from "../../../state/atom-registry";
+import { newTaskSendingAtom } from "../../../state/new-task-sends";
 import { readNewThreadProject } from "../../../state/new-thread-project";
 import { mobilePreferencesAtom } from "../../../state/preferences";
 import {
@@ -62,7 +63,7 @@ const keptDrafts = () =>
   [...quickDrafts]
     .flatMap(([id, { changed }]) => {
       const draft = getComposerDraftSnapshot(id);
-      return draft.project
+      return draft.project && !appAtomRegistry.get(newTaskSendingAtom(id))
         ? [{ id, changed, written: isWritten(draft), project: draft.project }]
         : [];
     })
