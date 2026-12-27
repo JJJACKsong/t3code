@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { PhoneSmallButton } from "../../components/phone/PhoneSmallButton";
 import { PhoneSegments } from "../../components/phone/PhoneSegments";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -56,7 +57,7 @@ export function MachinesScreen() {
   const selectTab = useSelectWorkspaceTab();
   const selectDetail = useSelectWorkspaceDetail();
   const { setSelectedEnvironmentId, setSelectedProjectKey } = useHomeListOptions(
-    new Set(rows.map((row) => row.id)),
+    new Set(rows?.map((row) => row.id)),
   );
   return (
     <SettingsScreen
@@ -80,7 +81,7 @@ export function MachinesScreen() {
         {phone ? null : (
           <Action title={m(copy.refresh)} onPress={() => registry.refresh(machines)} />
         )}
-        {rows.length === 0 ? (
+        {rows?.length === 0 ? (
           phone ? (
             <EmptyState
               variant="plain"
@@ -91,7 +92,7 @@ export function MachinesScreen() {
             <Text className="text-foreground-muted">{m(copy.empty)}</Text>
           )
         ) : null}
-        {rows.map((row) => {
+        {rows?.map((row) => {
           const project = projects.find((p) => p.environmentId === row.id && p.archivedAt == null);
           const direct = row.direct?.connected;
           return (
@@ -160,7 +161,7 @@ function Card({ row, children }: { row: MachineRow; children: React.ReactNode })
   const [window, setWindow] = useState<30 | 1440>(30);
   const m = useMessages();
   const phone = useAndroidPhone();
-  const view = machineView(row, m);
+  const view = machineView(row, m, useFormattingLocale());
   const points = window === 30 ? row.sample?.recent : row.sample?.day;
   return (
     <View className="gap-3 rounded-2xl bg-card p-4">

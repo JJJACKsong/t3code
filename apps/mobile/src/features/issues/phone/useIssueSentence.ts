@@ -1,16 +1,18 @@
 import type { IssueSummary } from "@t3tools/contracts/issue";
-import { part, plural, useGT } from "gt-react-native";
+import { issueStateName } from "@t3tools/client-runtime/issue-presentation";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 
-/** Who has an issue and what was said on it, the tracker's own word for its state first. */
+/** Who has an issue and what was said on it, its state first. */
 export function useIssueSentence(
   issue: Pick<IssueSummary, "assignees" | "commentCount" | "state">,
 ): string {
   const gt = useGT();
+  const m = useMessages();
   const { assignees, commentCount, state } = issue;
   const names = assignees.map((person) => person.name ?? person.login).join(", ");
   const plainlyOpen = state.category === "open" && state.name.toLowerCase() === "open";
   return [
-    plainlyOpen ? null : state.name,
+    plainlyOpen ? null : issueStateName(state.name, m),
     names
       ? gt`With ${{ names }}`
       : state.category === "open"

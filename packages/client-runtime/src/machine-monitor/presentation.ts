@@ -65,7 +65,7 @@ export function pair(used: number | null, total: number | null) {
 }
 const duration = (seconds: number) =>
   Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m";
-export function machineView(row: MachineRow, m: M) {
+export function machineView(row: MachineRow, m: M, locale: string | undefined) {
   const s = row.sample;
   const b = row.basic;
   const total = b?.totalMemoryBytes ?? s?.totalMemory;
@@ -129,7 +129,7 @@ export function machineView(row: MachineRow, m: M) {
     status: m(statuses[row.status]),
     stale: row.status !== "online" && row.status !== "legacy",
     timestamp: sampledAt
-      ? Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(sampledAt)
+      ? Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(sampledAt)
       : null,
     via: row.source && row.id !== row.source.id ? row.source.label : null,
     platform: s ? [s.platform.os, s.platform.arch, "T3 " + s.version].join("  ") : null,

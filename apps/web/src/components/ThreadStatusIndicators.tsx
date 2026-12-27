@@ -782,7 +782,8 @@ export function ThreadLinkedIssueBadgeControl({
   const firstIssue = issues[0];
   const issueCount = issues.length;
   const issueState = useSidebarLinkedIssueState(environmentId, liveStatus ? issues : undefined);
-  const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
+  const m = useMessages();
+  const issueStatus = issueState === null ? null : issueStatePresentation(issueState, m);
   const issueLabel =
     issueCount === 1 && firstIssue
       ? issueStatus

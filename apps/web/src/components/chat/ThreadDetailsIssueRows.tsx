@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { threadIssueKeyOf, type ThreadIssueLink } from "@t3tools/contracts/issue";
 import { formatCount } from "@t3tools/shared/usageFormat";
-import { useGT, useLocale, plural, part } from "gt-react";
+import { useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import { memo, type MouseEvent } from "react";
 
@@ -47,6 +47,7 @@ function LinkedIssueRow({
   onOpen: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const formattingLocale = useFormattingLocale();
   const offersIssues = useAtomValue(
@@ -55,7 +56,7 @@ function LinkedIssueRow({
   );
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
   const trackerPresentation = issueTrackerPresentation(link.tracker);
-  const state = detail === null ? null : issueStatePresentation(detail.state);
+  const state = detail === null ? null : issueStatePresentation(detail.state, m);
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;
   const anchorProps = {

@@ -2,6 +2,8 @@ import type { IssueDetail, IssueEvent, ThreadIssueLink } from "@t3tools/contract
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import type { Marked } from "./errors/translatable.ts";
+
 type IssueKeyFields = Pick<IssueDetail, "scope" | "displayKey">;
 
 /** A team key already includes its scope, while an issue number needs its repository. */
@@ -63,9 +65,23 @@ export function issueEventSentence(event: IssueEvent, resolve: M = mSource): str
         : resolve(msg("referenced this"));
     case "state-changed":
       return event.detail
-        ? resolve(msg`moved this to ${{ state: event.detail }}`)
+        ? resolve(msg`moved this to ${{ state: issueStateName(event.detail, resolve) }}`)
         : resolve(msg("changed the state"));
   }
+}
+
+const COMMON_STATES: Readonly<Record<string, Marked>> = {
+  Open: msg({ context: "issue state" })`Open`,
+  Closed: msg({ context: "issue state" })`Closed`,
+  Completed: msg({ context: "issue state" })`Completed`,
+  "Not planned": msg({ context: "issue state" })`Not planned`,
+  Duplicate: msg({ context: "issue state" })`Duplicate`,
+};
+
+/** A state as the tracker calls it, translated when it is one the code hosts share. */
+export function issueStateName(name: string, resolve: M = mSource): string {
+  const common = COMMON_STATES[name];
+  return common === undefined ? name : resolve(common);
 }
 
 /**

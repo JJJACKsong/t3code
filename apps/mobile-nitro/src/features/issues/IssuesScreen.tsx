@@ -111,7 +111,7 @@ function IssueRow(props: Rows["issue"]) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const { entry } = props;
-  const status = issueStatus(entry.state);
+  const status = issueStatus(entry.state, useMessages());
   const keyNamesScope = issueKeyIncludesScope(entry);
   return (
     <ForgeListRow

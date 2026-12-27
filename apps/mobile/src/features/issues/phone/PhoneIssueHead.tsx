@@ -1,6 +1,7 @@
 import type { IssueState, IssueSummary } from "@t3tools/contracts/issue";
 import { closedAgo, openedAgo } from "@t3tools/client-runtime/relative-time";
-import { useGT } from "gt-react-native";
+import { issueStateName } from "@t3tools/client-runtime/issue-presentation";
+import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import { PhoneRows, type PhoneRowSpec } from "../../../components/phone/PhoneRows";
@@ -31,6 +32,7 @@ export function PhoneIssueHead(props: {
 }) {
   const { issue, states, busy, onEditLabels, onEditAssignees } = props;
   const gt = useGT();
+  const m = useMessages();
   const colors = usePhoneColors();
   const sentence = useIssueSentence(issue);
   const labels = issue.labels.map(({ name }) => name).join(", ");
@@ -38,12 +40,15 @@ export function PhoneIssueHead(props: {
   const rows: ReadonlyArray<PhoneRowSpec> = [
     {
       key: "state",
-      title: gt`Issue state`,
-      detail: busy ? gt`Saving…` : issue.state.name,
+      title:
+        states.length > 0
+          ? gt`Change its status`
+          : gt({ context: "row, how an issue stands" })`Status`,
+      detail: busy ? gt`Saving…` : issueStateName(issue.state.name, m),
       ...(states.length > 0 && !busy
         ? {
             menu: {
-              actions: states.map(({ name }) => ({ id: name, title: name })),
+              actions: states.map(({ name }) => ({ id: name, title: issueStateName(name, m) })),
               onPick: (picked: string) => {
                 if (states.some(({ name }) => name === picked)) props.onMove(picked);
               },
@@ -80,7 +85,11 @@ export function PhoneIssueHead(props: {
           paddingBottom: 16,
         }}
       >
-        <StandingShape tone={toneOf(issue.state)} icon={issueStatus(issue.state).icon} size={84} />
+        <StandingShape
+          tone={toneOf(issue.state)}
+          icon={issueStatus(issue.state, m).icon}
+          size={84}
+        />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <PhoneText
             size={20}

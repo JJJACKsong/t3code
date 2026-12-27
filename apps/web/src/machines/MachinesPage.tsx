@@ -56,10 +56,10 @@ export function MachinesPage() {
       </WorkspacePageHeader>
       <main className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-4 py-5">
         <div className="mx-auto max-w-5xl space-y-3">
-          {rows.length === 0 ? (
+          {rows?.length === 0 ? (
             <p className="text-sm text-muted-foreground">{m(copy.empty)}</p>
           ) : null}
-          {rows.map((row) => {
+          {rows?.map((row) => {
             const project = projects.find(
               (p) => p.environmentId === row.id && p.archivedAt == null,
             );

@@ -1,5 +1,7 @@
 import type { IssueState, IssueTrackerKind } from "@t3tools/contracts/issue";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { issueStateName } from "@t3tools/client-runtime/issue-presentation";
+import { useMessages, type M } from "gt-react";
 import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
@@ -31,30 +33,31 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
  * draft's grey, because work that stopped must not look like work that finished. The tracker's own state name is the label,
  * so a workflow tracker's "In Review" reads as itself.
  */
-export function issueStatePresentation(state: IssueState) {
+export function issueStatePresentation(state: IssueState, resolve: M) {
+  const label = issueStateName(state.name, resolve);
   if (state.category === "open") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.open,
-      label: state.name,
+      label,
       Icon: CircleDotIcon,
     };
   }
   if (state.closeReason !== undefined && state.closeReason !== "completed") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.draft,
-      label: state.name,
+      label,
       Icon: CircleSlashIcon,
     };
   }
   return {
     ...PULL_REQUEST_STATE_PRESENTATION.merged,
-    label: state.name,
+    label,
     Icon: CircleCheckIcon,
   };
 }
 
 export function IssueStateGlyph({ state, className }: { state: IssueState; className?: string }) {
-  const presentation = issueStatePresentation(state);
+  const presentation = issueStatePresentation(state, useMessages());
   return (
     <Tooltip>
       {/* The list row is itself a button, so the trigger stays a span. */}

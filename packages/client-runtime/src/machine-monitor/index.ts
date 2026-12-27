@@ -14,7 +14,12 @@ import { readLegacy, watchFleet, type MachineRow } from "./monitor.ts";
 export type { MachineRow, SnapshotStorage };
 export { persistedSnapshot } from "./cache.ts";
 export * from "./presentation.ts";
-export const idleMachines = Atom.make<readonly MachineRow[]>([]);
+
+/** What is known of the machines, or null while nobody has looked. */
+type Machines = readonly MachineRow[] | null;
+
+/** Stands in for the monitor while its page is covered or hidden. */
+export const idleMachines = Atom.make<Machines>(null);
 
 export function createMachineMonitorAtom<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -80,9 +85,9 @@ export function createMachineMonitorAtom<R, E>(
         ),
   );
 
-  return Atom.make((get): readonly MachineRow[] => {
+  return Atom.make((get): Machines => {
     const serialized = get(catalog);
-    if (serialized === null) return [];
+    if (serialized === null) return null;
     const hosts = JSON.parse(serialized) as Host[];
     const read = async <A, Err>(
       atom: Atom.Atom<AsyncResult.AsyncResult<A, Err>>,
@@ -129,6 +134,6 @@ export function createMachineMonitorAtom<R, E>(
         (rows) => get.setSelf(rows),
       ),
     );
-    return [];
+    return null;
   }).pipe(Atom.setIdleTTL(0), Atom.withLabel("machines:visible"));
 }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { contentSearchFileCount, groupContentMatches } from "./projectContentSearch.ts";
+import {
+  contentSearchFileCount,
+  groupContentMatches,
+  splitFilePath,
+} from "./projectContentSearch.ts";
 
 describe("groupContentMatches", () => {
   it("groups matches by file in first-match order and keeps flat indexes", () => {
@@ -20,5 +24,12 @@ describe("groupContentMatches", () => {
       ["README.md", "", [1]],
     ]);
     expect(contentSearchFileCount([{ path: "a" }, { path: "b" }, { path: "a" }])).toBe(2);
+  });
+});
+
+describe("splitFilePath", () => {
+  it("names a folder that ends in a slash", () => {
+    expect(splitFilePath("src/import/")).toEqual({ name: "import/", directory: "src" });
+    expect(splitFilePath("import/")).toEqual({ name: "import/", directory: "" });
   });
 });

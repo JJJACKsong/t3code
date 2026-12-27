@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
+import { issueEventSentence, issueStateName } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
@@ -33,6 +33,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { usePhoneBottomInset } from "../../components/ui/useBarInset";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
@@ -124,7 +125,8 @@ function IssueStateControl(props: {
   readonly onMove: (state: string) => void;
 }) {
   const gt = useGT();
-  const status = issueStatus(props.state);
+  const m = useMessages();
+  const status = issueStatus(props.state, m);
   const moves = props.states;
   const trigger = (
     <Pressable
@@ -147,7 +149,7 @@ function IssueStateControl(props: {
       <Menu
         title={gt`Issue state`}
         // The name is the id: unique within a workflow, and a NUL separator would end the native string.
-        actions={moves.map((move) => ({ id: move.name, title: move.name }))}
+        actions={moves.map((move) => ({ id: move.name, title: issueStateName(move.name, m) }))}
         onPressAction={({ nativeEvent }) => {
           if (moves.some((move) => move.name === nativeEvent.event))
             props.onMove(nativeEvent.event);
@@ -594,6 +596,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
+  const phoneBottomInset = usePhoneBottomInset();
 
   const timeline = detail
     ? [
@@ -753,7 +756,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
             contentContainerStyle={{
               paddingHorizontal: 16,
               paddingTop: 8,
-              paddingBottom: showComposer ? composerHeight + 16 : 24,
+              paddingBottom: showComposer ? composerHeight + 16 : 24 + phoneBottomInset,
             }}
           >
             {!issue ? (

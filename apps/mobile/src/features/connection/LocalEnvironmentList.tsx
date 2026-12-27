@@ -6,6 +6,7 @@ import { View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useConnectionsReady } from "../../state/workspace";
 import { ConnectionEnvironmentRow } from "./ConnectionEnvironmentRow";
 
 type EnvironmentRowProps = ComponentProps<typeof ConnectionEnvironmentRow>;
@@ -31,7 +32,9 @@ export function LocalEnvironmentList({
   readonly onToggle: (environmentId: EnvironmentId) => void;
   readonly draftUrls?: Readonly<Partial<Record<EnvironmentId, string>>>;
 }) {
+  const ready = useConnectionsReady();
   if (environments.length === 0) {
+    if (!ready) return null;
     return (
       <View
         collapsable={false}
