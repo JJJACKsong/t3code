@@ -344,18 +344,29 @@ it("keeps the report when a run queued behind it ends without assistant text", (
           id: MessageId.make("queued-message"),
           runId: queued.id,
           role: "user" as const,
-          text: "ACK-SILENT",
-          ...(notification ? { notification } : {}),
+          text: notification?.summary ?? "Check the revised diff too.",
+          ...(notification ? { notification } : { createdBy: "user" as const }),
         },
       ],
       turnItems: [{ ...report.turnItem, runId: run.id }],
     };
     const progress = delegatedTaskProgress(child);
     assert.equal(progress.state, "result_available");
-    assert.equal(subagentResultForRun(child, progress.resultRun!).text, "REPORT-OK");
+    assert.equal(progress.resultRun?.id, queued.id);
+    assert.deepEqual(subagentResultForRun(child, progress.resultRun!), {
+      text: "Run 2 completed without a new report. Report from run 1 follows.\n\nREPORT-OK",
+      messageId: report.message.id,
+      turnItemId: report.turnItem.id,
+    });
+    const last = { ...queued, id: RunId.make("also-silent"), ordinal: 3 };
+    assert.equal(
+      subagentResultForRun({ ...child, runs: [...child.runs, last] }, last).text,
+      "Run 3 completed without a new report. Report from run 1 follows.\n\nREPORT-OK",
+    );
     // Another task's run, or one that did not complete, keeps its own outcome.
     for (const other of [
       { ...queued, delegatedTaskId: NodeId.make("follow-up") },
+      { ...queued, status: "failed" as const },
       { ...queued, status: "interrupted" as const },
     ]) {
       assert.notInclude(
