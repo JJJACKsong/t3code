@@ -448,6 +448,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import {
+  PHONE_THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
@@ -577,7 +578,8 @@ export interface ThreadFeedProps {
   readonly layoutVariant?: LayoutVariant;
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
-  readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
+  /** `footerShows`: what stands under the last row reaches into view, short of the end or at it. */
+  readonly onIsAtEndChange?: (isAtEnd: boolean, footerShows: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -4665,6 +4667,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const footerSizeRef = useRef(0);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -4679,7 +4682,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    const atEnd = settling || state.isAtEnd || state.isFollowingEnd;
+    onIsAtEndChange?.(atEnd, atEnd || state.distanceFromEnd <= footerSizeRef.current);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
@@ -5028,6 +5032,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     handleMetricsChange();
     scheduleHistoryAutoLoadSettle();
   };
+  const handleFooterSizeChange = (size: number) => {
+    footerSizeRef.current = size;
+    handleMetricsChange();
+  };
   const handleHeaderSizeChange = (size: number) => {
     if (Number.isFinite(size)) {
       headerSizeRef.current = size;
@@ -5043,13 +5051,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       state.listen("isAtEnd", handleMetricsChange),
       state.listen("isFollowingEnd", handleMetricsChange),
       state.listen("totalSize", handleTotalSizeChange),
-      state.listen("footerSize", handleMetricsChange),
+      state.listen("footerSize", handleFooterSizeChange),
       state.listen("headerSize", handleHeaderSizeChange),
     ];
     return () => {
       for (const stop of stops) stop();
     };
-  }, [listRef, handleHeaderSizeChange, handleMetricsChange, handleTotalSizeChange]);
+  }, [
+    listRef,
+    handleFooterSizeChange,
+    handleHeaderSizeChange,
+    handleMetricsChange,
+    handleTotalSizeChange,
+  ]);
   const historyHasMore = props.historyControls?.hasMoreHistory ?? false;
   const historyError = props.historyControls?.error ?? null;
   const historyLeadingItemId = props.feed[0]?.id ?? null;
@@ -5628,7 +5642,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             // A send with the keyboard open scrolls to the end once the keyboard has closed; following
             // the new row while it closes jumps the feed against the keyboard.
             maintainScrollAtEnd={
-              jumpReady || props.sendingWithKeyboard ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
+              jumpReady || props.sendingWithKeyboard
+                ? false
+                : phone
+                  ? PHONE_THREAD_FEED_MAINTAIN_SCROLL_AT_END
+                  : THREAD_FEED_MAINTAIN_SCROLL_AT_END
             }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
@@ -5674,7 +5692,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
             }}
             onLayout={handleMetricsChange}
-            onMetricsChange={({ headerSize }) => {
+            onMetricsChange={({ headerSize, footerSize }) => {
+              footerSizeRef.current = footerSize;
               if (Number.isFinite(headerSize)) {
                 headerSizeRef.current = headerSize;
               }

@@ -988,11 +988,13 @@ export function ReviewSheet(props: ReviewSheetProps) {
           ) : (
             <ScrollView
               key={fallbackScrollViewKey}
-              contentContainerStyle={
+              contentContainerStyle={[
                 parsedDiff.kind === "empty" || !selectedSection
                   ? contentStatusContainerStyle
-                  : undefined
-              }
+                  : undefined,
+                // Android scroll views have no content inset.
+                phone ? { paddingBottom: effectiveBottomContentInset } : undefined,
+              ]}
               contentInsetAdjustmentBehavior="never"
               contentInset={{ top: topContentInset, bottom: effectiveBottomContentInset }}
               contentOffset={{ x: 0, y: -topContentInset }}

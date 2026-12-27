@@ -3,6 +3,7 @@ import { use, useLayoutEffect } from "react";
 import { Platform } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
 import { NATIVE_MAIL_SEARCH_TOOLBAR_CONTENT_INSET } from "../../features/layout/native-mail-search-toolbar";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import type { AppBarSearch } from "./AppBar.types";
@@ -86,6 +87,12 @@ export function useSheetContentBottomInset(): number {
   return Platform.OS === "ios"
     ? (columnMetrics?.safeArea.bottom ?? insets.bottom) + 8
     : Math.max(insets.bottom, 18) + 18;
+}
+
+/** The gesture bar under a page's last row on an Android phone, where the page draws behind it. */
+export function usePhoneBottomInset(): number {
+  const insets = useSafeAreaInsets();
+  return useAndroidPhone() ? insets.bottom : 0;
 }
 
 /** The bottom safe area a list in a sheet pads itself: Android's, which its sheets don't adjust for. */

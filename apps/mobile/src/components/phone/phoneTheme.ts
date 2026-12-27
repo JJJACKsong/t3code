@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { useMemo } from "react";
-import type { ViewStyle } from "react-native";
+import { useWindowDimensions, type ViewStyle } from "react-native";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
@@ -25,6 +25,12 @@ export function usePhoneTextSize() {
 /** About how many times its own size a line of text is wide: CJK characters are square. */
 export const textEms = (text: string) =>
   [...text].reduce((sum, char) => sum + (char >= "\u2e80" ? 1 : 0.62), 0);
+
+/** Room a control's label needs on one line, on the safe side. */
+export function useLabelWidth(label: string, size: number) {
+  const { fontScale } = useWindowDimensions();
+  return textEms(label) * usePhoneTextSize()(size).fontSize * fontScale;
+}
 
 /** Controls keep one line, so their text stops growing where the control would break. */
 export const CONTROL_FONT_SCALE = 1.3;

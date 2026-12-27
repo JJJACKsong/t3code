@@ -63,7 +63,11 @@ import {
 
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppBar } from "../../components/ui/AppBar";
-import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
+import {
+  useContentBottomInset,
+  useContentTopInset,
+  usePhoneBottomInset,
+} from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -567,6 +571,7 @@ function ZipArchiveList(props: {
     });
   const fileCount = archive.fileCount;
   const bottomInset = useContentBottomInset();
+  const phoneBottomInset = usePhoneBottomInset();
   const phone = useAndroidPhone();
   const filterRef = useRef<TextInputInstance>(null);
   const filterLabel = gt`Filter files in ZIP`;
@@ -592,7 +597,7 @@ function ZipArchiveList(props: {
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         extraData={rows}
-        contentContainerStyle={{ paddingBottom: 4 }}
+        contentContainerStyle={{ paddingBottom: 4 + phoneBottomInset }}
         ListHeaderComponent={
           phone ? (
             <View style={{ flexDirection: "row", paddingHorizontal: 16, paddingBottom: 12 }}>

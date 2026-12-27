@@ -30,7 +30,11 @@ import { msg, T, useGT, useMessages, select } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useContentTopInset, useSearchToolbarInset } from "../../components/ui/useBarInset";
+import {
+  useContentTopInset,
+  usePhoneBottomInset,
+  useSearchToolbarInset,
+} from "../../components/ui/useBarInset";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Button } from "../../components/ui/Button";
@@ -223,6 +227,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
       }
     : undefined;
   const searchToolbarInset = useSearchToolbarInset(reviewerSearch);
+  const phoneBottomInset = usePhoneBottomInset();
   return (
     <View className="flex-1 bg-sheet">
       <AppBar
@@ -246,7 +251,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             automaticallyAdjustKeyboardInsets
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingBottom: 24 + searchToolbarInset }}
+            contentContainerStyle={{ paddingBottom: 24 + searchToolbarInset + phoneBottomInset }}
             ListHeaderComponent={
               <View className="gap-3 px-4 py-4">
                 <Text className="text-xs text-foreground-muted">

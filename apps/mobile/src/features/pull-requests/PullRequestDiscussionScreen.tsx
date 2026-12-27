@@ -28,6 +28,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
+import { usePhoneBottomInset } from "../../components/ui/useBarInset";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { compareTimestamps } from "../../lib/time";
@@ -62,6 +63,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const bottomInset = keyboardVisible ? 8 : Math.max(insets.bottom, 12);
+  const phoneBottomInset = usePhoneBottomInset();
   const activity = useEnvironmentQuery(composerPullRequests.activity(target));
   const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const permissions = usePullRequestPermissions(params, detail.data);
@@ -215,7 +217,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
               padding: phone ? 16 : 20,
-              paddingBottom: canReply ? composerHeight + bottomInset + 24 : 24,
+              paddingBottom: 24 + (canReply ? composerHeight + bottomInset : phoneBottomInset),
             }}
           >
             {activity.isPending && !thread ? <AppActivityIndicator /> : null}

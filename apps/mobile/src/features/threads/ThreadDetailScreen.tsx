@@ -271,6 +271,7 @@ import { ResultCard } from "./phone/ResultCard";
 import { ThreadAsks } from "./phone/ThreadAsks";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import { composerCoverage } from "./composerCoverage";
 import { BackToLatest, PassingNote } from "./phone/OverMessageBox";
 import { SideChatsSheet } from "./phone/SideChatsSheet";
 import { ThreadHintLine } from "./phone/ThreadHintLine";
@@ -834,6 +835,7 @@ function ThreadDetailBody(
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
+  const [footerShows, setFooterShows] = useState(true);
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
   if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
@@ -1538,7 +1540,7 @@ function ThreadDetailBody(
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
   const composerOverlayRef = useAnimatedRef<Animated.View>();
   const composerRowRef = useAnimatedRef<Animated.View>();
-  const composerRowHeight = useSharedValue(0);
+  const composerRowHeight = useSharedValue<number | null>(null);
   // Android lays the screen out below its opaque header and reports a zero
   // header height, so the window height overstates the room by the header.
   const [screenHeight, setScreenHeight] = useState<number | null>(null);
@@ -1566,19 +1568,20 @@ function ThreadDetailBody(
   // A send keeps the JS thread busy, so the composer's layout events arrive late, and the feed
   // caught up on its collapse in one jump after the keyboard had closed. Follow the editor row's
   // animated height on the UI thread instead; it leads the measured layout by a frame.
-  const measureComposerOverlay = () => {
+  const measureComposerOverlay = (laidOut: number | null) => {
     "worklet";
-    const overlay = measure(composerOverlayRef);
-    if (overlay === null) return;
-    const row = measure(composerRowRef);
-    contentInsetEndAdjustment.set(
-      overlay.height + (row === null ? 0 : composerRowHeight.get() - row.height),
-    );
+    const coverage = composerCoverage({
+      laidOut,
+      overlay: measure(composerOverlayRef)?.height ?? null,
+      row: measure(composerRowRef)?.height ?? null,
+      rowHeight: composerRowHeight.get(),
+    });
+    if (coverage !== null) contentInsetEndAdjustment.set(coverage);
   };
   useAnimatedReaction(
     () => composerRowHeight.get(),
     (height, previous) => {
-      if (!questionInFlow && previous !== null && height !== previous) measureComposerOverlay();
+      if (!questionInFlow && previous !== null && height !== previous) measureComposerOverlay(null);
     },
     [questionInFlow],
   );
@@ -1618,9 +1621,9 @@ function ThreadDetailBody(
   const usageLimitsOpen = !phone && usageLimitsReport !== null && activeUserInputRequestId === null;
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
-    if (!questionInFlow) scheduleOnUI(measureComposerOverlay);
-    if (!usageLimitsOpen) return;
     const overlay = event.nativeEvent.layout.height;
+    if (!questionInFlow) scheduleOnUI(measureComposerOverlay, overlay);
+    if (!usageLimitsOpen) return;
     setUsageLimitsLayout((current) =>
       current.overlay === overlay ? current : { ...current, overlay },
     );
@@ -2070,7 +2073,12 @@ function ThreadDetailBody(
     });
   };
 
-  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  // On a phone the way back to the newest message would lie over the buttons of the card at the end.
+  const showScrollToEndButton =
+    !props.draftMode &&
+    contentPresentationKind === "ready" &&
+    !isAtEnd &&
+    !(phone && askEntry !== null && footerShows);
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
@@ -2335,7 +2343,10 @@ function ThreadDetailBody(
     layoutVariant,
     usesAutomaticContentInsets: props.usesAutomaticContentInsets,
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
-    onIsAtEndChange: setIsAtEnd,
+    onIsAtEndChange: (atEnd: boolean, shows: boolean) => {
+      setIsAtEnd(atEnd);
+      setFooterShows(shows);
+    },
     skills: selectedProviderSkills,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:

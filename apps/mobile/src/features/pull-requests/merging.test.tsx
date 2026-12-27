@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
   View: ({ children }: { readonly children?: ReactNode }) => createElement("div", null, children),
+  useWindowDimensions: () => ({ width: 412, height: 900 }),
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (original) => ({
   ...(await original<object>()),
@@ -60,6 +61,7 @@ vi.mock("./usePullRequestAction", () => ({
 vi.mock("../../components/phone/phoneTheme", () => ({
   doneHaptic: () => {},
   errorHaptic: () => {},
+  useLabelWidth: () => 0,
   usePhoneColors: () => ({}),
 }));
 vi.mock("../../components/phone/PhoneText", () => ({

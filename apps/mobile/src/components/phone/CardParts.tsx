@@ -1,11 +1,11 @@
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { View } from "react-native";
 
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { PhoneText } from "./PhoneText";
 import { PressMorph } from "./PressMorph";
-import { textEms, usePhoneColors, usePhoneTextSize } from "./phoneTheme";
+import { useLabelWidth, usePhoneColors } from "./phoneTheme";
 
 export function CardQuestion(props: { readonly children: string }) {
   const colors = usePhoneColors();
@@ -29,27 +29,22 @@ export function CardButtons(props: { readonly children: ReactNode }) {
 const LABEL_SIZE = 15;
 const LABEL_PADDING = 6;
 
-/** Room a label needs on one line, on the safe side. */
-function useLabelWidth(label: string) {
-  const { fontScale } = useWindowDimensions();
-  const { fontSize } = usePhoneTextSize()(LABEL_SIZE);
-  return textEms(label) * fontSize * fontScale + 2 * LABEL_PADDING;
-}
-
 export function CardButton(props: {
   readonly label: string;
   readonly primary?: boolean;
+  /** Takes no more of the row than the button beside it. */
+  readonly even?: boolean;
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
   const colors = usePhoneColors();
-  const minWidth = useLabelWidth(props.label);
+  const minWidth = useLabelWidth(props.label, LABEL_SIZE) + 2 * LABEL_PADDING;
   return (
     <PressMorph
       backgroundColor={props.primary ? colors.primary : themeColorWithAlpha(colors.onAccent, 0.13)}
       radius={25}
       pressedRadius={13}
-      grow={props.primary ? [1.5, 2] : [1, 1.4]}
+      grow={props.primary && !props.even ? [1.5, 2] : [1, 1.4]}
       disabled={props.disabled}
       onPress={props.onPress}
       style={{ minWidth, maxWidth: "100%" }}

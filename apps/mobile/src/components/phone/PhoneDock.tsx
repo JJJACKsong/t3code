@@ -7,6 +7,8 @@ import { PressMorph } from "./PressMorph";
 import { usePhoneColors } from "./phoneTheme";
 
 export const DOCK_HEIGHT = 56;
+export const DOCK_MARGIN = 16;
+export const DOCK_LABEL_SIZE = 16;
 
 /** What a page asks for, floating over its end. The page leaves room for the height it reports. */
 export function PhoneDock(props: {
@@ -27,8 +29,8 @@ export function PhoneDock(props: {
         right: 0,
         bottom: 0,
         gap: 8,
-        paddingHorizontal: 16,
-        paddingBottom: insets.bottom + 16,
+        paddingHorizontal: DOCK_MARGIN,
+        paddingBottom: insets.bottom + DOCK_MARGIN,
       }}
     >
       {props.above}
@@ -150,7 +152,7 @@ export const dockButtonBox = (joined: boolean) =>
 export function DockLabel(props: { readonly color: string; readonly children: string }) {
   return (
     <PhoneText
-      size={16}
+      size={DOCK_LABEL_SIZE}
       weight="bold"
       color={props.color}
       style={{ flexShrink: 1, textAlign: "center" }}

@@ -18,11 +18,12 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { markdownPreview } from "@t3tools/shared/messageSummary";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import * as Atom from "effect/reactivity/Atom";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
-import { Pressable } from "react-native";
+import { Pressable, View } from "react-native";
 import Animated, { type EntryExitAnimationFunction } from "react-native-reanimated";
 
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
@@ -400,6 +401,49 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
   const takesReply =
     choices.decline !== null &&
     (request.child === null ? entry.thread !== null : choices.takesFeedback && !inThread);
+  const refuse =
+    choices.decline === null ? null : (
+      <CardButton
+        label={labels.no}
+        disabled={disabled}
+        onPress={() => void answers.decide(entry, request, choices.decline!)}
+      />
+    );
+  const showsMore = offersMore && !mustRead;
+  const moreIsMain = showsMore && choices.accept === null;
+  const moreChoices = showsMore ? (
+    <CardButton
+      primary={moreIsMain}
+      even
+      label={gt({ context: "button, shows further ways to allow a request" })`More choices`}
+      disabled={disabled}
+      onPress={() => onMoreChoices?.(request)}
+    />
+  ) : null;
+  const main = mustRead ? (
+    <CardButton primary even label={seeAll} onPress={showAll} />
+  ) : choices.accept !== null ? (
+    <CardButton
+      primary
+      even
+      label={labels.yes}
+      disabled={disabled}
+      onPress={() => void answers.decide(entry, request, "accept")}
+    />
+  ) : moreIsMain ? (
+    moreChoices
+  ) : inThread ? null : (
+    <CardButton primary even label={labels.open} onPress={props.onOpen} />
+  );
+  const more = moreIsMain ? null : moreChoices;
+  const reply =
+    inThread && request.child === null && choices.decline === null ? null : (
+      <CardButton
+        label={takesReply && !choices.takesFeedback ? labels.refuseAndTell : labels.reply}
+        disabled={takesReply && disabled}
+        onPress={() => (takesReply ? props.onReply({ entry, request }) : props.onOpen())}
+      />
+    );
   return (
     <>
       <CardQuestion>{question}</CardQuestion>
@@ -428,44 +472,20 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
             : gt`The agent stopped before you answered. Open the conversation to start it again.`}
         </PhoneText>
       )}
-      <CardButtons>
-        {mustRead ? (
-          <CardButton primary label={seeAll} onPress={showAll} />
-        ) : choices.accept === null ? (
-          inThread ? null : (
-            <CardButton primary label={labels.open} onPress={props.onOpen} />
-          )
-        ) : (
-          <CardButton
-            primary
-            label={labels.yes}
-            disabled={disabled}
-            onPress={() => void answers.decide(entry, request, "accept")}
-          />
-        )}
-        {choices.decline === null ? null : (
-          <CardButton
-            label={labels.no}
-            disabled={disabled}
-            onPress={() => void answers.decide(entry, request, choices.decline!)}
-          />
-        )}
-        {inThread && request.child === null && choices.decline === null ? null : (
-          <CardButton
-            label={takesReply && !choices.takesFeedback ? labels.refuseAndTell : labels.reply}
-            disabled={takesReply && disabled}
-            onPress={() => (takesReply ? props.onReply({ entry, request }) : props.onOpen())}
-          />
-        )}
-        {offersMore && !mustRead ? (
-          <CardButton
-            primary={choices.accept === null}
-            label={gt({ context: "button, shows further ways to allow a request" })`More choices`}
-            disabled={disabled}
-            onPress={() => onMoreChoices?.(request)}
-          />
+      <View style={{ gap: 6 }}>
+        {main || refuse ? (
+          <CardButtons>
+            {main}
+            {refuse}
+          </CardButtons>
         ) : null}
-      </CardButtons>
+        {reply || more ? (
+          <CardButtons>
+            {reply}
+            {more}
+          </CardButtons>
+        ) : null}
+      </View>
     </>
   );
 }
@@ -487,7 +507,9 @@ function Plan(props: AnswerProps<Extract<HomeActiveRequest, { kind: "plan" }>>) 
       <CardQuestion>{gt`The plan is ready. Take a look?`}</CardQuestion>
       <TextPreview
         title={title ?? gt`Proposed plan`}
-        text={wordsOf(approvalTextParts(stripDisplayedPlanMarkdown(markdown), PLAN).parts)}
+        text={wordsOf(
+          approvalTextParts(markdownPreview(stripDisplayedPlanMarkdown(markdown)), PLAN).parts,
+        )}
         lines={6}
         code={false}
         hint={gt`Opens the conversation`}
