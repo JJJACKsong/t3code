@@ -23,6 +23,8 @@ export function NewTaskSheet(props: {
   readonly target: ReturnType<typeof newTaskTarget>;
   readonly repos: ReadonlyArray<string>;
   readonly submitting: boolean;
+  /** Locks draft editing during an in-flight submit in the same sheet session. */
+  readonly locked?: boolean;
   readonly error: string | null;
   readonly onChange: (draft: NewTaskDraft) => void;
   readonly onSubmit: (board: TaskboardEnvironmentOption) => void;
@@ -30,6 +32,7 @@ export function NewTaskSheet(props: {
 }) {
   const gt = useGT();
   const { boards, draft, target } = props;
+  const locked = props.locked ?? props.submitting;
   const board = target?.board;
   const machine = board?.label ?? "";
   const title = gt`Write down a task`;
@@ -41,7 +44,10 @@ export function NewTaskSheet(props: {
         value={draft.line}
         placeholder={gt`What is there to do?`}
         accessibilityLabel={gt`Task title`}
-        onChangeText={(line) => props.onChange({ ...draft, line })}
+        onChangeText={(line) => {
+          if (locked || line === draft.line) return;
+          props.onChange({ ...draft, line });
+        }}
       />
       <SheetScroll>
         <Choices label={gt`On which machine`}>
@@ -50,7 +56,12 @@ export function NewTaskSheet(props: {
               key={item.environmentId}
               label={item.label}
               selected={item.environmentId === board?.environmentId}
-              onPress={() => props.onChange({ ...draft, board: item, repo: "" })}
+              disabled={locked}
+              onPress={() => {
+                if (locked || (item.environmentId === board?.environmentId && draft.repo === ""))
+                  return;
+                props.onChange({ ...draft, board: item, repo: "" });
+              }}
             />
           ))}
         </Choices>
@@ -61,7 +72,11 @@ export function NewTaskSheet(props: {
                 key={repo}
                 label={repo}
                 selected={repo === draft.repo}
-                onPress={() => props.onChange({ ...draft, repo: repo === draft.repo ? "" : repo })}
+                disabled={locked}
+                onPress={() => {
+                  if (locked) return;
+                  props.onChange({ ...draft, repo: repo === draft.repo ? "" : repo });
+                }}
               />
             ))}
           </Choices>

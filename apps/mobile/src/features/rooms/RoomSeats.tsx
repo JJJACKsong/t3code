@@ -12,7 +12,7 @@ import {
   type ProjectRoomSnapshot,
 } from "@t3tools/contracts/room";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Keyboard, Pressable, TextInput, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -95,6 +95,14 @@ export function useAddSeat({ detail, host, close }: AddSeatProps) {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ignore stale close and busy updates once the add-member view unmounts
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const threads = useAtomValue(searchThreadShellsAtom);
   const rooms = useAtomValue(roomSummariesByEnvironmentAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -152,9 +160,10 @@ export function useAddSeat({ detail, host, close }: AddSeatProps) {
             workspaceMode: row.mode,
           },
         }).then((result) => {
-          setBusy(false);
-          if (result._tag === "Success") close();
-          else {
+          if (mountedRef.current) setBusy(false);
+          if (result._tag === "Success") {
+            if (mountedRef.current) close();
+          } else {
             const cause = squashAtomCommandFailure(result);
             Dialog.alert(
               gt`Action failed`,

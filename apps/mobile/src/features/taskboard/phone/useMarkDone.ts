@@ -131,7 +131,8 @@ export function useMarkDone(props: {
   };
 
   const takeBack = async (row: TaskboardRow, at: string) => {
-    if ((props.latest(row.key)?.updatedAt ?? at) > at) {
+    const latest = props.latest(row.key);
+    if (!latest || latest.updatedAt > at) {
       show({ message: gt`This task went on since, so it stays as it is now.` });
       return;
     }

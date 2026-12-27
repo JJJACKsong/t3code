@@ -321,7 +321,10 @@ import { ThreadContextWindowPill } from "./ThreadContextWindowPill";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
-import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
+import {
+  createSendScrollGuard,
+  resolveThreadFeedSubmissionAnchor,
+} from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import { threadOpens } from "../../state/threadOpens";
@@ -1936,12 +1939,16 @@ function ThreadDetailBody(
           );
         }
       : undefined;
+    const shouldFollowSend = createSendScrollGuard(
+      () => userScrollVersionRef.current,
+      () => scope.aborted,
+    );
     let dismissingKeyboard = false;
     // Words that answer nothing never end the turn that waits, as telling it now would.
     const way = askWaits ? "queue" : followUp;
     const onWillEnqueue = () => {
       if (
-        scope.aborted ||
+        !shouldFollowSend() ||
         Platform.OS !== "ios" ||
         !hasUserMessage ||
         !isAtEnd ||
@@ -1985,7 +1992,6 @@ function ThreadDetailBody(
       contentPresentationKind === "ready" &&
       (dismissingKeyboard || nextAnchorMessageId === messageId);
     if (dismissingKeyboard || followSubmission) {
-      const scrollVersionAtSend = userScrollVersionRef.current;
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {
         if (scope.aborted) return;
@@ -1993,11 +1999,7 @@ function ThreadDetailBody(
         recordCrashBreadcrumb("send:dismiss-kb");
         void KeyboardController.dismiss()
           .then(() => {
-            if (
-              !followSubmission ||
-              scope.aborted ||
-              userScrollVersionRef.current !== scrollVersionAtSend
-            ) {
+            if (!followSubmission || !shouldFollowSend()) {
               return;
             }
             recordCrashBreadcrumb("send:scroll");

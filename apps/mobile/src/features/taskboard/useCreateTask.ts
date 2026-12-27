@@ -15,6 +15,11 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { taskboardRoute } from "./taskboard-mobile";
 
+export interface CreateTaskCallbacks {
+  /** Called once the request settles unless forget() cancelled it; survives unmount. */
+  readonly onSettled?: (outcome: "created" | "failed" | "interrupted") => void;
+}
+
 /** Writes one line down as a task, on the board it is given. */
 export function useCreateTask() {
   const gt = useGT();
@@ -24,41 +29,54 @@ export function useCreateTask() {
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef(0);
   const inFlight = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an answer that comes after the board closed must not reach it
-  useEffect(
-    () => () => {
-      attempt.current += 1;
-      inFlight.current = false;
-    },
-    [],
-  );
+  const mountedRef = useRef(true);
+  const keepAliveRef = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep unmount cleanup safe for both local callers and draft-bound requests
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (!keepAliveRef.current) {
+        attempt.current += 1;
+        inFlight.current = false;
+      }
+    };
+  }, []);
   return {
     submitting,
     error,
-    clearError: () => setError(null),
+    clearError: () => {
+      if (mountedRef.current) setError(null);
+    },
     /** Lets go of a task that is on its way, which still arrives. */
     forget: () => {
       attempt.current += 1;
       inFlight.current = false;
-      setSubmitting(false);
-      setError(null);
+      keepAliveRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+        setError(null);
+      }
     },
     create: async (
       board: TaskboardEnvironmentOption,
       line: string,
       repo: string,
+      callbacks?: CreateTaskCallbacks,
     ): Promise<"created" | "failed" | "interrupted" | "stale"> => {
       if (inFlight.current) return "stale";
-      setError(null);
+      if (mountedRef.current) setError(null);
       const parsed = parseMobileQuickEntry(line, repo);
       if (!parsed.ok) {
-        setError(gt`Task title cannot be empty`);
+        if (mountedRef.current) setError(gt`Task title cannot be empty`);
+        callbacks?.onSettled?.("failed");
         return "failed";
       }
       const current = attempt.current + 1;
       attempt.current = current;
       inFlight.current = true;
-      setSubmitting(true);
+      keepAliveRef.current = Boolean(callbacks?.onSettled);
+      if (mountedRef.current) setSubmitting(true);
       const { environmentId, target } = taskboardRoute(board);
       const result = await runAtomCommand(
         registry,
@@ -78,13 +96,24 @@ export function useCreateTask() {
       );
       if (current !== attempt.current) return "stale";
       inFlight.current = false;
-      setSubmitting(false);
-      if (result._tag === "Success") return "created";
-      if (isAtomCommandInterrupted(result)) return "interrupted";
-      setError(
-        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg`Failed to create task`),
-      );
-      return "failed";
+      keepAliveRef.current = false;
+      const outcome: "created" | "failed" | "interrupted" =
+        result._tag === "Success"
+          ? "created"
+          : isAtomCommandInterrupted(result)
+            ? "interrupted"
+            : "failed";
+      if (mountedRef.current) {
+        setSubmitting(false);
+        if (result._tag !== "Success" && outcome === "failed") {
+          setError(
+            errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+              m(msg`Failed to create task`),
+          );
+        }
+      }
+      callbacks?.onSettled?.(outcome);
+      return mountedRef.current ? outcome : "stale";
     },
   };
 }

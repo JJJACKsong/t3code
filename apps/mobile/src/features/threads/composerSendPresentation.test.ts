@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   DOUBLE_TAP_MS,
+  nextTapGuardState,
   remainingDoubleTapMs,
   resolveComposerSendPresentation,
   voiceWay,
@@ -154,6 +155,55 @@ describe("voiceWay", () => {
     [{ wordsOnly: true, transcribes: false }, false, "words"],
   ] as const)("with %o and recordings on: %s, speaking adds %s", (box, rawAudio, way) => {
     expect(voiceWay({ ...box, rawAudio, acceptsAudio: true })).toBe(way);
+  });
+});
+
+describe("nextTapGuardState", () => {
+  it("arms on target or stop switches and disarms immediately when disabled on unfold", () => {
+    const idleStop = { token: false, armed: false, expired: true };
+    const armedStop = nextTapGuardState(idleStop, {
+      enabled: true,
+      token: true,
+      resetWhenFalse: true,
+    });
+    expect(armedStop).toEqual({ token: true, armed: true, expired: false });
+
+    // Turning Stop back off clears the guard.
+    expect(
+      nextTapGuardState(armedStop, { enabled: true, token: false, resetWhenFalse: true }),
+    ).toEqual({ token: false, armed: false, expired: true });
+
+    // Saving a queued edit switches back to the normal draft and arms the guard.
+    const armedDraft = nextTapGuardState(
+      { token: "queued-1", armed: false, expired: true },
+      { enabled: true, token: "normal", resetWhenFalse: false },
+    );
+    expect(armedDraft).toEqual({ token: "normal", armed: true, expired: false });
+
+    // Unfolding disables the guard; folding back with the same token never re-arms 600ms.
+    const unfolded = nextTapGuardState(armedDraft, {
+      enabled: false,
+      token: "normal",
+      resetWhenFalse: false,
+    });
+    expect(unfolded).toEqual({ token: "normal", armed: false, expired: true });
+    expect(
+      nextTapGuardState(unfolded, { enabled: true, token: "normal", resetWhenFalse: false }),
+    ).toEqual({ token: "normal", armed: false, expired: true });
+
+    // Switching drafts while unfolded also stays disarmed on refold.
+    const switchedWhileUnfolded = nextTapGuardState(unfolded, {
+      enabled: false,
+      token: "other",
+      resetWhenFalse: false,
+    });
+    expect(
+      nextTapGuardState(switchedWhileUnfolded, {
+        enabled: true,
+        token: "other",
+        resetWhenFalse: false,
+      }),
+    ).toEqual({ token: "other", armed: false, expired: true });
   });
 });
 

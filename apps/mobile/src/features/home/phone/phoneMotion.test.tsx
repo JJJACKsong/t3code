@@ -656,4 +656,23 @@ it("UsageRouteScreen keeps RefreshControl mounted without diagnostics permission
   await render(<UsageDailyChart days={days} daily={daily} metric="tokens" height={100} />);
   expect(segHeights()).toEqual([5, 20, 25, 75]);
   expect(mocks.timingCalls).toEqual([]);
+
+  // Dense 90-day multi-provider chart uses a single lightweight container transition instead of per-bar layout animations.
+  mocks.reduceMotion = false;
+  const denseDays = Array.from({ length: 90 }, (_, index) => `day-${index}`);
+  const denseDaily: readonly DailyTotals[] = denseDays.map((day, index) => ({
+    day,
+    costUsd: index + 1,
+    totalTokens: (90 - index) * 100,
+    byProvider: new Map([
+      ["claude", { costUsd: index + 0.5, totalTokens: 40 }],
+      ["codex", { costUsd: 0.5, totalTokens: (90 - index) * 100 - 40 }],
+    ]),
+  }));
+  await render(<UsageDailyChart days={denseDays} daily={denseDaily} metric="cost" height={100} />);
+  mocks.timingCalls.length = 0;
+  await render(
+    <UsageDailyChart days={denseDays} daily={denseDaily} metric="tokens" height={100} />,
+  );
+  expect(mocks.timingCalls).toEqual([{ target: 1, duration: 180 }]);
 });

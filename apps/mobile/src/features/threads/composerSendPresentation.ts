@@ -115,6 +115,36 @@ type VoiceWay = "audio" | "words" | "none" | /** The user has not chosen yet. */
 
 export const DOUBLE_TAP_MS = 600;
 
+export interface TapGuardState {
+  readonly token: string | boolean;
+  readonly armed: boolean;
+  readonly expired: boolean;
+}
+
+/**
+ * Transitions the double-tap guard state. Disables immediately when `enabled` turns false
+ * (for example, unfolding a foldable) so returning to phone layout never re-arms a stale window.
+ */
+export function nextTapGuardState(
+  current: TapGuardState,
+  input: {
+    readonly enabled: boolean;
+    readonly token: string | boolean;
+    readonly resetWhenFalse: boolean;
+  },
+): TapGuardState {
+  if (!input.enabled) {
+    return current.token !== input.token || current.armed || !current.expired
+      ? { token: input.token, armed: false, expired: true }
+      : current;
+  }
+  if (input.token !== current.token) {
+    const armed = !input.resetWhenFalse || input.token === true;
+    return { token: input.token, armed, expired: !armed };
+  }
+  return current;
+}
+
 export function remainingDoubleTapMs(
   shownAt: number,
   now: number,

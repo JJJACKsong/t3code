@@ -10,7 +10,7 @@ import type {
 } from "@t3tools/contracts/room";
 import { messageSummary } from "@t3tools/shared/messageSummary";
 import { useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { View, type TextInputInstance } from "react-native";
 import Animated from "react-native-reanimated";
 
@@ -76,29 +76,47 @@ export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean })
   const gt = useGT();
   const { open, onHandoff } = props;
   const focused = props.focused ?? true;
-  const [nav, setNav] = useState<{ readonly page: Page; readonly direction: -1 | 0 | 1 }>(() => ({
+  // Keep room action busy/confirm state above the animated sub-page key so switching pages never remounts it.
+  const actions = useRoomActions(props);
+  const [nav, setNav] = useState<{
+    readonly page: Page;
+    readonly direction: -1 | 0 | 1;
+    readonly visitId: number;
+  }>(() => ({
     page: props.handoff ? { kind: "handoff", seat: props.handoff.seat } : MORE,
     direction: 0,
+    visitId: 1,
   }));
-  const { page } = nav;
+  const { page, visitId } = nav;
   const openRef = useRef(open);
   const focusedRef = useRef(focused);
   const pageRef = useRef(page);
+  const visitIdRef = useRef(visitId);
   const onHandoffRef = useRef(onHandoff);
   const closeEpochRef = useRef(0);
   const closingRef = useRef(false);
   const completedHandoffRef = useRef(false);
   const pendingActionRef = useRef<PendingCloseAction | null>(null);
   const goTo = (next: Page, direction: -1 | 1 = 1) => {
+    const nextVisitId = visitIdRef.current + 1;
     pageRef.current = next;
-    setNav({ page: next, direction });
+    visitIdRef.current = nextVisitId;
+    setNav({ page: next, direction, visitId: nextVisitId });
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep close callbacks aligned with open/focus state so interrupted reopens and blurs never fire stale actions
-  useEffect(() => {
+  const resetToMore = useCallback(() => {
+    const nextVisitId = visitIdRef.current + 1;
+    pageRef.current = MORE;
+    visitIdRef.current = nextVisitId;
+    setNav({ page: MORE, direction: 0, visitId: nextVisitId });
+  }, []);
+  // Layout phase runs before PhoneSheet's passive useEffect, so reduceMotion immediate onClosed sees openRef === false.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync open/focus/page refs before child passive close effects fire
+  useLayoutEffect(() => {
     const wasOpen = openRef.current;
     openRef.current = open;
     focusedRef.current = focused;
     pageRef.current = page;
+    visitIdRef.current = visitId;
     onHandoffRef.current = onHandoff;
     if (!wasOpen && open) {
       closeEpochRef.current += 1;
@@ -106,8 +124,7 @@ export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean })
       closingRef.current = false;
       if (completedHandoffRef.current) {
         completedHandoffRef.current = false;
-        pageRef.current = MORE;
-        setNav({ page: MORE, direction: 0 });
+        resetToMore();
         onHandoff(null);
       }
     } else if (wasOpen && !open) {
@@ -116,7 +133,7 @@ export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean })
     if (!focused) {
       pendingActionRef.current = null;
     }
-  }, [focused, onHandoff, open, page]);
+  }, [focused, onHandoff, open, page, resetToMore, visitId]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drop deferred navigation callbacks on unmount and clear a closing handoff draft so it cannot leak across layouts
   useEffect(
     () => () => {
@@ -145,14 +162,20 @@ export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean })
     closingRef.current = true;
     props.onClose();
   };
+  const closePageIfCurrent = (sourceVisitId: number, next: Page, direction: -1 | 1 = -1) => {
+    if (!openRef.current || closingRef.current || visitIdRef.current !== sourceVisitId) return;
+    goTo(next, direction);
+  };
   const captureHandoffClose = (seatId: ProjectRoomSeatView["seatId"]) => {
     const epoch = closeEpochRef.current;
+    const sourceVisitId = visitIdRef.current;
     return () => {
       if (
         !openRef.current ||
         !focusedRef.current ||
         closingRef.current ||
         closeEpochRef.current !== epoch ||
+        visitIdRef.current !== sourceVisitId ||
         pageRef.current.kind !== "handoff" ||
         pageRef.current.seat.seatId !== seatId
       ) {
@@ -170,8 +193,7 @@ export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean })
     closingRef.current = false;
     completedHandoffRef.current = false;
     pendingActionRef.current = null;
-    pageRef.current = MORE;
-    setNav({ page: MORE, direction: 0 });
+    resetToMore();
     props.onHandoff(null);
     if (!action || action.epoch !== epoch || !focusedRef.current) return;
     if (action.kind === "waiting") props.onShowWaiting();
@@ -209,8 +231,11 @@ export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean })
       <Animated.View key={pageKey(page)} entering={entering}>
         <RoomMore
           {...props}
+          actions={actions}
           page={page}
+          visitId={visitId}
           onPage={goTo}
+          onClosePage={closePageIfCurrent}
           openThread={leaveToThread}
           showWaiting={leaveToWaiting}
           captureHandoffClose={captureHandoffClose}
@@ -222,21 +247,23 @@ export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean })
 
 function RoomMore(
   props: RoomMoreProps & {
+    readonly actions: ReturnType<typeof useRoomActions>;
     readonly page: Page;
+    readonly visitId: number;
     readonly onPage: (page: Page, direction?: -1 | 1) => void;
+    readonly onClosePage: (sourceVisitId: number, page: Page, direction?: -1 | 1) => void;
     readonly openThread: (thread: ScopedThreadRef) => void;
     readonly showWaiting: () => void;
     readonly captureHandoffClose: (seatId: ProjectRoomSeatView["seatId"]) => () => void;
   },
 ) {
   const { detail, page } = props;
-  const actions = useRoomActions(props);
   // The member as the room has it now, not as it was when its row was pressed.
   const seat =
     "seat" in page
       ? (detail?.seats.find((item) => item.seatId === page.seat.seatId) ?? page.seat)
       : null;
-  const shared = { ...props, actions };
+  const shared = props;
   if (detail === null) return <More {...shared} />;
   const inRoom = { ...shared, detail };
   switch (page.kind) {
@@ -259,9 +286,7 @@ function RoomMore(
   }
 }
 
-type Shared = Parameters<typeof RoomMore>[0] & {
-  readonly actions: ReturnType<typeof useRoomActions>;
-};
+type Shared = Parameters<typeof RoomMore>[0];
 type InRoom = Shared & { readonly detail: ProjectRoomSnapshot };
 
 function More(props: Shared) {
@@ -575,10 +600,11 @@ function AddMember(props: InRoom) {
   const gt = useGT();
   const colors = usePhoneColors();
   const input = useRef<TextInputInstance>(null);
+  const { visitId, onClosePage } = props;
   const adding = useAddSeat({
     detail: props.detail,
     host: props.environmentId,
-    close: () => props.onPage({ kind: "members" }, -1),
+    close: () => onClosePage(visitId, { kind: "members" }, -1),
   });
   return (
     <>

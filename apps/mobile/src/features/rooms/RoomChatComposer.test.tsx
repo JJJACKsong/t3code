@@ -9,7 +9,7 @@ import {
   type ProjectRoomSeatView,
   type ProjectRoomSnapshot,
 } from "@t3tools/contracts/room";
-import { act, useImperativeHandle, useState, type ReactNode } from "react";
+import { act, useEffect, useImperativeHandle, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -95,14 +95,29 @@ vi.mock("../settings/appearance/useScaledTextRole", () => ({
 }));
 vi.mock("./RoomSeats", () => ({
   SeatIdentity: () => null,
-  useAddSeat: () => null,
+  useAddSeat: (props: { close: () => void }) => {
+    addSeatClose.current = props.close;
+    return {
+      query: "",
+      search: () => {},
+      rows: [],
+      showMore: null,
+      disabled: false,
+      choose: () => {},
+    };
+  },
   useSeatWords: () => ({ status: () => "", place: () => "" }),
 }));
 const stopAll = vi.hoisted(() => vi.fn());
 const handOff = vi.hoisted(() => vi.fn(async () => true));
+const roomActionsMounts = vi.hoisted(() => ({ count: 0 }));
+const addSeatClose = vi.hoisted(() => ({ current: undefined as undefined | (() => void) }));
 const summaryCards = vi.hoisted((): Array<object> => []);
 vi.mock("./useRoomActions", () => ({
-  useRoomActions: () => ({ busy: false, isPaused: false, summaryCards, stopAll, handOff }),
+  useRoomActions: () => {
+    useState(() => (roomActionsMounts.count += 1));
+    return { busy: false, isPaused: false, summaryCards, stopAll, handOff };
+  },
 }));
 vi.mock("../../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: { markdown: string }) => <article>{props.markdown}</article>,
@@ -115,6 +130,7 @@ const sheetControl = vi.hoisted(() => ({
   onBack: undefined as undefined | (() => void),
   lastEntering: undefined as unknown,
   reduceMotion: false,
+  immediateClose: false,
 }));
 vi.mock("react-native-reanimated", () => ({
   default: {
@@ -130,12 +146,19 @@ vi.mock("../../components/phone/motion", () => ({
 }));
 vi.mock("../../components/phone/PhoneSheetWindow", () => ({
   PhoneSheetWindow: (props: {
+    open: boolean;
     children?: ReactNode;
     onClosed?: () => void;
     onBack?: () => void;
   }) => {
     sheetControl.onClosed = props.onClosed;
     sheetControl.onBack = props.onBack;
+    // Matches PhoneSheet's passive useEffect closing synchronously under reduceMotion (via useEffectEvent).
+    useEffect(() => {
+      if (!props.open && sheetControl.immediateClose) {
+        sheetControl.onClosed?.();
+      }
+    }, [props.open]);
     return props.children;
   },
 }));
@@ -723,28 +746,31 @@ it("defers waiting jump and thread open until onClosed, and drops stale callback
   await more.close();
 });
 
-it("keeps handoff draft until onClosed and ignores stale handoff completion", async () => {
+it("keeps handoff draft until onClosed, preserves useRoomActions, and ignores stale completion after re-entering the same seat", async () => {
   const onHandoff = vi.fn();
   const onClose = vi.fn();
   let resolveHandOff = (_ok: boolean) => {};
   handOff.mockReset();
   handOff.mockImplementationOnce(() => new Promise((resolve) => (resolveHandOff = resolve)));
+  roomActionsMounts.count = 0;
 
   const more = await openRoomMore([lead], {
     handoff: { seat: lead, mode: "clean", note: "Keep this note" },
     onHandoff,
     onClose,
   });
+  expect(roomActionsMounts.count).toBe(1);
   await more.press("Confirm handoff");
-  // Backing out before handOff finishes makes the completion stale.
+  // Back out and re-enter the same member's handoff page before the first call completes.
   await more.pressBack();
+  await more.press("Hand off to a fresh context");
+  expect(roomActionsMounts.count).toBe(1);
   onHandoff.mockClear();
   await act(async () => resolveHandOff(true));
   expect(onClose).not.toHaveBeenCalled();
 
   // Normal completion closes without clearing draft early, then clears in onClosed.
   handOff.mockResolvedValueOnce(true);
-  await more.press("Hand off to a fresh context");
   onHandoff.mockClear();
   await more.press("Confirm handoff");
   await more.draw();
@@ -752,6 +778,44 @@ it("keeps handoff draft until onClosed and ignores stale handoff completion", as
   expect(onHandoff).not.toHaveBeenCalled();
   await more.finishClose();
   expect(onHandoff).toHaveBeenLastCalledWith(null);
+  await more.close();
+});
+
+it("fires deferred jump and thread navigation when reduceMotion closes synchronously inside child useEffect", async () => {
+  sheetControl.reduceMotion = true;
+  sheetControl.immediateClose = true;
+  const onShowWaiting = vi.fn();
+  const onOpenThread = vi.fn();
+  const waiting = [{ ...lead, kind: "approval" as const, requestId: "req-rm", title: "Run?" }];
+  const more = await openRoomMore([lead], {
+    pendingRequests: waiting,
+    onShowWaiting,
+    onOpenThread,
+  });
+
+  await more.press("Waiting for me");
+  await more.draw();
+  expect(onShowWaiting).toHaveBeenCalledTimes(1);
+
+  await more.setOpen(true);
+  await more.press("The lead's own chat");
+  await more.draw();
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(lead);
+  await more.close();
+  sheetControl.reduceMotion = false;
+  sheetControl.immediateClose = false;
+});
+
+it("ignores stale AddMember close callbacks after navigating to another sub-page", async () => {
+  const more = await openRoomMore([lead]);
+  await more.press("Add a member");
+  const staleClose = addSeatClose.current!;
+  await more.pressBack();
+  await more.press("Whiteboard");
+  expect(more.container.textContent).toContain("Whiteboard");
+  act(() => staleClose());
+  expect(more.container.textContent).toContain("Whiteboard");
+  expect(more.container.textContent).not.toContain("Group lead");
   await more.close();
 });
 

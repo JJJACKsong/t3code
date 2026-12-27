@@ -19,6 +19,14 @@ const mocks = vi.hoisted(() => ({
   catalogError: "",
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
+  appStateListeners: new Set<(state: string) => void>(),
+  openRouter: {
+    start: null as
+      | null
+      | (() => Promise<{ state: string; authorizationUrl: string; pasteCode: boolean }>),
+    status: null as null | (() => Promise<{ status: string }>),
+    finish: null as null | (() => Promise<void>),
+  },
 }));
 vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
 
@@ -27,6 +35,8 @@ vi.mock("@effect/atom-react", () => ({
 }));
 // Its provider logo loads Expo's image module, which this test environment does not run.
 vi.mock("./OpenRouterSignIn", () => ({ OpenRouterSignIn: () => null }));
+vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
+vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: async () => true }));
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
   saveMobilePreferences: {},
@@ -44,6 +54,16 @@ vi.mock("../../state/session", () => ({
   usePreparedConnection: () => Option.some(mocks.connection),
 }));
 vi.mock("react-native", () => ({
+  AppState: {
+    addEventListener: (_event: string, listener: (state: string) => void) => {
+      mocks.appStateListeners.add(listener);
+      return {
+        remove: () => {
+          mocks.appStateListeners.delete(listener);
+        },
+      };
+    },
+  },
   View: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   ScrollView: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   TextInput: ({
@@ -111,6 +131,9 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
   getSpeechSynthesisModels: () => "catalog",
   getCloudSpeechKeys: () => "keys",
   setCloudSpeechKey: () => "key",
+  startOpenRouterSignIn: () => "openrouter-start",
+  getOpenRouterSignInStatus: () => "openrouter-status",
+  finishOpenRouterSignIn: () => "openrouter-finish",
 }));
 // Confirms at once, as if the user accepted every dialog.
 vi.mock("../../components/ui/Dialog", () => ({
@@ -118,6 +141,9 @@ vi.mock("../../components/ui/Dialog", () => ({
 }));
 vi.mock("../voice-input/voiceDestination", () => ({
   runSpeech: async (operation: string) => {
+    if (operation === "openrouter-start") return mocks.openRouter.start?.();
+    if (operation === "openrouter-status") return mocks.openRouter.status?.();
+    if (operation === "openrouter-finish") return mocks.openRouter.finish?.();
     if (operation === "catalog")
       return {
         ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
@@ -224,3 +250,150 @@ it.each(["save", "remove"])(
     expect(screen.host.querySelector('[role="alert"]')).toBeNull();
   },
 );
+
+async function mountOpenRouterSignIn(props: {
+  readonly onSignInStart?: () => void;
+  readonly onSignedIn: () => void;
+}) {
+  const { OpenRouterSignIn } =
+    await vi.importActual<typeof import("./OpenRouterSignIn")>("./OpenRouterSignIn");
+  const reactGlobal = globalThis as typeof globalThis & {
+    IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+  };
+  const previous = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
+  reactGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <OpenRouterSignIn
+        prepared={mocks.connection as never}
+        onSignInStart={props.onSignInStart}
+        onSignedIn={props.onSignedIn}
+      />,
+    ),
+  );
+  const unmount = async () => {
+    try {
+      await act(async () => root.unmount());
+    } finally {
+      host.remove();
+      reactGlobal.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+  };
+  return { host, unmount };
+}
+
+it("ignores late OpenRouter status callbacks after unmount or restart", async () => {
+  mocks.appStateListeners.clear();
+  const status1 = Promise.withResolvers<{ status: string }>();
+  const status2 = Promise.withResolvers<{ status: string }>();
+  let statusCall = 0;
+  mocks.openRouter.start = async () => ({
+    state: `state-${statusCall}`,
+    authorizationUrl: "https://openrouter.ai/auth",
+    pasteCode: false,
+  });
+  mocks.openRouter.status = () => (statusCall++ === 0 ? status1.promise : status2.promise);
+
+  const onSignInStart = vi.fn();
+  const onSignedIn = vi.fn();
+  const screen = await mountOpenRouterSignIn({ onSignInStart, onSignedIn });
+
+  await click(screen.host, "Sign in with OpenRouter");
+  expect(onSignInStart).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    for (const listener of mocks.appStateListeners) listener("active");
+  });
+
+  // Restarting invalidates the earlier status check even if it resolves signed-in later.
+  await click(screen.host, "Sign in again");
+  expect(onSignInStart).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    status1.resolve({ status: "signed-in" });
+    await status1.promise;
+  });
+  expect(onSignedIn).not.toHaveBeenCalled();
+
+  await act(async () => {
+    for (const listener of mocks.appStateListeners) listener("active");
+  });
+  await screen.unmount();
+  await act(async () => {
+    status2.resolve({ status: "signed-in" });
+    await status2.promise;
+  });
+  expect(onSignedIn).not.toHaveBeenCalled();
+});
+
+it("ignores late OpenRouter code submission callbacks after unmount", async () => {
+  const finish = Promise.withResolvers<void>();
+  mocks.openRouter.start = async () => ({
+    state: "code-state",
+    authorizationUrl: "https://openrouter.ai/auth",
+    pasteCode: true,
+  });
+  mocks.openRouter.finish = () => finish.promise;
+
+  const onSignedIn = vi.fn();
+  const screen = await mountOpenRouterSignIn({ onSignedIn });
+  await click(screen.host, "Sign in with OpenRouter");
+  const codeInput = screen.host.querySelector<HTMLInputElement>(
+    'input[aria-label="Code from OpenRouter"]',
+  )!;
+  await act(async () => {
+    codeInput.value = "abc-123";
+    codeInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(screen.host, "Finish");
+  await screen.unmount();
+  await act(async () => {
+    finish.resolve();
+    await finish.promise;
+  });
+  expect(onSignedIn).not.toHaveBeenCalled();
+});
+
+it("drops stale cloud voice sign-in commits across invalidate, close, and revision changes", async () => {
+  const { createCloudVoiceSignInGuard } =
+    await vi.importActual<typeof import("./OpenRouterSignIn")>("./OpenRouterSignIn");
+  const guard = createCloudVoiceSignInGuard();
+  let revision = 0;
+  let destination = "on-device";
+  const captureChoice = () => {
+    const captured = ++revision;
+    return () => {
+      if (captured === revision) destination = "openrouter";
+    };
+  };
+
+  // Choice changed externally after sign-in began: commit must not overwrite on-device.
+  guard.begin(captureChoice());
+  revision += 1;
+  const external = guard.consume();
+  expect(external.valid).toBe(true);
+  if (external.valid) external.commit?.();
+  expect(destination).toBe("on-device");
+
+  // Switching editing target invalidates pending sign-in.
+  guard.begin(captureChoice());
+  guard.invalidate();
+  expect(guard.consume()).toEqual({ valid: false });
+
+  // Closing the sheet discards pending sign-in and ignores new starts until reopened.
+  guard.begin(captureChoice());
+  guard.close();
+  expect(guard.consume()).toEqual({ valid: false });
+  guard.begin(captureChoice());
+  expect(guard.consume()).toEqual({ valid: false });
+
+  // Reopening (e.g. StrictMode remount) allows a fresh attempt that commits once.
+  guard.reopen();
+  guard.begin(captureChoice());
+  const valid = guard.consume();
+  expect(valid.valid).toBe(true);
+  if (valid.valid) valid.commit?.();
+  expect(destination).toBe("openrouter");
+  expect(guard.consume()).toEqual({ valid: false });
+});

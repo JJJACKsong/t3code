@@ -62,6 +62,30 @@ export const newTaskDraftAtom = Atom.make(EMPTY_TASK_DRAFT).pipe(
   Atom.withLabel("mobile-taskboard:new-task-draft"),
 );
 
+export interface NewTaskSubmission {
+  readonly id: number;
+  readonly boardId: EnvironmentId;
+  readonly line: string;
+  readonly draftRepo: string;
+}
+
+/** Tracks an in-flight phone task creation across tab unmounts so its draft clears on completion. */
+export const newTaskSubmissionAtom = Atom.make<NewTaskSubmission | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile-taskboard:new-task-submission"),
+);
+
+export function matchesTaskDraft(
+  draft: NewTaskDraft,
+  submission: Pick<NewTaskSubmission, "boardId" | "line" | "draftRepo">,
+): boolean {
+  return (
+    draft.line === submission.line &&
+    (draft.board?.environmentId ?? null) === submission.boardId &&
+    draft.repo === submission.draftRepo
+  );
+}
+
 /** What was typed into the details of a task and not saved yet; what is missing was not touched. */
 export interface TaskEdits {
   readonly title?: string | undefined;

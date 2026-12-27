@@ -200,3 +200,14 @@ it("does not trigger haptics when an in-flight mark finishes after unmount", asy
   expect(mocks.doneHaptic).not.toHaveBeenCalled();
   expect(mocks.errorHaptic).not.toHaveBeenCalled();
 });
+
+it("refuses to undo when the latest snapshot for the task is unavailable", async () => {
+  using mounted = mountHook();
+  mocks.run.mockResolvedValueOnce(answer(closedAt));
+  await act(async () => void mounted.page.hook.toggle(row));
+  mounted.page.latest = undefined;
+  await act(async () => void mounted.page.hook.undo());
+  expect(mocks.run).toHaveBeenCalledTimes(1);
+  expect(mounted.page.hook.notice?.closed).toBeUndefined();
+  expect(mounted.page.hook.notice?.message).toContain("stays as it is now");
+});

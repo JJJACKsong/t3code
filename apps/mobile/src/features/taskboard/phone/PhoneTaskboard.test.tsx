@@ -5,9 +5,21 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
-  create: vi.fn(async (_board: { label: string }, _line: string, _repo: string) => "created"),
+  create: vi.fn(
+    async (
+      _board: { label: string },
+      _line: string,
+      _repo: string,
+      _callbacks?: { onSettled?: (outcome: "created" | "failed" | "interrupted") => void },
+    ) => "created",
+  ),
   forget: vi.fn(),
   clearError: vi.fn(),
+  dismissNotice: vi.fn(),
+  notice: null as null | {
+    message: string;
+    closed?: { row: { key: string; board: { environmentId: string } }; at: string };
+  },
   submitting: false,
   error: null as string | null,
   scrollTo: vi.fn(),
@@ -174,7 +186,15 @@ vi.mock("./TaskSections", () => ({
     return null;
   },
 }));
-vi.mock("./useMarkDone", () => ({ useMarkDone: () => ({ notice: null }) }));
+vi.mock("./useMarkDone", () => ({
+  useMarkDone: () => ({
+    notice: mocks.notice,
+    dismissNotice: mocks.dismissNotice,
+    isDone: () => false,
+    toggle: vi.fn(),
+    undo: vi.fn(),
+  }),
+}));
 vi.mock("./useTaskPlace", () => ({ useTaskPlace: () => () => "" }));
 vi.mock("../../../state/entities", () => ({ useThreadShells: () => [] }));
 vi.mock("../../../state/environments", () => ({
@@ -215,6 +235,7 @@ function mountBoard(params: TaskboardParams) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.phases = { mac: "connected", mini: "connected" };
   mocks.environmentIds = ["mac", "mini"];
+  mocks.notice = null;
   mocks.submitting = false;
   mocks.error = null;
   mocks.sections = null;
@@ -222,6 +243,7 @@ function mountBoard(params: TaskboardParams) {
   mocks.create.mockClear();
   mocks.forget.mockClear();
   mocks.clearError.mockClear();
+  mocks.dismissNotice.mockClear();
   mocks.scrollTo.mockClear();
   const page = document.createElement("div");
   const root = createRoot(page);
@@ -270,7 +292,12 @@ it("keeps the repository of a task while another machine is on the page", async 
   await board.press("Only Mini");
   await board.press("Write it down");
   expect(mocks.create.mock.calls).toEqual([
-    [expect.objectContaining({ label: "Mac" }), "Water the plants", "shop"],
+    [
+      expect.objectContaining({ label: "Mac" }),
+      "Water the plants",
+      "shop",
+      expect.objectContaining({ onSettled: expect.any(Function) }),
+    ],
   ]);
 });
 
@@ -282,7 +309,12 @@ it("does not tag a task with a repository its machine lacks", async () => {
   await board.press("Only Mini");
   await board.press("Write it down");
   expect(mocks.create.mock.calls).toEqual([
-    [expect.objectContaining({ label: "Mac" }), "Water the plants", ""],
+    [
+      expect.objectContaining({ label: "Mac" }),
+      "Water the plants",
+      "",
+      expect.objectContaining({ onSettled: expect.any(Function) }),
+    ],
   ]);
 });
 
@@ -329,10 +361,19 @@ it("never lets an earlier create close a reopened sheet or bounce back a closed 
   await board.press("Write it down");
   board.show();
 
+  // Re-tapping the currently selected machine or editing in the same session must not unlock duplicate submit.
+  await board.press("Mac");
+  act(() => type.into("Task A edited"));
+  expect(mocks.forget).not.toHaveBeenCalled();
+  expect(board.page.querySelector("output")?.textContent).toBe("Task A");
+
   // User closes A and reopens to write B while A is still in flight.
   act(() => mocks.sheetClose());
   expect(board.page.querySelector("section")).toBeNull();
   await board.press("Write down a task");
+  // Re-tapping the same machine in the new session without changing draft must not detach A.
+  await board.press("Mac");
+  expect(mocks.forget).not.toHaveBeenCalled();
   act(() => type.into("Task B"));
   expect(mocks.forget).toHaveBeenCalledTimes(1);
   mocks.submitting = false;
@@ -353,7 +394,7 @@ it("never lets an earlier create close a reopened sheet or bounce back a closed 
   expect(board.page.querySelector("output")).toBeNull();
 });
 
-it("clears an untouched draft when a closed create finishes successfully", async () => {
+it("clears an untouched draft when a closed or reopened create finishes successfully", async () => {
   using board = mountBoard({});
   let resolveA = (_outcome: string) => {};
   mocks.create.mockImplementationOnce(() => new Promise((resolve) => (resolveA = resolve)));
@@ -363,21 +404,75 @@ it("clears an untouched draft when a closed create finishes successfully", async
   act(() => mocks.sheetClose());
   expect(board.page.querySelector("section")).toBeNull();
 
-  await act(async () => resolveA("created"));
+  // Reopen without editing: success clears A while leaving the reopened sheet open.
   await board.press("Write down a task");
+  expect(board.page.querySelector("output")?.textContent).toBe("Task Once");
+  await act(async () => resolveA("created"));
+  expect(board.page.querySelector("section")).not.toBeNull();
   expect(board.page.querySelector("output")?.textContent).toBe("");
 });
 
-it("restores scroll offset when switching back to the board after content loads", async () => {
+it("keeps draft submission locked across tab unmount and clears it when onSettled fires", async () => {
+  let settleA: undefined | ((outcome: "created" | "failed" | "interrupted") => void);
+  mocks.create.mockImplementationOnce((_board, _line, _repo, callbacks) => {
+    settleA = callbacks?.onSettled;
+    return new Promise(() => {});
+  });
   {
     using board = mountBoard({});
-    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 320 } } }));
+    await board.press("Write down a task");
+    act(() => type.into("Task Away"));
+    await board.press("Write it down");
+    act(() => mocks.sheetClose());
     void board;
   }
   {
     using returned = mountBoard({});
+    await returned.press("Write down a task");
+    expect(returned.find("Writing it down…")?.disabled).toBe(true);
+    await act(async () => settleA?.("created"));
+    expect(returned.page.querySelector("output")?.textContent).toBe("");
+    void returned;
+  }
+});
+
+it("dismisses a cross-environment undo notice when switching machines", async () => {
+  using board = mountBoard({});
+  mocks.notice = {
+    message: "Done",
+    closed: {
+      row: { key: "mac:7", board: { environmentId: "mac" } },
+      at: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  board.show();
+  await board.press("Only Mini");
+  expect(mocks.dismissNotice).toHaveBeenCalledTimes(1);
+});
+
+it("restores scroll offset immediately without waiting for new layout events and resets uncached views", async () => {
+  {
+    using board = mountBoard({ environmentId: "mac" });
     act(() => mocks.scrollHandlers.onLayout?.({ nativeEvent: { layout: { height: 600 } } }));
     act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1200));
+    act(() => mocks.scrollHandlers.onScrollBeginDrag?.());
+    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 320 } } }));
+
+    // Switching to an uncached environment resets to top instead of inheriting 320.
+    await board.press("Only Mini");
+    expect(mocks.scrollTo).toHaveBeenLastCalledWith({ y: 0, animated: false });
+    void board;
+  }
+  {
+    using returned = mountBoard({ environmentId: "mac" });
+    act(() => mocks.scrollHandlers.onLayout?.({ nativeEvent: { layout: { height: 600 } } }));
+    act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1200));
+    expect(mocks.scrollTo).toHaveBeenCalledWith({ y: 320, animated: false });
+
+    // Search matches everything (dimensions unchanged), then clearing immediately restores 320.
+    mocks.scrollTo.mockClear();
+    act(() => mocks.search.onChange("all"));
+    act(() => mocks.search.onClose());
     expect(mocks.scrollTo).toHaveBeenCalledWith({ y: 320, animated: false });
     void returned;
   }
@@ -422,6 +517,7 @@ it("does not record search scroll offsets or keep unbounded non-search entries",
     using oldest = mountBoard({});
     mocks.environmentIds = manyEnvs;
     oldest.show();
+    mocks.scrollTo.mockClear();
     act(() => mocks.scrollHandlers.onLayout?.({ nativeEvent: { layout: { height: 600 } } }));
     act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1400));
     expect(mocks.scrollTo).not.toHaveBeenCalled();

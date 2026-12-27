@@ -134,13 +134,12 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
-  DOUBLE_TAP_MS,
-  remainingDoubleTapMs,
   resolveComposerSendPresentation,
   voiceWay,
   type ComposerSendPresentation,
   type RunningTurnTakes,
 } from "./composerSendPresentation";
+import { PhoneComposerStopOrResume, useComposerSubmitGuard } from "./composerPrimaryAction";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { BoxFooting, MESSAGE_BOX_RADIUS } from "../../components/phone/BoxFooting";
 import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
@@ -182,50 +181,6 @@ export const COMPOSER_COLLAPSED_CHROME = 60;
 /** What a phone's card adds to it: its own edges and the row of chips. */
 export const PHONE_COMPOSER_EXTRA = 58;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
-
-function useTapGuard(enabled: boolean, token: string | boolean, resetWhenFalse = false) {
-  const [guard, setGuard] = useState<{
-    readonly token: string | boolean;
-    readonly armed: boolean;
-    readonly expired: boolean;
-  }>({ token, armed: false, expired: true });
-  const guardUntilRef = useRef(0);
-  if (token !== guard.token) {
-    const armed = enabled && (!resetWhenFalse || token === true);
-    setGuard({ token, armed, expired: !armed });
-  }
-  const active = enabled && guard.armed && !guard.expired;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the visual double-tap guard after the window elapses
-  useEffect(() => {
-    if (!active) {
-      guardUntilRef.current = 0;
-      return;
-    }
-    const startedAt = Date.now();
-    guardUntilRef.current = startedAt + DOUBLE_TAP_MS;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const check = () => {
-      const remaining = remainingDoubleTapMs(startedAt, Date.now(), DOUBLE_TAP_MS);
-      if (remaining > 0) {
-        timer = setTimeout(check, remaining);
-        return;
-      }
-      guardUntilRef.current = 0;
-      setGuard((current) =>
-        current.token === guard.token && current.armed && !current.expired
-          ? { ...current, expired: true }
-          : current,
-      );
-    };
-    timer = setTimeout(check, DOUBLE_TAP_MS);
-    return () => {
-      if (timer !== null) clearTimeout(timer);
-      guardUntilRef.current = 0;
-    };
-  }, [active, guard.token]);
-  const isBlocked = () => enabled && (active || Date.now() < guardUntilRef.current);
-  return { active, isBlocked };
-}
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
@@ -439,8 +394,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftAttachments.length > 0 ||
     queuedEditAttachments.length > 0;
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
-  const stopGuard = useTapGuard(phone, showStopAction, true);
-  const draftGuard = useTapGuard(phone, composerDraftKey);
+  const { stopGuard, draftGuard, guardDraftSubmit } = useComposerSubmitGuard({
+    phone,
+    showStopAction,
+    composerDraftKey,
+  });
   // How this one message reaches an agent at work.
   const [followUpChoice, setFollowUpChoice] = useState<ActiveTurnComposerAction | null>(null);
   if (followUpChoice !== null && !hasContent) setFollowUpChoice(null);
@@ -979,12 +937,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   // Phones send the way they show. Elsewhere the way is resolved again as the message goes out.
   const chosenFollowUp = phone ? (sendPresentation.action ?? undefined) : undefined;
-  const submitDraft = (followUp: ActiveTurnComposerAction | undefined = chosenFollowUp) => {
-    const intoRunId = phone ? props.runningTurnTakes?.runId : undefined;
-    return isRecordingDictation
-      ? handleDictationSend(followUp, intoRunId)
-      : handleSend(followUp, intoRunId);
-  };
+  const submitDraft = (followUp: ActiveTurnComposerAction | undefined = chosenFollowUp) =>
+    guardDraftSubmit(() => {
+      const intoRunId = phone ? props.runningTurnTakes?.runId : undefined;
+      return isRecordingDictation
+        ? handleDictationSend(followUp, intoRunId)
+        : handleSend(followUp, intoRunId);
+    });
 
   const currentModelOption =
     modelOptions.find(
@@ -1562,21 +1521,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     onStop={voiceInput.stop}
                     onCancel={voiceInput.cancel}
                   />
-                  {phone && showStopAction && !dictationOwnsSend ? (
-                    <PhoneComposerAction
-                      accessibilityLabel={gt`Stop agent`}
-                      icon="stop"
-                      disabled={!props.canOperateThread || stopGuard.active}
-                      onPress={() => {
-                        if (!stopGuard.isBlocked()) props.onStopThread();
-                      }}
-                    />
-                  ) : phone && showResumeAction && !dictationOwnsSend ? (
-                    <PhoneComposerAction
-                      accessibilityLabel={gt`Resume thread`}
-                      icon="play"
-                      disabled={!props.canOperateThread || resumingQueue}
-                      onPress={() => void handleResumeQueue()}
+                  {phone && (showStopAction || showResumeAction) && !dictationOwnsSend ? (
+                    <PhoneComposerStopOrResume
+                      mode={showStopAction ? "stop" : "resume"}
+                      canOperateThread={props.canOperateThread}
+                      resumingQueue={resumingQueue}
+                      stopGuard={stopGuard}
+                      draftGuard={draftGuard}
+                      onStopThread={props.onStopThread}
+                      onResumeQueue={() => void handleResumeQueue()}
                     />
                   ) : showStopAction && !dictationOwnsSend ? (
                     <ComposerActionButton
@@ -1601,10 +1554,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       accessibilityLabel={sendBlockedReason ?? sendLabel}
                       presentation={sendPresentation}
                       disabled={!canTapSend || draftGuard.active}
-                      onSend={(followUp) => {
-                        if (draftGuard.isBlocked()) return;
-                        void submitDraft(followUp);
-                      }}
+                      onSend={(followUp) => void submitDraft(followUp)}
                     />
                   )}
                 </View>

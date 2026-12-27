@@ -68,6 +68,15 @@ export function resolveUserMessageToggleAnchor(input: {
   return { anchorKey: input.anchorKey, pauseLiveFollow: true };
 }
 
+/** Captures the manual scroll version at send start so drags during async work cancel auto-scroll. */
+export function createSendScrollGuard(
+  getUserScrollVersion: () => number,
+  isAborted: () => boolean,
+) {
+  const versionAtSend = getUserScrollVersion();
+  return () => !isAborted() && getUserScrollVersion() === versionAtSend;
+}
+
 /** The visible row under the reading line (in item positions) and the line's place in it. */
 export function resolveThreadFeedReflowAnchor(
   rows: ReadonlyArray<{ readonly id: string }>,

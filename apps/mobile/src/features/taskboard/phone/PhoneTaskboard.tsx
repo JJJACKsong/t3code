@@ -1,4 +1,4 @@
-import { useAtom } from "@effect/atom-react";
+import { RegistryContext, useAtom } from "@effect/atom-react";
 import {
   indexTaskThreads,
   type TaskboardEnvironmentOption,
@@ -7,7 +7,15 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import {
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import {
   Keyboard,
   ScrollView,
@@ -37,12 +45,13 @@ import { EnvironmentStrip, type StripEnvironment } from "../../home/phone/Enviro
 import { PhoneHeader } from "../../home/phone/PhoneHeader";
 import { useHeldWhileTouched } from "../../home/phone/useHeldWhileTouched";
 import {
+  matchesTaskDraft,
   newTaskDraftAtom,
+  newTaskSubmissionAtom,
   useForgetTaskEdits,
   visitedTask,
   type BoardVisit,
   type BoardVisitProps,
-  type NewTaskDraft,
 } from "../boardVisit";
 import {
   askedTaskBoard,
@@ -67,6 +76,9 @@ const viewAtom = Atom.make<{ readonly repo: string; readonly folds: TaskFolds }>
   repo: "",
   folds: { parked: false, done: false },
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile-taskboard:phone-view"));
+
+/** Monotonic across mounts so an unmounted submission cannot collide with a new one. */
+let nextSubmissionId = 0;
 
 /** In-memory scroll offset per non-search view, bounded so tab switches restore position without retaining queries. */
 const MAX_SCROLL_OFFSETS = 24;
@@ -125,12 +137,6 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     refresh,
     strip,
   } = useTaskboards(props.environments, linked ?? props.environmentId);
-  const changeEnvironment = (next: EnvironmentId | null) => {
-    const own = next === null || props.environments.some((item) => item.environmentId === next);
-    setLinked(own ? null : next);
-    if (own) props.onEnvironmentChange(next);
-  };
-
   const [view, setView] = useAtom(viewAtom);
   const { visit, onVisit } = props;
   const { query } = visit;
@@ -159,24 +165,54 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   const boardsReady = !isLoading && boards.some(({ snapshot }) => snapshot !== null);
   const scrollMetrics = useRef({ viewportHeight: 0, contentHeight: 0 });
   const pendingRestore = useRef<{ readonly key: string; readonly y: number } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- track the saved non-search scroll target whenever the board view key changes
-  useEffect(() => {
-    if (foldsLocked) {
-      pendingRestore.current = null;
-      return;
-    }
-    const saved = scrollOffsets.get(scrollKey) ?? 0;
-    pendingRestore.current = saved > 0 ? { key: scrollKey, y: saved } : null;
-  }, [foldsLocked, scrollKey]);
+  const appliedScrollKeyRef = useRef<string | null>(null);
   const tryRestoreScroll = () => {
     const pending = pendingRestore.current;
     if (foldsLocked || !pending || pending.key !== scrollKey || !boardsReady) return;
+    if (pending.y === 0) {
+      pendingRestore.current = null;
+      scroller.current?.scrollTo({ y: 0, animated: false });
+      return;
+    }
     const { viewportHeight, contentHeight } = scrollMetrics.current;
     if (viewportHeight <= 0 || contentHeight <= viewportHeight) return;
     const y = Math.min(pending.y, contentHeight - viewportHeight);
     pendingRestore.current = null;
     scroller.current?.scrollTo({ y, animated: false });
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore or reset the native scroll position whenever the active board view key changes
+  useEffect(() => {
+    if (foldsLocked) {
+      appliedScrollKeyRef.current = null;
+      pendingRestore.current = null;
+      return;
+    }
+    const previousKey = appliedScrollKeyRef.current;
+    if (previousKey !== scrollKey) {
+      appliedScrollKeyRef.current = scrollKey;
+      const saved = scrollOffsets.get(scrollKey) ?? 0;
+      if (saved > 0) {
+        pendingRestore.current = { key: scrollKey, y: saved };
+      } else if (previousKey !== null) {
+        // Switching to an uncached view must not inherit the previous view's scroll offset.
+        pendingRestore.current = { key: scrollKey, y: 0 };
+      } else {
+        pendingRestore.current = null;
+      }
+    }
+    const pending = pendingRestore.current;
+    if (!pending || pending.key !== scrollKey || !boardsReady) return;
+    if (pending.y === 0) {
+      pendingRestore.current = null;
+      scroller.current?.scrollTo({ y: 0, animated: false });
+      return;
+    }
+    const { viewportHeight, contentHeight } = scrollMetrics.current;
+    if (viewportHeight <= 0 || contentHeight <= viewportHeight) return;
+    const y = Math.min(pending.y, contentHeight - viewportHeight);
+    pendingRestore.current = null;
+    scroller.current?.scrollTo({ y, animated: false });
+  }, [boardsReady, foldsLocked, scrollKey]);
   const tasks = boards.flatMap(({ snapshot }) => snapshot?.tasks ?? []);
   const repoCounts = computeActiveRepoCounts(tasks).byRepo;
   const rows = mergeTaskboards(
@@ -209,11 +245,14 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     [foldsLocked, scrollKey],
   );
 
+  const registry = useContext(RegistryContext);
   const actions = useTaskThreads();
   const creation = useCreateTask();
+  const mountedRef = useRef(true);
   const sheetOpenRef = useRef(visit.writing);
   const sheetSessionRef = useRef(0);
-  const submitSeqRef = useRef(0);
+  const [sheetSession, setSheetSession] = useState(0);
+  const [activeSubmitSession, setActiveSubmitSession] = useState<number | null>(null);
   const activeSubmitRef = useRef<{
     readonly id: number;
     readonly session: number;
@@ -221,14 +260,28 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     readonly boardId: EnvironmentId;
     readonly draftRepo: string;
   } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- track mount and open state so detached task completions never mutate unmounted UI
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    sheetOpenRef.current = visit.writing;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [visit.writing]);
   const setWriting = (writing: boolean) => onVisit({ writing });
   const closeWriting = () => {
     sheetOpenRef.current = false;
     sheetSessionRef.current += 1;
+    setSheetSession(sheetSessionRef.current);
     setWriting(false);
   };
   const [dropped, setDropped] = useState(false);
   const [draft, setDraft] = useAtom(newTaskDraftAtom);
+  const [submission, setSubmission] = useAtom(newTaskSubmissionAtom);
+  const matchesActiveSubmission = submission !== null && matchesTaskDraft(draft, submission);
+  const isSubmitting = creation.submitting || matchesActiveSubmission;
+  const sameSessionSubmitting =
+    isSubmitting && activeSubmitSession !== null && activeSubmitSession === sheetSession;
   const forgetEdits = useForgetTaskEdits();
   const showTask = (board: TaskboardEnvironmentOption, taskId: number, closing = false) =>
     onVisit({ arrived: true, task: { ...visitedTask(board, taskId), closing } });
@@ -240,6 +293,15 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     latest: taskOf,
     onClose: ({ board, task }) => showTask(board, task.id, true),
   });
+  const shownNotice = notice?.closed && taskOf(notice.closed.row.key) === undefined ? null : notice;
+  const changeEnvironment = (next: EnvironmentId | null) => {
+    if (notice?.closed && next !== null && notice.closed.row.board.environmentId !== next) {
+      dismissNotice();
+    }
+    const own = next === null || props.environments.some((item) => item.environmentId === next);
+    setLinked(own ? null : next);
+    if (own) props.onEnvironmentChange(next);
+  };
   const [asked, setAsked] = useState((!visit.arrived && props.asked) || null);
   const [missing, setMissing] = useState<number | null>(null);
   const askedBoard = asked ? askedTaskBoard(reached, asked.environmentId)?.board : undefined;
@@ -271,6 +333,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     if (!visit.writing) {
       sheetOpenRef.current = true;
       sheetSessionRef.current += 1;
+      setSheetSession(sheetSessionRef.current);
     }
     // A machine is only picked for a task that has no words yet.
     if (draft.line === "" || draft.board === null) {
@@ -280,10 +343,10 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     setWriting(true);
   };
   const submit = async (board: TaskboardEnvironmentOption) => {
-    if (creation.submitting) return;
+    if (isSubmitting) return;
     sheetOpenRef.current = true;
-    const id = submitSeqRef.current + 1;
-    submitSeqRef.current = id;
+    const id = nextSubmissionId + 1;
+    nextSubmissionId = id;
     const submitted = {
       id,
       session: sheetSessionRef.current,
@@ -292,30 +355,51 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
       draftRepo: draft.repo,
     };
     activeSubmitRef.current = submitted;
+    setActiveSubmitSession(submitted.session);
+    registry.set(newTaskSubmissionAtom, {
+      id,
+      boardId: submitted.boardId,
+      line: submitted.line,
+      draftRepo: submitted.draftRepo,
+    });
     setDropped(false);
-    const outcome = await creation.create(board, submitted.line, shownDraft.repo);
-    if (outcome === "stale" || activeSubmitRef.current?.id !== submitted.id) return;
-    activeSubmitRef.current = null;
-    const stillSameSession = sheetOpenRef.current && sheetSessionRef.current === submitted.session;
-    const draftUntouched = (now: NewTaskDraft) =>
-      now.line === submitted.line &&
-      (now.board?.environmentId ?? null) === submitted.boardId &&
-      now.repo === submitted.draftRepo;
-    if (outcome === "created") {
-      if (stillSameSession) {
-        doneHaptic();
-        setDraft((now) => (draftUntouched(now) ? { ...now, line: "" } : now));
-        closeWriting();
-      } else if (!sheetOpenRef.current) {
-        // Clear an untouched draft after background completion so the next open won't duplicate it.
-        setDraft((now) => (draftUntouched(now) ? { ...now, line: "" } : now));
+    let settled = false;
+    const settle = (outcome: "created" | "failed" | "interrupted") => {
+      if (settled) return;
+      settled = true;
+      const currentSubmission = registry.get(newTaskSubmissionAtom);
+      const stillTracked = currentSubmission?.id === id;
+      if (stillTracked) {
+        registry.set(newTaskSubmissionAtom, null);
+        if (outcome === "created") {
+          // Always clear an untouched draft so reopening or returning from another tab won't duplicate it.
+          registry.update(newTaskDraftAtom, (now) =>
+            matchesTaskDraft(now, submitted) ? { ...now, line: "" } : now,
+          );
+        }
       }
-      return;
-    }
-    // Never bounce a closed form back open or overwrite a reopened draft with an old error.
-    if (!stillSameSession) return;
-    errorHaptic();
-    setDropped(outcome === "interrupted");
+      if (activeSubmitRef.current?.id !== submitted.id) return;
+      activeSubmitRef.current = null;
+      if (!mountedRef.current) return;
+      setActiveSubmitSession((current) => (current === submitted.session ? null : current));
+      const stillSameSession =
+        sheetOpenRef.current && sheetSessionRef.current === submitted.session;
+      if (outcome === "created") {
+        if (stillSameSession) {
+          doneHaptic();
+          closeWriting();
+        }
+        return;
+      }
+      // Never bounce a closed form back open or overwrite a reopened draft with an old error.
+      if (!stillSameSession) return;
+      errorHaptic();
+      setDropped(outcome === "interrupted");
+    };
+    const outcome = await creation.create(board, submitted.line, shownDraft.repo, {
+      onSettled: settle,
+    });
+    if (outcome !== "stale") settle(outcome);
   };
 
   const narrowed = foldsLocked || repo !== "";
@@ -389,8 +473,10 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
               trailingIcon={name === repo ? "xmark" : undefined}
               onPress={() => {
                 const nextRepo = name === repo ? "" : name;
+                const nextKey = `${environmentId ?? "all"}:${nextRepo}`;
                 pendingRestore.current = null;
-                writeScrollOffset(`${environmentId ?? "all"}:${nextRepo}`, 0);
+                appliedScrollKeyRef.current = nextKey;
+                writeScrollOffset(nextKey, 0);
                 setView((now) => ({ ...now, repo: nextRepo }));
                 scroller.current?.scrollTo({ y: 0, animated: false });
               }}
@@ -514,15 +600,17 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
           </ScrollView>
         </EnvironmentPager>
       </View>
-      {notice ? (
+      {shownNotice ? (
         <View
           pointerEvents="box-none"
           style={{ position: "absolute", left: 12, right: 12, bottom: paddingBottom }}
         >
           <Toast
-            message={notice.message}
-            tone={notice.failed ? "danger" : "default"}
-            {...(notice.closed ? { action: { label: gt`Undo`, onPress: () => void undo() } } : {})}
+            message={shownNotice.message}
+            tone={shownNotice.failed ? "danger" : "default"}
+            {...(shownNotice.closed
+              ? { action: { label: gt`Undo`, onPress: () => void undo() } }
+              : {})}
             dismissMode="swipe"
             onDismiss={dismissNotice}
           />
@@ -534,15 +622,23 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
         boards={writable}
         target={target}
         repos={targetRepos}
-        submitting={creation.submitting}
+        submitting={isSubmitting}
+        locked={sameSessionSubmitting}
         error={
           dropped
             ? gt`The connection dropped. Check whether the task is there before you send it again.`
             : creation.error
         }
         onChange={(next) => {
-          if (activeSubmitRef.current !== null && creation.submitting) {
+          const changed =
+            next.line !== draft.line ||
+            next.repo !== draft.repo ||
+            (next.board?.environmentId ?? null) !== (draft.board?.environmentId ?? null);
+          if (!changed || sameSessionSubmitting) return;
+          if (isSubmitting) {
             activeSubmitRef.current = null;
+            setActiveSubmitSession(null);
+            setSubmission(null);
             creation.forget();
           }
           creation.clearError();
