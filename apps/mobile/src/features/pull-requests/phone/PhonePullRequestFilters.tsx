@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import { ChipRow } from "../../../components/phone/ChipRow";
 import { PhoneChip } from "../../../components/phone/PhoneChip";
-import { ListFilterMenu } from "../../layout/workspace/ListFilterMenu";
+import { MoreFilters } from "../../projects/phone/MoreFilters";
 import type { usePullRequestListFilters } from "../PullRequestListFilters";
 
 /** The filters used most as chips that turn on and off; all of them behind the last. */
@@ -36,16 +36,7 @@ export function PhonePullRequestFilters(props: {
         selected={filters.checks === "failing"}
         onPress={() => quick("checks", filters.checks === "failing" ? "all" : "failing")}
       />
-      {headerMenu ? (
-        <ListFilterMenu
-          icon
-          label={gt`More filters`}
-          active={filters.customizedFurther}
-          accessibilityLabel={gt`More filters`}
-          actions={headerMenu.actions}
-          onSelect={headerMenu.onSelect}
-        />
-      ) : null}
+      {headerMenu ? <MoreFilters menu={headerMenu} active={filters.customizedFurther} /> : null}
       {props.savedViewsMenu}
     </ChipRow>
   );

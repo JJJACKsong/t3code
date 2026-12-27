@@ -70,4 +70,10 @@ describe("stepEnvironmentScopeFromRef", () => {
     expect(stepEnvironmentScopeFromRef(latestEnvironmentIdRef, [envA], 1)).toBeUndefined();
     expect(latestEnvironmentIdRef.current).toBeNull();
   });
+
+  it("goes round the machines alone where there is no page for all of them", () => {
+    const latest: { current: EnvironmentId | null } = { current: envB };
+    expect(stepEnvironmentScopeFromRef(latest, [envA, envB], 1, false)).toBe(envA);
+    expect(stepEnvironmentScopeFromRef(latest, [envA, envB], -1, false)).toBe(envB);
+  });
 });

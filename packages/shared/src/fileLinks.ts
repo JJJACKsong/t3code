@@ -122,6 +122,12 @@ function inferHomeFromCwd(cwd: string): string | undefined {
   return undefined;
 }
 
+/** `/Users/someone/work` as `~/work`; a path outside a home folder stays as it is. */
+export function collapseHomePath(path: string): string {
+  const home = inferHomeFromCwd(path);
+  return home ? `~${path.slice(home.length)}` : path;
+}
+
 /**
  * `~/rest` under the host's `homeDirectory`, or else under the home folder `cwd` sits in, which
  * only a home one level below `/home` or `/Users` names. Undefined when neither gives a home.

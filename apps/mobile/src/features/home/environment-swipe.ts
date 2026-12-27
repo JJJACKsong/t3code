@@ -4,9 +4,12 @@ function stepMobileEnvironmentScope(
   selectedEnvironmentId: EnvironmentId | null,
   environmentIds: ReadonlyArray<EnvironmentId>,
   delta: 1 | -1,
+  withAll: boolean,
 ): EnvironmentId | null | undefined {
   if (environmentIds.length < 2) return undefined;
-  const scopes: ReadonlyArray<EnvironmentId | null> = [null, ...environmentIds];
+  const scopes: ReadonlyArray<EnvironmentId | null> = withAll
+    ? [null, ...environmentIds]
+    : environmentIds;
   const currentIndex = selectedEnvironmentId === null ? 0 : scopes.indexOf(selectedEnvironmentId);
   const baseIndex = currentIndex === -1 ? 0 : currentIndex;
   const nextIndex = (baseIndex + delta + scopes.length) % scopes.length;
@@ -45,11 +48,13 @@ export function stepEnvironmentScopeFromRef(
   latestEnvironmentIdRef: { current: EnvironmentId | null },
   environmentIds: ReadonlyArray<EnvironmentId>,
   direction: 1 | -1,
+  withAll = true,
 ): EnvironmentId | null | undefined {
   const nextEnvironmentId = stepMobileEnvironmentScope(
     latestEnvironmentIdRef.current,
     environmentIds,
     direction,
+    withAll,
   );
   if (nextEnvironmentId === undefined) return undefined;
   latestEnvironmentIdRef.current = nextEnvironmentId;

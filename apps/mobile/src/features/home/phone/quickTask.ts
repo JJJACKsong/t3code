@@ -1,4 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { uuidv4 } from "../../../lib/uuid";
@@ -94,9 +95,16 @@ export function continueQuickTask(task: QuickTask): QuickTask {
   return { ...task, flowKey: newFlowKey() };
 }
 
-/** Goes back to what was written last; with nothing written, the last used project is preset. */
-export function openQuickTask(projects: ReadonlyArray<EnvironmentProject>): QuickTask {
-  const written = keptDrafts().find((draft) => draft.written);
+/**
+ * Goes back to what was written last, for the machine on screen if there is one; with nothing
+ * written, the last used project is preset, unless it is on another machine than that.
+ */
+export function openQuickTask(
+  projects: ReadonlyArray<EnvironmentProject>,
+  onlyOn: EnvironmentId | null,
+): QuickTask {
+  const drafts = keptDrafts().filter((draft) => draft.written);
+  const written = drafts.find(({ project }) => project.environmentId === onlyOn) ?? drafts[0];
   if (written) return openDraft(written.id);
   const flowKey = newFlowKey();
   const preferences = appAtomRegistry.get(mobilePreferencesAtom);
@@ -108,6 +116,7 @@ export function openQuickTask(projects: ReadonlyArray<EnvironmentProject>): Quic
     currentProject: undefined,
     filteredProject: undefined,
     lastProject: saved?.lastThreadProject,
+    onlyOn,
     onReadyMachine: readNewThreadProject,
   }).draft;
   const project = projects.find(

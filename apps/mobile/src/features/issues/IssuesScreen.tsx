@@ -357,6 +357,15 @@ export function IssuesScreen(
             if (field === "reset") resetFilters();
           },
           customized,
+          projects: {
+            menuId: "project",
+            byActionId: new Map(
+              orderedProjects.map((candidate) => [
+                `project:${issueProjectChoiceKey(candidate.environmentId, candidate.id)}`,
+                candidate,
+              ]),
+            ),
+          },
         }
       : null;
 

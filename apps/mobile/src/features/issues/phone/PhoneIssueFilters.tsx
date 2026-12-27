@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import { ChipRow } from "../../../components/phone/ChipRow";
 import { PhoneChip } from "../../../components/phone/PhoneChip";
-import { ListFilterMenu } from "../../layout/workspace/ListFilterMenu";
+import { MoreFilters } from "../../projects/phone/MoreFilters";
 import type { PullRequestFilterMenu } from "../../pull-requests/PullRequestListFilters";
 
 export function PhoneIssueFilters(props: {
@@ -36,16 +36,7 @@ export function PhoneIssueFilters(props: {
         selected={involvement === "authored"}
         onPress={() => onInvolvement(involvement === "authored" ? "all" : "authored")}
       />
-      {menu ? (
-        <ListFilterMenu
-          icon
-          label={gt`More filters`}
-          active={props.customizedFurther}
-          accessibilityLabel={gt`More filters`}
-          actions={menu.actions}
-          onSelect={menu.onSelect}
-        />
-      ) : null}
+      {menu ? <MoreFilters menu={menu} active={props.customizedFurther} /> : null}
       {props.savedViewsMenu}
     </ChipRow>
   );

@@ -55,6 +55,8 @@ const ROW_STYLE =
   Platform.OS === "android"
     ? { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8, gap: 8 }
     : { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10, gap: 8 };
+const keyOf = (project: { readonly environmentId: string; readonly id: string }) =>
+  JSON.stringify([project.environmentId, project.id]);
 const id = (field: string, value: string) => JSON.stringify([field, value]);
 function choices(field: string, options: Readonly<Record<string, string>>, selected: string) {
   return Object.entries(options).map(([value, title]) => ({
@@ -69,6 +71,15 @@ export interface PullRequestFilterMenu {
   readonly onSelect: (id: string) => void;
   /** Whether any filter, the environment, or a non-default sort is active. */
   readonly customized: boolean;
+  readonly projects: {
+    /** The action whose choices are projects. */
+    readonly menuId: string;
+    /** Which project a choice is; "All projects" is none. */
+    readonly byActionId: ReadonlyMap<
+      string,
+      { readonly environmentId: string; readonly id: string }
+    >;
+  };
 }
 
 /**
@@ -133,9 +144,7 @@ export function usePullRequestListFilters(props: {
         props.onChange({ ...value, sort: next as PullRequestListControls["sort"] });
         break;
       case "project": {
-        const project = projects.find(
-          (project) => JSON.stringify([project.environmentId, project.id]) === next,
-        );
+        const project = projects.find((project) => keyOf(project) === next);
         props.onChange({
           ...value,
           projectId: project?.id,
@@ -237,10 +246,7 @@ export function usePullRequestListFilters(props: {
         "project",
         Object.fromEntries([
           ["", m(msg("All projects"))],
-          ...projects.map((project) => [
-            JSON.stringify([project.environmentId, project.id]),
-            project.title,
-          ]),
+          ...projects.map((project) => [keyOf(project), project.title]),
         ]),
         value.projectId ? JSON.stringify([value.projectEnvironmentId, value.projectId]) : "",
       ),
@@ -352,6 +358,12 @@ export function usePullRequestListFilters(props: {
           ],
           onSelect: select,
           customized,
+          projects: {
+            menuId: "projects",
+            byActionId: new Map(
+              projects.map((project) => [id("project", keyOf(project)), project]),
+            ),
+          },
         }
       : null;
   return {

@@ -24,6 +24,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -36,7 +38,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
+import { ProjectPicker } from "../projects/phone/ProjectPicker";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
@@ -49,6 +54,7 @@ import { useNewTaskFlow } from "./new-task-flow-provider";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
+  newTaskListEnvironmentId,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -176,8 +182,15 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
-  const { state: catalogState } = useWorkspaceState();
+  const { draftKey, projectScopes, selectedEnvironmentId, selectedProject, setProject } =
+    useNewTaskFlow();
+  const phone = useAndroidPhone();
+  const listEnvironmentId = useAtomValue(mobilePreferencesAtom, (preferences) =>
+    AsyncResult.isSuccess(preferences)
+      ? preferences.value.threadListFilters?.environmentId
+      : undefined,
+  );
+  const { state: catalogState, environments: workspaceEnvironments } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const isFocused = useIsFocused();
@@ -309,6 +322,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     });
   }
 
+  // The draft this page was opened from, then the machine the list behind it shows.
+  const startOn = [
+    draftKey === null ? null : selectedEnvironmentId,
+    newTaskListEnvironmentId(listEnvironmentId, workspaceEnvironments),
+  ];
+
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
     void selectProject(readNewThreadProject(project));
@@ -381,269 +400,292 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       />
 
       <ScreenContent avoidsKeyboard>
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          className="flex-1"
-          contentContainerStyle={{
-            gap: Platform.OS === "android" ? 8 : 12,
-            paddingBottom: Math.max(insets.bottom, 18) + 18,
-            paddingHorizontal: Platform.OS === "android" ? 16 : 20,
-            paddingTop: Platform.OS === "android" ? 16 : 8,
-            ...(Platform.OS === "android" && visibleScopes.length === 0
-              ? { flexGrow: 1, justifyContent: "center" as const }
-              : {}),
-          }}
-        >
-          {scratchOption !== null && listScopes.length > 0 ? (
-            Platform.OS === "android" ? (
-              <View collapsable={false} className="overflow-hidden rounded-[28px] bg-grouped-card">
-                <NavigationRow
-                  className="bg-grouped-card"
-                  title={gt`No project`}
-                  subtitle={gt`Start a task without a project`}
-                  disabled={!canStartScratch}
-                  onPress={() => void startScratch()}
-                  leading={
-                    <SymbolView
-                      name="text.bubble"
-                      size={22}
-                      tintColorClassName="accent-icon-muted"
-                      type="monochrome"
-                    />
-                  }
-                />
-              </View>
-            ) : (
-              <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`No project`}
-                  disabled={!canStartScratch}
-                  onPress={() => void startScratch()}
-                  className={cn(
-                    "flex-row items-center gap-3 bg-grouped-card px-4 py-3.5",
-                    !canStartScratch && "opacity-45",
-                  )}
+        {phone && listScopes.length > 0 ? (
+          <ProjectPicker
+            active
+            selected={draftKey === null ? null : selectedProject}
+            startOn={startOn}
+            query={searchText}
+            disabled={reservedDestinationProject !== null}
+            paddingBottom={Math.max(insets.bottom, 18) + 18}
+            onChoose={(project) => void selectProject(project)}
+          />
+        ) : (
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            className="flex-1"
+            contentContainerStyle={{
+              gap: Platform.OS === "android" ? 8 : 12,
+              paddingBottom: Math.max(insets.bottom, 18) + 18,
+              paddingHorizontal: Platform.OS === "android" ? 16 : 20,
+              paddingTop: Platform.OS === "android" ? 16 : 8,
+              ...(Platform.OS === "android" && visibleScopes.length === 0
+                ? { flexGrow: 1, justifyContent: "center" as const }
+                : {}),
+            }}
+          >
+            {scratchOption !== null && listScopes.length > 0 ? (
+              Platform.OS === "android" ? (
+                <View
+                  collapsable={false}
+                  className="overflow-hidden rounded-[28px] bg-grouped-card"
                 >
-                  <View className="h-7 w-7 items-center justify-center">
-                    <SymbolView
-                      name="text.bubble"
-                      size={18}
-                      tintColorClassName="accent-icon-muted"
-                      type="monochrome"
-                    />
-                  </View>
-                  <View className="min-w-0 flex-1">
-                    <Text className="text-base font-t3-bold leading-snug">
-                      <T>No project</T>
-                    </Text>
-                    <Text className="text-xs leading-snug text-foreground-muted" numberOfLines={1}>
-                      <T>Start a task without a project</T>
-                    </Text>
-                  </View>
-                  <SymbolView
-                    name="chevron.right"
-                    size={14}
-                    tintColorClassName="accent-chevron"
-                    type="monochrome"
-                  />
-                </Pressable>
-              </View>
-            )
-          ) : null}
-          {listScopes.length === 0 ? (
-            <View
-              collapsable={false}
-              className={cn(
-                "items-center gap-3 px-6 py-8",
-                Platform.OS !== "android" && "rounded-[24px] bg-grouped-card",
-              )}
-            >
-              {projectEmptyState.loading ? (
-                <AppActivityIndicator colorClassName="accent-icon-muted" />
-              ) : null}
-              <Text className="text-center text-lg font-t3-bold text-foreground">
-                {projectEmptyState.title}
-              </Text>
-              <Text className="text-center text-sm leading-normal text-foreground-muted">
-                {projectEmptyState.detail}
-              </Text>
-              {Platform.OS === "android" ? (
-                <>
-                  <View>
-                    <Button
-                      label={
-                        catalogState.hasReadyEnvironment ? gt`Add new project` : gt`Add environment`
-                      }
-                      tone="primary"
-                      onPress={() =>
-                        catalogState.hasReadyEnvironment
-                          ? navigation.dispatch(StackActions.push("AddProject"))
-                          : navigation.navigate("ConnectionsNew")
-                      }
-                    />
-                  </View>
-                  {canStartScratch ? (
-                    <View>
-                      <Button
-                        label={gt`Start without a project`}
-                        tone="secondary"
-                        onPress={() => void startScratch()}
+                  <NavigationRow
+                    className="bg-grouped-card"
+                    title={gt`No project`}
+                    subtitle={gt`Start a task without a project`}
+                    disabled={!canStartScratch}
+                    onPress={() => void startScratch()}
+                    leading={
+                      <SymbolView
+                        name="text.bubble"
+                        size={22}
+                        tintColorClassName="accent-icon-muted"
+                        type="monochrome"
                       />
-                    </View>
-                  ) : null}
-                </>
-              ) : !catalogState.hasReadyEnvironment ? (
-                <View className="mt-1">
-                  <Button
-                    label={gt`Add environment`}
-                    tone="primary"
-                    onPress={() => navigation.navigate("ConnectionsNew")}
+                    }
                   />
                 </View>
               ) : (
-                <>
-                  <View className="mt-1">
-                    <Button
-                      label={gt`Add new project`}
-                      tone="primary"
-                      onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
-                    />
-                  </View>
-                  {canStartScratch ? (
-                    <View>
-                      <Button
-                        label={gt`Start without a project`}
-                        tone="secondary"
-                        onPress={() => void startScratch()}
+                <View
+                  collapsable={false}
+                  className="overflow-hidden rounded-[24px] bg-grouped-card"
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`No project`}
+                    disabled={!canStartScratch}
+                    onPress={() => void startScratch()}
+                    className={cn(
+                      "flex-row items-center gap-3 bg-grouped-card px-4 py-3.5",
+                      !canStartScratch && "opacity-45",
+                    )}
+                  >
+                    <View className="h-7 w-7 items-center justify-center">
+                      <SymbolView
+                        name="text.bubble"
+                        size={18}
+                        tintColorClassName="accent-icon-muted"
+                        type="monochrome"
                       />
                     </View>
-                  ) : null}
-                </>
-              )}
-            </View>
-          ) : visibleScopes.length === 0 ? (
-            <View className="items-center gap-2 px-6 py-8">
-              <Text className="text-center text-lg font-t3-bold text-foreground">
-                <T>No matching projects</T>
-              </Text>
-              <Text className="text-center text-sm leading-normal text-foreground-muted">
-                <T>Try a different project name or workspace path.</T>
-              </Text>
-            </View>
-          ) : (
-            <ListRows
-              card={
-                Platform.OS === "android"
-                  ? "rounded-[28px] bg-grouped-card"
-                  : "rounded-[24px] bg-grouped-card"
-              }
-            >
-              {visibleScopes.map((scope, scopeIndex) => {
-                const hasMultipleProjects = scope.projects.length > 1;
-                const selectionTarget = getProjectScopeSelectionTarget(
-                  scope,
-                  selectedEnvironmentId,
-                  connectedEnvironmentIds,
-                );
-                if (Platform.OS === "android") {
-                  return (
-                    <NavigationRow
-                      className="bg-grouped-card"
-                      key={scope.key}
-                      title={scope.title}
-                      subtitle={
-                        hasMultipleProjects
-                          ? gt`${plural(
-                              { count: scope.projects.length },
-                              {
-                                other: part`${{ count: scope.projects.length }} workspaces`,
-                              },
-                            )}`
-                          : selectionTarget.workspaceRoot
-                      }
-                      subtitleNumberOfLines={1}
-                      subtitleEllipsizeMode="middle"
-                      disabled={reservedDestinationProject !== null}
-                      onPress={() => chooseProject(selectionTarget)}
-                      leading={
-                        <ProjectFavicon
-                          environmentId={scope.representative.environmentId}
-                          faviconPath={scope.representative.faviconPath}
-                          projectIcon={scope.representative.projectIcon}
-                          size={24}
-                          projectTitle={scope.representative.title}
-                          workspaceRoot={scope.representative.workspaceRoot}
-                          fallbackProjects={groupIconFallbacks(
-                            scope.projects,
-                            scope.representative,
-                          )}
-                        />
-                      }
+                    <View className="min-w-0 flex-1">
+                      <Text className="text-base font-t3-bold leading-snug">
+                        <T>No project</T>
+                      </Text>
+                      <Text
+                        className="text-xs leading-snug text-foreground-muted"
+                        numberOfLines={1}
+                      >
+                        <T>Start a task without a project</T>
+                      </Text>
+                    </View>
+                    <SymbolView
+                      name="chevron.right"
+                      size={14}
+                      tintColorClassName="accent-chevron"
+                      type="monochrome"
                     />
-                  );
-                }
-                return (
-                  <View
-                    key={scope.key}
-                    className={cn(scopeIndex > 0 && "border-t border-border-subtle")}
-                  >
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={scope.title}
-                      disabled={reservedDestinationProject !== null}
-                      onPress={() => chooseProject(selectionTarget)}
-                      className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
-                    >
-                      <View className="h-7 w-7 items-center justify-center">
-                        <ProjectFavicon
-                          environmentId={scope.representative.environmentId}
-                          faviconPath={scope.representative.faviconPath}
-                          projectIcon={scope.representative.projectIcon}
-                          size={20}
-                          projectTitle={scope.representative.title}
-                          workspaceRoot={scope.representative.workspaceRoot}
-                          fallbackProjects={groupIconFallbacks(
-                            scope.projects,
-                            scope.representative,
-                          )}
+                  </Pressable>
+                </View>
+              )
+            ) : null}
+            {listScopes.length === 0 ? (
+              <View
+                collapsable={false}
+                className={cn(
+                  "items-center gap-3 px-6 py-8",
+                  Platform.OS !== "android" && "rounded-[24px] bg-grouped-card",
+                )}
+              >
+                {projectEmptyState.loading ? (
+                  <AppActivityIndicator colorClassName="accent-icon-muted" />
+                ) : null}
+                <Text className="text-center text-lg font-t3-bold text-foreground">
+                  {projectEmptyState.title}
+                </Text>
+                <Text className="text-center text-sm leading-normal text-foreground-muted">
+                  {projectEmptyState.detail}
+                </Text>
+                {Platform.OS === "android" ? (
+                  <>
+                    <View>
+                      <Button
+                        label={
+                          catalogState.hasReadyEnvironment
+                            ? gt`Add new project`
+                            : gt`Add environment`
+                        }
+                        tone="primary"
+                        onPress={() =>
+                          catalogState.hasReadyEnvironment
+                            ? navigation.dispatch(StackActions.push("AddProject"))
+                            : navigation.navigate("ConnectionsNew")
+                        }
+                      />
+                    </View>
+                    {canStartScratch ? (
+                      <View>
+                        <Button
+                          label={gt`Start without a project`}
+                          tone="secondary"
+                          onPress={() => void startScratch()}
                         />
                       </View>
-                      <View className="min-w-0 flex-1">
-                        <Text className={cn("text-base leading-snug", "font-t3-bold")}>
-                          {scope.title}
-                        </Text>
-                        <Text
-                          className="text-xs leading-snug text-foreground-muted"
-                          ellipsizeMode="middle"
-                          numberOfLines={1}
-                        >
-                          {hasMultipleProjects
+                    ) : null}
+                  </>
+                ) : !catalogState.hasReadyEnvironment ? (
+                  <View className="mt-1">
+                    <Button
+                      label={gt`Add environment`}
+                      tone="primary"
+                      onPress={() => navigation.navigate("ConnectionsNew")}
+                    />
+                  </View>
+                ) : (
+                  <>
+                    <View className="mt-1">
+                      <Button
+                        label={gt`Add new project`}
+                        tone="primary"
+                        onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
+                      />
+                    </View>
+                    {canStartScratch ? (
+                      <View>
+                        <Button
+                          label={gt`Start without a project`}
+                          tone="secondary"
+                          onPress={() => void startScratch()}
+                        />
+                      </View>
+                    ) : null}
+                  </>
+                )}
+              </View>
+            ) : visibleScopes.length === 0 ? (
+              <View className="items-center gap-2 px-6 py-8">
+                <Text className="text-center text-lg font-t3-bold text-foreground">
+                  <T>No matching projects</T>
+                </Text>
+                <Text className="text-center text-sm leading-normal text-foreground-muted">
+                  <T>Try a different project name or workspace path.</T>
+                </Text>
+              </View>
+            ) : (
+              <ListRows
+                card={
+                  Platform.OS === "android"
+                    ? "rounded-[28px] bg-grouped-card"
+                    : "rounded-[24px] bg-grouped-card"
+                }
+              >
+                {visibleScopes.map((scope, scopeIndex) => {
+                  const hasMultipleProjects = scope.projects.length > 1;
+                  const selectionTarget = getProjectScopeSelectionTarget(
+                    scope,
+                    selectedEnvironmentId,
+                    connectedEnvironmentIds,
+                  );
+                  if (Platform.OS === "android") {
+                    return (
+                      <NavigationRow
+                        className="bg-grouped-card"
+                        key={scope.key}
+                        title={scope.title}
+                        subtitle={
+                          hasMultipleProjects
                             ? gt`${plural(
                                 { count: scope.projects.length },
                                 {
                                   other: part`${{ count: scope.projects.length }} workspaces`,
                                 },
                               )}`
-                            : selectionTarget.workspaceRoot}
-                        </Text>
-                      </View>
-                      <SymbolView
-                        name="chevron.right"
-                        size={14}
-                        tintColorClassName="accent-chevron"
-                        type="monochrome"
+                            : selectionTarget.workspaceRoot
+                        }
+                        subtitleNumberOfLines={1}
+                        subtitleEllipsizeMode="middle"
+                        disabled={reservedDestinationProject !== null}
+                        onPress={() => chooseProject(selectionTarget)}
+                        leading={
+                          <ProjectFavicon
+                            environmentId={scope.representative.environmentId}
+                            faviconPath={scope.representative.faviconPath}
+                            projectIcon={scope.representative.projectIcon}
+                            size={24}
+                            projectTitle={scope.representative.title}
+                            workspaceRoot={scope.representative.workspaceRoot}
+                            fallbackProjects={groupIconFallbacks(
+                              scope.projects,
+                              scope.representative,
+                            )}
+                          />
+                        }
                       />
-                    </Pressable>
-                  </View>
-                );
-              })}
-            </ListRows>
-          )}
-        </ScrollView>
+                    );
+                  }
+                  return (
+                    <View
+                      key={scope.key}
+                      className={cn(scopeIndex > 0 && "border-t border-border-subtle")}
+                    >
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={scope.title}
+                        disabled={reservedDestinationProject !== null}
+                        onPress={() => chooseProject(selectionTarget)}
+                        className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
+                      >
+                        <View className="h-7 w-7 items-center justify-center">
+                          <ProjectFavicon
+                            environmentId={scope.representative.environmentId}
+                            faviconPath={scope.representative.faviconPath}
+                            projectIcon={scope.representative.projectIcon}
+                            size={20}
+                            projectTitle={scope.representative.title}
+                            workspaceRoot={scope.representative.workspaceRoot}
+                            fallbackProjects={groupIconFallbacks(
+                              scope.projects,
+                              scope.representative,
+                            )}
+                          />
+                        </View>
+                        <View className="min-w-0 flex-1">
+                          <Text className={cn("text-base leading-snug", "font-t3-bold")}>
+                            {scope.title}
+                          </Text>
+                          <Text
+                            className="text-xs leading-snug text-foreground-muted"
+                            ellipsizeMode="middle"
+                            numberOfLines={1}
+                          >
+                            {hasMultipleProjects
+                              ? gt`${plural(
+                                  { count: scope.projects.length },
+                                  {
+                                    other: part`${{ count: scope.projects.length }} workspaces`,
+                                  },
+                                )}`
+                              : selectionTarget.workspaceRoot}
+                          </Text>
+                        </View>
+                        <SymbolView
+                          name="chevron.right"
+                          size={14}
+                          tintColorClassName="accent-chevron"
+                          type="monochrome"
+                        />
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </ListRows>
+            )}
+          </ScrollView>
+        )}
       </ScreenContent>
     </View>
   );

@@ -159,6 +159,8 @@ vi.mock("../../../state/server", async () => {
     },
   };
 });
+vi.mock("../../projects/phone/MachinePages", () => ({}));
+vi.mock("../../projects/phone/ProjectPicker", () => ({ ProjectPicker: () => null }));
 vi.mock("../../threads/SecretRequestCard", () => ({ fillPendingSecretRequest: () => false }));
 vi.mock("../../threads/new-task-flow-provider", () => ({
   NewTaskFlowProvider: ({ children }: { readonly children?: ReactNode }) => children,
@@ -725,6 +727,7 @@ it("shows what is attached to a new task and lets it go", async () => {
   await page.render(
     <QuickTaskSheet
       open
+      environmentId={null}
       task={{ flowKey: "one", draftId: "new-task:1" }}
       machineName={machineName}
       machineCount={2}

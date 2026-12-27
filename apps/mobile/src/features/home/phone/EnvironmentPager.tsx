@@ -22,12 +22,14 @@ export function EnvironmentPager(props: {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly enabled: boolean;
+  /** False where a page is always one machine's. */
+  readonly withAll?: boolean;
   /** Read as a swipe ends: an open row keeps the page. */
   readonly isBlocked?: () => boolean;
   readonly onChange: (environmentId: EnvironmentId | null) => void;
   readonly children: ReactNode;
 }) {
-  const { environmentIds, selectedEnvironmentId } = props;
+  const { environmentIds, selectedEnvironmentId, withAll = true } = props;
   const x = useSharedValue(0);
   const opacity = useSharedValue(1);
   const latest = useRef(selectedEnvironmentId);
@@ -52,7 +54,7 @@ export function EnvironmentPager(props: {
   const commit = useEffectEvent((direction: 1 | -1) => {
     const next = props.isBlocked?.()
       ? undefined
-      : stepEnvironmentScopeFromRef(latest, environmentIds, direction);
+      : stepEnvironmentScopeFromRef(latest, environmentIds, direction, withAll);
     if (next === undefined) {
       x.set(withSpring(0, FAST_SPRING));
       opacity.set(1);

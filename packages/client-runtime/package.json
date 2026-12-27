@@ -198,6 +198,7 @@
     "./state/saved-drafts": "./src/state/savedDrafts.ts",
     "./state/thread-outbox": "./src/state/threadOutbox.ts",
     "./state/home-project-scopes": "./src/state/homeProjectScopes.ts",
+    "./state/machine-projects": "./src/state/machineProjects.ts",
     "./state/thread-order-hold": "./src/state/threadOrderHold.ts",
     "./state/thread-provider-instance": "./src/state/threadProviderInstance.ts",
     "./state/thread-order": "./src/state/threadOrder.ts",

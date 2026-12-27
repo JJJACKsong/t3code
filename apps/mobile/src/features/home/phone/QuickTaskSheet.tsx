@@ -1,9 +1,8 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Pressable, View, type TextInputInstance } from "react-native";
+import { Pressable, useWindowDimensions, View, type TextInputInstance } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -14,10 +13,11 @@ import Animated, {
 
 import { ComposerAttachmentStrip } from "../../../components/ComposerAttachmentStrip";
 import { useHardwareBack } from "../../../lib/backHandler";
-import { scopedProjectKey } from "../../../lib/scopedEntities";
 import { useProjectClone } from "../../../state/projectClones";
 import type { QueuedThreadMessage } from "../../../state/thread-outbox";
 import { useRemoteEnvironmentRuntime } from "../../../state/use-remote-environment-registry";
+import { MACHINE_SHEET_HEIGHT } from "../../projects/phone/MachinePages";
+import { ProjectPicker } from "../../projects/phone/ProjectPicker";
 import { NewTaskFlowProvider, useNewTaskFlow } from "../../threads/new-task-flow-provider";
 import { useNewTaskStart } from "../../threads/useNewTaskStart";
 import { useRememberThreadProject } from "../../threads/useRememberThreadProject";
@@ -28,11 +28,12 @@ import { FAST_SPRING, tapHaptic, usePhoneColors } from "../../../components/phon
 import { pointQuickTask, type QuickTask } from "./quickTask";
 import { taskPlaces } from "./taskPlaces";
 import { SheetAction, SheetError, SheetTitle } from "../../../components/phone/SheetAction";
-import { SheetList, SheetScroll } from "../../../components/phone/SheetList";
 
 export function QuickTaskSheet(props: {
   readonly open: boolean;
   readonly task: QuickTask | null;
+  /** The machine Home shows, null for all of them. */
+  readonly environmentId: EnvironmentId | null;
   readonly machineName: (environmentId: EnvironmentId) => string;
   readonly machineCount: number;
   readonly onClose: () => void;
@@ -43,6 +44,9 @@ export function QuickTaskSheet(props: {
 }) {
   const gt = useGT();
   const { task } = props;
+  // Set by a choice in this opening; it then outranks the machine Home shows.
+  const [pickedOn, setPickedOn] = useState<EnvironmentId | null>(null);
+  if (!props.open && pickedOn !== null) setPickedOn(null);
   return (
     <PhoneSheet
       open={props.open}
@@ -57,16 +61,23 @@ export function QuickTaskSheet(props: {
           flowKey={task.flowKey}
           routeDraftId={task.draftId ?? undefined}
         >
-          <QuickTaskForm {...props} task={task} />
+          <QuickTaskForm {...props} task={task} pickedOn={pickedOn} onPickedOn={setPickedOn} />
         </NewTaskFlowProvider>
       ) : null}
     </PhoneSheet>
   );
 }
 
-function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly task: QuickTask }) {
+function QuickTaskForm(
+  props: Parameters<typeof QuickTaskSheet>[0] & {
+    readonly task: QuickTask;
+    readonly pickedOn: EnvironmentId | null;
+    readonly onPickedOn: (environmentId: EnvironmentId) => void;
+  },
+) {
   const gt = useGT();
   const colors = usePhoneColors();
+  const window = useWindowDimensions();
   const flow = useNewTaskFlow();
   const { attachmentBlockReason, start, worktreeBlockReason } = useNewTaskStart();
   const input = useRef<TextInputInstance>(null);
@@ -89,45 +100,25 @@ function QuickTaskForm(props: Parameters<typeof QuickTaskSheet>[0] & { readonly 
   });
 
   if (picking || project === null) {
-    const choices = pickableProjectGroups(flow.projectScopes).flatMap((scope) =>
-      taskPlaces(scope.projects).map((place) => ({ title: scope.title, ...place })),
-    );
     return (
       <>
         <SheetTitle>{gt`Which project?`}</SheetTitle>
-        {choices.length === 0 ? (
-          <PhoneText size={14} color={colors.textMuted} style={{ margin: 6 }}>
-            {gt`No project yet. Add one under More, in Settings.`}
-          </PhoneText>
-        ) : (
-          <SheetScroll>
-            <SheetList
-              rows={choices.map((choice) => ({
-                key: scopedProjectKey(choice.project.environmentId, choice.project.id),
-                title: choice.title,
-                detail: [
-                  props.machineCount > 1 ? props.machineName(choice.project.environmentId) : null,
-                  choice.folder,
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
-                selected:
-                  project?.environmentId === choice.project.environmentId &&
-                  project.id === choice.project.id,
-                onPress: () => {
-                  if (project === null)
-                    props.onTaskChange(pointQuickTask(props.task, choice.project));
-                  else flow.setProject(choice.project);
-                  setFailure(null);
-                  setPicking(false);
-                  chip.set(
-                    withSequence(withTiming(0.93, { duration: 0 }), withSpring(1, FAST_SPRING)),
-                  );
-                },
-              }))}
-            />
-          </SheetScroll>
-        )}
+        <View style={{ height: window.height * MACHINE_SHEET_HEIGHT, marginHorizontal: -16 }}>
+          <ProjectPicker
+            active={props.open}
+            selected={project}
+            startOn={[props.pickedOn, props.environmentId, project?.environmentId]}
+            paddingBottom={16}
+            onChoose={(choice) => {
+              if (project === null) props.onTaskChange(pointQuickTask(props.task, choice));
+              else flow.setProject(choice);
+              props.onPickedOn(choice.environmentId);
+              setFailure(null);
+              setPicking(false);
+              chip.set(withSequence(withTiming(0.93, { duration: 0 }), withSpring(1, FAST_SPRING)));
+            }}
+          />
+        </View>
       </>
     );
   }

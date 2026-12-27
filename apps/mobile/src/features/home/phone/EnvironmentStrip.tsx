@@ -25,6 +25,10 @@ export function EnvironmentStrip(props: {
   readonly environments: ReadonlyArray<StripEnvironment>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly attentionEnvironmentIds: ReadonlySet<EnvironmentId>;
+  /** What the dot says of a machine, when it is not that something waits there. */
+  readonly attentionLabel?: (machine: string) => string;
+  /** False where a page is always one machine's. */
+  readonly withAll?: boolean;
   readonly onSelect: (environmentId: EnvironmentId | null) => void;
 }) {
   const gt = useGT();
@@ -55,13 +59,15 @@ export function EnvironmentStrip(props: {
       style={{ flexGrow: 0 }}
       contentContainerStyle={{ gap: 6, paddingHorizontal: 16, paddingBottom: 8 }}
     >
-      <View onLayout={placed(null)}>
-        <PhoneChip
-          label={gt({ context: "every machine" })`All`}
-          selected={selectedEnvironmentId === null}
-          onPress={() => props.onSelect(null)}
-        />
-      </View>
+      {props.withAll === false ? null : (
+        <View onLayout={placed(null)}>
+          <PhoneChip
+            label={gt({ context: "every machine" })`All`}
+            selected={selectedEnvironmentId === null}
+            onPress={() => props.onSelect(null)}
+          />
+        </View>
+      )}
       {props.environments.map(({ environmentId, label, offline }) => {
         const waits = props.attentionEnvironmentIds.has(environmentId);
         const selected = selectedEnvironmentId === environmentId;
@@ -71,7 +77,8 @@ export function EnvironmentStrip(props: {
               label={label}
               accessibilityLabel={
                 waits
-                  ? gt`${{ machine: label }}, something waits for you`
+                  ? (props.attentionLabel?.(label) ??
+                    gt`${{ machine: label }}, something waits for you`)
                   : offline
                     ? gt`${{ machine: label }}, not connected`
                     : undefined

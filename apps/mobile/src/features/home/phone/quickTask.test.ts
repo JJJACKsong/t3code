@@ -53,9 +53,9 @@ const registry = () => store.registry as AtomRegistry.AtomRegistry;
 const draftsAtom = () => store.drafts as Atom.Writable<Record<string, Draft>>;
 const all = () => registry().get(draftsAtom());
 const put = (id: string, draft: Draft) => registry().set(draftsAtom(), { ...all(), [id]: draft });
-const project = (id: string) =>
+const project = (id: string, machine = "mac") =>
   ({
-    environmentId: EnvironmentId.make("mac"),
+    environmentId: EnvironmentId.make(machine),
     id: ProjectId.make(id),
   }) as EnvironmentProject;
 const projects = [project("a"), project("b")];
@@ -65,7 +65,7 @@ const write = (task: QuickTask, text: string) => put(task.draftId!, { ...draftOf
 beforeEach(() => registry().set(draftsAtom(), {}));
 
 it("opens a project's own draft and leaves what was written for another one alone", () => {
-  const inA = openQuickTask(projects);
+  const inA = openQuickTask(projects, null);
   write(inA, "for a");
 
   const inB = openQuickTaskIn(project("b"));
@@ -81,11 +81,11 @@ it("goes back to what was written last, though Home was unmounted since", () => 
   const inB = openQuickTaskIn(project("b"));
   write(inB, "for b");
   openQuickTaskIn(project("a"));
-  expect(openQuickTask(projects).draftId).toBe(inB.draftId);
+  expect(openQuickTask(projects, null).draftId).toBe(inB.draftId);
 
   // Sending empties the draft; the next one starts where the last task went.
   registry().set(draftsAtom(), {});
-  expect(draftOf(openQuickTask(projects))).toMatchObject({ project: { projectId: "a" } });
+  expect(draftOf(openQuickTask(projects, null))).toMatchObject({ project: { projectId: "a" } });
 });
 
 it("goes back to the draft written to last, not to one that was only looked at", () => {
@@ -94,7 +94,7 @@ it("goes back to the draft written to last, not to one that was only looked at",
   const inB = openQuickTaskIn(project("b"));
   write(inB, "for b");
   openQuickTaskIn(project("a"));
-  expect(openQuickTask(projects).draftId).toBe(inB.draftId);
+  expect(openQuickTask(projects, null).draftId).toBe(inB.draftId);
 
   // Moved to the project of the other one, both stay and the one written to last is opened.
   pointQuickTask(inA, project("b"));
@@ -105,8 +105,25 @@ it("goes back to the draft written to last, not to one that was only looked at",
 });
 
 it("takes the text along when the user moves the open task", () => {
-  const task = openQuickTask(projects);
+  const task = openQuickTask(projects, null);
   write(task, "move me");
   expect(pointQuickTask(task, project("b")).draftId).toBe(task.draftId);
   expect(draftOf(task)).toMatchObject({ text: "move me", project: { projectId: "b" } });
+});
+
+it("starts nowhere rather than on another machine than the one on screen", () => {
+  const mini = EnvironmentId.make("mini");
+  const everywhere = [...projects, project("a", "mini")];
+  // The last used project is on the Mac.
+  expect(openQuickTask(everywhere, mini).draftId).toBeNull();
+  expect(draftOf(openQuickTask(everywhere, EnvironmentId.make("mac")))).toMatchObject({
+    project: { environmentId: "mac", projectId: "a" },
+  });
+
+  const onMini = openQuickTaskIn(project("a", "mini"));
+  write(onMini, "for the mini");
+  const onMac = openQuickTaskIn(project("b"));
+  write(onMac, "for the mac, written later");
+  expect(openQuickTask(everywhere, mini).draftId).toBe(onMini.draftId);
+  expect(openQuickTask(everywhere, null).draftId).toBe(onMac.draftId);
 });

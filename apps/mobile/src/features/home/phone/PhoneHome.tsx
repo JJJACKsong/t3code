@@ -214,7 +214,7 @@ export function PhoneHome() {
   const newTask = () => {
     // Without a project there is nowhere to send to; the full composer helps to add one.
     if (source.projects.length === 0) return source.startNewTask();
-    setTask(openQuickTask(source.projects));
+    setTask(openQuickTask(source.projects, environmentId));
     setSheet("task");
   };
   const newTaskIn = (project: EnvironmentProject) => {
@@ -436,6 +436,7 @@ export function PhoneHome() {
         <QuickTaskSheet
           open={sheet === "task"}
           task={task}
+          environmentId={environmentId}
           machineName={machineName}
           machineCount={source.environments.length}
           onClose={closeSheet}
