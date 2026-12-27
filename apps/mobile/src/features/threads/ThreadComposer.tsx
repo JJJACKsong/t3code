@@ -140,6 +140,7 @@ import {
   type RunningTurnTakes,
 } from "./composerSendPresentation";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { BoxFooting, MESSAGE_BOX_RADIUS } from "../../components/phone/BoxFooting";
 import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
 import { usePhoneColors } from "../../components/phone/phoneTheme";
 import {
@@ -1136,6 +1137,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           Platform.OS === "android" && !phone ? themeColorWithAlpha(composerPanel, 1) : undefined,
       }}
     >
+      {phone ? <BoxFooting bottomInset={props.bottomInset ?? 0} /> : null}
       {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
       <View
         className={
@@ -1228,7 +1230,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           }
           style={
             phone
-              ? { borderRadius: 30, overflow: "hidden", padding: 6 }
+              ? { borderRadius: MESSAGE_BOX_RADIUS, overflow: "hidden", padding: 6 }
               : {
                   borderRadius: usesLargeControls ? 31 : 27,
                   borderCurve: "circular",

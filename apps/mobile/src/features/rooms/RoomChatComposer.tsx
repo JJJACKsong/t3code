@@ -57,6 +57,7 @@ import {
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
 import { SeatIdentity } from "./RoomSeats";
+import { MESSAGE_BOX_RADIUS } from "../../components/phone/BoxFooting";
 import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
 import { usePhoneColors } from "../../components/phone/phoneTheme";
 import {
@@ -316,7 +317,7 @@ export function RoomChatComposer(props: {
         style={
           phone
             ? {
-                borderRadius: 30,
+                borderRadius: MESSAGE_BOX_RADIUS,
                 padding: 6,
                 backgroundColor: phoneColors.card,
                 boxShadow: phoneColors.shadow,

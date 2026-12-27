@@ -55,6 +55,7 @@ import { roomsEnvironment } from "../../state/rooms";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
+import { BoxFooting } from "../../components/phone/BoxFooting";
 import { OfflineBar, OfflinePage } from "../../components/phone/OfflineBar";
 import { PhoneBarTitle } from "../../components/phone/PhoneBar";
 import { ProgressWave } from "../../components/phone/PhoneRow";
@@ -464,6 +465,7 @@ function RoomChat(params: Params) {
                     paddingBottom: bottomInset + COMPOSER_BOTTOM_GUTTER,
                   }}
                 >
+                  <BoxFooting bottomInset={bottomInset} />
                   {composer ?? (
                     <RoomNote
                       text={gt`This room is archived.`}
