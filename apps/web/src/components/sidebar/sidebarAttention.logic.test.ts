@@ -10,6 +10,7 @@ import {
   projectSidebarAttention,
   type SidebarAttentionRow,
 } from "./sidebarAttention.logic";
+import { holdSidebarRooms, projectSidebarRooms, scopeSidebarRooms } from "./sidebarRooms.logic";
 
 const MAC = EnvironmentId.make("mac");
 const MINI = EnvironmentId.make("mini");
@@ -24,8 +25,6 @@ const row = (
   request: null,
   atMs,
   failed: false,
-  roomTitle: null,
-  roomChat: null,
   pastOriginFilter: false,
 });
 
@@ -34,7 +33,7 @@ const UNFILTERED = {
   origin: "all",
   delegatedUnderParent: new Set<string>(),
   openPastFilterKey: null,
-  roomsByEnvironment: new Map(),
+  roomCards: [],
   environments: [
     { environmentId: MAC, link: "live" },
     { environmentId: MINI, link: "live" },
@@ -146,40 +145,147 @@ describe("under the filter for threads the user started", () => {
   });
 });
 
-it("opens the room for a member whose machine this client has no threads from", () => {
-  const lead = makeThreadFixture({ environmentId: MAC, id: ThreadId.make("lead") });
-  const summary = {
-    room: {
-      id: RoomId.make("room"),
-      projectId: ProjectId.make("web"),
-      title: "Covers",
-      archivedAt: null,
-      pausedAt: null,
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    },
-    leadThreadId: lead.id,
-    seatThreadIds: [],
-    seatThreadRefs: [
-      { environmentId: MAC, threadId: lead.id },
-      { environmentId: MINI, threadId: ThreadId.make("seat") },
-    ],
-    seatSummaries: [
-      { handle: "lead", name: "Lead", state: "idle" },
-      { handle: "editor", name: "Editor", state: "waiting_owner" },
-    ],
-  } as unknown as ProjectRoomSummary;
-  const attention = projectSidebarAttention({
-    ...UNFILTERED,
-    allThreads: [lead],
-    roomsByEnvironment: new Map([[MAC, [summary]]]),
-    environments: [{ environmentId: MAC, link: "live" }],
+describe("project rooms", () => {
+  type Seat = { id: string; on?: EnvironmentId; state?: string };
+  const summary = (
+    id: string,
+    seats: readonly Seat[],
+    room: { archivedAt?: string; updatedAt?: string } = {},
+  ) =>
+    ({
+      room: {
+        id: RoomId.make(id),
+        projectId: ProjectId.make("web"),
+        title: id,
+        archivedAt: null,
+        pausedAt: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        ...room,
+      },
+      ownerUnreadCount: 0,
+      leadThreadId: ThreadId.make(seats[0]!.id),
+      seatThreadIds: [],
+      seatThreadRefs: seats.map((seat) => ({
+        environmentId: seat.on ?? MAC,
+        threadId: ThreadId.make(seat.id),
+      })),
+      seatSummaries: seats.map((seat) => ({
+        seatId: `seat-${seat.id}`,
+        handle: seat.id,
+        name: seat.id.toUpperCase(),
+        state: seat.state ?? "idle",
+      })),
+    }) as unknown as ProjectRoomSummary;
+  const own = (id: string, overrides: Parameters<typeof makeThreadFixture>[0] = {}) =>
+    makeThreadFixture({ environmentId: MAC, id: ThreadId.make(id), ...overrides });
+
+  type Input = Partial<Omit<Parameters<typeof projectSidebarAttention>[0], "allThreads">>;
+  function project(
+    summaries: readonly ProjectRoomSummary[],
+    threads: Parameters<typeof projectSidebarAttention>[0]["allThreads"],
+    overrides: Input & { routeKey?: string } = {},
+  ) {
+    const input = { ...UNFILTERED, ...overrides, allThreads: threads };
+    const roomsByEnvironment = new Map([[MAC, summaries]]);
+    const scope = scopeSidebarRooms({ ...input, roomsByEnvironment, threads });
+    const attention = projectSidebarAttention({ ...input, roomCards: scope.projectCards });
+    const rooms = projectSidebarRooms({
+      ...input,
+      ...attention,
+      cards: scope.cards,
+      roomsByEnvironment,
+      routeKey: overrides.routeKey ?? null,
+    });
+    return {
+      rooms,
+      attention,
+      rows: attention.rows.map((item) => item.key),
+      roomThreads: [...scope.threadByKey.keys()],
+    };
+  }
+
+  it("lists the room somebody waits in first and says who, and lists no member on its own", () => {
+    const { attention, roomThreads, rooms, rows } = project(
+      [
+        summary("busy", [{ id: "b1" }, { id: "b2" }], { updatedAt: "2026-01-03T00:00:00.000Z" }),
+        summary("quiet", [{ id: "q1" }], { updatedAt: "2026-01-04T00:00:00.000Z" }),
+        summary("asks", [{ id: "a1" }, { id: "a2" }, { id: "a3" }]),
+        summary("away", [{ id: "s1" }]),
+      ],
+      [
+        own("b1"),
+        own("b2", { runtime: RUNNING }),
+        own("q1"),
+        own("a1"),
+        own("a2", { runtime: RUNNING }),
+        own("a3", { hasPendingApprovals: true }),
+        own("s1", { settledOverride: "settled" }),
+        own("single", { runtime: RUNNING }),
+      ],
+    );
+    expect(rooms.map((room) => [room.title, room.standing])).toEqual([
+      ["asks", "waiting"],
+      ["busy", "running"],
+      ["quiet", "idle"],
+      ["away", "away"],
+    ]);
+    expect(rooms[0]!.members).toMatchObject([
+      { name: "A2", state: { kind: "running" } },
+      { name: "A3", state: { kind: "waiting", request: "approval" } },
+    ]);
+    expect(rows).toEqual(["mac:single"]);
+    expect(roomThreads).not.toContain("mac:single");
+    expect(roomThreads).toHaveLength(7);
+    expect(attention.waitingEnvironmentIds).toEqual(new Set([MAC]));
   });
-  expect(attention.rows).toMatchObject([
-    {
-      key: "mini:seat",
-      group: "waiting",
-      roomTitle: "Covers · Editor",
-      roomChat: { environmentId: MAC, threadId: lead.id },
-    },
-  ]);
+
+  it("gives the threads of an archived or unreadable room back to the lists", () => {
+    const threads = [own("lead"), own("asks", { hasPendingApprovals: true })];
+    const seats = [{ id: "lead" }, { id: "asks" }];
+    const archived = summary("old", seats, { archivedAt: "2026-01-01T00:00:00.000Z" });
+    for (const summaries of [[archived], []]) {
+      expect(project(summaries, threads)).toMatchObject({
+        rooms: [],
+        roomThreads: [],
+        rows: ["mac:asks"],
+      });
+    }
+  });
+
+  it("shows a room an agent started while it waits, whatever the origin filter", () => {
+    const seats = [{ id: "lead" }, { id: "asks" }];
+    const rooms = (asks: Parameters<typeof makeThreadFixture>[0], routeKey?: string) =>
+      project([summary("room", seats)], [agentThread("lead"), agentThread("asks", asks)], {
+        origin: "user",
+        ...(routeKey ? { routeKey } : {}),
+      }).rooms.map((room) => room.standing);
+    expect(rooms({ hasPendingApprovals: true })).toEqual(["waiting"]);
+    expect(rooms({})).toEqual([]);
+    expect(rooms({}, "mac:asks")).toEqual(["idle"]);
+  });
+
+  it("marks a filtered-out machine for a member that waits on it", () => {
+    const seats = [{ id: "lead" }, { id: "away", on: MINI, state: "waiting_owner" }];
+    const summaries = [summary("shared", seats), summary("local", [{ id: "other" }])];
+    const threads = [own("lead"), own("other")];
+    const onMac = project(summaries, threads, { environmentId: MAC });
+    expect(onMac.attention.waitingEnvironmentIds).toEqual(new Set([MINI]));
+    expect(onMac.rooms.map((room) => [room.title, room.standing])).toEqual([
+      ["shared", "waiting"],
+      ["local", "idle"],
+    ]);
+    const onMini = project(summaries, threads, { environmentId: MINI });
+    expect(onMini.rooms.map((room) => room.title)).toEqual(["shared"]);
+  });
+
+  it("keeps a room as it is drawn while an update changes nothing in it", () => {
+    const summaries = [summary("one", [{ id: "a" }]), summary("two", [{ id: "b" }])];
+    const before = project(summaries, [own("a"), own("b")]).rooms;
+    const same = project(summaries, [own("a", { title: "Renamed" }), own("b")]).rooms;
+    expect(holdSidebarRooms(before, same)).toBe(before);
+    const next = project(summaries, [own("a", { hasPendingApprovals: true }), own("b")]).rooms;
+    const held = holdSidebarRooms(before, next);
+    expect(held[0]).not.toBe(before.find((room) => room.title === "one"));
+    expect(held[1]).toBe(before.find((room) => room.title === "two"));
+  });
 });

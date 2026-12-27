@@ -17,6 +17,9 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
+  ledRoom: undefined as string | undefined,
+  asks: true,
+  asked: "",
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
   show: vi.fn<
@@ -84,6 +87,7 @@ vi.mock("../state/threadHandoff", () => ({
   readCanMoveThreads: () => false,
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
+vi.mock("../state/rooms", () => ({ readLedRoomTitle: () => state.ledRoom }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
@@ -95,7 +99,8 @@ vi.mock("../localApi", () => ({
   readLocalApi: () => ({
     contextMenu: { show: state.show, close: () => {} },
     dialogs: {
-      confirm: async () => {
+      confirm: async (question: string) => {
+        state.asked = question;
         recordEffect("confirm");
         return false;
       },
@@ -137,8 +142,8 @@ vi.mock("./useHandleNewThread", () => ({
 vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
-      confirmThreadDelete: true,
-      confirmThreadArchive: true,
+      confirmThreadDelete: state.asks,
+      confirmThreadArchive: state.asks,
       timestampFormat: "12-hour",
     }),
 }));
@@ -186,6 +191,8 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
+  state.ledRoom = undefined;
+  state.asks = true;
   state.latestRun = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
@@ -201,6 +208,23 @@ describe("thread menu permissions", () => {
     choice.resolve(action);
     await state.completed.promise;
     expect(state.effects).toEqual([]);
+  });
+});
+
+describe("thread menu of a room's lead", () => {
+  it.each([
+    ["archive", "Archive lead's thread…", "Restore this thread in Settings → Archive"],
+    ["delete", "Delete lead's thread…", 'The room "Covers" leaves Rooms for good'],
+  ] as const)("%s names the lead's thread and always asks", async (action, label, outcome) => {
+    state.granted.add("secondary");
+    state.ledRoom = "Covers";
+    state.asks = false;
+    state.show.mockResolvedValue(action);
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(state.show.mock.calls[0]![0].find(({ id }) => id === action)?.label).toBe(label);
+    expect(state.asked).toContain(outcome);
+    expect(state.effects).toEqual(["confirm"]);
   });
 });
 

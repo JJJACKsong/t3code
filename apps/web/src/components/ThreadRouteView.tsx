@@ -25,6 +25,7 @@ import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
+import { useLeadsRoom } from "../state/rooms";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
@@ -174,6 +175,9 @@ export function ThreadRouteView({
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
   });
+  // Everything that leads back to a room's chat ends here. Going home would open an empty draft,
+  // where a message meant for the room gets lost.
+  const roomLeadMissing = useLeadsRoom(serverThreadRef) && renderState === "missing";
   const loadFailure = useThreadLoadFailure(
     unlistedThreadRef,
     renderState,
@@ -189,11 +193,11 @@ export function ThreadRouteView({
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
       // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (!background && !navigating) {
+      if (!background && !navigating && !roomLeadMissing) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
+  }, [background, bootstrapComplete, navigate, navigating, renderState, roomLeadMissing, target]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -253,6 +257,8 @@ export function ThreadRouteView({
     view = <UnreachableEnvironmentState />;
   } else if (hiddenByTagFilter) {
     redirect = <Navigate to="/" replace />;
+  } else if (roomLeadMissing) {
+    view = <RoomLeadMissingState />;
   } else if (loadFailure !== null) {
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {
@@ -299,6 +305,29 @@ function ThreadLoadFailedState({ error }: { error: ThreadSyncError }) {
         </EmptyTitle>
         <EmptyDescription>{threadErrorText(error, messages)}</EmptyDescription>
       </EmptyHeader>
+    </Empty>
+  );
+}
+
+function RoomLeadMissingState() {
+  return (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>This room's chat cannot open</T>
+        </EmptyTitle>
+        <EmptyDescription>
+          <T>
+            Its lead's thread is archived or deleted. Restore an archived thread to bring the room
+            back.
+          </T>
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button render={<Link to="/settings/archived" />} size="sm">
+          <T>Archived threads</T>
+        </Button>
+      </EmptyContent>
     </Empty>
   );
 }

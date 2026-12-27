@@ -1181,24 +1181,22 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
-  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
-  // Shells leave out older settled threads, so a missing continuation hides its copy only while
-  // the destination is live and either removed it this generation or reads its family without
-  // it. Otherwise the copy stays listed, so the conversation stays reachable.
-  const continuationGoneAtom = Atom.family((key: string) => {
+  // Shells leave out older settled threads, so a missing thread is gone only while its environment
+  // is live and either removed it this generation or reads its family without it. Null is unknown.
+  const threadGoneAtom = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
-    return Atom.make((get) => {
+    return Atom.make((get): boolean | null => {
+      if (get(environmentThreadIndexAtom(environmentId)).has(threadId)) return false;
       const shell = get(input.shellStateAtom(environmentId));
-      if (shell.status !== "live") return false;
+      if (shell.status !== "live") return null;
       if (shell.removedAt.has(threadId)) return true;
       const family = get(input.threadFamilyAtom(environmentId, threadId));
-      return (
-        !family.waiting &&
-        AsyncResult.isSuccess(family) &&
-        !family.value.threads.some((thread) => thread.id === threadId)
-      );
-    });
+      if (family.waiting || !AsyncResult.isSuccess(family)) return null;
+      return !family.value.threads.some((thread) => thread.id === threadId);
+    }).pipe(Atom.withLabel(`environment-thread-gone:${key}`));
   });
+  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
+  // Unless the continuation is gone, the copy stays listed, so the conversation stays reachable.
   let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
@@ -1211,7 +1209,7 @@ export function createEnvironmentThreadShellAtoms(input: {
           enabled.has(handoff.environmentId) &&
           !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
           get(
-            continuationGoneAtom(
+            threadGoneAtom(
               threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
             ),
           )
@@ -1412,6 +1410,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
+    /** Whether a thread is archived or deleted; null while its environment cannot say. */
+    threadGoneAtom: (ref: ScopedThreadRef) => threadGoneAtom(threadKey(ref)),
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
