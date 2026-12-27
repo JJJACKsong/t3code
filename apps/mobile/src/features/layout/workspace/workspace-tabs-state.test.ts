@@ -144,7 +144,7 @@ vi.mock("react-native", () => ({
     return createElement("button", null, props.children);
   },
   Platform: { OS: "android" },
-  StyleSheet: { absoluteFill: {}, create: <T>(styles: T) => styles },
+  StyleSheet: { absoluteFill: {}, create: <T>(styles: T) => styles, flatten: flattenStyle },
   useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
   View: (props: {
     readonly className?: string;
@@ -157,6 +157,35 @@ vi.mock("react-native", () => ({
     });
     return createElement("div", null, props.children);
   },
+}));
+vi.mock("uniwind", () => ({
+  useResolveClassNames: () => ({}),
+}));
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: ({ children }: { readonly children?: ReactNode }) => createElement("div", null, children),
+  },
+  Easing: { bezier: () => (value: number) => value },
+  useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
+  useSharedValue: <T>(initial: T) => {
+    let value = initial;
+    return {
+      get value() {
+        return value;
+      },
+      set value(next: T) {
+        value = next;
+      },
+      get: () => value,
+      set: (next: T) => {
+        value = next;
+      },
+    };
+  },
+  withTiming: <T>(value: T) => value,
+}));
+vi.mock("../../../lib/appState", () => ({
+  useReduceMotionEnabled: () => false,
 }));
 vi.mock("react-native-safe-area-context", async () => {
   const { createContext, useContext } = await import("react");

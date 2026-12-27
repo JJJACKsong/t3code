@@ -23,7 +23,7 @@ vi.mock("react-native", () => {
     <div data-style={JSON.stringify(style)}>{children}</div>
   );
   return {
-    Platform: { OS: "ios" },
+    Platform: { OS: process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios" },
     Pressable: (props: HandlerProps & { children?: ReactNode; style?: unknown }) => {
       harness.pressable = props;
       const label = (props as { accessibilityLabel?: string }).accessibilityLabel;
@@ -242,125 +242,174 @@ const markdownImage = (sourceKey: string, onPressPreview: () => void = () => {})
   </MarkdownImageAvailableWidthContext>
 );
 
-it("does not open the preview when a touch on the inline image pinches or pans it", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const root = createRoot(document.createElement("div"));
-  const onPressPreview = vi.fn();
-  const touch = (fingers: number) =>
-    act(async () =>
-      harness.pressable.onTouchStart?.({
-        nativeEvent: { touches: Array.from({ length: fingers }, () => ({})) },
-      }),
-    );
-  const release = () =>
-    act(async () => harness.pressable.onPress?.({ nativeEvent: { identifier: 1 } }));
-  try {
-    await act(async () => root.render(markdownImage("hero", onPressPreview)));
-    await touch(1);
-    await touch(2);
-    await release();
-    expect(onPressPreview).not.toHaveBeenCalled();
+const isAndroid = process.env.T3_MOBILE_TEST_PLATFORM === "android";
 
-    await touch(1);
-    await act(async () => harness.gestures.pan!.onStart!({ translationX: 5, translationY: 0 }));
-    await release();
-    expect(onPressPreview).not.toHaveBeenCalled();
+it(
+  isAndroid
+    ? "opens the preview on press without attaching iOS pinch or pan gestures on Android"
+    : "does not open the preview when a touch on the inline image pinches or pans it",
+  async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    delete harness.gestures.pinch;
+    delete harness.gestures.pan;
+    const root = createRoot(document.createElement("div"));
+    const onPressPreview = vi.fn();
+    const touch = (fingers: number) =>
+      act(async () =>
+        harness.pressable.onTouchStart?.({
+          nativeEvent: { touches: Array.from({ length: fingers }, () => ({})) },
+        }),
+      );
+    const release = () =>
+      act(async () => harness.pressable.onPress?.({ nativeEvent: { identifier: 1 } }));
+    try {
+      await act(async () => root.render(markdownImage("hero", onPressPreview)));
+      if (isAndroid) {
+        expect(harness.gestures.pinch).toBeUndefined();
+        expect(harness.gestures.pan).toBeUndefined();
+        await touch(1);
+        await release();
+        expect(onPressPreview).toHaveBeenCalledOnce();
+        expect(onPressPreview).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: "image", uri: "https://example.test/hero.png" }),
+        );
+        return;
+      }
+      await touch(1);
+      await touch(2);
+      await release();
+      expect(onPressPreview).not.toHaveBeenCalled();
 
-    await touch(1);
-    await release();
-    expect(onPressPreview).toHaveBeenCalledOnce();
+      await touch(1);
+      await act(async () => harness.gestures.pan!.onStart!({ translationX: 5, translationY: 0 }));
+      await release();
+      expect(onPressPreview).not.toHaveBeenCalled();
 
-    // VoiceOver activation has no touch, so an earlier pinch must not swallow it.
-    await touch(2);
-    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
-    expect(onPressPreview).toHaveBeenCalledTimes(2);
-  } finally {
-    await act(async () => root.unmount());
-  }
-});
+      await touch(1);
+      await release();
+      expect(onPressPreview).toHaveBeenCalledOnce();
 
-it("zooms the inline image around the pinch and keeps it until the source or frame changes", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const root = createRoot(document.createElement("div"));
-  const touchPan = () => {
-    const manager = { fail: vi.fn() };
-    harness.gestures.pan!.onTouchesDown!({}, manager);
-    return manager;
-  };
-  try {
-    await act(async () => root.render(markdownImage("a")));
-    // The frame center is (172.5, 101); the pinch is off center.
-    await layout(345, 202);
-    await pinch("onStart", 300, 150, 1);
-    await pinch("onUpdate", 300, 150, 2);
-    expect(zoom()).toEqual({ scale: 2, x: -127.5, y: -49 });
-    await pinch("onUpdate", 280, 140, 2);
-    expect(zoom()).toEqual({ scale: 2, x: -147.5, y: -59 });
-    await act(async () =>
-      harness.gestures.pinch!.onUpdate!({ focalX: 90, focalY: 90, scale: 2, numberOfPointers: 1 }),
-    );
-    expect(zoom()).toEqual({ scale: 2, x: -147.5, y: -59 });
-    await endPinch();
-
-    await act(async () => harness.loadImage({ source: { width: 1000, height: 585 } }));
-    await act(async () => root.render(markdownImage("a")));
-    await layout(345, 202);
-    expect(zoom()).toEqual({ scale: 2, x: -147.5, y: -59 });
-
-    await pinch("onStart", 100, 50, 1);
-    await pinch("onUpdate", 100, 50, 1.5);
-    expect(zoom()).toEqual({ scale: 3, x: -185, y: -63 });
-    await pinch("onUpdate", 100, 50, 10);
-    expect(zoom().scale).toBe(6);
-    await endPinch();
-
-    const zoomedPan = touchPan();
-    await act(async () => harness.gestures.pan!.onStart!({ translationX: 5, translationY: 0 }));
-    await act(async () =>
-      harness.gestures.pan!.onUpdate!({ translationX: 5000, translationY: -5000 }),
-    );
-    expect(zoomedPan.fail).not.toHaveBeenCalled();
-    expect(zoom()).toEqual({ scale: 6, x: 862.5, y: -505 });
-
-    await pinch("onStart", 172, 100, 1);
-    await pinch("onUpdate", 172, 100, 0.01);
-    await endPinch();
-    expect(zoom()).toEqual({ scale: 1, x: 0, y: 0 });
-    expect(touchPan().fail).toHaveBeenCalledOnce();
-
-    await pinch("onStart", 300, 150, 1);
-    await pinch("onUpdate", 300, 150, 2);
-    await endPinch();
-    await layout(300, 175);
-    expect(zoom()).toEqual({ scale: 1, x: 0, y: 0 });
-
-    await pinch("onStart", 300, 150, 1);
-    await pinch("onUpdate", 300, 150, 2);
-    await endPinch();
-    await act(async () => root.render(markdownImage("b")));
-    expect(zoom()).toEqual({ scale: 1, x: 0, y: 0 });
-
-    for (const panFirst of [true, false]) {
-      await act(async () => root.render(markdownImage(`handoff-${panFirst}`)));
-      await layout(300, 200);
-      await pinch("onStart", 150, 100, 1);
-      await pinch("onUpdate", 150, 100, 2);
-      await endPinch();
-      await act(async () => harness.gestures.pan!.onStart!({ translationX: 0, translationY: 0 }));
-      await pinch("onStart", 150, 100, 1);
-      const panUpdate = () =>
-        act(async () => harness.gestures.pan!.onUpdate!({ translationX: 10, translationY: 0 }));
-      if (panFirst) await panUpdate();
-      await pinch("onUpdate", 150, 100, 1.5);
-      if (!panFirst) await panUpdate();
-      await endPinch();
-      await act(async () => harness.gestures.pan!.onUpdate!({ translationX: 20, translationY: 0 }));
-      expect(zoom()).toEqual({ scale: 3, x: 10, y: 0 });
+      // VoiceOver activation has no touch, so an earlier pinch must not swallow it.
+      await touch(2);
+      await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+      expect(onPressPreview).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => root.unmount());
     }
-  } finally {
-    await act(async () => root.unmount());
-  }
-});
+  },
+);
+
+it(
+  isAndroid
+    ? "keeps the inline image pressable without iOS zoom gestures across layout and source changes on Android"
+    : "zooms the inline image around the pinch and keeps it until the source or frame changes",
+  async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    delete harness.gestures.pinch;
+    delete harness.gestures.pan;
+    const root = createRoot(document.createElement("div"));
+    const onPressPreview = vi.fn();
+    const touchPan = () => {
+      const manager = { fail: vi.fn() };
+      harness.gestures.pan!.onTouchesDown!({}, manager);
+      return manager;
+    };
+    try {
+      await act(async () => root.render(markdownImage("a", onPressPreview)));
+      if (isAndroid) {
+        await layout(345, 202);
+        expect(harness.gestures.pinch).toBeUndefined();
+        expect(harness.gestures.pan).toBeUndefined();
+        await act(async () => root.render(markdownImage("b", onPressPreview)));
+        expect(harness.gestures.pinch).toBeUndefined();
+        expect(harness.gestures.pan).toBeUndefined();
+        await act(async () => harness.pressable.onPress?.({ nativeEvent: { identifier: 2 } }));
+        expect(onPressPreview).toHaveBeenCalledOnce();
+        expect(onPressPreview).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: "image", uri: "https://example.test/b.png" }),
+        );
+        return;
+      }
+      // The frame center is (172.5, 101); the pinch is off center.
+      await layout(345, 202);
+      await pinch("onStart", 300, 150, 1);
+      await pinch("onUpdate", 300, 150, 2);
+      expect(zoom()).toEqual({ scale: 2, x: -127.5, y: -49 });
+      await pinch("onUpdate", 280, 140, 2);
+      expect(zoom()).toEqual({ scale: 2, x: -147.5, y: -59 });
+      await act(async () =>
+        harness.gestures.pinch!.onUpdate!({
+          focalX: 90,
+          focalY: 90,
+          scale: 2,
+          numberOfPointers: 1,
+        }),
+      );
+      expect(zoom()).toEqual({ scale: 2, x: -147.5, y: -59 });
+      await endPinch();
+
+      await act(async () => harness.loadImage({ source: { width: 1000, height: 585 } }));
+      await act(async () => root.render(markdownImage("a")));
+      await layout(345, 202);
+      expect(zoom()).toEqual({ scale: 2, x: -147.5, y: -59 });
+
+      await pinch("onStart", 100, 50, 1);
+      await pinch("onUpdate", 100, 50, 1.5);
+      expect(zoom()).toEqual({ scale: 3, x: -185, y: -63 });
+      await pinch("onUpdate", 100, 50, 10);
+      expect(zoom().scale).toBe(6);
+      await endPinch();
+
+      const zoomedPan = touchPan();
+      await act(async () => harness.gestures.pan!.onStart!({ translationX: 5, translationY: 0 }));
+      await act(async () =>
+        harness.gestures.pan!.onUpdate!({ translationX: 5000, translationY: -5000 }),
+      );
+      expect(zoomedPan.fail).not.toHaveBeenCalled();
+      expect(zoom()).toEqual({ scale: 6, x: 862.5, y: -505 });
+
+      await pinch("onStart", 172, 100, 1);
+      await pinch("onUpdate", 172, 100, 0.01);
+      await endPinch();
+      expect(zoom()).toEqual({ scale: 1, x: 0, y: 0 });
+      expect(touchPan().fail).toHaveBeenCalledOnce();
+
+      await pinch("onStart", 300, 150, 1);
+      await pinch("onUpdate", 300, 150, 2);
+      await endPinch();
+      await layout(300, 175);
+      expect(zoom()).toEqual({ scale: 1, x: 0, y: 0 });
+
+      await pinch("onStart", 300, 150, 1);
+      await pinch("onUpdate", 300, 150, 2);
+      await endPinch();
+      await act(async () => root.render(markdownImage("b")));
+      expect(zoom()).toEqual({ scale: 1, x: 0, y: 0 });
+
+      for (const panFirst of [true, false]) {
+        await act(async () => root.render(markdownImage(`handoff-${panFirst}`)));
+        await layout(300, 200);
+        await pinch("onStart", 150, 100, 1);
+        await pinch("onUpdate", 150, 100, 2);
+        await endPinch();
+        await act(async () => harness.gestures.pan!.onStart!({ translationX: 0, translationY: 0 }));
+        await pinch("onStart", 150, 100, 1);
+        const panUpdate = () =>
+          act(async () => harness.gestures.pan!.onUpdate!({ translationX: 10, translationY: 0 }));
+        if (panFirst) await panUpdate();
+        await pinch("onUpdate", 150, 100, 1.5);
+        if (!panFirst) await panUpdate();
+        await endPinch();
+        await act(async () =>
+          harness.gestures.pan!.onUpdate!({ translationX: 20, translationY: 0 }),
+        );
+        expect(zoom()).toEqual({ scale: 3, x: 10, y: 0 });
+      }
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
 
 it("gives each occurrence of a repeated image its own presentation source", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

@@ -152,6 +152,7 @@ vi.mock("../../state/queries", () => ({
 }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { DEFAULT_LOCALE } from "../../i18n/locales";
 import { editDraft } from "./scheduledTaskDraft";
 import {
   scheduledTaskEditorSessionAtom,
@@ -279,7 +280,7 @@ describe("scheduled task batched edits", () => {
         saved: appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule
           .timeOfDay,
       }).toEqual({
-        label: `Time${new Date(Date.UTC(2000, 0, 1, 2, 30)).toLocaleTimeString([], {
+        label: `Time${new Date(Date.UTC(2000, 0, 1, 2, 30)).toLocaleTimeString(DEFAULT_LOCALE, {
           hour: "numeric",
           minute: "2-digit",
           timeZone: "UTC",

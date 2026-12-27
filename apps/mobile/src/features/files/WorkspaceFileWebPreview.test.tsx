@@ -76,40 +76,51 @@ it("hands top-frame links to other sites to the system browser", async () => {
   expect(openURL).not.toHaveBeenCalled();
 });
 
-it("reports a page that iOS cut while it loaded, but no page that finished", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.useFakeTimers();
-  platform.OS = "ios";
-  const root = createRoot(document.createElement("div"));
-  onTestFinished(() => {
-    act(() => root.unmount());
-    platform.OS = "android";
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  });
-  const url = "http://192.168.1.20:3773/api/assets/abc/report.html?token=t";
-  const onLoadError = vi.fn();
-  act(() => root.render(<WorkspaceFileWebPreview uri={url} onLoadError={onLoadError} />));
-  const progress = (value: number) =>
-    webView.load!.onLoadProgress({ nativeEvent: { progress: value, url } });
+const isAndroid = process.env.T3_MOBILE_TEST_PLATFORM === "android";
 
-  act(() => {
-    webView.load!.onLoadStart();
-    progress(0.5);
-    progress(1);
-    webView.load!.onLoadEnd();
-  });
-  // A frame that the finished page adds later.
-  act(() => progress(1));
-  act(() => vi.advanceTimersByTime(5_000));
-  expect(onLoadError).not.toHaveBeenCalled();
+it(
+  isAndroid
+    ? "does not run the iOS cut-load workaround on Android"
+    : "reports a page that iOS cut while it loaded, but no page that finished",
+  async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers();
+    platform.OS = isAndroid ? "android" : "ios";
+    const root = createRoot(document.createElement("div"));
+    onTestFinished(() => {
+      act(() => root.unmount());
+      platform.OS = "android";
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+    const url = "http://192.168.1.20:3773/api/assets/abc/report.html?token=t";
+    const onLoadError = vi.fn();
+    act(() => root.render(<WorkspaceFileWebPreview uri={url} onLoadError={onLoadError} />));
+    const progress = (value: number) =>
+      webView.load!.onLoadProgress({ nativeEvent: { progress: value, url } });
 
-  act(() => {
-    webView.load!.onLoadStart();
-    // The page changes its own address while it loads.
-    webView.load!.onLoadEnd();
-    progress(1);
-  });
-  act(() => vi.advanceTimersByTime(5_000));
-  expect(onLoadError).toHaveBeenCalledTimes(1);
-});
+    act(() => {
+      webView.load!.onLoadStart();
+      progress(0.5);
+      progress(1);
+      webView.load!.onLoadEnd();
+    });
+    // A frame that the finished page adds later.
+    act(() => progress(1));
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(onLoadError).not.toHaveBeenCalled();
+
+    act(() => {
+      webView.load!.onLoadStart();
+      // The page changes its own address while it loads.
+      webView.load!.onLoadEnd();
+      progress(1);
+    });
+    act(() => vi.advanceTimersByTime(5_000));
+    if (isAndroid) {
+      expect(onLoadError).not.toHaveBeenCalled();
+      return;
+    }
+    expect(onLoadError).toHaveBeenCalledTimes(1);
+  },
+);
