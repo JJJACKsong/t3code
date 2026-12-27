@@ -1,0 +1,93 @@
+import { useGT } from "gt-react-native";
+import { View } from "react-native";
+
+import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
+import { PhoneRow } from "../../../components/phone/PhoneRow";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { WorkspaceIcon } from "../../../components/phone/WorkspaceIcon";
+import { RelativeTime } from "../../../components/RelativeTime";
+import { AndroidAnchoredMenu } from "../../../components/ui/AndroidAnchoredMenu.android";
+
+export function ArchiveHeading(props: { readonly workspaceKey: string; readonly title: string }) {
+  const colors = usePhoneColors();
+  return (
+    <View
+      style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 6, minHeight: 48 }}
+    >
+      <WorkspaceIcon workspaceKey={props.workspaceKey} title={props.title} size={30} />
+      <PhoneText
+        size={16}
+        weight="bold"
+        accessibilityRole="header"
+        numberOfLines={1}
+        color={colors.text}
+        style={{ flexShrink: 1 }}
+      >
+        {props.title}
+      </PhoneText>
+    </View>
+  );
+}
+
+const RESTORE = "restore";
+const DELETE = "delete";
+
+export function ArchiveRow(props: {
+  readonly title: string;
+  readonly detail: string;
+  readonly archivedAt: string;
+  readonly first: boolean;
+  readonly last: boolean;
+  /** Left out where this phone may not change the conversation. */
+  readonly actions?: { readonly onRestore: () => void; readonly onDelete: () => void } | undefined;
+}) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const { actions } = props;
+  return (
+    <PhoneRow
+      still
+      title={props.title}
+      detail={props.detail}
+      first={props.first}
+      last={props.last}
+      trailing={
+        <>
+          <PhoneText size={13} inControl color={colors.textMuted}>
+            <RelativeTime timestamp={props.archivedAt} />
+          </PhoneText>
+          {actions ? (
+            <AndroidAnchoredMenu
+              title={props.title}
+              actions={[
+                {
+                  id: RESTORE,
+                  title: gt({ context: "verb, swipe action" })`Unarchive`,
+                  image: "arrow.uturn.backward",
+                },
+                {
+                  id: DELETE,
+                  title: gt({ context: "verb, thread action" })`Delete`,
+                  image: "trash",
+                  attributes: { destructive: true },
+                },
+              ]}
+              onPressAction={({ nativeEvent }) =>
+                nativeEvent.event === RESTORE ? actions.onRestore() : actions.onDelete()
+              }
+            >
+              {(open) => (
+                <PhoneIconButton
+                  icon="ellipsis"
+                  accessibilityLabel={gt`More for ${{ title: props.title }}`}
+                  onPress={open}
+                />
+              )}
+            </AndroidAnchoredMenu>
+          ) : null}
+        </>
+      }
+    />
+  );
+}

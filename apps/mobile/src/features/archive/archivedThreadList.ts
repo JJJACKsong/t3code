@@ -27,6 +27,45 @@ export interface ArchivedThreadGroup {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }
 
+type ScopedProject = Pick<EnvironmentProject, "environmentId" | "id">;
+
+/** One group for each workspace, whichever of its machines a thread is on. */
+export function mergeArchiveByWorkspace(
+  groups: ReadonlyArray<ArchivedThreadGroup>,
+  keyOf: (project: ScopedProject) => string | null,
+  sortOrder: ArchivedThreadSortOrder,
+): ReadonlyArray<ArchivedThreadGroup> {
+  const merged = new Map<string, ArchivedThreadGroup>();
+  for (const group of groups) {
+    const key = keyOf(group.project) ?? group.key;
+    const before = merged.get(key);
+    merged.set(
+      key,
+      before === undefined
+        ? { ...group, key }
+        : {
+            ...before,
+            threads: Arr.sort([...before.threads, ...group.threads], byTime(sortOrder)),
+          },
+    );
+  }
+  return [...merged.values()];
+}
+
+const byTime = (sortOrder: ArchivedThreadSortOrder) =>
+  Order.mapInput(
+    Order.Struct({
+      timestamp: sortOrder === "newest" ? Order.flip(Order.Number) : Order.Number,
+      title: Order.String,
+      id: Order.String,
+    }),
+    (thread: EnvironmentThreadShell) => ({
+      timestamp: archiveTimestamp(thread),
+      title: thread.title,
+      id: thread.id,
+    }),
+  );
+
 function archiveTimestamp(thread: EnvironmentThreadShell): number {
   const timestamp = Date.parse(thread.archivedAt ?? thread.updatedAt);
   return Number.isNaN(timestamp) ? 0 : timestamp;
@@ -85,21 +124,10 @@ export function buildArchivedThreadGroups(input: {
         continue;
       }
 
-      const timestampOrder = input.sortOrder === "newest" ? Order.flip(Order.Number) : Order.Number;
       groups.push({
         key: scopedProjectKey(project.environmentId, project.id),
         project,
-        threads: Arr.sort(
-          matchingThreads,
-          Order.mapInput(
-            Order.Struct({ timestamp: timestampOrder, title: Order.String, id: Order.String }),
-            (thread: EnvironmentThreadShell) => ({
-              timestamp: archiveTimestamp(thread),
-              title: thread.title,
-              id: thread.id,
-            }),
-          ),
-        ),
+        threads: Arr.sort(matchingThreads, byTime(input.sortOrder)),
       });
     }
   }

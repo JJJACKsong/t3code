@@ -30,7 +30,19 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
-import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
+import { useAtomValue } from "@effect/atom-react";
+import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
+import { TroubleBar } from "../../components/phone/OfflineBar";
+import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
+import { useWorkspaceNames } from "../../state/use-workspace-names";
+import { threadWorkspaceKey, workspacesAtom } from "../../state/workspaces";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { ArchiveHeading, ArchiveRow } from "./phone/ArchiveRows";
+import {
+  mergeArchiveByWorkspace,
+  type ArchivedThreadGroup,
+  type ArchivedThreadSortOrder,
+} from "./archivedThreadList";
 import { SettingsScreenContent } from "../settings/components/SettingsScreen";
 
 export interface ArchivedThreadsHeaderEnvironment {
@@ -127,6 +139,8 @@ type ArchivedThreadListItem =
       readonly environmentMachine: EnvironmentMachineKind;
       readonly isFirstGroup: boolean;
       readonly project: EnvironmentProject;
+      readonly workspaceKey: string;
+      readonly workspaceTitle: string;
     }
   | {
       readonly kind: "thread";
@@ -187,6 +201,7 @@ function ArchivedThreadRow(props: {
 }) {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const cardColor = useUniwindTheme()["--color-grouped-card"];
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
@@ -195,7 +210,18 @@ function ArchivedThreadRow(props: {
   const subtitle = [props.environmentLabel, props.thread.branch].filter((part): part is string =>
     Boolean(part),
   );
-  const rowContent = (
+  const rowContent = phone ? (
+    <ArchiveRow
+      title={props.thread.title}
+      detail={subtitle.join(" · ")}
+      archivedAt={props.thread.archivedAt ?? props.thread.updatedAt}
+      first={props.isFirst}
+      last={props.isLast}
+      actions={
+        canOperateThread ? { onRestore: props.onUnarchive, onDelete: props.onDelete } : undefined
+      }
+    />
+  ) : (
     <View
       className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
     >
@@ -239,13 +265,15 @@ function ArchivedThreadRow(props: {
       </View>
     </View>
   );
-  const containerStyle = {
-    borderTopLeftRadius: props.isFirst ? 20 : 0,
-    borderTopRightRadius: props.isFirst ? 20 : 0,
-    borderBottomLeftRadius: props.isLast ? 20 : 0,
-    borderBottomRightRadius: props.isLast ? 20 : 0,
-    overflow: "hidden" as const,
-  };
+  const containerStyle = phone
+    ? { ...rowCorners(props.isFirst, props.isLast), overflow: "hidden" as const }
+    : {
+        borderTopLeftRadius: props.isFirst ? 20 : 0,
+        borderTopRightRadius: props.isFirst ? 20 : 0,
+        borderBottomLeftRadius: props.isLast ? 20 : 0,
+        borderBottomRightRadius: props.isLast ? 20 : 0,
+        overflow: "hidden" as const,
+      };
   if (!canOperateThread) return <View style={containerStyle}>{rowContent}</View>;
 
   return (
@@ -274,6 +302,15 @@ function ArchivedThreadRow(props: {
 
 function ArchiveError(props: { readonly message: string; readonly onRetry: () => void }) {
   const gt = useGT();
+  if (useAndroidPhone())
+    return (
+      <View style={{ marginHorizontal: -16 }}>
+        <TroubleBar
+          text={`${gt`Could not load every archive`}. ${props.message}`}
+          action={{ label: gt`Try again`, onPress: props.onRetry }}
+        />
+      </View>
+    );
   return (
     <View className="mb-4 rounded-[20px] border border-danger-border bg-danger p-4">
       <Text className="text-base font-t3-bold text-danger-foreground">
@@ -315,10 +352,24 @@ export function ArchivedThreadsScreen(props: {
     [props.environments],
   );
   const serverConfigs = useServerConfigs();
+  const phone = useAndroidPhone();
+  const workspaces = useAtomValue(workspacesAtom);
+  const names = useWorkspaceNames(props.selectedEnvironmentId, props.environments);
   const listItems = useMemo<ReadonlyArray<ArchivedThreadListItem>>(() => {
     const items: ArchivedThreadListItem[] = [];
-    for (let groupIndex = 0; groupIndex < props.groups.length; groupIndex++) {
-      const group = props.groups[groupIndex]!;
+    const workspaceOf = (project: Pick<EnvironmentProject, "environmentId" | "id">) => {
+      const key = threadWorkspaceKey(workspaces, {
+        environmentId: project.environmentId,
+        projectId: project.id,
+      });
+      return key === SCRATCH_PROJECT_SCOPE_KEY ? null : key;
+    };
+    const groups = phone
+      ? mergeArchiveByWorkspace(props.groups, workspaceOf, props.sortOrder)
+      : props.groups;
+    for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
+      const group = groups[groupIndex]!;
+      const workspaceKey = workspaceOf(group.project);
       const environmentLabel = environmentLabelsById.get(group.project.environmentId) ?? null;
       items.push({
         kind: "project",
@@ -329,13 +380,18 @@ export function ArchivedThreadsScreen(props: {
         ),
         isFirstGroup: groupIndex === 0,
         project: group.project,
+        workspaceKey: group.key,
+        workspaceTitle: workspaceKey === null ? group.project.title : names.titleOf(workspaceKey),
       });
 
       group.threads.forEach((thread, index) => {
         items.push({
           kind: "thread",
           key: `${thread.environmentId}:${thread.id}`,
-          environmentLabel,
+          environmentLabel:
+            phone && workspaceKey !== null
+              ? names.machineOf(workspaceKey, thread.environmentId)
+              : environmentLabel,
           isFirst: index === 0,
           isLast: index === group.threads.length - 1,
           thread,
@@ -343,7 +399,15 @@ export function ArchivedThreadsScreen(props: {
       });
     }
     return items;
-  }, [environmentLabelsById, props.groups, serverConfigs]);
+  }, [
+    environmentLabelsById,
+    names,
+    phone,
+    props.groups,
+    props.sortOrder,
+    serverConfigs,
+    workspaces,
+  ]);
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current && openSwipeableRef.current !== methods) {
       openSwipeableRef.current.close();
@@ -359,7 +423,11 @@ export function ArchivedThreadsScreen(props: {
   const isFiltered = props.searchQuery.trim().length > 0 || props.selectedEnvironmentId !== null;
   const renderListItem = ({ item }: { item: ArchivedThreadListItem }) => {
     if (item.kind === "project") {
-      return (
+      return phone ? (
+        <View style={item.isFirstGroup ? undefined : { paddingTop: 12 }}>
+          <ArchiveHeading workspaceKey={item.workspaceKey} title={item.workspaceTitle} />
+        </View>
+      ) : (
         <View className={item.isFirstGroup ? undefined : "pt-4"}>
           <ProjectGroupLabel
             environmentLabel={item.environmentLabel}
@@ -370,7 +438,7 @@ export function ArchivedThreadsScreen(props: {
       );
     }
 
-    return (
+    const row = (
       <ArchivedThreadRow
         environmentLabel={item.environmentLabel}
         isFirst={item.isFirst}
@@ -383,6 +451,7 @@ export function ArchivedThreadsScreen(props: {
         thread={item.thread}
       />
     );
+    return phone ? <View style={{ paddingBottom: ROW_GAP }}>{row}</View> : row;
   };
   const listEmptyComponent = useMemo(() => {
     if (isInitialLoad) {
