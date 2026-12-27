@@ -8,6 +8,7 @@ import {
   makeWindow,
   usageSourceMessages,
 } from "./usageFormat.ts";
+import { usageSourceMessages as translatedSourceMessages } from "./usageFormatCopy.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {
@@ -36,6 +37,23 @@ describe("usage source messages", () => {
 
     expect(usageSourceMessages([codex, claude])).toEqual([
       "12 malformed or inconsistent usage record(s) were skipped; usage may be incomplete.",
+    ]);
+  });
+
+  it("offers what servers say in English for translation and leaves the unknown as it is", () => {
+    const said = [
+      "Cursor account usage could not be read.",
+      "Some OpenCode history could not be read.",
+      "1 transcript path(s) could not be read; usage may be incomplete.",
+      "Something new went wrong.",
+    ];
+    expect(
+      translatedSourceMessages(said.map((message) => malformedSource(0, { message }))),
+    ).toEqual([
+      "Grok Build account usage could not be read.",
+      "Some OpenCode history could not be read.",
+      "1 transcript path could not be read; usage may be incomplete.",
+      "Something new went wrong.",
     ]);
   });
 });

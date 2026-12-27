@@ -55,6 +55,7 @@ export function formatMalformedUsageWarning(count: number): string {
 
 export function usageSourceMessages(
   sources: readonly UsageSource[],
+  problem: (message: string) => string = (message) => message,
   malformedWarning: (count: number) => string = formatMalformedUsageWarning,
 ): readonly string[] {
   const sourceKey = sourceIdentity(sources.map((source) => source.fingerprint));
@@ -80,7 +81,7 @@ export function usageSourceMessages(
       const warning = formatMalformedUsageWarning(source.malformedRecords);
       if (message?.endsWith(warning)) message = message.slice(0, -warning.length).trim();
     }
-    if (message) messages.add(message);
+    if (message) messages.add(problem(message));
   }
   const malformedRecords = [...malformedBySource.values()].reduce(
     (total, count) => total + count,
