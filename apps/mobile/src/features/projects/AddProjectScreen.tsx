@@ -1,3 +1,5 @@
+import { ListRows } from "../../components/ui/ListSection";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -183,12 +185,16 @@ function sourceFromParam(value: string | string[] | undefined): AddProjectRemote
 }
 
 function SectionTitle(props: { readonly children: string }) {
+  const phone = useAndroidPhone();
   return (
     <Text
+      accessibilityRole={phone ? "header" : undefined}
       className={
-        Platform.OS === "android"
-          ? "px-4 text-sm font-t3-medium text-primary-text"
-          : "px-1 text-2xs font-t3-bold tracking-[0.7px] uppercase text-foreground-muted"
+        phone
+          ? "-mb-2 px-1.5 text-sm font-t3-bold text-foreground-muted"
+          : Platform.OS === "android"
+            ? "px-4 text-sm font-t3-medium text-primary-text"
+            : "px-1 text-2xs font-t3-bold tracking-[0.7px] uppercase text-foreground-muted"
       }
     >
       {props.children}
@@ -220,15 +226,15 @@ function AddProjectShell(props: { readonly children: ReactNode; readonly title: 
 
 function ListSection(props: { readonly children: ReactNode }) {
   return (
-    <View
-      className={
+    <ListRows
+      card={
         Platform.OS === "android"
-          ? "overflow-hidden rounded-[28px] bg-grouped-card"
-          : "overflow-hidden rounded-[24px] bg-grouped-card"
+          ? "rounded-[28px] bg-grouped-card"
+          : "rounded-[24px] bg-grouped-card"
       }
     >
       {props.children}
-    </View>
+    </ListRows>
   );
 }
 

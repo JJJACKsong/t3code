@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -179,8 +180,9 @@ function CacheEnvironmentRow(props: {
   readonly onClear: () => void;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   return (
-    <View className={props.first ? undefined : "border-t border-border"}>
+    <View className={props.first || phone ? undefined : "border-t border-border"}>
       <SettingsActionRow
         icon={ENVIRONMENT_MACHINE_SYMBOLS[props.machine]}
         label={props.environmentLabel}

@@ -1,3 +1,5 @@
+import { Button } from "../../components/ui/Button";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useAuth } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
@@ -44,6 +46,8 @@ export function WelcomeRouteScreen() {
   const insets = useSafeAreaInsets();
   const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
   const pair = gt`Connect locally instead`;
+  const pairHere = () => navigation.navigate("ConnectionsNew", { mode: "direct" });
+  const phone = useAndroidPhone();
   const focused = useIsFocused();
   const accountPresented = useAtomValue(accountSheetPresentedAtom);
   const colors = palettes[useControlTheme().colorScheme];
@@ -125,40 +129,59 @@ export function WelcomeRouteScreen() {
           >
             {gt`Sign in once to connect to all your computers.`}
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={signIn}
-            onPress={openAccount}
-            className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] px-4 py-3 active:opacity-75"
-            style={{ backgroundColor: colors.foreground }}
-          >
-            <Text
-              className="shrink text-center font-t3-bold"
-              style={{ fontSize: 17, color: colors.background }}
-            >
-              {signIn}
-            </Text>
-            <SymbolView
-              name="arrow.right"
-              size={17}
-              weight="semibold"
-              tintColor={colors.background}
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={pair}
-            accessibilityHint={gt`Pair with a QR code or address`}
-            onPress={() => navigation.navigate("ConnectionsNew", { mode: "direct" })}
-            className="mt-1.5 min-h-[54px] w-full items-center justify-center px-4 py-3 active:opacity-70"
-          >
-            <Text
-              className="text-center underline"
-              style={{ fontSize: 15, color: colors.muted, textDecorationColor: colors.underline }}
-            >
-              {pair}
-            </Text>
-          </Pressable>
+          {phone ? (
+            <View className="mt-9 w-full gap-2">
+              <Button tone="primary" fullWidth label={signIn} onPress={openAccount} />
+              <Button
+                tone="text"
+                fullWidth
+                label={pair}
+                accessibilityHint={gt`Pair with a QR code or address`}
+                onPress={pairHere}
+              />
+            </View>
+          ) : (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={signIn}
+                onPress={openAccount}
+                className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] px-4 py-3 active:opacity-75"
+                style={{ backgroundColor: colors.foreground }}
+              >
+                <Text
+                  className="shrink text-center font-t3-bold"
+                  style={{ fontSize: 17, color: colors.background }}
+                >
+                  {signIn}
+                </Text>
+                <SymbolView
+                  name="arrow.right"
+                  size={17}
+                  weight="semibold"
+                  tintColor={colors.background}
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={pair}
+                accessibilityHint={gt`Pair with a QR code or address`}
+                onPress={pairHere}
+                className="mt-1.5 min-h-[54px] w-full items-center justify-center px-4 py-3 active:opacity-70"
+              >
+                <Text
+                  className="text-center underline"
+                  style={{
+                    fontSize: 15,
+                    color: colors.muted,
+                    textDecorationColor: colors.underline,
+                  }}
+                >
+                  {pair}
+                </Text>
+              </Pressable>
+            </>
+          )}
         </WelcomeIntro>
       </ScreenScrollView>
     </View>

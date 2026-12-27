@@ -1,3 +1,6 @@
+import { SectionTitle } from "../../components/phone/PhoneRow";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { ListRows } from "../../components/ui/ListSection";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -73,6 +76,7 @@ function CloudEnvironmentRowsContent(
 ) {
   const gt = useGT();
   const controller = useConnectionController();
+  const phone = useAndroidPhone();
   const discoveryAvailable = props.discoveryAvailable ?? true;
   const availableCloudEnvironments = discoveryAvailable
     ? (props.showcaseAvailableEnvironments ?? controller.availableRelayEnvironments)
@@ -99,15 +103,19 @@ function CloudEnvironmentRowsContent(
   const showHeader = props.showHeader ?? true;
 
   return (
-    <View collapsable={false} className={cn("gap-3", showHeader && "mt-5")}>
+    <View collapsable={false} className={cn(!phone && "gap-3", showHeader && !phone && "mt-5")}>
       {showHeader ? (
-        <View className="px-1">
-          <Text className="text-sm font-t3-bold uppercase text-foreground-muted">T3 Connect</Text>
-        </View>
+        phone ? (
+          <SectionTitle>T3 Connect</SectionTitle>
+        ) : (
+          <View className="px-1">
+            <Text className="text-sm font-t3-bold uppercase text-foreground-muted">T3 Connect</Text>
+          </View>
+        )
       ) : null}
 
       {hasCloudRows ? (
-        <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
+        <ListRows card="rounded-[24px] bg-grouped-card">
           {props.connectedCloudEnvironments.map((environment) => (
             <ConnectedCloudEnvironmentRow
               key={environment.environmentId}
@@ -140,7 +148,7 @@ function CloudEnvironmentRowsContent(
               onToggleError={() => handleToggleCloudError(environment.environment.environmentId)}
             />
           ))}
-        </View>
+        </ListRows>
       ) : controller.relayDiscovery.isRefreshing ? (
         <View collapsable={false} className="items-center gap-3 rounded-[24px] bg-grouped-card p-6">
           <AppActivityIndicator colorClassName={"accent-icon"} />
@@ -159,7 +167,10 @@ function CloudEnvironmentRowsContent(
       {discoveryAvailable &&
       controller.relayDiscovery.error &&
       !controller.relayDiscovery.isRefreshing ? (
-        <View collapsable={false} className="gap-3 rounded-[24px] bg-grouped-card p-5">
+        <View
+          collapsable={false}
+          className={cn("gap-3 rounded-[24px] bg-grouped-card p-5", phone && "mt-3")}
+        >
           <Text className="text-base font-t3-bold text-foreground">
             {gt`Could not load ${{ product: "T3 Connect" }} environments`}
           </Text>
@@ -436,6 +447,7 @@ function CloudEnvironmentRowShell(props: {
               : gt`Pin ${{ environment: props.label }}`
           }
           accessibilityState={{ selected: props.pinned === true }}
+          hitSlop={7}
           onPress={props.onTogglePinned}
           className="min-h-10 min-w-10 items-center justify-center rounded-xl active:opacity-65"
         >

@@ -1,3 +1,5 @@
+import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { T, useGT, useMessages } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
@@ -36,10 +38,20 @@ function useMobileThirdPartyLicenses() {
 
 function LicenseRow(props: {
   readonly entry: ThirdPartyLicenseEntry;
+  readonly first: boolean;
+  readonly last: boolean;
   readonly onPress: () => void;
 }) {
+  const phone = useAndroidPhone();
   return (
-    <View className="border-b border-border">
+    <View
+      className={phone ? "mx-4 overflow-hidden bg-grouped-card" : "border-b border-border"}
+      style={
+        phone
+          ? [rowCorners(props.first, props.last), { marginBottom: props.last ? 0 : ROW_GAP }]
+          : undefined
+      }
+    >
       <ListRow
         label={props.entry.name}
         description={[props.entry.version, props.entry.license].filter(Boolean).join(" · ")}
@@ -66,8 +78,16 @@ export function SettingsOpenSourceLicensesRouteScreen() {
   const manifest = useMobileThirdPartyLicenses();
   const entries = manifest?.entries ?? [];
   const filteredEntries = filterThirdPartyLicenseEntries(entries, query, messages);
-  const renderItem = ({ item }: { readonly item: ThirdPartyLicenseEntry }) => (
+  const renderItem = ({
+    item,
+    index,
+  }: {
+    readonly item: ThirdPartyLicenseEntry;
+    readonly index: number;
+  }) => (
     <LicenseRow
+      first={index === 0}
+      last={index === filteredEntries.length - 1}
       entry={item}
       onPress={() =>
         navigation.navigate("SettingsOpenSourceLicense", {

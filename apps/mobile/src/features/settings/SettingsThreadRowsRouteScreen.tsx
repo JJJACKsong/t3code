@@ -1,3 +1,5 @@
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   changeThreadSwipe,
   hasDefaultThreadSwipes,
@@ -235,6 +237,7 @@ export function SettingsThreadRowsRouteScreen() {
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const phone = useAndroidPhone();
   const [previewNow] = useState(() => Date.now());
 
   const connectionList = Object.values(savedConnectionsById);
@@ -312,6 +315,11 @@ export function SettingsThreadRowsRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
+        {phone ? (
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`On a phone, chats keep one look. The lines and row height set here are for a wide screen, such as an unfolded one. Swipe actions count everywhere.`}
+          </Text>
+        ) : null}
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2 px-2">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -335,39 +343,50 @@ export function SettingsThreadRowsRouteScreen() {
               </Text>
             </Pressable>
           </View>
-          <View className="flex-row gap-2 px-0.5">
-            {([false, true] as const).map((value) => {
-              const active = showsEnvironments === value;
-              const label = value ? gt`Multiple environments` : gt`One environment`;
-              return (
-                <Pressable
-                  key={String(value)}
-                  accessibilityRole="button"
-                  accessibilityLabel={label}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setSeveral(value)}
-                  className={cn(
-                    "flex-1 items-center rounded-full border px-3 py-1.5 active:opacity-70",
-                    active
-                      ? "border-primary bg-grouped-card"
-                      : "border-transparent bg-grouped-card/60",
-                  )}
-                >
-                  <Text
-                    numberOfLines={1}
+          {phone ? (
+            <SegmentedControl
+              options={[
+                { value: "one" as const, label: gt`One environment` },
+                { value: "several" as const, label: gt`Multiple environments` },
+              ]}
+              selected={showsEnvironments ? "several" : "one"}
+              onSelect={(value) => setSeveral(value === "several")}
+            />
+          ) : (
+            <View className="flex-row gap-2 px-0.5">
+              {([false, true] as const).map((value) => {
+                const active = showsEnvironments === value;
+                const label = value ? gt`Multiple environments` : gt`One environment`;
+                return (
+                  <Pressable
+                    key={String(value)}
+                    accessibilityRole="button"
+                    accessibilityLabel={label}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setSeveral(value)}
                     className={cn(
-                      "text-xs",
+                      "flex-1 items-center rounded-full border px-3 py-1.5 active:opacity-70",
                       active
-                        ? "font-t3-bold text-foreground"
-                        : "font-t3-medium text-foreground-muted",
+                        ? "border-primary bg-grouped-card"
+                        : "border-transparent bg-grouped-card/60",
                     )}
                   >
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <Text
+                      numberOfLines={1}
+                      className={cn(
+                        "text-xs",
+                        active
+                          ? "font-t3-bold text-foreground"
+                          : "font-t3-medium text-foreground-muted",
+                      )}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
           <SettingsSection>
             <ScrollView
               nestedScrollEnabled

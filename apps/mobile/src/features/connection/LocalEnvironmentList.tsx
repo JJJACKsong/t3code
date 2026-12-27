@@ -1,3 +1,4 @@
+import { ListRows } from "../../components/ui/ListSection";
 import { T } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ComponentProps } from "react";
@@ -56,7 +57,7 @@ export function LocalEnvironmentList({
   }
 
   return (
-    <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
+    <ListRows card="rounded-[24px] bg-grouped-card">
       {environments.map((environment) => (
         <View key={environment.environmentId} collapsable={false}>
           <ConnectionEnvironmentRow
@@ -68,6 +69,6 @@ export function LocalEnvironmentList({
           />
         </View>
       ))}
-    </View>
+    </ListRows>
   );
 }

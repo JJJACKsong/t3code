@@ -1,3 +1,6 @@
+import { PhoneIconButton } from "../../components/phone/PhoneIconButton";
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { READ_ALOUD_SPEEDS } from "@t3tools/contracts/readAloud";
 import { useGT } from "gt-react-native";
@@ -110,6 +113,7 @@ export function ReadAloudBarControls(props: {
     });
   }, [levels]);
 
+  const phone = useAndroidPhone();
   const reportError = () => alertReadAloudError(id, words.failed);
   const changeSpeed = (speed: number) => {
     if (speed === settings.speed) return;
@@ -124,7 +128,7 @@ export function ReadAloudBarControls(props: {
       <View
         accessibilityRole="toolbar"
         accessibilityLabel={gt`Read aloud`}
-        className="h-11 flex-row items-center"
+        className={cn("h-11 flex-row items-center", phone && "h-16 gap-2.5 px-2.5")}
       >
         {status === "loading" ? (
           <View
@@ -213,6 +217,16 @@ function BarButton(props: {
   readonly icon: AppSymbolName;
   readonly onPress: () => void;
 }) {
+  if (useAndroidPhone()) {
+    return (
+      <PhoneIconButton
+        accessibilityLabel={props.label}
+        icon={props.icon}
+        variant="tonal"
+        onPress={props.onPress}
+      />
+    );
+  }
   return (
     <Pressable
       accessibilityRole="button"

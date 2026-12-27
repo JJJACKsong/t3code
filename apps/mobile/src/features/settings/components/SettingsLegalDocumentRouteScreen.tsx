@@ -1,3 +1,5 @@
+import { StateShape } from "../../../components/phone/StateShape";
+import { useAndroidPhone } from "../../layout/useAndroidPhone";
 import { T, useGT } from "gt-react-native";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { useNavigation } from "@react-navigation/native";
@@ -24,6 +26,7 @@ export function SettingsLegalDocumentRouteScreen({
   documentUrl,
 }: SettingsLegalDocumentRouteScreenProps) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const [reloadKey, setReloadKey] = useState(0);
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -53,13 +56,17 @@ export function SettingsLegalDocumentRouteScreen({
       <View className="flex-1 bg-sheet">
         {headerOptions}
         <View className="flex-1 items-center justify-center gap-4 px-8">
-          <SymbolView
-            name="exclamationmark.triangle"
-            size={32}
-            tintColorClassName={"accent-icon"}
-            type="monochrome"
-            weight="regular"
-          />
+          {phone ? (
+            <StateShape size={84} error />
+          ) : (
+            <SymbolView
+              name="exclamationmark.triangle"
+              size={32}
+              tintColorClassName={"accent-icon"}
+              type="monochrome"
+              weight="regular"
+            />
+          )}
           <View className="items-center gap-2">
             <Text className="text-center font-t3-bold text-lg text-foreground">
               {gt`Couldn't load the ${{ document: documentName.toLowerCase() }}`}

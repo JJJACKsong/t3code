@@ -1,3 +1,5 @@
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   appendTrackedFolders,
   suggestedTrackedFolders,
@@ -65,6 +67,7 @@ export function ProjectRepositoriesSection(props: {
   const suggested = suggestedTrackedFolders(folders, scanQuery.data?.folders ?? []);
   const updateProject = useAtomCommand(projectEnvironment.update, { reportFailure: false });
   const [isSaving, setIsSaving] = useState(false);
+  const phone = useAndroidPhone();
   // A save builds on the listed folders, so it waits for the list that follows the last one.
   const isBusy = isSaving || listQuery.isPending;
   const added = folders.filter((folder) => folder.discovered !== true);
@@ -158,7 +161,11 @@ export function ProjectRepositoriesSection(props: {
                 accessibilityLabel={gt`Remove ${{ name: folder.name }} from the project`}
                 disabled={!canEdit || isBusy}
                 onPress={() => remove(folder)}
-                className="rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
+                hitSlop={{ top: 10, bottom: 10 }}
+                className={cn(
+                  "rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40",
+                  phone && "bg-secondary",
+                )}
               >
                 <Text className="font-t3-medium text-xs text-danger-foreground">
                   <T context="verb, removes a folder from the project">Remove</T>

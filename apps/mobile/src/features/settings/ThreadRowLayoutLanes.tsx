@@ -1,3 +1,5 @@
+import { ROW_GAP } from "../../components/phone/phoneTheme";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   SIDEBAR_ROW_ITEMS,
   findSidebarRowToken,
@@ -87,6 +89,7 @@ export function ThreadRowLayoutLanes(props: {
     readonly target: DropTarget | null;
   } | null>(null);
   const translateX = useSharedValue(0);
+  const phone = useAndroidPhone();
   const translateY = useSharedValue(0);
   const liftedStyle = useAnimatedStyle(() => ({
     transform: [
@@ -201,7 +204,11 @@ export function ThreadRowLayoutLanes(props: {
   })();
 
   return (
-    <View ref={container}>
+    <View
+      ref={container}
+      className={phone ? "bg-screen" : undefined}
+      style={phone ? { gap: ROW_GAP } : undefined}
+    >
       {LINES.map((line, lineIndex) => {
         const tokens = shown(line);
         const target = drag?.target?.line === line ? drag.target : null;
@@ -216,7 +223,8 @@ export function ThreadRowLayoutLanes(props: {
             className={cn(
               "flex-row gap-2.5 py-3 pl-4 pr-3.5",
               lineIndex > 0 && "border-t border-border-subtle",
-              target && "bg-primary/10",
+              phone && "rounded-md bg-grouped-card",
+              target && (phone ? "bg-thread-hover" : "bg-primary/10"),
               refusesDrag && "opacity-50",
             )}
           >

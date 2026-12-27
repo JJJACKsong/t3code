@@ -1,4 +1,7 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { cn } from "../../lib/cn";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
+import { ListRows } from "../../components/ui/ListSection";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import * as Dialog from "../../components/ui/Dialog";
@@ -211,6 +214,22 @@ function repeatLabel(
   );
 }
 
+/** What the row above it means. On a phone it stands in a block of its own. */
+function RowNote(props: { readonly children: ReactNode; readonly problem?: boolean }) {
+  const phone = useAndroidPhone();
+  return (
+    <Text
+      className={cn(
+        "px-4 pb-3 text-sm",
+        phone && "pt-3",
+        props.problem ? "text-danger-foreground" : "text-foreground-muted",
+      )}
+    >
+      {props.children}
+    </Text>
+  );
+}
+
 function FormField(props: {
   readonly label: string;
   readonly value: string;
@@ -256,7 +275,7 @@ function WebhookFilterRows(props: {
       filters.map((filter) => (filter.id === id ? { ...filter, ...patch } : filter)),
     );
   return (
-    <>
+    <ListRows>
       {props.filters.map((filter, index) => (
         <View key={filter.id}>
           <View className="flex-row items-center gap-3 border-t border-border-subtle px-4 pt-3">
@@ -330,14 +349,14 @@ function WebhookFilterRows(props: {
         </Pressable>
       ) : null}
       {props.filters.length > 0 ? (
-        <Text className="px-4 pb-3 text-sm text-foreground-muted">
+        <RowNote>
           <T>
             Runs only when every filter matches. Other requests are logged as filtered. Separate “is
             one of” values with commas; a value can't contain a comma.
           </T>
-        </Text>
+        </RowNote>
       ) : null}
-    </>
+    </ListRows>
   );
 }
 
@@ -1392,9 +1411,9 @@ function TaskForm({
                   }))
                 }
               />
-              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              <RowNote>
                 <T>Requests with the same key run only once within 7 days.</T>
-              </Text>
+              </RowNote>
               <FormField
                 label={gt`Coalesce key template`}
                 value={draft.schedule.coalesceKey}
@@ -1422,12 +1441,12 @@ function TaskForm({
                   }))
                 }
               />
-              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              <RowNote>
                 <T>
                   Coalescing runs the latest payload when the window from the first delivery closes.
                   Empty keys run normally.
                 </T>
-              </Text>
+              </RowNote>
             </>
           ) : (
             <>
@@ -1445,17 +1464,17 @@ function TaskForm({
                 }
               />
               {!(parseIntervalMinutes(draft.schedule.intervalMinutes) >= 1) ? (
-                <Text className="px-4 pb-3 text-sm text-danger-foreground">
+                <RowNote problem>
                   <T>Intervals must be at least 1 minute. Update this interval before saving.</T>
-                </Text>
+                </RowNote>
               ) : draft.task?.schedule.type === "interval" &&
                 draft.task.schedule.everyMs < 60_000 ? (
-                <Text className="px-4 pb-3 text-sm text-foreground-muted">
+                <RowNote>
                   <T>
                     This task previously ran more than once per minute. Saving requires an interval
                     of at least 1 minute.
                   </T>
-                </Text>
+                </RowNote>
               ) : null}
             </>
           )}
@@ -1470,9 +1489,9 @@ function TaskForm({
                 borderTop
                 onChange={(gateScript) => setDraft((current) => ({ ...current, gateScript }))}
               />
-              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              <RowNote>
                 <T>Runs before each scheduled run. The agent starts only if it exits 0.</T>
-              </Text>
+              </RowNote>
             </>
           ) : null}
           <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
@@ -1785,6 +1804,7 @@ function EnvironmentTasks({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt`Actions for ${{ title: task.title }}`}
+                hitSlop={5}
                 className="h-11 w-11 items-center justify-center"
               >
                 <SymbolView
@@ -1809,9 +1829,15 @@ function ScheduledTaskTemplates({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const phone = useAndroidPhone();
   return (
-    <View className="border-t border-border-subtle">
-      <Text className="px-4 pt-3 text-sm font-t3-medium text-foreground-muted">
+    <ListRows>
+      <Text
+        className={cn(
+          "border-t border-border-subtle px-4 pt-3 text-sm font-t3-medium text-foreground-muted",
+          phone && "pb-3",
+        )}
+      >
         <T>Start from an example</T>
       </Text>
       {SCHEDULED_TASK_TEMPLATES.map((template, index) => (
@@ -1842,6 +1868,6 @@ function ScheduledTaskTemplates({
           />
         </View>
       ))}
-    </View>
+    </ListRows>
   );
 }

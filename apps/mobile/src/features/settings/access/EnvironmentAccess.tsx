@@ -1,4 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
+import { ListRows } from "../../../components/ui/ListSection";
 import {
   accessFailureMessage,
   waitingConnectDevices,
@@ -338,7 +339,7 @@ function PairingLinkRows(props: {
   );
   const links = listedPairingLinks(props.links, expanded, nowMs);
   if (links.length === 0) return <SectionNote>{gt`No pairing links.`}</SectionNote>;
-  return links.map(({ link, ended }) => {
+  const rows = links.map(({ link, ended }) => {
     const state = pairingLinkStateLabel({ link, ended }, nowMs, messages);
     return (
       <AccessRow
@@ -364,6 +365,7 @@ function PairingLinkRows(props: {
       />
     );
   });
+  return <ListRows>{rows}</ListRows>;
 }
 
 function SectionNote(props: { readonly children: string }) {

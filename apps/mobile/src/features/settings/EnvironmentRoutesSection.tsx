@@ -1,3 +1,6 @@
+import { ROW_GAP } from "../../components/phone/phoneTheme";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { ListRows } from "../../components/ui/ListSection";
 import { useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -67,6 +70,7 @@ export function EnvironmentRoutesSection({
   readonly onAddRoute: () => void;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const messages = useMessages();
   const entry = useAtomValue(environmentCatalog.catalogValueAtom).entries.get(environmentId);
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
@@ -175,51 +179,53 @@ export function EnvironmentRoutesSection({
         connected={activeRouteId !== null}
         routeContext
       />
-      {routes.map((route, index) => {
-        const id = connectionRouteId(route.target);
-        const lifted = drag === null ? 0 : (heights.get(drag.id) ?? 0);
-        const shift =
-          dragFrom === -1 || index === dragFrom
-            ? 0
-            : dragFrom < dragTo && index > dragFrom && index <= dragTo
-              ? -lifted
-              : dragFrom > dragTo && index < dragFrom && index >= dragTo
-                ? lifted
-                : 0;
-        return (
-          <RouteRow
-            key={`${id}:${drops}`}
-            route={route}
-            position={index + 1}
-            count={routes.length}
-            inUse={id === activeRouteId}
-            refused={refusedRouteIds.includes(id)}
-            editing={editing}
-            offset={index === dragFrom ? (drag?.translation ?? 0) : shift}
-            lifted={index === dragFrom}
-            onHeight={(height) =>
-              setHeights((current) =>
-                current.get(id) === height ? current : new Map(current).set(id, height),
-              )
-            }
-            onDragStart={() => setDrag({ id, translation: 0 })}
-            onDragMove={(translation) => setDrag({ id, translation })}
-            onDragEnd={(translation, cancelled) => {
-              setDrag(null);
-              setDrops((count) => count + 1);
-              if (!cancelled) move(index, dropIndex(index, translation));
-            }}
-            onStep={(direction) => move(index, direction === "up" ? index - 1 : index + 1)}
-            onRemove={canRemoveRoute(routes, route) ? () => confirmRemove(route) : undefined}
-            pairingRouteId={pairingRouteId}
-            onPairDirectly={
-              canMintDirectPairing && isRelayLearnedRoute(route)
-                ? () => void pairRouteAndReport(id)
-                : undefined
-            }
-          />
-        );
-      })}
+      <ListRows movable>
+        {routes.map((route, index) => {
+          const id = connectionRouteId(route.target);
+          const lifted = drag === null ? 0 : (heights.get(drag.id) ?? 0) + (phone ? ROW_GAP : 0);
+          const shift =
+            dragFrom === -1 || index === dragFrom
+              ? 0
+              : dragFrom < dragTo && index > dragFrom && index <= dragTo
+                ? -lifted
+                : dragFrom > dragTo && index < dragFrom && index >= dragTo
+                  ? lifted
+                  : 0;
+          return (
+            <RouteRow
+              key={`${id}:${drops}`}
+              route={route}
+              position={index + 1}
+              count={routes.length}
+              inUse={id === activeRouteId}
+              refused={refusedRouteIds.includes(id)}
+              editing={editing}
+              offset={index === dragFrom ? (drag?.translation ?? 0) : shift}
+              lifted={index === dragFrom}
+              onHeight={(height) =>
+                setHeights((current) =>
+                  current.get(id) === height ? current : new Map(current).set(id, height),
+                )
+              }
+              onDragStart={() => setDrag({ id, translation: 0 })}
+              onDragMove={(translation) => setDrag({ id, translation })}
+              onDragEnd={(translation, cancelled) => {
+                setDrag(null);
+                setDrops((count) => count + 1);
+                if (!cancelled) move(index, dropIndex(index, translation));
+              }}
+              onStep={(direction) => move(index, direction === "up" ? index - 1 : index + 1)}
+              onRemove={canRemoveRoute(routes, route) ? () => confirmRemove(route) : undefined}
+              pairingRouteId={pairingRouteId}
+              onPairDirectly={
+                canMintDirectPairing && isRelayLearnedRoute(route)
+                  ? () => void pairRouteAndReport(id)
+                  : undefined
+              }
+            />
+          );
+        })}
+      </ListRows>
       <SettingsActionRow icon="plus" label={gt`Add route`} onPress={onAddRoute} />
     </SettingsSection>
   );
@@ -246,6 +252,7 @@ function RouteRow(props: {
   const gt = useGT();
   const messages = useMessages();
   const { route, lifted, offset } = props;
+  const phone = useAndroidPhone();
   const pairing = props.pairingRouteId === connectionRouteId(route.target);
   const label = connectionRouteLabelText(route, messages);
   const address = connectionRouteAddress(route);
@@ -267,7 +274,11 @@ function RouteRow(props: {
     <Reanimated.View
       style={style}
       onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
-      className={cn("flex-row items-center gap-4 pl-4", lifted && "bg-grouped-card shadow-md")}
+      className={cn(
+        "flex-row items-center gap-4 pl-4",
+        phone && "rounded-md bg-grouped-card",
+        lifted && "bg-grouped-card shadow-md",
+      )}
     >
       {props.editing && props.onRemove ? (
         <Pressable

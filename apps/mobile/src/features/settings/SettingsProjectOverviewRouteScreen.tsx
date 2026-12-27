@@ -1,3 +1,5 @@
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -150,6 +152,7 @@ function ProjectOverviewContent(props: {
 }) {
   const m = useMessages();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
   const displayName = deriveProjectGroupLabel({
@@ -337,7 +340,10 @@ function ProjectOverviewContent(props: {
           <View className="flex-row items-center gap-3">
             <AppTextInput
               accessibilityLabel={gt`Project name`}
-              className="min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
+              className={cn(
+                "min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground",
+                phone && "min-h-14 bg-input",
+              )}
               value={draftName ?? displayName}
               onChangeText={setDraftName}
               onSubmitEditing={saveName}
@@ -476,6 +482,7 @@ function RemoveCheckoutAction(props: {
   readonly onPress: () => void;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const canRemove = useEnvironmentScope(props.member.environmentId, AuthOrchestrationOperateScope);
   return (
     <Pressable
@@ -483,7 +490,11 @@ function RemoveCheckoutAction(props: {
       accessibilityLabel={gt`Remove checkout ${{ path: props.member.workspaceRoot }}`}
       disabled={props.disabled || !canRemove}
       onPress={props.onPress}
-      className="self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
+      hitSlop={{ top: 10, bottom: 10 }}
+      className={cn(
+        "self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40",
+        phone && "bg-secondary",
+      )}
     >
       <Text className="font-t3-medium text-xs text-danger-foreground">
         <T>Remove checkout</T>

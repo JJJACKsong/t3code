@@ -16,24 +16,52 @@ const isFragment = (node: ReactNode): node is ReactElement<{ readonly children?:
   isValidElement(node) && node.type === Fragment;
 
 /** On a phone every row is a block of its own, and the group rounds the outermost corners. */
-function rowsOf(children: ReactNode, phone: boolean, separated: boolean): ReactNode {
+function rowsOf(
+  children: ReactNode,
+  phone: boolean,
+  separated: boolean,
+  movable = false,
+): ReactNode {
   return Children.toArray(children).map((row, index) => (
     <Fragment key={isValidElement(row) ? row.key : index}>
       {separated && !phone && index > 0 ? (
         <View className="ml-4 bg-border-subtle" style={{ height: StyleSheet.hairlineWidth }} />
       ) : null}
       {isFragment(row) ? (
-        rowsOf(row.props.children, phone, false)
+        rowsOf(row.props.children, phone, false, movable)
       ) : (
         <View
-          className={phone ? "bg-grouped-card" : undefined}
-          style={phone ? { borderRadius: 6, overflow: "hidden" } : undefined}
+          className={phone && !movable ? "bg-grouped-card" : undefined}
+          style={phone && !movable ? { borderRadius: 6, overflow: "hidden" } : undefined}
         >
           {row}
         </View>
       )}
     </Fragment>
   ));
+}
+
+/** The rows of one component, which its section would otherwise draw as a single row. */
+export function ListRows(props: {
+  readonly children: ReactNode;
+  /** The card around them where no section draws it, by the look it has off a phone. */
+  readonly card?: string;
+  /** The rows draw their own card, so one being dragged shows over the others. */
+  readonly movable?: boolean;
+}) {
+  const phone = useAndroidPhone();
+  const { card } = props;
+  return (
+    <View
+      collapsable={false}
+      className={cn(card !== undefined && "overflow-hidden", phone ? "bg-screen" : card)}
+      style={
+        phone ? { gap: ROW_GAP, ...(card === undefined ? {} : { borderRadius: 22 }) } : undefined
+      }
+    >
+      {rowsOf(props.children, phone, false, props.movable)}
+    </View>
+  );
 }
 
 /** Opening a foldable changes the look alone, so what is typed or open inside a row stays. */

@@ -179,6 +179,7 @@ export function ConnectionEnvironmentRow(props: {
             onPress={() =>
               props.onSetPinned?.(props.environment.environmentId, !props.environment.isPinned)
             }
+            hitSlop={7}
             className="min-h-10 min-w-10 items-center justify-center rounded-xl active:opacity-65"
           >
             <SymbolView

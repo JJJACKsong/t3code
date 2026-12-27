@@ -1,3 +1,4 @@
+import { ListRows } from "../../components/ui/ListSection";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import * as Dialog from "../../components/ui/Dialog";
@@ -60,7 +61,7 @@ export function PullRequestRoutingSettings() {
           const disabled =
             !catalog.isReady || saving || pullRequestRoutingConnectionKey(entry) === null;
           return (
-            <View key={environmentId}>
+            <ListRows key={environmentId}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt`${{ environment: entry.target.label }} pull request routing`}
@@ -107,7 +108,7 @@ export function PullRequestRoutingSettings() {
                     />
                   ))
                 : null}
-            </View>
+            </ListRows>
           );
         })}
       </SettingsSection>

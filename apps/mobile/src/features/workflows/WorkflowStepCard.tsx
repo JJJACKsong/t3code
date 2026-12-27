@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
@@ -48,6 +49,7 @@ export function reportFailure(title: string, result: AtomCommandResult<unknown, 
 export const plain = (text: string) => text.replace(/\*\*|__|`/g, "");
 
 export function Card(props: { readonly tone?: "input" | "failed"; readonly children: ReactNode }) {
+  const phone = useAndroidPhone();
   return (
     <View
       className={cn(
@@ -57,6 +59,7 @@ export function Card(props: { readonly tone?: "input" | "failed"; readonly child
           : props.tone === "failed"
             ? "border-danger-border bg-danger/5"
             : "border-border bg-card",
+        phone && "border-0",
       )}
     >
       {props.children}
