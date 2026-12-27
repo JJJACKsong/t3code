@@ -7,7 +7,7 @@ import type {
   ThreadTokenTurnEntry,
   UsageTokenTotals,
 } from "@t3tools/contracts/usage";
-import { formatRmbFromUsd, formatTokens } from "@t3tools/shared/usageFormat";
+import { formatTokens } from "@t3tools/shared/usageFormat";
 
 export type ThreadTokenAnalyticsScope = "all" | "self" | "subagents";
 export type ContextUsageTone = "normal" | "warning" | "error";
@@ -161,11 +161,6 @@ export function computeSummaryCacheHitRate(
 
 export function totalInputTokens(totals: UsageTokenTotals): number {
   return totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
-}
-
-export function formatRmbCost(costUsd: number, locale?: string): string {
-  const safeUsd = Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0;
-  return formatRmbFromUsd(safeUsd, locale);
 }
 
 export function isThreadTokenAnalyticsEmpty(data: OrchestrationV2ThreadTokenAnalytics): boolean {

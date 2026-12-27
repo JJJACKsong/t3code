@@ -445,7 +445,7 @@ describe("ThreadTokenAnalyticsScreen", () => {
     await act(async () => root.unmount());
   });
 
-  it("renders hero card, CNY cost, scope switch, and node turn filtering", async () => {
+  it("renders hero card, cost, scope switch, and node turn filtering", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
     queryState.data = sampleAnalytics();
@@ -470,8 +470,7 @@ describe("ThreadTokenAnalyticsScreen", () => {
       ),
     );
 
-    // Total cost = 1.5 USD * 6.7096 = 10.06 CNY
-    expect(host.textContent).toContain("CN¥10.06");
+    expect(host.textContent).toContain("$1.50");
     expect(host.textContent).toContain("42K / 200K · 21%");
     expect(
       host.querySelector('[data-testid="thread-token-analytics-compact-marker"]'),
@@ -480,13 +479,13 @@ describe("ThreadTokenAnalyticsScreen", () => {
     expect(host.textContent).toContain("#2");
     expect(host.textContent).toContain("#1");
 
-    // Switch scope to Main (1.0 USD -> CN¥6.71)
+    // Switch scope to Main
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="scope-self"]')?.click();
     });
     expect(
       host.querySelector('[data-testid="thread-token-analytics-hero"]')?.textContent,
-    ).toContain("CN¥6.71");
+    ).toContain("$1.00");
 
     // Filter turns by subagent node
     await act(async () => {

@@ -7,7 +7,7 @@ import type {
   ThreadTokenModelBreakdown,
 } from "@t3tools/contracts/usage";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { formatCount, formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
+import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { msg, type Msg, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -29,7 +29,6 @@ import {
   collectVisibleTurns,
   computeSummaryCacheHitRate,
   computeTurnBarShares,
-  formatRmbCost,
   isThreadTokenAnalyticsEmpty,
   resolveHeroContextCard,
   sortMobileAnalyticsNodes,
@@ -195,11 +194,11 @@ function HeroContextCard(props: {
           />
           <MetricTile
             label={gt`Est. cost`}
-            value={formatRmbCost(summary.costUsd, locale)}
+            value={formatUsd(summary.costUsd, locale)}
             detail={
               summary.cacheSavingsUsd > 0
-                ? gt`Saved ${{ amount: formatRmbCost(summary.cacheSavingsUsd, locale) }}`
-                : gt`Estimated in CNY`
+                ? gt`Saved ${{ amount: formatUsd(summary.cacheSavingsUsd, locale) }}`
+                : gt`Estimated in USD`
             }
           />
         </View>
@@ -242,7 +241,7 @@ function ModelBreakdownCard(props: {
                   {item.model}
                 </Text>
                 <Text className="text-sm font-t3-semibold tabular-nums text-foreground">
-                  {formatRmbCost(item.costUsd, props.locale)}
+                  {formatUsd(item.costUsd, props.locale)}
                 </Text>
               </View>
               <View className="h-1.5 w-full overflow-hidden rounded-full bg-subtle">
@@ -336,7 +335,7 @@ function NodesBreakdownCard(props: {
               </View>
               <View className="items-end">
                 <Text className="text-sm font-t3-semibold tabular-nums text-foreground">
-                  {formatRmbCost(node.costUsd, props.locale)}
+                  {formatUsd(node.costUsd, props.locale)}
                 </Text>
                 <Text className="text-xs tabular-nums text-foreground-muted">
                   {formatTokens(node.totalTokens)}
@@ -382,7 +381,9 @@ function TurnBreakdownCard(props: {
       <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
         <View className="flex-row items-center gap-1.5">
           <View className="h-2 w-2 rounded-full" style={{ backgroundColor: mixColors.input }} />
-          <Text className="text-[11px] text-foreground-muted">{gt`Input`}</Text>
+          <Text className="text-[11px] text-foreground-muted">{gt({
+            context: "input tokens",
+          })`Input`}</Text>
         </View>
         <View className="flex-row items-center gap-1.5">
           <View className="h-2 w-2 rounded-full" style={{ backgroundColor: mixColors.cacheRead }} />
@@ -397,7 +398,9 @@ function TurnBreakdownCard(props: {
         </View>
         <View className="flex-row items-center gap-1.5">
           <View className="h-2 w-2 rounded-full" style={{ backgroundColor: mixColors.output }} />
-          <Text className="text-[11px] text-foreground-muted">{gt`Output`}</Text>
+          <Text className="text-[11px] text-foreground-muted">{gt({
+            context: "output tokens",
+          })`Output`}</Text>
         </View>
       </View>
 
@@ -434,7 +437,7 @@ function TurnBreakdownCard(props: {
                     {formatTokens(turn.totalTokens)}
                   </Text>
                   <Text className="text-xs font-t3-semibold tabular-nums text-foreground">
-                    {formatRmbCost(turn.costUsd, props.locale)}
+                    {formatUsd(turn.costUsd, props.locale)}
                   </Text>
                 </View>
               </View>

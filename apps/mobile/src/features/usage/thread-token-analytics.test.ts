@@ -16,7 +16,6 @@ import {
   collectVisibleTurns,
   computeSummaryCacheHitRate,
   computeTurnBarShares,
-  formatRmbCost,
   isThreadTokenAnalyticsEmpty,
   resolveContextUsagePercent,
   resolveContextUsageTone,
@@ -222,13 +221,6 @@ describe("thread-token-analytics", () => {
     expect(resolveContextUsagePercent(500, 200)).toBe(100);
     expect(resolveContextUsagePercent(100, 0)).toBeNull();
     expect(resolveContextUsagePercent(-1, 100)).toBeNull();
-  });
-
-  it("converts USD costs to CNY using shared RMB rate", () => {
-    expect(formatRmbCost(1, "en-US")).toBe("CN¥6.71");
-    expect(formatRmbCost(1, "zh-CN")).toBe("¥6.71");
-    expect(formatRmbCost(0, "en-US")).toBe("CN¥0.00");
-    expect(formatRmbCost(-5, "zh-CN")).toBe("¥0.00");
   });
 
   it("selects scoped summary and computes cache hit rate and input totals", () => {

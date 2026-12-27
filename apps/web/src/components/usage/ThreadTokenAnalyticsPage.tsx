@@ -6,12 +6,7 @@ import type {
   ThreadTokenTurnEntry,
 } from "@t3tools/contracts/usage";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
-import {
-  formatCount,
-  formatPercent,
-  formatTokens,
-  formatRmbFromUsd,
-} from "@t3tools/shared/usageFormat";
+import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { CircleAlertIcon, ExternalLinkIcon } from "lucide-react";
 import { useGT, useLocale, useMessages } from "gt-react";
@@ -275,7 +270,7 @@ export function ThreadTokenAnalyticsPage() {
                       />
                       <StatCard
                         label={gt`Estimated cost`}
-                        value={formatRmbFromUsd(scoped.costUsd, locale)}
+                        value={formatUsd(scoped.costUsd, locale)}
                         hint={
                           <span className="flex flex-wrap gap-x-2 gap-y-0.5">
                             <span>
@@ -284,7 +279,7 @@ export function ThreadTokenAnalyticsPage() {
                                 : gt`Cache hit rate ${{ rate: formatPercent(scoped.cacheHitRate) }}`}
                             </span>
                             <span>
-                              {gt`Cache savings ${{ cost: formatRmbFromUsd(scoped.cacheSavingsUsd, locale) }}`}
+                              {gt`Cache savings ${{ cost: formatUsd(scoped.cacheSavingsUsd, locale) }}`}
                             </span>
                           </span>
                         }
@@ -659,7 +654,7 @@ function AnalyticsTreeRow({
           </div>
           <div className="hidden w-14 xl:block">
             <dt className="sr-only">{gt`Cost`}</dt>
-            <dd className="text-muted-foreground">{formatRmbFromUsd(node.costUsd, locale)}</dd>
+            <dd className="text-muted-foreground">{formatUsd(node.costUsd, locale)}</dd>
           </div>
           <div className="hidden w-20 md:block">
             <dt className="sr-only">{gt`Context window`}</dt>
@@ -830,7 +825,7 @@ function TurnChart({ chart }: { readonly chart: TurnChartModel }) {
               </p>
             )}
             <p className="text-muted-foreground">
-              {formatRmbFromUsd(activeBar.turn.costUsd, locale)}
+              {formatUsd(activeBar.turn.costUsd, locale)}
               {activeBar.turn.durationMs === null
                 ? ""
                 : ` · ${formatDuration(activeBar.turn.durationMs, m)}`}
@@ -907,7 +902,7 @@ function TurnTable({ turns }: { readonly turns: readonly ThreadTokenTurnEntry[] 
                 {turn.durationMs === null ? "–" : formatDuration(turn.durationMs, m)}
               </td>
               <td className="py-2 pr-3 text-right text-foreground">
-                {formatRmbFromUsd(turn.costUsd, locale)}
+                {formatUsd(turn.costUsd, locale)}
               </td>
               <td className="py-2 pr-2">
                 <span className="flex flex-wrap items-center gap-1">
@@ -982,7 +977,7 @@ function ModelTable({ models }: { readonly models: readonly ThreadTokenModelBrea
               </td>
               <td className="py-2 pr-3 text-right">{formatCount(model.turnCount, locale)}</td>
               <td className="py-2 pr-2 text-right text-foreground">
-                {formatRmbFromUsd(model.costUsd, locale)}
+                {formatUsd(model.costUsd, locale)}
               </td>
             </tr>
           ))}
