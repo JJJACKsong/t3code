@@ -1,0 +1,155 @@
+/* Empty space stays draggable, including a gap before Windows caption buttons. */
+.thread-tabs {
+  display: none;
+}
+:root[data-desktop-platform="windows"].wco[data-app-shell] .thread-tabs {
+  display: flex;
+  position: fixed;
+  z-index: 45;
+  top: 0;
+  left: max(11rem, var(--workspace-titlebar-content-left));
+  right: calc(var(--workspace-controls-right) + 3rem);
+  height: var(--workspace-content-top);
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+[data-sidebar-state="expanded"] .thread-tabs {
+  margin-left: max(0px, calc(var(--sidebar-width) - 11rem + 8px));
+}
+.thread-tabs-scroll,
+.thread-tabs-new {
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+}
+.thread-tabs-scroll {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  height: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.thread-tab {
+  display: flex;
+  position: relative;
+  align-items: center;
+  flex: 0 1 196px;
+  width: 196px;
+  min-width: 128px;
+  height: min(32px, 100% - 8px);
+  border-radius: 8px;
+  padding-right: 5px;
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 5%, transparent);
+  transition:
+    background-color 0.18s,
+    color 0.18s,
+    box-shadow 0.25s;
+}
+.thread-tab:hover,
+.thread-tab[data-active="true"] {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+.thread-tab[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 18%;
+  right: 18%;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  pointer-events: none;
+}
+.thread-tab-select,
+.thread-tab-close,
+.thread-tabs-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 6px;
+  outline-offset: -2px;
+}
+.thread-tab-select {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  gap: 7px;
+  justify-content: flex-start;
+  padding: 0 5px 0 11px;
+  font-weight: 500;
+}
+.thread-tab-select svg,
+.thread-tab-dot {
+  flex-shrink: 0;
+}
+.thread-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.4;
+}
+.thread-tab[data-signal="running"] .thread-tab-dot {
+  background: #52a5ff;
+  opacity: 1;
+  box-shadow: 0 0 6px #409bff80;
+}
+.thread-tab[data-signal="offline"] .thread-tab-dot {
+  background: transparent;
+  border: 1px solid currentColor;
+}
+.thread-tab[data-signal="failed"] svg:first-child {
+  color: var(--error-foreground);
+}
+.thread-tab-close {
+  width: 21px;
+  height: 21px;
+  opacity: 0.48;
+}
+.thread-tab:hover .thread-tab-close,
+.thread-tab-close:focus-visible {
+  opacity: 1;
+}
+.thread-tabs-new {
+  flex: none;
+  width: 27px;
+  height: 27px;
+}
+.thread-tabs-new:hover,
+.thread-tab-close:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: var(--foreground);
+}
+.thread-tab[data-signal="attention"] {
+  color: light-dark(#734700, #ffe08c);
+  background: linear-gradient(170deg, #ffc23d42, #ffae171a);
+  box-shadow:
+    inset 0 0 0 1px #edaf32a6,
+    inset 0 1px 8px #ffba242e;
+}
+.thread-tab[data-signal="finished"] {
+  color: var(--foreground);
+  background:
+    radial-gradient(ellipse 68% 64% at 25% 0%, #ffffff38, transparent),
+    radial-gradient(ellipse 55% 54% at 88% 100%, #ffffff21, transparent),
+    light-dark(#dbe2ec, #ffffff0a);
+  box-shadow:
+    inset 0 0 0 1px #ffffffa3,
+    inset 0 1px 2px #ffffff80,
+    inset 0 0 7px #ffffff36,
+    inset 0 0 14px #ffffff12,
+    0 0 3px #ffffff1a;
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-tab {
+    transition: none;
+  }
+}
