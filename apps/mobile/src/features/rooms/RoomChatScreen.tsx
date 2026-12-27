@@ -2,8 +2,10 @@ import { mountedApprovalDetail, useRoomApprovals } from "./PendingRoomRequestIte
 import { roomRequestStates } from "@t3tools/client-runtime/home-overview";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { ThreadHints, type ThreadHint } from "../threads/phone/ThreadHints";
+import { UnderBarHost } from "../threads/phone/UnderBar";
 import { RoomFeed } from "./RoomFeed";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { KeyboardAvoidingView, KeyboardStickyView } from "react-native-keyboard-controller";
+import { useSharedValue } from "react-native-reanimated";
 import { Keyboard } from "react-native";
 import {
   roomChatPresentation,
@@ -44,6 +46,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { COMPOSER_BOTTOM_GUTTER, useComposerBottomInset } from "../../components/ComposerSurface";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useAppActive } from "../../lib/appState";
 import { environmentPresentations } from "../../state/presentation";
@@ -146,6 +149,8 @@ function RoomReply(props: {
 }
 
 const NO_KEYS: ReadonlySet<string> = new Set();
+/** The message box with one line in it and nothing attached, before it is measured. */
+const ROOM_BOX_HEIGHT = 118;
 const NO_HINTS: ReadonlyArray<ThreadHint> = [];
 
 /** Phones: says over the message box that a member waits where the user is not looking. */
@@ -207,6 +212,8 @@ function RoomChat(params: Params) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const top = useBarOverlap();
+  const bottomInset = useComposerBottomInset();
+  const boxHeight = useSharedValue(ROOM_BOX_HEIGHT + bottomInset);
   const host = EnvironmentId.make(params.environmentId);
   const roomId = RoomId.make(params.roomId);
   const phase = useAtomValue(environmentPresentations.connectionPhaseAtom(host));
@@ -301,6 +308,61 @@ function RoomChat(params: Params) {
   ]
     .filter(Boolean)
     .join(" · ");
+  const retry =
+    online && unavailable ? (
+      <Button label={gt`Retry`} tone="secondary" onPress={query.refresh} />
+    ) : null;
+  const feed = detail ? (
+    <RoomFeed
+      host={host}
+      detail={detail}
+      box={{ height: boxHeight, bottomInset }}
+      openThread={openThread}
+      preview={setPreview}
+      online={online && !unavailable && query.isSuccess}
+      {...page.feed}
+      actions={(message) => {
+        Keyboard.dismiss();
+        setItem(message);
+      }}
+      sent={sent && !roomEchoed(detail.entries, sent) ? sent : null}
+      jump={jump}
+      showWaiting={showWaiting}
+      inView={inView}
+      onInViewChange={setInView}
+      onReply={(target) => setReply({ target, open: true })}
+    />
+  ) : null;
+  const composer =
+    detail && !archived ? (
+      <RoomChatComposer
+        status={
+          detail.room.pausedAt ? (
+            <PhoneText size={13} accessibilityLiveRegion="polite" color={colors.textMuted}>
+              {gt`Everyone is taking a break. Let them go on to write.`}
+            </PhoneText>
+          ) : (
+            working
+          )
+        }
+        preview={setPreview}
+        host={host}
+        detail={detail}
+        enabled={canSend && online && !unavailable && query.isSuccess && !detail.room.pausedAt}
+        picker={picker}
+        setPicker={setPicker}
+        item={item}
+        dismiss={() => setItem(null)}
+        process={(seat, runId) => {
+          requestThreadRunJump(scopedThreadKey(seat.environmentId, seat.threadId), runId);
+          openThread(seat);
+        }}
+        outgoing={(message) => {
+          setSent(message);
+          if (message && !message.entryId) setJump((n) => n + 1);
+        }}
+      />
+    ) : null;
   return (
     <View
       className="flex-1 bg-screen"
@@ -355,125 +417,91 @@ function RoomChat(params: Params) {
           ) : null
         }
       />
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <View
-          className="flex-1"
-          style={{ marginTop: top, paddingBottom: Math.max(insets.bottom, 8) }}
-        >
-          {phone ? (
-            <>
-              {detail ? (
-                <OfflineBar environmentId={host} />
+      {phone ? (
+        <View style={{ flex: 1, marginTop: top }}>
+          {detail ? (
+            <OfflineBar environmentId={host} />
+          ) : (
+            <View style={{ flex: 1, justifyContent: "center" }}>
+              {archived ? (
+                <EmptyState
+                  variant="plain"
+                  icon="archivebox"
+                  title={gt`This room is archived.`}
+                  detail={gt`Archiving keeps all worktrees and threads intact. Restore to continue.`}
+                  actionLabel={gt`Restore room`}
+                  onAction={openInfo}
+                />
+              ) : phase === "offline" || phase === "error" ? (
+                <OfflinePage environmentId={host} />
+              ) : online && unavailable ? (
+                <EmptyState
+                  variant="plain"
+                  tone="error"
+                  title={gt`Could not load group chat.`}
+                  detail={gt`Please try again.`}
+                  actionLabel={gt`Retry`}
+                  onAction={query.refresh}
+                />
               ) : (
-                <View style={{ flex: 1, justifyContent: "center" }}>
-                  {archived ? (
-                    <EmptyState
-                      variant="plain"
-                      icon="archivebox"
-                      title={gt`This room is archived.`}
-                      detail={gt`Archiving keeps all worktrees and threads intact. Restore to continue.`}
-                      actionLabel={gt`Restore room`}
-                      onAction={openInfo}
-                    />
-                  ) : phase === "offline" || phase === "error" ? (
-                    <OfflinePage environmentId={host} />
-                  ) : online && unavailable ? (
-                    <EmptyState
-                      variant="plain"
-                      tone="error"
-                      title={gt`Could not load group chat.`}
-                      detail={gt`Please try again.`}
-                      actionLabel={gt`Retry`}
-                      onAction={query.refresh}
-                    />
-                  ) : (
-                    <AppActivityIndicator
-                      size="large"
-                      accessibilityLabel={gt`Loading group chat…`}
+                <AppActivityIndicator size="large" accessibilityLabel={gt`Loading group chat…`} />
+              )}
+            </View>
+          )}
+          {detail && retry}
+          {detail ? (
+            <UnderBarHost>
+              {feed}
+              <KeyboardStickyView
+                pointerEvents="box-none"
+                style={{ position: "absolute", left: 0, right: 0, bottom: 0 }}
+                offset={{ closed: 0, opened: bottomInset }}
+              >
+                <View
+                  onLayout={(event) => boxHeight.set(event.nativeEvent.layout.height)}
+                  style={{
+                    paddingHorizontal: 12,
+                    paddingBottom: bottomInset + COMPOSER_BOTTOM_GUTTER,
+                  }}
+                >
+                  {composer ?? (
+                    <RoomNote
+                      text={gt`This room is archived.`}
+                      action={gt`Restore room`}
+                      onPress={openInfo}
                     />
                   )}
                 </View>
-              )}
-            </>
-          ) : notice ? (
-            <AppText
-              accessibilityLiveRegion="polite"
-              className="p-3 text-center text-foreground-muted"
-            >
-              {notice}
-            </AppText>
-          ) : null}
-          {online && unavailable && (!phone || detail) ? (
-            <Button label={gt`Retry`} tone="secondary" onPress={query.refresh} />
-          ) : null}
-          {detail ? (
-            <RoomFeed
-              host={host}
-              detail={detail}
-              openThread={openThread}
-              preview={setPreview}
-              online={online && !unavailable && query.isSuccess}
-              {...page.feed}
-              actions={(message) => {
-                Keyboard.dismiss();
-                setItem(message);
-              }}
-              sent={sent && !roomEchoed(detail.entries, sent) ? sent : null}
-              jump={jump}
-              showWaiting={showWaiting}
-              inView={inView}
-              onInViewChange={setInView}
-              onReply={(target) => setReply({ target, open: true })}
-            />
-          ) : null}
-          {detail && !archived ? (
-            <View className={phone ? "px-3" : "gap-2 border-t border-border-subtle px-4 pt-2"}>
-              {phone ? null : working}
-              <RoomChatComposer
-                waiting={
-                  <ThreadHints
-                    hints={waitingHints}
-                    keepsPlace={detail.pendingRequests.length > 0}
-                  />
-                }
-                status={
-                  waitingHints.length > 0 ? null : detail.room.pausedAt ? (
-                    <PhoneText size={13} accessibilityLiveRegion="polite" color={colors.textMuted}>
-                      {gt`Everyone is taking a break. Let them go on to write.`}
-                    </PhoneText>
-                  ) : (
-                    working
-                  )
-                }
-                preview={setPreview}
-                host={host}
-                detail={detail}
-                enabled={
-                  canSend && online && !unavailable && query.isSuccess && !detail.room.pausedAt
-                }
-                picker={picker}
-                setPicker={setPicker}
-                item={item}
-                dismiss={() => setItem(null)}
-                process={(seat, runId) => {
-                  requestThreadRunJump(scopedThreadKey(seat.environmentId, seat.threadId), runId);
-                  openThread(seat);
-                }}
-                outgoing={(message) => {
-                  setSent(message);
-                  if (message && !message.entryId) setJump((n) => n + 1);
-                }}
-              />
-            </View>
-          ) : detail && phone ? (
-            <RoomNote
-              text={gt`This room is archived.`}
-              action={gt`Restore room`}
-              onPress={openInfo}
-            />
+              </KeyboardStickyView>
+              <ThreadHints floats hints={waitingHints} />
+            </UnderBarHost>
           ) : null}
         </View>
-      </KeyboardAvoidingView>
+      ) : (
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+          <View
+            className="flex-1"
+            style={{ marginTop: top, paddingBottom: Math.max(insets.bottom, 8) }}
+          >
+            {notice ? (
+              <AppText
+                accessibilityLiveRegion="polite"
+                className="p-3 text-center text-foreground-muted"
+              >
+                {notice}
+              </AppText>
+            ) : null}
+            {retry}
+            {feed}
+            {composer ? (
+              <View className="gap-2 border-t border-border-subtle px-4 pt-2">
+                {working}
+                {composer}
+              </View>
+            ) : null}
+          </View>
+        </KeyboardAvoidingView>
+      )}
       {phone ? (
         <>
           <RoomMoreSheet

@@ -276,6 +276,7 @@ import { composerCoverage } from "./composerCoverage";
 import { BackToLatest, PassingNote } from "./phone/OverMessageBox";
 import { SideChatsSheet } from "./phone/SideChatsSheet";
 import { ThreadHintLine } from "./phone/ThreadHintLine";
+import { UnderBarHost } from "./phone/UnderBar";
 import { ThreadHints, type ThreadHint } from "./phone/ThreadHints";
 import { UsageLimitsSheet } from "./phone/UsageLimitsSheet";
 import { clearLateFollowUp, lateFollowUpsAtom } from "../../state/late-follow-ups";
@@ -2223,7 +2224,7 @@ function ThreadDetailBody(
         key={selectedThreadKey}
         boxHints={boxHints}
         standsAlone={standsAlone}
-        keepsPlace={askPage.shown.length > 0}
+        floats={askPage.shown.length > 0}
         asked={props.hintsAsked === true}
         {...(props.onHintsAnswered ? { onAnswered: props.onHintsAnswered } : {})}
         facts={{
@@ -2375,7 +2376,7 @@ function ThreadDetailBody(
   } satisfies Omit<ComponentProps<typeof ThreadFeed>, "feed">;
 
   return (
-    <View className="flex-1" onLayout={handleScreenLayout}>
+    <UnderBarHost top={navigationHeaderHeight} onLayout={handleScreenLayout}>
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
@@ -2959,6 +2960,6 @@ function ThreadDetailBody(
           {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
         />
       ) : null}
-    </View>
+    </UnderBarHost>
   );
 }

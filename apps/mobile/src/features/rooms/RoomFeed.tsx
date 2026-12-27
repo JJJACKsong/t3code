@@ -1,4 +1,9 @@
-import { LegendList, type LegendListRef, useViewabilityAmount } from "@legendapp/list/react-native";
+import {
+  LegendList,
+  type LegendListProps,
+  type LegendListRef,
+  useViewabilityAmount,
+} from "@legendapp/list/react-native";
 import {
   canMarkRoomRead,
   initialRoomHistory,
@@ -35,6 +40,7 @@ import { usePhoneColors } from "../../components/phone/phoneTheme";
 import type { ReplyTarget } from "../home/phone/AskCard";
 import { homeSends } from "../home/phone/homeRequests";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { ChatList } from "../threads/ChatList";
 import { JumpPill } from "../threads/phone/OverMessageBox";
 
 import { useNavigation } from "@react-navigation/native";
@@ -57,12 +63,15 @@ import {
   useEffectEvent,
   type Dispatch,
   type ReactNode,
+  type RefObject,
   type SetStateAction,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { Pressable, View } from "react-native";
+import { KeyboardStickyView } from "react-native-keyboard-controller";
+import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -71,11 +80,19 @@ import { isAppActive } from "../../lib/appState";
 import { roomsEnvironment } from "../../state/rooms";
 import { useEnvironmentScope } from "../../state/session";
 type Target = { environmentId: EnvironmentId; threadId: ThreadId };
+/** Where the message box of a room stands on phones. */
+export type RoomBox = {
+  readonly height: SharedValue<number>;
+  /** Its room under the box while the keyboard is down, which the open keyboard takes over. */
+  readonly bottomInset: number;
+};
 type FeedProps = {
   approvals: ReturnType<typeof useRoomApprovals>;
   actions: (item: RoomTimelineItem) => void;
   sent: RoomOutgoing | null;
   jump: number;
+  /** Phones: the message box floats over the end of the list, and rises with the keyboard. */
+  box: RoomBox;
   /** The last time the user asked to see what waits for them: one request, or null for the first. */
   showWaiting: { readonly times: number; readonly key: string | null };
   /** The requests whose cards are in view, by key. */
@@ -334,16 +351,6 @@ function Timeline(
     );
   };
   const [away, setAway] = useState(false);
-  // Not at the end the list keeps its top still, so the box would come up over the card in view.
-  const bottomEdge = useRef<number | null>(null);
-  const keepOverBox = (height: number) => {
-    const state = list.current?.getState();
-    if (!phone || !state || bottomEdge.current === null || inView.size === 0) return;
-    void list.current?.scrollToOffset({
-      offset: Math.max(0, Math.min(bottomEdge.current, state.contentLength) - height),
-      animated: false,
-    });
-  };
   const toEnd = () => void list.current?.scrollToEnd({ animated: true });
   const measure = () => {
     const end = atBottom();
@@ -386,8 +393,10 @@ function Timeline(
   }, [eligible, detail.latestSeq]);
   return (
     <View className="flex-1">
-      <LegendList
-        ref={list}
+      <RoomList
+        listRef={list}
+        box={phone ? props.box : null}
+        cardShows={cardShows}
         data={rows}
         viewabilityConfig={REQUEST_VIEWABILITY}
         onViewableItemsChanged={({ viewableItems }) => {
@@ -398,25 +407,16 @@ function Timeline(
             old.size === keys.length && keys.every((key) => old.has(key)) ? old : new Set(keys),
           );
         }}
-        renderScrollComponent={NativeScrollView}
         style={{ flex: 1 }}
-        contentInsetAdjustmentBehavior="never"
         contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12 }}
         keyExtractor={(item) => item.id}
         estimatedItemSize={112}
-        maintainVisibleContentPosition
-        maintainScrollAtEnd={FOLLOW_END}
-        maintainScrollAtEndThreshold={0.02}
         {...(initialIndex >= 0
           ? { initialScrollIndex: initialIndex }
           : { initialScrollAtEnd: true })}
         onLoad={() => setLoaded(true)}
         onContentSizeChange={measure}
-        onLayout={(event) => keepOverBox(event.nativeEvent.layout.height)}
-        onScroll={({ nativeEvent }) => {
-          bottomEdge.current = nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height;
-          measure();
-        }}
+        onScroll={measure}
         onStartReached={props.load}
         onStartReachedThreshold={0.25}
         ListHeaderComponent={props.earlier}
@@ -538,6 +538,7 @@ function Timeline(
       />
       {hint ? (
         <JumpButton
+          box={props.box}
           label={hintLabel}
           onPress={() =>
             void list.current?.scrollToKey({ key: hint.key, animated: true, viewPosition: 0 })
@@ -546,9 +547,10 @@ function Timeline(
       ) : cardShows ? null : !atEnd &&
         (detail.latestSeq > seen ||
           (!phone && detail.pendingRequests.some((r) => r.kind === "user_input"))) ? (
-        <JumpButton label={gt`New messages`} onPress={toEnd} />
+        <JumpButton box={props.box} label={gt`New messages`} onPress={toEnd} />
       ) : phone && loaded && away ? (
         <JumpButton
+          box={props.box}
           label={gt({ context: "button, scrolls a chat to its newest message" })`Back to latest`}
           onPress={toEnd}
         />
@@ -557,20 +559,84 @@ function Timeline(
   );
 }
 
-function JumpButton(props: { readonly label: string; readonly onPress: () => void }) {
-  const phone = useAndroidPhone();
-  return (
-    <View
-      pointerEvents="box-none"
-      className={
-        phone ? "absolute inset-x-3 bottom-2 items-center" : "absolute bottom-2 self-center"
-      }
-    >
-      {phone ? (
-        <JumpPill label={props.label} onPress={props.onPress} />
-      ) : (
-        <Button label={props.label} onPress={props.onPress} />
-      )}
+/** A phone shows a room in the same list as a conversation, message box and keyboard included. */
+function RoomList<Item>(
+  props: Pick<
+    LegendListProps<Item>,
+    | "data"
+    | "viewabilityConfig"
+    | "onViewableItemsChanged"
+    | "style"
+    | "contentContainerStyle"
+    | "estimatedItemSize"
+    | "initialScrollIndex"
+    | "initialScrollAtEnd"
+    | "onLoad"
+    | "onContentSizeChange"
+    | "onScroll"
+    | "onStartReached"
+    | "onStartReachedThreshold"
+    | "ListHeaderComponent"
+    | "ListEmptyComponent"
+    | "ListFooterComponent"
+    | "extraData"
+  > & {
+    readonly keyExtractor: (item: Item) => string;
+    readonly renderItem: (row: { readonly item: Item }) => ReactNode;
+    readonly listRef: RefObject<LegendListRef | null>;
+    readonly box: RoomBox | null;
+    readonly cardShows: boolean;
+  },
+) {
+  const { listRef, box, cardShows, ...list } = props;
+  return box ? (
+    <ChatList
+      {...list}
+      listRef={listRef}
+      contentInsetEndAdjustment={box.height}
+      keyboardOffset={box.bottomInset}
+      keepsCardsInReach={cardShows}
+    />
+  ) : (
+    <LegendList
+      {...list}
+      ref={listRef}
+      renderScrollComponent={NativeScrollView}
+      contentInsetAdjustmentBehavior="never"
+      maintainVisibleContentPosition
+      maintainScrollAtEnd={FOLLOW_END}
+      maintainScrollAtEndThreshold={0.02}
+    />
+  );
+}
+
+type JumpButtonProps = {
+  readonly box: RoomBox;
+  readonly label: string;
+  readonly onPress: () => void;
+};
+
+function JumpButton(props: JumpButtonProps) {
+  return useAndroidPhone() ? (
+    <JumpOverBox {...props} />
+  ) : (
+    <View pointerEvents="box-none" className="absolute bottom-2 self-center">
+      <Button label={props.label} onPress={props.onPress} />
     </View>
+  );
+}
+
+function JumpOverBox({ box, label, onPress }: JumpButtonProps) {
+  const lifted = useAnimatedStyle(() => ({ transform: [{ translateY: -box.height.value }] }));
+  return (
+    <KeyboardStickyView
+      pointerEvents="box-none"
+      style={{ position: "absolute", left: 12, right: 12, bottom: 8 }}
+      offset={{ closed: 0, opened: box.bottomInset }}
+    >
+      <Animated.View pointerEvents="box-none" style={[{ alignItems: "center" }, lifted]}>
+        <JumpPill label={label} onPress={onPress} />
+      </Animated.View>
+    </KeyboardStickyView>
   );
 }

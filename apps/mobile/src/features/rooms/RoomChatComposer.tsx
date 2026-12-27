@@ -85,8 +85,6 @@ export function RoomChatComposer(props: {
   outgoing: (sent: RoomOutgoing | null) => void;
   /** Phones: what the room is up to, on the line over the message. */
   status?: ReactNode;
-  /** Phones: what waits for the user, on a line of its own over that one. */
-  waiting?: ReactNode;
 }) {
   const gt = useGT();
   const phone = useAndroidPhone();
@@ -326,7 +324,6 @@ export function RoomChatComposer(props: {
             : undefined
         }
       >
-        {phone ? props.waiting : null}
         {phone ? (
           <RoomComposerLine
             recipient={label}

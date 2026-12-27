@@ -63,6 +63,7 @@ vi.mock("../../home/phone/homeRequests", () => ({
 vi.mock("./askEntry", () => ({ threadAsksAtom: () => asksAtom }));
 
 import { ThreadHints } from "./ThreadHints";
+import { UnderBarHost } from "./UnderBar";
 import { ThreadAsks } from "./ThreadAsks";
 import { useAskPage } from "./useAskPage";
 
@@ -73,11 +74,11 @@ const statesAtom = Atom.make(new Map<string, string>()).pipe(Atom.keepAlive);
 const NO_STATES = new Map();
 const CARD_HEIGHT = 200;
 
-/** The end of a conversation: its cards, and under them the line over the message box. */
+/** The end of a conversation: its cards, and under them what the message box says. */
 function End() {
   const { held, show, shown } = useAskPage(ENTRY, true);
   return (
-    <>
+    <UnderBarHost>
       <ThreadAsks
         entry={ENTRY}
         requests={shown}
@@ -86,7 +87,7 @@ function End() {
         onOpenThread={() => {}}
       />
       <ThreadHints
-        keepsPlace={shown.length > 0}
+        floats={shown.length > 0}
         hints={
           held
             ? [
@@ -99,7 +100,7 @@ function End() {
             : []
         }
       />
-    </>
+    </UnderBarHost>
   );
 }
 
@@ -122,7 +123,8 @@ const card = (key: string) =>
 function overBox(key: string) {
   let height = 0;
   for (let at = card(key)?.nextElementSibling; at; at = at.nextElementSibling) {
-    height += Number.parseFloat((at as HTMLElement).style.height || `${CARD_HEIGHT}`);
+    const { height: own, position } = (at as HTMLElement).style;
+    if (position !== "absolute") height += Number.parseFloat(own || `${CARD_HEIGHT}`);
   }
   return height;
 }
@@ -147,11 +149,11 @@ afterEach(() => {
 
 it("leaves the card in view where it is when another request comes, and leads to that one", () => {
   ask("a");
-  const before = overBox("a");
+  expect(overBox("a")).toBe(0);
   ask("a", "b");
   expect(container.textContent).toContain("Something new");
   expect(card("b")).toBeNull();
-  expect(overBox("a")).toBe(before);
+  expect(overBox("a")).toBe(0);
   act(() => container.querySelector("button")!.click());
   expect(card("b")).not.toBeNull();
   expect(container.textContent).not.toContain("Something new");

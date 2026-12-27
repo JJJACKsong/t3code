@@ -13,6 +13,7 @@ import { SheetTitle } from "../../../components/phone/SheetAction";
 import { SheetScroll } from "../../../components/phone/SheetList";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import type { ButtonProps } from "../../../components/ui/Button.types";
+import { UnderBar } from "./UnderBar";
 
 /** One thing to know beside the conversation, and what can be done about it. */
 export interface ThreadHint {
@@ -32,8 +33,6 @@ export interface ThreadHint {
 
 const hintKey = (hint: ThreadHint) => `${hint.source}:${hint.key ?? ""}`;
 
-const LINE_HEIGHT = 48;
-
 /** Wider text may be cut off in the line on a small phone with large text, so the line opens. */
 const FITS_LINE_EMS = 14;
 
@@ -48,10 +47,10 @@ export function ThreadHints(props: {
   /** Takes the place of the message box, so the hint is told in full. */
   readonly standsAlone?: boolean;
   /**
-   * Holds the line where it has nothing to say, and to its height: a card with buttons stands right
-   * over it, which must not move when something is said.
+   * Says it under the title bar: a card with buttons stands over the message box, which must not
+   * move when something is said.
    */
-  readonly keepsPlace?: boolean;
+  readonly floats?: boolean;
   /** The sheet was asked for from elsewhere. */
   readonly asked?: boolean;
   readonly onAnswered?: () => void;
@@ -68,13 +67,18 @@ export function ThreadHints(props: {
     setOpened(true);
   };
   const more = all.length - 1;
+  const line = shown ? (
+    <HintLine
+      key={hintKey(shown)}
+      hint={shown}
+      more={more}
+      onPress={more > 0 || tellsMore(shown) ? openAll : shown.onOpen}
+      onMore={openAll}
+    />
+  ) : null;
   return (
     <>
-      {shown === null ? (
-        props.keepsPlace && !props.standsAlone ? (
-          <View style={{ height: LINE_HEIGHT }} />
-        ) : null
-      ) : props.standsAlone ? (
+      {shown === null ? null : props.standsAlone ? (
         <View style={{ borderRadius: 28, overflow: "hidden", backgroundColor: colors.card }}>
           <HintBlock hint={shown} />
           {more > 0 ? (
@@ -83,15 +87,10 @@ export function ThreadHints(props: {
             </View>
           ) : null}
         </View>
+      ) : props.floats ? (
+        <UnderBar>{line}</UnderBar>
       ) : (
-        <HintLine
-          key={hintKey(shown)}
-          hint={shown}
-          more={more}
-          fixed={props.keepsPlace === true}
-          onPress={more > 0 || tellsMore(shown) ? openAll : shown.onOpen}
-          onMore={openAll}
-        />
+        line
       )}
       <HintSheet hints={all} open={opened || props.asked === true} onClose={close} />
     </>
@@ -129,13 +128,12 @@ function HintMark(props: { readonly hint: ThreadHint }) {
 function HintLine(props: {
   readonly hint: ThreadHint;
   readonly more: number;
-  readonly fixed: boolean;
   readonly onPress: (() => void) | undefined;
   readonly onMore: () => void;
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
-  const { fixed, hint, more } = props;
+  const { hint, more } = props;
   const action = hint.actions?.[0];
   return (
     <View
@@ -143,9 +141,8 @@ function HintLine(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: LINE_HEIGHT,
+        minHeight: 48,
         paddingRight: 6,
-        ...(fixed ? { height: LINE_HEIGHT } : null),
       }}
     >
       <Pressable
@@ -175,12 +172,12 @@ function HintLine(props: {
         <View style={{ flex: 1, minWidth: 0 }}>
           <PhoneText
             size={13}
-            numberOfLines={action && !fixed ? 2 : 1}
+            numberOfLines={action ? 2 : 1}
             color={hint.danger ? colors.danger : colors.textMuted}
           >
             {hint.text}
           </PhoneText>
-          {action && more > 0 && !fixed ? (
+          {action && more > 0 ? (
             <PhoneText size={12} inControl numberOfLines={1} color={colors.textMuted}>
               {gt`${plural({ count: more }, { one: part`${{ count: more }} more`, other: part`${{ count: more }} more` })}`}
             </PhoneText>

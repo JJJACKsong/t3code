@@ -17,7 +17,6 @@ export function RoomNote(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
-        marginHorizontal: 12,
         paddingLeft: 18,
         paddingRight: 10,
         paddingVertical: 5,
