@@ -138,8 +138,7 @@ function NowContent(
   const gt = useGT();
   const colors = usePhoneColors();
   const { arrival, cardKeys, names, overview, requests, workspaceOf } = props;
-  const work = homeEntriesByRoom(overview.running);
-  const results = homeEntriesByRoom(overview.finished);
+  const { running: work, finished: results } = homeEntriesByRoom(overview);
   const still = useReduceMotionEnabled();
   const [limits, setLimits] = useState({
     waiting: PAGE_ROWS,

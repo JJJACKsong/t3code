@@ -202,26 +202,37 @@ describe("projectHomeOverview", () => {
     expect(ids(overview([asking, seat]).waiting)).toEqual(["lead"]);
   });
 
-  it("has a room finish or work as one thing, by what its last member said", () => {
-    const threads = [
-      thread("lead", finishedRun(at(10))),
-      thread("writer", finishedRun(at(20))),
-      thread("editor", working(at(5))),
-      thread("checker", working(at(6))),
-      thread("alone", finishedRun(at(15))),
-    ];
-    const { finished, running } = overview(threads, {
-      rooms: [room("covers", threads.slice(0, 4))],
+  it("lists a room once, for what matters most of all its members do", () => {
+    const listed = (members: ReadonlyArray<EnvironmentThreadShell>) => {
+      const alone = [thread("alone", finishedRun(at(15))), thread("alone-runs", working(at(4)))];
+      const result = overview([...members, ...alone], { rooms: [room("covers", members)] });
+      const { running, finished } = homeEntriesByRoom(result);
+      return {
+        waiting: ids(result.waiting),
+        running: running.map(({ entries }) => ids(entries)),
+        finished: finished.map(({ entries }) => ids(entries)),
+      };
+    };
+    const lead = thread("lead", finishedRun(at(10)));
+    const writer = thread("writer", finishedRun(at(20)));
+    const editor = thread("editor", working(at(5)));
+    const checker = thread("checker", working(at(6)));
+    const asks = thread("asks", { hasPendingApprovals: true });
+    expect(listed([lead, writer])).toEqual({
+      waiting: [],
+      running: [["alone-runs"]],
+      finished: [["writer", "lead"], ["alone"]],
     });
-    const rows = (groups: ReturnType<typeof homeEntriesByRoom<(typeof finished)[number]>>) =>
-      groups.map(({ entry, entries }) => [entry.threadId, entries.length]);
-    expect(rows(homeEntriesByRoom(finished))).toEqual([
-      ["writer", 2],
-      ["alone", 1],
-    ]);
-    expect(homeEntriesByRoom(running).map(({ entries }) => ids(entries))).toEqual([
-      ["checker", "editor"],
-    ]);
+    expect(listed([lead, writer, editor, checker])).toEqual({
+      waiting: [],
+      running: [["checker", "editor"], ["alone-runs"]],
+      finished: [["alone"]],
+    });
+    expect(listed([lead, writer, editor, asks])).toEqual({
+      waiting: ["asks"],
+      running: [["alone-runs"]],
+      finished: [["alone"]],
+    });
   });
 
   it("never calls it clear while a machine cannot be reached or is still loading", () => {

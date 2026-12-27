@@ -306,19 +306,43 @@ export interface HomeEntryGroup<Entry> {
   readonly entries: readonly [Entry, ...Entry[]];
 }
 
-/** What several members of a room do or did is one thing there, at the place of the first. */
-export function homeEntriesByRoom<Entry extends HomeEntry>(
+const homeGroupKey = ({ key, room }: HomeEntry) =>
+  room === null ? key : `room:${room.environmentId}:${room.roomId}`;
+
+function groupHomeEntries<Entry extends HomeEntry>(
   entries: ReadonlyArray<Entry>,
+  listed: ReadonlySet<string>,
 ): ReadonlyArray<HomeEntryGroup<Entry>> {
   const groups = new Map<string, [Entry, ...Entry[]]>();
   for (const entry of entries) {
-    const { key, room } = entry;
-    const groupKey = room === null ? key : `room:${room.environmentId}:${room.roomId}`;
+    const groupKey = homeGroupKey(entry);
+    if (listed.has(groupKey)) continue;
     const group = groups.get(groupKey);
     if (group) group.push(entry);
     else groups.set(groupKey, [entry]);
   }
   return Array.from(groups, ([key, members]) => ({ key, entry: members[0], entries: members }));
+}
+
+/**
+ * What several members of a room do or did is one thing there, at the place of the first. A room
+ * is listed for what matters most: not as work while it waits, nor as a result while it does either.
+ */
+export function homeEntriesByRoom(
+  overview: Pick<HomeOverview, "waiting" | "running" | "finished">,
+): {
+  readonly running: ReadonlyArray<HomeEntryGroup<HomeRunningEntry>>;
+  readonly finished: ReadonlyArray<HomeEntryGroup<HomeFinishedEntry>>;
+} {
+  const waiting = new Set(overview.waiting.map(homeGroupKey));
+  const running = groupHomeEntries(overview.running, waiting);
+  return {
+    running,
+    finished: groupHomeEntries(
+      overview.finished,
+      new Set([...waiting, ...running.map(({ key }) => key)]),
+    ),
+  };
 }
 
 /** Only the last thing waiting anywhere is worth a celebration, and only when that is certain. */
