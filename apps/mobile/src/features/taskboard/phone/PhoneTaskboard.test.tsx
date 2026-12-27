@@ -32,9 +32,16 @@ vi.mock("../../../components/phone/OfflineBar", () => ({
   TroubleBar: ({ text }: { text: string }) => <p>{text}</p>,
 }));
 vi.mock("../../../components/phone/PhoneChip", () => ({ PhoneChip: mocks.button }));
-vi.mock("../../../components/phone/PhoneIconButton", () => ({
-  PhoneIconButton: (props: { accessibilityLabel: string; onPress: () => void }) =>
-    mocks.button({ label: props.accessibilityLabel, onPress: props.onPress }),
+vi.mock("../../../components/phone/PressMorph", () => ({
+  PressMorph: (props: {
+    accessibilityLabel?: string;
+    onPress: () => void;
+    children?: ReactNode;
+  }) => (
+    <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
+      {props.children}
+    </button>
+  ),
 }));
 vi.mock("../../../components/phone/PhoneSheetWindow", () => ({
   PhoneSheetWindow: (props: { open: boolean; children: ReactNode }) =>

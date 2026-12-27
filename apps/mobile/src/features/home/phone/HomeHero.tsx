@@ -34,6 +34,7 @@ export function HomeHero(props: {
   readonly mark: string;
   readonly title: string;
   readonly detail: string;
+  readonly warning?: boolean;
   /** Counts up each time the last thing waiting anywhere was dealt with. */
   readonly celebration: number;
   readonly onPress?: () => void;
@@ -76,7 +77,7 @@ export function HomeHero(props: {
     return { d: shapePath(CLEAR_SHAPE, BURST_SHAPE, burstAmount) };
   });
   const markStyle = useAnimatedStyle(() => ({ transform: [{ scale: bump.get() }] }));
-  const alarmed = standing === "unreachable";
+  const alarmed = standing === "unreachable" || props.warning === true;
   return (
     <Pressable
       accessible

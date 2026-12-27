@@ -32,7 +32,7 @@ export function HomeCatalogEmpty(props: {
     m,
   );
   const unknown = phone && !emptyState.loading && !list.catalogState.hasConnections;
-  const addLabel = phone ? gt`Add machine` : gt`Add environment`;
+  const addLabel = gt`Add environment`;
   return (
     <>
       <EmptyState

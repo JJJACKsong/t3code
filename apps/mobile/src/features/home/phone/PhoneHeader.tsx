@@ -31,6 +31,8 @@ export interface PhoneHeaderSearch {
   readonly onClose: () => void;
   readonly onChange: (query: string) => void;
   readonly onSubmit: () => void;
+  /** Allows adjusting filters without clearing or closing search. */
+  readonly onOpenFilter?: (() => void) | undefined;
 }
 
 export function PhoneHeader(props: {
@@ -116,6 +118,16 @@ export function PhoneHeader(props: {
           accessibilityLabel={search.label}
           icon="magnifyingglass"
           onPress={search.onOpen}
+        />
+      ) : null}
+      {searching && search.onOpenFilter ? (
+        <PhoneIconButton
+          variant="tonal"
+          accessibilityLabel={gt({
+            context: "menu entry and sheet title, narrows the list of conversations",
+          })`Filter`}
+          icon="line.3.horizontal.decrease"
+          onPress={search.onOpenFilter}
         />
       ) : null}
       {searching ? null : props.actions}

@@ -95,7 +95,6 @@ function PairingForm({
   account,
 }: PairingFormProps & { readonly account?: "loading" | "signed-in" | "signed-out" }) {
   const m = useMessages();
-  const phone = useAndroidPhone();
   const gt = useGT();
   const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
     useRemoteConnections();
@@ -230,7 +229,7 @@ function PairingForm({
     }
   };
 
-  const addLabel = phone ? gt`Add machine` : gt`Add environment`;
+  const addLabel = gt`Add environment`;
   const signIn = showSignIn ? (
     <View className="gap-2">
       <Button

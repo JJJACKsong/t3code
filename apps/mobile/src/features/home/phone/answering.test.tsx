@@ -386,7 +386,13 @@ it("keeps the ways to allow more apart from yes, and shows the whole command in 
   const onMoreChoices = vi.fn();
   const asking = running("long", command);
   await page.render(answer(asking, true, { onMoreChoices }));
-  expect(labelsIn(page)).toEqual([command, "Go ahead", "Not now", "Reply", "More choices"]);
+  expect(labelsIn(page)).toEqual([
+    command,
+    "Go ahead",
+    "Not now",
+    "Not this one, and tell it",
+    "More choices",
+  ]);
   await page.press(page.button("More choices"));
   expect(onMoreChoices).toHaveBeenCalledOnce();
 
@@ -411,7 +417,7 @@ it.each([true, false])(
     await page.press(page.button("Not this one, and tell it"));
     expect(onReply).toHaveBeenCalledOnce();
     await page.render(answer(asking, inThread, { onReply }));
-    expect(labelsIn(page)).toContain("Reply");
+    expect(labelsIn(page)).toContain("Not this one, and tell it");
   },
 );
 
@@ -436,14 +442,19 @@ it.each([
     const [, left] = /^echo start[^]*?(\d+) characters left out[^]*rm -rf end$/.exec(preview!)!;
     const words = preview!.replace(`${left} characters left out`, "");
     expect(words.length + Number(left)).toBe(command.length);
-    expect(buttons).toEqual(["See the full command", "Not now", "Reply"]);
+    expect(buttons).toEqual(["See the full command", "Not now", "Not this one, and tell it"]);
 
     await page.press(page.button("See the full command"));
     expect(shown).toMatchObject({ text: command });
     // Two quick taps must not open it and allow it: that waits until the sheet is gone.
     expect(labelsIn(page).slice(1)).toEqual(buttons);
     await act(async () => shown!.onRead!());
-    expect(labelsIn(page).slice(1)).toEqual(["Go ahead", "Not now", "Reply", "More choices"]);
+    expect(labelsIn(page).slice(1)).toEqual([
+      "Go ahead",
+      "Not now",
+      "Not this one, and tell it",
+      "More choices",
+    ]);
 
     // Read in one place is read in the other, but another command is not.
     await page.render(answer(running(id, command), !inThread, more));
@@ -565,8 +576,11 @@ it("leaves the next reply alone when the one before it arrives", async () => {
   const targets = [approval("one"), approval("two")].map((request) => ({ entry, request }));
   const { land, onClose, sheet } = replySheet(targets[0]!.request);
   await page.render(sheet(targets[0]!));
+  expect(page.container.textContent).toContain(
+    "Sending declines this request and passes your note to the agent.",
+  );
   await page.type("use the other branch");
-  await page.press(page.button("Send"));
+  await page.press(page.button("Not this one, and tell it"));
   await page.render(sheet(targets[1]!));
   await page.type("not this one either");
   await land("sent");
@@ -575,25 +589,28 @@ it("leaves the next reply alone when the one before it arrives", async () => {
 });
 
 it.each([
-  ["an approval", approval("one")],
-  ["a question", question],
-])("keeps what is added to the reply to %s while it goes out", async (_name, request) => {
-  using page = mount();
-  const { land, onClose, onOpenThread, sheet } = replySheet(request);
-  await page.render(
-    sheet({ entry, request, ...(request.kind === "question" ? { questionId: "q" } : {}) }),
-  );
-  await page.type("use the other branch");
-  await page.press(page.button("Send"));
-  await page.type("use the other branch and run the tests");
-  await land("sent", "and run the tests");
-  expect(page.container.querySelector("textarea")!.value).toBe("and run the tests");
-  expect(page.container.textContent).toContain("added after the answer went out");
-  expect(onClose).not.toHaveBeenCalled();
-  await page.press(page.button("Take a look"));
-  expect(onClose).toHaveBeenCalledOnce();
-  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(request.thread);
-});
+  ["an approval", approval("one"), "Not this one, and tell it"],
+  ["a question", question, "Send"],
+] as const)(
+  "keeps what is added to the reply to %s while it goes out",
+  async (_name, request, buttonLabel) => {
+    using page = mount();
+    const { land, onClose, onOpenThread, sheet } = replySheet(request);
+    await page.render(
+      sheet({ entry, request, ...(request.kind === "question" ? { questionId: "q" } : {}) }),
+    );
+    await page.type("use the other branch");
+    await page.press(page.button(buttonLabel));
+    await page.type("use the other branch and run the tests");
+    await land("sent", "and run the tests");
+    expect(page.container.querySelector("textarea")!.value).toBe("and run the tests");
+    expect(page.container.textContent).toContain("added after the answer went out");
+    expect(onClose).not.toHaveBeenCalled();
+    await page.press(page.button("Take a look"));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(request.thread);
+  },
+);
 
 it("keeps the text on screen and says why when the request is dealt with elsewhere", async () => {
   using page = mount();

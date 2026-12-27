@@ -113,7 +113,7 @@ export function SettingsEnvironmentsRouteScreen() {
   const machineLoad = () => navigation.navigate("Machines");
   return (
     <SettingsScreen
-      title={phone ? gt`All machines` : gt`Environments`}
+      title={gt`Environments`}
       refresh={
         relaySession
           ? {
@@ -125,7 +125,7 @@ export function SettingsEnvironmentsRouteScreen() {
       }
       actions={[
         {
-          accessibilityLabel: phone ? gt`Add machine` : gt`Add environment`,
+          accessibilityLabel: gt`Add environment`,
           icon: "plus",
           tintColor: headerIconColor,
           onPress: () => navigation.navigate("SettingsEnvironmentNew"),

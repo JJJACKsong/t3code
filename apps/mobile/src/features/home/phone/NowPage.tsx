@@ -171,7 +171,13 @@ function NowContent(
         "room" in entry && entry.room ? (
           <RoomMark
             people={entry.room.seatCount}
-            color={"finishedMs" in entry ? colors.onTertiary : undefined}
+            color={
+              "finishedMs" in entry
+                ? entry.outcome === "failed"
+                  ? colors.onAccent
+                  : colors.onTertiary
+                : undefined
+            }
           />
         ) : (
           <WorkspaceIcon workspaceKey={workspaceKey} title={title} size={ROW_ICON} />
@@ -287,23 +293,29 @@ function NowContent(
         <>
           <SectionTitle entering={slide(resultsFrom)}>{gt`Just finished, no hurry`}</SectionTitle>
           <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
-            {shownResults.map(({ key, entry, entries }, index) => (
-              <ResultRow
-                key={`${key}:${entry.finishedMs}`}
-                {...placeOf(entry)}
-                entry={entry}
-                leaving={entries.some((item) => props.leaving.has(item.key))}
-                nowMs={props.nowMs}
-                first={index === 0}
-                last={index === shownResults.length - 1}
-                entering={slide(resultsFrom + 1 + index)}
-                onPress={() => {
-                  props.onSeen(entries, { quiet: true });
-                  props.onOpen(entry);
-                }}
-                onSeen={() => props.onSeen(entries)}
-              />
-            ))}
+            {shownResults.map(({ key, entry, entries }, index) => {
+              const failedEntries = entries.filter((item) => item.outcome === "failed");
+              const shownEntry = failedEntries[0] ?? entry;
+              return (
+                <ResultRow
+                  key={`${key}:${shownEntry.finishedMs}`}
+                  {...placeOf(shownEntry)}
+                  entry={shownEntry}
+                  groupSize={entries.length}
+                  failedCount={failedEntries.length}
+                  leaving={entries.some((item) => props.leaving.has(item.key))}
+                  nowMs={props.nowMs}
+                  first={index === 0}
+                  last={index === shownResults.length - 1}
+                  entering={slide(resultsFrom + 1 + index)}
+                  onPress={() => {
+                    props.onSeen(entries, { quiet: true });
+                    props.onOpen(shownEntry);
+                  }}
+                  onSeen={() => props.onSeen(entries)}
+                />
+              );
+            })}
           </Animated.View>
           {hiddenResults > 0 ? (
             <ShowMore
@@ -335,8 +347,18 @@ function Hero(props: NowPageProps) {
               other: part`${{ count: offline.length }} machines are not connected`,
             },
           )}`;
-  const calm =
-    offlineLine === null && overview.finished.every((entry) => entry.outcome !== "failed");
+  const failedCount = overview.finished.filter((entry) => entry.outcome === "failed").length;
+  const failedLine =
+    failedCount === 0
+      ? null
+      : gt`${plural(
+          { count: failedCount },
+          {
+            one: part`${{ count: failedCount }} failed`,
+            other: part`${{ count: failedCount }} failed`,
+          },
+        )}`;
+  const calm = offlineLine === null && failedCount === 0;
   const runningLine =
     running === 0
       ? gt`Nothing running`
@@ -381,7 +403,7 @@ function Hero(props: NowPageProps) {
               other: part`${{ count: waiting }} things wait for you`,
             },
           )}`}
-          detail={[runningLine, offlineLine].filter(Boolean).join(" · ")}
+          detail={[runningLine, failedLine, offlineLine].filter(Boolean).join(" · ")}
         />
       );
     case "unreachable":
@@ -404,7 +426,17 @@ function Hero(props: NowPageProps) {
         />
       );
     case "clear":
-      return <HomeHero {...shared} mark="✓" title={gt`All dealt with`} detail={runningLine} />;
+      return failedCount > 0 ? (
+        <HomeHero
+          {...shared}
+          warning
+          mark="!"
+          title={failedLine ?? ""}
+          detail={[runningLine, offlineLine].filter(Boolean).join(" · ")}
+        />
+      ) : (
+        <HomeHero {...shared} mark="✓" title={gt`All dealt with`} detail={runningLine} />
+      );
   }
 }
 
@@ -472,7 +504,7 @@ function RunningRow(props: {
   const { replySummary } = thread.source;
   // The answer is from before this run, so it must not read as what the run came to.
   const line = props.nodded
-    ? gt`You just said yes, it is on it`
+    ? gt`Got your answer, continuing`
     : replySummary
       ? gt`Last time: ${{ answer: replySummary }}`
       : gt`On it`;
@@ -523,6 +555,8 @@ function ResultRow(props: {
   readonly leading: ReactNode;
   readonly overline: string;
   readonly entry: HomeFinishedEntry;
+  readonly groupSize: number;
+  readonly failedCount: number;
   readonly leaving: boolean;
   readonly nowMs: number;
   readonly first: boolean;
@@ -534,9 +568,15 @@ function ResultRow(props: {
   const gt = useGT();
   const m = useMessages();
   const colors = usePhoneColors();
-  const { entry } = props;
+  const { entry, failedCount, groupSize } = props;
   const ago = formatRelativeTimeLabel(new Date(entry.finishedMs).toISOString(), m, props.nowMs);
-  const failed = entry.outcome === "failed";
+  const failed = entry.outcome === "failed" || failedCount > 0;
+  const groupSummary =
+    groupSize > 1
+      ? failedCount > 0
+        ? gt`${{ failed: failedCount }} failed · ${{ count: groupSize }} results`
+        : gt`${{ count: groupSize }} results`
+      : null;
   const { detail, title } = useEntryText(
     entry,
     failed
@@ -546,28 +586,41 @@ function ResultRow(props: {
   );
   return (
     <PhoneRow
-      tone="tertiary"
+      tone={failed ? "accent" : "tertiary"}
       leading={props.leading}
       overline={props.overline}
       title={title}
       // The answer goes last, as the one part that may be long.
-      detail={(failed ? [detail, ago] : [ago, detail]).join(" · ")}
+      detail={(failed ? [groupSummary, detail, ago] : [ago, groupSummary, detail])
+        .filter(Boolean)
+        .join(" · ")}
       first={props.first}
       last={props.last}
       entering={props.entering}
       onPress={props.onPress}
       trailing={
         <PressMorph
-          accessibilityLabel={gt`Put away ${{ title }}`}
-          backgroundColor={themeColorWithAlpha(colors.onTertiary, 0.13)}
+          accessibilityLabel={
+            groupSize > 1
+              ? gt`Mark all ${{ count: groupSize }} results in ${{ title }} as read`
+              : gt`Put away ${{ title }}`
+          }
+          backgroundColor={themeColorWithAlpha(failed ? colors.onAccent : colors.onTertiary, 0.13)}
           radius={20}
           pressedRadius={11}
           disabled={props.leaving}
           onPress={props.onSeen}
           contentStyle={{ minHeight: 40, paddingHorizontal: 14 }}
         >
-          <PhoneText size={13} weight="semibold" inControl color={colors.onTertiary}>
-            {gt({ context: "button, takes a finished result off the page" })`Put away`}
+          <PhoneText
+            size={13}
+            weight="semibold"
+            inControl
+            color={failed ? colors.onAccent : colors.onTertiary}
+          >
+            {groupSize > 1
+              ? gt`Mark all read`
+              : gt({ context: "button, takes a finished result off the page" })`Put away`}
           </PhoneText>
         </PressMorph>
       }

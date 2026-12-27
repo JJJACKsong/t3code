@@ -9,6 +9,7 @@ import {
   type RoomCardSeat,
 } from "@t3tools/client-runtime/room-inbox";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import { part, plural, useGT } from "gt-react-native";
 import { memo, useMemo, type ReactNode } from "react";
 import { Pressable, View, type ViewStyle } from "react-native";
@@ -183,8 +184,17 @@ function ThreadContent(props: ThreadRowFaceContentProps) {
   const { statusLabel, thread } = props;
   const said = thread.source.replySummary ?? "";
   const running = homeThreadRuns(thread);
-  // The answer is from before this run, so it must not read as what the run came to.
-  const line = said && running ? gt`Last time: ${{ answer: said }}` : said || statusLabel;
+  const rowStatus = resolveThreadListRowStatus(thread);
+  const urgentStatus = rowStatus === "failed" || rowStatus === "limited";
+  // A previous answer must not hide a run that failed or hit a usage limit.
+  const line =
+    urgentStatus && statusLabel
+      ? said
+        ? `${statusLabel} · ${said}`
+        : statusLabel
+      : said && running
+        ? gt`Last time: ${{ answer: said }}`
+        : said || statusLabel;
   return (
     <ChatLine
       leading={
@@ -202,7 +212,8 @@ function ThreadContent(props: ThreadRowFaceContentProps) {
       unread={props.unread}
       dimmed={props.dimmed}
       time={
-        props.snoozeWakeLabel ?? (props.timeLabel || (said && !running ? (statusLabel ?? "") : ""))
+        props.snoozeWakeLabel ??
+        (props.timeLabel || (said && !running && !urgentStatus ? (statusLabel ?? "") : ""))
       }
     />
   );

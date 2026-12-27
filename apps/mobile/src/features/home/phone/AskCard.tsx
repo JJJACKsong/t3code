@@ -457,9 +457,7 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
       <CardButton
         label={
           takesReply
-            ? choices.takesFeedback
-              ? labels.reply
-              : labels.refuseAndTell
+            ? labels.refuseAndTell
             : gt({ context: "button, opens the conversation to reply" })`Reply`
         }
         disabled={takesReply && disabled}

@@ -1,4 +1,5 @@
 import { pullRequestListRowsAreEqual } from "@t3tools/client-runtime/pull-request-list";
+import { pullRequestStanding } from "@t3tools/client-runtime/pull-request-standing";
 import { useGT, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { View, type GestureResponderEvent } from "react-native";
@@ -72,10 +73,17 @@ function RowBody(
   const m = useMessages();
   const colors = usePhoneColors();
   const { item } = props;
+  const standing = pullRequestStanding(item);
   const look = pullRequestStandingLook(item, m);
+  const waitingForYourReview =
+    item.state === "open" &&
+    item.viewerReviewRequested === true &&
+    item.reviewDecision !== "approved" &&
+    standing !== "review-requested";
   const number = `#${item.number}`;
   const detail = [
     look.sentence,
+    waitingForYourReview ? gt`Waiting for your review` : null,
     item.stack ? gt`${{ position: item.stack.position }} of ${{ size: item.stack.size }}` : null,
     item.visibility === "private" ? gt`Private` : null,
   ]

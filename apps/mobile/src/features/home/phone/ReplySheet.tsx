@@ -138,9 +138,11 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
   return (
     <PhoneSheet open={props.open} label={title} closesKeyboard onClose={props.onClose}>
       <SheetTitle>{title}</SheetTitle>
-      {wordsFollow ? (
+      {request.kind === "approval" ? (
         <PhoneText size={13} color={colors.textMuted} style={{ marginBottom: 10 }}>
-          {gt`This request takes no words. It is refused, and what you write goes out right after as an ordinary message.`}
+          {wordsFollow
+            ? gt`This request takes no words. It is refused, and what you write goes out right after as an ordinary message.`
+            : gt`Sending declines this request and passes your note to the agent.`}
         </PhoneText>
       ) : null}
       <PhoneTextArea
@@ -169,7 +171,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
           label={
             several
               ? gt({ context: "button, keeps the typed answer" })`Done`
-              : wordsFollow
+              : request.kind === "approval"
                 ? labels.refuseAndTell
                 : gt({ context: "button, sends the answers" })`Send`
           }

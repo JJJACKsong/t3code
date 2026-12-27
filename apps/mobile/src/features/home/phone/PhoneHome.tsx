@@ -306,20 +306,17 @@ export function PhoneHome() {
                       : gt`Project folders`
                 }
                 onBack={page.name === "folders" ? () => showPage("now") : undefined}
-                search={
-                  listsThreads
-                    ? {
-                        open: searching,
-                        label: gt`Search chats`,
-                        query,
-                        inputRef: searchInput,
-                        onOpen: openSearch,
-                        onClose: closeSearch,
-                        onChange: setQuery,
-                        onSubmit: () => rememberQuery(query),
-                      }
-                    : undefined
-                }
+                search={{
+                  open: searching,
+                  label: gt`Search chats`,
+                  query,
+                  inputRef: searchInput,
+                  onOpen: openSearch,
+                  onClose: closeSearch,
+                  onChange: setQuery,
+                  onSubmit: () => rememberQuery(query),
+                  onOpenFilter: listsThreads ? () => setSheet("filter") : undefined,
+                }}
                 onOpenMore={() => setSheet("more")}
                 onOpenEnvironments={openEnvironments}
               />

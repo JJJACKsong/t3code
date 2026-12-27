@@ -536,9 +536,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                         label={
                           catalogState.hasReadyEnvironment
                             ? gt`Add new project`
-                            : phone
-                              ? gt`Add machine`
-                              : gt`Add environment`
+                            : gt`Add environment`
                         }
                         tone="primary"
                         onPress={() =>

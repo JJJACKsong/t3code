@@ -459,6 +459,7 @@ vi.mock("../../components/phone/OfflineBar", () => ({
   TroubleBar: mocks.nothing,
 }));
 vi.mock("../../components/phone/PhoneIconButton", () => ({ PhoneIconButton: mocks.nothing }));
+vi.mock("../../components/phone/PressMorph", () => ({ PressMorph: mocks.slot }));
 vi.mock("../../components/phone/PhoneSheetWindow", () => ({
   PhoneSheetWindow: (props: { open: boolean; children?: ReactNode }) =>
     props.open ? mocks.slot(props) : null,

@@ -20,8 +20,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { OfflineBar, OfflinePage, TroubleBar } from "../../../components/phone/OfflineBar";
 import { PhoneChip } from "../../../components/phone/PhoneChip";
-import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
+import { PressMorph } from "../../../components/phone/PressMorph";
 import { doneHaptic, errorHaptic, usePhoneColors } from "../../../components/phone/phoneTheme";
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../../components/ui/EmptyState";
@@ -245,12 +245,28 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
         }}
         actions={
           inSight || draft.line !== "" ? (
-            <PhoneIconButton
-              variant="tonal"
+            <PressMorph
               accessibilityLabel={gt`Write down a task`}
-              icon="plus"
+              backgroundColor={colors.raised}
+              radius={20}
+              pressedRadius={12}
               onPress={write}
-            />
+              contentStyle={{
+                minHeight: 40,
+                paddingHorizontal: 14,
+                justifyContent: "center",
+              }}
+            >
+              <PhoneText
+                size={13}
+                weight="semibold"
+                inControl
+                numberOfLines={1}
+                color={colors.text}
+              >
+                {gt`Write down a task`}
+              </PhoneText>
+            </PressMorph>
           ) : null
         }
         onOpenMore={props.onOpenMore}
