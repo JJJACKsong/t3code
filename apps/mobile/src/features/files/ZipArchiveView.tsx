@@ -52,7 +52,14 @@ import {
   part,
 } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
+import {
+  Keyboard,
+  Pressable,
+  ScrollView,
+  TextInput,
+  type TextInputInstance,
+  View,
+} from "react-native";
 
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppBar } from "../../components/ui/AppBar";
@@ -60,6 +67,11 @@ import { useContentBottomInset, useContentTopInset } from "../../components/ui/u
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { SearchField } from "../../components/ui/SearchField";
+import { PhoneText } from "../../components/phone/PhoneText";
+import { usePhoneColors } from "../../components/phone/phoneTheme";
+import { PhoneTreeRow } from "../../components/phone/PhoneTreeRow";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Progress } from "../../components/ui/Progress";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -343,19 +355,57 @@ function ZipTreeRowView(props: {
   readonly collapsed: boolean;
   readonly onToggle: (path: string) => void;
   readonly onOpen: (entry: ZipEntry) => void;
+  readonly first: boolean;
+  readonly last: boolean;
 }) {
   const { node, depth } = props.row;
+  const phone = useAndroidPhone();
+  const colors = usePhoneColors();
   const entry = node.entry;
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
   const folder = entry ? null : zipFolderLabel(node.label);
+  const label = entry ? entry.path : gt`${{ path: node.path }} folder`;
+  const press = () => (entry ? props.onOpen(entry) : props.onToggle(node.path));
+  const detail = entry
+    ? formatAttachmentSize(entry.sizeBytes, messages, locale)
+    : props.collapsed
+      ? gt`${plural(
+          { count: node.fileCount },
+          {
+            one: part`${{ count: node.fileCount }} file`,
+            other: part`${{ count: node.fileCount }} files`,
+          },
+        )}`
+      : "";
+  if (phone)
+    return (
+      <PhoneTreeRow
+        path={node.path}
+        expanded={entry ? null : !props.collapsed}
+        depth={depth}
+        first={props.first}
+        last={props.last}
+        accessibilityLabel={label}
+        trailing={
+          detail ? (
+            <PhoneText size={13} color={colors.textMuted}>
+              {detail}
+            </PhoneText>
+          ) : null
+        }
+        onPress={press}
+      >
+        {folder ? `${folder.prefix}${folder.name}` : node.label}
+      </PhoneTreeRow>
+    );
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={entry ? entry.path : gt`${{ path: node.path }} folder`}
+      accessibilityLabel={label}
       accessibilityState={entry ? undefined : { expanded: !props.collapsed }}
-      onPress={() => (entry ? props.onOpen(entry) : props.onToggle(node.path))}
+      onPress={press}
       className="mx-2 min-h-[44px] flex-row items-center gap-1.5 rounded-lg pr-2.5 active:bg-subtle android:min-h-[48px]"
       style={{ paddingLeft: 8 + depth * 18 }}
     >
@@ -382,19 +432,7 @@ function ZipTreeRowView(props: {
           node.label
         )}
       </Text>
-      <Text className="text-xs text-foreground-muted">
-        {entry
-          ? formatAttachmentSize(entry.sizeBytes, messages, locale)
-          : props.collapsed
-            ? gt`${plural(
-                { count: node.fileCount },
-                {
-                  one: part`${{ count: node.fileCount }} file`,
-                  other: part`${{ count: node.fileCount }} files`,
-                },
-              )}`
-            : ""}
-      </Text>
+      <Text className="text-xs text-foreground-muted">{detail}</Text>
     </Pressable>
   );
 }
@@ -529,6 +567,16 @@ function ZipArchiveList(props: {
     });
   const fileCount = archive.fileCount;
   const bottomInset = useContentBottomInset();
+  const phone = useAndroidPhone();
+  const filterRef = useRef<TextInputInstance>(null);
+  const filterLabel = gt`Filter files in ZIP`;
+  const filterPlaceholder = gt`${plural(
+    { count: fileCount },
+    {
+      one: part`Filter ${{ count: fileCount }} file`,
+      other: part`Filter ${{ count: fileCount }} files`,
+    },
+  )}`;
   return (
     <View className="flex-1 bg-sheet">
       <LegendList
@@ -539,53 +587,67 @@ function ZipArchiveList(props: {
         keyExtractor={(row) => `${row.node.entry ? "f" : "d"}:${row.node.path}`}
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustsScrollIndicatorInsets
-        estimatedItemSize={44}
+        estimatedItemSize={phone ? 59 : 44}
         recycleItems
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        extraData={collapsed}
+        extraData={rows}
         contentContainerStyle={{ paddingBottom: 4 }}
         ListHeaderComponent={
-          <View className="px-4 pt-3 pb-2.5">
-            <View className="h-[38px] flex-row items-center gap-2 rounded-[10px] bg-subtle px-3">
-              <SymbolView name="magnifyingglass" size={15} tintColorClassName="accent-icon-muted" />
-              <TextInput
-                accessibilityLabel={gt`Filter files in ZIP`}
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder={gt`${plural(
-                  { count: fileCount },
-                  {
-                    one: part`Filter ${{ count: fileCount }} file`,
-                    other: part`Filter ${{ count: fileCount }} files`,
-                  },
-                )}`}
-                placeholderTextColorClassName="accent-placeholder"
-                cursorColorClassName="accent-focus"
-                className="min-w-0 flex-1 font-sans text-[15px] text-foreground"
+          phone ? (
+            <View style={{ flexDirection: "row", paddingHorizontal: 16, paddingBottom: 12 }}>
+              <SearchField
+                autoFocus={false}
+                inputRef={filterRef}
+                accessibilityLabel={filterLabel}
+                clearAccessibilityLabel={gt`Clear filter`}
+                placeholder={filterPlaceholder}
                 value={query}
                 onChangeText={setQuery}
               />
-              {query ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`Clear filter`}
-                  hitSlop={10}
-                  onPress={() => setQuery("")}
-                >
-                  <SymbolView
-                    name="xmark.circle.fill"
-                    size={16}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                </Pressable>
-              ) : null}
             </View>
-          </View>
+          ) : (
+            <View className="px-4 pt-3 pb-2.5">
+              <View className="h-[38px] flex-row items-center gap-2 rounded-[10px] bg-subtle px-3">
+                <SymbolView
+                  name="magnifyingglass"
+                  size={15}
+                  tintColorClassName="accent-icon-muted"
+                />
+                <TextInput
+                  accessibilityLabel={filterLabel}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder={filterPlaceholder}
+                  placeholderTextColorClassName="accent-placeholder"
+                  cursorColorClassName="accent-focus"
+                  className="min-w-0 flex-1 font-sans text-[15px] text-foreground"
+                  value={query}
+                  onChangeText={setQuery}
+                />
+                {query ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Clear filter`}
+                    hitSlop={10}
+                    onPress={() => setQuery("")}
+                  >
+                    <SymbolView
+                      name="xmark.circle.fill"
+                      size={16}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          )
         }
-        renderItem={({ item }) => (
+        renderItem={({ item, index }) => (
           <ZipTreeRowView
             row={item}
+            first={index === 0}
+            last={index === rows.length - 1}
             collapsed={collapsed.has(item.node.path)}
             onToggle={toggle}
             onOpen={props.onOpen}

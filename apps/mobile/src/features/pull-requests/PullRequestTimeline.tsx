@@ -1,3 +1,5 @@
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -38,11 +40,14 @@ function TimelineEvent(props: {
   children: ReactNode;
 }) {
   const { themeVariables: colors } = useAppearancePreferences();
+  const phone = useAndroidPhone();
   return (
     <PullRequestEntryRow
       leading={
         <>
-          <View className="absolute top-0 bottom-0 w-px bg-border-subtle" />
+          <View
+            className={cn("absolute top-0 bottom-0 w-px", phone ? "bg-border" : "bg-border-subtle")}
+          />
           <View className="size-8 items-center justify-center rounded-full border border-border-subtle bg-grouped-card">
             {props.icon === "commit" ? (
               <View style={{ transform: [{ rotate: "90deg" }] }}>

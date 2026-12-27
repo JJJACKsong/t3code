@@ -13,6 +13,12 @@ const server = vi.hoisted(() => ({
   refresh: vi.fn(async () => "file:///first.zip"),
 }));
 
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
+vi.mock("../../components/phone/OfflineBar", () => ({ TroubleBar: () => null }));
+vi.mock("../../components/phone/PhoneText", () => ({ PhoneText: () => null }));
+vi.mock("../../components/phone/phoneTheme", () => ({ usePhoneColors: () => ({}) }));
+vi.mock("../../components/phone/PhoneTreeRow", () => ({ PhoneTreeRow: () => null }));
+vi.mock("../../components/ui/SearchField", () => ({ SearchField: () => null }));
 vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
 }));

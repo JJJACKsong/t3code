@@ -34,6 +34,7 @@ import {
   contentStatusContainerStyle,
 } from "../../components/ui/ContentBand";
 import { PaneListItem } from "../../components/ui/PaneListItem";
+import { OfflineBar } from "../../components/phone/OfflineBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { Toast } from "../../components/ui/Toast";
@@ -69,6 +70,10 @@ import { resolveReviewAvailability } from "./reviewAvailability";
 import { resolveSelectedReviewFileId } from "./reviewPaneSelection";
 import { buildReviewSectionMenu } from "./review-section-menu";
 import { reportShowcaseSceneRendered } from "../showcase/showcaseRenderSignal";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { DiffChips } from "./phone/DiffChips";
+import { DiffDock, type DiffDockHandle } from "./phone/DiffDock";
+import { PhoneSelectionBar } from "./phone/PhoneSelectionBar";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import type { useHideTestFilesPreference } from "../pull-requests/usePullRequestFileFilter";
 
@@ -88,6 +93,7 @@ function ReviewHeader(
   const { panes } = useWorkspacePaneState();
   const presentation = useReviewHeaderPresentation(props);
   const gt = useGT();
+  const phone = useAndroidPhone();
   const sectionAction = (section: ReviewSectionItem | null, title: string): AppBarMenuItem => ({
     id: section ? `section:${section.id}` : `unavailable:${title}`,
     title,
@@ -99,7 +105,7 @@ function ReviewHeader(
   });
   return (
     <AppBar
-      title={presentation.title}
+      title={phone ? gt`What changed` : presentation.title}
       subtitle={presentation.subtitle}
       onBack={props.onReturnToThread}
       hideBottomBorder
@@ -126,21 +132,25 @@ function ReviewHeader(
                 title: gt`Select diff`,
                 icon: presentation.menuIcon,
                 items: [
-                  {
-                    id: "sections",
-                    inline: true,
-                    items: [
-                      sectionAction(
-                        props.sectionMenu.branchChanges,
-                        gt({ context: "diff section: branch changes" })`Changes`,
-                      ),
-                      sectionAction(
-                        props.sectionMenu.workingTree,
-                        gt({ context: "diff section: working tree" })`Uncommitted`,
-                      ),
-                      sectionAction(props.sectionMenu.latestTurn, gt`Latest turn`),
-                    ],
-                  },
+                  ...(phone
+                    ? []
+                    : [
+                        {
+                          id: "sections",
+                          inline: true,
+                          items: [
+                            sectionAction(
+                              props.sectionMenu.branchChanges,
+                              gt({ context: "diff section: branch changes" })`Changes`,
+                            ),
+                            sectionAction(
+                              props.sectionMenu.workingTree,
+                              gt({ context: "diff section: working tree" })`Uncommitted`,
+                            ),
+                            sectionAction(props.sectionMenu.latestTurn, gt`Latest turn`),
+                          ],
+                        },
+                      ]),
                   {
                     id: "files",
                     inline: true,
@@ -220,11 +230,22 @@ export function ReviewSelectionActionBar(props: {
   readonly bottomInset: number;
   readonly action: ReviewSelectionActionState | null;
   readonly onClear: () => void;
+  readonly onHeightChange?: (height: number) => void;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const action = props.action;
   if (!action) {
     return null;
+  }
+  if (phone) {
+    return (
+      <PhoneSelectionBar
+        action={action}
+        onClear={props.onClear}
+        onHeightChange={props.onHeightChange}
+      />
+    );
   }
 
   if (!action.onOpenComment && !action.onQuote) {
@@ -491,6 +512,8 @@ type ReviewSheetProps = StaticScreenProps<{
 
 export function ReviewSheet(props: ReviewSheetProps) {
   const gt = useGT();
+  const phone = useAndroidPhone();
+  const [dockHeight, setDockHeight] = useState(0);
   const reduceMotion = useReduceMotionEnabled();
   const { nativeReviewDiffStyle } = useAppearanceCodeSurface();
   const { panes } = useWorkspacePaneState();
@@ -596,6 +619,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     if (isRefreshing) setFallbackScrollViewKey((key) => key + 1);
   }
   const reviewFileNavigatorRef = useRef<ReviewFileNavigatorHandle>(null);
+  const diffDockRef = useRef<DiffDockHandle>(null);
   const initialFileId =
     initialFilePath === undefined
       ? undefined
@@ -628,6 +652,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     selectedSection,
     nativeReviewDiffData,
     onQuoted: () => setQuotedToastCount((count) => count + 1),
+    oneLineRanges: phone,
   });
   const selectionBottomInset =
     commentSelection.selectionAction === null
@@ -635,7 +660,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
       : commentSelection.selectionAction.onQuote || commentSelection.selectionAction.onOpenComment
         ? 128
         : 80;
-  const effectiveBottomContentInset = bottomContentInset + selectionBottomInset;
+  const effectiveBottomContentInset = phone
+    ? Math.max(bottomContentInset, dockHeight)
+    : bottomContentInset + selectionBottomInset;
   const reviewContentKey = selectedSection
     ? `${selectedSection.id}:${selectedRepository?.key ?? ""}`
     : null;
@@ -694,6 +721,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   ) => {
     loadVisibleFile(event.nativeEvent.fileId ?? null);
     reviewFileNavigatorRef.current?.setVisibleFile(event.nativeEvent.fileId ?? null);
+    diffDockRef.current?.setVisibleFile(event.nativeEvent.fileId ?? null);
   };
   const renderInspector = () => (
     <ReviewFileNavigator
@@ -829,6 +857,20 @@ export function ReviewSheet(props: ReviewSheetProps) {
   ]
     .filter(Boolean)
     .join(" · ");
+  const phoneHeaderSubtitle = [
+    nativeReviewDiffData.files.length > 0
+      ? gt`${plural(
+          { count: nativeReviewDiffData.files.length },
+          {
+            one: gtPart`${{ count: nativeReviewDiffData.files.length }} file`,
+            other: gtPart`${{ count: nativeReviewDiffData.files.length }} files`,
+          },
+        )}`
+      : null,
+    headerSubtitle,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const headerTitleText = selectedSection?.title ?? gt`Review changes`;
 
   return (
@@ -844,7 +886,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         threadId={threadId}
         title={headerTitleText}
         subtitle={headerSubtitle}
-        androidSubtitle={androidHeaderSubtitle}
+        androidSubtitle={phone ? phoneHeaderSubtitle : androidHeaderSubtitle}
         selectedThreadCwd={selectedThreadCwd}
         sectionMenu={sectionMenu}
         selectedSection={selectedSection}
@@ -857,6 +899,11 @@ export function ReviewSheet(props: ReviewSheetProps) {
         onSelectSection={selectSection}
         onReturnToThread={handleReturnToThread}
       />
+
+      {phone && showSectionToolbar ? (
+        <DiffChips menu={sectionMenu} selected={selectedSection} onSelect={selectSection} />
+      ) : null}
+      {phone && !showConnectionNotice ? <OfflineBar environmentId={environmentId} /> : null}
 
       <ScreenContent>
         <View className="flex-1 bg-sheet">
@@ -1003,12 +1050,32 @@ export function ReviewSheet(props: ReviewSheetProps) {
             bottomInset={insets.bottom}
             action={commentSelection.selectionAction}
             onClear={commentSelection.clearSelection}
+            onHeightChange={setDockHeight}
           />
+          {phone && showChangedFilesPane && commentSelection.selectionAction === null ? (
+            <DiffDock
+              ref={diffDockRef}
+              files={nativeReviewDiffData.files}
+              startFileId={initialFileId}
+              main={
+                nativeReviewDiffData.files.length > 0
+                  ? {
+                      label: gt({
+                        context: "button, then the user picks lines of a diff to comment on",
+                      })`Say something about it`,
+                      onPress: commentSelection.startPicking,
+                    }
+                  : null
+              }
+              onGoTo={(fileId) => void handleSelectFile(fileId)}
+              onHeightChange={setDockHeight}
+            />
+          ) : null}
           {quotedToastCount > 0 ? (
             <View
               pointerEvents="none"
               className="absolute inset-x-6 z-50"
-              style={{ bottom: insets.bottom + 12 }}
+              style={{ bottom: phone ? dockHeight + 8 : insets.bottom + 12 }}
             >
               <Toast message={gt`Quoted in draft`} singleLine />
             </View>

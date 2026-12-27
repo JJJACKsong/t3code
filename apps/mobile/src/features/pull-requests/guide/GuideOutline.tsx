@@ -1,3 +1,5 @@
+import { cn } from "../../../lib/cn";
+import { useAndroidPhone } from "../../layout/useAndroidPhone";
 import { Button } from "../../../components/ui/Button";
 import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import { stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
@@ -20,6 +22,7 @@ export function GuideOutline({
   readonly onRewrite?: () => void;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const files = new Set(guide.stops.flatMap(stopFilePaths));
   return (
@@ -95,7 +98,9 @@ export function GuideOutline({
                 <Text className="text-sm font-t3-medium tabular-nums">{position + 1}</Text>
               </View>
               {position < guide.stops.length - 1 ? (
-                <View className="min-h-5 w-px flex-1 bg-border-subtle" />
+                <View
+                  className={cn("min-h-5 w-px flex-1", phone ? "bg-border" : "bg-border-subtle")}
+                />
               ) : null}
             </View>
             <View className="min-w-0 flex-1 gap-2 pb-7 pt-0.5">

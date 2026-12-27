@@ -2,6 +2,8 @@ import { View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { TroubleBar } from "../../components/phone/OfflineBar";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { cn } from "../../lib/cn";
 
 export function FilePreviewLoading(props: {
@@ -22,6 +24,8 @@ export function FilePreviewLoading(props: {
 }
 
 export function FilePreviewNotice(props: { readonly title?: string; readonly children: string }) {
+  if (useAndroidPhone())
+    return <TroubleBar text={props.title ? `${props.title}. ${props.children}` : props.children} />;
   return (
     <View className="border-b border-warning-border bg-warning px-4 py-2">
       {props.title ? (

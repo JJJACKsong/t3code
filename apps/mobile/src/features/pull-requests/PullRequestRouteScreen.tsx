@@ -77,6 +77,8 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { OfflineBar, TroubleBar } from "../../components/phone/OfflineBar";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
@@ -125,7 +127,7 @@ import {
   PullRequestDiffStats,
   PullRequestReadStatus,
 } from "./PullRequestPresentation";
-import { usePullRequestFilesSection } from "./PullRequestFiles";
+import { ChangeBreakdownLine, usePullRequestFilesSection } from "./PullRequestFiles";
 import { PullRequestDescription } from "./PullRequestDescription";
 import { PullRequestMediaVisibleContext } from "./PullRequestMedia";
 import { PullRequestMarkdownRepository } from "./PullRequestMarkdown";
@@ -151,6 +153,9 @@ import { PullRequestLabels } from "./PullRequestLabels";
 import { usePullRequestActivityRows } from "./usePullRequestActivityRows";
 import { usePullRequestMenu } from "./usePullRequestMenu";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
+import type { PullRequestAgentTask } from "@t3tools/client-runtime/pull-request-agent-tasks";
+import { DiffDock, type DiffDockHandle } from "../review/phone/DiffDock";
+import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
 import { PhonePullRequest } from "./phone/PhonePullRequest";
 
 function PullRequestIdentity(props: {
@@ -848,6 +853,50 @@ export function PullRequestFileRouteScreen(props: PullRequestFileRouteProps) {
   );
 }
 
+function helperMenuItem(
+  agent: ReturnType<typeof usePullRequestAgentActions>,
+  task: PullRequestAgentTask,
+): AppBarMenuItem {
+  const action = agent.menuAction(task);
+  const base = { id: task, title: action.title, icon: action.image };
+  const pick = (id: string) => () => agent.select(id);
+  return action.subactions && !action.attributes.disabled
+    ? {
+        ...base,
+        items: action.subactions.map((item) => ({
+          id: item.id ?? item.title,
+          title: item.title,
+          subtitle: item.subtitle,
+          disabled: item.attributes?.disabled,
+          onPress: pick(item.id ?? item.title),
+        })),
+      }
+    : { ...base, disabled: action.attributes.disabled, onPress: pick(task) };
+}
+
+/** What a phone says over a pull request's diff: whether it is from before, and what kind of files changed. */
+function PhoneDiffTop(props: {
+  readonly params: PullRequestDiffParams;
+  readonly missing: boolean;
+}) {
+  const breakdown = useEnvironmentQuery(
+    composerPullRequests.changeBreakdown(requestTarget(props.params)),
+  ).data;
+  return (
+    <>
+      <OfflineBar
+        environmentId={EnvironmentId.make(props.params.environmentId)}
+        missing={props.missing}
+      />
+      {breakdown && !props.params.commit ? (
+        <View style={{ paddingHorizontal: 22, paddingBottom: 10 }}>
+          <ChangeBreakdownLine breakdown={breakdown} />
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -1071,6 +1120,9 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     canHighlight: true,
   });
   const [NativeDiffView] = useState(() => resolveNativeReviewDiffView());
+  const phone = useAndroidPhone();
+  const [picking, setPicking] = useState(false);
+  const diffDockRef = useRef<DiffDockHandle>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the next page of the paged diff query until the jump target file has loaded
   useEffect(() => {
     if (!targetFile) loadMore();
@@ -1102,6 +1154,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     );
   };
   const visibleFile = data.files.find((file) => file.id === visibleFileId) ?? targetFile;
+  const agent = usePullRequestAgentActions(route.params, detail.data, visibleFile?.path);
   const keepVisibleFile = () => {
     setJumpPath(visibleFile?.path ?? route.params.path);
     setSelectedRowId(null);
@@ -1114,7 +1167,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     keepVisibleFile();
     filter.toggleViewedFiles();
   };
-  const title = commit ? gt`Commit changes` : gt`Changes`;
+  const title = commit ? gt`Commit changes` : phone ? gt`What changed` : gt`Changes`;
   const reportedFileCount =
     filter.hideTestFiles || filter.hiddenViewedCount
       ? undefined
@@ -1124,6 +1177,13 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const seekingFile = !targetFile && result.nextCursor !== null;
   const loadingDiff = (result.isPending && !data.rows.length) || (seekingFile && !result.error);
   const verticalControls = usePullRequestVerticalControls();
+  const openFiles = () => navigation.navigate("PullRequestFiles", route.params);
+  const submitReview = () =>
+    navigation.navigate("PullRequestReview", {
+      ...route.params,
+      mode: "review",
+      reviewedHeadSha: diffHead.sha ?? undefined,
+    });
   const diffMenu: AppBarMenu = {
     title: gt`Diff options`,
     icon: "ellipsis",
@@ -1134,12 +1194,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
               id: "submit-review",
               title: gt`Submit review`,
               icon: "text.bubble",
-              onPress: () =>
-                navigation.navigate("PullRequestReview", {
-                  ...route.params,
-                  mode: "review",
-                  reviewedHeadSha: diffHead.sha ?? undefined,
-                }),
+              onPress: submitReview,
             },
           ]
         : []),
@@ -1202,7 +1257,40 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
             },
           ]
         : []),
+      ...(phone && agent.canAsk && !agent.disabled
+        ? [
+            {
+              id: "helpers",
+              inline: true,
+              items: agent.actions.map(({ task }) => helperMenuItem(agent, task)),
+            },
+          ]
+        : []),
     ],
+  };
+  const reload = () => {
+    if (resetOnReload) navigation.setParams(resetOnReload);
+    const target = requestTarget(route.params);
+    // The host keeps answers from before the push, viewed marks among them.
+    void runAtomCommand(
+      registry,
+      composerPullRequests.invalidate,
+      { environmentId: target.environmentId, input: { reference: target.input } },
+      { reportFailure: false },
+    ).finally(() => {
+      result.refresh();
+      registry.refresh(composerPullRequests.filesViewed(target));
+      // Set with the diff refresh, not before it: until then the old rows are on screen
+      // and must stay stale so a line comment cannot anchor to them under the new head.
+      const head = AsyncResult.getOrElse(
+        registry.get(composerPullRequests.detail(target)),
+        () => null,
+      )?.headSha;
+      setDiffHead({ scopeKey, sha: head ?? null });
+      jumpedUnder.current = null;
+      setSelectedRowId(null);
+      setFoldChoices(new Map());
+    });
   };
   return (
     <View className="flex-1 android:bg-header ios:bg-screen">
@@ -1236,8 +1324,14 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
             : ""
         }`}
         onBack={() => navigation.goBack()}
+        actions={
+          phone
+            ? [{ accessibilityLabel: gt`Changed files`, icon: "file.diff", onPress: openFiles }]
+            : undefined
+        }
         menus={verticalControls ? undefined : [diffMenu]}
       />
+      {phone ? <PhoneDiffTop params={route.params} missing={!data.rows.length} /> : null}
       {replacingDraftId ? (
         <Text className="px-4 py-2 text-xs text-foreground-muted">
           <T>Select a current line, then choose “Move draft to this line” from its menu.</T>
@@ -1246,7 +1340,12 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       {viewed.error ? (
         <Text className="px-4 py-2 text-xs text-danger-foreground">{viewed.error}</Text>
       ) : null}
-      {staleDiff ? (
+      {staleDiff && phone ? (
+        <TroubleBar
+          text={gt`The branch changed. Reload before adding line comments.`}
+          action={{ label: gt`Reload changes`, onPress: reload }}
+        />
+      ) : staleDiff ? (
         <View
           className="flex-row items-center gap-2 px-4 py-2"
           style={{ paddingTop: contentTopInset + 8 }}
@@ -1254,33 +1353,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
           <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
             <T>The branch changed. Reload before adding line comments.</T>
           </Text>
-          <Button
-            label={gt`Reload changes`}
-            onPress={() => {
-              if (resetOnReload) navigation.setParams(resetOnReload);
-              const target = requestTarget(route.params);
-              // The host keeps answers from before the push, viewed marks among them.
-              void runAtomCommand(
-                registry,
-                composerPullRequests.invalidate,
-                { environmentId: target.environmentId, input: { reference: target.input } },
-                { reportFailure: false },
-              ).finally(() => {
-                result.refresh();
-                registry.refresh(composerPullRequests.filesViewed(target));
-                // Set with the diff refresh, not before it: until then the old rows are on screen
-                // and must stay stale so a line comment cannot anchor to them under the new head.
-                const head = AsyncResult.getOrElse(
-                  registry.get(composerPullRequests.detail(target)),
-                  () => null,
-                )?.headSha;
-                setDiffHead({ scopeKey, sha: head ?? null });
-                jumpedUnder.current = null;
-                setSelectedRowId(null);
-                setFoldChoices(new Map());
-              });
-            }}
-          />
+          <Button label={gt`Reload changes`} onPress={reload} />
         </View>
       ) : null}
       <ScreenContent>
@@ -1317,6 +1390,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                 onPressLine={(event) => {
                   const rowId = event.nativeEvent.rowId ?? null;
                   setSelectedRowId(rowId);
+                  setPicking(false);
                   if (event.nativeEvent.gesture !== "longPress") commentOnLine(rowId);
                 }}
                 onToggleViewedFile={(event) => {
@@ -1356,7 +1430,10 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                   }
                 }}
                 onToggleFile={onToggleFile}
-                onVisibleFileChange={(event) => setVisibleFileId(event.nativeEvent.fileId ?? null)}
+                onVisibleFileChange={(event) => {
+                  setVisibleFileId(event.nativeEvent.fileId ?? null);
+                  diffDockRef.current?.setVisibleFile(event.nativeEvent.fileId ?? null);
+                }}
                 appearanceScheme={themeAppearance}
                 rowHeight={nativeReviewDiffStyle.rowHeight}
                 contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
@@ -1435,15 +1512,44 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
           ) : null}
         </View>
       </ScreenContent>
-      <PullRequestActionToolbar
-        pr={detail.data}
-        params={route.params}
-        reviewedHeadSha={diffHead.sha ?? undefined}
-        filePath={visibleFile?.path}
-        menu={diffMenu}
-        onOpenFiles={() => navigation.navigate("PullRequestFiles", route.params)}
-        onHeightChange={setToolbarHeight}
-      />
+      {phone ? (
+        <DiffDock
+          ref={diffDockRef}
+          files={data.files}
+          startFileId={targetFile?.id}
+          note={picking && canCommentOnDiff ? gt`Tap the line you mean` : null}
+          main={
+            permissions.verdicts.length > 0 && reviewDraft.draft.comments.length > 0
+              ? {
+                  label: gt`Submit review · ${{ count: reviewDraft.draft.comments.length }}`,
+                  onPress: () => submitReview(),
+                }
+              : canCommentOnDiff && data.files.length > 0
+                ? {
+                    label: gt({
+                      context: "button, then the user picks lines of a diff to comment on",
+                    })`Say something about it`,
+                    onPress: () => setPicking((now) => !now),
+                  }
+                : null
+          }
+          onGoTo={(fileId) => {
+            setFoldChoices((current) => withFileDiffFold(current, fileId, false));
+            scrollToFile(fileId);
+          }}
+          onHeightChange={setToolbarHeight}
+        />
+      ) : (
+        <PullRequestActionToolbar
+          pr={detail.data}
+          params={route.params}
+          reviewedHeadSha={diffHead.sha ?? undefined}
+          filePath={visibleFile?.path}
+          menu={diffMenu}
+          onOpenFiles={openFiles}
+          onHeightChange={setToolbarHeight}
+        />
+      )}
     </View>
   );
 }

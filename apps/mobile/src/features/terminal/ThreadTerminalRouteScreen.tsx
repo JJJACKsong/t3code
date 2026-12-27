@@ -1,3 +1,5 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { TERMINAL_KEYS_HEIGHT, TerminalKeys } from "./phone/TerminalKeys";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
@@ -318,6 +320,7 @@ function useTerminalAccess(environmentId: EnvironmentId | null) {
 }
 
 export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps) {
+  const stateVariant = useAndroidPhone() ? "plain" : "card";
   const connectionsReady = useConnectionsReady();
   const params = props.route.params;
   const selection = useThreadSelection();
@@ -360,6 +363,7 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
     return (
       <View className="flex-1 bg-screen">
         <EmptyState
+          variant={stateVariant}
           title={gt`Thread unavailable`}
           detail={gt`This terminal route needs an active thread and workspace.`}
         />
@@ -557,6 +561,8 @@ function ThreadTerminal(props: {
       terminalId,
     ],
   );
+  const phone = useAndroidPhone();
+  const stateVariant = phone ? "plain" : "card";
   const observingTerminal = !canOperateTerminal && canReadTerminal && hasTerminalTarget;
   const streamingOutput = supportsNativeTerminalOutput();
   const terminal = useAttachedTerminalSession({
@@ -641,7 +647,8 @@ function ThreadTerminal(props: {
         (!SHOWCASE_ENABLED || keyboardFocusRequest > 0 || isKeyboardVisible)
       : !SHOWCASE_ENABLED;
   const terminalBottomInset =
-    (isKeyboardVisible ? keyboardHeight : 0) + (isAccessoryVisible ? TERMINAL_ACCESSORY_HEIGHT : 0);
+    (isKeyboardVisible ? keyboardHeight : 0) +
+    (isAccessoryVisible ? (phone ? TERMINAL_KEYS_HEIGHT : TERMINAL_ACCESSORY_HEIGHT) : 0);
 
   const terminalMenuSessions: ReadonlyArray<TerminalMenuSession> = buildTerminalMenuSessions(
     {
@@ -857,6 +864,22 @@ function ThreadTerminal(props: {
     setKeyboardFocusRequest((current) => current + 1);
     surfaceRef.current?.focusKeyboard();
   };
+  const phoneKeys = () => (
+    <TerminalKeys
+      keys={terminalToolbarActions}
+      activeKey={
+        terminalToolbarActions.find(
+          (action) => action.kind === "modifier" && action.modifier === pendingModifier,
+        )?.key ?? null
+      }
+      keyboardShown={isAccessoryVisible}
+      disabled={!canOperateTerminal}
+      onKey={handleToolbarActionPress}
+      onPaste={() => handlePaste(Clipboard.getStringAsync)}
+      onAttach={!isAccessoryVisible && hasNativeTerminalSurface() ? requestCapture : undefined}
+      onToggleKeyboard={isAccessoryVisible ? handleDismissKeyboard : handleShowKeyboard}
+    />
+  );
   const handleRetryEnvironment = () => {
     if (routeEnvironmentId !== null) {
       void retryEnvironment(routeEnvironmentId);
@@ -867,6 +890,7 @@ function ThreadTerminal(props: {
     return (
       <View className="flex-1 bg-screen">
         <EmptyState
+          variant={stateVariant}
           title={gt`Terminal unavailable`}
           detail={gt`This thread does not have a workspace root yet, so there is nowhere to open a shell.`}
         />
@@ -920,7 +944,7 @@ function ThreadTerminal(props: {
           style={{
             backgroundColor:
               Platform.OS === "android"
-                ? themeVariables["--color-card-alt"]
+                ? themeVariables[phone ? "--color-sheet-solid" : "--color-card-alt"]
                 : terminalTheme.background,
             // Measured top reservation is zero when UIKit already inset the body or moved the bar.
             paddingTop: contentTopInset,
@@ -946,11 +970,13 @@ function ThreadTerminal(props: {
             />
           ) : terminalSession.data === null && terminalSession.error === null ? (
             <EmptyState
+              variant={stateVariant}
               title={gt`Checking terminal access`}
               detail={gt`Waiting for this connection's permissions.`}
             />
           ) : !canReadTerminal && !canOperateTerminal ? (
             <EmptyState
+              variant={stateVariant}
               title={
                 terminalSession.error
                   ? gt`Could not check terminal access`
@@ -963,34 +989,56 @@ function ThreadTerminal(props: {
             />
           ) : canOperateTerminal && launchLocation === null ? (
             sessionsError !== null ? (
-              <EmptyState title={gt`Could not load terminals`} detail={sessionsError} />
+              <EmptyState
+                variant={stateVariant}
+                title={gt`Could not load terminals`}
+                detail={sessionsError}
+              />
             ) : (
               <EmptyState
+                variant={stateVariant}
                 title={gt`Loading terminals`}
                 detail={gt`Reading existing terminal sessions.`}
               />
             )
           ) : !canOperateTerminal && !hasTerminalTarget && sessionsPending ? (
             <EmptyState
+              variant={stateVariant}
               title={gt`Loading terminals`}
               detail={gt`Reading existing terminal sessions.`}
             />
           ) : !canOperateTerminal && !hasTerminalTarget && sessionsError !== null ? (
-            <EmptyState title={gt`Could not load terminals`} detail={sessionsError} />
+            <EmptyState
+              variant={stateVariant}
+              title={gt`Could not load terminals`}
+              detail={sessionsError}
+            />
           ) : !canOperateTerminal && !hasTerminalTarget ? (
             <EmptyState
+              variant={stateVariant}
               title={gt`No terminal sessions`}
               detail={gt`Existing terminals will appear here when another client opens one.`}
             />
           ) : terminal.error !== null && (!canOperateTerminal || terminal.status === "error") ? (
-            <EmptyState title={gt`Terminal unavailable`} detail={terminal.error} />
+            <EmptyState
+              variant={stateVariant}
+              title={gt`Terminal unavailable`}
+              detail={terminal.error}
+            />
           ) : (
             <>
               <View
-                style={{
-                  flex: 1,
-                  paddingBottom: terminalBottomInset,
-                }}
+                style={
+                  phone
+                    ? {
+                        flex: 1,
+                        marginHorizontal: 8,
+                        marginBottom: terminalBottomInset,
+                        borderRadius: 22,
+                        overflow: "hidden",
+                      }
+                    : { flex: 1, paddingBottom: terminalBottomInset }
+                }
               >
                 <View
                   pointerEvents="none"
@@ -1029,7 +1077,9 @@ function ThreadTerminal(props: {
                 />
               </View>
 
-              {Platform.OS === "android" && !isKeyboardVisible ? (
+              {phone && !isKeyboardVisible ? (
+                phoneKeys()
+              ) : Platform.OS === "android" && !isKeyboardVisible ? (
                 <View className="min-h-14 flex-row items-center gap-2 bg-card-alt px-2">
                   {hasNativeTerminalSurface() ? (
                     <Button label={gt`Attach output`} tone="text" onPress={requestCapture} />
@@ -1066,60 +1116,64 @@ function ThreadTerminal(props: {
                   style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
                   offset={{ closed: 0, opened: 0 }}
                 >
-                  <View
-                    className="border-t"
-                    style={{
-                      backgroundColor: terminalTheme.background,
-                      borderTopColor: terminalTheme.border,
-                      minHeight: TERMINAL_ACCESSORY_HEIGHT,
-                    }}
-                  >
-                    <ComposerToolbarRow
-                      paddingBottom={TERMINAL_ACCESSORY_VERTICAL_PADDING}
-                      paddingHorizontal={8}
-                      paddingTop={TERMINAL_ACCESSORY_VERTICAL_PADDING}
+                  {phone ? (
+                    phoneKeys()
+                  ) : (
+                    <View
+                      className="border-t"
+                      style={{
+                        backgroundColor: terminalTheme.background,
+                        borderTopColor: terminalTheme.border,
+                        minHeight: TERMINAL_ACCESSORY_HEIGHT,
+                      }}
                     >
-                      <ComposerToolbarScroller
-                        contentPaddingRight={2}
-                        fadeOpaque={terminalTheme.background}
-                        fadeTransparent={`${terminalTheme.background}00`}
+                      <ComposerToolbarRow
+                        paddingBottom={TERMINAL_ACCESSORY_VERTICAL_PADDING}
+                        paddingHorizontal={8}
+                        paddingTop={TERMINAL_ACCESSORY_VERTICAL_PADDING}
                       >
-                        {terminalToolbarActions.map((action) => {
-                          const active =
-                            action.kind === "modifier" && pendingModifier === action.modifier;
+                        <ComposerToolbarScroller
+                          contentPaddingRight={2}
+                          fadeOpaque={terminalTheme.background}
+                          fadeTransparent={`${terminalTheme.background}00`}
+                        >
+                          {terminalToolbarActions.map((action) => {
+                            const active =
+                              action.kind === "modifier" && pendingModifier === action.modifier;
 
-                          return (
-                            <ComposerToolbarButton
-                              key={action.key}
-                              active={active}
-                              label={action.label}
-                              maxWidth={120}
-                              minWidth={action.label.length > 1 ? 56 : 44}
-                              onPress={() => handleToolbarActionPress(action)}
-                              showChevron={false}
-                              textTransform={
-                                action.kind === "modifier" || action.kind === "clear"
-                                  ? "uppercase"
-                                  : "none"
-                              }
-                            />
-                          );
-                        })}
-                      </ComposerToolbarScroller>
-                      <ComposerToolbarButton
-                        accessibilityLabel={gt({ context: "verb" })`Paste`}
-                        icon={{ ios: "doc.on.clipboard", android: "content_paste" }}
-                        onPress={() => handlePaste(Clipboard.getStringAsync)}
-                        showChevron={false}
-                      />
-                      <ComposerToolbarButton
-                        accessibilityLabel={gt`Dismiss keyboard`}
-                        icon={{ ios: "keyboard.chevron.compact.down", android: "keyboard_hide" }}
-                        onPress={handleDismissKeyboard}
-                        showChevron={false}
-                      />
-                    </ComposerToolbarRow>
-                  </View>
+                            return (
+                              <ComposerToolbarButton
+                                key={action.key}
+                                active={active}
+                                label={action.label}
+                                maxWidth={120}
+                                minWidth={action.label.length > 1 ? 56 : 44}
+                                onPress={() => handleToolbarActionPress(action)}
+                                showChevron={false}
+                                textTransform={
+                                  action.kind === "modifier" || action.kind === "clear"
+                                    ? "uppercase"
+                                    : "none"
+                                }
+                              />
+                            );
+                          })}
+                        </ComposerToolbarScroller>
+                        <ComposerToolbarButton
+                          accessibilityLabel={gt({ context: "verb" })`Paste`}
+                          icon={{ ios: "doc.on.clipboard", android: "content_paste" }}
+                          onPress={() => handlePaste(Clipboard.getStringAsync)}
+                          showChevron={false}
+                        />
+                        <ComposerToolbarButton
+                          accessibilityLabel={gt`Dismiss keyboard`}
+                          icon={{ ios: "keyboard.chevron.compact.down", android: "keyboard_hide" }}
+                          onPress={handleDismissKeyboard}
+                          showChevron={false}
+                        />
+                      </ComposerToolbarRow>
+                    </View>
+                  )}
                 </KeyboardStickyView>
               ) : canOperateTerminal && !isKeyboardVisible && Platform.OS !== "android" ? (
                 <Pressable

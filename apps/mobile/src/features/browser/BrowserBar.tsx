@@ -22,6 +22,7 @@ import { useBarInset } from "../../components/ui/useBarInset";
 import { WorkspaceColumnMetricsContext } from "../../native/v5-workspace-context";
 import { isDuoDevice } from "../../lib/device-type";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 type BrowserBarProps = {
@@ -345,9 +346,22 @@ function RoundButton(props: {
   readonly ink: Ink;
   readonly onPress: () => void;
 }) {
+  const phone = useAndroidPhone();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={props.label} onPress={props.onPress}>
-      <Glass ink={props.ink} className="size-10 items-center justify-center rounded-full">
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      hitSlop={phone ? { top: 4, bottom: 4 } : undefined}
+      onPress={props.onPress}
+    >
+      <Glass
+        ink={props.ink}
+        className={
+          phone
+            ? "size-[42px] items-center justify-center rounded-[15px]"
+            : "size-10 items-center justify-center rounded-full"
+        }
+      >
         <SymbolView
           name={props.icon}
           size={17}

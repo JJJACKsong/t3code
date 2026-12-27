@@ -4,8 +4,16 @@ import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import {
+  DOCK_HEIGHT,
+  DockButton,
+  dockButtonBox,
+  DockGroup,
+  DockLabel,
+  DockNote,
+  PhoneDock,
+} from "../../../components/phone/PhoneDock";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { PressMorph } from "../../../components/phone/PressMorph";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
@@ -20,7 +28,6 @@ import type { PullRequestStackState } from "../usePullRequestStack";
 import { mainStepOf, type MainStep } from "./mainStep";
 import { usePhoneMerge } from "./usePhoneMerge";
 
-const HEIGHT = 56;
 const MERGE_ANYWAY = "merge-anyway";
 const WAITS: ReadonlyArray<MainStep> = ["sending", "checking", "working"];
 
@@ -133,7 +140,6 @@ export function PullRequestDock(props: DockProps) {
   const gt = useGT();
   const m = useMessages();
   const colors = usePhoneColors();
-  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const merge = usePhoneMerge(props);
   const main = useMainAction(props, merge);
@@ -191,125 +197,77 @@ export function PullRequestDock(props: DockProps) {
       ? merge.reason
       : null;
   return (
-    <View
-      pointerEvents="box-none"
-      onLayout={(event) => props.onHeightChange(event.nativeEvent.layout.height)}
-      style={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        bottom: 0,
-        gap: 8,
-        paddingHorizontal: 16,
-        paddingBottom: insets.bottom + 16,
-      }}
-    >
-      {pr.state === "open" ? (
-        <View
-          accessibilityLiveRegion="polite"
-          style={{
-            alignSelf: "center",
-            maxWidth: "100%",
-            borderRadius: 14,
-            paddingHorizontal: 12,
-            paddingVertical: 5,
-            backgroundColor: colors.surface,
-          }}
-        >
-          <PhoneText
-            size={12.5}
-            weight="semibold"
-            color={colors.textMuted}
-            style={{ textAlign: "center" }}
-          >
-            {`${pr.repository} → ${pr.baseBranch}${method ? ` · ${m(MERGE_METHODS[method].title)}` : ""}`}
-          </PhoneText>
-          {trouble ? (
-            <PhoneText size={13} color={colors.danger} style={{ textAlign: "center" }}>
-              {trouble}
-            </PhoneText>
-          ) : why ? (
-            <PhoneText size={13} color={colors.textMuted} style={{ textAlign: "center" }}>
-              {why}
-            </PhoneText>
-          ) : null}
-        </View>
-      ) : null}
-      <View
-        style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}
-        pointerEvents="box-none"
-      >
-        {says.length > 0 ? (
-          <View
-            style={{
-              flexDirection: "row",
-              minHeight: HEIGHT,
-              borderRadius: HEIGHT / 2,
-              padding: 6,
-              backgroundColor: colors.raised,
-              boxShadow: colors.shadow,
-            }}
-          >
-            {says.map((action) => (
-              <PressMorph
-                key={action.key}
-                backgroundColor={colors.raised}
-                radius={22}
-                pressedRadius={12}
-                hitSlop={{ top: 4, bottom: 4 }}
-                onPress={action.onPress}
-                contentStyle={{ minHeight: 44, minWidth: 48, paddingHorizontal: 14 }}
-              >
-                <PhoneText size={14.5} weight="semibold" inControl color={colors.text}>
-                  {action.label}
-                </PhoneText>
-              </PressMorph>
-            ))}
-          </View>
-        ) : null}
-        <View style={{ flexDirection: "row", gap: 4, flexGrow: 1, flexShrink: 1 }}>
-          <MainButton action={main} waiting={WAITS.includes(main.step)} joined={canPick} />
-          {canPick ? (
-            <AndroidAnchoredMenu
-              title={gt`Merge options`}
-              actions={ways}
-              onPressAction={({ nativeEvent: { event } }) =>
-                event === MERGE_ANYWAY ? merge.press() : merge.selectMenuAction(event)
-              }
+    <PhoneDock
+      onHeightChange={props.onHeightChange}
+      above={
+        pr.state === "open" ? (
+          <DockNote>
+            <PhoneText
+              size={12.5}
+              weight="semibold"
+              color={colors.textMuted}
+              style={{ textAlign: "center" }}
             >
-              {(openMenu) => (
-                <PressMorph
-                  accessibilityLabel={gt`Merge options`}
-                  backgroundColor={colors.raised}
-                  radius={18}
-                  pressedRadius={28}
-                  onPress={openMenu}
-                  style={{ boxShadow: colors.shadow }}
-                  contentStyle={{ width: 48, minHeight: HEIGHT }}
-                >
-                  <SymbolView name="chevron.up" size={18} tintColor={colors.text} />
-                </PressMorph>
-              )}
-            </AndroidAnchoredMenu>
-          ) : null}
-        </View>
-      </View>
-      {stack.error && stack.supportsStackActions ? (
-        <View style={{ alignSelf: "center" }}>
-          <PressMorph
-            backgroundColor={colors.raised}
-            radius={24}
-            pressedRadius={13}
-            onPress={stack.refresh}
-            contentStyle={{ minHeight: 48, paddingHorizontal: 18 }}
-          >
-            <PhoneText size={14} weight="bold" color={colors.text}>
-              {gt`Retry stack lookup`}
+              {`${pr.repository} → ${pr.baseBranch}${method ? ` · ${m(MERGE_METHODS[method].title)}` : ""}`}
             </PhoneText>
-          </PressMorph>
-        </View>
-      ) : null}
-    </View>
+            {trouble ? (
+              <PhoneText size={13} color={colors.danger} style={{ textAlign: "center" }}>
+                {trouble}
+              </PhoneText>
+            ) : why ? (
+              <PhoneText size={13} color={colors.textMuted} style={{ textAlign: "center" }}>
+                {why}
+              </PhoneText>
+            ) : null}
+          </DockNote>
+        ) : null
+      }
+      below={
+        stack.error && stack.supportsStackActions ? (
+          <View style={{ alignSelf: "center" }}>
+            <PressMorph
+              backgroundColor={colors.raised}
+              radius={24}
+              pressedRadius={13}
+              onPress={stack.refresh}
+              contentStyle={{ minHeight: 48, paddingHorizontal: 18 }}
+            >
+              <PhoneText size={14} weight="bold" color={colors.text}>
+                {gt`Retry stack lookup`}
+              </PhoneText>
+            </PressMorph>
+          </View>
+        ) : null
+      }
+    >
+      {says.length > 0 ? <DockGroup choices={says} /> : null}
+      <View style={{ flexDirection: "row", gap: 4, flexGrow: 1, flexShrink: 1 }}>
+        <MainButton action={main} waiting={WAITS.includes(main.step)} joined={canPick} />
+        {canPick ? (
+          <AndroidAnchoredMenu
+            title={gt`Merge options`}
+            actions={ways}
+            onPressAction={({ nativeEvent: { event } }) =>
+              event === MERGE_ANYWAY ? merge.press() : merge.selectMenuAction(event)
+            }
+          >
+            {(openMenu) => (
+              <PressMorph
+                accessibilityLabel={gt`Merge options`}
+                backgroundColor={colors.raised}
+                radius={18}
+                pressedRadius={28}
+                onPress={openMenu}
+                style={{ boxShadow: colors.shadow }}
+                contentStyle={{ width: 48, minHeight: DOCK_HEIGHT }}
+              >
+                <SymbolView name="chevron.up" size={18} tintColor={colors.text} />
+              </PressMorph>
+            )}
+          </AndroidAnchoredMenu>
+        ) : null}
+      </View>
+    </PhoneDock>
   );
 }
 
@@ -324,23 +282,9 @@ function MainButton(props: {
   const content = (color: string): ReactNode => (
     <>
       {props.waiting ? <AppActivityIndicator size={20} color={color} /> : null}
-      <PhoneText
-        size={16}
-        weight="bold"
-        color={color}
-        style={{ flexShrink: 1, textAlign: "center" }}
-      >
-        {action.label}
-      </PhoneText>
+      <DockLabel color={color}>{action.label}</DockLabel>
     </>
   );
-  const box = {
-    flexDirection: "row",
-    gap: 8,
-    minHeight: HEIGHT,
-    paddingHorizontal: props.joined ? 16 : 24,
-    paddingVertical: 6,
-  } as const;
   if (!action.onPress && !action.choices)
     return (
       <View
@@ -350,11 +294,11 @@ function MainButton(props: {
         accessibilityLabel={action.label}
         accessibilityLiveRegion="polite"
         style={{
-          ...box,
+          ...dockButtonBox(props.joined),
           flex: 1,
           alignItems: "center",
           justifyContent: "center",
-          borderRadius: HEIGHT / 2,
+          borderRadius: DOCK_HEIGHT / 2,
           backgroundColor: colors.card,
           boxShadow: colors.shadow,
         }}
@@ -363,17 +307,9 @@ function MainButton(props: {
       </View>
     );
   const button = (press: () => void) => (
-    <PressMorph
-      accessibilityLabel={action.label}
-      backgroundColor={colors.primary}
-      radius={HEIGHT / 2}
-      pressedRadius={16}
-      onPress={press}
-      style={{ flex: 1, boxShadow: colors.shadow }}
-      contentStyle={box}
-    >
+    <DockButton accessibilityLabel={action.label} joined={props.joined} onPress={press}>
       {content(colors.onPrimary)}
-    </PressMorph>
+    </DockButton>
   );
   return action.choices ? (
     <AndroidAnchoredMenu

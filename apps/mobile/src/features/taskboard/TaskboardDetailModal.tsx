@@ -556,6 +556,11 @@ function TaskboardDetailContent(props: {
           <Text className="text-sm font-t3-semibold text-foreground">
             {gt`Close & archive task`}
           </Text>
+          {phone && permissions.isPeerTarget ? (
+            <Text className="text-sm text-foreground-muted">
+              {gt`A task on a linked machine needs a sentence before it can be marked done.`}
+            </Text>
+          ) : null}
           <TextInput
             testID="taskboard-close-summary-input"
             multiline

@@ -129,7 +129,12 @@ export function TaskboardTimeline(props: {
         return (
           <View key={event.id} className={cn("relative pl-8", !isLast && "pb-4")}>
             {!isLast ? (
-              <View className="absolute top-6 bottom-0 left-[11px] w-px bg-border-subtle" />
+              <View
+                className={cn(
+                  "absolute top-6 bottom-0 left-[11px] w-px",
+                  phone ? "bg-border" : "bg-border-subtle",
+                )}
+              />
             ) : null}
 
             <View

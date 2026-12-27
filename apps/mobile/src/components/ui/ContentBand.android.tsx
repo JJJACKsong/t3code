@@ -1,8 +1,10 @@
 import { View } from "react-native";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
 import { cn } from "../../lib/cn";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText as Text } from "./AppText";
+import { EmptyState } from "./EmptyState";
 import type { ContentBandProps, ContentStatusProps } from "./ContentBand.types";
 export type { ContentBandProps, ContentStatusProps } from "./ContentBand.types";
 
@@ -23,6 +25,7 @@ export function ContentBand(props: ContentBandProps) {
 
 /** Material centers an empty state in the space it has. */
 export function ContentStatus(props: ContentStatusProps) {
+  const phone = useAndroidPhone();
   if (props.loading) {
     return (
       <View className="items-center gap-3 px-4 py-6">
@@ -31,6 +34,8 @@ export function ContentStatus(props: ContentStatusProps) {
       </View>
     );
   }
+  if (phone && props.title)
+    return <EmptyState variant="plain" title={props.title} detail={props.detail} />;
   return (
     <View className="items-center px-6 py-5">
       {props.title ? (
