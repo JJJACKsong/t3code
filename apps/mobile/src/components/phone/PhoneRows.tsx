@@ -52,6 +52,7 @@ function LeadingRow(props: {
       overline={row.overline}
       title={row.title}
       detail={row.detail}
+      detailLines={2}
       first={props.first}
       last={props.last}
       accessibilityLabel={[row.overline, row.title, row.detail].filter(Boolean).join(", ")}

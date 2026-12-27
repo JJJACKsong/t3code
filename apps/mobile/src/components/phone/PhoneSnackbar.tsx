@@ -53,7 +53,7 @@ export function PhoneSnackbar(props: ToastProps) {
         <PhoneText
           size={14}
           weight="semibold"
-          numberOfLines={props.singleLine ? 1 : undefined}
+          numberOfLines={props.singleLine ? 2 : undefined}
           color={inverse}
         >
           {message}

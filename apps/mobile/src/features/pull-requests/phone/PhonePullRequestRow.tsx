@@ -73,7 +73,7 @@ function RowBody(
   const colors = usePhoneColors();
   const { item } = props;
   const look = pullRequestStandingLook(item, m);
-  const overline = `${props.place} #${item.number}`;
+  const number = `#${item.number}`;
   const detail = [
     look.sentence,
     item.stack ? gt`${{ position: item.stack.position }} of ${{ size: item.stack.size }}` : null,
@@ -85,14 +85,16 @@ function RowBody(
     <PhoneRow
       still
       leading={<StandingShape tone={look.tone} icon={look.icon} size={38} />}
-      overline={overline}
+      overline={props.place}
+      overlineEnd={number}
       title={item.title}
       detail={detail}
+      detailLines={2}
       first={props.first}
       last={props.last}
       disabled={props.busy}
       accessibilityLabel={[
-        overline,
+        `${props.place} ${number}`,
         item.title,
         detail,
         gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,

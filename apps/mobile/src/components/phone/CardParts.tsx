@@ -5,7 +5,7 @@ import { useWindowDimensions, View } from "react-native";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { PhoneText } from "./PhoneText";
 import { PressMorph } from "./PressMorph";
-import { usePhoneColors, usePhoneTextSize } from "./phoneTheme";
+import { textEms, usePhoneColors, usePhoneTextSize } from "./phoneTheme";
 
 export function CardQuestion(props: { readonly children: string }) {
   const colors = usePhoneColors();
@@ -29,12 +29,11 @@ export function CardButtons(props: { readonly children: ReactNode }) {
 const LABEL_SIZE = 15;
 const LABEL_PADDING = 6;
 
-/** Room a label needs on one line, on the safe side: CJK characters are as wide as they are tall. */
+/** Room a label needs on one line, on the safe side. */
 function useLabelWidth(label: string) {
   const { fontScale } = useWindowDimensions();
   const { fontSize } = usePhoneTextSize()(LABEL_SIZE);
-  const ems = [...label].reduce((sum, char) => sum + (char >= "\u2e80" ? 1 : 0.62), 0);
-  return ems * fontSize * fontScale + 2 * LABEL_PADDING;
+  return textEms(label) * fontSize * fontScale + 2 * LABEL_PADDING;
 }
 
 export function CardButton(props: {

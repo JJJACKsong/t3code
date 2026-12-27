@@ -349,7 +349,7 @@ function RouteRow(props: {
             ) : null}
           </View>
           {address !== null ? (
-            <Text numberOfLines={1} className="text-sm text-foreground-muted">
+            <Text numberOfLines={phone ? 2 : 1} className="text-sm text-foreground-muted">
               {isLearned(route)
                 ? gt`${{ address }} · found automatically`
                 : isPairedOverConnect(route)

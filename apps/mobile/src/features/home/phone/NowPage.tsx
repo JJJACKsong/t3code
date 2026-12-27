@@ -401,6 +401,7 @@ function WaitingRow(props: {
       tone="accent"
       overline={props.overline}
       title={line}
+      titleLines={3}
       detail={entry.thread?.source.replySummary ?? asks}
       first={props.first}
       last={props.last}
@@ -477,18 +478,24 @@ function ResultRow(props: {
   const colors = usePhoneColors();
   const { entry } = props;
   const ago = formatRelativeTimeLabel(new Date(entry.finishedMs).toISOString(), m, props.nowMs);
+  const room = entry.room?.title;
+  // The answer goes last, as the one part that may be long.
   const line =
     entry.outcome === "failed"
-      ? gt`Stopped with an error`
-      : (entry.thread.source.replySummary ??
-        gt({ context: "what a thread that finished its work says" })`Done`);
+      ? [gt`Stopped with an error`, ago, room]
+      : [
+          ago,
+          room,
+          entry.thread.source.replySummary ??
+            gt({ context: "what a thread that finished its work says" })`Done`,
+        ];
   return (
     <PhoneRow
       tone="tertiary"
       leading={props.leading}
       overline={props.overline}
       title={entry.thread.title}
-      detail={[entry.room?.title, line, ago].filter(Boolean).join(" · ")}
+      detail={line.filter(Boolean).join(" · ")}
       first={props.first}
       last={props.last}
       entering={props.entering}

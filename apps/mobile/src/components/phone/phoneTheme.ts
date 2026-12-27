@@ -22,6 +22,10 @@ export function usePhoneTextSize() {
   });
 }
 
+/** About how many times its own size a line of text is wide: CJK characters are square. */
+export const textEms = (text: string) =>
+  [...text].reduce((sum, char) => sum + (char >= "\u2e80" ? 1 : 0.62), 0);
+
 /** Controls keep one line, so their text stops growing where the control would break. */
 export const CONTROL_FONT_SCALE = 1.3;
 

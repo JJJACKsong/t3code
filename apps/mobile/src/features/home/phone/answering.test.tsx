@@ -78,6 +78,7 @@ vi.mock("./homeRequests", () => ({
 }));
 vi.mock("../../../components/phone/phoneTheme", () => ({
   tapHaptic: () => {},
+  textEms: (text: string) => text.length,
   usePhoneColors: () => ({ onAccent: "#000000" }),
   usePhoneTextSize: () => (size: number) => ({ fontSize: size }),
 }));

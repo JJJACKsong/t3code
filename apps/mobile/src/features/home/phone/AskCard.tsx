@@ -205,7 +205,7 @@ export function AskCard(props: AskCardProps) {
         accessibilityHint={gt`Opens the conversation`}
         onPress={onOpen}
       >
-        <PhoneText size={13} numberOfLines={2} color={colors.onAccent} style={{ opacity: 0.85 }}>
+        <PhoneText size={13} numberOfLines={4} color={colors.onAccent} style={{ opacity: 0.85 }}>
           {who}
         </PhoneText>
         {props.showsMachine || elsewhere ? (

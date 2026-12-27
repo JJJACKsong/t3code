@@ -38,6 +38,8 @@ export function ComposerChip(props: {
   readonly disabled?: boolean;
   /** Gives up its width before its neighbours do. */
   readonly shrinks?: boolean;
+  /** Takes a second line before its label is cut. */
+  readonly wraps?: boolean;
   readonly opens?: boolean;
   readonly onPress: () => void;
 }) {
@@ -56,7 +58,7 @@ export function ComposerChip(props: {
       disabled={props.disabled === true}
       hitSlop={{ top: 8, bottom: 8 }}
       onPress={props.onPress}
-      style={{ flexShrink: props.shrinks ? 1 : 0, minWidth: 48 }}
+      style={{ flexShrink: props.shrinks ? 100 : props.wraps ? 1 : 0, minWidth: 48 }}
       contentStyle={{ minHeight: 32, flexDirection: "row", gap: 6, paddingHorizontal: 12 }}
     >
       {props.icon}
@@ -64,7 +66,7 @@ export function ComposerChip(props: {
         size={13}
         weight="semibold"
         inControl
-        numberOfLines={1}
+        numberOfLines={props.wraps ? 2 : 1}
         color={color}
         style={{ flexShrink: 1 }}
       >
@@ -157,6 +159,7 @@ export function FollowUpChip(props: {
     <ComposerChip
       label={label[props.chosen]}
       accessibilityHint={gt`Changes to: ${{ way: label[next] }}`}
+      wraps
       opens
       onPress={() => props.onChoose(next)}
     />

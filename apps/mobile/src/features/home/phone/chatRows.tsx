@@ -258,7 +258,6 @@ const FolderRow: ThreadRowFace["Folder"] = memo(function FolderRow(props) {
             ? gt({ context: "thread status" })`Working`
             : null;
   const holds = [
-    folder.environmentLabel,
     folder.activeCount > 0
       ? gt`${plural(
           { count: folder.activeCount },
@@ -277,6 +276,7 @@ const FolderRow: ThreadRowFace["Folder"] = memo(function FolderRow(props) {
           },
         )}`
       : null,
+    folder.environmentLabel,
   ].filter(Boolean);
   return (
     <View
@@ -474,7 +474,12 @@ export const ChatWorkspaceHeading = memo(function ChatWorkspaceHeading(props: {
         {item.title}
       </PhoneText>
       {count ? (
-        <PhoneText size={13} inControl color={colors.textMuted}>
+        <PhoneText
+          size={13}
+          inControl
+          color={colors.textMuted}
+          style={{ flexShrink: 1, maxWidth: "45%", textAlign: "right" }}
+        >
           {count}
         </PhoneText>
       ) : null}

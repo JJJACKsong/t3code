@@ -84,9 +84,10 @@ function MetricTile(props: {
   readonly value: string;
   readonly detail: string;
 }) {
+  const lines = useAndroidPhone() ? 2 : 1;
   return (
     <View className="flex-1 rounded-lg border border-border-subtle bg-screen px-3 py-2.5">
-      <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+      <Text className="text-xs text-foreground-muted" numberOfLines={lines}>
         {props.label}
       </Text>
       <Text
@@ -95,7 +96,7 @@ function MetricTile(props: {
       >
         {props.value}
       </Text>
-      <Text className="mt-0.5 text-[11px] tabular-nums text-foreground-muted" numberOfLines={1}>
+      <Text className="mt-0.5 text-[11px] tabular-nums text-foreground-muted" numberOfLines={lines}>
         {props.detail}
       </Text>
     </View>

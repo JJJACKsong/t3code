@@ -13,7 +13,7 @@ import {
 } from "../taskboard-mobile";
 import { TaskMark } from "./TaskMark";
 
-/** One sentence on where the task stands, after what its row shows of it already. */
+/** One sentence on where the task stands. What may be long goes last, where it can be cut. */
 function useTaskLine({ live, task }: TaskboardRow, nowMs: number): string {
   const gt = useGT();
   const m = useMessages();
@@ -22,7 +22,7 @@ function useTaskLine({ live, task }: TaskboardRow, nowMs: number): string {
     nowMs,
     m,
   );
-  if (task.status === "done") return [task.closeSummary.trim(), time].filter(Boolean).join(" · ");
+  if (task.status === "done") return [time, task.closeSummary.trim()].filter(Boolean).join(" · ");
   const summary = resolveMobileTaskRowSummary(task, live, m)?.text ?? null;
   const helpers = live.subagentCount > 0 ? ` +${live.subagentCount}` : "";
   const standing = () => {
@@ -40,7 +40,7 @@ function useTaskLine({ live, task }: TaskboardRow, nowMs: number): string {
     }
   };
   const rests = ["review", "unknown", "idle", "todo", "parked"].includes(live.visualState);
-  return [standing(), summary, rests ? time : null].filter(Boolean).join(" · ");
+  return [standing(), rests ? time : null, summary].filter(Boolean).join(" · ");
 }
 
 export function TaskRow(props: {

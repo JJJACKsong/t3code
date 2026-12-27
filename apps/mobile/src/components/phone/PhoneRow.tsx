@@ -19,9 +19,13 @@ import { rowCorners, SLOW_SPRING, usePhoneColors } from "./phoneTheme";
 export const ROW_MIN_HEIGHT = 58;
 export const ROW_PADDING = { horizontal: 16, vertical: 9 } as const;
 
-/** The workspace, the name and a sentence, one line each. */
+/** The workspace, the name and a sentence, one line each unless said otherwise. */
 export function RowText(props: {
   readonly overline?: string | null | undefined;
+  /** Stays whole where the overline before it is cut. */
+  readonly overlineEnd?: string | undefined;
+  readonly titleLines?: number | undefined;
+  readonly detailLines?: number | undefined;
   readonly title: string;
   readonly detail: string;
   /** Takes the place of the sentence. */
@@ -33,15 +37,28 @@ export function RowText(props: {
   return (
     <>
       {props.overline ? (
-        <PhoneText size={12.5} weight="semibold" numberOfLines={1} color={props.mutedColor}>
-          {props.overline}
-        </PhoneText>
+        <View style={{ flexDirection: "row", gap: 4 }}>
+          <PhoneText
+            size={12.5}
+            weight="semibold"
+            numberOfLines={1}
+            color={props.mutedColor}
+            style={{ flexShrink: 1 }}
+          >
+            {props.overline}
+          </PhoneText>
+          {props.overlineEnd ? (
+            <PhoneText size={12.5} weight="semibold" color={props.mutedColor}>
+              {props.overlineEnd}
+            </PhoneText>
+          ) : null}
+        </View>
       ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <PhoneText
           size={15.5}
           weight="semibold"
-          numberOfLines={1}
+          numberOfLines={props.titleLines ?? 1}
           color={props.color}
           style={{ flexShrink: 1 }}
         >
@@ -51,7 +68,7 @@ export function RowText(props: {
       </View>
       {props.excerpt ??
         (props.detail ? (
-          <PhoneText size={13} numberOfLines={1} color={props.mutedColor}>
+          <PhoneText size={13} numberOfLines={props.detailLines ?? 1} color={props.mutedColor}>
             {props.detail}
           </PhoneText>
         ) : null)}
@@ -65,8 +82,11 @@ export function PhoneRow(props: {
   readonly control?: ReactNode;
   readonly leading?: ReactNode;
   readonly overline?: string | undefined;
+  readonly overlineEnd?: string | undefined;
   readonly title: string;
+  readonly titleLines?: number;
   readonly detail: string;
+  readonly detailLines?: number;
   readonly tone?: "plain" | "accent" | "tertiary";
   readonly first: boolean;
   readonly last: boolean;
@@ -124,8 +144,11 @@ export function PhoneRow(props: {
         <View style={{ flex: 1, minWidth: 0 }}>
           <RowText
             overline={props.overline}
+            overlineEnd={props.overlineEnd}
             title={props.title}
+            titleLines={props.titleLines}
             detail={props.detail}
+            detailLines={props.detailLines}
             color={text}
             mutedColor={tone === "plain" ? colors.textMuted : themeColorWithAlpha(text, 0.85)}
           />

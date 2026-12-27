@@ -23,7 +23,6 @@ export const PhoneIssueRow = memo(function PhoneIssueRow(props: {
   const gt = useGT();
   const colors = usePhoneColors();
   const { item, place, workspaceKey } = props;
-  const overline = `${place} ${item.displayKey}`;
   const detail = useIssueSentence(item);
   return (
     <View style={{ paddingHorizontal: 16, paddingBottom: props.last ? 0 : ROW_GAP }}>
@@ -36,13 +35,15 @@ export const PhoneIssueRow = memo(function PhoneIssueRow(props: {
             <WorkspaceIcon workspaceKey={workspaceKey} title={place} size={38} />
           )
         }
-        overline={overline}
+        overline={place}
+        overlineEnd={item.displayKey}
         title={item.title}
         detail={detail}
+        detailLines={2}
         first={props.first}
         last={props.last}
         accessibilityLabel={[
-          overline,
+          `${place} ${item.displayKey}`,
           item.title,
           detail,
           gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,

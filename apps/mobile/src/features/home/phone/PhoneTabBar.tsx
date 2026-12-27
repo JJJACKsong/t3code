@@ -110,6 +110,8 @@ export function PhoneTabBar(props: {
                   weight="semibold"
                   inControl
                   numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.6}
                   color={selected ? colors.onPrimary : colors.textMuted}
                 >
                   {labels[tab]}

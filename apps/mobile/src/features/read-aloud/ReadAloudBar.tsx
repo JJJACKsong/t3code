@@ -128,7 +128,7 @@ export function ReadAloudBarControls(props: {
       <View
         accessibilityRole="toolbar"
         accessibilityLabel={gt`Read aloud`}
-        className={cn("h-11 flex-row items-center", phone && "h-16 gap-2.5 px-2.5")}
+        className={cn("h-11 flex-row items-center", phone && "h-auto min-h-16 gap-2.5 px-2.5")}
       >
         {status === "loading" ? (
           <View
@@ -156,7 +156,10 @@ export function ReadAloudBarControls(props: {
               hitSlop={5}
               accessibilityRole="button"
               accessibilityLabel={gt`Jump to current`}
-              className="h-11 min-w-0 shrink flex-row items-center gap-1 active:opacity-70"
+              className={cn(
+                "h-11 min-w-0 shrink flex-row items-center gap-1 active:opacity-70",
+                phone && "h-auto min-h-11",
+              )}
               onPress={scrollToReadAloud}
             >
               <SymbolView
@@ -167,7 +170,7 @@ export function ReadAloudBarControls(props: {
               />
               <Text
                 className="min-w-0 shrink font-t3-medium text-sm text-foreground"
-                numberOfLines={1}
+                numberOfLines={phone ? 2 : 1}
               >
                 {gt`Jump to current`}
               </Text>
@@ -175,13 +178,15 @@ export function ReadAloudBarControls(props: {
           ) : (
             <Text
               className="min-w-0 shrink font-t3-medium text-sm text-foreground"
-              numberOfLines={1}
+              numberOfLines={phone ? 2 : 1}
             >
               {words.status[status]}
             </Text>
           )}
         </View>
-        <ReadAloudWaveform levels={status === "playing" ? levels : silent} />
+        {phone && away?.id === id ? null : (
+          <ReadAloudWaveform levels={status === "playing" ? levels : silent} />
+        )}
         <Menu
           accessible
           accessibilityRole="button"
@@ -195,7 +200,12 @@ export function ReadAloudBarControls(props: {
           onPressAction={({ nativeEvent }) => changeSpeed(Number(nativeEvent.event))}
         >
           {/* As wide as the widest speed, so picking one never moves the waveform. */}
-          <View className="h-11 w-17 flex-row items-center justify-end gap-1">
+          <View
+            className={cn(
+              "h-11 w-17 flex-row items-center justify-end gap-1",
+              phone && "w-auto min-w-17",
+            )}
+          >
             <Text className="font-t3-medium text-sm tabular-nums text-foreground-secondary">
               {speedLabel}
             </Text>

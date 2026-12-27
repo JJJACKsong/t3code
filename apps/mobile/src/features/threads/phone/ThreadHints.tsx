@@ -8,7 +8,7 @@ import { ProgressWave } from "../../../components/phone/PhoneRow";
 import { PhoneSheetWindow } from "../../../components/phone/PhoneSheetWindow";
 import { PhoneSmallButton } from "../../../components/phone/PhoneSmallButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
-import { ROW_GAP, rowCorners, usePhoneColors } from "../../../components/phone/phoneTheme";
+import { ROW_GAP, rowCorners, textEms, usePhoneColors } from "../../../components/phone/phoneTheme";
 import { SheetTitle } from "../../../components/phone/SheetAction";
 import { SheetScroll } from "../../../components/phone/SheetList";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -32,13 +32,13 @@ export interface ThreadHint {
 
 const hintKey = (hint: ThreadHint) => `${hint.source}:${hint.key ?? ""}`;
 
-/** Text this long may be cut off in the line, so the line opens. */
-const FITS_LINE = 40;
+/** Wider text may be cut off in the line on a small phone with large text, so the line opens. */
+const FITS_LINE_EMS = 14;
 
 const tellsMore = (hint: ThreadHint) =>
   Boolean(hint.detail || hint.controls) ||
   (hint.actions?.length ?? 0) > 1 ||
-  hint.text.length > FITS_LINE;
+  textEms(hint.text) > FITS_LINE_EMS;
 
 /** The one hint that matters most, on one line, and all of them in a sheet. */
 export function ThreadHints(props: {

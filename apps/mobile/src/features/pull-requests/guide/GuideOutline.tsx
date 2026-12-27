@@ -110,7 +110,10 @@ export function GuideOutline({
                 {stop.attention ? (
                   <SymbolView name="eye" size={14} tintColorClassName="accent-warning-foreground" />
                 ) : null}
-                <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
+                <Text
+                  className="shrink text-xs text-foreground-muted"
+                  numberOfLines={phone ? 2 : 1}
+                >
                   {filename ?? gt({ context: "guide stop with no file" })`Context`}
                   {paths.length > 1 ? ` +${paths.length - 1}` : ""}
                 </Text>

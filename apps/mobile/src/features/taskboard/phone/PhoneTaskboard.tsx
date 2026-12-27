@@ -272,7 +272,8 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
           {repos.map((name) => (
             <PhoneChip
               key={name}
-              label={`${name} ${repoCounts.get(name) ?? 0}`}
+              label={name}
+              tail={String(repoCounts.get(name) ?? 0)}
               selected={name === repo}
               trailingIcon={name === repo ? "xmark" : undefined}
               onPress={() => {

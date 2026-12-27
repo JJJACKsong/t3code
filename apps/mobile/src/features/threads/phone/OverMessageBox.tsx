@@ -37,7 +37,10 @@ function OverMessageBox(props: {
       style={{
         position: "absolute",
         zIndex: 20,
-        top: -CONTROL_OVERLAY_OFFSET - (props.abovePill ? PILL_HEIGHT + GAP : 0),
+        // From its lower edge, so a second line grows away from the box.
+        bottom: "100%",
+        marginBottom:
+          CONTROL_OVERLAY_OFFSET - PILL_HEIGHT + (props.abovePill ? PILL_HEIGHT + GAP : 0),
         left: 12,
         right: 12,
         alignItems: "center",
@@ -63,7 +66,7 @@ export function PassingNote(props: {
   }, []);
   return (
     <OverMessageBox lift={props.lift} abovePill={props.abovePill}>
-      <PhoneSnackbar message={props.message} singleLine />
+      <PhoneSnackbar message={props.message} />
     </OverMessageBox>
   );
 }

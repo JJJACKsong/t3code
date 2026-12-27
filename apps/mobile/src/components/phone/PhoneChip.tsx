@@ -16,6 +16,8 @@ import { FAST_SPRING, tapHaptic, usePhoneColors } from "./phoneTheme";
 /** One of a few choices side by side. The chosen one is squarer as well as filled. */
 export function PhoneChip(props: {
   readonly label: string;
+  /** Said after the label, and whole where the label is cut. */
+  readonly tail?: string | undefined;
   readonly accessibilityLabel?: string | undefined;
   readonly accessibilityHint?: string | undefined;
   readonly icon?: AppSymbolName | undefined;
@@ -63,6 +65,11 @@ export function PhoneChip(props: {
       >
         {props.label}
       </PhoneText>
+      {props.tail ? (
+        <PhoneText size={14} weight="semibold" inControl color={color}>
+          {props.tail}
+        </PhoneText>
+      ) : null}
       {props.trailingIcon ? (
         <SymbolView name={props.trailingIcon} size={12} tintColor={color} />
       ) : null}

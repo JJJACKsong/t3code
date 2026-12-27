@@ -58,7 +58,8 @@ export function DraftChips(props: {
         />
         <PhoneChip
           icon={ENVIRONMENT_MACHINE_SYMBOLS[machine.kind]}
-          label={machine.connected ? machine.name : gt`${{ machine: machine.name }}, not connected`}
+          label={machine.name}
+          tail={machine.connected ? undefined : gt`Not connected`}
           accessibilityLabel={
             machine.connected
               ? gt`Choose environment, ${{ label: machine.name }}, Connected`

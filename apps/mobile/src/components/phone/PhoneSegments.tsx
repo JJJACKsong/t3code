@@ -94,21 +94,23 @@ function Segment(props: {
           props.onPress();
         }}
         style={{
+          flexGrow: 1,
           minHeight: height,
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
           gap: 5,
           paddingHorizontal: 8,
+          paddingVertical: 4,
         }}
       >
         <PhoneText
           size={14}
           weight="semibold"
           inControl
-          numberOfLines={1}
+          numberOfLines={2}
           color={color}
-          style={{ flexShrink: 1 }}
+          style={{ flexShrink: 1, textAlign: "center" }}
         >
           {option.label}
         </PhoneText>

@@ -78,6 +78,7 @@ export function DockGroup(props: { readonly choices: ReadonlyArray<DockChoice> }
     <View
       style={{
         flexDirection: "row",
+        flexShrink: 1,
         minHeight: DOCK_HEIGHT,
         borderRadius: DOCK_HEIGHT / 2,
         padding: 6,
@@ -95,9 +96,16 @@ export function DockGroup(props: { readonly choices: ReadonlyArray<DockChoice> }
           pressedRadius={12}
           hitSlop={{ top: 4, bottom: 4 }}
           onPress={choice.onPress}
+          style={{ flexShrink: 1 }}
           contentStyle={{ minHeight: 44, minWidth: 48, paddingHorizontal: 14 }}
         >
-          <PhoneText size={14.5} weight="semibold" inControl color={colors.text}>
+          <PhoneText
+            size={14.5}
+            weight="semibold"
+            inControl
+            color={colors.text}
+            style={{ textAlign: "center" }}
+          >
             {choice.label}
           </PhoneText>
         </PressMorph>
