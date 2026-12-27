@@ -1,3 +1,5 @@
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   finishOpenRouterSignIn,
@@ -31,6 +33,7 @@ export function OpenRouterSignIn({
   readonly onSignedIn: () => void;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -101,7 +104,10 @@ export function OpenRouterSignIn({
             autoCapitalize="none"
             autoCorrect={false}
             autoFocus
-            className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
+            className={cn(
+              "rounded-lg border border-border-subtle px-3 py-2 text-foreground",
+              phone && "min-h-12 bg-input",
+            )}
             value={code}
             onChangeText={setCode}
           />
@@ -134,11 +140,11 @@ export function OpenRouterSignIn({
       ) : null}
       {/* The key field below is the other way to set up OpenRouter. */}
       <View className="flex-row items-center gap-3">
-        <View className="h-px flex-1 bg-border-subtle" />
+        <View className={cn("h-px flex-1", phone ? "bg-border" : "bg-border-subtle")} />
         <Text textRole="footnote" className="text-foreground-muted">
           {gt`or paste an API key`}
         </Text>
-        <View className="h-px flex-1 bg-border-subtle" />
+        <View className={cn("h-px flex-1", phone ? "bg-border" : "bg-border-subtle")} />
       </View>
     </View>
   );

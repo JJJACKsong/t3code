@@ -126,7 +126,8 @@ export function phoneThemeVariables(
     "--color-glass-fallback": raised,
     "--color-sidebar-search": card,
     "--color-border": raised,
-    "--color-border-subtle": raised,
+    // Lines between rows. A phone tells them apart by the gap.
+    "--color-border-subtle": themeColorWithAlpha(raised, 0),
     "--color-separator": raised,
     "--color-subtle": themeColorWithAlpha(text, 0.07),
     "--color-subtle-strong": themeColorWithAlpha(text, 0.12),

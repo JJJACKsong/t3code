@@ -1,3 +1,5 @@
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
@@ -46,6 +48,7 @@ import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
 
 export function ReadAloudSection() {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
@@ -447,7 +450,10 @@ export function ReadAloudSection() {
               autoComplete="off"
               textContentType="none"
               importantForAutofill="no"
-              className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
+              className={cn(
+                "rounded-lg border border-border-subtle px-3 py-2 text-foreground",
+                phone && "min-h-12 bg-input",
+              )}
               value={key}
               onChangeText={setKey}
             />
@@ -620,7 +626,10 @@ export function ReadAloudSection() {
                     onChangeText={(voice) => change({ voice })}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
+                    className={cn(
+                      "rounded-lg border border-border-subtle px-3 py-2 text-foreground",
+                      phone && "min-h-12 bg-input",
+                    )}
                   />
                 </View>
                 <ListChoiceRow

@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { useGT } from "gt-react-native";
 import { Keyboard, Pressable, StyleSheet, View } from "react-native";
@@ -35,8 +36,11 @@ export function ThreadContextWindowPill(props: {
   const gt = useGT();
   const model = buildContextWindowPillModel(props.contextWindow);
   const subagentCount = props.subagentCount ?? 0;
+  const phone = useAndroidPhone();
 
-  const trackColor = resolvedColor(useResolveClassNames("text-border-subtle"));
+  const trackColor = resolvedColor(
+    useResolveClassNames(phone ? "text-border" : "text-border-subtle"),
+  );
   const normalColor = resolvedColor(useResolveClassNames("text-primary"));
   const warningColor = resolvedColor(useResolveClassNames("text-warning-foreground"));
   const errorColor = resolvedColor(useResolveClassNames("text-danger-foreground"));

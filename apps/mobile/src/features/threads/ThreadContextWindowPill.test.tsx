@@ -29,6 +29,8 @@ vi.mock("react-native-svg", () => ({
   Circle: () => createElement("circle"),
 }));
 
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
+
 vi.mock("uniwind", () => ({
   useResolveClassNames: () => ({ color: "#3b82f6" }),
 }));

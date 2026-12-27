@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
 }));
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
+
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => AsyncResult.success({ readAloud: mocks.settings }),
 }));
