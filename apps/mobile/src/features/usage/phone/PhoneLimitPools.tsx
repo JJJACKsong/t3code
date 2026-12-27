@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { nameProviderAccount } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import {
   displayLimitWindows,
@@ -26,7 +26,7 @@ import { SymbolView } from "../../../components/ui/AppSymbol";
 import type { MessageResolver } from "../../../i18n/messages";
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { usageLimitsShowUsedAtom } from "../../../state/preferences";
-import { accountName } from "../limitAccountName";
+import { providerAccountName } from "../limitAccountName";
 import { runsLow } from "./runsLow";
 
 const PACE = {
@@ -74,10 +74,10 @@ export function PhoneLimitPools(props: {
   return (
     <View style={{ gap: 10 }}>
       {props.pools.flatMap((pool) => {
-        const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-        const account = single && accountName(single, m);
-        const who = account && account !== provider ? `${provider} · ${account}` : provider;
+        const who = single
+          ? providerAccountName(single, m).name
+          : nameProviderAccount(pool.driver, undefined).name;
         return displayLimitWindows(pool).map((window) => {
           const details =
             pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
@@ -244,7 +244,8 @@ function AccountLine(props: {
   const gt = useGT();
   const m = useMessages();
   const { account } = props;
-  const name = accountName(account, m);
+  const title = providerAccountName(account, m);
+  const name = title.account ?? title.name;
   return (
     <PressMorph
       backgroundColor={themeColorWithAlpha(props.color, 0.07)}

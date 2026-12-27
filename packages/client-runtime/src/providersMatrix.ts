@@ -4,10 +4,7 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  defaultInstanceIdForDriver,
-  type ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isProviderAvailable,
   resolveEnvironmentMachineKind,
@@ -43,6 +40,7 @@ import { getProviderStatusKey } from "./providerStatus.ts";
 import {
   isProviderCheckPending,
   normalizeProviderAccentColor,
+  nameProviderAccount,
   resolveProviderInstanceDisplayName,
 } from "./state/providerInstanceDisplay.ts";
 
@@ -309,25 +307,12 @@ const instanceName = ({ instanceId, driver, explicitInstance }: ProviderInstance
  * "Claude" for a provider's only account, else "Claude · Work". The grid's column is narrow, so it
  * leads with the part that tells the accounts apart: `account`, with `provider` under it.
  */
-function accountName(
-  match: Match,
-  alone: boolean,
-): { readonly name: string; readonly account?: string; readonly provider?: string } {
+function accountName(match: Match, alone: boolean) {
   const { driver } = match.cells[0]!.instance;
   const names = match.cells.map(({ name }) => name);
-  if (driver === "acpRegistry") return { name: names[0]! };
-  const provider = resolveProviderInstanceDisplayName({
-    instanceId: defaultInstanceIdForDriver(driver),
-    driver,
-    displayName: undefined,
-  });
-  const own = alone ? undefined : names.find((name) => name !== provider);
-  if (own === undefined) return { name: provider };
-  if (!own.toLowerCase().startsWith(provider.toLowerCase())) {
-    return { name: `${provider} · ${own}`, account: own, provider };
-  }
-  const rest = /^[\s·:–—-]+(\S.*)$/u.exec(own.slice(provider.length))?.[1];
-  return rest === undefined ? { name: own } : { name: own, account: rest, provider };
+  if (driver === "acpRegistry") return nameProviderAccount(driver, names[0]);
+  const provider = nameProviderAccount(driver, undefined).name;
+  return nameProviderAccount(driver, alone ? undefined : names.find((name) => name !== provider));
 }
 
 /** Every account on the environments in scope: what needs you first, then the providers' order. */

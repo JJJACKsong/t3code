@@ -42,7 +42,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
-import { accountName, emailInitials } from "./limitAccountName";
+import { accountName, emailInitials, providerAccountName } from "./limitAccountName";
 import { PhoneLimitPools } from "./phone/PhoneLimitPools";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
@@ -835,6 +835,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
   const locale = useFormattingLocale();
   const phone = useAndroidPhone();
   return (
@@ -854,9 +855,11 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               <View className="flex-row items-center gap-2">
                 <ProviderIcon provider={account.driver} iconUrl={account.iconUrl} size={24} />
                 <Text className="flex-1 text-xl font-t3-bold text-foreground">
-                  {account.displayName ??
-                    providerClients.get(account.driver)?.label ??
-                    account.driver}
+                  {phone
+                    ? providerAccountName(account, m).name
+                    : (account.displayName ??
+                      providerClients.get(account.driver)?.label ??
+                      account.driver)}
                 </Text>
               </View>
               {account.email ? (
