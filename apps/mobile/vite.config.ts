@@ -65,6 +65,7 @@ const reactTests = [
   "src/features/threads/ThreadContextWindowPill.test.tsx",
   "src/features/threads/useThreadList.test.tsx",
   "src/features/threads/EnvironmentScopeBar.test.tsx",
+  "src/features/threads/phone/CompactContext.test.tsx",
   "src/features/usage/ThreadTokenAnalyticsScreen.test.tsx",
   "src/features/taskboard/TaskboardScreen.test.tsx",
   "src/features/taskboard/phone/useMarkDone.test.tsx",

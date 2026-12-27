@@ -77,6 +77,7 @@ vi.mock("../../components/ui/Button", () => ({
     ),
 }));
 
+vi.mock("../threads/phone/CompactContext", () => ({ CompactContext: () => null }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 
 vi.mock("../../components/ui/EmptyState", () => ({

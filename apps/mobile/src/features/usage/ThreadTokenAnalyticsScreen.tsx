@@ -1,5 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ThreadTokenAnalytics,
   ThreadTokenAggregateSummary,
@@ -9,7 +10,7 @@ import type {
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { msg, type Msg, useGT, useLocale, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -41,6 +42,7 @@ import {
 } from "./thread-token-analytics";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { CompactContext } from "../threads/phone/CompactContext";
 import {
   PROVIDER_LABEL,
   usageProviderDriver,
@@ -108,6 +110,8 @@ function HeroContextCard(props: {
   readonly summary: ThreadTokenAggregateSummary;
   readonly hasFocusedNode: boolean;
   readonly locale: string | undefined;
+  /** What the user can do about the context, below how full it is. */
+  readonly action: ReactNode;
 }) {
   const cardClass = useCardClass();
   const gt = useGT();
@@ -171,6 +175,7 @@ function HeroContextCard(props: {
               {gt`Showing peak recorded context from turns.`}
             </Text>
           ) : null}
+          {props.action}
         </View>
       ) : null}
 
@@ -525,6 +530,7 @@ function TurnBreakdownCard(props: {
 }
 
 function AnalyticsContentBody(props: {
+  readonly threadRef: ScopedThreadRef;
   readonly data: OrchestrationV2ThreadTokenAnalytics;
   readonly scope: ThreadTokenAnalyticsScope;
   readonly onSelectScope: (scope: ThreadTokenAnalyticsScope) => void;
@@ -537,6 +543,7 @@ function AnalyticsContentBody(props: {
   readonly locale: string | undefined;
 }) {
   const resolve = useMessages();
+  const phone = useAndroidPhone();
   const { data } = props;
   const hasSubagents = data.summary.subagentCount > 0;
   const effectiveScope: ThreadTokenAnalyticsScope = hasSubagents ? props.scope : "all";
@@ -608,6 +615,11 @@ function AnalyticsContentBody(props: {
         summary={summaryForCards}
         hasFocusedNode={effectiveFocusedNodeId !== null}
         locale={props.locale}
+        action={
+          phone && effectiveFocusedNodeId === null && effectiveScope !== "subagents" ? (
+            <CompactContext threadRef={props.threadRef} />
+          ) : null
+        }
       />
 
       <ModelBreakdownCard models={sortedModels} locale={props.locale} />
@@ -711,6 +723,7 @@ export function ThreadTokenAnalyticsScreen({
                 </View>
               ) : (
                 <AnalyticsContentBody
+                  threadRef={{ environmentId, threadId }}
                   data={query.data}
                   scope={scope}
                   onSelectScope={setScope}
