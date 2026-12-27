@@ -100,6 +100,8 @@ export interface NativeReviewDiffStyle {
   readonly fileHeaderCornerRadius?: number;
   readonly fileHeaderHorizontalPadding?: number;
   readonly fileHeaderPathRightPadding?: number;
+  /** Android only: a path that does not fit loses folders from its middle, not its end. */
+  readonly fileHeaderEllipsizesPath?: boolean;
   readonly fileHeaderCountColumnWidth?: number;
   readonly fileHeaderCountGap?: number;
   /** Family names as React Native takes them; a system family name selects the platform font. */
