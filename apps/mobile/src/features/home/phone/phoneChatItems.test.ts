@@ -112,6 +112,7 @@ function build(
     searchQuery: "",
     seatHitKeys: new Set(),
     now: at(9),
+    awayEnvironmentIds: new Set(),
     workspaces,
     names: {
       titleOf: (key) => key.toUpperCase(),
@@ -537,4 +538,23 @@ it("steps past a whole group, also when its first member is listed elsewhere", (
     [`${ENV}:two`]: { canMoveUp: true, canMoveDown: true },
     [`${ENV}:last`]: { canMoveUp: true, canMoveDown: false },
   });
+});
+
+it("tells what waits on a machine that is away from what can be answered now", () => {
+  const asking = { hasPendingApprovals: true } as const;
+  const threads = [
+    thread("here", asking),
+    thread("there", { ...asking, environmentId: OTHER }),
+    thread("idle", { environmentId: OTHER }),
+    thread("lead"),
+    thread("writer", asking),
+  ];
+  const away = (environmentId: EnvironmentId) =>
+    build(threads, { awayEnvironmentIds: new Set([environmentId]) }).items.flatMap((item) =>
+      "place" in item && item.place?.away ? [item.key] : [],
+    );
+  expect(away(OTHER)).toEqual([expect.stringContaining("there")]);
+  expect(away(ENV)).toEqual(
+    expect.arrayContaining([expect.stringContaining("here"), expect.stringContaining("covers")]),
+  );
 });

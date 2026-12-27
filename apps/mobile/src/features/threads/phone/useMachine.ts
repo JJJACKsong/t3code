@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { HomeEnvironmentLink } from "@t3tools/client-runtime/home-overview";
+import { homeEnvironmentLink } from "@t3tools/client-runtime/home-overview";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 
@@ -13,15 +13,14 @@ import {
 export function useMachine(environmentId: EnvironmentId) {
   const gt = useGT();
   const machine = useSavedRemoteConnection(environmentId)?.environmentLabel ?? gt`Unknown machine`;
-  const state = useRemoteEnvironmentRuntime(environmentId)?.connectionState;
+  const runtime = useRemoteEnvironmentRuntime(environmentId);
+  const state = runtime?.connectionState;
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
-  const link: HomeEnvironmentLink =
-    state === "connected"
-      ? unconfirmed
-        ? "syncing"
-        : "live"
-      : state === "connecting" || state === "reconnecting"
-        ? "syncing"
-        : "offline";
+  const link = homeEnvironmentLink({
+    connected: state === "connected",
+    connecting: state === "connecting" || state === "reconnecting",
+    failed: (runtime?.connectionError ?? null) !== null,
+    current: !unconfirmed,
+  });
   return { environmentId, machine, link };
 }

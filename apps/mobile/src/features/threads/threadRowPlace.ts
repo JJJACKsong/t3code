@@ -8,6 +8,8 @@ export interface ThreadRowPlace {
   readonly underHeading: boolean;
   /** Listed with what waits for the user. */
   readonly waits: boolean;
+  /** It waits on a machine that cannot be reached, so it cannot be answered now. */
+  readonly away: boolean;
 }
 
 export function threadRowPlacesAreEqual(
@@ -22,7 +24,8 @@ export function threadRowPlacesAreEqual(
       a.workspaceTitle === b.workspaceTitle &&
       a.machine === b.machine &&
       a.underHeading === b.underHeading &&
-      a.waits === b.waits)
+      a.waits === b.waits &&
+      a.away === b.away)
   );
 }
 

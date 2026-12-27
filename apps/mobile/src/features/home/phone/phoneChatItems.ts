@@ -1,3 +1,4 @@
+import { seatNeedsUser } from "@t3tools/client-runtime/home-overview";
 import { filterRoomCards, roomCardSeats, type RoomCard } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadGroupPullRequestCount } from "@t3tools/client-runtime/state/thread-groups";
@@ -136,6 +137,7 @@ export interface PhoneChatInput extends HomeListContext {
   readonly baseItems: ReadonlyArray<ThreadListRowItem>;
   readonly standaloneThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly pinnedMoves: Omit<Parameters<typeof computeThreadMoveAvailability>[0], "listed">;
+  readonly awayEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly workspaces: Workspaces;
   readonly names: WorkspaceNames;
   /** The order to keep while someone looks at the list, or null to sort afresh. */
@@ -166,6 +168,16 @@ export function buildPhoneChatItems(
     queuedThreadKeys: input.queuedThreadKeys,
     timeLabel: createThreadListTimeLabelResolver(resolve),
   };
+  /** A room waits through its members, who can be on other machines than the room. */
+  const isAway = (row: FramedItem, environmentId: EnvironmentId) => {
+    const asking =
+      row.type === "home-room"
+        ? roomCardSeats(row.card).filter((seat) => seatNeedsUser(seat, input.now))
+        : [];
+    return asking.length > 0
+      ? asking.every((seat) => input.awayEnvironmentIds.has(seat.environmentId))
+      : input.awayEnvironmentIds.has(environmentId);
+  };
   const placed = (
     row: FramedItem,
     at: { readonly workspaceKey: string; readonly environmentId: EnvironmentId },
@@ -178,6 +190,7 @@ export function buildPhoneChatItems(
       machine: names.machineOf(at.workspaceKey, at.environmentId),
       underHeading,
       waits,
+      away: waits && isAway(row, at.environmentId),
     },
   });
   const belongs = (work: Pick<EnvironmentThreadShell, "environmentId" | "projectId">) => ({

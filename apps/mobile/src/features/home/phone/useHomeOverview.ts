@@ -32,6 +32,21 @@ const homeEnvironmentsAtom = Atom.make((get): ReadonlyArray<HomeEnvironment> =>
     })),
 ).pipe(Atom.withLabel("mobile:home-environments"));
 
+/** The machines that cannot be reached, a new set only when it is other machines. */
+export const awayEnvironmentIdsAtom = Atom.make(
+  (get): ReadonlySet<EnvironmentId> =>
+    new Set(
+      get(homeEnvironmentsAtom).flatMap(({ environmentId, link }) =>
+        link === "offline" ? [environmentId] : [],
+      ),
+    ),
+).pipe(
+  Atom.withEquality<ReadonlySet<EnvironmentId>>(
+    (a, b) => a.size === b.size && [...a].every((environmentId) => b.has(environmentId)),
+  ),
+  Atom.withLabel("mobile:away-environments"),
+);
+
 const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
 
 /** What waits, runs and finished, from the live rows of every machine. */

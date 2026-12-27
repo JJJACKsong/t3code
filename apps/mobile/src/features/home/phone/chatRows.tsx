@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { ProjectFavicon } from "../../../components/ProjectFavicon";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -41,6 +42,7 @@ import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import type { ThreadRowFace, ThreadRowFaceContentProps } from "../../threads/thread-list-items";
 import type { ThreadListCardGroupPosition } from "../../threads/thread-list-row-appearance";
 import { threadRowOverline, type ThreadRowPlace } from "../../threads/threadRowPlace";
+import { awayEnvironmentIdsAtom } from "./useHomeOverview";
 import type { HomeWorkspaceHeadingItem, HomeWorkspaceMoreItem } from "../homeGroupFirstList";
 
 const ROW_ICON = 36;
@@ -59,9 +61,13 @@ const FRAMES: Readonly<Record<ThreadListCardGroupPosition, ViewStyle>> = {
   last: frame(false, true),
 };
 
-function WaitingTag() {
+/** What waits stands out in the accent color, for as long as it can be answered. */
+const standsOut = (place: ThreadRowPlace | undefined) => place?.waits === true && !place.away;
+
+function WaitingTag(props: { readonly away: boolean }) {
   const gt = useGT();
   const colors = usePhoneColors();
+  const { away } = props;
   return (
     <View
       style={{
@@ -69,10 +75,15 @@ function WaitingTag() {
         borderRadius: 10,
         paddingHorizontal: 10,
         paddingVertical: 4,
-        backgroundColor: colors.primary,
+        backgroundColor: away ? colors.raised : colors.primary,
       }}
     >
-      <PhoneText size={13} weight="bold" inControl color={colors.onPrimary}>
+      <PhoneText
+        size={13}
+        weight="bold"
+        inControl
+        color={away ? colors.textMuted : colors.onPrimary}
+      >
         {gt({ context: "tag on a conversation that waits for the user" })`Needs you`}
       </PhoneText>
     </View>
@@ -97,8 +108,9 @@ function ChatLine(props: {
   const { place } = props;
   const waits = place?.waits === true;
   const overline = threadRowOverline(place);
-  const color = waits ? colors.onAccent : colors.text;
-  const mutedColor = waits ? themeColorWithAlpha(colors.onAccent, 0.85) : colors.textMuted;
+  const accented = standsOut(place);
+  const color = accented ? colors.onAccent : colors.text;
+  const mutedColor = accented ? themeColorWithAlpha(colors.onAccent, 0.85) : colors.textMuted;
   return (
     <View
       style={{
@@ -133,7 +145,7 @@ function ChatLine(props: {
         />
       </View>
       {waits ? (
-        <WaitingTag />
+        <WaitingTag away={place.away} />
       ) : (
         <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
           {props.progressKey != null ? (
@@ -244,6 +256,7 @@ const FolderRow: ThreadRowFace["Folder"] = memo(function FolderRow(props) {
   const colors = usePhoneColors();
   const { folder } = props;
   const { project, statusDot } = folder;
+  const away = useAtomValue(awayEnvironmentIdsAtom, (ids) => ids.has(project.environmentId));
   const status =
     statusDot === "attention"
       ? gt({ context: "tag on a conversation that waits for the user" })`Needs you`
@@ -284,7 +297,14 @@ const FolderRow: ThreadRowFace["Folder"] = memo(function FolderRow(props) {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[project.title, status, ...holds].filter(Boolean).join(", ")}
+        accessibilityLabel={[
+          project.title,
+          status,
+          statusDot === "attention" && away ? gt`Not connected` : null,
+          ...holds,
+        ]
+          .filter(Boolean)
+          .join(", ")}
         accessibilityState={{ expanded: folder.expanded, disabled: props.disabled }}
         android_ripple={{ color: `${colors.text}22` }}
         disabled={props.disabled}
@@ -321,7 +341,7 @@ const FolderRow: ThreadRowFace["Folder"] = memo(function FolderRow(props) {
             mutedColor={colors.textMuted}
           />
         </View>
-        {statusDot === "attention" ? <WaitingTag /> : null}
+        {statusDot === "attention" ? <WaitingTag away={away} /> : null}
         <FoldChevron open={folder.expanded} />
       </Pressable>
       <View style={{ paddingHorizontal: 6 }}>
@@ -584,7 +604,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
       testID={`home-room-card-${card.key}`}
       style={[
         FRAMES[props.cardGroupPosition],
-        { backgroundColor: waits ? colors.accent : colors.card },
+        { backgroundColor: standsOut(props.place) ? colors.accent : colors.card },
       ]}
     >
       <Menu
@@ -601,6 +621,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
             waits
               ? gt({ context: "tag on a conversation that waits for the user" })`Needs you`
               : "",
+            props.place?.away ? gt`Not connected` : "",
             detail,
             time,
           ]
@@ -643,11 +664,12 @@ export const ChatSeatRow = memo(function ChatSeatRow(props: {
     <View
       style={[
         FRAMES[props.cardGroupPosition],
-        { backgroundColor: props.place?.waits ? colors.accent : colors.card },
+        { backgroundColor: standsOut(props.place) ? colors.accent : colors.card },
       ]}
     >
       <Pressable
         accessibilityRole="button"
+        accessibilityHint={props.place?.away ? gt`Not connected` : undefined}
         android_ripple={{ color: `${colors.text}22` }}
         onPress={() => props.onOpenSeat(props.seat)}
       >

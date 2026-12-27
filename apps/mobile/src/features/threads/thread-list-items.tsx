@@ -1908,7 +1908,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     cardGroupPosition: props.cardGroupPosition,
   });
   const Face = props.face;
-  const faceColor = props.place?.waits ? Face?.waitingBackgroundColor : Face?.backgroundColor;
+  const faceColor =
+    props.place?.waits && !props.place.away ? Face?.waitingBackgroundColor : Face?.backgroundColor;
 
   const swipeContainerStyle = Face
     ? Face.frame[props.cardGroupPosition ?? "solo"]
@@ -1987,6 +1988,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowAccessibilityLabel = [
     threadRowOverline(props.place),
     baseAccessibilityLabel,
+    props.place?.away ? gt`Not connected` : null,
     hostPressure?.title,
   ]
     .filter(Boolean)

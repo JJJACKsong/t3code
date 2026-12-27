@@ -44,6 +44,7 @@ import {
 import { slideIn } from "../../../components/phone/motion";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { buildPhoneChatItems, type PhoneChatItems } from "./phoneChatItems";
+import { awayEnvironmentIdsAtom } from "./useHomeOverview";
 import { useHeldWhileTouched } from "./useHeldWhileTouched";
 import { useWorkspaceActions } from "./useWorkspaceActions";
 
@@ -95,6 +96,7 @@ export function ChatsPage(props: {
   });
   const { baseThreadListItems, olderSettledFailed, olderSettledShelf, threadListLayout } = data;
   const workspaces = useAtomValue(workspacesAtom);
+  const awayEnvironmentIds = useAtomValue(awayEnvironmentIdsAtom);
   const environmentId = list.selectedEnvironmentId;
   const listKey = `${environmentId ?? "all"}:${searching ? "search" : "list"}`;
   // Coming back to the page or pulling it down sorts the list afresh; in between it stays put.
@@ -148,6 +150,7 @@ export function ChatsPage(props: {
             showRoomSeats: data.showRoomSeats,
             standaloneThreads: data.standaloneThreads,
             pinnedMoves: data.pinnedMoves,
+            awayEnvironmentIds,
             workspaces,
             names,
             keptOrder,
@@ -157,6 +160,7 @@ export function ChatsPage(props: {
           m,
         );
   }, [
+    awayEnvironmentIds,
     baseThreadListItems,
     data.chatWorkspaceOpenByKey,
     data.loaded,
