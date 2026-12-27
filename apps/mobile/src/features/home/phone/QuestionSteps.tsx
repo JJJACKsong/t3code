@@ -198,7 +198,7 @@ export function QuestionSteps(props: {
         ) : null}
         {request.question.dismissible ? (
           <CardButton
-            label={labels.no}
+            label={gt({ context: "button, dismisses the agent's question" })`Not now`}
             disabled={props.disabled}
             onPress={() => void answers.dismiss(entry, request)}
           />

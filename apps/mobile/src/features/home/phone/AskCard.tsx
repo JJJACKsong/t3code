@@ -455,7 +455,13 @@ function Approval(props: AnswerProps<ApprovalRequest>) {
   const reply =
     inThread && request.child === null && choices.decline === null ? null : (
       <CardButton
-        label={takesReply && !choices.takesFeedback ? labels.refuseAndTell : labels.reply}
+        label={
+          takesReply
+            ? choices.takesFeedback
+              ? labels.reply
+              : labels.refuseAndTell
+            : gt({ context: "button, opens the conversation to reply" })`Reply`
+        }
         disabled={takesReply && disabled}
         onPress={() => (takesReply ? props.onReply({ entry, request }) : props.onOpen())}
       />
