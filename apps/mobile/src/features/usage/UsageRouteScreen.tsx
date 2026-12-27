@@ -298,7 +298,11 @@ function UsageScreen(props: {
     })),
   };
   const filterMenu = {
-    title: showingLimits ? gt`Filter usage environments` : gt`Filters`,
+    title: !showingLimits
+      ? gt`Filters`
+      : phone
+        ? gt`Filter usage by machine`
+        : gt`Filter usage environments`,
     icon:
       selectedEnvironmentIds === null && (showingLimits || hiddenProviders.size === 0)
         ? ("line.3.horizontal.decrease" as const)
@@ -306,7 +310,7 @@ function UsageScreen(props: {
     items: [
       {
         id: "all",
-        title: gt`All environments`,
+        title: phone ? gt`All machines` : gt`All environments`,
         selected: selectedEnvironmentIds === null,
         onPress: () => setSelectedEnvironmentIds(null),
       },

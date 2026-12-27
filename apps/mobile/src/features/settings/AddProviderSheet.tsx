@@ -70,6 +70,7 @@ import { MatrixListRow } from "./components/EnvironmentMatrix";
 import { ProviderConfigSections } from "./ProviderFields";
 import { ProviderVariableSections, SecretValueSections } from "./ProviderSecretSheets";
 import { ProviderAccount } from "./ProviderAccount";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { AccentSwatches } from "./SettingsProviderRouteScreen";
 
 type Step = "environments" | "agent" | "details" | "sign-in";
@@ -550,6 +551,7 @@ function EnvironmentChoices(props: {
   readonly form: NewProviderForm;
   readonly onChange: UpdateForm;
 }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const m = useMessages();
   const { view, form, onChange } = props;
@@ -559,7 +561,7 @@ function EnvironmentChoices(props: {
   return (
     <ListSection
       separated
-      title={gt`Environments`}
+      title={phone ? gt`Machines` : gt`Environments`}
       problem={environmentFormProblem(targets, form.attempted && !saving, m)}
       footer={fixedNote === null ? undefined : m(fixedNote)}
     >

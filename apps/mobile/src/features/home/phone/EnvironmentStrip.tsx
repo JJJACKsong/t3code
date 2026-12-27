@@ -55,7 +55,7 @@ export function EnvironmentStrip(props: {
       horizontal
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
-      accessibilityLabel={gt`Environments`}
+      accessibilityLabel={gt`Machines`}
       style={{ flexGrow: 0 }}
       contentContainerStyle={{ gap: 6, paddingHorizontal: 16, paddingBottom: 8 }}
     >

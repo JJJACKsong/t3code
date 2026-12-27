@@ -41,6 +41,7 @@ import {
   canUpdateEnvironmentProvider,
   supportsEnvironmentUpdate,
 } from "./environment-maintenance";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { environmentReleaseCheckAtom, releaseCheckValue } from "./environmentUpdateCheck";
 
 export function SettingsEnvironmentDetailRouteScreen({
@@ -58,6 +59,7 @@ export function SettingsEnvironmentDetailRouteScreen({
 
 function EnvironmentDetail({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const messages = useMessages();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
@@ -142,7 +144,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     Dialog.alert(
       environment
         ? gt`Update ${{ environment: environment.environmentLabel }}?`
-        : gt`Update environment?`,
+        : phone
+          ? gt`Update machine?`
+          : gt`Update environment?`,
       capabilities.serverSelfUpdate === "desktop-managed"
         ? gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
         : gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
@@ -206,7 +210,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   }
 
   return (
-    <SettingsScreen title={environment?.environmentLabel ?? gt`Environment`}>
+    <SettingsScreen
+      title={environment?.environmentLabel ?? (phone ? gt`Machine` : gt`Environment`)}
+    >
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
@@ -215,7 +221,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       >
         {!environment ? (
           <Text className="text-base text-foreground-muted">
-            <T>This environment is no longer saved on this device.</T>
+            {phone ? (
+              <T>This machine is no longer saved on this device.</T>
+            ) : (
+              <T>This environment is no longer saved on this device.</T>
+            )}
           </Text>
         ) : (
           <>
@@ -233,7 +243,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               <SettingsSwitchRow
                 icon="pin"
                 label={gt({ context: "verb, keep the environment at the top" })`Pin`}
-                subtitle={gt`Pinned environments come first in environment pickers.`}
+                subtitle={
+                  phone
+                    ? gt`Pinned machines come first where you choose one.`
+                    : gt`Pinned environments come first in environment pickers.`
+                }
                 value={environment.isPinned}
                 onValueChange={(pinned) =>
                   void connections.onSetEnvironmentPinned(environmentId, pinned)
@@ -262,7 +276,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               />
             ) : !connected ? (
               <Text className="px-2 text-sm text-foreground-muted">
-                <T>Connect this environment to manage it.</T>
+                {phone ? (
+                  <T>Connect this machine to manage it.</T>
+                ) : (
+                  <T>Connect this environment to manage it.</T>
+                )}
               </Text>
             ) : !allowed ? (
               <Text className="px-2 text-sm text-foreground-muted">
@@ -276,7 +294,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       },
                       messages,
                     )
-                  : gt`This connection does not have permission to manage the environment.`}
+                  : phone
+                    ? gt`This phone does not have permission to manage the machine.`
+                    : gt`This connection does not have permission to manage the environment.`}
               </Text>
             ) : null}
             {error ? (

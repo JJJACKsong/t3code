@@ -20,6 +20,7 @@ import { MatrixListRow } from "./components/EnvironmentMatrix";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useProviderAccounts } from "./providers";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { pushSettingsPage } from "./settings-navigation";
 
 /** One provider account on several environments: how it is doing on each, and its settings there. */
@@ -61,6 +62,7 @@ function AccountEnvironments(props: {
   readonly row: ProviderAccountRow;
   readonly environments: ReadonlyArray<ProvidersEnvironment>;
 }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
@@ -69,7 +71,7 @@ function AccountEnvironments(props: {
   return (
     <SettingsSection
       separated
-      title={gt`Environments`}
+      title={phone ? gt`Machines` : gt`Environments`}
       {...(readOnly === undefined ? {} : { footer: m(readOnly) })}
     >
       {sortMatrixEnvironments(row, environments).map((environment) => {

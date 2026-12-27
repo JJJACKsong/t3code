@@ -25,6 +25,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { connectionStatusLabel } from "./environmentStatusText";
 
 export function ConnectionEnvironmentRow(props: {
@@ -44,6 +45,7 @@ export function ConnectionEnvironmentRow(props: {
   ) => Promise<AtomCommandResult<unknown, unknown>>;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const m = useMessages();
   const [localUrl, setLocalUrl] = useState(props.environment.displayUrl);
   const url = props.draftUrl ?? localUrl;
@@ -267,14 +269,14 @@ export function ConnectionEnvironmentRow(props: {
                 </View>
               )}
               <IconButton
-                accessibilityLabel={gt`Reconnect environment`}
+                accessibilityLabel={phone ? gt`Reconnect machine` : gt`Reconnect environment`}
                 icon="arrow.clockwise"
                 variant="tonal"
                 disabled={!enabled}
                 onPress={() => props.onReconnect(props.environment.environmentId)}
               />
               <IconButton
-                accessibilityLabel={gt`Remove environment`}
+                accessibilityLabel={phone ? gt`Remove machine` : gt`Remove environment`}
                 icon="trash"
                 variant="danger"
                 onPress={() => props.onRemove(props.environment.environmentId)}

@@ -531,7 +531,7 @@ export function NewTaskDraftScreen(props: {
   const selectedEnvironmentLabel =
     flow.environments.find(
       (environment) => environment.environmentId === flow.selectedEnvironmentId,
-    )?.environmentLabel ?? gt`Environment`;
+    )?.environmentLabel ?? (phone ? gt`Machine` : gt`Environment`);
   const availableCurrentBranchName =
     flow.availableBranches.find((branch) => branch.current)?.name ??
     flow.availableBranches.find((branch) => branch.isDefault)?.name ??
@@ -969,6 +969,11 @@ export function NewTaskDraftScreen(props: {
                 <T>
                   Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
                   model available. Install or sign in to a provider there to choose one.
+                </T>
+              ) : phone ? (
+                <T>
+                  Your draft is saved on this device. Connect to a machine to choose its first
+                  model.
                 </T>
               ) : (
                 <T>

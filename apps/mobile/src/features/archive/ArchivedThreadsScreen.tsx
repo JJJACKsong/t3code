@@ -66,6 +66,7 @@ function ArchivedThreadsHeader(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const { width } = useWindowDimensions();
   const hasCustomFilter = props.selectedEnvironmentId !== null || props.sortOrder !== "newest";
   return (
@@ -89,11 +90,11 @@ function ArchivedThreadsHeader(props: {
           items: [
             {
               id: "environment",
-              title: gt({ context: "filter menu heading" })`Environment`,
+              title: phone ? gt`Machine` : gt({ context: "filter menu heading" })`Environment`,
               items: [
                 {
                   id: "all-environments",
-                  title: gt`All environments`,
+                  title: phone ? gt`All machines` : gt`All environments`,
                   selected: props.selectedEnvironmentId === null,
                   onPress: () => props.onEnvironmentChange(null),
                 },
@@ -525,13 +526,15 @@ export function ArchivedThreadsScreen(props: {
       <EmptyState
         detail={
           isFiltered
-            ? gt`Try another search or environment.`
+            ? phone
+              ? gt`Try another search or machine.`
+              : gt`Try another search or environment.`
             : gt`Threads you archive will appear here.`
         }
         title={isFiltered ? gt`No matching threads` : gt`No archived threads`}
       />
     );
-  }, [gt, isFiltered, isInitialLoad]);
+  }, [gt, isFiltered, isInitialLoad, phone]);
 
   return (
     // Without this native container, formSheet resizing mistakes the background for a header and collapses the list.

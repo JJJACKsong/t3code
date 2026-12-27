@@ -95,6 +95,7 @@ function PairingForm({
   account,
 }: PairingFormProps & { readonly account?: "loading" | "signed-in" | "signed-out" }) {
   const m = useMessages();
+  const phone = useAndroidPhone();
   const gt = useGT();
   const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
     useRemoteConnections();
@@ -229,6 +230,7 @@ function PairingForm({
     }
   };
 
+  const addLabel = phone ? gt`Add machine` : gt`Add environment`;
   const signIn = showSignIn ? (
     <View className="gap-2">
       <Button
@@ -246,12 +248,12 @@ function PairingForm({
 
   return (
     <SettingsScreen
-      title={linked ? gt`Connect to ${{ environment: linked.label }}` : gt`Add environment`}
+      title={linked ? gt`Connect to ${{ environment: linked.label }}` : addLabel}
       actions={[
         {
           accessibilityLabel: connecting
             ? gt({ context: "connection status" })`Connecting`
-            : gt`Add environment`,
+            : addLabel,
           loading: connecting,
           icon: "checkmark",
           tintColor: headerIconColor,

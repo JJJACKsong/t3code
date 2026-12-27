@@ -62,8 +62,8 @@ export function DraftChips(props: {
           tail={machine.connected ? undefined : gt`Not connected`}
           accessibilityLabel={
             machine.connected
-              ? gt`Choose environment, ${{ label: machine.name }}, Connected`
-              : gt`Choose environment, ${{ label: machine.name }}, Offline`
+              ? gt`Choose machine, ${{ label: machine.name }}, Connected`
+              : gt`Choose machine, ${{ label: machine.name }}, Offline`
           }
           disabled={disabled}
           onPress={machine.onPress}

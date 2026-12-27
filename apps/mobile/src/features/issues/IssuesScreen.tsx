@@ -225,6 +225,10 @@ export function IssuesScreen(
           (candidate) =>
             candidate.environmentId === project.environmentId && candidate.id === project.projectId,
         );
+  const offlineTitle = phone ? gt`Machine offline` : gt`Environment offline`;
+  const hereDetail = phone
+    ? gt`Issues from the projects on your machines appear here.`
+    : gt`Issues from your environments' projects appear here.`;
   const notices = [
     // An environment that failed while another answered: its issues are missing from the rows.
     ...(entries.length > 0 && list.error ? [list.error] : []),
@@ -668,28 +672,34 @@ export function IssuesScreen(
                       ? gt`No results`
                       : gt`No matching issues`
                     : scopedCapable.length > 0
-                      ? gt`Environment offline`
+                      ? offlineTitle
                       : project !== null && connected.length > 0
                         ? gt`No matching issues`
                         : capable.length > 0
-                          ? gt`Environment offline`
+                          ? offlineTitle
                           : environments.length > 0
                             ? gt`Issues unavailable`
-                            : gt`Connect an environment`
+                            : phone
+                              ? gt`Connect a machine`
+                              : gt`Connect an environment`
               }
               detail={
                 list.error ??
                 (scopedConnected.length > 0
-                  ? gt`Issues from your environments' projects appear here.`
+                  ? hereDetail
                   : scopedCapable.length > 0
                     ? gt`Reconnect to load issues.`
                     : project !== null && connected.length > 0
-                      ? gt`Issues from your environments' projects appear here.`
+                      ? hereDetail
                       : capable.length > 0
                         ? gt`Reconnect to load issues.`
                         : environments.length > 0
-                          ? gt`Update the environment's T3 Code server to browse issues.`
-                          : gt`Add an environment in Settings to browse its issues.`)
+                          ? phone
+                            ? gt`Update T3 Code on the machine to see its issues.`
+                            : gt`Update the environment's T3 Code server to browse issues.`
+                          : phone
+                            ? gt`Add a machine to see its issues.`
+                            : gt`Add an environment in Settings to browse its issues.`)
               }
               failed={list.error !== null}
               unreachable={scopedConnected.length === 0}

@@ -208,6 +208,7 @@ function PickerHeading(props: { readonly title: string }) {
 }
 
 export function NewTaskEnvironmentPickerRouteScreen() {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const flow = useNewTaskFlow();
   const { onSetEnvironmentPinned } = useRemoteConnections();
@@ -246,7 +247,11 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   );
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
-      <AppBar title={gt`Environment`} hideBottomBorder onBack={() => navigation.goBack()} />
+      <AppBar
+        title={phone ? gt`Machine` : gt`Environment`}
+        hideBottomBorder
+        onBack={() => navigation.goBack()}
+      />
       <ScreenContent>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"

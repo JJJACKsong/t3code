@@ -9,6 +9,7 @@ import { relayEnvironmentDiscovery } from "../../state/relay";
 import { deriveHomeEmptyState } from "./home-empty-state";
 import type { HomeView } from "./homeGroupFirstList";
 import type { HomeListSource } from "./useHomeListSource";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import type { HomeThreadData } from "./useHomeThreadData";
 
 /** Shown while no machine has a thread, room or project to list. */
@@ -18,6 +19,7 @@ export function HomeCatalogEmpty(props: {
   readonly prominentAction?: boolean;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const m = useMessages();
   const { list } = props;
   const discovering = useAtomValue(
@@ -29,20 +31,18 @@ export function HomeCatalogEmpty(props: {
     list.projects.length,
     m,
   );
+  const unknown = phone && !emptyState.loading && !list.catalogState.hasConnections;
+  const addLabel = phone ? gt`Add machine` : gt`Add environment`;
   return (
     <>
       <EmptyState
-        title={emptyState.title}
-        detail={emptyState.detail}
-        actionLabel={emptyState.showsAddEnvironment ? gt`Add environment` : undefined}
+        title={unknown ? gt`No machine yet` : emptyState.title}
+        detail={unknown ? gt`Connect one to see its work here.` : emptyState.detail}
+        actionLabel={emptyState.showsAddEnvironment ? addLabel : undefined}
         onAction={emptyState.showsAddEnvironment ? list.addConnection : undefined}
         action={
           props.prominentAction && emptyState.showsAddEnvironment ? (
-            <FloatingActionButton
-              label={gt`Add environment`}
-              icon="plus"
-              onPress={list.addConnection}
-            />
+            <FloatingActionButton label={addLabel} icon="plus" onPress={list.addConnection} />
           ) : undefined
         }
         variant="plain"
@@ -64,6 +64,7 @@ export function HomeListEmpty(props: {
   readonly variant?: "plain" | undefined;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const { data, list, variant, view } = props;
   const { activeProjectScope, threadSearch } = data;
   const query = list.searchQuery;
@@ -112,7 +113,11 @@ export function HomeListEmpty(props: {
     <EmptyState
       variant={variant}
       title={gt`No threads in ${{ name: environment }}`}
-      detail={gt`Choose another environment or create a new task.`}
+      detail={
+        phone
+          ? gt`Choose another machine or create a new task.`
+          : gt`Choose another environment or create a new task.`
+      }
     />
   ) : (
     <EmptyState

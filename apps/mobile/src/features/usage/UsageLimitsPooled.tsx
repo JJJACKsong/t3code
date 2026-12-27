@@ -594,8 +594,12 @@ export function UsageLimitsSection({
     quotaSources.length === 0;
   const nothingText =
     selected.size === 0
-      ? gt`Select an environment to see limits.`
-      : gt`No provider on the selected environments reports subscription limits.`;
+      ? phone
+        ? gt`Select a machine to see limits.`
+        : gt`Select an environment to see limits.`
+      : phone
+        ? gt`No provider on the selected machines reports subscription limits.`
+        : gt`No provider on the selected environments reports subscription limits.`;
   return (
     <View className={phone ? "gap-2.5" : "gap-4"}>
       {!nothing ? null : phone ? (

@@ -55,6 +55,7 @@ import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
 import { useAddedServerSignIn } from "./SettingsToolsRouteScreen";
 import { runToolWrite, toolCommands, useTools } from "./tools";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { UnreadToolsSection } from "./UnreadToolsSection";
 
 /** One MCP server: how each environment runs it, and what can be done with it there. */
@@ -134,6 +135,7 @@ function ServerSections(props: {
   readonly onOpenServer: (key: string) => void;
   readonly onRemoved: () => void;
 }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const m = useMessages();
   const openDetail = useOpenWorkspaceDetail();
@@ -299,7 +301,7 @@ function ServerSections(props: {
       ) : null}
       <SettingsSection
         separated
-        {...(single ? {} : { title: gt`Environments` })}
+        {...(single ? {} : { title: phone ? gt`Machines` : gt`Environments` })}
         {...(environmentsFooter.length > 0 ? { footer: environmentsFooter.join("\n") } : {})}
       >
         {shownEnvironments.flatMap((environment) => {

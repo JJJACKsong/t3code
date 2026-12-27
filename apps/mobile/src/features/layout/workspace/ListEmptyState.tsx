@@ -36,7 +36,7 @@ export function ListEmptyState(props: {
       <EmptyState
         {...words}
         icon="desktopcomputer"
-        actionLabel={gt`Environments`}
+        actionLabel={gt`All machines`}
         onAction={() => openSettings(navigation, "SettingsEnvironments")}
       />
     );

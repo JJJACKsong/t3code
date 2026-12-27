@@ -7,6 +7,7 @@ import { View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useConnectionsReady } from "../../state/workspace";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { ConnectionEnvironmentRow } from "./ConnectionEnvironmentRow";
 
 type EnvironmentRowProps = ComponentProps<typeof ConnectionEnvironmentRow>;
@@ -33,6 +34,7 @@ export function LocalEnvironmentList({
   readonly draftUrls?: Readonly<Partial<Record<EnvironmentId, string>>>;
 }) {
   const ready = useConnectionsReady();
+  const phone = useAndroidPhone();
   if (environments.length === 0) {
     if (!ready) return null;
     return (
@@ -49,7 +51,7 @@ export function LocalEnvironmentList({
           />
         </View>
         <Text className="text-center text-sm leading-normal text-foreground-muted">
-          <T>No environments connected yet.</T>
+          {phone ? <T>No machine yet</T> : <T>No environments connected yet.</T>}
           {"\n"}
           <T>
             Tap <Text className="font-t3-bold text-foreground">+</Text> to add one.

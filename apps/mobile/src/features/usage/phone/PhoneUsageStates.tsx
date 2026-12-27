@@ -74,8 +74,8 @@ export function PhoneNoUsage(props: {
           props.onShowAll
             ? gt`No activity matches these filters.`
             : props.connected
-              ? gt`Select an environment to see usage.`
-              : gt`Connect an environment to see usage.`
+              ? gt`Select a machine to see usage.`
+              : gt`Connect a machine to see usage.`
         }
         {...(props.onShowAll
           ? { actionLabel: gt`Show all providers`, onAction: props.onShowAll }

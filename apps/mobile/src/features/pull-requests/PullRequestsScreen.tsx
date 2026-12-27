@@ -500,20 +500,28 @@ export function PullRequestsScreen(
                 result.error
                   ? gt`Couldn't load pull requests`
                   : targets.length && connectedTargets.length === 0
-                    ? gt`Environment offline`
+                    ? phone
+                      ? gt`Machine offline`
+                      : gt`Environment offline`
                     : targets.length
                       ? query
                         ? gt`No results`
                         : gt`No matching pull requests`
-                      : gt`Connect an environment`
+                      : phone
+                        ? gt`Connect a machine`
+                        : gt`Connect an environment`
               }
               detail={
                 result.error ??
                 (targets.length && connectedTargets.length === 0
                   ? gt`Reconnect to load pull requests that aren't saved on this device.`
                   : targets.length
-                    ? gt`Pull requests from the selected environments' projects appear here.`
-                    : gt`Add an environment in Settings to browse its pull requests.`)
+                    ? phone
+                      ? gt`Pull requests from the projects on the selected machines appear here.`
+                      : gt`Pull requests from the selected environments' projects appear here.`
+                    : phone
+                      ? gt`Add a machine to see its pull requests.`
+                      : gt`Add an environment in Settings to browse its pull requests.`)
               }
               failed={result.error !== null}
               unreachable={connectedTargets.length === 0}

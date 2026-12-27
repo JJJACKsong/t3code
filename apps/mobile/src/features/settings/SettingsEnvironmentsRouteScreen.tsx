@@ -117,7 +117,7 @@ export function SettingsEnvironmentsRouteScreen() {
       refresh={
         relaySession
           ? {
-              accessibilityLabel: gt`Refresh cloud environments`,
+              accessibilityLabel: phone ? gt`Refresh machines` : gt`Refresh cloud environments`,
               disabled: isRefreshingCloud,
               onPress: () => void refreshCloudEnvironments(),
             }
@@ -125,7 +125,7 @@ export function SettingsEnvironmentsRouteScreen() {
       }
       actions={[
         {
-          accessibilityLabel: gt`Add environment`,
+          accessibilityLabel: phone ? gt`Add machine` : gt`Add environment`,
           icon: "plus",
           tintColor: headerIconColor,
           onPress: () => navigation.navigate("SettingsEnvironmentNew"),
@@ -192,7 +192,11 @@ export function SettingsEnvironmentsRouteScreen() {
           >
             {pinnedEnvironments.length > 0 ? (
               <GroupHeading>
-                {gt({ context: "section heading for unpinned environments" })`Other environments`}
+                {phone
+                  ? gt({ context: "section heading for unpinned machines" })`Other machines`
+                  : gt({
+                      context: "section heading for unpinned environments",
+                    })`Other environments`}
               </GroupHeading>
             ) : null}
             <LocalEnvironmentList

@@ -11,6 +11,7 @@ import {
   toggledPullRequestLabels,
   type PullRequestListControls,
 } from "./pullRequestList";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import type { MessageResolver } from "../../i18n/messages";
 
 const STATES = {
@@ -105,6 +106,7 @@ export function usePullRequestListFilters(props: {
 }) {
   const { value } = props;
   const m = useMessages();
+  const phone = useAndroidPhone();
   const projects = useProjectsInSidebarOrder(props.projects);
   const selectedLabels = distinctIgnoringCase(value.filters.labels?.flat() ?? []);
   const author = value.filters.author;
@@ -273,10 +275,11 @@ export function usePullRequestListFilters(props: {
     ...(author && author !== "me" ? [author] : []),
     ...props.authors,
   ]).slice(0, 60);
+  const allEnvironments = m(phone ? msg("All machines") : msg("All environments"));
   const environmentActions = choices(
     "environment",
     Object.fromEntries([
-      ["", m(msg("All environments"))],
+      ["", allEnvironments],
       ...props.environments.map((environment) => [environment.id, environment.label]),
     ]),
     props.environmentId ?? "",
@@ -330,7 +333,7 @@ export function usePullRequestListFilters(props: {
           actions: [
             {
               id: "environment",
-              title: m(msg({ context: "filter menu" })`Environment`),
+              title: m(phone ? msg("Machine") : msg({ context: "filter menu" })`Environment`),
               subactions: environmentActions,
             },
             {
@@ -380,7 +383,7 @@ export function usePullRequestListFilters(props: {
     environmentLabel:
       props.environments.length > 1
         ? (props.environments.find((environment) => environment.id === props.environmentId)
-            ?.label ?? m(msg("All environments")))
+            ?.label ?? allEnvironments)
         : null,
     environmentActions,
     state: value.state,

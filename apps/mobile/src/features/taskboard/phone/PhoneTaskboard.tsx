@@ -323,9 +323,9 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
               <EmptyState
                 variant="plain"
                 icon="desktopcomputer"
-                title={gt`No environments connected`}
-                detail={gt`Connect to an environment to view and manage its taskboard.`}
-                actionLabel={gt`Environments`}
+                title={gt`No machine yet`}
+                detail={gt`Connect a machine to see and manage its tasks.`}
+                actionLabel={gt`All machines`}
                 onAction={props.onOpenEnvironments}
               />
             ) : isLoading ? (
@@ -484,12 +484,12 @@ function BoardNotes(props: {
             ) : null}
             {unheard ? null : isReadOnly ? (
               <Notice
-                message={gt`Read-only linked environment. Viewing tasks and timelines only.`}
+                message={gt`Read-only linked machine. You can look at tasks and timelines only.`}
                 icon="info.circle"
               />
             ) : isPeerTarget ? (
               <Notice
-                message={gt`Linked environment via ${{ host: board.hostLabel ?? "" }}. Direct connection is required to start threads or delete tasks.`}
+                message={gt`Linked machine via ${{ host: board.hostLabel ?? "" }}. Direct connection is required to start threads or delete tasks.`}
                 icon="info.circle"
               />
             ) : null}

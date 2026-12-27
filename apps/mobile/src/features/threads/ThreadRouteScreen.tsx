@@ -377,17 +377,18 @@ function ThreadUnavailableScreen(props: {
   readonly onOpenConnections: () => void;
   readonly onAddEnvironment: () => void;
 }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const { environment } = props;
   if (props.reason === "unknown-environment") {
     return (
       <ThreadRouteMessage
-        title={gt`Environment not added`}
+        title={phone ? gt`Machine not added` : gt`Environment not added`}
         detail={gt`Add it to open this thread.`}
       >
         <ThreadRouteButton
           tone="primary"
-          label={gt`Add environment`}
+          label={phone ? gt`Add machine` : gt`Add environment`}
           onPress={props.onAddEnvironment}
         />
       </ThreadRouteMessage>

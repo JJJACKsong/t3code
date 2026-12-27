@@ -72,6 +72,7 @@ type NewTaskRouteParams = {
 
 function deriveProjectEmptyState(
   catalogState: WorkspaceState,
+  phone: boolean,
   resolve: MessageResolver,
 ): {
   readonly title: string;
@@ -80,16 +81,24 @@ function deriveProjectEmptyState(
 } {
   if (catalogState.isLoadingConnections) {
     return {
-      title: resolve(msg("Loading environments")),
-      detail: resolve(msg("Checking saved environments on this device.")),
+      title: resolve(phone ? msg("Loading machines") : msg("Loading environments")),
+      detail: resolve(
+        phone
+          ? msg("Checking saved machines on this device.")
+          : msg("Checking saved environments on this device."),
+      ),
       loading: true,
     };
   }
 
   if (!catalogState.hasConnections) {
     return {
-      title: resolve(msg("No environments connected")),
-      detail: resolve(msg("Add an environment before creating a task.")),
+      title: resolve(phone ? msg("No machine yet") : msg("No environments connected")),
+      detail: resolve(
+        phone
+          ? msg("Add a machine before creating a task.")
+          : msg("Add an environment before creating a task."),
+      ),
       loading: false,
     };
   }
@@ -105,13 +114,15 @@ function deriveProjectEmptyState(
       title:
         catalogState.connectionState === "unsupported"
           ? resolve(msg("Client not supported"))
-          : resolve(msg("Environment unavailable")),
+          : resolve(phone ? msg("Machine unavailable") : msg("Environment unavailable")),
       detail:
         runtimeConnectionErrorText(catalogState, resolve) ??
         resolve(
-          msg(
-            "The saved environment is offline. Check the URL or start the environment, then retry.",
-          ),
+          phone
+            ? msg("The saved machine is offline. Check the URL or start the machine, then retry.")
+            : msg(
+                "The saved environment is offline. Check the URL or start the environment, then retry.",
+              ),
         ),
       loading: false,
     };
@@ -123,15 +134,23 @@ function deriveProjectEmptyState(
     catalogState.connectionError === null
   ) {
     return {
-      title: resolve(msg("Connecting to environment")),
-      detail: resolve(msg("Loading projects from the saved environment.")),
+      title: resolve(phone ? msg("Connecting to machine") : msg("Connecting to environment")),
+      detail: resolve(
+        phone
+          ? msg("Loading projects from the saved machine.")
+          : msg("Loading projects from the saved environment."),
+      ),
       loading: true,
     };
   }
 
   return {
     title: resolve(msg("No projects found")),
-    detail: resolve(msg("The connected environment did not report any projects.")),
+    detail: resolve(
+      phone
+        ? msg("The connected machine did not report any projects.")
+        : msg("The connected environment did not report any projects."),
+    ),
     loading: false,
   };
 }
@@ -225,7 +244,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
             )}`
     : null;
   const screenTitle = incomingShare ? gt`Start a task` : gt`Choose project`;
-  const projectEmptyState = deriveProjectEmptyState(catalogState, m);
+  const projectEmptyState = deriveProjectEmptyState(catalogState, phone, m);
   const serverConfigs = useServerConfigs();
   const listScopes = pickableProjectGroups(projectScopes).filter(
     (scope) =>
@@ -517,7 +536,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                         label={
                           catalogState.hasReadyEnvironment
                             ? gt`Add new project`
-                            : gt`Add environment`
+                            : phone
+                              ? gt`Add machine`
+                              : gt`Add environment`
                         }
                         tone="primary"
                         onPress={() =>

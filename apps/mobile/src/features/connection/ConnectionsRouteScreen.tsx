@@ -13,10 +13,12 @@ import { useRemoteConnections } from "../../state/use-remote-environment-registr
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 
 export function ConnectionsRouteScreen() {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const {
     connectedEnvironments,
     onReconnectEnvironment,
@@ -49,12 +51,12 @@ export function ConnectionsRouteScreen() {
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <AppBar
-        title={gt`Environments`}
+        title={phone ? gt`All machines` : gt`Environments`}
         onClose={() => navigation.goBack()}
-        closeAccessibilityLabel={gt`Close environments`}
+        closeAccessibilityLabel={phone ? gt`Close` : gt`Close environments`}
         actions={[
           {
-            accessibilityLabel: gt`Add environment`,
+            accessibilityLabel: phone ? gt`Add machine` : gt`Add environment`,
             icon: "plus",
             onPress: () => navigation.navigate("ConnectionsNew"),
           },
