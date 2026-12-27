@@ -17,7 +17,7 @@ import { expect, it } from "vite-plus/test";
 
 import { scopedProjectKey } from "../../../lib/scopedEntities";
 import { makeThreadShellFixture } from "../../../test-fixtures";
-import { threadRowOverline } from "../../threads/thread-list-row-appearance";
+import { threadRowOverline } from "../../threads/threadRowPlace";
 import { partitionRoomThreads, type HomeListRowItem } from "../homeGroupFirstList";
 import { buildPhoneChatItems, type PhoneChatInput } from "./phoneChatItems";
 

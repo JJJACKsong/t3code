@@ -39,11 +39,8 @@ import { SymbolView } from "../../../components/ui/AppSymbol";
 import { Menu } from "../../../components/ui/Menu";
 import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import type { ThreadRowFace, ThreadRowFaceContentProps } from "../../threads/thread-list-items";
-import {
-  threadRowOverline,
-  type ThreadListCardGroupPosition,
-  type ThreadRowPlace,
-} from "../../threads/thread-list-row-appearance";
+import type { ThreadListCardGroupPosition } from "../../threads/thread-list-row-appearance";
+import { threadRowOverline, type ThreadRowPlace } from "../../threads/threadRowPlace";
 import type { HomeWorkspaceHeadingItem, HomeWorkspaceMoreItem } from "../homeGroupFirstList";
 
 const ROW_ICON = 36;

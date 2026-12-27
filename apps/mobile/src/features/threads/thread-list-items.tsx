@@ -17,11 +17,9 @@ import {
   selectedThreadRowColors,
   getThreadListNewBranchMenuTitle,
   getThreadListRowAppearance,
-  threadRowOverline,
-  threadRowPlacesAreEqual,
   type ThreadListCardGroupPosition,
-  type ThreadRowPlace,
 } from "./thread-list-row-appearance";
+import { threadRowOverline, threadRowPlacesAreEqual, type ThreadRowPlace } from "./threadRowPlace";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";

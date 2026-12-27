@@ -23,11 +23,8 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { mSource } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
-import {
-  threadRowPlacesAreEqual,
-  type ThreadListCardGroupPosition,
-  type ThreadRowPlace,
-} from "../threads/thread-list-row-appearance";
+import type { ThreadListCardGroupPosition } from "../threads/thread-list-row-appearance";
+import { threadRowPlacesAreEqual, type ThreadRowPlace } from "../threads/threadRowPlace";
 import {
   buildHybridFolderRows,
   buildHybridInProgressRows,
