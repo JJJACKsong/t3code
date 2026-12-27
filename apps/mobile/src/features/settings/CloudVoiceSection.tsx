@@ -520,6 +520,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
       title={editing ? CLOUD_SPEECH_LABELS[editing.provider] : gt`Cloud providers`}
       open={!closing}
       onClose={onClose}
+      onCloseRequest={requestClose}
       dismissDisabled={saving}
     >
       <ScrollView

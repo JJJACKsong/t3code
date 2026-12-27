@@ -10,6 +10,7 @@ export function PhoneTextArea({
   placeholder,
   accessibilityLabel,
   autoFocus,
+  editable = true,
   onChangeText,
 }: {
   readonly ref?: Ref<TextInputInstance>;
@@ -17,6 +18,7 @@ export function PhoneTextArea({
   readonly placeholder: string;
   readonly accessibilityLabel: string;
   readonly autoFocus?: boolean;
+  readonly editable?: boolean;
   readonly onChangeText: (text: string) => void;
 }) {
   const colors = usePhoneColors();
@@ -27,6 +29,7 @@ export function PhoneTextArea({
       ref={ref}
       multiline
       autoFocus={autoFocus}
+      editable={editable}
       accessibilityLabel={accessibilityLabel}
       placeholder={placeholder}
       value={value}

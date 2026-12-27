@@ -164,8 +164,14 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   const scrollKey = `${environmentId ?? "all"}:${repo}`;
   const boardsReady = !isLoading && boards.some(({ snapshot }) => snapshot !== null);
   const scrollMetrics = useRef({ viewportHeight: 0, contentHeight: 0 });
-  const pendingRestore = useRef<{ readonly key: string; readonly y: number } | null>(null);
+  const pendingRestore = useRef<{
+    readonly key: string;
+    readonly y: number;
+    readonly afterSearchHeight?: number;
+  } | null>(null);
   const appliedScrollKeyRef = useRef<string | null>(null);
+  const wasSearchingRef = useRef(foldsLocked);
+  const searchContentHeightRef = useRef<number | null>(null);
   const tryRestoreScroll = () => {
     const pending = pendingRestore.current;
     if (foldsLocked || !pending || pending.key !== scrollKey || !boardsReady) return;
@@ -175,26 +181,48 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
       return;
     }
     const { viewportHeight, contentHeight } = scrollMetrics.current;
-    if (viewportHeight <= 0 || contentHeight <= viewportHeight) return;
-    const y = Math.min(pending.y, contentHeight - viewportHeight);
+    const maxY = contentHeight - viewportHeight;
+    if (viewportHeight <= 0 || maxY <= 0) return;
+    // Keep the saved target until the full list relayout changes the stale search height.
+    if (
+      pending.afterSearchHeight !== undefined &&
+      contentHeight === pending.afterSearchHeight &&
+      pending.y > maxY
+    ) {
+      return;
+    }
+    const y = Math.min(pending.y, maxY);
     pendingRestore.current = null;
     scroller.current?.scrollTo({ y, animated: false });
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore or reset the native scroll position whenever the active board view key changes
   useEffect(() => {
     if (foldsLocked) {
+      if (!wasSearchingRef.current)
+        searchContentHeightRef.current = scrollMetrics.current.contentHeight;
+      wasSearchingRef.current = true;
       appliedScrollKeyRef.current = null;
       pendingRestore.current = null;
       return;
     }
+    const exitedSearch = wasSearchingRef.current;
+    const afterSearchHeight = exitedSearch ? searchContentHeightRef.current : undefined;
+    wasSearchingRef.current = false;
+    searchContentHeightRef.current = null;
     const previousKey = appliedScrollKeyRef.current;
     if (previousKey !== scrollKey) {
       appliedScrollKeyRef.current = scrollKey;
       const saved = scrollOffsets.get(scrollKey) ?? 0;
       if (saved > 0) {
-        pendingRestore.current = { key: scrollKey, y: saved };
-      } else if (previousKey !== null) {
-        // Switching to an uncached view must not inherit the previous view's scroll offset.
+        pendingRestore.current = {
+          key: scrollKey,
+          y: saved,
+          ...(afterSearchHeight !== undefined && afterSearchHeight !== null
+            ? { afterSearchHeight }
+            : {}),
+        };
+      } else if (previousKey !== null || exitedSearch) {
+        // Switching to an uncached view or exiting search must not keep the previous scroll offset.
         pendingRestore.current = { key: scrollKey, y: 0 };
       } else {
         pendingRestore.current = null;
@@ -208,8 +236,16 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
       return;
     }
     const { viewportHeight, contentHeight } = scrollMetrics.current;
-    if (viewportHeight <= 0 || contentHeight <= viewportHeight) return;
-    const y = Math.min(pending.y, contentHeight - viewportHeight);
+    const maxY = contentHeight - viewportHeight;
+    if (viewportHeight <= 0 || maxY <= 0) return;
+    if (
+      pending.afterSearchHeight !== undefined &&
+      contentHeight === pending.afterSearchHeight &&
+      pending.y > maxY
+    ) {
+      return;
+    }
+    const y = Math.min(pending.y, maxY);
     pendingRestore.current = null;
     scroller.current?.scrollTo({ y, animated: false });
   }, [boardsReady, foldsLocked, scrollKey]);
@@ -501,6 +537,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
             }}
             onContentSizeChange={(_, height) => {
               scrollMetrics.current.contentHeight = height;
+              if (foldsLocked) searchContentHeightRef.current = height;
               tryRestoreScroll();
             }}
             onScrollBeginDrag={() => {

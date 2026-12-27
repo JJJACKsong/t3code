@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
   appStateListeners: new Set<(state: string) => void>(),
+  sheetProps: null as null | { open?: boolean; onCloseRequest?: () => void; onClose?: () => void },
+  openRouterProps: null as null | { onSignInStart?: () => void; onSignedIn?: () => void },
+  chooseVoiceDestination: vi.fn(),
   openRouter: {
     start: null as
       | null
@@ -31,10 +34,28 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => AsyncResult.success({ readAloud: mocks.settings }),
+  useAtomValue: (atom: unknown) => {
+    if (atom === "cloud-connection") return mocks.connection;
+    if (atom === "cloud-keys") return AsyncResult.success({});
+    if (atom === "cloud-models") return AsyncResult.initial();
+    return AsyncResult.success({ readAloud: mocks.settings });
+  },
+  useAtomRefresh: () => () => {},
 }));
 // Its provider logo loads Expo's image module, which this test environment does not run.
-vi.mock("./OpenRouterSignIn", () => ({ OpenRouterSignIn: () => null }));
+vi.mock("./OpenRouterSignIn", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./OpenRouterSignIn")>();
+  return {
+    createCloudVoiceSignInGuard: actual.createCloudVoiceSignInGuard,
+    OpenRouterSignIn: (props: { onSignInStart?: () => void; onSignedIn: () => void }) => {
+      mocks.openRouterProps = props;
+      return null;
+    },
+  };
+});
+vi.mock("./VoiceModelSection", () => ({ VoiceStatusRow: () => null }));
+vi.mock("./CatalogPicker", () => ({ CatalogPicker: () => null }));
+vi.mock("../../components/ui/Chip", () => ({ Chip: () => null }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: async () => true }));
 vi.mock("../../state/preferences", () => ({
@@ -107,7 +128,15 @@ vi.mock("../../components/ui/ListChoiceRow", () => ({
 }));
 vi.mock("../../components/ui/ListToggleRow", () => ({ ListToggleRow: () => null }));
 vi.mock("../../components/ui/Sheet", () => ({
-  Sheet: (props: { children?: ReactNode }) => <div>{props.children}</div>,
+  Sheet: (props: {
+    children?: ReactNode;
+    open?: boolean;
+    onCloseRequest?: () => void;
+    onClose?: () => void;
+  }) => {
+    mocks.sheetProps = props;
+    return <div>{props.children}</div>;
+  },
 }));
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
@@ -140,6 +169,12 @@ vi.mock("../../components/ui/Dialog", () => ({
   confirm: (request: { onConfirm(): void }) => request.onConfirm(),
 }));
 vi.mock("../voice-input/voiceDestination", () => ({
+  cloudVoiceConnectionAtom: () => "cloud-connection",
+  cloudVoiceKeysAtom: () => "cloud-keys",
+  cloudVoiceModelsAtom: () => "cloud-models",
+  chooseVoiceDestination: mocks.chooseVoiceDestination,
+  pendingCloudVoiceChoice: (_env: string, _provider: string, _model: string) => () =>
+    mocks.chooseVoiceDestination(),
   runSpeech: async (operation: string) => {
     if (operation === "openrouter-start") return mocks.openRouter.start?.();
     if (operation === "openrouter-status") return mocks.openRouter.status?.();
@@ -282,7 +317,21 @@ async function mountOpenRouterSignIn(props: {
       reactGlobal.IS_REACT_ACT_ENVIRONMENT = previous;
     }
   };
-  return { host, unmount };
+  const rerender = async (next: {
+    readonly prepared?: unknown;
+    readonly onSignInStart?: () => void;
+    readonly onSignedIn: () => void;
+  }) =>
+    act(async () =>
+      root.render(
+        <OpenRouterSignIn
+          prepared={(next.prepared ?? mocks.connection) as never}
+          onSignInStart={next.onSignInStart}
+          onSignedIn={next.onSignedIn}
+        />,
+      ),
+    );
+  return { host, rerender, unmount };
 }
 
 it("ignores late OpenRouter status callbacks after unmount or restart", async () => {
@@ -396,4 +445,123 @@ it("drops stale cloud voice sign-in commits across invalidate, close, and revisi
   if (valid.valid) valid.commit?.();
   expect(destination).toBe("openrouter");
   expect(guard.consume()).toEqual({ valid: false });
+});
+
+it("resets OpenRouterSignIn phase when the connection object changes mid-start", async () => {
+  const pendingStart = Promise.withResolvers<{
+    state: string;
+    authorizationUrl: string;
+    pasteCode: boolean;
+  }>();
+  mocks.openRouter.start = () => pendingStart.promise;
+
+  const onSignedIn = vi.fn();
+  const screen = await mountOpenRouterSignIn({ onSignedIn });
+  await click(screen.host, "Sign in with OpenRouter");
+  expect(
+    [...screen.host.querySelectorAll("button")].find(
+      (entry) => entry.textContent === "Sign in with OpenRouter",
+    )?.disabled,
+  ).toBe(true);
+
+  await screen.rerender({ prepared: { environmentId: "voice-host", rev: 2 }, onSignedIn });
+  await act(async () => {
+    pendingStart.resolve({
+      state: "stale-state",
+      authorizationUrl: "https://openrouter.ai/auth",
+      pasteCode: true,
+    });
+    await pendingStart.promise;
+  });
+
+  expect(
+    [...screen.host.querySelectorAll("button")].find(
+      (entry) => entry.textContent === "Sign in with OpenRouter",
+    )?.disabled,
+  ).toBe(false);
+  expect(screen.host.querySelector('input[aria-label="Code from OpenRouter"]')).toBeNull();
+  await screen.unmount();
+});
+
+it("keeps an in-flight OpenRouter status check alive when the parent replaces onSignedIn", async () => {
+  mocks.appStateListeners.clear();
+  const status = Promise.withResolvers<{ status: string }>();
+  mocks.openRouter.start = async () => ({
+    state: "waiting-state",
+    authorizationUrl: "https://openrouter.ai/auth",
+    pasteCode: false,
+  });
+  mocks.openRouter.status = () => status.promise;
+
+  const onSignedInV1 = vi.fn();
+  const onSignedInV2 = vi.fn();
+  const screen = await mountOpenRouterSignIn({ onSignedIn: onSignedInV1 });
+  await click(screen.host, "Sign in with OpenRouter");
+  await act(async () => {
+    for (const listener of mocks.appStateListeners) listener("active");
+  });
+
+  await screen.rerender({ onSignedIn: onSignedInV2 });
+  await act(async () => {
+    status.resolve({ status: "signed-in" });
+    await status.promise;
+  });
+
+  expect(onSignedInV1).not.toHaveBeenCalled();
+  expect(onSignedInV2).toHaveBeenCalledTimes(1);
+  await screen.unmount();
+});
+
+it("invalidates pending OpenRouter enablement immediately on CloudVoiceSheet onCloseRequest", async () => {
+  mocks.chooseVoiceDestination.mockReset();
+  mocks.sheetProps = null;
+  mocks.openRouterProps = null;
+  const { CloudVoiceSheet } = await import("./CloudVoiceSection");
+  const environment = {
+    environmentId: EnvironmentId.make("voice-host"),
+    label: "Voice host",
+    connection: { phase: "connected" },
+    serverConfig: { settings: {} },
+    sessionScopes: ["settings:write", "providers:manage"],
+    featureFlags: {},
+  };
+  const reactGlobal = globalThis as typeof globalThis & {
+    IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+  };
+  const previous = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
+  reactGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <CloudVoiceSheet environment={environment as never} active={null} onClose={() => {}} />,
+      ),
+    );
+    const currentSheet = () =>
+      mocks.sheetProps as {
+        open?: boolean;
+        onCloseRequest?: () => void;
+        onClose?: () => void;
+      } | null;
+    await click(host, "OpenRouter");
+    expect(mocks.openRouterProps).not.toBeNull();
+    expect(currentSheet()?.onCloseRequest).toBeTypeOf("function");
+
+    await act(async () => {
+      mocks.openRouterProps!.onSignInStart?.();
+      // Back/swipe starts closing BEFORE unmount.
+      currentSheet()?.onCloseRequest?.();
+    });
+    expect(currentSheet()?.open).toBe(false);
+
+    // Sign-in finishing during exit animation must NOT enable cloud dictation.
+    await act(async () => mocks.openRouterProps!.onSignedIn?.());
+    expect(mocks.chooseVoiceDestination).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    reactGlobal.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
 });

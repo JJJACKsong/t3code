@@ -41,6 +41,7 @@ export function NewTaskSheet(props: {
       <SheetTitle>{title}</SheetTitle>
       <PhoneTextArea
         autoFocus
+        editable={!locked}
         value={draft.line}
         placeholder={gt`What is there to do?`}
         accessibilityLabel={gt`Task title`}

@@ -7,7 +7,7 @@ import {
   startOpenRouterSignIn,
 } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AppState, TextInput, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -80,6 +80,13 @@ export function OpenRouterSignIn({
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
+  const [shownPrepared, setShownPrepared] = useState(prepared);
+  if (shownPrepared !== prepared) {
+    setShownPrepared(prepared);
+    setPhase({ kind: "idle" });
+    setCode("");
+    setError("");
+  }
   const mountedRef = useRef(true);
   const attemptRef = useRef(0);
   const latestPreparedRef = useRef(prepared);
@@ -129,6 +136,21 @@ export function OpenRouterSignIn({
   };
 
   const waitingFor = phase.kind === "waiting" ? phase.state : null;
+  const handleStatus = useEffectEvent((status: string) => {
+    if (status === "signed-in") {
+      onSignedIn();
+      return;
+    }
+    if (status === "pending") return;
+    setError(
+      status === "rejected"
+        ? gt`OpenRouter didn’t accept this sign-in. Sign in again.`
+        : status === "unavailable"
+          ? gt`Couldn’t reach OpenRouter. Try again.`
+          : gt`This OpenRouter sign-in expired. Sign in again.`,
+    );
+    setPhase({ kind: "idle" });
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- OpenRouter finishes in the browser; returning to the app is when the sign-in may have finished.
   useEffect(() => {
     if (waitingFor === null) return;
@@ -140,16 +162,7 @@ export function OpenRouterSignIn({
       void runSpeech(getOpenRouterSignInStatus(prepared, waitingFor)).then(
         ({ status }) => {
           if (!active || !mountedRef.current || attempt !== attemptRef.current) return;
-          if (status === "signed-in") return onSignedIn();
-          if (status === "pending") return;
-          setError(
-            status === "rejected"
-              ? gt`OpenRouter didn’t accept this sign-in. Sign in again.`
-              : status === "unavailable"
-                ? gt`Couldn’t reach OpenRouter. Try again.`
-                : gt`This OpenRouter sign-in expired. Sign in again.`,
-          );
-          setPhase({ kind: "idle" });
+          handleStatus(status);
         },
         () => {
           // Checked again the next time the app comes back.
@@ -160,7 +173,7 @@ export function OpenRouterSignIn({
       active = false;
       subscription.remove();
     };
-  }, [waitingFor, prepared, onSignedIn, gt]);
+  }, [waitingFor, prepared]);
 
   const finish = async (state: string) => {
     const attempt = attemptRef.current;

@@ -119,9 +119,13 @@ vi.mock("../../../components/phone/PhoneSheetWindow", () => ({
 vi.mock("../../../components/phone/PhoneText", () => ({ PhoneText: mocks.slot }));
 const type = vi.hoisted(() => ({ into: (_: string) => {} }));
 vi.mock("../../../components/phone/PhoneTextArea", () => ({
-  PhoneTextArea: (props: { value: string; onChangeText: (text: string) => void }) => {
+  PhoneTextArea: (props: {
+    value: string;
+    editable?: boolean;
+    onChangeText: (text: string) => void;
+  }) => {
     type.into = props.onChangeText;
-    return <output>{props.value}</output>;
+    return <output data-editable={String(props.editable ?? true)}>{props.value}</output>;
   },
 }));
 vi.mock("../../../components/phone/SheetAction", () => ({
@@ -362,6 +366,7 @@ it("never lets an earlier create close a reopened sheet or bounce back a closed 
   board.show();
 
   // Re-tapping the currently selected machine or editing in the same session must not unlock duplicate submit.
+  expect(board.page.querySelector("output")?.getAttribute("data-editable")).toBe("false");
   await board.press("Mac");
   act(() => type.into("Task A edited"));
   expect(mocks.forget).not.toHaveBeenCalled();
@@ -371,6 +376,7 @@ it("never lets an earlier create close a reopened sheet or bounce back a closed 
   act(() => mocks.sheetClose());
   expect(board.page.querySelector("section")).toBeNull();
   await board.press("Write down a task");
+  expect(board.page.querySelector("output")?.getAttribute("data-editable")).toBe("true");
   // Re-tapping the same machine in the new session without changing draft must not detach A.
   await board.press("Mac");
   expect(mocks.forget).not.toHaveBeenCalled();
@@ -475,6 +481,34 @@ it("restores scroll offset immediately without waiting for new layout events and
     act(() => mocks.search.onClose());
     expect(mocks.scrollTo).toHaveBeenCalledWith({ y: 320, animated: false });
     void returned;
+  }
+  {
+    // Original offset 900 with shorter search height 800/viewport 600 must wait for full relayout instead of clamping to 200.
+    using deep = mountBoard({ environmentId: "mac" });
+    act(() => mocks.scrollHandlers.onLayout?.({ nativeEvent: { layout: { height: 600 } } }));
+    act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1800));
+    act(() => mocks.scrollHandlers.onScrollBeginDrag?.());
+    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 900 } } }));
+
+    mocks.scrollTo.mockClear();
+    act(() => mocks.search.onChange("short"));
+    act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 800));
+    act(() => mocks.search.onClose());
+    expect(mocks.scrollTo).not.toHaveBeenCalled();
+
+    act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1800));
+    expect(mocks.scrollTo).toHaveBeenCalledWith({ y: 900, animated: false });
+
+    // Original offset 0: scrolling during search then clearing explicitly resets back to 0.
+    act(() => mocks.scrollHandlers.onScrollBeginDrag?.());
+    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 0 } } }));
+    mocks.scrollTo.mockClear();
+    act(() => mocks.search.onChange("narrow"));
+    act(() => mocks.scrollHandlers.onScrollBeginDrag?.());
+    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 500 } } }));
+    act(() => mocks.search.onClose());
+    expect(mocks.scrollTo).toHaveBeenCalledWith({ y: 0, animated: false });
+    void deep;
   }
 });
 
