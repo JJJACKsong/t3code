@@ -60,7 +60,10 @@ vi.mock("react-native", async () => {
 vi.mock("react-native-reanimated", async () => {
   const { useState } = await import("react");
   return {
-    default: { View: (await import("react-native")).View },
+    default: {
+      View: (await import("react-native")).View,
+      createAnimatedComponent: (component: unknown) => component,
+    },
     cancelAnimation: () => {},
     Easing: { cubic: null, out: () => null },
     FadeOut: { duration: () => ({ reduceMotion: () => undefined }) },

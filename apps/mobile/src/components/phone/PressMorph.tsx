@@ -11,7 +11,14 @@ import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated
 import { tapHaptic } from "./phoneTheme";
 import { usePressMorph } from "./usePressMorph";
 
-/** A filled control that squeezes under the finger and springs back. */
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+/**
+ * A filled control that squeezes under the finger and springs back.
+ *
+ * One view draws it and takes the touch. A touch view growing inside a drawn one takes all the
+ * height a page or a list header has to offer.
+ */
 export function PressMorph(props: {
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
@@ -42,41 +49,37 @@ export function PressMorph(props: {
       : { flexGrow: Math.max(0.1, interpolate(pressed.get(), [0, 1], [restGrow, pressedGrow])) },
   );
   return (
-    <Animated.View
+    <AnimatedPressable
+      testID={props.testID}
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityRole={props.accessibilityRole ?? "button"}
+      accessibilityState={{ disabled: props.disabled === true, ...props.accessibilityState }}
+      disabled={props.disabled}
+      hitSlop={props.hitSlop}
+      onPressIn={press.onPressIn}
+      onPressOut={press.onPressOut}
+      onPress={() => {
+        tapHaptic();
+        props.onPress();
+      }}
       style={[
         {
+          alignItems: "center",
+          justifyContent: "center",
           backgroundColor: props.backgroundColor,
           // Clipping the content would clip the touch as well.
           overflow: props.hitSlop ? "visible" : "hidden",
         },
         grow ? { flexBasis: 0, minWidth: 0 } : null,
         props.disabled ? { opacity: 0.5 } : null,
+        props.contentStyle,
         props.style,
         press.style,
         share,
       ]}
     >
-      <Pressable
-        testID={props.testID}
-        accessibilityLabel={props.accessibilityLabel}
-        accessibilityHint={props.accessibilityHint}
-        accessibilityRole={props.accessibilityRole ?? "button"}
-        accessibilityState={{ disabled: props.disabled === true, ...props.accessibilityState }}
-        disabled={props.disabled}
-        hitSlop={props.hitSlop}
-        onPressIn={press.onPressIn}
-        onPressOut={press.onPressOut}
-        onPress={() => {
-          tapHaptic();
-          props.onPress();
-        }}
-        style={[
-          { flexGrow: 1, flexShrink: 1, alignItems: "center", justifyContent: "center" },
-          props.contentStyle,
-        ]}
-      >
-        {props.children}
-      </Pressable>
-    </Animated.View>
+      {props.children}
+    </AnimatedPressable>
   );
 }

@@ -48,6 +48,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-reanimated", () => ({
   default: {
     View: ({ children }: { readonly children?: ReactNode }) => createElement("div", null, children),
+    createAnimatedComponent: (component: unknown) => component,
   },
   interpolate: () => 0,
   useAnimatedStyle: () => ({}),

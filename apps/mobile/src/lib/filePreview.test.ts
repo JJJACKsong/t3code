@@ -262,7 +262,10 @@ vi.mock("@legendapp/list/react-native", () => ({
 vi.mock("react-native-reanimated", () => {
   const transition = { delay: () => transition, duration: () => transition };
   return {
-    default: { View: ({ children }: { children?: ReactNode }) => children },
+    default: {
+      View: ({ children }: { children?: ReactNode }) => children,
+      createAnimatedComponent: (component: unknown) => component,
+    },
     FadeIn: transition,
     FadeInDown: transition,
     FadeInUp: transition,
