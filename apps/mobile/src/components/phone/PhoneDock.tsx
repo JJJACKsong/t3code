@@ -10,7 +10,10 @@ export const DOCK_HEIGHT = 56;
 export const DOCK_MARGIN = 16;
 export const DOCK_LABEL_SIZE = 16;
 
-/** What a page asks for, floating over its end. The page leaves room for the height it reports. */
+/**
+ * What a page asks for, floating over its end. The page leaves room for the height it reports. With
+ * words over the buttons it stands on the page's own color, or the page would be read between them.
+ */
 export function PhoneDock(props: {
   /** Over the buttons. */
   readonly above?: ReactNode;
@@ -19,9 +22,11 @@ export function PhoneDock(props: {
   readonly children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const colors = usePhoneColors();
+  const solid = Boolean(props.above);
   return (
     <View
-      pointerEvents="box-none"
+      pointerEvents={solid ? "auto" : "box-none"}
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
       style={{
         position: "absolute",
@@ -31,6 +36,7 @@ export function PhoneDock(props: {
         gap: 8,
         paddingHorizontal: DOCK_MARGIN,
         paddingBottom: insets.bottom + DOCK_MARGIN,
+        ...(solid ? { paddingTop: 10, backgroundColor: colors.surface } : null),
       }}
     >
       {props.above}
@@ -45,21 +51,10 @@ export function PhoneDock(props: {
   );
 }
 
-/** One sentence over the buttons, on the page's own color so it stays readable over anything. */
+/** One sentence over the buttons. */
 export function DockNote(props: { readonly children: ReactNode }) {
-  const colors = usePhoneColors();
   return (
-    <View
-      accessibilityLiveRegion="polite"
-      style={{
-        alignSelf: "center",
-        maxWidth: "100%",
-        borderRadius: 14,
-        paddingHorizontal: 12,
-        paddingVertical: 5,
-        backgroundColor: colors.surface,
-      }}
-    >
+    <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: 12 }}>
       {props.children}
     </View>
   );
