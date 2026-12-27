@@ -104,13 +104,14 @@ vi.mock(import("../state/server"), async (original) => {
 const leadGoneAtom = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock(import("../state/rooms"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const { createOpenableRoomsAtom } = await import("@t3tools/client-runtime/state/openable-rooms");
   const actual = await original();
   const roomsAtom = Atom.make<ReadonlyMap<EnvironmentId, readonly ProjectRoomSummary[]>>(
     new Map(),
   ).pipe(Atom.keepAlive);
   const threadGoneAtom = Atom.make<boolean | null>(false).pipe(Atom.keepAlive);
   leadGoneAtom.current = threadGoneAtom;
-  const openable = actual.createOpenableRoomsAtom({
+  const openable = createOpenableRoomsAtom({
     roomsAtom,
     threadGoneAtom: () => threadGoneAtom,
   });

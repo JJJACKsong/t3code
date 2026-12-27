@@ -75,10 +75,23 @@ export interface HomeRoomSeatItem extends Placed {
   readonly cardGroupPosition: ThreadListCardGroupPosition;
 }
 
+/** Stands over the rooms, which no workspace lists. */
+export interface HomeRoomsHeadingItem {
+  readonly type: "home-rooms";
+  readonly key: "home-rooms";
+  /** Null where the list shows one workspace, so it stays open. */
+  readonly expanded: boolean | null;
+  readonly total: number;
+  readonly waiting: number;
+  readonly running: number;
+  readonly unseen: number;
+}
+
 /** Stands over the conversations of every workspace that wait for the user. */
 export interface HomeWaitingHeadingItem {
   readonly type: "home-waiting";
   readonly key: "home-waiting";
+  readonly first: boolean;
 }
 
 export interface HomeWorkspaceHeadingItem {
@@ -108,6 +121,7 @@ export type HomeGroupItem =
   | HomeSectionHeaderItem
   | HomeRoomCardItem
   | HomeRoomSeatItem
+  | HomeRoomsHeadingItem
   | HomeWaitingHeadingItem
   | HomeWorkspaceHeadingItem
   | HomeWorkspaceMoreItem;
@@ -128,6 +142,7 @@ const HOME_GROUP_TYPES: ReadonlySet<string> = new Set<HomeGroupItem["type"]>([
   "home-section",
   "home-room",
   "home-room-seat",
+  "home-rooms",
   "home-waiting",
   "home-workspace",
   "home-workspace-more",
@@ -165,6 +180,15 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
       previous.seat.projectTitle === item.seat.projectTitle
     );
   }
+  if (previous.type === "home-rooms" && item.type === "home-rooms") {
+    return (
+      previous.expanded === item.expanded &&
+      previous.total === item.total &&
+      previous.waiting === item.waiting &&
+      previous.running === item.running &&
+      previous.unseen === item.unseen
+    );
+  }
   if (previous.type === "home-workspace" && item.type === "home-workspace") {
     return (
       previous.title === item.title &&
@@ -178,7 +202,9 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
   if (previous.type === "home-workspace-more" && item.type === "home-workspace-more") {
     return previous.hidden === item.hidden && previous.cardGroupPosition === item.cardGroupPosition;
   }
-  if (previous.type === "home-waiting") return item.type === "home-waiting";
+  if (previous.type === "home-waiting") {
+    return item.type === "home-waiting" && previous.first === item.first;
+  }
   return (
     previous.type === "home-section" &&
     item.type === "home-section" &&

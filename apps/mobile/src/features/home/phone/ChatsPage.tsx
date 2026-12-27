@@ -35,6 +35,7 @@ import { useHomeThreadData } from "../useHomeThreadData";
 import { useHomeThreadRows } from "../useHomeThreadRows";
 import {
   ChatRoomRow,
+  ChatRoomsHeading,
   ChatSeatRow,
   ChatShowMoreRow,
   ChatWaitingHeading,
@@ -43,7 +44,7 @@ import {
 } from "./chatRows";
 import { slideIn } from "../../../components/phone/motion";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
-import { buildPhoneChatItems, type PhoneChatItems } from "./phoneChatItems";
+import { buildPhoneChatItems, ROOMS_KEY, type PhoneChatItems } from "./phoneChatItems";
 import { awayEnvironmentIdsAtom } from "./useHomeOverview";
 import { useHeldWhileTouched } from "./useHeldWhileTouched";
 import { useWorkspaceActions } from "./useWorkspaceActions";
@@ -61,7 +62,10 @@ export interface PageScroller {
 const sameKeys = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   a.length === b.length && a.every((key, index) => key === b[index]);
 const sameOrder = (a: WorkspaceOrder | null, b: WorkspaceOrder) =>
-  a !== null && sameKeys(a.workspaces, b.workspaces) && sameKeys(a.conversations, b.conversations);
+  a !== null &&
+  sameKeys(a.rooms, b.rooms) &&
+  sameKeys(a.workspaces, b.workspaces) &&
+  sameKeys(a.conversations, b.conversations);
 
 export function ChatsPage(props: {
   readonly list: HomeListSource;
@@ -73,7 +77,10 @@ export function ChatsPage(props: {
   readonly names: WorkspaceNames;
   /** A machine still sends its rows, so the order is not worth keeping yet. */
   readonly syncing: boolean;
-  /** Workspaces whose every conversation the user asked for, kept by the caller across tabs. */
+  /**
+   * Workspaces whose every conversation the user asked for, kept by the caller across tabs. So are
+   * the rooms, by the key of their card, that show their members other than the filter says.
+   */
   readonly shownInFull: ReadonlySet<string>;
   readonly onShownInFullChange: (workspaceKeys: ReadonlySet<string>) => void;
   readonly onNewTaskIn: (project: EnvironmentProject) => void;
@@ -91,6 +98,7 @@ export function ChatsPage(props: {
     ...list,
     selectedThreadKey: null,
     isGroupFirst: true,
+    onlyOpenableRooms: true,
     shelvesWorking: false,
     allowsProjectFolders: false,
   });
@@ -147,7 +155,8 @@ export function ChatsPage(props: {
             environmentId,
             projectKeys: data.scopedProjectKeys,
             cards: data.roomCards,
-            showRoomSeats: data.showRoomSeats,
+            showsSeats: (key) => shownInFull.has(key) !== data.showRoomSeats,
+            seatMessageKeys: data.seatSearch.messageOnlyKeys,
             standaloneThreads: data.standaloneThreads,
             pinnedMoves: data.pinnedMoves,
             awayEnvironmentIds,
@@ -230,6 +239,7 @@ export function ChatsPage(props: {
     if (!next.delete(workspaceKey)) next.add(workspaceKey);
     props.onShownInFullChange(next);
   };
+  const toggleSeats = useStableCallback((card: RoomCard) => toggleShownInFull(card.key));
   const moveThread = useStableCallback((thread: EnvironmentThreadShell, step: "up" | "down") => {
     const key = scopedThreadKey(thread.environmentId, thread.id);
     const among = pinnedAmong.find((keys) => keys.has(key));
@@ -251,7 +261,12 @@ export function ChatsPage(props: {
     ...(view === "conversations" ? { onMoveThread: moveThread } : {}),
     renderRoomRow: (item, openSeat) =>
       item.type === "home-waiting" ? (
-        <ChatWaitingHeading />
+        <ChatWaitingHeading first={item.first} />
+      ) : item.type === "home-rooms" ? (
+        <ChatRoomsHeading
+          item={item}
+          onToggle={() => data.setChatWorkspaceOpen(ROOMS_KEY, item.expanded === false)}
+        />
       ) : item.type === "home-workspace" ? (
         <ChatWorkspaceHeading
           item={item}
@@ -266,10 +281,11 @@ export function ChatsPage(props: {
           card={item.card}
           now={data.now}
           timeLabel={item.timeLabel}
+          expanded={item.expanded}
           cardGroupPosition={item.cardGroupPosition}
           place={item.place}
           onOpen={props.onOpenRoom}
-          onOpenSeat={openSeat}
+          onToggleSeats={searching ? undefined : toggleSeats}
         />
       ) : item.type === "home-room-seat" ? (
         <ChatSeatRow

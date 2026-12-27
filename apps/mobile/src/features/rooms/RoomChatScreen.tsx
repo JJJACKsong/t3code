@@ -53,9 +53,11 @@ import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 import { OfflineBar, OfflinePage } from "../../components/phone/OfflineBar";
+import { PhoneBarTitle } from "../../components/phone/PhoneBar";
 import { ProgressWave } from "../../components/phone/PhoneRow";
 import { PhoneText } from "../../components/phone/PhoneText";
 import { usePhoneColors } from "../../components/phone/phoneTheme";
+import { RoomMark } from "../../components/phone/RoomMark";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
 import type { ReplyTarget } from "../home/phone/AskCard";
@@ -289,6 +291,7 @@ function RoomChat(params: Params) {
     Keyboard.dismiss();
     setInfo(true);
   };
+  const roomTitle = detail?.room.title ?? params.title ?? gt`Group chat`;
   const members = detail?.seats.length ?? 0;
   const place = [
     lead?.projectTitle,
@@ -304,30 +307,32 @@ function RoomChat(params: Params) {
       style={phone ? { backgroundColor: colors.surface } : undefined}
     >
       <AppBar
-        {...(phone
+        {...(phone && (detail || archived)
           ? {
-              ...(place ? { subtitle: place } : {}),
-              ...(detail || archived
-                ? {
-                    actions: [
-                      {
-                        accessibilityLabel: gt`This group`,
-                        icon: "ellipsis" as const,
-                        onPress: openInfo,
-                      },
-                    ],
-                  }
-                : {}),
+              actions: [
+                {
+                  accessibilityLabel: gt`This group`,
+                  icon: "ellipsis" as const,
+                  onPress: openInfo,
+                },
+              ],
             }
           : {})}
-        title={detail?.room.title ?? params.title ?? gt`Group chat`}
+        title={roomTitle}
         nativeTitleContent={Boolean(detail || archived)}
         optionsVersion={[detail?.room.title, running.length, detail?.seats.length, archived]}
         titleContent={
-          !phone && (detail || archived) ? (
+          phone ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <RoomMark people={detail ? members : undefined} size={32} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <PhoneBarTitle title={roomTitle} subtitle={place} />
+              </View>
+            </View>
+          ) : detail || archived ? (
             <Pressable accessibilityRole="button" onPress={openInfo} className="items-center">
               <AppText numberOfLines={1} className="font-t3-semibold text-foreground">
-                {detail?.room.title ?? params.title ?? gt`Group chat`} ▾
+                {roomTitle} ▾
               </AppText>
               {detail ? (
                 <AppText

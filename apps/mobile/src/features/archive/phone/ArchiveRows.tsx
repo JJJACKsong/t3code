@@ -5,9 +5,11 @@ import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { PhoneRow } from "../../../components/phone/PhoneRow";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { RoomMark } from "../../../components/phone/RoomMark";
 import { WorkspaceIcon } from "../../../components/phone/WorkspaceIcon";
 import { RelativeTime } from "../../../components/RelativeTime";
 import { AndroidAnchoredMenu } from "../../../components/ui/AndroidAnchoredMenu.android";
+import type { LedRoom } from "../../../state/rooms";
 
 export function ArchiveHeading(props: { readonly workspaceKey: string; readonly title: string }) {
   const colors = usePhoneColors();
@@ -36,6 +38,8 @@ const DELETE = "delete";
 export function ArchiveRow(props: {
   readonly title: string;
   readonly detail: string;
+  /** The room this conversation leads. */
+  readonly room: LedRoom | undefined;
   readonly archivedAt: string;
   readonly first: boolean;
   readonly last: boolean;
@@ -48,6 +52,7 @@ export function ArchiveRow(props: {
   return (
     <PhoneRow
       still
+      leading={props.room ? <RoomMark people={props.room.people} /> : undefined}
       title={props.title}
       detail={props.detail}
       first={props.first}

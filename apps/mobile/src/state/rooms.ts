@@ -8,12 +8,18 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  createOpenableRoomsAtom,
+  type RoomsByEnvironment,
+} from "@t3tools/client-runtime/state/openable-rooms";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { scopedThreadKey } from "../lib/scopedEntities";
 import { environmentServerConfigsAtom } from "./server";
+import { environmentThreadShells } from "./threads";
 
 export const roomsEnvironment = {
   history: createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -99,12 +105,40 @@ export const roomSummariesByEnvironmentAtom = Atom.make((get) => {
       byEnvironment.set(environmentId, event.value.rooms);
     }
   }
-  return byEnvironment as ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>;
+  return byEnvironment as RoomsByEnvironment;
 }).pipe(Atom.withLabel("mobile-rooms:summaries-by-environment"));
 
-export const NO_ROOM_SUMMARIES_ATOM = Atom.make<
-  ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>
->(new Map()).pipe(Atom.withLabel("mobile-rooms:none"));
+/** The rooms that can be opened: without its lead's thread a room hands its members back. */
+export const openableRoomsAtom = createOpenableRoomsAtom({
+  roomsAtom: roomSummariesByEnvironmentAtom,
+  threadGoneAtom: environmentThreadShells.threadGoneAtom,
+}).pipe(Atom.withLabel("mobile-rooms:openable"));
+
+export interface LedRoom {
+  readonly title: string;
+  /** Everyone in it, the lead included. */
+  readonly people: number;
+  readonly archived: boolean;
+}
+
+/** The room each thread leads, by `<environment id>:<thread id>`, archived rooms included. */
+export const ledRoomsAtom = Atom.make((get): ReadonlyMap<string, LedRoom> => {
+  const rooms = new Map<string, LedRoom>();
+  for (const [environmentId, summaries] of get(roomSummariesByEnvironmentAtom)) {
+    for (const { leadThreadId, room, seatThreadIds, seatThreadRefs } of summaries) {
+      const archived = room.archivedAt !== null;
+      const key = scopedThreadKey(environmentId, leadThreadId);
+      if (archived && rooms.has(key)) continue;
+      const people = (seatThreadRefs ?? seatThreadIds).length;
+      rooms.set(key, { title: room.title, people, archived });
+    }
+  }
+  return rooms;
+}).pipe(Atom.withLabel("mobile-rooms:led"));
+
+export const NO_ROOM_SUMMARIES_ATOM = Atom.make<RoomsByEnvironment>(new Map()).pipe(
+  Atom.withLabel("mobile-rooms:none"),
+);
 
 export function notificationRooms(host: string, signal: AbortSignal) {
   const environmentId = EnvironmentId.make(host);

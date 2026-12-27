@@ -8,7 +8,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
-import { roomSummariesByEnvironmentAtom } from "../../../state/rooms";
+import { openableRoomsAtom } from "../../../state/rooms";
 import { environmentShell } from "../../../state/shell";
 import { searchThreadShellsAtom, unconfirmedEnvironmentAtom } from "../../../state/threads";
 import { useLaunchingThreads } from "../../../state/use-pending-new-tasks";
@@ -52,7 +52,7 @@ const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
 /** What waits, runs and finished, from the live rows of every machine. */
 export function useHomeOverview(visible: boolean, environmentId: EnvironmentId | null) {
   const threads = useLaunchingThreads(useAtomValueWhileVisible(searchThreadShellsAtom, visible));
-  const roomsByEnvironment = useAtomValueWhileVisible(roomSummariesByEnvironmentAtom, visible);
+  const roomsByEnvironment = useAtomValueWhileVisible(openableRoomsAtom, visible);
   const environments = useAtomValueWhileVisible(homeEnvironmentsAtom, visible);
   const now = useThreadListNow(threads);
   const rooms = useMemo(

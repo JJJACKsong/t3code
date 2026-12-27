@@ -96,6 +96,7 @@ vi.mock("../../../components/phone/PhoneTextArea", () => ({
         props.onChangeText(event.target.value),
     }),
 }));
+vi.mock("../../../components/phone/RoomMark", () => ({ RoomMark: () => null }));
 vi.mock("../../../components/phone/PhoneSheet", () => ({
   PhoneSheet: ({ children }: { readonly children?: ReactNode }) =>
     createElement("section", null, children),

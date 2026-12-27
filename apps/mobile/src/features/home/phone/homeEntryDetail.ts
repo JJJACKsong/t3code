@@ -20,9 +20,9 @@ export const roomDetail = (
   },
 });
 
-/** A card opens the room it names, a row its thread. A plan can only be confirmed in its thread. */
+/** What comes from a room opens the room, but a plan can only be confirmed in its own thread. */
 export function homeEntryDetail(entry: HomeEntry): WorkspaceDetail {
-  if ("request" in entry && entry.request !== "plan" && entry.room !== null) {
+  if (entry.room !== null && !("request" in entry && entry.request === "plan")) {
     return roomDetail(entry.room);
   }
   return {

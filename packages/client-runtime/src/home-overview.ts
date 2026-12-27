@@ -70,6 +70,8 @@ interface HomeEntry {
     readonly roomId: RoomId;
     readonly title: string;
     readonly seatName: string;
+    /** Everyone in the room, its lead included. */
+    readonly seatCount: number;
   } | null;
 }
 
@@ -185,6 +187,7 @@ export function projectHomeOverview(input: {
           roomId: member.card.roomId,
           title: member.card.title,
           seatName: member.seat.name,
+          seatCount: roomCardSeats(member.card).length,
         }
       : null;
   };

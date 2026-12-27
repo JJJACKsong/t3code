@@ -1,16 +1,22 @@
 import { seatNeedsUser } from "@t3tools/client-runtime/home-overview";
-import { filterRoomCards, roomCardSeats, type RoomCard } from "@t3tools/client-runtime/room-inbox";
+import {
+  filterRoomCards,
+  roomCardSeats,
+  type RoomCard,
+  type RoomCardSeat,
+} from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadGroupPullRequestCount } from "@t3tools/client-runtime/state/thread-groups";
 import {
   createThreadListTimeLabelResolver,
   resolveProjectFolderDot,
 } from "@t3tools/client-runtime/state/thread-list";
+import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
+  arrangeRooms,
   arrangeWorkspaceConversations,
   roomConversationStanding,
-  roomMemberStandings,
   threadConversationStanding,
   type ConversationStanding,
   type WorkspaceConversation,
@@ -58,6 +64,9 @@ const AT_REST: ConversationStanding = {
   unseen: false,
   activityMs: 0,
 };
+
+/** Where what the user chose for the rooms is kept, among the workspaces' own. */
+export const ROOMS_KEY = "t3:rooms";
 
 const threadKey = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
 
@@ -132,7 +141,10 @@ function groupStanding(standings: ReadonlyArray<ConversationStanding>): Conversa
 
 export interface PhoneChatInput extends HomeListContext {
   readonly cards: ReadonlyArray<RoomCard>;
-  readonly showRoomSeats: boolean;
+  /** Whether a room shows its members, by the key of its card. */
+  readonly showsSeats: (roomKey: string) => boolean;
+  /** Room seats a search matched only by a message (see `searchRoomSeats`). */
+  readonly seatMessageKeys: ReadonlySet<string>;
   /** The thread list's own rows, built from `standaloneThreads`. */
   readonly baseItems: ReadonlyArray<ThreadListRowItem>;
   readonly standaloneThreads: ReadonlyArray<EnvironmentThreadShell>;
@@ -154,8 +166,9 @@ export interface PhoneChatItems {
 }
 
 /**
- * What waits for the user on top, then every workspace with its threads and rooms, with snoozed and
- * settled threads folded away below. A search lists its matches in their own order instead.
+ * The rooms on top, then the threads that wait for the user, then every workspace with its threads,
+ * with snoozed and settled threads folded away below. A room's threads are listed inside it only.
+ * A search lists its matches in their own order instead.
  */
 export function buildPhoneChatItems(
   input: PhoneChatInput,
@@ -168,20 +181,15 @@ export function buildPhoneChatItems(
     queuedThreadKeys: input.queuedThreadKeys,
     timeLabel: createThreadListTimeLabelResolver(resolve),
   };
-  /** A room waits through its members, who can be on other machines than the room. */
-  const isAway = (row: FramedItem, environmentId: EnvironmentId) => {
-    const asking =
-      row.type === "home-room"
-        ? roomCardSeats(row.card).filter((seat) => seatNeedsUser(seat, input.now))
-        : [];
-    return asking.length > 0
-      ? asking.every((seat) => input.awayEnvironmentIds.has(seat.environmentId))
-      : input.awayEnvironmentIds.has(environmentId);
-  };
+  const { awayEnvironmentIds } = input;
   const placed = (
     row: FramedItem,
     at: { readonly workspaceKey: string; readonly environmentId: EnvironmentId },
-    { underHeading = false, waits = false } = {},
+    {
+      underHeading = false,
+      waits = false,
+      away = awayEnvironmentIds.has(at.environmentId),
+    }: { readonly underHeading?: boolean; readonly waits?: boolean; readonly away?: boolean } = {},
   ): FramedItem => ({
     ...row,
     place: {
@@ -190,7 +198,7 @@ export function buildPhoneChatItems(
       machine: names.machineOf(at.workspaceKey, at.environmentId),
       underHeading,
       waits,
-      away: waits && isAway(row, at.environmentId),
+      away: waits && away,
     },
   });
   const belongs = (work: Pick<EnvironmentThreadShell, "environmentId" | "projectId">) => ({
@@ -200,11 +208,10 @@ export function buildPhoneChatItems(
   const threadStanding = (thread: EnvironmentThreadShell) =>
     threadConversationStanding(thread, input.now);
   const single = (
-    conversation: Omit<Conversation, "members" | "heading" | "unread"> &
-      Partial<Pick<Conversation, "members" | "unread">>,
+    conversation: Omit<Conversation, "members" | "heading"> &
+      Partial<Pick<Conversation, "members">>,
   ): Conversation => ({
     members: new Map([[conversation.key, conversation.standing]]),
-    unread: false,
     ...conversation,
     heading: null,
   });
@@ -235,79 +242,95 @@ export function buildPhoneChatItems(
     input.projectKeys === null ? null : new Set([...input.projectKeys].map(workspaces.keyOf));
 
   // A search that hit a member shows that thread, or its room would match for no visible reason.
-  const hitSeats = searching ? listedRoomSeats(input.cards, input, roomCardSeats) : [];
-  const cards = filterRoomCards(input.cards, {
+  // The lead's thread is only listed for a message in it: by its name it would pass for the room.
+  const hitSeats = searching
+    ? listedRoomSeats(input.cards, input, ({ lead, members }) =>
+        input.seatMessageKeys.has(threadSearchMatchKey(lead)) ? [lead, ...members] : members,
+      )
+    : [];
+  const rooms = filterRoomCards(input.cards, {
     environmentId: input.environmentId,
     projectKeys: null,
     searchQuery: input.searchQuery,
-    searchHitKeys: new Set(hitSeats.map(({ seat }) => seat.key)),
-  }).filter((card) => only === null || only.has(roomWorkspaceKey(workspaces, card)));
-  const rooms = cards.map((card) =>
-    single({
-      key: `home-room:${card.key}`,
-      environmentId: card.environmentId,
-      workspaceKey: roomWorkspaceKey(workspaces, card),
-      standing: roomConversationStanding(card, input.now),
-      members: roomMemberStandings(card, input.now),
-      unread: card.unread,
-      pinned: false,
-      rows: [
-        {
-          type: "home-room",
-          key: `home-room:${card.key}`,
-          card,
-          expanded: false,
-          timeLabel: roomTimeLabel(card, resolve),
-          cardGroupPosition: "solo",
-        },
-      ],
-    }),
-  );
-  const shownSeats = searching
-    ? hitSeats
-    : input.showRoomSeats
-      ? listedRoomSeats(cards, input)
-      : [];
-  // Members are listed where their room is, so showing them moves nothing between workspaces.
-  const seats = shownSeats.map(({ card, seat }): Conversation => {
-    const key = `home-seat-thread:${card.key}:${seat.key}`;
+    searchHitKeys: input.seatHitKeys,
+  }).flatMap((card) => {
     const workspaceKey = roomWorkspaceKey(workspaces, card);
-    const shared = { key, environmentId: seat.environmentId, workspaceKey, pinned: false };
-    if (seat.thread !== null) {
-      const standing = threadStanding(seat.thread);
-      return single({
-        ...shared,
-        standing,
-        members: new Map([[seat.key, standing]]),
-        mixed: belongs(seat.thread).workspaceKey !== workspaceKey,
-        rows: [
-          hybridThreadRow(context, {
-            key,
-            thread: seat.thread,
-            isLast: false,
-            cardGroupPosition: "solo",
-            roomTitle: card.title,
-          }),
-        ],
-      });
-    }
-    const standing = roomMemberStandings(card, input.now).get(seat.key) ?? AT_REST;
-    return single({
-      ...shared,
-      standing,
-      members: new Map([[seat.key, standing]]),
-      rows: [
+    return only === null || only.has(workspaceKey)
+      ? [
+          {
+            key: `home-room:${card.key}`,
+            card,
+            workspaceKey,
+            standing: roomConversationStanding(card, input.now),
+          },
+        ]
+      : [];
+  });
+  /** A room waits through its members, who can be on other machines than the room. */
+  const roomRows = ({ key, card, standing, workspaceKey }: (typeof rooms)[number]) => {
+    const { environmentId } = card;
+    const seats = roomCardSeats(card);
+    const asking = seats.filter((seat) => seatNeedsUser(seat, input.now));
+    const expanded = !searching && input.showsSeats(card.key);
+    const seatRow = (seat: RoomCardSeat) =>
+      placed(
         {
           type: "home-room-seat",
-          key,
+          key: `${key}:${seat.key}`,
           seat,
-          roomTitle: card.title,
-          roomNeedsUser: false,
+          roomTitle: null,
+          roomNeedsUser: standing.waits,
           timeLabel: "",
           cardGroupPosition: "solo",
         },
-      ],
-    });
+        { environmentId: seat.environmentId, workspaceKey },
+        { underHeading: true, waits: asking.includes(seat) },
+      );
+    return [
+      placed(
+        {
+          type: "home-room",
+          key,
+          card,
+          expanded,
+          timeLabel: roomTimeLabel(card, resolve),
+          cardGroupPosition: "solo",
+        },
+        { environmentId, workspaceKey },
+        {
+          waits: standing.waits,
+          away: asking.every((seat) => awayEnvironmentIds.has(seat.environmentId)),
+        },
+      ),
+      ...(expanded ? seats.map(seatRow) : []),
+    ];
+  };
+  const hits = hitSeats.map(({ card, seat }): FramedItem => {
+    const key = `home-seat-thread:${card.key}:${seat.key}`;
+    const { thread } = seat;
+    return placed(
+      thread
+        ? hybridThreadRow(context, {
+            key,
+            thread,
+            isLast: false,
+            cardGroupPosition: "solo",
+            roomTitle: card.title,
+          })
+        : {
+            type: "home-room-seat",
+            key,
+            seat,
+            roomTitle: card.title,
+            roomNeedsUser: false,
+            timeLabel: "",
+            cardGroupPosition: "solo",
+          },
+      thread
+        ? belongs(thread)
+        : { environmentId: seat.environmentId, workspaceKey: roomWorkspaceKey(workspaces, card) },
+      { waits: seatNeedsUser(seat, input.now) },
+    );
   });
 
   const shelfAt = input.baseItems.findIndex(
@@ -347,7 +370,6 @@ export function buildPhoneChatItems(
       ...belongs(newest),
       standing,
       members,
-      unread: false,
       pinned,
       heading: {
         ...item,
@@ -410,9 +432,14 @@ export function buildPhoneChatItems(
   }
 
   if (searching) {
-    const found = [...unsent, ...rooms, ...seats, ...threads].flatMap((conversation) =>
-      placedIn(conversation, { waits: conversation.standing.waits }),
-    );
+    const inPlace = (conversation: Conversation) =>
+      placedIn(conversation, { waits: conversation.standing.waits });
+    const found = [
+      ...unsent.flatMap(inPlace),
+      ...rooms.flatMap(roomRows),
+      ...hits,
+      ...threads.flatMap(inPlace),
+    ];
     return {
       items: withFrames([...found, ...shelves].map(movable(new Map())), new Set()),
       order: null,
@@ -420,7 +447,13 @@ export function buildPhoneChatItems(
     };
   }
 
-  const conversations = [...unsent, ...threads, ...rooms, ...seats];
+  const conversations = [...unsent, ...threads];
+  const roomsSection = arrangeRooms({
+    rooms,
+    kept: input.keptOrder,
+    expanded: only !== null || input.openByWorkspace[ROOMS_KEY] !== false,
+    shownInFull: only !== null || input.shownInFull.has(ROOMS_KEY),
+  });
   const { waiting, sections, order } = arrangeWorkspaceConversations({
     conversations,
     pinnedWorkspaceKeys: workspaces.pinnedKeys,
@@ -435,9 +468,41 @@ export function buildPhoneChatItems(
   // A row right below a group would otherwise read as one more of its threads.
   const breaks = new Set<string>();
   const items: HomeListRowItem[] = [];
+  /** The row that shows the rest of a section, or hides it again. */
+  const moreRow = (
+    workspaceKey: string,
+    section: Pick<typeof roomsSection, "expanded" | "hidden" | "canShowFewer">,
+  ): Extract<HomeListRowItem, { type: "home-workspace-more" }>[] =>
+    section.expanded && !only && (section.hidden > 0 || section.canShowFewer)
+      ? [
+          {
+            type: "home-workspace-more",
+            key: `home-workspace-more:${workspaceKey}`,
+            workspaceKey,
+            hidden: section.hidden,
+            cardGroupPosition: "solo",
+          },
+        ]
+      : [];
+  if (rooms.length > 0) {
+    const { expanded, running, total, unseen, waiting } = roomsSection;
+    items.push(
+      {
+        type: "home-rooms",
+        key: "home-rooms",
+        expanded: only ? null : expanded,
+        total,
+        waiting,
+        running,
+        unseen,
+      },
+      ...roomsSection.shown.flatMap(roomRows),
+      ...moreRow(ROOMS_KEY, roomsSection),
+    );
+  }
   if (waiting.length > 0) {
     items.push(
-      { type: "home-waiting", key: "home-waiting" },
+      { type: "home-waiting", key: "home-waiting", first: items.length === 0 },
       ...waiting.flatMap((conversation) => placedIn(conversation, { waits: true })),
     );
   }
@@ -457,25 +522,15 @@ export function buildPhoneChatItems(
     let grouped = false;
     for (const conversation of section.shown) {
       const { heading } = conversation;
-      const rows = placedIn(conversation, { underHeading: true }).map((row) =>
-        // The same room is among what waits as well.
-        conversation.standing.waits ? { ...row, key: `${row.key}:members` } : row,
-      );
+      const rows = placedIn(conversation, { underHeading: true });
       if (grouped && heading === null && rows[0]) breaks.add(rows[0].key);
       if (heading) items.push(heading);
       items.push(...rows);
       grouped = heading !== null;
     }
-    if (section.expanded && !only && (section.hidden > 0 || section.canShowFewer)) {
-      const key = `home-workspace-more:${workspaceKey}`;
-      if (grouped) breaks.add(key);
-      items.push({
-        type: "home-workspace-more",
-        key,
-        workspaceKey,
-        hidden: section.hidden,
-        cardGroupPosition: "solo",
-      });
+    for (const more of moreRow(workspaceKey, section)) {
+      if (grouped) breaks.add(more.key);
+      items.push(more);
     }
   }
   // A closed group is one place to step past, so its threads count though they have no rows.
@@ -486,7 +541,7 @@ export function buildPhoneChatItems(
   const moves = computeThreadMoveAvailability({ ...input.pinnedMoves, listed: pinnedAmong });
   return {
     items: withFrames([...items, ...shelves].map(movable(moves)), breaks),
-    order,
+    order: { ...order, rooms: roomsSection.order },
     pinnedAmong,
   };
 }

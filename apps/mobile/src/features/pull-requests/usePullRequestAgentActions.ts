@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { MenuAction } from "@react-native-menu/menu";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
@@ -5,6 +7,8 @@ import {
   pullRequestAgentThread,
   type PullRequestAgentTask,
 } from "@t3tools/client-runtime/pull-request-agent-tasks";
+import { ledRoomsAtom } from "../../state/rooms";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { pullRequestAgentActions, pullRequestAgentThreadActions } from "./pullRequestAgentTasks";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestConnected } from "./usePullRequestConnected";
@@ -17,6 +21,8 @@ export function usePullRequestAgentActions(
 ) {
   const m = useMessages();
   const links = usePullRequestThreads(params, pr, filePath);
+  const phone = useAndroidPhone();
+  const ledRooms = useAtomValue(ledRoomsAtom);
   const connected = usePullRequestConnected(params.environmentId);
   const actions = pr ? pullRequestAgentActions(pr, links.canWatch, m) : [];
   const disabled = links.busy || !pr || (connected && links.isPending && !links.threads.length);
@@ -33,8 +39,19 @@ export function usePullRequestAgentActions(
   };
   const chooseThread =
     links.threads.length > 1 || links.threads.some((thread) => thread.settled || thread.archivedAt);
-  const threadActions = (task: PullRequestAgentTask) =>
-    pullRequestAgentThreadActions(links.threads, task, links.canAsk, m);
+  const markRooms = (task: PullRequestAgentTask, items: ReadonlyArray<MenuAction>): MenuAction[] =>
+    items.map((item) => {
+      const room = ledRooms.get(`${params.environmentId}:${item.id?.slice(task.length + 1)}`);
+      return {
+        ...item,
+        ...(room && !room.archived ? { image: "person.2", subtitle: m(msg("Group chat")) } : {}),
+        ...(item.subactions ? { subactions: markRooms(task, item.subactions) } : {}),
+      };
+    });
+  const threadActions = (task: PullRequestAgentTask) => {
+    const items = pullRequestAgentThreadActions(links.threads, task, links.canAsk, m);
+    return phone ? markRooms(task, items) : items;
+  };
   const menuAction = (task: PullRequestAgentTask) => {
     const action = actions.find((action) => action.task === task);
     const items = threadActions(task);

@@ -187,7 +187,7 @@ function More(props: Shared) {
               {
                 key: "lead",
                 icon: "list.bullet.indent",
-                title: gt`What the lead is doing`,
+                title: gt`The lead's own chat`,
                 detail: words.status(lead),
                 onPress: () => props.openThread(lead),
               } as const,

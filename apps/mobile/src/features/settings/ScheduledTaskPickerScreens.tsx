@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
@@ -14,6 +15,7 @@ import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RoomMark } from "../../components/phone/RoomMark";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
@@ -23,7 +25,9 @@ import {
   useEnvironmentServerConfig,
   useProjects,
 } from "../../state/entities";
+import { ledRoomsAtom } from "../../state/rooms";
 import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../state/queries";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { BranchPickerScreen } from "../threads/NewTaskContextPickerScreens";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -188,6 +192,8 @@ export function ScheduledTaskThreadPickerRouteScreen() {
   const threadId = editor?.draft.threadId ?? null;
   const currentLabel = useScheduledTaskDestinationLabel(environmentId, threadId);
   const shells = useDestinationThreadShells();
+  const phone = useAndroidPhone();
+  const ledRooms = useAtomValue(ledRoomsAtom);
   const [query, setQuery] = useState("");
   const search = {
     value: query,
@@ -218,13 +224,21 @@ export function ScheduledTaskThreadPickerRouteScreen() {
     untitledTitle: gt`Untitled thread`,
   });
 
+  const roomMarkOf = (id: string) => {
+    const room =
+      phone && environmentId !== null ? ledRooms.get(`${environmentId}:${id}`) : undefined;
+    return room === undefined || room.archived
+      ? null
+      : { leading: <RoomMark people={room.people} size={28} />, subtitle: gt`Group chat` };
+  };
+
   return (
     <SettingsScreen title={gt`Destination`} search={search}>
       <LegendList
         renderScrollComponent={NativeScrollView}
         data={rows}
         keyExtractor={(row) => row.id}
-        extraData={threadId}
+        extraData={`${threadId}:${ledRooms.size}`}
         estimatedItemSize={56}
         recycleItems
         className="flex-1"
@@ -248,6 +262,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
         renderItem={({ item, index }) => (
           <SelectionRow
             title={item.title}
+            {...roomMarkOf(item.id)}
             selected={item.id === threadId}
             isFirst={index === 0}
             isLast={index === rows.length - 1}

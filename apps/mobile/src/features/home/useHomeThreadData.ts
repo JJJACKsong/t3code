@@ -13,7 +13,11 @@ import { useMemo, useState } from "react";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useServerConfigs } from "../../state/entities";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
-import { NO_ROOM_SUMMARIES_ATOM, roomSummariesByEnvironmentAtom } from "../../state/rooms";
+import {
+  NO_ROOM_SUMMARIES_ATOM,
+  openableRoomsAtom,
+  roomSummariesByEnvironmentAtom,
+} from "../../state/rooms";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
@@ -43,6 +47,8 @@ export function useHomeThreadData(
     readonly selectedThreadKey: string | null;
     /** Rooms stand apart from the other threads. */
     readonly isGroupFirst: boolean;
+    /** Leaves out the rooms whose lead's thread is gone, so their members are listed again. */
+    readonly onlyOpenableRooms?: boolean;
     /** False keeps working threads among the others whatever the preference says. */
     readonly shelvesWorking: boolean;
     /** False keeps threads out of project folders whatever the preference says. */
@@ -116,7 +122,11 @@ export function useHomeThreadData(
   });
   const { allThreads } = props;
   const roomSummaries = useAtomValueWhileVisible(
-    isGroupFirst ? roomSummariesByEnvironmentAtom : NO_ROOM_SUMMARIES_ATOM,
+    !isGroupFirst
+      ? NO_ROOM_SUMMARIES_ATOM
+      : props.onlyOpenableRooms
+        ? openableRoomsAtom
+        : roomSummariesByEnvironmentAtom,
     props.visible,
   );
   const roomCards = useMemo(

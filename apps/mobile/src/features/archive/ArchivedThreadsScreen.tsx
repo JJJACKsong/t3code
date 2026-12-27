@@ -28,7 +28,9 @@ import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
+import { ledRoomsAtom } from "../../state/rooms";
 import { useEnvironmentScope } from "../../state/session";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { useAtomValue } from "@effect/atom-react";
 import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
@@ -202,6 +204,9 @@ function ArchivedThreadRow(props: {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
   const phone = useAndroidPhone();
+  const room = useAtomValue(ledRoomsAtom, (rooms) =>
+    rooms.get(scopedThreadKey(props.thread.environmentId, props.thread.id)),
+  );
   const cardColor = useUniwindTheme()["--color-grouped-card"];
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
@@ -212,8 +217,9 @@ function ArchivedThreadRow(props: {
   );
   const rowContent = phone ? (
     <ArchiveRow
-      title={props.thread.title}
+      title={room?.title ?? props.thread.title}
       detail={subtitle.join(" · ")}
+      room={room}
       archivedAt={props.thread.archivedAt ?? props.thread.updatedAt}
       first={props.isFirst}
       last={props.isLast}

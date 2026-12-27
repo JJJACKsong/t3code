@@ -148,6 +148,7 @@ vi.mock("../ui/GlassSurface", () => ({ GlassSurface: () => null }));
 vi.mock("../ui/IconButton", () => ({ IconButton: () => null }));
 vi.mock("../ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../ui/RadioIndicator", () => ({ RadioIndicator: () => null }));
+vi.mock("../ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("./SelectedCheck", () => ({ SelectedCheck: () => null }));
 vi.mock("./PhoneRow", () => ({ SectionTitle: () => null }));
 

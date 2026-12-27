@@ -11,6 +11,7 @@ import {
   createThreadMovePlanner,
   threadStepAmong,
 } from "@t3tools/client-runtime/state/thread-order";
+import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { RoomId, RoomSeatId, type ProjectRoomSummary } from "@t3tools/contracts/room";
 import { expect, it } from "vite-plus/test";
@@ -19,7 +20,7 @@ import { scopedProjectKey } from "../../../lib/scopedEntities";
 import { makeThreadShellFixture } from "../../../test-fixtures";
 import { threadRowOverline } from "../../threads/threadRowPlace";
 import { partitionRoomThreads, type HomeListRowItem } from "../homeGroupFirstList";
-import { buildPhoneChatItems, type PhoneChatInput } from "./phoneChatItems";
+import { buildPhoneChatItems, ROOMS_KEY, type PhoneChatInput } from "./phoneChatItems";
 
 const ENV = EnvironmentId.make("env-a");
 const OTHER = EnvironmentId.make("env-b");
@@ -108,9 +109,10 @@ function build(
       })),
       snoozeLabelNow: at(9),
     }),
-    showRoomSeats: false,
+    showsSeats: () => false,
     searchQuery: "",
     seatHitKeys: new Set(),
+    seatMessageKeys: new Set(),
     now: at(9),
     awayEnvironmentIds: new Set(),
     workspaces,
@@ -136,7 +138,11 @@ const outline = ({ items }: { readonly items: ReadonlyArray<HomeListRowItem> }) 
           ? [item.item.thread.id, item.roomTitle].filter(Boolean).join(" in ")
           : item.type === "home-workspace"
             ? `# ${item.title}`
-            : item.type;
+            : item.type === "home-room-seat"
+              ? ["-", item.seat.name, item.roomTitle && `in ${item.roomTitle}`]
+                  .filter(Boolean)
+                  .join(" ")
+              : item.type;
     return place === null ? name : `${place} > ${name}`;
   });
 
@@ -151,16 +157,25 @@ it("lists what waits first with its workspace, the rest under the workspace it b
     app("elsewhere", { environmentId: OTHER, latestUserMessageAt: at(2) }),
     site("recent", { latestUserMessageAt: at(8) }),
   ];
-  expect(outline(build(quiet))).toEqual(["# SITE", "recent", "# APP", "elsewhere", "Covers"]);
-  // A member that asks lifts its room out of its workspace.
-  const asking = quiet.map((entry) =>
-    entry.id === "writer" ? app("writer", { hasPendingApprovals: true }) : entry,
-  );
-  expect(outline(build(asking))).toEqual([
-    "home-waiting",
+  expect(outline(build(quiet))).toEqual([
+    "home-rooms",
     "env-a · APP > Covers",
     "# SITE",
     "recent",
+    "# APP",
+    "elsewhere",
+  ]);
+  // A room that waits is still listed once, among the rooms.
+  const asking = quiet.map((entry) =>
+    entry.id === "writer" || entry.id === "recent"
+      ? { ...entry, hasPendingApprovals: true }
+      : entry,
+  );
+  expect(outline(build(asking))).toEqual([
+    "home-rooms",
+    "env-a · APP > Covers",
+    "home-waiting",
+    "SITE > recent",
     "# APP",
     "elsewhere",
   ]);
@@ -231,124 +246,62 @@ it("offers a group what fits the threads left in it, once its pinned one waits",
   });
 });
 
-it("counts each member of a room as a chat, whether or not the list shows them", () => {
-  const runs = {
-    runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
-  };
-  const ended = { status: "completed", completedAt: at(5) } as never;
-  const seen = { latestRun: ended, lastVisitedAt: at(1) };
-  const threads = [app("lead", runs), site("writer", runs), app("alone", seen)];
-  const counts = (showRoomSeats: boolean, of = threads) =>
-    build(of, { showRoomSeats }).items.flatMap((item) =>
-      item.type === "home-workspace"
-        ? [[item.title, item.total, item.running, item.unseen].join(" ")]
-        : [],
-    );
-  expect(counts(false)).toEqual(["APP 3 2 1"]);
-  expect(counts(true)).toEqual(["APP 3 2 1"]);
-  // One that waits is listed apart, and the rest of its room still counts.
-  const asking = threads.map((entry) =>
-    entry.id === "writer" ? site("writer", { hasPendingApprovals: true }) : entry,
-  );
-  expect(counts(false, asking)).toEqual(["APP 2 1 1"]);
-  expect(counts(true, asking)).toEqual(["APP 2 1 1"]);
-});
+const RUNS = {
+  runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
+};
 
-it("lists a room under its workspace while only its lead asks, so the member at work is found", () => {
-  const threads = [
-    app("lead", { hasPendingApprovals: true }),
-    app("writer", {
-      runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
-    }),
-  ];
-  const built = build(threads);
-  expect(outline(built)).toEqual(["home-waiting", "env-a · APP > Covers", "# APP", "Covers"]);
-  expect(new Set(built.items.map(({ key }) => key)).size).toBe(built.items.length);
-  expect(outline(build(threads, { showRoomSeats: true }))).toEqual([
-    "home-waiting",
+it("lists members only below their room, once it shows them", () => {
+  const threads = [app("lead"), site("writer", RUNS), app("alone", { latestUserMessageAt: at(1) })];
+  const summary = {
+    ...ROOM,
+    seatSummaries: [{ name: "Ada" }, { name: "Ben" }] as never,
+  };
+  const closed = build(threads, {}, summary);
+  expect(outline(closed)).toEqual(["home-rooms", "env-a · APP > Covers", "# APP", "alone"]);
+  expect(closed.items[0]).toMatchObject({ total: 1, running: 1 });
+  expect(closed.items[2]).toMatchObject({ total: 1, running: 0 });
+  const open = build(threads, { showsSeats: (key) => key === `${ENV}:covers` }, summary);
+  expect(outline(open)).toEqual([
+    "home-rooms",
     "env-a · APP > Covers",
+    "- Ada",
+    "- Ben",
     "# APP",
-    "writer in Covers",
+    "alone",
+  ]);
+  expect(open.items.slice(1, 4)).toMatchObject([
+    { cardGroupPosition: "first" },
+    { cardGroupPosition: "middle" },
+    { cardGroupPosition: "last" },
   ]);
 });
 
-it("counts the same, whatever the list shows of its rooms", () => {
-  // A fixed sequence of its own, so a failure comes back.
-  let seed = 7;
-  const chance = (part: number) => {
-    seed = (seed * 48_271) % 2_147_483_647;
-    return seed / 2_147_483_647 < part;
-  };
-  const anyThread = (id: string, more: Partial<EnvironmentThreadShell> = {}) =>
-    (chance(0.5) ? app : site)(id, {
-      hasPendingApprovals: chance(0.3),
-      ...(chance(0.4)
-        ? {
-            runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
-          }
-        : {}),
-      ...(chance(0.4)
-        ? {
-            latestRun: { status: "completed", completedAt: at(5) } as never,
-            lastVisitedAt: at(1),
-          }
-        : {}),
-      ...more,
-    });
-  const facts = ({ hasPendingApprovals, latestRun, projectId, runtime }: EnvironmentThreadShell) =>
-    [projectId, hasPendingApprovals, runtime?.status, latestRun?.status].join();
-  for (let round = 0; round < 500; round += 1) {
-    const grouped = [anyThread("one", { group }), anyThread("two", { group })];
-    const threads = [
-      anyThread("lead"),
-      ...(chance(0.8) ? [anyThread("writer")] : []),
-      ...(chance(0.5) ? [anyThread("alone")] : []),
-      ...(chance(0.5) ? grouped : []),
-    ];
-    const summary = {
-      ...ROOM,
-      ownerUnreadCount: chance(0.5) ? 1 : 0,
-      attentionCount: chance(0.3) ? 1 : 0,
-    };
-    const loose = threads.filter(({ id }) => id === "alone");
-    const rows = build(loose, { openByWorkspace: { app: true, site: true } }, null).items.filter(
-      (item) => item.type === "list-thread",
-    );
-    const headings = (showRoomSeats: boolean) =>
-      build(
-        threads,
-        {
-          showRoomSeats,
-          baseItems: [...(threads.includes(grouped[0]!) ? [headingOf(grouped)] : []), ...rows],
-        },
-        summary,
-      )
-        .items.flatMap((item) =>
-          item.type === "home-workspace"
-            ? [[item.title, item.total, item.running, item.unseen].join(" ")]
-            : [],
-        )
-        .sort();
-    const shown = headings(true);
-    expect(headings(false), threads.map(facts).join(" | ")).toEqual(shown);
-    const resting = threads.filter(({ hasPendingApprovals }) => !hasPendingApprovals);
-    expect(
-      shown.reduce((sum, line) => sum + Number(line.split(" ")[1]), 0),
-      threads.map(facts).join(" | "),
-    ).toBe(resting.length + (threads.some(({ id }) => id === "writer") ? 0 : 1));
-  }
+it("hands the threads back to their workspaces once the room is archived or cannot be read", () => {
+  const threads = [
+    app("lead", { latestUserMessageAt: at(2) }),
+    site("writer", { latestUserMessageAt: at(1) }),
+  ];
+  const back = ["# APP", "lead", "# SITE", "writer"];
+  const archived = { ...ROOM, room: { ...ROOM.room, archivedAt: at(1) } };
+  expect(outline(build(threads, {}, archived))).toEqual(back);
+  expect(outline(build(threads, {}, null))).toEqual(back);
 });
 
-it("counts the unread messages of a room apart from what its lead runs", () => {
-  const runs = {
-    runtime: { status: "running", activeRunId: "run", activityStartedAt: at(0) } as never,
-  };
-  const [heading] = build(
-    [app("lead", runs), app("writer")],
-    {},
+it("remembers the rooms closed, and says there what they hold", () => {
+  const threads = [app("lead", { hasPendingApprovals: true }), app("writer", RUNS)];
+  const closed = build(
+    threads,
+    { openByWorkspace: { [ROOMS_KEY]: false } },
     { ...ROOM, ownerUnreadCount: 2 },
-  ).items;
-  expect(heading).toMatchObject({ total: 2, running: 1, unseen: 1 });
+  );
+  expect(outline(closed)).toEqual(["home-rooms"]);
+  expect(closed.items[0]).toMatchObject({
+    expanded: false,
+    total: 1,
+    waiting: 1,
+    running: 1,
+    unseen: 1,
+  });
 });
 
 it("lists a group of several workspaces once, where it moved last, each row with its own", () => {
@@ -373,17 +326,18 @@ it("lists a group of several workspaces once, where it moved last, each row with
   expect(built.items[0]).toMatchObject({ total: 3, running: 3 });
 });
 
-it("keeps a room with its lead's workspace, also while the list shows only one", () => {
+it("names a room's workspace after its lead, also while the list shows only one", () => {
   const threads = [app("lead"), site("writer")];
   const only = (project: string) => ({
     projectKeys: new Set([scopedProjectKey(ENV, ProjectId.make(project))]),
   });
-  expect(outline(build(threads))).toEqual(["# APP", "Covers"]);
-  expect(outline(build(threads, only("app")))).toEqual(["# APP", "Covers"]);
+  const listed = ["home-rooms", "env-a · APP > Covers"];
+  expect(outline(build(threads))).toEqual(listed);
+  expect(outline(build(threads, only("app")))).toEqual(listed);
   expect(outline(build(threads, only("site")))).toEqual([]);
   // Nobody knows where the lead works, whatever its member does.
-  const [heading] = build([site("writer")]).items;
-  expect(heading).toMatchObject({ workspaceKey: SCRATCH_PROJECT_SCOPE_KEY });
+  const [, room] = build([site("writer")]).items;
+  expect(room).toMatchObject({ place: { workspaceKey: SCRATCH_PROJECT_SCOPE_KEY } });
 });
 
 it("keeps the one workspace of a project filter open and whole", () => {
@@ -424,10 +378,14 @@ it("leaves a room's members on another machine out of a search on this one", () 
   };
   expect(outline(build(threads, search, spread))).toEqual([
     "env-a · APP > Covers",
-    "env-a · APP > lead in Covers",
     "env-b · APP > writer in Covers",
   ]);
-  expect(outline(build(threads, { ...search, environmentId: ENV }, spread))).toHaveLength(2);
+  expect(outline(build(threads, { ...search, environmentId: ENV }, spread))).toEqual([
+    "env-a · APP > Covers",
+  ]);
+  // What the lead said is found in its thread, so that hit opens there.
+  const said = { ...search, seatMessageKeys: new Set([threadSearchMatchKey(lead!)]) };
+  expect(outline(build(threads, said, spread))).toContain("env-a · APP > lead in Covers");
 });
 
 it("moves a pinned thread among those its workspace shows, past pins of other workspaces", () => {

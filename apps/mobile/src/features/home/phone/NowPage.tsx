@@ -30,6 +30,7 @@ import type { FullText } from "../../../components/phone/FullTextSheet";
 import { HomeHero } from "./HomeHero";
 import { PhoneRow, ProgressWave, SectionTitle } from "../../../components/phone/PhoneRow";
 import { landFrom, REFLOW, slideIn } from "../../../components/phone/motion";
+import { RoomMark, useRoomLabel } from "../../../components/phone/RoomMark";
 import { ShowMore } from "../../../components/phone/ShowMore";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { PressMorph } from "../../../components/phone/PressMorph";
@@ -131,6 +132,7 @@ function NowContent(
   },
 ) {
   const gt = useGT();
+  const colors = usePhoneColors();
   const { arrival, cardKeys, names, overview, requests, workspaceOf } = props;
   const results = overview.finished;
   const still = useReduceMotionEnabled();
@@ -162,7 +164,15 @@ function NowContent(
     const title = names.titleOf(workspaceKey);
     const machine = names.machineOf(workspaceKey, entry.environmentId);
     return {
-      leading: <WorkspaceIcon workspaceKey={workspaceKey} title={title} size={ROW_ICON} />,
+      leading:
+        "room" in entry && entry.room ? (
+          <RoomMark
+            people={entry.room.seatCount}
+            color={"finishedMs" in entry ? colors.onTertiary : undefined}
+          />
+        ) : (
+          <WorkspaceIcon workspaceKey={workspaceKey} title={title} size={ROW_ICON} />
+        ),
       overline: [machine, title].filter(Boolean).join(" · "),
     };
   };
@@ -398,11 +408,15 @@ function WaitingRow(props: {
   readonly onPress: () => void;
 }) {
   const { entry } = props;
+  const colors = usePhoneColors();
   const line = useWaitingLine(entryName(entry), entry.sinceMs, props.nowMs);
   const asks = useWaitingQuestion(entry.request);
   return (
     <PhoneRow
       tone="accent"
+      leading={
+        entry.room ? <RoomMark people={entry.room.seatCount} color={colors.onAccent} /> : undefined
+      }
       overline={props.overline}
       title={line}
       titleLines={3}
@@ -412,6 +426,18 @@ function WaitingRow(props: {
       onPress={props.onPress}
     />
   );
+}
+
+/** What comes from a room carries the room's name, and says which member it is about. */
+function useEntryText(entry: HomeRunningEntry | HomeFinishedEntry, line: string) {
+  const gt = useGT();
+  const { room, thread } = entry;
+  return room === null
+    ? { title: thread.title, detail: line }
+    : {
+        title: room.title,
+        detail: room.seatName ? gt`${{ name: room.seatName }}: ${{ text: line }}` : line,
+      };
 }
 
 function RunningRow(props: {
@@ -428,6 +454,7 @@ function RunningRow(props: {
   const gt = useGT();
   const m = useMessages();
   const colors = usePhoneColors();
+  const roomLabel = useRoomLabel();
   const { entry, overline } = props;
   const { thread } = entry;
   const { replySummary } = thread.source;
@@ -437,7 +464,7 @@ function RunningRow(props: {
     : replySummary
       ? gt`Last time: ${{ answer: replySummary }}`
       : gt`On it`;
-  const detail = [entry.room?.title, line].filter(Boolean).join(" · ");
+  const { detail, title } = useEntryText(entry, line);
   const time =
     entry.startedMs === null
       ? gt`just now`
@@ -446,12 +473,20 @@ function RunningRow(props: {
     <PhoneRow
       leading={props.leading}
       overline={overline}
-      title={thread.title}
+      title={title}
       detail={detail}
       first={props.first}
       last={props.last}
       entering={props.entering}
-      accessibilityLabel={[overline, thread.title, detail, time].join(", ")}
+      accessibilityLabel={[
+        entry.room ? roomLabel(entry.room.seatCount) : null,
+        overline,
+        title,
+        detail,
+        time,
+      ]
+        .filter(Boolean)
+        .join(", ")}
       onPress={props.onPress}
       trailing={
         <>
@@ -482,31 +517,29 @@ function ResultRow(props: {
   const colors = usePhoneColors();
   const { entry } = props;
   const ago = formatRelativeTimeLabel(new Date(entry.finishedMs).toISOString(), m, props.nowMs);
-  const room = entry.room?.title;
-  // The answer goes last, as the one part that may be long.
-  const line =
-    entry.outcome === "failed"
-      ? [gt`Stopped with an error`, ago, room]
-      : [
-          ago,
-          room,
-          entry.thread.source.replySummary ??
-            gt({ context: "what a thread that finished its work says" })`Done`,
-        ];
+  const failed = entry.outcome === "failed";
+  const { detail, title } = useEntryText(
+    entry,
+    failed
+      ? gt`Stopped with an error`
+      : (entry.thread.source.replySummary ??
+          gt({ context: "what a thread that finished its work says" })`Done`),
+  );
   return (
     <PhoneRow
       tone="tertiary"
       leading={props.leading}
       overline={props.overline}
-      title={entry.thread.title}
-      detail={line.filter(Boolean).join(" · ")}
+      title={title}
+      // The answer goes last, as the one part that may be long.
+      detail={(failed ? [detail, ago] : [ago, detail]).join(" · ")}
       first={props.first}
       last={props.last}
       entering={props.entering}
       onPress={props.onPress}
       trailing={
         <PressMorph
-          accessibilityLabel={gt`Put away ${{ title: entry.thread.title }}`}
+          accessibilityLabel={gt`Put away ${{ title }}`}
           backgroundColor={themeColorWithAlpha(colors.onTertiary, 0.13)}
           radius={20}
           pressedRadius={11}

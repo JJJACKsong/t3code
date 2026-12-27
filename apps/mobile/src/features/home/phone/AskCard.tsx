@@ -39,6 +39,7 @@ import {
 } from "../../../components/phone/CardParts";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { RoomMark } from "../../../components/phone/RoomMark";
 import { QuestionSteps } from "./QuestionSteps";
 import { useCardsAtRest } from "./useCardsAtRest";
 import type { HomeRequests } from "./useHomeRequests";
@@ -211,9 +212,19 @@ export function AskCard(props: AskCardProps) {
         accessibilityHint={gt`Opens the conversation`}
         onPress={onOpen}
       >
-        <PhoneText size={13} numberOfLines={4} color={colors.onAccent} style={{ opacity: 0.85 }}>
-          {who}
-        </PhoneText>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {entry.room ? (
+            <RoomMark people={entry.room.seatCount} size={26} color={colors.onAccent} />
+          ) : null}
+          <PhoneText
+            size={13}
+            numberOfLines={4}
+            color={colors.onAccent}
+            style={{ flexShrink: 1, opacity: 0.85 }}
+          >
+            {who}
+          </PhoneText>
+        </View>
         {props.showsMachine || elsewhere ? (
           <PhoneText size={13} weight="bold" color={colors.onAccent}>
             {gt`Runs on ${{ machine }}`}

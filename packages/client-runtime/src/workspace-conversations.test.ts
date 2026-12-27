@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
 import {
+  arrangeRooms,
   arrangeWorkspaceConversations,
   type ConversationStanding,
   type WorkspaceConversation,
@@ -28,7 +29,6 @@ const talk = (
     key,
     workspaceKey: key.slice(0, key.indexOf("/")),
     pinned,
-    unread: false,
     standing: whole,
     members: new Map([[key, whole]]),
   };
@@ -100,7 +100,9 @@ it("cuts a workspace to three, never hiding what runs or was not looked at", () 
     talk("app/6", 0, { running: true }),
     talk("app/7", 7),
   ];
-  expect(arrange(later, { kept: order }).sections).toEqual([["app", "7,1,2,5,6", 2]]);
+  expect(arrange(later, { kept: { rooms: [], ...order } }).sections).toEqual([
+    ["app", "7,1,2,5,6", 2],
+  ]);
 });
 
 it("collapses what was quiet for a week, unless the user chose otherwise", () => {
@@ -133,10 +135,60 @@ it("moves nothing in a list someone looks at, and adds what is new on top", () =
     talk("app/new", 0),
     talk("fresh/a", 4),
   ];
-  expect(arrange(after, { kept: order }).sections).toEqual([
+  expect(arrange(after, { kept: { rooms: [], ...order } }).sections).toEqual([
     ["fresh", "a", 0],
     ["app", "new,a,b,asks", 0],
     ["site", "a", 0],
   ]);
   expect(arrange(after).sections.map(([key]) => key)).toEqual(["app", "site", "fresh"]);
+});
+
+const rooms = (
+  talks: ReadonlyArray<WorkspaceConversation>,
+  options: Partial<Parameters<typeof arrangeRooms>[0]> = {},
+) => {
+  const section = arrangeRooms({
+    kept: null,
+    expanded: true,
+    shownInFull: false,
+    ...options,
+    rooms: talks,
+  });
+  return { ...section, shown: section.shown.map(({ key }) => key).join() };
+};
+
+it("lists rooms that wait first, then what is new, and never hides those", () => {
+  const talks = [
+    talk("late", 1, { waits: true, waitingSinceMs: 20 }),
+    talk("quiet-1", 1),
+    talk("quiet-2", 2),
+    talk("quiet-3", 3),
+    talk("runs", 9, { running: true }),
+    talk("unread", 8, { unseen: true }),
+    talk("early", 30, { waits: true, waitingSinceMs: 10 }),
+  ];
+  expect(rooms(talks)).toMatchObject({
+    shown: "early,late,unread,runs",
+    hidden: 3,
+    waiting: 2,
+    running: 1,
+    unseen: 1,
+  });
+  expect(rooms(talks, { shownInFull: true })).toMatchObject({
+    shown: "early,late,unread,runs,quiet-1,quiet-2,quiet-3",
+    canShowFewer: true,
+  });
+  expect(rooms(talks, { expanded: false })).toMatchObject({ shown: "", total: 7, waiting: 2 });
+});
+
+it("lifts a room that starts to wait and leaves the others where they are", () => {
+  const { order } = rooms([talk("a", 1), talk("b", 2), talk("c", 3)]);
+  const kept = { rooms: order, workspaces: [], conversations: [] };
+  const later = [
+    talk("a", 1),
+    talk("b", 0, { waits: true, waitingSinceMs: 1 }),
+    talk("c", 0, { running: true }),
+  ];
+  expect(rooms(later, { kept }).shown).toBe("b,a,c");
+  expect(rooms(later).shown).toBe("b,c,a");
 });

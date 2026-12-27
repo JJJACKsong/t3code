@@ -183,7 +183,13 @@ it("opens a room member's plan in the member's own thread, with Home behind it",
     key: "env:b",
     environmentId,
     threadId: ThreadId.make("b"),
-    room: { environmentId, roomId: RoomId.make("r"), title: "Launch", seatName: "Planner" },
+    room: {
+      environmentId,
+      roomId: RoomId.make("r"),
+      title: "Launch",
+      seatName: "Planner",
+      seatCount: 3,
+    },
     thread: null,
     request: "plan",
     sinceMs: null,
@@ -194,6 +200,34 @@ it("opens a room member's plan in the member's own thread, with Home behind it",
   expect(apply(plan, StackActions.pop()).routes).toEqual(start.routes);
   const approval = select(start, homeEntryDetail({ ...waiting, request: "approval" }));
   expect(page(approval)).toEqual({ names: ["Home", "RoomChat"], index: 1 });
+});
+
+it("opens the room from Home for what a member runs or finished, not the member's thread", () => {
+  const entry = {
+    key: "env:b",
+    environmentId: EnvironmentId.make("env"),
+    threadId: ThreadId.make("b"),
+    room: {
+      environmentId: EnvironmentId.make("host"),
+      roomId: RoomId.make("r"),
+      title: "Launch",
+      seatName: "Planner",
+      seatCount: 3,
+    },
+    thread: {} as never,
+  };
+  const start = home();
+  for (const detail of [
+    homeEntryDetail({ ...entry, startedMs: null }),
+    homeEntryDetail({ ...entry, outcome: "completed", finishedMs: 1 }),
+  ]) {
+    expect(select(start, detail).routes[1]).toMatchObject({
+      name: "RoomChat",
+      params: { environmentId: "host", roomId: "r" },
+    });
+  }
+  const alone = select(start, homeEntryDetail({ ...entry, room: null, startedMs: null }));
+  expect(alone.routes[1]).toMatchObject(threadB);
 });
 
 it("keeps the source thread on Back and reuses its room across repeated member visits", () => {

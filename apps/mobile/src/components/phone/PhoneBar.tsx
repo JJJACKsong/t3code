@@ -8,7 +8,7 @@ import { usePhoneColors } from "./phoneTheme";
 
 export const BAR_GAP = 8;
 
-function PhoneBarTitle(props: {
+export function PhoneBarTitle(props: {
   readonly title: string;
   readonly subtitle?: string | null | undefined;
   readonly subtitleStatus?: string | null | undefined;

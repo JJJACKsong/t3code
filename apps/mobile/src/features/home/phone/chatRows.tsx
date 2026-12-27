@@ -35,6 +35,7 @@ import {
   usePhoneColors,
 } from "../../../components/phone/phoneTheme";
 import { PressMorph } from "../../../components/phone/PressMorph";
+import { RoomMark, usePeopleLabel, useRoomLabel } from "../../../components/phone/RoomMark";
 import { WorkspaceIcon } from "../../../components/phone/WorkspaceIcon";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { Menu } from "../../../components/ui/Menu";
@@ -43,9 +44,13 @@ import type { ThreadRowFace, ThreadRowFaceContentProps } from "../../threads/thr
 import type { ThreadListCardGroupPosition } from "../../threads/thread-list-row-appearance";
 import { threadRowOverline, type ThreadRowPlace } from "../../threads/threadRowPlace";
 import { awayEnvironmentIdsAtom } from "./useHomeOverview";
-import type { HomeWorkspaceHeadingItem, HomeWorkspaceMoreItem } from "../homeGroupFirstList";
+import type {
+  HomeRoomsHeadingItem,
+  HomeWorkspaceHeadingItem,
+  HomeWorkspaceMoreItem,
+} from "../homeGroupFirstList";
+import { ROOMS_KEY } from "./phoneChatItems";
 
-const ROW_ICON = 36;
 const HEADING_GAP = 8;
 
 const frame = (first: boolean, last: boolean): ViewStyle => ({
@@ -91,8 +96,8 @@ function WaitingTag(props: { readonly away: boolean }) {
 }
 
 function ChatLine(props: {
-  /** Stands in for the icon while rows are being selected. */
-  readonly checkbox?: ReactNode;
+  /** The mark of a room, or the box that selects a row. A single chat has nothing here. */
+  readonly leading?: ReactNode;
   readonly place: ThreadRowPlace | undefined;
   readonly title: string;
   readonly indicators?: ReactNode;
@@ -103,6 +108,8 @@ function ChatLine(props: {
   readonly unread?: boolean;
   readonly dimmed?: boolean;
   readonly time: string;
+  /** The line itself says who waits, and the row has a button after it. */
+  readonly beforeButton?: boolean;
 }) {
   const colors = usePhoneColors();
   const { place } = props;
@@ -118,19 +125,13 @@ function ChatLine(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
-        paddingHorizontal: ROW_PADDING.horizontal,
+        paddingLeft: ROW_PADDING.horizontal,
+        paddingRight: props.beforeButton ? 4 : ROW_PADDING.horizontal,
         paddingVertical: ROW_PADDING.vertical,
         opacity: props.dimmed ? 0.6 : 1,
       }}
     >
-      {props.checkbox ??
-        (place && overline !== null && !waits ? (
-          <WorkspaceIcon
-            workspaceKey={place.workspaceKey}
-            title={place.workspaceTitle}
-            size={ROW_ICON}
-          />
-        ) : null)}
+      {props.leading}
       <View style={{ flex: 1, minWidth: 0 }}>
         <RowText
           overline={overline}
@@ -145,7 +146,9 @@ function ChatLine(props: {
         />
       </View>
       {waits ? (
-        <WaitingTag away={place.away} />
+        props.beforeButton ? null : (
+          <WaitingTag away={place.away} />
+        )
       ) : (
         <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
           {props.progressKey != null ? (
@@ -174,6 +177,7 @@ function ChatLine(props: {
 
 function ThreadContent(props: ThreadRowFaceContentProps) {
   const gt = useGT();
+  const colors = usePhoneColors();
   const { statusLabel, thread } = props;
   const said = thread.source.replySummary ?? "";
   const running = homeThreadRuns(thread);
@@ -181,7 +185,12 @@ function ThreadContent(props: ThreadRowFaceContentProps) {
   const line = said && running ? gt`Last time: ${{ answer: said }}` : said || statusLabel;
   return (
     <ChatLine
-      checkbox={props.checkbox}
+      leading={
+        props.checkbox ??
+        (props.roomTitle ? (
+          <RoomMark color={standsOut(props.place) ? colors.onAccent : undefined} />
+        ) : null)
+      }
       place={props.place}
       title={thread.title}
       indicators={props.indicators}
@@ -372,17 +381,18 @@ export function useChatRowFace(): ThreadRowFace {
   );
 }
 
-function FoldChevron(props: { readonly open: boolean }) {
+function FoldChevron(props: { readonly open: boolean; readonly color?: string | undefined }) {
+  const { textMuted } = usePhoneColors();
   return (
     <SymbolView
       name={props.open ? "chevron.down" : "chevron.right"}
       size={16}
-      tintColor={usePhoneColors().textMuted}
+      tintColor={props.color ?? textMuted}
     />
   );
 }
 
-export function ChatWaitingHeading() {
+export function ChatWaitingHeading(props: { readonly first: boolean }) {
   const gt = useGT();
   const colors = usePhoneColors();
   return (
@@ -391,80 +401,101 @@ export function ChatWaitingHeading() {
       weight="bold"
       accessibilityRole="header"
       color={colors.textMuted}
-      style={{ marginHorizontal: 22, paddingTop: 4 }}
+      style={{ marginHorizontal: 22, paddingTop: props.first ? 4 : 18 }}
     >
       {gt({ context: "tag on a conversation that waits for the user" })`Needs you`}
     </PhoneText>
   );
 }
 
-const WORKSPACE_ICON = 34;
+const HEADING_ICON = 34;
 
-/** Names a workspace over its conversations. A tap folds them, holding it offers what else to do. */
-export const ChatWorkspaceHeading = memo(function ChatWorkspaceHeading(props: {
-  readonly item: HomeWorkspaceHeadingItem;
-  readonly actions: ReadonlyArray<MenuAction>;
-  readonly onAction: (workspaceKey: string, action: string) => void;
-  readonly onToggle: (item: HomeWorkspaceHeadingItem) => void;
-}) {
+/** How much runs and what was not looked at, or how much there is where a closed section is quiet. */
+function useSectionNews() {
   const gt = useGT();
+  return (
+    { expanded, running, unseen }: Pick<HomeRoomsHeadingItem, "expanded" | "running" | "unseen">,
+    waiting: number,
+    total: string,
+  ) => {
+    // Closed, the rows that would show this are out of sight.
+    const closed = expanded === false;
+    const news = [
+      closed && waiting > 0
+        ? gt({
+            context: "beside a closed list of group chats: how many wait for the user",
+          })`${plural(
+            { count: waiting },
+            {
+              one: part`${{ count: waiting }} needs you`,
+              other: part`${{ count: waiting }} need you`,
+            },
+          )}`
+        : "",
+      running > 0
+        ? gt({ context: "line under what waits: how much work runs" })`${plural(
+            { count: running },
+            {
+              one: part`${{ count: running }} running`,
+              other: part`${{ count: running }} running`,
+            },
+          )}`
+        : "",
+      closed && unseen > 0
+        ? gt({
+            context: "beside a closed workspace: chats that ended and were not looked at",
+          })`${plural(
+            { count: unseen },
+            {
+              one: part`${{ count: unseen }} unseen`,
+              other: part`${{ count: unseen }} unseen`,
+            },
+          )}`
+        : "",
+    ].filter(Boolean);
+    return {
+      count: closed && news.length === 0 ? total : news.join(" · "),
+      spoken: [...(closed ? [total] : []), ...news],
+    };
+  };
+}
+
+const NO_ACTIONS: ReadonlyArray<MenuAction> = [];
+
+/** Names the rows below it. A tap folds them, holding it offers what else to do. */
+function SectionHeading(props: {
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly first: boolean;
+  /** Null where the section stays open. */
+  readonly expanded: boolean | null;
+  readonly count: string;
+  readonly spoken: ReadonlyArray<string>;
+  readonly actions?: ReadonlyArray<MenuAction>;
+  readonly onAction?: (action: string) => void;
+  readonly onToggle: () => void;
+}) {
   const colors = usePhoneColors();
-  const { item } = props;
+  const { actions = NO_ACTIONS, count, expanded, onAction, title } = props;
   const pop = useSharedValue(1);
   const popped = useAnimatedStyle(() => ({ transform: [{ scale: pop.get() }] }));
-  const running =
-    item.running > 0
-      ? gt({ context: "line under what waits: how much work runs" })`${plural(
-          { count: item.running },
-          {
-            one: part`${{ count: item.running }} running`,
-            other: part`${{ count: item.running }} running`,
-          },
-        )}`
-      : "";
-  const total = gt`${plural(
-    { count: item.total },
-    {
-      one: part`${{ count: item.total }} chat`,
-      other: part`${{ count: item.total }} chats`,
-    },
-  )}`;
-  // Closed, the rows that would show this are out of sight.
-  const unseen =
-    item.expanded === false && item.unseen > 0
-      ? gt({
-          context: "beside a closed workspace: chats that ended and were not looked at",
-        })`${plural(
-          { count: item.unseen },
-          {
-            one: part`${{ count: item.unseen }} unseen`,
-            other: part`${{ count: item.unseen }} unseen`,
-          },
-        )}`
-      : "";
-  const news = [running, unseen].filter(Boolean);
-  const count = item.expanded === false && news.length === 0 ? total : news.join(" · ");
   const heading = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[item.title, ...(item.expanded === false ? [total] : []), ...news].join(
-        ", ",
-      )}
-      accessibilityState={item.expanded === null ? undefined : { expanded: item.expanded }}
-      accessibilityActions={props.actions.map((action) => ({
+      accessibilityLabel={[title, ...props.spoken].join(", ")}
+      accessibilityState={expanded === null ? undefined : { expanded }}
+      accessibilityActions={actions.map((action) => ({
         name: action.id ?? "",
         label: action.title,
       }))}
-      onAccessibilityAction={(event) =>
-        props.onAction(item.workspaceKey, event.nativeEvent.actionName)
-      }
+      onAccessibilityAction={(event) => onAction?.(event.nativeEvent.actionName)}
       onPress={
-        item.expanded === null
+        expanded === null
           ? undefined
           : () => {
               tapHaptic();
               pop.set(withSequence(withTiming(0.6, { duration: 0 }), withSpring(1, FAST_SPRING)));
-              props.onToggle(item);
+              props.onToggle();
             }
       }
       hitSlop={{ bottom: HEADING_GAP }}
@@ -473,14 +504,12 @@ export const ChatWorkspaceHeading = memo(function ChatWorkspaceHeading(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
-        paddingTop: item.first ? 6 : 18,
+        paddingTop: props.first ? 6 : 18,
         paddingBottom: 1,
         paddingHorizontal: 22,
       }}
     >
-      <Animated.View style={popped}>
-        <WorkspaceIcon workspaceKey={item.workspaceKey} title={item.title} size={WORKSPACE_ICON} />
-      </Animated.View>
+      <Animated.View style={popped}>{props.icon}</Animated.View>
       <PhoneText
         size={17}
         weight="bold"
@@ -488,7 +517,7 @@ export const ChatWorkspaceHeading = memo(function ChatWorkspaceHeading(props: {
         color={colors.text}
         style={{ flex: 1, minWidth: 0 }}
       >
-        {item.title}
+        {title}
       </PhoneText>
       {count ? (
         <PhoneText
@@ -500,22 +529,82 @@ export const ChatWorkspaceHeading = memo(function ChatWorkspaceHeading(props: {
           {count}
         </PhoneText>
       ) : null}
-      {item.expanded === null ? null : <FoldChevron open={item.expanded} />}
+      {expanded === null ? null : <FoldChevron open={expanded} />}
     </Pressable>
   );
-  return props.actions.length === 0 ? (
+  return actions.length === 0 ? (
     heading
   ) : (
     <Menu
-      actions={[...props.actions]}
-      title={item.title}
+      actions={[...actions]}
+      title={title}
       shouldOpenOnLongPress
-      onPressAction={({ nativeEvent }) => props.onAction(item.workspaceKey, nativeEvent.event)}
+      onPressAction={({ nativeEvent }) => onAction?.(nativeEvent.event)}
     >
       {heading}
     </Menu>
   );
+}
+
+export const ChatWorkspaceHeading = memo(function ChatWorkspaceHeading(props: {
+  readonly item: HomeWorkspaceHeadingItem;
+  readonly actions: ReadonlyArray<MenuAction>;
+  readonly onAction: (workspaceKey: string, action: string) => void;
+  readonly onToggle: (item: HomeWorkspaceHeadingItem) => void;
+}) {
+  const gt = useGT();
+  const { item } = props;
+  const total = gt`${plural(
+    { count: item.total },
+    {
+      one: part`${{ count: item.total }} chat`,
+      other: part`${{ count: item.total }} chats`,
+    },
+  )}`;
+  return (
+    <SectionHeading
+      {...useSectionNews()(item, 0, total)}
+      icon={
+        <WorkspaceIcon workspaceKey={item.workspaceKey} title={item.title} size={HEADING_ICON} />
+      }
+      title={item.title}
+      first={item.first}
+      expanded={item.expanded}
+      actions={props.actions}
+      onAction={(action) => props.onAction(item.workspaceKey, action)}
+      onToggle={() => props.onToggle(item)}
+    />
+  );
 });
+
+export function ChatRoomsHeading(props: {
+  readonly item: HomeRoomsHeadingItem;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  const { item } = props;
+  const total = gt({ context: "how many group chats there are" })`${plural(
+    { count: item.total },
+    {
+      one: part`${{ count: item.total }} group`,
+      other: part`${{ count: item.total }} groups`,
+    },
+  )}`;
+  return (
+    <SectionHeading
+      {...useSectionNews()(item, item.waiting, total)}
+      icon={
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <RoomMark size={HEADING_ICON} />
+        </View>
+      }
+      title={gt({ context: "heading over the group chats in the chat list" })`Group chats`}
+      first
+      expanded={item.expanded}
+      onToggle={props.onToggle}
+    />
+  );
+}
 
 export function ChatShowMoreRow(props: {
   readonly item: HomeWorkspaceMoreItem;
@@ -523,7 +612,7 @@ export function ChatShowMoreRow(props: {
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
-  const { cardGroupPosition, hidden } = props.item;
+  const { cardGroupPosition, hidden, workspaceKey } = props.item;
   return (
     <View style={[FRAMES[cardGroupPosition], { backgroundColor: colors.card }]}>
       <Pressable
@@ -539,18 +628,29 @@ export function ChatShowMoreRow(props: {
         <PhoneText size={14} weight="semibold" color={colors.textMuted}>
           {hidden === 0
             ? gt`Show fewer`
-            : gt`${plural(
-                { count: hidden },
-                {
-                  one: part`${{ count: hidden }} more chat`,
-                  other: part`${{ count: hidden }} more chats`,
-                },
-              )}`}
+            : workspaceKey === ROOMS_KEY
+              ? gt({ context: "row that lists the rest of the group chats" })`${plural(
+                  { count: hidden },
+                  {
+                    one: part`${{ count: hidden }} more group`,
+                    other: part`${{ count: hidden }} more groups`,
+                  },
+                )}`
+              : gt`${plural(
+                  { count: hidden },
+                  {
+                    one: part`${{ count: hidden }} more chat`,
+                    other: part`${{ count: hidden }} more chats`,
+                  },
+                )}`}
         </PhoneText>
       </Pressable>
     </View>
   );
 }
+
+/** Past the mark of the room above, so its members never read as chats of their own. */
+const SEAT_INDENT = 48;
 
 const activityOf = (seat: RoomCardSeat) =>
   (seat.thread && resolveThreadActivityTimestamp(seat.thread)) ?? "";
@@ -564,92 +664,113 @@ function speakingSeat(card: RoomCard, now: string): RoomCardSeat {
   );
 }
 
+const seatRuns = (seat: RoomCardSeat) =>
+  seat.thread ? homeThreadRuns(seat.thread) : seat.tone === "working";
+
+/** A room: a tap opens it, the button after it lists its members below. */
 export const ChatRoomRow = memo(function ChatRoomRow(props: {
   readonly card: RoomCard;
   readonly now: string;
   readonly timeLabel: string;
+  readonly expanded: boolean;
   readonly cardGroupPosition: ThreadListCardGroupPosition;
   readonly place: ThreadRowPlace | undefined;
   readonly onOpen: (card: RoomCard) => void;
-  readonly onOpenSeat: (seat: RoomCardSeat) => void;
+  /** Left out where the members are listed anyway, or not at all. */
+  readonly onToggleSeats: ((card: RoomCard) => void) | undefined;
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
-  const { card } = props;
+  const peopleLabel = usePeopleLabel();
+  const roomLabel = useRoomLabel();
+  const { card, onToggleSeats, place } = props;
+  const seats = roomCardSeats(card);
   const seat = speakingSeat(card, props.now);
+  const name = seat.name || gt`Room member`;
   const said = seat.thread?.source.replySummary ?? "";
-  const detail = !said
-    ? card.members.flatMap((member) => member.name || []).join(" · ")
-    : seat.name
-      ? gt`${{ name: seat.name }}: ${{ text: said }}`
-      : said;
-  const waits = props.place?.waits === true;
+  const waits = place?.waits === true;
+  const line = waits
+    ? gt({
+        context: "in the row of a group chat: which member waits for the user",
+      })`${{ name }} is waiting for you`
+    : said
+      ? gt`${{ name }}: ${{ text: said }}`
+      : card.members.flatMap((member) => member.name || []).join(" · ");
   const time =
     card.status === "paused"
       ? gt({ context: "room status" })`Paused`
       : card.status === "failed"
         ? gt({ context: "thread status" })`Failed`
         : props.timeLabel;
-  const seatName = (member: RoomCardSeat) => member.name || gt`Room member`;
-  const actions: MenuAction[] = [
-    { id: card.lead.key, title: gt`Process`, subtitle: seatName(card.lead) },
-    ...card.members.map((member) => ({ id: member.key, title: seatName(member) })),
-  ];
-  const openSeat = (key: string) => {
-    const member = roomCardSeats(card).find((candidate) => candidate.key === key);
-    if (member) props.onOpenSeat(member);
-  };
+  const away = place?.away ? gt`Not connected` : "";
   return (
     <View
       testID={`home-room-card-${card.key}`}
       style={[
         FRAMES[props.cardGroupPosition],
-        { backgroundColor: standsOut(props.place) ? colors.accent : colors.card },
+        {
+          flexDirection: "row",
+          alignItems: "center",
+          backgroundColor: standsOut(place) ? colors.accent : colors.card,
+        },
       ]}
     >
-      <Menu
-        actions={actions}
-        title={card.title}
-        shouldOpenOnLongPress
-        onPressAction={({ nativeEvent }) => openSeat(nativeEvent.event)}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[
+          roomLabel(seats.length),
+          card.title,
+          line,
+          away,
+          time,
+          threadRowOverline(place),
+        ]
+          .filter(Boolean)
+          .join(", ")}
+        android_ripple={{ color: `${colors.text}22` }}
+        onPress={() => props.onOpen(card)}
+        style={{ flex: 1, minWidth: 0 }}
       >
+        <ChatLine
+          leading={<RoomMark color={standsOut(place) ? colors.onAccent : undefined} />}
+          place={place}
+          title={card.title}
+          detail={[peopleLabel(seats.length), line, away].filter(Boolean).join(" · ")}
+          progressKey={seats.some(seatRuns) ? String(card.latestActivityMs) : null}
+          unread={card.unread}
+          time={time}
+          beforeButton={onToggleSeats !== undefined}
+        />
+      </Pressable>
+      {onToggleSeats ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={[
-            threadRowOverline(props.place),
-            card.title,
-            waits
-              ? gt({ context: "tag on a conversation that waits for the user" })`Needs you`
-              : "",
-            props.place?.away ? gt`Not connected` : "",
-            detail,
-            time,
-          ]
-            .filter(Boolean)
-            .join(", ")}
-          accessibilityActions={actions.map((action) => ({
-            name: action.id ?? "",
-            label: action.title,
-          }))}
-          onAccessibilityAction={(event) => openSeat(event.nativeEvent.actionName)}
+          accessibilityLabel={gt`Members of ${{ room: card.title }}`}
+          accessibilityState={{ expanded: props.expanded }}
           android_ripple={{ color: `${colors.text}22` }}
-          onPress={() => props.onOpen(card)}
+          onPress={() => {
+            tapHaptic();
+            onToggleSeats(card);
+          }}
+          style={{
+            width: 48,
+            minHeight: 48,
+            alignSelf: "stretch",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
         >
-          <ChatLine
-            place={props.place}
-            title={card.title}
-            detail={detail}
-            progressKey={card.status === "working" ? String(card.latestActivityMs) : null}
-            unread={card.unread}
-            time={time}
+          <FoldChevron
+            open={props.expanded}
+            color={standsOut(place) ? colors.onAccent : undefined}
           />
         </Pressable>
-      </Menu>
+      ) : null}
     </View>
   );
 });
 
-/** A member whose thread this phone does not hold, such as on a machine it is not connected to. */
+/** A member of a room: below the room it is indented, apart from it the room is named. */
 export const ChatSeatRow = memo(function ChatSeatRow(props: {
   readonly seat: RoomCardSeat;
   readonly roomTitle: string | null;
@@ -659,21 +780,51 @@ export const ChatSeatRow = memo(function ChatSeatRow(props: {
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
-  const name = props.seat.name || gt`Room member`;
+  const { place, roomTitle, seat } = props;
+  const { thread } = seat;
+  const running = seatRuns(seat);
+  const said = thread?.source.replySummary ?? "";
+  const state =
+    seat.tone === "failed"
+      ? gt({ context: "thread status" })`Failed`
+      : said
+        ? running
+          ? gt`Last time: ${{ answer: said }}`
+          : said
+        : running
+          ? gt({ context: "thread status" })`Working`
+          : "";
   return (
     <View
       style={[
         FRAMES[props.cardGroupPosition],
-        { backgroundColor: standsOut(props.place) ? colors.accent : colors.card },
+        { backgroundColor: standsOut(place) ? colors.accent : colors.card },
       ]}
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityHint={props.place?.away ? gt`Not connected` : undefined}
+        accessibilityHint={place?.away ? gt`Not connected` : undefined}
         android_ripple={{ color: `${colors.text}22` }}
-        onPress={() => props.onOpenSeat(props.seat)}
+        onPress={() => props.onOpenSeat(seat)}
+        style={roomTitle === null ? { paddingLeft: SEAT_INDENT } : undefined}
       >
-        <ChatLine place={props.place} title={name} detail={props.roomTitle ?? ""} time="" />
+        <ChatLine
+          leading={
+            roomTitle === null ? null : (
+              <RoomMark color={standsOut(place) ? colors.onAccent : undefined} />
+            )
+          }
+          place={place}
+          title={seat.name || gt`Room member`}
+          detail={
+            roomTitle ??
+            [seat.isLead ? gt({ context: "who runs a group chat" })`Lead` : null, state]
+              .filter(Boolean)
+              .join(" · ")
+          }
+          progressKey={running ? String(thread?.source.itemCount ?? 0) : null}
+          time=""
+        />
       </Pressable>
     </View>
   );
