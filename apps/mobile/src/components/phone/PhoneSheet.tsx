@@ -8,10 +8,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useHardwareBack } from "../../lib/backHandler";
 import { DISMISS_SPRING, SLOW_SPRING, usePhoneColors } from "./phoneTheme";
 
-const GAP = 8;
+const TOP_GAP = 8;
+/** How far the sheet reaches below the edge, so a spring that overshoots never lifts it off. */
+const BLEED = 48;
 
 /**
- * A card that springs up from the bottom edge. It stays in the page instead of a native modal, so
+ * A sheet that springs up from the bottom edge, in the native sheets' shape. It stays in the page instead of a native modal, so
  * its height, the keyboard and the page behind it move together.
  */
 interface PhoneSheetProps {
@@ -62,7 +64,6 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
   const leave = useEffectEvent(props.onClosed);
   const shown = useSharedValue(0);
   const height = useSharedValue(window.height);
-  const bottom = Math.max(insets.bottom, GAP);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the native spring from the open flag and unmounts the sheet once it has left the screen
   useEffect(() => {
     if (open) {
@@ -81,10 +82,8 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
       transform: [
         {
           translateY:
-            (1 - progress) * (height.get() + bottom) +
-            Math.min(0, keyboardHeight.get() + bottom - GAP),
+            (1 - progress) * height.get() + Math.min(0, keyboardHeight.get() + insets.bottom),
         },
-        { scale: open ? 0.92 + 0.08 * Math.min(progress, 1) : 1 },
       ],
     };
   });
@@ -109,10 +108,10 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
           styles.card,
           {
             backgroundColor: colors.surface,
-            bottom,
-            left: insets.left + GAP,
-            right: insets.right + GAP,
-            maxHeight: window.height - insets.top - bottom - GAP,
+            left: insets.left,
+            right: insets.right,
+            paddingBottom: 16 + insets.bottom + BLEED,
+            maxHeight: window.height - insets.top - TOP_GAP + BLEED,
           },
           card,
         ]}
@@ -127,10 +126,11 @@ const styles = StyleSheet.create({
   layer: { zIndex: 20 },
   card: {
     position: "absolute",
-    borderRadius: 36,
+    bottom: -BLEED,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     paddingTop: 20,
     paddingHorizontal: 16,
-    paddingBottom: 16,
     overflow: "hidden",
   },
 });
