@@ -16,6 +16,7 @@ import {
   CardQuestion,
   useAnswerLabels,
 } from "../../../components/phone/CardParts";
+import { FoldBox } from "../../../components/FoldBox";
 import { PhoneButton } from "../../../components/phone/PhoneButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
@@ -71,9 +72,9 @@ export function PhonePlanCard(props: {
         </PhoneText>
         <CopyTextButton accessibilityLabel={gt`Copy plan`} text={props.contents} buttonSize={48} />
       </View>
-      <View style={folds && !whole ? { maxHeight: FOLDED_HEIGHT, overflow: "hidden" } : undefined}>
+      <FoldBox foldedTo={folds && !whole ? FOLDED_HEIGHT : null}>
         {props.renderMarkdown(text)}
-      </View>
+      </FoldBox>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
         {folds ? (
           <PhoneButton

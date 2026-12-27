@@ -71,6 +71,14 @@ Settings open from Home and must offer Back.
 - A route opened from the inspector sheet must wait for the sheet to close, through
   `InspectorSheetContext`. Presenting over a closing sheet races its dismissal on iOS.
 
+- On Android a `View` exists natively only while a style needs it: clipping, opacity, a background,
+  `pointerEvents="none"`. Until React Native 0.89, one that loses that style right after it mounts can
+  be lost, and getting the style back crashes in `removeViewAt`
+  ([#60018](https://github.com/react/react-native/issues/60018)). The stack may name Reanimated,
+  because its frame also runs whatever is queued. Fold content with
+  [`FoldBox`](../../apps/mobile/src/components/FoldBox.tsx); give any other view whose only such style
+  comes and goes without a press `collapsable={false}`.
+
 ## Bottom insets in the Nitro client
 
 `apps/mobile-nitro` draws its own tab bars, so the system safe area alone cannot place anything at

@@ -19,6 +19,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
+import { FoldBox } from "../../components/FoldBox";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
@@ -185,12 +186,12 @@ function TimelineComment({
               : "gap-2 overflow-hidden rounded-2xl bg-grouped-card p-3"
           }
         >
-          <View style={collapsed ? { maxHeight: 240, overflow: "hidden" } : undefined}>
+          <FoldBox foldedTo={collapsed ? 240 : null}>
             <PullRequestMarkdown
               markdown={collapsed ? collapsedTimelineCommentMarkdown(comment.body) : comment.body}
               imageGroupMarkdown={comment.body}
             />
-          </View>
+          </FoldBox>
           {collapsed ? toggle : null}
         </View>
       ) : null}
