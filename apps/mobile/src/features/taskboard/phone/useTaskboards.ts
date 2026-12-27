@@ -26,6 +26,19 @@ const boardAtom = ([environmentId, targetEnvironmentId]: BoardKey) =>
     ? taskboardEnvironment.snapshot(environmentId)
     : taskboardEnvironment.list({ environmentId, input: { targetEnvironmentId } });
 
+const boardKey = (board: TaskboardEnvironmentOption): BoardKey => {
+  const { environmentId, target } = taskboardRoute(board);
+  return [environmentId, target.targetEnvironmentId ?? null];
+};
+
+const NO_BOARD = Atom.make<BoardResult>(AsyncResult.initial());
+
+/** What one board holds, also while the page shows others; null until it was heard of. */
+export function useBoardSnapshot(board: TaskboardEnvironmentOption | null) {
+  const result: BoardResult = useAtomValue(board === null ? NO_BOARD : boardAtom(boardKey(board)));
+  return AsyncResult.getOrElse(result, () => null);
+}
+
 const boardResultsAtom = Atom.family((key: string) => {
   const boards = (JSON.parse(key) as ReadonlyArray<BoardKey>).map(boardAtom);
   return Atom.make((get): ReadonlyArray<BoardResult> => boards.map((board) => get(board))).pipe(
@@ -100,10 +113,7 @@ export function useTaskboards(
       ? ownIds.has(board.environmentId)
       : board.environmentId === environmentId,
   );
-  const keys = shown.map((board): BoardKey => {
-    const { environmentId: host, target } = taskboardRoute(board);
-    return [host, target.targetEnvironmentId ?? null];
-  });
+  const keys = shown.map(boardKey);
   const results = useAtomValue(boardResultsAtom(JSON.stringify(keys)));
   const boards = shown.map((board, index): Taskboard => {
     const result = results[index]!;

@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
-  create: vi.fn(async (_board: { label: string }, _line: string) => "created"),
+  create: vi.fn(async (_board: { label: string }, _line: string, _repo: string) => "created"),
   phases: { mac: "connected", mini: "connected" } as Record<string, string>,
   slot: ({ children }: { children?: ReactNode }) => children,
   button: (props: { label: string; disabled?: boolean; onPress: () => void }) => (
@@ -107,9 +107,12 @@ vi.mock("../../../state/shell", async () => {
 });
 vi.mock("../../../state/taskboard", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
-  const board = AsyncResult.success({ tasks: [], repos: [], counts: {} });
+  const boardOf = (repos: ReadonlyArray<string>) =>
+    Atom.make(AsyncResult.success({ tasks: [], repos, counts: {} }));
+  const boards: Record<string, unknown> = { mac: boardOf(["shop"]), mini: boardOf(["blog"]) };
+  const gone = boardOf([]);
   return {
-    taskboardEnvironment: { snapshot: () => Atom.make(board) },
+    taskboardEnvironment: { snapshot: (id: string) => boards[id] ?? gone },
     useTaskboardPeerHosts: () => ({ peerHosts: [], peerListsLoading: false }),
   };
 });
@@ -162,6 +165,30 @@ it("keeps a task for the machine it was written for when that one drops", async 
   await board.press("Write it down");
   expect(mocks.create).toHaveBeenCalledTimes(1);
   expect(mocks.create.mock.calls[0]![0].label).toBe("Mac");
+});
+
+it("keeps the repository of a task while another machine is on the page", async () => {
+  using board = mountBoard({});
+  await board.press("shop");
+  await board.press("Write down a task");
+  act(() => type.into("Water the plants"));
+  await board.press("Only Mini");
+  await board.press("Write it down");
+  expect(mocks.create.mock.calls).toEqual([
+    [expect.objectContaining({ label: "Mac" }), "Water the plants", "shop"],
+  ]);
+});
+
+it("does not tag a task with a repository its machine lacks", async () => {
+  using board = mountBoard({});
+  await board.press("blog");
+  await board.press("Write down a task");
+  act(() => type.into("Water the plants"));
+  await board.press("Only Mini");
+  await board.press("Write it down");
+  expect(mocks.create.mock.calls).toEqual([
+    [expect.objectContaining({ label: "Mac" }), "Water the plants", ""],
+  ]);
 });
 
 it("never opens the same number on another machine", async () => {

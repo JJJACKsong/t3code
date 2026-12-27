@@ -58,7 +58,7 @@ import { useTaskThreads } from "../useTaskThreads";
 import { NewTaskSheet } from "./NewTaskSheet";
 import { TaskSections, type TaskFolds } from "./TaskSections";
 import { useMarkDone } from "./useMarkDone";
-import { useTaskboards, type Taskboard } from "./useTaskboards";
+import { useBoardSnapshot, useTaskboards, type Taskboard } from "./useTaskboards";
 import { useTaskPlace } from "./useTaskPlace";
 
 /** How the board was left, for the next time it opens. */
@@ -197,18 +197,20 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
       ? [board]
       : [],
   );
-  const inSight = writable.find((item) =>
-    boards.some(({ board }) => board.environmentId === item.environmentId),
-  );
+  const shownBoardOf = (item: TaskboardEnvironmentOption) =>
+    boards.find(({ board }) => board.environmentId === item.environmentId);
+  const inSight = writable.find((item) => shownBoardOf(item) !== undefined);
+  // Its machine need not be the one on the page. A tag is dropped only once that one is known to
+  // lack it.
   const targetRepos =
-    boards.find(({ board }) => board.environmentId === target?.board.environmentId)?.snapshot
-      ?.repos ?? [];
-  // A tag chosen for another machine is not in sight, so it must not go along.
+    useBoardSnapshot(target?.board ?? null)?.repos ?? (draft.repo === "" ? [] : [draft.repo]);
   const shownDraft = targetRepos.includes(draft.repo) ? draft : { ...draft, repo: "" };
   const write = () => {
     // A machine is only picked for a task that has no words yet.
-    if (draft.line === "" || draft.board === null)
-      setDraft({ ...draft, board: inSight ?? null, repo });
+    if (draft.line === "" || draft.board === null) {
+      const has = inSight && shownBoardOf(inSight)?.snapshot?.repos.includes(repo);
+      setDraft({ ...draft, board: inSight ?? null, repo: has ? repo : "" });
+    }
     setWriting(true);
   };
   const submit = async (board: TaskboardEnvironmentOption) => {
