@@ -13,7 +13,7 @@ import { registerRootComponent } from "expo";
 import { createElement, useEffect, useState, type ComponentType } from "react";
 import { LogBox } from "react-native";
 
-if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
+if (process.env.EXPO_PUBLIC_SHOWCASE === "1" || process.env.EXPO_PUBLIC_T3_BEHAVIOR_PROBE === "1") {
   LogBox.ignoreAllLogs();
 }
 

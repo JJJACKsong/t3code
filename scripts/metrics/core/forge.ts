@@ -90,9 +90,17 @@ export interface FakePullRequestDetail {
   readonly commits: number;
 }
 
+export interface FakeGitHubOptions {
+  readonly detail?: FakePullRequestDetail;
+  /** Titles by pull request number, for runs whose pages are looked at. */
+  readonly titles?: Readonly<Record<number, string>>;
+  /** Keeps the branch PR's checks passed instead of rerunning them every other minute. */
+  readonly settledChecks?: boolean;
+}
+
 /** Serves the fake host until the scope closes. */
 export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(function* (
-  options: { readonly detail?: FakePullRequestDetail } = {},
+  options: FakeGitHubOptions = {},
 ) {
   const detail = options.detail;
   const fs = yield* FileSystem.FileSystem;
@@ -139,13 +147,13 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
     const at = (offsetMinutes: number) =>
       DateTime.formatIso(DateTime.makeUnsafe((minute - offsetMinutes) * 60_000));
     // The branch PR's CI reruns every other minute, so checks and their rollup keep changing.
-    const running = pr.number === 1 && minute % 2 === 0;
+    const running = !options.settledChecks && pr.number === 1 && minute % 2 === 0;
     const detailed = pr.number === 1 ? detail : undefined;
     return {
       __typename: "PullRequest",
       id: `PR_bench_${pr.number}`,
       number: pr.number,
-      title: `Bench change ${pr.number}`,
+      title: options.titles?.[pr.number] ?? `Bench change ${pr.number}`,
       url: `https://${host}/${OWNER}/${REPO}/pull/${pr.number}`,
       body: detailed?.body ?? "A pull request the soak polls.",
       baseRefName: "main",
@@ -181,6 +189,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
       baseRef: { compare: { behindBy: 0 } },
       reviewRequests: { nodes: [] },
       latestReviews: { nodes: [] },
+      latestOpinionatedReviews: { nodes: [] },
       labels: { nodes: [] },
       commits: {
         nodes: [
@@ -251,7 +260,9 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
             committedDate: at(500 - index),
             parents: { totalCount: 1 },
             authors: {
-              nodes: [{ name: "Bench", email: "bench@t3.codes", user: { login: OWNER } }],
+              nodes: [
+                { name: "Bench", email: "bench@t3.codes", avatarUrl: "", user: { login: OWNER } },
+              ],
             },
           },
         })),
