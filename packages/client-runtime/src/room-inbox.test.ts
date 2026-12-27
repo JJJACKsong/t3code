@@ -58,6 +58,7 @@ import {
   isImageArtifactRef,
   projectRoomCards,
   projectRoomTimeline,
+  selectTurnSummaryCards,
   projectSidebarRoomGrouping,
   promptContainsRoomMention,
   roomDraftNeedsRecipient,
@@ -275,6 +276,33 @@ describe("projectRoomTimeline", () => {
     expect(items.map((i) => i.type)).toEqual(["owner_bubble", "member_bubble"]);
     expect(items[0]?.text).toBe("帮我检查第一段措辞");
     expect(items[1]?.text).toBe("本轮完成：已精简第一段措辞。");
+  });
+
+  it.each([
+    [
+      "本轮完成：## Part 1 the runs a why it **broke** …",
+      "本轮完成：Part 1 the runs a why it **broke** …",
+    ],
+    [
+      "本轮失败：# 结果 没跑通。 ## 原因 少了 C# 的包，见 #12 ### 下一步 - 重试\n改动：a.ts, b.ts",
+      "本轮失败：结果 没跑通。 原因 少了 C# 的包，见 #12 下一步 - 重试\n改动：a.ts, b.ts",
+    ],
+    [
+      "[自动兜底回报 · @writer · completed]\n本轮完成：- 加了 `grep ' ## ' a.md` 这一步",
+      "[自动兜底回报 · @writer · completed]\n本轮完成：加了 `grep ' ## ' a.md` 这一步",
+    ],
+  ])("shows no heading marks in a turn told on one line: %j", (text, shown) => {
+    const entry = makeEntry({ seq: 1, kind: "turn_summary", fromHandle: "writer", text });
+    expect(projectRoomTimeline([entry])[0]?.text).toBe(shown);
+    expect(selectTurnSummaryCards([entry])[0]?.text).toBe(shown);
+  });
+
+  it("leaves what was written with its own lines alone", () => {
+    const text = "## 结果\n本轮完成得很顺\n\n## 下一步";
+    const post = makeEntry({ seq: 1, kind: "agent_post", fromHandle: "writer", text });
+    const asked = "本轮完成：## 是什么意思";
+    const owner = makeEntry({ seq: 2, kind: "owner_message", fromHandle: "owner", text: asked });
+    expect(projectRoomTimeline([post, owner]).map((item) => item.text)).toEqual([text, asked]);
   });
 
   it("keeps legacy owner agent_post with same sourceRunId from suppressing seat turn_summary", () => {

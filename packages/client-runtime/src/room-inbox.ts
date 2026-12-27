@@ -148,6 +148,27 @@ export function selectAttentionSeats(
   return seats.filter((seat) => seat.state === "error" || seat.state === "paused");
 }
 
+const TURN_REPORT = /^(本轮(?:完成|失败|已中断)：)(.+)$/gmu;
+const LEADING_MARKS = /^\s*(?:(?:[-*+>]|#{1,6})\s+)+/u;
+const CODE_OR_HEADING = /(`+)[^`].*?\1|(?<=\s)#{2,6}\s+/gu;
+
+/**
+ * An entry as it reads. The server writes a finished turn as one line behind its result, where
+ * the marks of a heading no longer start a line and Markdown shows them as typed.
+ */
+function readableRoomEntry(entry: ProjectRoomEntry): ProjectRoomEntry {
+  if (entry.fromHandle.toLowerCase() === "owner") return entry;
+  const text = entry.text.replace(
+    TURN_REPORT,
+    (_line, result: string, reply: string) =>
+      result +
+      reply
+        .replace(LEADING_MARKS, "")
+        .replace(CODE_OR_HEADING, (found, ticks?: string) => (ticks ? found : "")),
+  );
+  return text === entry.text ? entry : { ...entry, text };
+}
+
 /** Selects the newest room entries shown in compact inbox streams (summaries + watermark alerts). */
 export function selectTurnSummaryCards(
   entries: ReadonlyArray<ProjectRoomEntry>,
@@ -156,7 +177,8 @@ export function selectTurnSummaryCards(
   return dedupeRoomEntriesBySourceRunId(entries)
     .filter((entry) => entry.kind === "turn_summary" || entry.kind === "watermark")
     .slice(-limit)
-    .reverse();
+    .reverse()
+    .map(readableRoomEntry);
 }
 
 /**
@@ -533,8 +555,9 @@ export function projectRoomTimeline(
 ): RoomTimelineItem[] {
   const maxChars = options?.maxCollapsedChars ?? ROOM_TIMELINE_COLLAPSE_MAX_CHARS;
   const maxLines = options?.maxCollapsedLines ?? ROOM_TIMELINE_COLLAPSE_MAX_LINES;
-  const deduped = dedupeRoomEntriesBySourceRunId(entries);
-  const sorted = [...deduped].sort((a, b) => a.seq - b.seq);
+  const sorted = dedupeRoomEntriesBySourceRunId(entries)
+    .map(readableRoomEntry)
+    .sort((a, b) => a.seq - b.seq);
 
   return sorted.map((entry): RoomTimelineItem => {
     const isSystemLike = entry.kind === "system" || entry.kind === "watermark";
