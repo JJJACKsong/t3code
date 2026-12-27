@@ -9,6 +9,7 @@ const device = vi.hoisted(() => ({
   dismissKeyboard: vi.fn(),
   back: null as (() => boolean) | null,
   springs: [] as unknown[],
+  swipe: null as ((event: object) => void) | null,
 }));
 
 vi.mock("react-native", async () => {
@@ -36,7 +37,7 @@ vi.mock("react-native", async () => {
     return <div>{props.children}</div>;
   };
   return {
-    AccessibilityInfo: {},
+    AccessibilityInfo: { announceForAccessibility: () => {} },
     ActivityIndicator: () => null,
     Keyboard: { dismiss: device.dismissKeyboard },
     Modal: ({ children }: Props) => <div>{children}</div>,
@@ -47,7 +48,7 @@ vi.mock("react-native", async () => {
       </div>
     ),
     ScrollView: ({ children }: Props) => <div>{children}</div>,
-    StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+    StyleSheet: { absoluteFill: {}, create: (styles: unknown) => styles, hairlineWidth: 1 },
     Text: ({ children }: Props) => <span>{children}</span>,
     TextInput: (props: { accessibilityLabel?: string; defaultValue?: string }) => (
       <input aria-label={props.accessibilityLabel} defaultValue={props.defaultValue} />
@@ -60,13 +61,19 @@ vi.mock("react-native-reanimated", async () => {
   const { useState } = await import("react");
   return {
     default: { View: (await import("react-native")).View },
+    cancelAnimation: () => {},
+    Easing: { cubic: null, out: () => null },
+    FadeOut: { duration: () => ({ reduceMotion: () => undefined }) },
     interpolate: () => 0,
+    ReduceMotion: { System: "system" },
+    runOnJS: (callback: unknown) => callback,
     useAnimatedStyle: () => ({}),
     // A spring here never arrives, as one that is cut short does not.
     useSharedValue: (initial: unknown) =>
       useState(() => {
         let value = initial;
         return {
+          value: 0,
           get: () => value,
           set: (next: unknown) => {
             device.springs.push(next);
@@ -81,7 +88,14 @@ vi.mock("react-native-reanimated", async () => {
 });
 vi.mock("react-native-gesture-handler", () => {
   const Slot = ({ children }: { readonly children?: ReactNode }) => children;
-  return { GestureDetector: Slot, GestureHandlerRootView: Slot, ScrollView: Slot };
+  return {
+    GestureDetector: Slot,
+    GestureHandlerRootView: Slot,
+    ScrollView: Slot,
+    usePanGesture: (pan: { readonly onDeactivate: (event: object) => void }) => {
+      device.swipe = pan.onDeactivate;
+    },
+  };
 });
 vi.mock("react-native-svg", () => ({ default: () => null, Path: () => null }));
 vi.mock("../../lib/useHoverGesture", () => ({ useHoverGesture: () => ({}) }));
@@ -126,12 +140,17 @@ vi.mock("../ui/MenuPopup", () => ({
 }));
 vi.mock("../ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../ui/AppSymbol.android", () => ({ isAppSymbolName: () => false }));
+vi.mock("../ui/useControlTheme", () => ({ useControlTheme: () => ({ colorScheme: "light" }) }));
+vi.mock("../ui/GlassSurface", () => ({ GlassSurface: () => null }));
+vi.mock("../ui/IconButton", () => ({ IconButton: () => null }));
+vi.mock("../ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../ui/RadioIndicator", () => ({ RadioIndicator: () => null }));
 vi.mock("./SelectedCheck", () => ({ SelectedCheck: () => null }));
 vi.mock("./PhoneRow", () => ({ SectionTitle: () => null }));
 
 import { BranchNamingSettings } from "../../features/settings/components/BranchNamingSettings";
 import { AndroidAnchoredMenu } from "../ui/AndroidAnchoredMenu.android";
+import { Toast } from "../ui/Toast";
 import { PhoneChip } from "./PhoneChip";
 import { PhoneSheetLayer } from "./PhoneSheet";
 import { PhoneSnackbar } from "./PhoneSnackbar";
@@ -246,6 +265,25 @@ it("closes the keyboard of a sheet that is typed into", () => {
   expect(device.dismissKeyboard).not.toHaveBeenCalled();
   show(sheet(false));
   expect(device.dismissKeyboard).toHaveBeenCalledOnce();
+});
+
+it("puts a swiped notice away though its slide is cut short or its page is left", () => {
+  const onDismiss = vi.fn();
+  const swipe = () =>
+    act(() => device.swipe!({ canceled: false, translationX: 200, velocityX: 900 }));
+  vi.useFakeTimers();
+  try {
+    show(<Toast message="Sent" dismissMode="swipe" onDismiss={onDismiss} />);
+    swipe();
+    act(() => void vi.advanceTimersByTime(300));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    swipe();
+    show(null);
+    act(() => void vi.runAllTimers());
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("tells the list how much room a message takes", () => {

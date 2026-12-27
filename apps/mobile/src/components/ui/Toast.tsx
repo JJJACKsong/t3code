@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION, MOBILE_SHAPE } from "../../lib/designTokens";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Platform,
@@ -279,12 +279,29 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
   const { onDismiss } = props;
   const translation = useSharedValue(0);
   const width = useSharedValue(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation on unmount
+  // An animation cut short never reports its end, so a timer ends the swipe, or leaving the page does.
+  const swiped = useRef<{
+    readonly timer: ReturnType<typeof setTimeout>;
+    readonly dismiss: () => void;
+  } | null>(null);
+  const finishSwipe = useCallback(() => {
+    const pending = swiped.current;
+    if (pending === null) return;
+    swiped.current = null;
+    clearTimeout(pending.timer);
+    pending.dismiss();
+  }, []);
+  const leave = () => {
+    if (swiped.current !== null) return;
+    swiped.current = { timer: setTimeout(finishSwipe, SWIPE_TIMING.duration), dismiss: onDismiss };
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation and settles a swipe on unmount
   useLayoutEffect(
     () => () => {
       cancelAnimation(translation);
+      finishSwipe();
     },
-    [translation],
+    [finishSwipe, translation],
   );
   const gesture = usePanGesture({
     activeOffsetX: [-10, 10],
@@ -299,11 +316,8 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
           (Math.abs(event.velocityX) > 800 && event.translationX * event.velocityX > 0))
       ) {
         const direction = Math.sign(event.translationX || event.velocityX);
-        translation.set(
-          withTiming(direction * (width.value + 24), SWIPE_TIMING, (finished) => {
-            if (finished) runOnJS(onDismiss)();
-          }),
-        );
+        translation.set(withTiming(direction * (width.value + 24), SWIPE_TIMING));
+        runOnJS(leave)();
       } else {
         translation.set(withTiming(0, SWIPE_TIMING));
       }
