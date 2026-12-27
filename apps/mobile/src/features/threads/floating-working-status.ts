@@ -65,11 +65,14 @@ export function connectionFloatingStatus(
     readonly connectionError: string | null;
     readonly connectionState: EnvironmentConnectionPhase;
     readonly environmentLabel: string | null;
+    /** Retries go on by themselves, so without this a machine that stays away is never said to be. */
+    readonly retriesInVain?: boolean;
     readonly onReconnect: () => void;
   },
   resolve: MessageResolver = mSource,
 ): FloatingWorkingStatus | null {
   const environmentLabel = input.environmentLabel ?? resolve(msg("Environment"));
+  const notConnected = resolve(msg`${{ environmentLabel }} is not connected`);
   const unavailable = (label: string): FloatingWorkingStatus => ({
     kind: "connection",
     label,
@@ -90,9 +93,10 @@ export function connectionFloatingStatus(
           : resolve(msg`Failed to connect to ${{ environmentLabel }}`),
       );
     case "available":
-      return unavailable(resolve(msg`${{ environmentLabel }} is not connected`));
+      return unavailable(notConnected);
     case "connecting":
     case "reconnecting":
+      return input.retriesInVain ? unavailable(notConnected) : null;
     case "connected":
       return null;
   }

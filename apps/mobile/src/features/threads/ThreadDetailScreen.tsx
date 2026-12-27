@@ -439,6 +439,8 @@ export interface ThreadDetailScreenProps {
   ) => Promise<MessageId | null>;
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
+  /** Phones: the machine did not come back within a few seconds, however often it is tried. */
+  readonly connectionRetriesInVain?: boolean;
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
   readonly onRespondToApproval: ApprovalResponder;
@@ -1165,6 +1167,7 @@ function ThreadDetailBody(
           connectionError: props.connectionError,
           connectionState: props.connectionStateLabel,
           environmentLabel: props.environmentLabel,
+          retriesInVain: props.connectionRetriesInVain === true,
           onReconnect: props.onReconnectEnvironment,
         },
         messages,

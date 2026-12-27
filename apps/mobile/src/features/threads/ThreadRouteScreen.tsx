@@ -197,6 +197,7 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 }
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
+const RECONNECT_HINT_DELAY_MS = 5_000;
 const NO_ENVIRONMENT_ATOM = Atom.make(false);
 const AVAILABLE_CONNECTION_STATE_ATOM: Atom.Atom<{
   readonly connectionState: EnvironmentConnectionPhase;
@@ -1590,11 +1591,19 @@ function ThreadRouteContent(
     connectionRetrying ? routeConnectionError : null,
     RECONNECT_ERROR_DELAY_MS,
   );
+  const awaitingApproval = routeEnvironmentRuntime?.connectionAwaitingApproval === true;
+  // Attempts end and begin again within one outage, so they count as one.
+  const connectionRetriesInVain =
+    useDelayedStatus(
+      environmentId ?? "",
+      phone && connectionRetrying && !awaitingApproval ? true : null,
+      RECONNECT_HINT_DELAY_MS,
+    ) === true;
   const connectionStatusLabel = connectionRetryLabel(
     {
       connectionError: retryConnectionError,
       connectionState: routeConnectionState,
-      connectionAwaitingApproval: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+      connectionAwaitingApproval: awaitingApproval,
     },
     m,
   );
@@ -1877,6 +1886,7 @@ function ThreadRouteContent(
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}
+        connectionRetriesInVain={connectionRetriesInVain}
         onReconnectEnvironment={handleReconnectEnvironment}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
         onRespondToApproval={requests.onRespondToApproval}
