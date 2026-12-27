@@ -77,6 +77,7 @@ function RowBody(
   const look = pullRequestStandingLook(item, m);
   const waitingForYourReview =
     item.state === "open" &&
+    item.provider !== "bitbucket" &&
     item.viewerReviewRequested === true &&
     item.reviewDecision !== "approved" &&
     standing !== "review-requested";

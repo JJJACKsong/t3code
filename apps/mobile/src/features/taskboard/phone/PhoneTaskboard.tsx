@@ -251,9 +251,10 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
               radius={20}
               pressedRadius={12}
               onPress={write}
+              style={{ flexShrink: 1, maxWidth: 132 }}
               contentStyle={{
                 minHeight: 40,
-                paddingHorizontal: 14,
+                paddingHorizontal: 12,
                 justifyContent: "center",
               }}
             >
@@ -262,6 +263,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
                 weight="semibold"
                 inControl
                 numberOfLines={1}
+                ellipsizeMode="tail"
                 color={colors.text}
               >
                 {gt`Write down a task`}

@@ -89,6 +89,7 @@ export function PhoneHome() {
     arrival: null,
   }));
   const [searchOpen, setSearchOpen] = useState(query !== "");
+  const searchOriginRef = useRef<Page["name"] | null>(null);
   const [sheet, setSheetState] = useState<Sheet | null>(null);
   // Sends finish long after the render that started them, so they ask what is open by then.
   const openSheet = useRef<Sheet | null>(null);
@@ -109,6 +110,7 @@ export function PhoneHome() {
   const rowOpenRef = useRef<(() => boolean) | null>(null);
   const listsThreads = page.name === "chats" || page.name === "folders";
   const searching = searchOpen && listsThreads;
+  const nonEmptySearch = searching && query.trim() !== "";
 
   useThreadListOnScreen(visible && listsThreads && query.trim() === "");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the store for its rating sheet when a finished thread closes, and drops the ask if Home is covered first
@@ -179,14 +181,24 @@ export function PhoneHome() {
 
   const closeSheet = () => setSheet(null);
   const closeSearch = () => {
+    const origin = searchOriginRef.current;
+    searchOriginRef.current = null;
     rememberQuery(query);
     setQuery("");
     setSearchOpen(false);
     Keyboard.dismiss();
+    if (origin === "now" && page.name !== "now") {
+      board.onVisit({ query: "" });
+      rowOpenRef.current = null;
+      setPage({ name: "now", arrival: -1 });
+    }
   };
-  const showPage = (name: Page["name"]) => {
+  const showPage = (name: Page["name"], options?: { readonly fromSearch?: boolean }) => {
     if (name === page.name) return;
-    if (searchOpen) closeSearch();
+    if (!options?.fromSearch) {
+      searchOriginRef.current = null;
+      if (searchOpen) closeSearch();
+    }
     board.onVisit({ query: "" });
     rowOpenRef.current = null;
     const position = (candidate: Page["name"]) =>
@@ -194,7 +206,8 @@ export function PhoneHome() {
     setPage({ name, arrival: position(name) > position(page.name) ? 1 : -1 });
   };
   const openSearch = () => {
-    if (!listsThreads) showPage("chats");
+    if (!searching) searchOriginRef.current = page.name;
+    if (!listsThreads) showPage("chats", { fromSearch: true });
     setSearchOpen(true);
     searchInput.current?.focus();
     return true;
@@ -250,7 +263,7 @@ export function PhoneHome() {
       onRemove: () => originFilter.change(originFilter.defaultValue),
     });
   }
-  if (showRoomSeats) {
+  if (showRoomSeats && !nonEmptySearch) {
     filters.push({
       key: "room-seats",
       label: gt`Show room member threads`,
@@ -426,7 +439,9 @@ export function PhoneHome() {
         />
         <FilterSheet
           open={sheet === "filter"}
-          items={filter.items.filter((item) => item.id !== "environment")}
+          items={filter.items.filter(
+            (item) => item.id !== "environment" && !(nonEmptySearch && item.id === "room-seats"),
+          )}
           onClose={closeSheet}
         />
         <QuickTaskSheet

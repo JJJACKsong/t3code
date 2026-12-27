@@ -139,6 +139,16 @@ function NowContent(
   const colors = usePhoneColors();
   const { arrival, cardKeys, names, overview, requests, workspaceOf } = props;
   const { running: work, finished: results } = homeEntriesByRoom(overview);
+  const failedByRoomKey = new Map<string, number>();
+  for (const item of overview.finished) {
+    if (item.outcome !== "failed" || item.room === null) continue;
+    const roomKey = `room:${item.room.environmentId}:${item.room.roomId}`;
+    failedByRoomKey.set(roomKey, (failedByRoomKey.get(roomKey) ?? 0) + 1);
+  }
+  const roomFailedCount = (entry: HomeEntry) =>
+    entry.room === null
+      ? 0
+      : (failedByRoomKey.get(`room:${entry.room.environmentId}:${entry.room.roomId}`) ?? 0);
   const still = useReduceMotionEnabled();
   const [limits, setLimits] = useState({
     waiting: PAGE_ROWS,
@@ -190,31 +200,52 @@ function NowContent(
       <Animated.View layout={REFLOW} entering={slide(0)}>
         <Hero {...props} />
       </Animated.View>
-      {cards.map((entry, index) => (
-        <AskCard
-          key={entry.key}
-          entry={entry}
-          requests={requests}
-          workspace={names.titleOf(workspaceOf(entry))}
-          machineName={props.machineName}
-          machineLink={props.machineLink}
-          showsMachine={showsMachine}
-          arrangement={arrangement}
-          last={rest.length === 0 && index === cards.length - 1}
-          nowMs={props.nowMs}
-          entering={slide(1 + index)}
-          onOpen={() => props.onOpen(entry)}
-          onOpenThread={props.onOpenThread}
-          onReply={props.onReply}
-          onShowText={props.onShowText}
-        />
-      ))}
+      {cards.map((entry, index) => {
+        const failedInRoom = roomFailedCount(entry);
+        return (
+          <View key={entry.key}>
+            <AskCard
+              entry={entry}
+              requests={requests}
+              workspace={names.titleOf(workspaceOf(entry))}
+              machineName={props.machineName}
+              machineLink={props.machineLink}
+              showsMachine={showsMachine}
+              arrangement={arrangement}
+              last={rest.length === 0 && index === cards.length - 1}
+              nowMs={props.nowMs}
+              entering={slide(1 + index)}
+              onOpen={() => props.onOpen(entry)}
+              onOpenThread={props.onOpenThread}
+              onReply={props.onReply}
+              onShowText={props.onShowText}
+            />
+            {failedInRoom > 0 ? (
+              <PhoneText
+                size={12.5}
+                weight="semibold"
+                color={colors.textMuted}
+                style={{ paddingHorizontal: 14, marginBottom: 6 }}
+              >
+                {gt`${plural(
+                  { count: failedInRoom },
+                  {
+                    one: part`${{ count: failedInRoom }} failed`,
+                    other: part`${{ count: failedInRoom }} failed`,
+                  },
+                )}`}
+              </PhoneText>
+            ) : null}
+          </View>
+        );
+      })}
       {rest.length > 0 ? (
         <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
           {rest.map((entry, index) => (
             <WaitingRow
               key={entry.key}
               entry={entry}
+              failedCount={roomFailedCount(entry)}
               first={index === 0}
               last={index === rest.length - 1}
               overline={[
@@ -263,6 +294,7 @@ function NowContent(
                 {...placeOf(entry)}
                 entry={entry}
                 count={entries.length}
+                failedCount={failedByRoomKey.get(key) ?? 0}
                 nodded={entries.find(
                   (item) => props.nowMs - (requests.nods.get(item.key) ?? 0) < JUST_NOW_MS,
                 )}
@@ -442,16 +474,28 @@ function Hero(props: NowPageProps) {
 
 function WaitingRow(props: {
   readonly entry: HomeWaitingEntry;
+  readonly failedCount: number;
   readonly overline: string;
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
   readonly onPress: () => void;
 }) {
-  const { entry } = props;
+  const gt = useGT();
+  const { entry, failedCount } = props;
   const colors = usePhoneColors();
   const line = useWaitingLine(entryName(entry), entry.sinceMs, props.nowMs);
   const asks = useWaitingQuestion(entry.request);
+  const failedNote =
+    failedCount > 0
+      ? gt`${plural(
+          { count: failedCount },
+          {
+            one: part`${{ count: failedCount }} failed`,
+            other: part`${{ count: failedCount }} failed`,
+          },
+        )}`
+      : null;
   return (
     <PhoneRow
       tone="accent"
@@ -461,7 +505,7 @@ function WaitingRow(props: {
       overline={props.overline}
       title={line}
       titleLines={3}
-      detail={entry.thread?.source.replySummary ?? asks}
+      detail={[failedNote, entry.thread?.source.replySummary ?? asks].filter(Boolean).join(" · ")}
       first={props.first}
       last={props.last}
       onPress={props.onPress}
@@ -485,6 +529,8 @@ function RunningRow(props: {
   readonly entry: HomeRunningEntry;
   /** How many work at once, where the row stands for a room. */
   readonly count: number;
+  /** Unread failed results in the same room, kept visible while another member runs. */
+  readonly failedCount: number;
   readonly leading: ReactNode;
   readonly overline: string;
   /** The one the user just let go on. */
@@ -499,7 +545,7 @@ function RunningRow(props: {
   const m = useMessages();
   const colors = usePhoneColors();
   const roomLabel = useRoomLabel();
-  const { count, entry, overline } = props;
+  const { count, entry, failedCount, overline } = props;
   const { thread } = entry;
   const { replySummary } = thread.source;
   // The answer is from before this run, so it must not read as what the run came to.
@@ -509,13 +555,24 @@ function RunningRow(props: {
       ? gt`Last time: ${{ answer: replySummary }}`
       : gt`On it`;
   const { detail: ofOne, title } = useEntryText(props.nodded ?? entry, line);
-  const detail =
+  const failedNote =
+    failedCount > 0
+      ? gt`${plural(
+          { count: failedCount },
+          {
+            one: part`${{ count: failedCount }} failed`,
+            other: part`${{ count: failedCount }} failed`,
+          },
+        )}`
+      : null;
+  const baseDetail =
     count === 1 || props.nodded
       ? ofOne
       : gt({ context: "line under what waits: how much work runs" })`${plural(
           { count },
           { one: part`${{ count }} running`, other: part`${{ count }} running` },
         )}`;
+  const detail = [failedNote, baseDetail].filter(Boolean).join(" · ");
   const time =
     entry.startedMs === null
       ? gt`just now`

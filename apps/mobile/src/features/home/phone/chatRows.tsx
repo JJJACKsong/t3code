@@ -186,9 +186,11 @@ function ThreadContent(props: ThreadRowFaceContentProps) {
   const running = homeThreadRuns(thread);
   const rowStatus = resolveThreadListRowStatus(thread);
   const urgentStatus = rowStatus === "failed" || rowStatus === "limited";
+  const hasExcerpt = props.searchExcerpt != null;
   // A previous answer must not hide a run that failed or hit a usage limit.
+  // When a search excerpt replaces `detail`, keep the urgent status in the trailing slot.
   const line =
-    urgentStatus && statusLabel
+    urgentStatus && statusLabel && !hasExcerpt
       ? said
         ? `${statusLabel} · ${said}`
         : statusLabel
@@ -212,8 +214,10 @@ function ThreadContent(props: ThreadRowFaceContentProps) {
       unread={props.unread}
       dimmed={props.dimmed}
       time={
-        props.snoozeWakeLabel ??
-        (props.timeLabel || (said && !running && !urgentStatus ? (statusLabel ?? "") : ""))
+        urgentStatus && statusLabel && hasExcerpt
+          ? statusLabel
+          : (props.snoozeWakeLabel ??
+            (props.timeLabel || (said && !running && !urgentStatus ? (statusLabel ?? "") : "")))
       }
     />
   );
