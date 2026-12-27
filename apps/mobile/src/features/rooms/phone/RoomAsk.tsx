@@ -21,6 +21,8 @@ interface RoomAskProps {
   readonly request: ProjectRoomPendingRequestRef;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
   readonly disabled: boolean;
+  /** The cards on the page, in order. */
+  readonly arrangement: string;
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
   readonly onReply: (target: ReplyTarget) => void;
 }
@@ -51,6 +53,7 @@ export function RoomAsk(props: RoomAskProps) {
       entry={entry}
       request={request}
       member={props.request.name || props.request.handle}
+      arrangement={props.arrangement}
       disabled={props.disabled || seat === undefined}
       workspaceRoot={null}
       onReply={props.onReply}

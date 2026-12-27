@@ -258,6 +258,7 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ThreadAskContext } from "./phone/PhonePlanCard";
 import { threadAskEntry } from "./phone/askEntry";
+import { useAskPage } from "./phone/useAskPage";
 import { AskTargetChip, useTargetLine } from "./phone/AskTargetChip";
 import {
   aimAtConversation,
@@ -1446,6 +1447,7 @@ function ThreadDetailBody(
     phone && !props.draftMode && props.selectedThreadDetailRef !== null
       ? threadAskEntry(props.selectedThread)
       : null;
+  const askPage = useAskPage(askEntry, footerShows);
   const showsResult =
     askEntry !== null &&
     contentReady &&
@@ -2161,7 +2163,12 @@ function ThreadDetailBody(
     focusMessageBox();
   };
   const askCards = useRef(new Map<string, ComponentRef<typeof View>>());
+  const goesToAsk = useRef<string | null>(null);
   const goToAsk = (requestKey: string | null) => {
+    if (requestKey !== null && requestKey === askPage.held?.key) {
+      goesToAsk.current = requestKey;
+      return askPage.show(requestKey);
+    }
     const card = requestKey === null ? undefined : askCards.current.get(requestKey);
     const list = listRef.current;
     if (!card || !list) return handleScrollToEnd();
@@ -2216,6 +2223,7 @@ function ThreadDetailBody(
         key={selectedThreadKey}
         boxHints={boxHints}
         standsAlone={standsAlone}
+        keepsPlace={askPage.shown.length > 0}
         asked={props.hintsAsked === true}
         {...(props.onHintsAnswered ? { onAnswered: props.onHintsAnswered } : {})}
         facts={{
@@ -2224,6 +2232,7 @@ function ThreadDetailBody(
           threadRef: props.selectedThreadDetailRef,
           askEntry,
           atEnd: isAtEnd,
+          heldAsk: askPage.held,
           onGoToAsk: goToAsk,
           canOperate: props.canOperateThread,
           windowsHost,
@@ -2291,6 +2300,7 @@ function ThreadDetailBody(
           {askEntry ? (
             <ThreadAsks
               entry={askEntry}
+              requests={askPage.shown}
               openDraftKey={ask?.draftKey ?? null}
               workspaceRoot={props.threadCwd}
               onReply={({ request, questionId }) => {
@@ -2298,8 +2308,11 @@ function ThreadDetailBody(
                 focusMessageBox();
               }}
               cardRef={(key, card) => {
-                if (card) askCards.current.set(key, card);
-                else askCards.current.delete(key);
+                if (!card) return void askCards.current.delete(key);
+                askCards.current.set(key, card);
+                if (goesToAsk.current !== key) return;
+                goesToAsk.current = null;
+                requestAnimationFrame(() => goToAsk(key));
               }}
               onOpenThread={(thread) =>
                 openLinkedThread({
@@ -2338,6 +2351,7 @@ function ThreadDetailBody(
     contentInsetEndAdjustment: combinedContentInsetEndAdjustment,
     keyboardOffset: composerKeyboardOffset,
     sendingWithKeyboard,
+    liftsWithKeyboard: askPage.shown.length > 0 && footerShows,
     fitShortFeedToViewport: questionInFlow && !isKeyboardVisible,
     contentBottomInset: questionInFlow
       ? 0

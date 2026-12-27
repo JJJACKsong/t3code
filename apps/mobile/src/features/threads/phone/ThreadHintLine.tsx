@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { homeRequest, type HomeWaitingEntry } from "@t3tools/client-runtime/home-overview";
+import {
+  homeRequest,
+  type HomeActiveRequest,
+  type HomeWaitingEntry,
+} from "@t3tools/client-runtime/home-overview";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
@@ -48,6 +52,8 @@ export interface ThreadHintFacts {
   readonly askEntry: HomeWaitingEntry | null;
   /** The end of the conversation, where it asks, is in view. */
   readonly atEnd: boolean;
+  /** Asked while the card of another request is in view, and kept off the page for as long. */
+  readonly heldAsk: HomeActiveRequest | null;
   /** Scrolls to the card of a request, or to the end where it has none. */
   readonly onGoToAsk: (requestKey: string | null) => void;
   readonly canOperate: boolean;
@@ -301,7 +307,7 @@ function useProgressHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> {
   const gt = useGT();
   const m = useMessages();
   const words = useReadAloudWords();
-  const { askEntry, queued, thread, windowsHost } = facts;
+  const { askEntry, heldAsk, queued, thread, windowsHost } = facts;
   const open = useAtomValue(
     threadAsksAtom({ environmentId: thread.environmentId, threadId: thread.id }),
   );
@@ -320,27 +326,38 @@ function useProgressHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> {
   const working = facts.busy && asking === null;
   const step = useQuietVisibleTurnItemsValue(working ? facts.threadRef : null, selectStep);
   const reading = useReadAloudIn(thread.environmentId, thread.id);
+  const goThere = (requestKey: string | null) => [
+    {
+      label: gt({ context: "button, scrolls to what the agent asks" })`Go there`,
+      onPress: () => facts.onGoToAsk(requestKey),
+    },
+  ];
   return [
-    ...(asking !== null && !facts.atEnd
+    ...(heldAsk
       ? [
           {
             source: "asks" as const,
             text:
-              asking === "approval"
-                ? gt({ context: "the agent waits" })`Waiting for your approval`
-                : asking === "plan"
-                  ? gt({ context: "the agent waits" })`Waiting for you to read its plan`
-                  : gt({ context: "the agent waits" })`Waiting for your answer`,
-            actions: [
-              {
-                label: gt({ context: "button, scrolls to what the agent asks" })`Go there`,
-                onPress: () =>
-                  facts.onGoToAsk(first?.kind === "plan" ? null : (first?.key ?? null)),
-              },
-            ],
+              heldAsk.kind === "approval"
+                ? gt`Something new needs your approval`
+                : gt`Something new needs your answer`,
+            actions: goThere(heldAsk.key),
           },
         ]
-      : []),
+      : asking !== null && !facts.atEnd
+        ? [
+            {
+              source: "asks" as const,
+              text:
+                asking === "approval"
+                  ? gt({ context: "the agent waits" })`Waiting for your approval`
+                  : asking === "plan"
+                    ? gt({ context: "the agent waits" })`Waiting for you to read its plan`
+                    : gt({ context: "the agent waits" })`Waiting for your answer`,
+              actions: goThere(first?.kind === "plan" ? null : (first?.key ?? null)),
+            },
+          ]
+        : []),
     ...facts.askingChildren
       .filter((child) => !asksInCards.has(`${child.environmentId}:${child.id}`))
       .map((child) => ({

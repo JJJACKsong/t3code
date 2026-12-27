@@ -1,8 +1,6 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   homeApprovalChoices,
   homeRequestContent,
-  homeRequestsWith,
   type HomeActiveRequest,
   type HomeWaitingEntry,
 } from "@t3tools/client-runtime/home-overview";
@@ -29,9 +27,9 @@ import {
   type ApprovalRequest,
   type ReplyTarget,
 } from "../../home/phone/AskCard";
-import { homeAnswers, homeSendingAtom, homeSends } from "../../home/phone/homeRequests";
+import { homeAnswers, homeSends } from "../../home/phone/homeRequests";
 import { QuestionText } from "../PendingUserInputCard";
-import { threadAsksAtom } from "./askEntry";
+import { useCardsAtRest } from "./useAskPage";
 import { useMachine } from "./useMachine";
 
 /** What the request is, in a few words, and the machine it is about. */
@@ -68,18 +66,21 @@ interface ThreadAsksProps {
 }
 
 /** What the conversation waits for, at its end. */
-export function ThreadAsks(props: ThreadAsksProps) {
-  const { entry } = props;
-  const open = useAtomValue(threadAsksAtom(entry)).get(entry.key)?.requests ?? [];
-  const sending = useAtomValue(homeSendingAtom).get(entry.key);
-  // One on its way stays until its machine shows that it took the answer.
-  const requests = sending && sending.kind !== "plan" ? homeRequestsWith(open, sending) : open;
-  return requests.map((request) => <ThreadAsk key={request.key} {...props} request={request} />);
+export function ThreadAsks(
+  props: ThreadAsksProps & { readonly requests: ReadonlyArray<HomeActiveRequest> },
+) {
+  const { requests, ...rest } = props;
+  const arrangement = requests.map(({ key }) => key).join();
+  return requests.map((request) => (
+    <ThreadAsk key={request.key} {...rest} request={request} arrangement={arrangement} />
+  ));
 }
 
 export function ThreadAsk(
   props: ThreadAsksProps & {
     readonly request: HomeActiveRequest;
+    /** The cards on the page, in order. */
+    readonly arrangement: string;
     /** Who asks, where several share the page. */
     readonly member?: string;
     readonly disabled?: boolean;
@@ -108,8 +109,10 @@ export function ThreadAsk(
   /** What the choices were opened for; one that changed since has to be read first. */
   const [choosing, setChoosing] = useState<string | null>(null);
   const { cardRef } = props;
+  const atRest = useCardsAtRest(props.arrangement);
   return (
     <View
+      pointerEvents={atRest ? "auto" : "none"}
       collapsable={false}
       ref={(card) => cardRef?.(request.key, card)}
       style={{ ...ASK_CARD, backgroundColor: colors.accent, marginTop: 12 }}

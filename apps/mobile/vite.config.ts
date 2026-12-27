@@ -10,6 +10,7 @@ const reactTests = [
   "src/features/threads/ThreadGuestShareSheet.test.tsx",
   "src/features/rooms/RoomChatComposer.test.tsx",
   "src/features/taskboard/phone/PhoneTaskboard.test.tsx",
+  "src/features/threads/phone/useAskPage.test.tsx",
   "src/features/threads/useSubmitAfterNativeImages.test.tsx",
   "src/features/threads/useHandoffProject.test.tsx",
   "src/features/threads/git/GitBranchesSheet.test.tsx",

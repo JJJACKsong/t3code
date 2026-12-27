@@ -172,7 +172,7 @@ function useRoomWaitingHints(input: {
     states: roomRequestStates(requests, answers),
     ...(online ? { detailFor: mountedApprovalDetail } : {}),
   });
-  // At the end the feed goes on to a new card by itself, and a line that comes and goes would jolt it.
+  // The feed can be on its way to a new card by itself.
   const settled = useDelayedStatus(input.host, hint?.key ?? null);
   if (hint === null || settled !== hint.key) return NO_HINTS;
   const approval = hint.kind === "approval";
@@ -425,7 +425,12 @@ function RoomChat(params: Params) {
             <View className={phone ? "px-3" : "gap-2 border-t border-border-subtle px-4 pt-2"}>
               {phone ? null : working}
               <RoomChatComposer
-                waiting={<ThreadHints hints={waitingHints} />}
+                waiting={
+                  <ThreadHints
+                    hints={waitingHints}
+                    keepsPlace={detail.pendingRequests.length > 0}
+                  />
+                }
                 status={
                   waitingHints.length > 0 ? null : detail.room.pausedAt ? (
                     <PhoneText size={13} accessibilityLiveRegion="polite" color={colors.textMuted}>

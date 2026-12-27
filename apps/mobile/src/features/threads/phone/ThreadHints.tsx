@@ -32,6 +32,8 @@ export interface ThreadHint {
 
 const hintKey = (hint: ThreadHint) => `${hint.source}:${hint.key ?? ""}`;
 
+const LINE_HEIGHT = 48;
+
 /** Wider text may be cut off in the line on a small phone with large text, so the line opens. */
 const FITS_LINE_EMS = 14;
 
@@ -45,6 +47,11 @@ export function ThreadHints(props: {
   readonly hints: ReadonlyArray<ThreadHint>;
   /** Takes the place of the message box, so the hint is told in full. */
   readonly standsAlone?: boolean;
+  /**
+   * Holds the line where it has nothing to say, and to its height: a card with buttons stands right
+   * over it, which must not move when something is said.
+   */
+  readonly keepsPlace?: boolean;
   /** The sheet was asked for from elsewhere. */
   readonly asked?: boolean;
   readonly onAnswered?: () => void;
@@ -63,7 +70,11 @@ export function ThreadHints(props: {
   const more = all.length - 1;
   return (
     <>
-      {shown === null ? null : props.standsAlone ? (
+      {shown === null ? (
+        props.keepsPlace && !props.standsAlone ? (
+          <View style={{ height: LINE_HEIGHT }} />
+        ) : null
+      ) : props.standsAlone ? (
         <View style={{ borderRadius: 28, overflow: "hidden", backgroundColor: colors.card }}>
           <HintBlock hint={shown} />
           {more > 0 ? (
@@ -77,6 +88,7 @@ export function ThreadHints(props: {
           key={hintKey(shown)}
           hint={shown}
           more={more}
+          fixed={props.keepsPlace === true}
           onPress={more > 0 || tellsMore(shown) ? openAll : shown.onOpen}
           onMore={openAll}
         />
@@ -117,16 +129,24 @@ function HintMark(props: { readonly hint: ThreadHint }) {
 function HintLine(props: {
   readonly hint: ThreadHint;
   readonly more: number;
+  readonly fixed: boolean;
   readonly onPress: (() => void) | undefined;
   readonly onMore: () => void;
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
-  const { hint, more } = props;
+  const { fixed, hint, more } = props;
   const action = hint.actions?.[0];
   return (
     <View
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48, paddingRight: 6 }}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: LINE_HEIGHT,
+        paddingRight: 6,
+        ...(fixed ? { height: LINE_HEIGHT } : null),
+      }}
     >
       <Pressable
         accessibilityRole={props.onPress ? "button" : undefined}
@@ -155,12 +175,12 @@ function HintLine(props: {
         <View style={{ flex: 1, minWidth: 0 }}>
           <PhoneText
             size={13}
-            numberOfLines={action ? 2 : 1}
+            numberOfLines={action && !fixed ? 2 : 1}
             color={hint.danger ? colors.danger : colors.textMuted}
           >
             {hint.text}
           </PhoneText>
-          {action && more > 0 ? (
+          {action && more > 0 && !fixed ? (
             <PhoneText size={12} inControl numberOfLines={1} color={colors.textMuted}>
               {gt`${plural({ count: more }, { one: part`${{ count: more }} more`, other: part`${{ count: more }} more` })}`}
             </PhoneText>

@@ -47,6 +47,11 @@ import { useThreadShells } from "../../state/entities";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { useGT, useMessages } from "gt-react-native";
 import {
+  EMPTY_REQUEST_PAGE,
+  showOnRequestPage,
+  stepRequestPage,
+} from "@t3tools/client-runtime/request-page";
+import {
   useCallback,
   useEffect,
   useEffectEvent,
@@ -217,7 +222,7 @@ function Timeline(
   const now = useNowMinuteMs(foreground);
   const board = useAtomValue(taskboardEnvironment.snapshot(host));
   const threads = useThreadShells();
-  const cards = roomLinkCards(
+  const linkCards = roomLinkCards(
     host,
     view.items,
     detail.seats,
@@ -256,6 +261,21 @@ function Timeline(
     setShownRequests(requests.map(roomRequestKey));
   const { times: showTimes, key: showKey } = props.showWaiting;
   const showRequest = showKey ?? (requests[0] ? roomRequestKey(requests[0]) : null);
+  const states = phone
+    ? roomRequestStates(detail.pendingRequests, answers)
+    : props.approvals.states;
+  const [cards, setCards] = useState({ page: EMPTY_REQUEST_PAGE, showTimes });
+  const page = stepRequestPage(
+    cards.showTimes === showTimes || showRequest === null
+      ? cards.page
+      : showOnRequestPage(cards.page, showRequest),
+    requests.map(roomRequestKey),
+    {
+      inView: (key) => inView.has(key),
+      answered: (key) => states.get(key) === "sending" || states.get(key) === "sent",
+    },
+  );
+  if (page !== cards.page || showTimes !== cards.showTimes) setCards({ page, showTimes });
   const lastShown = useRef(showTimes);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list when the page's menu asks for it
   useEffect(() => {
@@ -268,9 +288,6 @@ function Timeline(
     });
   }, [loaded, showTimes, showRequest]);
   const [seen, setSeen] = useState(detail.latestSeq);
-  const states = phone
-    ? roomRequestStates(detail.pendingRequests, answers)
-    : props.approvals.states;
   const [previousRequests, setPreviousRequests] = useState(detail.pendingRequests);
   const [handled, setHandled] = useState<string | null>(null);
   if (previousRequests !== detail.pendingRequests) {
@@ -287,11 +304,13 @@ function Timeline(
   }
   const rows = [
     ...view.items,
-    ...requests.map((request) => ({
-      type: "request" as const,
-      id: roomRequestKey(request),
-      request,
-    })),
+    ...requests
+      .filter((request) => !phone || page.shown.includes(roomRequestKey(request)))
+      .map((request) => ({
+        type: "request" as const,
+        id: roomRequestKey(request),
+        request,
+      })),
   ];
   // On a phone the message box says it.
   const hint = phone
@@ -315,6 +334,16 @@ function Timeline(
     );
   };
   const [away, setAway] = useState(false);
+  // Not at the end the list keeps its top still, so the box would come up over the card in view.
+  const bottomEdge = useRef<number | null>(null);
+  const keepOverBox = (height: number) => {
+    const state = list.current?.getState();
+    if (!phone || !state || bottomEdge.current === null || inView.size === 0) return;
+    void list.current?.scrollToOffset({
+      offset: Math.max(0, Math.min(bottomEdge.current, state.contentLength) - height),
+      animated: false,
+    });
+  };
   const toEnd = () => void list.current?.scrollToEnd({ animated: true });
   const measure = () => {
     const end = atBottom();
@@ -383,7 +412,11 @@ function Timeline(
           : { initialScrollAtEnd: true })}
         onLoad={() => setLoaded(true)}
         onContentSizeChange={measure}
-        onScroll={measure}
+        onLayout={(event) => keepOverBox(event.nativeEvent.layout.height)}
+        onScroll={({ nativeEvent }) => {
+          bottomEdge.current = nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height;
+          measure();
+        }}
         onStartReached={props.load}
         onStartReachedThreshold={0.25}
         ListHeaderComponent={props.earlier}
@@ -391,7 +424,7 @@ function Timeline(
           <AppText className="py-6 text-center text-foreground-muted">{gt`No messages yet.`}</AppText>
         }
         extraData={{
-          cards,
+          linkCards,
           approvals: props.approvals,
           phone,
           dates,
@@ -410,6 +443,7 @@ function Timeline(
                   <RoomAsk
                     request={item.request}
                     seats={detail.seats}
+                    arrangement={page.shown.join()}
                     disabled={!online || Boolean(detail.room.archivedAt)}
                     onOpenThread={props.openThread}
                     onReply={props.onReply}
@@ -448,7 +482,7 @@ function Timeline(
                 </View>
               ) : null}
               <Message
-                cards={cards.get(item.seq)}
+                cards={linkCards.get(item.seq)}
                 host={host}
                 item={item}
                 actions={() => props.actions(item)}
