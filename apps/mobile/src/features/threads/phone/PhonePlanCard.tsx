@@ -82,13 +82,13 @@ export function PhonePlanCard(props: {
                 ? gt({ context: "button, shows only how the plan begins" })`Show less`
                 : gt({ context: "button, shows all of the plan" })`Show all of it`
             }
-            tone="secondary"
+            size="compact"
             onPress={() => setWhole(!whole)}
           />
         ) : null}
         <PhoneButton
           label={props.saving ? gt`Saving...` : gt`Save to workspace`}
-          tone="secondary"
+          size="compact"
           disabled={props.onSave === null || props.saving}
           onPress={() => props.onSave?.()}
         />

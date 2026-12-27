@@ -77,6 +77,8 @@ vi.mock("../../components/ui/Button", () => ({
     ),
 }));
 
+vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
+
 vi.mock("../../components/ui/EmptyState", () => ({
   EmptyState: (props: {
     title: string;

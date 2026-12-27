@@ -89,6 +89,7 @@ import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestSha
 import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
+import { SettledRequest } from "./RequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -1467,6 +1468,7 @@ function ArtifactTemplateCard(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const phone = useAndroidPhone();
   const direction = textDirection(props.template.displayName);
   return (
     <View
@@ -1493,6 +1495,7 @@ function ArtifactTemplateCard(props: {
         <Button
           label={gt`Use template`}
           tone="secondary"
+          size={phone ? "compact" : "default"}
           accessibilityLabel={gt`Use ${{ name: props.template.displayName }} template`}
           onPress={() => props.onUse?.(props.template)}
         />
@@ -1942,7 +1945,17 @@ function OpenSenderThreadButton(props: {
   );
 }
 
-function ThreadHomeWidgetUnsupported() {
+function ThreadHomeWidgetUnsupported(props: { readonly iconColor: ColorValue }) {
+  const gt = useGT();
+  const phone = useAndroidPhone();
+  if (phone)
+    return (
+      <SettledRequest
+        icon="info.circle"
+        iconColor={props.iconColor}
+        label={gt`Home Screen widgets aren't supported in this app.`}
+      />
+    );
   return (
     <View className="mb-3 gap-1 rounded-[20px] border border-border bg-card-alt p-4">
       <Text className="font-t3-medium text-sm text-foreground">
@@ -2573,7 +2586,8 @@ function renderFeedEntry(
     );
   }
 
-  if (entry.type === "home-widget") return <ThreadHomeWidgetUnsupported />;
+  if (entry.type === "home-widget")
+    return <ThreadHomeWidgetUnsupported iconColor={iconSubtleColor} />;
 
   if (entry.type === "sent-message") {
     return (

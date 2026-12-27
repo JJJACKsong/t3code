@@ -9,6 +9,7 @@ import { part, plural, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
+import { PhonePill, pillTouchReach, PillWords } from "../../components/phone/PhonePill";
 import { PhoneText } from "../../components/phone/PhoneText";
 import { usePhoneColors } from "../../components/phone/phoneTheme";
 import { PressMorph } from "../../components/phone/PressMorph";
@@ -20,7 +21,7 @@ import { useVisibleSecondClock } from "./use-visible-second-clock";
 type RunFold = Extract<ThreadFeedEntry, { type: "run-fold" }>;
 
 const PILL_HEIGHT = 36;
-const TOUCH_REACH = 6;
+const TOUCH_REACH = pillTouchReach(PILL_HEIGHT);
 export const PROCESS_PILL_ROW_HEIGHT = PILL_HEIGHT + 2 * TOUCH_REACH;
 
 /** What a turn did, on one line that opens its steps. */
@@ -54,7 +55,13 @@ export function ThreadProcessPill(props: {
       }}
     >
       {props.work ? (
-        <Pill expanded={entry.expanded} busy={loading} wraps={props.wraps} onPress={toggle}>
+        <PhonePill
+          height={PILL_HEIGHT}
+          expanded={entry.expanded}
+          busy={loading}
+          wraps={props.wraps}
+          onPress={toggle}
+        >
           {entry.workingSince ? (
             <LiveWords
               environmentId={props.environmentId}
@@ -78,15 +85,16 @@ export function ThreadProcessPill(props: {
               tintColor={colors.textMuted}
             />
           )}
-        </Pill>
+        </PhonePill>
       ) : null}
       {props.agentsLabel && props.onOpenAgents ? (
-        <Pill
+        <PhonePill
+          height={PILL_HEIGHT}
           accessibilityLabel={gt`Open agents, ${{ agents: props.agentsLabel }}`}
           onPress={props.onOpenAgents}
         >
-          <Words>{props.agentsLabel}</Words>
-        </Pill>
+          <PillWords>{props.agentsLabel}</PillWords>
+        </PhonePill>
       ) : null}
       {props.children}
     </View>
@@ -132,61 +140,8 @@ export function PendingProcessPill(props: { readonly children: string }) {
         backgroundColor: colors.card,
       }}
     >
-      <Words>{props.children}</Words>
+      <PillWords>{props.children}</PillWords>
     </View>
-  );
-}
-
-function Pill(props: {
-  readonly accessibilityLabel?: string;
-  readonly expanded?: boolean;
-  readonly busy?: boolean;
-  readonly wraps?: boolean;
-  readonly onPress: () => void;
-  readonly children: ReactNode;
-}) {
-  const colors = usePhoneColors();
-  return (
-    <PressMorph
-      {...(props.accessibilityLabel ? { accessibilityLabel: props.accessibilityLabel } : {})}
-      accessibilityState={{
-        ...(props.expanded === undefined ? {} : { expanded: props.expanded }),
-        busy: props.busy === true,
-      }}
-      backgroundColor={colors.card}
-      radius={18}
-      pressedRadius={11}
-      hitSlop={{ top: TOUCH_REACH, bottom: TOUCH_REACH }}
-      onPress={props.onPress}
-      style={{ maxWidth: "100%" }}
-      contentStyle={{
-        minHeight: PILL_HEIGHT,
-        minWidth: 48,
-        flexDirection: "row",
-        flexWrap: props.wraps ? "wrap" : "nowrap",
-        columnGap: 6,
-        paddingHorizontal: 14,
-        paddingVertical: 4,
-      }}
-    >
-      {props.children}
-    </PressMorph>
-  );
-}
-
-function Words(props: { readonly shrinks?: boolean; readonly children: string }) {
-  const colors = usePhoneColors();
-  return (
-    <PhoneText
-      size={13}
-      weight="semibold"
-      inControl
-      numberOfLines={1}
-      color={colors.textMuted}
-      style={{ flexShrink: props.shrinks ? 1 : 0, fontVariant: ["tabular-nums"] }}
-    >
-      {props.children}
-    </PhoneText>
   );
 }
 
@@ -218,8 +173,12 @@ function LiveWords(props: {
   const elapsed = seconds > 0 ? [formatDuration(seconds * 1_000, messages)] : [];
   return (
     <>
-      <Words shrinks>{props.work.doing ?? gt({ context: "the agent works" })`At work`}</Words>
-      {elapsed.length + counts.length > 0 ? <Words>{joined([...elapsed, ...counts])}</Words> : null}
+      <PillWords shrinks>
+        {props.work.doing ?? gt({ context: "the agent works" })`At work`}
+      </PillWords>
+      {elapsed.length + counts.length > 0 ? (
+        <PillWords>{joined([...elapsed, ...counts])}</PillWords>
+      ) : null}
     </>
   );
 }
@@ -239,11 +198,11 @@ function SettledWords(props: {
         })`Worked for ${{ duration: formatDuration(elapsedMs, messages) }}`
       : props.label;
   const counts = useCounts(props.work);
-  if (props.problem) return <Words shrinks>{joined([lead, props.problem])}</Words>;
+  if (props.problem) return <PillWords shrinks>{joined([lead, props.problem])}</PillWords>;
   return (
     <>
-      <Words shrinks>{lead}</Words>
-      {counts.length > 0 ? <Words>{`· ${joined(counts)}`}</Words> : null}
+      <PillWords shrinks>{lead}</PillWords>
+      {counts.length > 0 ? <PillWords>{`· ${joined(counts)}`}</PillWords> : null}
     </>
   );
 }

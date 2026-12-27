@@ -25,6 +25,8 @@ export interface PhoneColors {
   readonly onTertiary: string;
   readonly warning: string;
   readonly danger: string;
+  /** Lines added, as the diffs color them. */
+  readonly added: string;
   readonly scrim: string;
   readonly shadow: string;
 }
@@ -90,6 +92,11 @@ export function resolvePhoneColors(
       raised,
     ]),
     danger: themeColorWithContrast(on(theme["--color-danger-foreground"]), [surface, card, raised]),
+    added: themeColorWithContrast(isDarkThemeColor(surface) ? "#34d399" : "#059669", [
+      surface,
+      card,
+      raised,
+    ]),
     scrim: "rgba(0, 0, 0, 0.45)",
     shadow: "0px 6px 18px rgba(0, 0, 0, 0.22)",
   };

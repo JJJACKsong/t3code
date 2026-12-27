@@ -7,13 +7,16 @@ import {
   resolveThreadCurrentPullRequest,
   type ThreadCurrentPullRequest,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { part, plural, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
+import { ChangesPill, CHANGES_PILL_HEIGHT } from "../../../components/phone/ChangesPill";
 import { PhoneButton } from "../../../components/phone/PhoneButton";
+import { PhonePill, pillTouchReach, PillWords } from "../../../components/phone/PhonePill";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { SymbolView } from "../../../components/ui/AppSymbol";
 import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
 import { useReconciledThreadPullRequests } from "../../../state/pull-request-observations";
 import { composerPullRequests } from "../../../state/pull-requests";
@@ -28,97 +31,51 @@ import { usePullRequestStack } from "../../pull-requests/usePullRequestStack";
 /** What the finished work changed, and the way to merge it. Nothing changed, nothing drawn. */
 export function ResultCard(props: { readonly thread: EnvironmentThreadShell }) {
   const { thread } = props;
-  const gt = useGT();
   const navigation = useNavigation();
   const ref = scopeThreadRef(thread.environmentId, thread.id);
   const checkpoint = useAtomValue(environmentThreadDetails.checkpointSummariesAtom(ref)).findLast(
     (summary) => summary.runId === thread.latestRun?.runId,
   );
-  const totals = checkpoint ? turnChanges(checkpoint).totals : null;
+  const changes = checkpoint ? turnChanges(checkpoint) : null;
   const current = resolveThreadCurrentPullRequest(
     useReconciledThreadPullRequests(thread.environmentId, thread.pullRequests),
   );
-  const changed = totals !== null && totals.count > 0;
-  const seeChanges = (
-    <PhoneButton
-      fullWidth
-      label={gt({ context: "button, shows what the work changed" })`What changed`}
-      onPress={() =>
-        navigation.navigate("ThreadReview", {
-          ...ref,
-          ...(changed && checkpoint ? { turnCount: checkpoint.checkpointTurnCount } : {}),
-        })
-      }
-    />
-  );
-  if (current !== null && linkOf(current).snapshot?.state !== "closed")
-    return <PullRequestResult thread={thread} current={current} seeChanges={seeChanges} />;
-  if (!changed) return null;
-  return (
-    <ResultFrame
-      title={gt`${plural(
-        { count: totals.count },
-        {
-          one: part`${{ count: totals.count }} file changed`,
-          other: part`${{ count: totals.count }} files changed`,
-        },
-      )}`}
-      detail={`+${totals.additions} −${totals.deletions}`}
-    >
-      {seeChanges}
-    </ResultFrame>
-  );
+  const pullRequest =
+    current !== null && linkOf(current).snapshot?.state !== "closed" ? current : null;
+  const changesPill = (raised: boolean) =>
+    checkpoint && changes !== null && changes.totals.count > 0 ? (
+      <ChangesPill
+        changes={changes}
+        raised={raised}
+        onPress={() =>
+          navigation.navigate("ThreadReview", { ...ref, turnCount: checkpoint.checkpointTurnCount })
+        }
+      />
+    ) : null;
+  if (pullRequest !== null)
+    return <PullRequestResult thread={thread} current={pullRequest} changesPill={changesPill} />;
+  const pill = changesPill(false);
+  return pill && <Pills>{pill}</Pills>;
 }
 
 const linkOf = (current: ThreadCurrentPullRequest) =>
   current.kind === "single" ? current.link : current.top;
 
-function ResultFrame(props: {
-  readonly title: string;
-  readonly detail: string;
-  readonly onOpen?: () => void;
-  readonly children: ReactNode;
-}) {
-  const colors = usePhoneColors();
-  const gt = useGT();
-  const words = (
-    <>
-      <PhoneText size={16} weight="bold" color={colors.text}>
-        {props.title}
-      </PhoneText>
-      <PhoneText size={13} color={colors.textMuted}>
-        {props.detail}
-      </PhoneText>
-    </>
-  );
-  const box = {
-    minHeight: 48,
-    justifyContent: "center",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  } as const;
+const REACH = pillTouchReach(CHANGES_PILL_HEIGHT);
+
+/** Beside each other where they fit, each with the room its touch needs. */
+function Pills(props: { readonly children: ReactNode }) {
   return (
     <View
       style={{
-        backgroundColor: colors.card,
-        borderRadius: 28,
-        padding: 8,
-        gap: 6,
-        marginTop: 12,
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        columnGap: 6,
+        rowGap: 2 * REACH,
+        paddingVertical: REACH,
       }}
     >
-      {props.onOpen ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityHint={gt`Opens the pull request`}
-          onPress={props.onOpen}
-          style={box}
-        >
-          {words}
-        </Pressable>
-      ) : (
-        <View style={box}>{words}</View>
-      )}
       {props.children}
     </View>
   );
@@ -127,7 +84,7 @@ function ResultFrame(props: {
 function PullRequestResult(props: {
   readonly thread: EnvironmentThreadShell;
   readonly current: ThreadCurrentPullRequest;
-  readonly seeChanges: ReactNode;
+  readonly changesPill: (raised: boolean) => ReactNode;
 }) {
   const { thread, current } = props;
   const gt = useGT();
@@ -156,94 +113,113 @@ function PullRequestResult(props: {
   const stage = alreadyMerged ? "merged" : merging.stage;
   const lacks =
     merging.lacks ?? (current.kind === "single" ? null : gt`Open it to merge its stack`);
-  const title = pr?.title ?? link.snapshot?.title;
-  const place =
-    stage === "merged" ? (
-      <View
+  const name = pr?.title ?? link.snapshot?.title;
+  const title = name === undefined ? `#${link.number}` : `#${link.number} ${name}`;
+  if (stage === "merged") {
+    const merged = gt({ context: "the pull request has been merged" })`Merged ✓`;
+    return (
+      <View accessibilityLiveRegion="polite">
+        <Pills>
+          <PhonePill
+            height={CHANGES_PILL_HEIGHT}
+            accessibilityLabel={`${title}, ${merged}`}
+            accessibilityHint={gt`Opens the pull request`}
+            onPress={open}
+          >
+            <PillWords shrinks color={colors.text}>
+              {title}
+            </PillWords>
+            <PillWords color={colors.primaryText}>{merged}</PillWords>
+            <Chevron />
+          </PhonePill>
+          {props.changesPill(false)}
+        </Pills>
+      </View>
+    );
+  }
+  const status =
+    stage === "sending"
+      ? gt`Merging…`
+      : stage === "checking"
+        ? gt`Not sure yet, checking…`
+        : stage === "queued"
+          ? gt`Queued to merge`
+          : stage === null && pr !== null
+            ? lacks
+            : null;
+  const decision =
+    stage === "holding"
+      ? {
+          label: gt({
+            context: "button, takes a merge back before it goes out",
+          })`Undo, about to merge`,
+          onPress: merging.undo,
+        }
+      : stage === null && pr !== null && lacks === null
+        ? {
+            label: gt({ context: "button, merges the pull request" })`Good, merge it`,
+            onPress: merging.merge,
+          }
+        : null;
+  const changes = props.changesPill(true);
+  return (
+    <View
+      style={{
+        backgroundColor: colors.card,
+        borderRadius: 22,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        marginTop: 6,
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint={gt`Opens the pull request`}
+        onPress={open}
         style={{
           minHeight: 48,
-          borderRadius: 24,
-          paddingHorizontal: 12,
+          flexDirection: "row",
           alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: colors.accent,
+          gap: 8,
+          paddingHorizontal: 8,
+          paddingVertical: 4,
         }}
       >
-        <PhoneText size={15} weight="bold" color={colors.onAccent}>
-          {gt({ context: "the pull request has been merged" })`Merged ✓`}
-        </PhoneText>
-      </View>
-    ) : stage === "holding" ? (
-      <PhoneButton
-        fullWidth
-        tone="primary"
-        label={gt({
-          context: "button, takes a merge back before it goes out",
-        })`Undo, about to merge`}
-        onPress={merging.undo}
-      />
-    ) : stage === "sending" ? (
-      <PhoneButton fullWidth tone="primary" loading label={gt`Merging…`} onPress={() => {}} />
-    ) : stage === "checking" ? (
-      <PhoneButton fullWidth loading label={gt`Not sure yet, checking…`} onPress={() => {}} />
-    ) : stage === "queued" ? (
-      <PhoneButton
-        fullWidth
-        tone="text"
-        label={gt`Queued to merge`}
-        accessibilityHint={gt`Opens the pull request`}
-        onPress={open}
-      />
-    ) : pr === null ? (
-      <PhoneButton
-        fullWidth
-        tone="text"
-        loading={detail.isPending}
-        label={gt({ context: "button, opens the pull request" })`Take a look`}
-        onPress={open}
-      />
-    ) : lacks !== null ? (
-      <PhoneButton
-        fullWidth
-        tone="text"
-        label={lacks}
-        accessibilityHint={gt`Opens the pull request`}
-        onPress={open}
-      />
-    ) : (
-      <PhoneButton
-        fullWidth
-        tone="primary"
-        label={gt({ context: "button, merges the pull request" })`Good, merge it`}
-        onPress={merging.merge}
-      />
-    );
-  return (
-    <ResultFrame
-      title={title === undefined ? `#${link.number}` : `#${link.number} ${title}`}
-      detail={
-        pr === null
-          ? link.repository
-          : `${link.repository} → ${pr.baseBranch}${lacks === null && method ? ` · ${m(MERGE_METHODS[method].title)}` : ""}`
-      }
-      onOpen={open}
-    >
-      {merging.ended === null || stage === "merged" ? null : (
-        <PhoneText
-          size={13}
-          color={colors.danger}
-          accessibilityLiveRegion="polite"
-          style={{ paddingHorizontal: 10 }}
-        >
-          {merging.ended}
-        </PhoneText>
-      )}
-      <View style={{ flexDirection: "row", gap: 6 }}>
-        <View style={{ flex: 1 }}>{props.seeChanges}</View>
-        <View style={{ flex: 1 }} accessibilityLiveRegion="polite">
-          {place}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <PhoneText size={15} weight="bold" numberOfLines={2} color={colors.text}>
+            {title}
+          </PhoneText>
+          <PhoneText size={13} color={colors.textMuted}>
+            {pr === null
+              ? link.repository
+              : `${link.repository} → ${pr.baseBranch}${lacks === null && method ? ` · ${m(MERGE_METHODS[method].title)}` : ""}`}
+          </PhoneText>
+          <View accessibilityLiveRegion="polite">
+            {merging.ended === null ? null : (
+              <PhoneText size={13} color={colors.danger}>
+                {merging.ended}
+              </PhoneText>
+            )}
+            {status === null ? null : (
+              <PhoneText size={13} weight="semibold" color={colors.textMuted}>
+                {status}
+              </PhoneText>
+            )}
+          </View>
         </View>
-      </View>
-    </ResultFrame>
+        <Chevron />
+      </Pressable>
+      {decision === null && changes === null ? null : (
+        <Pills>
+          {changes}
+          {decision === null ? null : <PhoneButton size="compact" tone="primary" {...decision} />}
+        </Pills>
+      )}
+    </View>
   );
+}
+
+function Chevron() {
+  const { textMuted } = usePhoneColors();
+  return <SymbolView name="chevron.right" size={14} type="monochrome" tintColor={textMuted} />;
 }
