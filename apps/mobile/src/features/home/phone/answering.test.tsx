@@ -47,7 +47,8 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-reanimated", () => ({
   default: {
-    View: ({ children }: { readonly children?: ReactNode }) => createElement("div", null, children),
+    View: (props: { readonly pointerEvents?: string; readonly children?: ReactNode }) =>
+      createElement("div", { "data-touch": props.pointerEvents }, props.children),
     createAnimatedComponent: (component: unknown) => component,
   },
   interpolate: () => 0,
@@ -242,6 +243,11 @@ function mount() {
     button: (label: string) =>
       [...container.querySelectorAll("button")].find((item) => item.textContent === label)!,
     press: (target: HTMLElement) => act(async () => target.click()),
+    /** A finger that goes down now, which a card that takes no touches does not feel. */
+    tap: (target: HTMLElement) =>
+      act(async () => {
+        if (target.closest('[data-touch="none"]') === null) target.click();
+      }),
     type: (text: string) =>
       act(async () => {
         const area = container.querySelector("textarea")!;
@@ -267,6 +273,7 @@ function card(requests: HomeRequests, showsMachine = false) {
       machineName={machineName}
       machineLink={() => "live"}
       showsMachine={showsMachine}
+      arrangement={[...requests.requests.values()].map(({ request }) => request?.key).join()}
       last
       nowMs={Date.parse("2026-01-02T12:00:00.000Z")}
       onOpen={() => {}}
@@ -290,6 +297,26 @@ it("never lets a press that began on one request approve the next", async () => 
   expect(page.container.textContent).toContain("The last one was already dealt with.");
   await page.press(page.button("Go ahead"));
   expect(decide.mock.calls[0]?.[1]).toMatchObject({ key: "mac:lead:two" });
+});
+
+it("does not take the second of two quick taps for an answer to the next request", async () => {
+  vi.useFakeTimers();
+  try {
+    using page = mount();
+    const decide = vi.fn();
+    await page.render(card(requestsOf(approval("one"), { decide })));
+    await act(async () => vi.advanceTimersByTime(300));
+    await page.tap(page.button("Go ahead"));
+    await page.render(card(requestsOf(approval("two"), { decide })));
+    await act(async () => vi.advanceTimersByTime(299));
+    await page.tap(page.button("Go ahead"));
+    expect(decide.mock.calls.map(([, request]) => request.key)).toEqual(["mac:lead:one"]);
+    await act(async () => vi.advanceTimersByTime(1));
+    await page.tap(page.button("Go ahead"));
+    expect(decide).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("never lets a press that began on one command approve another of the same request", async () => {

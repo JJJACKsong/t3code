@@ -10,7 +10,7 @@ import {
   stepRequestPage,
 } from "@t3tools/client-runtime/request-page";
 import * as Atom from "effect/reactivity/Atom";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { homeSendingAtom, homeSendStatesAtom } from "../../home/phone/homeRequests";
 import { threadAsksAtom } from "./askEntry";
@@ -47,20 +47,4 @@ export function useAskPage(entry: HomeWaitingEntry | null, cardsInView: boolean)
         now.threadKey === threadKey ? { ...now, page: showOnRequestPage(now.page, key) } : now,
       ),
   };
-}
-
-const SETTLE_MS = 300;
-
-/**
- * Whether cards take presses. A tap that follows another too closely was meant for what stood there
- * before, so they take none right after one came, went or changed places.
- */
-export function useCardsAtRest(arrangement: string): boolean {
-  const [settled, setSettled] = useState<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits on the clock, from when the cards are drawn
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(arrangement), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [arrangement]);
-  return settled === arrangement;
 }

@@ -8,8 +8,12 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => {
-  const Box = (props: { readonly style?: CSSProperties; readonly children?: ReactNode }) =>
-    createElement("div", { style: props.style }, props.children);
+  const Box = (props: {
+    readonly pointerEvents?: string;
+    readonly style?: CSSProperties;
+    readonly children?: ReactNode;
+  }) =>
+    createElement("div", { style: props.style, "data-touch": props.pointerEvents }, props.children);
   return { Keyboard: { dismiss: () => {} }, Pressable: Box, View: Box };
 });
 const nothing = vi.hoisted(() => () => null);
@@ -24,7 +28,21 @@ vi.mock("../../../components/phone/PhoneText", () => ({
   PhoneText: (props: { readonly children?: ReactNode }) => createElement("p", null, props.children),
 }));
 vi.mock("../../../components/phone/SheetAction", () => ({ SheetTitle: nothing }));
-vi.mock("../../../components/phone/SheetList", () => ({ SheetScroll: nothing }));
+vi.mock("../../../components/phone/SheetList", () => ({
+  SheetList: nothing,
+  SheetScroll: nothing,
+}));
+vi.mock("../../../components/phone/FullTextSheet", () => ({ FullTextSheet: nothing }));
+vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../PendingUserInputCard", () => ({ QuestionText: nothing }));
+vi.mock("./useMachine", () => ({ useMachine: () => ({ machine: "Mac", link: "live" }) }));
+vi.mock("../../home/phone/AskCard", () => ({
+  Answer: (props: { readonly request: HomeActiveRequest }) =>
+    createElement("i", { id: props.request.key }),
+  AnsweringNote: nothing,
+  ASK_CARD: {},
+  useAnswering: () => ({ disabled: false }),
+}));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: nothing }));
 vi.mock("../../../components/phone/phoneTheme", () => ({
   ROW_GAP: 2,
@@ -33,6 +51,8 @@ vi.mock("../../../components/phone/phoneTheme", () => ({
   usePhoneColors: () => ({}),
 }));
 vi.mock("../../home/phone/homeRequests", () => ({
+  homeAnswers: {},
+  homeSends: { subscribe: () => () => {}, snapshot: () => NO_STATES },
   get homeSendingAtom() {
     return sendingAtom;
   },
@@ -43,23 +63,28 @@ vi.mock("../../home/phone/homeRequests", () => ({
 vi.mock("./askEntry", () => ({ threadAsksAtom: () => asksAtom }));
 
 import { ThreadHints } from "./ThreadHints";
-import { useAskPage, useCardsAtRest } from "./useAskPage";
+import { ThreadAsks } from "./ThreadAsks";
+import { useAskPage } from "./useAskPage";
 
 const ENTRY = { key: "chat" } as HomeWaitingEntry;
 const asksAtom = Atom.make(new Map<string, unknown>()).pipe(Atom.keepAlive);
 const sendingAtom = Atom.make(new Map<string, HomeActiveRequest>()).pipe(Atom.keepAlive);
 const statesAtom = Atom.make(new Map<string, string>()).pipe(Atom.keepAlive);
+const NO_STATES = new Map();
 const CARD_HEIGHT = 200;
 
 /** The end of a conversation: its cards, and under them the line over the message box. */
 function End() {
   const { held, show, shown } = useAskPage(ENTRY, true);
-  const atRest = useCardsAtRest(shown.map(({ key }) => key).join());
   return (
     <>
-      {shown.map(({ key }) => (
-        <div key={key} id={key} data-takes={atRest} style={{ height: CARD_HEIGHT }} />
-      ))}
+      <ThreadAsks
+        entry={ENTRY}
+        requests={shown}
+        workspaceRoot={null}
+        onReply={() => {}}
+        onOpenThread={() => {}}
+      />
       <ThreadHints
         keepsPlace={shown.length > 0}
         hints={
@@ -82,16 +107,22 @@ let registry: AtomRegistry.AtomRegistry;
 let container: HTMLElement;
 let root: ReturnType<typeof createRoot>;
 
+const request = (key: string) => ({
+  key,
+  kind: "question",
+  child: null,
+  thread: { environmentId: "mac", threadId: "chat" },
+  question: { questions: [] },
+});
 const ask = (...keys: string[]) =>
-  act(() =>
-    registry.set(asksAtom, new Map([["chat", { requests: keys.map((key) => ({ key })) }]])),
-  );
-const card = (key: string) => container.querySelector<HTMLElement>(`#${key}`);
+  act(() => registry.set(asksAtom, new Map([["chat", { requests: keys.map(request) }]])));
+const card = (key: string) =>
+  container.querySelector(`#${key}`)?.closest<HTMLElement>("div") ?? null;
 /** How far a card is from the message box, at the end of a page that stands on it. */
 function overBox(key: string) {
   let height = 0;
   for (let at = card(key)?.nextElementSibling; at; at = at.nextElementSibling) {
-    height += Number.parseFloat((at as HTMLElement).style.height);
+    height += Number.parseFloat((at as HTMLElement).style.height || `${CARD_HEIGHT}`);
   }
   return height;
 }
@@ -130,11 +161,11 @@ it("takes no press on the next card right after it came up", () => {
   ask("a", "b");
   ask("a", "b", "c");
   act(() => vi.advanceTimersByTime(300));
-  expect(card("b")!.dataset.takes).toBe("true");
+  expect(card("b")!.dataset.touch).toBe("auto");
   ask("c");
-  expect(card("c")!.dataset.takes).toBe("false");
+  expect(card("c")!.dataset.touch).toBe("none");
   act(() => vi.advanceTimersByTime(299));
-  expect(card("c")!.dataset.takes).toBe("false");
+  expect(card("c")!.dataset.touch).toBe("none");
   act(() => vi.advanceTimersByTime(1));
-  expect(card("c")!.dataset.takes).toBe("true");
+  expect(card("c")!.dataset.touch).toBe("auto");
 });

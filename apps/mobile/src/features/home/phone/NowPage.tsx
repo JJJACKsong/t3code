@@ -142,6 +142,9 @@ function NowContent(
   const slide = (index: number) =>
     arrival === null || still ? undefined : slideIn(arrival, index);
   const cards = overview.waiting.filter((entry) => cardKeys.has(entry.key));
+  const arrangement = cards
+    .map(({ key }) => `${key} ${requests.requests.get(key)?.request?.key ?? ""}`)
+    .join();
   const others = overview.waiting.filter((entry) => !cardKeys.has(entry.key));
   const rest = others.slice(0, limits.waiting);
   const hiddenWaiting = others.length - rest.length;
@@ -177,6 +180,7 @@ function NowContent(
           machineName={props.machineName}
           machineLink={props.machineLink}
           showsMachine={showsMachine}
+          arrangement={arrangement}
           last={rest.length === 0 && index === cards.length - 1}
           nowMs={props.nowMs}
           entering={slide(1 + index)}

@@ -40,6 +40,7 @@ import {
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { QuestionSteps } from "./QuestionSteps";
+import { useCardsAtRest } from "./useCardsAtRest";
 import type { HomeRequests } from "./useHomeRequests";
 
 export type ApprovalRequest = Extract<HomeActiveRequest, { kind: "approval" }>;
@@ -60,6 +61,8 @@ export interface AskCardProps {
   readonly machineLink: (environmentId: EnvironmentId) => HomeEnvironmentLink;
   /** Names the machine on the card, where several are shown together. */
   readonly showsMachine: boolean;
+  /** The cards on the page and what each asks, in order. */
+  readonly arrangement: string;
   /** Nothing else that waits comes after it. */
   readonly last: boolean;
   readonly nowMs: number;
@@ -170,6 +173,7 @@ export function AskCard(props: AskCardProps) {
   const gt = useGT();
   const colors = usePhoneColors();
   const entering = useEntering(props.entering);
+  const atRest = useCardsAtRest(props.arrangement);
   const { entry, requests } = props;
   const loaded = requests.requests.get(entry.key);
   const request = loaded?.request ?? null;
@@ -192,6 +196,7 @@ export function AskCard(props: AskCardProps) {
     child !== null && request !== null ? props.onOpenThread(request.thread) : props.onOpen();
   return (
     <Animated.View
+      pointerEvents={atRest ? "auto" : "none"}
       layout={REFLOW}
       entering={entering}
       exiting={collapse}

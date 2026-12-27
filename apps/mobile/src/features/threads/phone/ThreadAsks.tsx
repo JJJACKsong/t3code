@@ -28,8 +28,8 @@ import {
   type ReplyTarget,
 } from "../../home/phone/AskCard";
 import { homeAnswers, homeSends } from "../../home/phone/homeRequests";
+import { useCardsAtRest } from "../../home/phone/useCardsAtRest";
 import { QuestionText } from "../PendingUserInputCard";
-import { useCardsAtRest } from "./useAskPage";
 import { useMachine } from "./useMachine";
 
 /** What the request is, in a few words, and the machine it is about. */
