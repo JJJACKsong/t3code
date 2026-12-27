@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -123,14 +124,17 @@ class T3CrashPackage : Package {
     val report = pending ?: return
     if (activity.isFinishing || activity.isDestroyed || dialog.get()?.isShowing == true) return
     runCatching {
-      val text = TextView(activity).apply {
+      val builder = AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
+      // The dialog is always dark, so its text takes the dialog's colors, not the activity's.
+      val text = TextView(builder.context).apply {
         setTextIsSelectable(true)
+        setTextColor(Color.WHITE)
         setPadding(32, 16, 32, 16)
         this.text = report
       }
-      val alert = AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
+      val alert = builder
         .setTitle(if (hostFailed) "Android 原生异常" else "上次运行发生原生异常")
-        .setView(ScrollView(activity).apply { addView(text) })
+        .setView(ScrollView(builder.context).apply { addView(text) })
         .setCancelable(false)
         .setNeutralButton("复制报错", null)
         .setPositiveButton("重启 App", null)
