@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
 import { useResolveClassNames } from "uniwind";
@@ -15,6 +16,8 @@ export function ListRow(
     readonly tone?: "default" | "danger";
     /** Marks the row as the chosen option while it still navigates. */
     readonly selected?: boolean;
+    /** Before the chevron. */
+    readonly accessory?: ReactNode;
   },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
@@ -40,6 +43,7 @@ export function ListRow(
         selected={phone && props.selected === true}
         accessory={
           <View className="flex-row items-center gap-3">
+            {props.accessory}
             {props.selected === undefined || (phone && !props.selected) ? null : phone ? (
               <SelectedCheck />
             ) : (

@@ -16,7 +16,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigationState } from "@react-navigation/native";
-import { use, type ComponentProps } from "react";
+import { Fragment, use, type ComponentProps, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
@@ -24,7 +24,21 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import {
+  useRemoteConnections,
+  useSavedRemoteConnections,
+} from "../../state/use-remote-environment-registry";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import {
+  AccountsRow,
+  AppearanceRow,
+  LanguageRow,
+  machineRowId,
+  MachineRow,
+  RingWhenDoneRow,
+  RingWhenNeededRow,
+} from "./phone/PhoneSettingsRows";
+import { groupSettings } from "./phone/settingsGroups";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -104,7 +118,11 @@ export function SettingsListScreen(props: {
   );
 }
 
-type SettingsListRow = ComponentProps<typeof SettingsRow> & SettingsSearchRow;
+type SettingsListRow = ComponentProps<typeof SettingsRow> &
+  SettingsSearchRow & {
+    /** Phones: drawn in place of the plain row. */
+    readonly content?: ReactNode;
+  };
 
 interface SettingsListSection {
   readonly title?: string;
@@ -194,11 +212,14 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
-  const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
-    query,
-    m,
-  );
+  const phone = useAndroidPhone();
+  const allSections = [
+    { rows: overflowRows },
+    { title: gt`Connections`, rows: props.connections },
+    ...indexSections,
+  ];
+  const phoneSections = usePhoneSections(allSections);
+  const sections = filterSettingsSections(phone ? phoneSections : allSections, query, m);
 
   return (
     <View collapsable={false} className="flex-1">
@@ -220,9 +241,13 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>
-              {section.rows.map(({ id, ...row }) => (
-                <SettingsRow key={id} {...row} />
-              ))}
+              {section.rows.map(({ id, content, terms: _, ...row }) =>
+                content ? (
+                  <Fragment key={id}>{content}</Fragment>
+                ) : (
+                  <SettingsRow key={id} {...row} />
+                ),
+              )}
             </SettingsSection>
           ))
         ) : (
@@ -235,6 +260,70 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
       </ScrollView>
     </View>
   );
+}
+
+/** The same rows on a phone: in five groups, the machines and what rings right on the page. */
+function usePhoneSections(sections: readonly SettingsListSection[]): SettingsListSection[] {
+  const gt = useGT();
+  const { connectedEnvironments } = useRemoteConnections();
+  const formerTitle = new Map(
+    sections.flatMap((section) =>
+      section.title ? section.rows.map((row) => [row.id, section.title!] as const) : [],
+    ),
+  );
+  const inWords: Partial<Record<string, Partial<SettingsListRow>>> = {
+    SettingsEnvironments: { label: gt`All machines` },
+    SettingsAppearance: { content: <AppearanceRow /> },
+    SettingsNotifications: { label: gt`More on notifications` },
+    SettingsProviderAccounts: { content: <AccountsRow /> },
+    SettingsThreads: { label: gt`Defaults for new conversations` },
+  };
+  const rows = sections.flatMap((section) =>
+    section.rows.map(({ icon: _, ...row }): SettingsListRow => {
+      const former = formerTitle.get(row.id);
+      return {
+        ...row,
+        ...inWords[row.id],
+        terms: [...(row.terms ?? []), row.label, ...(former ? [former] : [])],
+      };
+    }),
+  );
+  const machines = [
+    ...connectedEnvironments.filter((environment) => environment.isPinned),
+    ...connectedEnvironments.filter((environment) => !environment.isPinned),
+  ];
+  const groups = groupSettings<SettingsListRow>([
+    ...machines.map((environment) => ({
+      id: machineRowId(environment.environmentId),
+      label: environment.environmentLabel,
+      content: <MachineRow environment={environment} />,
+    })),
+    ...(rows.some((row) => row.id === "SettingsNotifications")
+      ? [
+          {
+            id: "notifications:needed",
+            label: gt`Ring when something waits for me`,
+            terms: [gt`Notifications`],
+            content: <RingWhenNeededRow />,
+          },
+          {
+            id: "notifications:done",
+            label: gt`Ring when something is done, too`,
+            terms: [gt`Notifications`],
+            content: <RingWhenDoneRow />,
+          },
+        ]
+      : []),
+    { id: "SettingsLanguage", label: gt`Language`, content: <LanguageRow /> },
+    ...rows,
+  ]);
+  return [
+    { title: gt({ context: "settings group" })`Machines`, rows: groups.machines },
+    { title: gt({ context: "settings group" })`This phone`, rows: groups.phone },
+    { title: gt`Agents`, rows: groups.agents },
+    { title: gt`Code`, rows: groups.code },
+    { title: gt({ context: "settings group" })`Other`, rows: groups.other },
+  ];
 }
 
 function useSettingsIndexSections(): SettingsListSection[] {

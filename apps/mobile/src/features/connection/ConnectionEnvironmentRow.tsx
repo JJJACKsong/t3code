@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -25,28 +25,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
-import { environmentStatusText } from "./environmentStatusText";
-import type { MessageResolver } from "../../i18n/messages";
-
-function connectionStatusLabel(
-  environment: ConnectedEnvironmentSummary,
-  resolve: MessageResolver,
-): string | null {
-  if (!environment.isEnabled && environment.connectionState !== "unsupported") {
-    return resolve(msg({ context: "environment is switched off" })`Off`);
-  }
-  return environmentStatusText(
-    {
-      phase: environment.connectionState,
-      error: environment.connectionError,
-      ...(environment.i18nConnectionError === undefined
-        ? {}
-        : { i18nError: environment.i18nConnectionError }),
-      traceId: environment.connectionErrorTraceId,
-    },
-    resolve,
-  );
-}
+import { connectionStatusLabel } from "./environmentStatusText";
 
 export function ConnectionEnvironmentRow(props: {
   readonly environment: ConnectedEnvironmentSummary;

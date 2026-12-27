@@ -603,7 +603,7 @@ export function UsageLimitsSection({
         <Text className="py-12 text-center text-base text-foreground-muted">{nothingText}</Text>
       )}
       {phone && (notices.length > 0 || failedLabels.length > 0) ? (
-        <View className="-mx-4">
+        <View style={{ marginHorizontal: -16 }}>
           {notices.map((notice) => (
             <TroubleBar key={notice} text={notice} />
           ))}

@@ -12,9 +12,9 @@ import { openSettings, pushSettingsPage } from "../settings-navigation";
 
 export function SettingsRow(props: {
   readonly disabled?: boolean;
-  readonly icon: ComponentProps<typeof ListRow>["icon"];
+  readonly icon?: ComponentProps<typeof ListRow>["icon"];
   readonly label: string;
-  readonly value?: string;
+  readonly value?: string | undefined;
   readonly valuePosition?: "below" | "trailing";
   readonly target?: SettingsPageTarget;
   readonly fullScreenTarget?: SettingsLegalDocumentTarget;

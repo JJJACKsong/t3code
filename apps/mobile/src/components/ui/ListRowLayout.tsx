@@ -45,7 +45,7 @@ export function ListRowLayout({
       style={phone ? { minHeight: 58, paddingVertical: 9 } : undefined}
     >
       {icon || leading ? (
-        <View className="size-6 items-center justify-center">
+        <View className={cn("items-center justify-center", phone ? "min-h-6 min-w-6" : "size-6")}>
           {icon ? (
             <SymbolView
               name={icon}

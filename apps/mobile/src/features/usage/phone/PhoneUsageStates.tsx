@@ -20,7 +20,7 @@ export function PhoneAway(props: {
   const away = props.environments.filter((environment) => !environment.isConnected);
   if (away.length === 0) return null;
   return (
-    <View className="-mx-4 -mb-4">
+    <View style={{ marginHorizontal: -16, marginBottom: -14 }}>
       {away.map(({ environmentId, summary }) => (
         <OfflineBar
           key={environmentId}
