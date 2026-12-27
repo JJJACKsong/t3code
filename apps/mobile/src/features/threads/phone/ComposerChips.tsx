@@ -1,29 +1,121 @@
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useGT } from "gt-react-native";
 import type { ComponentProps, ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { useModelControlText } from "../../../components/ComposerModelControl";
 import { PhoneText } from "../../../components/phone/PhoneText";
-import { usePhoneColors } from "../../../components/phone/phoneTheme";
+import { tapHaptic, usePhoneColors } from "../../../components/phone/phoneTheme";
 import { PressMorph } from "../../../components/phone/PressMorph";
 import { SymbolView } from "../../../components/ui/AppSymbol";
+import { buildContextWindowPillModel, contextUsageLabel } from "../../usage/thread-token-analytics";
 
-/** What the message goes out with, under the text it belongs to. */
-export function ComposerChipRow(props: { readonly children: ReactNode }) {
+type ModelChipProps = Parameters<typeof useModelControlText>[0] & {
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+};
+
+const LABEL_SIZE = 13;
+const CHIP_GAP = 6;
+const CHIP_PADDING = 12;
+const MODEL_ICON = 16;
+const CHEVRON = 11;
+/** The model's chip once its whole name is gone. */
+const MODEL_EDGES = 2 * (CHIP_PADDING + CHIP_GAP) + MODEL_ICON + CHEVRON;
+
+/**
+ * What the message goes out with, under the text it belongs to, and how full the context is. Where
+ * the row is short the model gives way, its settings first.
+ */
+export function ComposerChipRow(props: {
+  readonly model: ModelChipProps;
+  /** Null outside a conversation. */
+  readonly context: ContextTagProps | null;
+  /** The children take all the room there is. */
+  readonly full: boolean;
+  readonly children: ReactNode;
+}) {
+  const model = useModelControlText(props.model);
   return (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
+        gap: CHIP_GAP,
         paddingHorizontal: 6,
         paddingVertical: 8,
         // Reaches into the card's own edge, where the touch areas end.
         marginBottom: -6,
       }}
     >
+      <View style={{ flexShrink: 100, minWidth: MODEL_EDGES }}>
+        <ComposerChip
+          label={model.name ? `${model.name} · ${model.model}` : model.model}
+          {...(model.traits ? { detail: model.traits } : {})}
+          accessibilityLabel={model.accessibilityLabel}
+          icon={model.renderIcon(MODEL_ICON)}
+          disabled={props.model.disabled === true}
+          opens
+          onPress={props.model.onPress}
+        />
+      </View>
       {props.children}
+      {props.context ? <ContextTag {...props.context} grows={!props.full} /> : null}
+    </View>
+  );
+}
+
+interface ContextTagProps {
+  readonly window: ContextWindowSnapshot | null;
+  readonly onOpen: () => void;
+}
+
+function ContextTag(props: ContextTagProps & { readonly grows: boolean }) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const usage = buildContextWindowPillModel(props.window);
+  const label = contextUsageLabel(usage);
+  if (label === null) return null;
+  const { used, size } = label;
+  return (
+    <View style={{ flexGrow: props.grows ? 1 : 0, flexShrink: 0, alignItems: "flex-end" }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          used === null
+            ? gt`Context, ${{ size }} in total`
+            : size === null
+              ? gt`Context ${{ used }} used`
+              : gt`Context ${{ used }} used, ${{ size }} in total`
+        }
+        accessibilityHint={gt`Open thread token analytics`}
+        hitSlop={{ top: 8, bottom: 8 }}
+        onPress={() => {
+          tapHaptic();
+          props.onOpen();
+        }}
+        style={({ pressed }) => ({
+          minWidth: 48,
+          minHeight: 32,
+          alignItems: "flex-end",
+          justifyContent: "center",
+          paddingHorizontal: CHIP_GAP,
+          opacity: pressed ? 0.6 : 1,
+        })}
+      >
+        <PhoneText
+          size={LABEL_SIZE}
+          inControl
+          numberOfLines={1}
+          color={
+            { normal: colors.textMuted, warning: colors.warning, error: colors.danger }[usage.tone]
+          }
+          style={{ fontVariant: ["tabular-nums"] }}
+        >
+          {label.text}
+        </PhoneText>
+      </Pressable>
     </View>
   );
 }
@@ -36,8 +128,6 @@ export function ComposerChip(props: {
   readonly icon?: ReactNode;
   readonly selected?: boolean;
   readonly disabled?: boolean;
-  /** Gives up its width before its neighbours do. */
-  readonly shrinks?: boolean;
   /** Takes a second line before its label is cut. */
   readonly wraps?: boolean;
   readonly opens?: boolean;
@@ -58,12 +148,17 @@ export function ComposerChip(props: {
       disabled={props.disabled === true}
       hitSlop={{ top: 8, bottom: 8 }}
       onPress={props.onPress}
-      style={{ flexShrink: props.shrinks ? 100 : props.wraps ? 1 : 0, minWidth: 48 }}
-      contentStyle={{ minHeight: 32, flexDirection: "row", gap: 6, paddingHorizontal: 12 }}
+      style={{ flexShrink: props.wraps ? 1 : 0, minWidth: 48 }}
+      contentStyle={{
+        minHeight: 32,
+        flexDirection: "row",
+        gap: CHIP_GAP,
+        paddingHorizontal: CHIP_PADDING,
+      }}
     >
       {props.icon}
       <PhoneText
-        size={13}
+        size={LABEL_SIZE}
         weight="semibold"
         inControl
         numberOfLines={props.wraps ? 2 : 1}
@@ -72,36 +167,20 @@ export function ComposerChip(props: {
       >
         {props.label}
         {props.detail ? (
-          <PhoneText size={13} inControl color={props.selected ? color : colors.textMuted}>
+          <PhoneText size={LABEL_SIZE} inControl color={props.selected ? color : colors.textMuted}>
             {`  ${props.detail}`}
           </PhoneText>
         ) : null}
       </PhoneText>
       {props.opens ? (
-        <SymbolView name="chevron.down" size={11} type="monochrome" tintColor={colors.textMuted} />
+        <SymbolView
+          name="chevron.down"
+          size={CHEVRON}
+          type="monochrome"
+          tintColor={colors.textMuted}
+        />
       ) : null}
     </PressMorph>
-  );
-}
-
-export function ModelChip(
-  props: Parameters<typeof useModelControlText>[0] & {
-    readonly disabled?: boolean;
-    readonly onPress: () => void;
-  },
-) {
-  const text = useModelControlText(props);
-  return (
-    <ComposerChip
-      label={text.name ? `${text.name} · ${text.model}` : text.model}
-      {...(text.traits ? { detail: text.traits } : {})}
-      accessibilityLabel={text.accessibilityLabel}
-      icon={text.renderIcon(16)}
-      disabled={props.disabled === true}
-      shrinks
-      opens
-      onPress={props.onPress}
-    />
   );
 }
 

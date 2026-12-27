@@ -2263,13 +2263,6 @@ function ThreadDetailBody(
             count: props.onShowSideChats ? (props.sideChats?.length ?? 0) : 0,
             onOpen: () => props.onShowSideChats?.(),
           },
-          context: {
-            window: props.contextWindow,
-            onOpen: () => {
-              Keyboard.dismiss();
-              openTokenAnalytics();
-            },
-          },
           room: { detail: roomDetail, archived: archivedRoom, onOpen: openRoom },
           devices: { count: devicePreviewCount, onOpen: openDevicePreview },
           browsers: { count: browserTabCount, onOpen: () => openBrowserPreview() },
@@ -2831,6 +2824,17 @@ function ThreadDetailBody(
                           props.activePendingUserInput !== null
                             ? null
                             : (props.promptSuggestion ?? null)
+                        }
+                        context={
+                          props.draftMode
+                            ? null
+                            : {
+                                window: props.contextWindow ?? null,
+                                onOpen: () => {
+                                  Keyboard.dismiss();
+                                  openTokenAnalytics();
+                                },
+                              }
                         }
                         placeholder={
                           askPlaceholder ??

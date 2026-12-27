@@ -147,7 +147,6 @@ import {
   ComposerChipRow,
   CompactChip,
   FollowUpChip,
-  ModelChip,
 } from "./phone/ComposerChips";
 import { ThreadHints, type ThreadHint } from "./phone/ThreadHints";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
@@ -261,6 +260,8 @@ export interface ThreadComposerProps {
   readonly onEditorFocusChange?: (focused: boolean) => void;
   /** Offers restarting the turn with the message, on phones. */
   readonly runningTurnTakes?: RunningTurnTakes | null;
+  /** Phones: how full the conversation's context is, and the way to all there is to know of it. */
+  readonly context?: ComponentProps<typeof ComposerChipRow>["context"];
   /** A message went out that waits for the running turn. */
   readonly onQueued?: () => void;
   /** Draws the line on top of the phones' message box, with what the box itself has to say. */
@@ -1577,8 +1578,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             </View>
           </View>
           {phone ? (
-            <ComposerChipRow>
-              <ModelChip {...modelInput} surfaceColor={phoneColors.raised} onPress={openSettings} />
+            <ComposerChipRow
+              model={{ ...modelInput, surfaceColor: phoneColors.raised, onPress: openSettings }}
+              context={props.context ?? null}
+              full={props.wordsOnly === true}
+            >
               {compactInput ? <CompactChip {...compactInput} /> : null}
               {wordsOnly ? (
                 <ComposerChipNote>

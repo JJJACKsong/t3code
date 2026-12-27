@@ -4,7 +4,6 @@ import {
   type HomeActiveRequest,
   type HomeWaitingEntry,
 } from "@t3tools/client-runtime/home-overview";
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
@@ -34,7 +33,6 @@ import {
 } from "../../read-aloud/ReadAloudBar";
 import { alertReadAloudError } from "../../read-aloud/ReadAloudButton";
 import { buildMobileRoomPillModel } from "../../rooms/roomInboxModel";
-import { buildContextWindowPillModel } from "../../usage/thread-token-analytics";
 import type { FloatingStatusAction, FloatingWorkingStatus } from "../floating-working-status";
 import { useManagedRuntimeModeNotice } from "../ManagedRuntimeModeNotice";
 import type { ThreadStatusLineModel } from "../thread-context-divider";
@@ -76,10 +74,6 @@ export interface ThreadHintFacts {
   readonly agents: { readonly segment: SubagentPillSegment | null; readonly onOpen: () => void };
   readonly backgroundWork: ThreadStatusLineModel | null;
   readonly sideChats: { readonly count: number; readonly onOpen: () => void };
-  readonly context: {
-    readonly window: ContextWindowSnapshot | null | undefined;
-    readonly onOpen: () => void;
-  };
   readonly room: {
     readonly detail: ProjectRoomSnapshot | null;
     readonly archived: ProjectRoomSummary | null;
@@ -432,8 +426,7 @@ function useProgressHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> {
 /** What is there beside the conversation, worth a look but no word of its own. */
 function useSurroundingHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> {
   const gt = useGT();
-  const { agents, backgroundWork, browsers, context, devices, room, sideChats } = facts;
-  const usage = buildContextWindowPillModel(context.window);
+  const { agents, backgroundWork, browsers, devices, room, sideChats } = facts;
   const roomModel = buildMobileRoomPillModel({ detail: room.detail, archivedRoom: room.archived });
   return [
     ...(agents.segment
@@ -464,15 +457,6 @@ function useSurroundingHints(facts: ThreadHintFacts): ReadonlyArray<ThreadHint> 
           },
         ]
       : []),
-    {
-      source: "context-window",
-      text:
-        usage.usedPercent === null
-          ? gt`Token analytics`
-          : gt`${{ percent: Math.round(usage.usedPercent) }}% of what it can remember is used`,
-      detail: usage.compactLabel,
-      onOpen: context.onOpen,
-    },
     ...(roomModel.visible
       ? [
           {

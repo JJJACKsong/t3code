@@ -23,6 +23,7 @@ export interface PhoneColors {
   readonly onAccent: string;
   readonly tertiary: string;
   readonly onTertiary: string;
+  readonly warning: string;
   readonly danger: string;
   readonly scrim: string;
   readonly shadow: string;
@@ -83,6 +84,11 @@ export function resolvePhoneColors(
       containers?.tertiary.text ?? on(theme["--color-inline-skill-foreground"], tertiary),
       tertiary,
     ),
+    warning: themeColorWithContrast(on(theme["--color-warning-foreground"]), [
+      surface,
+      card,
+      raised,
+    ]),
     danger: themeColorWithContrast(on(theme["--color-danger-foreground"]), [surface, card, raised]),
     scrim: "rgba(0, 0, 0, 0.45)",
     shadow: "0px 6px 18px rgba(0, 0, 0, 0.22)",

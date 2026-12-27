@@ -16,6 +16,7 @@ import {
   collectVisibleTurns,
   computeSummaryCacheHitRate,
   computeTurnBarShares,
+  contextUsageLabel,
   isThreadTokenAnalyticsEmpty,
   resolveContextUsagePercent,
   resolveContextUsageTone,
@@ -215,6 +216,21 @@ describe("thread-token-analytics", () => {
     });
     expect(dangerPill.tone).toBe("error");
     expect(dangerPill.usedPercent).toBe(85);
+  });
+
+  it.each([
+    [84_000, 200_000, "42%/200K"],
+    [420_000, 1_000_000, "42%/1M"],
+    [420_000, 1_048_576, "40%/1M"],
+    [750_000, 1_500_000, "50%/1.5M"],
+    [100_000, 999_999, "10%/1M"],
+    [1, 1_000_000, "1%/1M"],
+    [0, 1_000_000, "--%/1M"],
+    [84_000, null, undefined],
+    [null, null, undefined],
+  ])("names a context of %s in %s tokens %s", (usedTokens, maxTokens, text) => {
+    const usedPercent = resolveContextUsagePercent(usedTokens, maxTokens);
+    expect(contextUsageLabel({ usedPercent, usedTokens, maxTokens })?.text).toBe(text);
   });
 
   it("clamps context usage percentages and guards invalid denominators", () => {

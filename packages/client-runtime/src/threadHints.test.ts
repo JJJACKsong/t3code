@@ -44,7 +44,7 @@ describe("rankThreadHints", () => {
   });
 
   it("shows no line for what can only keep others company", () => {
-    const quiet = hints("room", "context-window", "agents");
+    const quiet = hints("room", "side-chats", "agents");
     expect(rankThreadHints(quiet)).toEqual({ shown: null, all: quiet });
     expect(rankThreadHints([]).shown).toBeNull();
   });

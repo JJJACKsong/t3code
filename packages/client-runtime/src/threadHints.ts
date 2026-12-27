@@ -33,7 +33,6 @@ export type ThreadHintSource =
   | "agents"
   | "background-work"
   | "side-chats"
-  | "context-window"
   | "room"
   | "device-preview"
   | "browser-preview";
@@ -73,7 +72,6 @@ const RANK: Readonly<Record<ThreadHintSource, number>> = {
   agents: 9,
   "background-work": 9,
   "side-chats": 9,
-  "context-window": 9,
   room: 9,
   "device-preview": 9,
   "browser-preview": 9,
