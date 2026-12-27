@@ -9,7 +9,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import { compactBeforeSendTokens, latestTurnTps } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -19,6 +19,60 @@ const claudeOtherHome = ProviderInstanceId.make("claude_other_home");
 const codex = ProviderInstanceId.make("codex");
 const lastTurnAt = "2026-10-30T14:23:02.000Z";
 const returnedAt = "2026-10-30T23:03:21.000Z";
+
+describe("latestTurnTps", () => {
+  const id = ProviderThreadId.make("main");
+  const turn = {
+    providerThreadId: id,
+    status: "completed",
+    startedAt: DateTime.makeUnsafe(1000),
+    completedAt: DateTime.makeUnsafe(3500),
+    turnTokenUsage: {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      inputTokens: 900,
+      outputTokens: 51,
+      hasSubagents: true,
+    },
+  } as const;
+
+  it("uses the last completed turn of the active thread regardless of array order", () => {
+    expect(
+      latestTurnTps(
+        [
+          turn,
+          { ...turn, completedAt: DateTime.makeUnsafe(2000) },
+          {
+            ...turn,
+            providerThreadId: ProviderThreadId.make("other"),
+            completedAt: DateTime.makeUnsafe(5000),
+          },
+          { ...turn, status: "running", completedAt: null },
+        ],
+        id,
+      ),
+    ).toBe(20.4);
+  });
+
+  it("does not reuse an older rate for incomplete usage or invalid timing", () => {
+    expect(
+      latestTurnTps(
+        [
+          turn,
+          {
+            ...turn,
+            completedAt: DateTime.makeUnsafe(4000),
+            turnTokenUsage: { ...turn.turnTokenUsage, usageStatus: "partial" },
+          },
+        ],
+        id,
+      ),
+    ).toBeNull();
+    expect(latestTurnTps([{ ...turn, completedAt: turn.startedAt }], id)).toBeNull();
+    expect(latestTurnTps([{ ...turn, startedAt: null }], id)).toBeNull();
+    expect(latestTurnTps([turn], null)).toBeNull();
+  });
+});
 
 function sendInput(
   overrides: {

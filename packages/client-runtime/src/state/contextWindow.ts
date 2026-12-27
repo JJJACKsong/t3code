@@ -96,6 +96,37 @@ export function latestProviderTurnTokenUsage(
   );
 }
 
+/** Last completed main-agent turn, including tool and wait time. Context counts can be cumulative. */
+export function latestTurnTps(
+  turns: ReadonlyArray<
+    Pick<
+      OrchestrationV2ProviderTurn,
+      "providerThreadId" | "status" | "startedAt" | "completedAt" | "turnTokenUsage"
+    >
+  >,
+  providerThreadId: OrchestrationV2ProviderThread["id"] | null,
+): number | null {
+  let latest: (typeof turns)[number] | undefined;
+  let end = -Infinity;
+  for (const turn of turns) {
+    if (
+      turn.providerThreadId !== providerThreadId ||
+      turn.status !== "completed" ||
+      !turn.completedAt
+    )
+      continue;
+    const completed = DateTime.toEpochMillis(turn.completedAt);
+    if (completed >= end) {
+      latest = turn;
+      end = completed;
+    }
+  }
+  const usage = latest?.turnTokenUsage;
+  if (!latest?.startedAt || usage?.usageStatus !== "complete" || usage.localCommand) return null;
+  const elapsed = end - DateTime.toEpochMillis(latest.startedAt);
+  return elapsed > 0 ? (usage.outputTokens * 1000) / elapsed : null;
+}
+
 type CompactionItem = Extract<ThreadStructureTurnItem, { readonly type: "compaction" }>;
 
 // A retired provider thread's items say nothing about the active conversation.

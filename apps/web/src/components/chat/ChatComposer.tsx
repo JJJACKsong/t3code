@@ -535,6 +535,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  contextIndicator?: React.ReactNode;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -5862,7 +5863,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <div
                 data-chat-composer-footer="true"
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                  "@container/footer flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
                     keys.length === 0 &&
@@ -5871,6 +5872,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {!showInlineRestingControls ? props.contextIndicator : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"
@@ -5965,32 +5967,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             )}
             {showInlineRestingControls ? (
               <div className="h-8">
-                <div
-                  ref={setInlineRestingControlsHost}
-                  className="absolute bottom-2 inset-x-4 min-w-0"
-                >
-                  <div
-                    ref={attachRestingComposerControls}
-                    data-chat-composer-resting-controls="true"
-                    aria-hidden={restingControlsVisible ? undefined : true}
-                    inert={restingControlsVisible ? undefined : true}
-                    className={cn(
-                      "relative flex w-max min-w-0 max-w-full items-center gap-1 text-muted-foreground/70 [&_button]:text-xs!",
-                      !restingControlsVisible && "invisible",
-                    )}
-                  >
-                    {composerControls}
-                    <RoomRecipientSwitcher
-                      hasAttachments={composerImages.length + composerFiles.length > 0}
-                      environmentId={environmentId}
-                      activeThreadId={activeThreadId}
-                      seats={roomSeats}
-                      groupChat={roomGroupChatActive}
-                      needsConfirmation={recipientUnconfirmed}
-                      roomPaused={activeRoom.paused}
-                      selectedSeatId={selectedRoomSeatId}
-                      onSelectSeatId={(seatId) => roomRecipient.select(seatId)}
-                    />
+                <div className="@container/footer absolute bottom-2 inset-x-4 flex min-w-0 items-center">
+                  {props.contextIndicator}
+                  <div ref={setInlineRestingControlsHost} className="min-w-0 flex-1">
+                    <div
+                      ref={attachRestingComposerControls}
+                      data-chat-composer-resting-controls="true"
+                      aria-hidden={restingControlsVisible ? undefined : true}
+                      inert={restingControlsVisible ? undefined : true}
+                      className={cn(
+                        "relative flex w-max min-w-0 max-w-full items-center gap-1 text-muted-foreground/70 [&_button]:text-xs!",
+                        !restingControlsVisible && "invisible",
+                      )}
+                    >
+                      {composerControls}
+                      <RoomRecipientSwitcher
+                        hasAttachments={composerImages.length + composerFiles.length > 0}
+                        environmentId={environmentId}
+                        activeThreadId={activeThreadId}
+                        seats={roomSeats}
+                        groupChat={roomGroupChatActive}
+                        needsConfirmation={recipientUnconfirmed}
+                        roomPaused={activeRoom.paused}
+                        selectedSeatId={selectedRoomSeatId}
+                        onSelectSeatId={(seatId) => roomRecipient.select(seatId)}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>

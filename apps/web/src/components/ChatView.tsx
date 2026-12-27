@@ -449,6 +449,7 @@ import {
   hasDismissedResumeCompaction,
   keptProviderTurns,
   latestProviderTurnTokenUsage,
+  latestTurnTps,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/client-runtime/state/context-window";
 import {
@@ -778,8 +779,9 @@ export default function ChatView(props: ChatViewProps) {
   const activeProviderThread = serverProjection?.providerThreads.find(
     (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
   );
+  const retainedTurns = serverProjection ? keptProviderTurns(serverProjection) : [];
   const activeThreadLiveTokenUsage = latestProviderTurnTokenUsage(
-    serverProjection ? keptProviderTurns(serverProjection) : [],
+    retainedTurns,
     serverProjection,
     activeProviderThread,
   );
@@ -4598,16 +4600,6 @@ export default function ChatView(props: ChatViewProps) {
                       threadRef={activeThreadRef}
                       onOpenThread={onOpenRelatedThreadStable}
                     />
-                    {isServerThread && !isDraftHeroState ? (
-                      <div className="pointer-events-none mb-1.5 flex items-center justify-end px-1">
-                        <ThreadContextWindowPill
-                          environmentId={activeThread.environmentId}
-                          threadId={activeThread.id}
-                          contextWindow={activeContextWindow}
-                          subagentCount={serverProjection?.subagents.length ?? 0}
-                        />
-                      </div>
-                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4643,6 +4635,20 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                contextIndicator={
+                                  isServerThread && !isDraftHeroState ? (
+                                    <ThreadContextWindowPill
+                                      environmentId={activeThread.environmentId}
+                                      threadId={activeThread.id}
+                                      contextWindow={activeContextWindow}
+                                      tps={latestTurnTps(
+                                        retainedTurns,
+                                        activeProviderThread?.id ?? null,
+                                      )}
+                                      subagentCount={serverProjection?.subagents.length ?? 0}
+                                    />
+                                  ) : null
+                                }
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

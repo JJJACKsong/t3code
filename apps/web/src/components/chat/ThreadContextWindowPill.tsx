@@ -24,18 +24,19 @@ const LABEL_TONE_CLASS = {
 } as const;
 
 /**
- * A compact glass pill above the composer: context use as a ring and a label, opening the thread's
- * token analytics. Pointer events stay on the pill so the surrounding composer overlay passes through.
+ * Context and main-agent throughput beside the attachment button.
  */
 export function ThreadContextWindowPill({
   environmentId,
   threadId,
   contextWindow,
+  tps,
   subagentCount,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly tps: number | null;
   readonly subagentCount: number;
 }) {
   const gt = useGT();
@@ -43,6 +44,7 @@ export function ThreadContextWindowPill({
   const locale = useLocale();
   const model = contextWindowPillModel(contextWindow);
   const displayLabel = model.label ?? gt`Token analytics`;
+  const rate = tps === null ? null : tps.toLocaleString(locale, { maximumFractionDigits: 1 });
   const ringPercent = model.ringPercent;
   const dash = ringPercent === null ? 0 : (ringPercent / 100) * CIRCUMFERENCE;
   const ringClass =
@@ -56,7 +58,7 @@ export function ThreadContextWindowPill({
             to="/token-analytics"
             search={{ env: environmentId, thread: threadId }}
             aria-label={gt`Context window: ${{ label: displayLabel }}`}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/85 px-2.5 py-1 text-xs shadow-sm backdrop-blur-md transition hover:border-border hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="me-1 inline-flex max-w-[48%] shrink-0 items-center gap-1.5 overflow-hidden rounded-md px-1.5 py-1 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
       >
@@ -82,9 +84,9 @@ export function ThreadContextWindowPill({
             ) : null}
           </svg>
         </span>
-        <span className="whitespace-nowrap tabular-nums">
-          <span className="text-muted-foreground">{gt`Context`}</span>
-          <span aria-hidden className="px-1 text-muted-foreground/60">
+        <span className="hidden truncate tabular-nums @[28rem]/footer:inline-block">
+          <span className="hidden text-muted-foreground @[46rem]/footer:inline">{gt`Context`}</span>
+          <span aria-hidden className="hidden px-1 text-muted-foreground/60 @[46rem]/footer:inline">
             ·
           </span>
           <span
@@ -96,15 +98,23 @@ export function ThreadContextWindowPill({
             {displayLabel}
           </span>
         </span>
+        {rate !== null ? (
+          <span className="hidden shrink-0 whitespace-nowrap text-muted-foreground tabular-nums @[22rem]/footer:inline">
+            {rate} TPS
+          </span>
+        ) : null}
         {subagentCount > 0 ? (
-          <span className="hidden whitespace-nowrap text-muted-foreground tabular-nums sm:inline">
+          <span className="hidden truncate text-muted-foreground tabular-nums @[50rem]/footer:inline-block">
             {subagentCount === 1 ? gt`· 1 subagent` : gt`· ${{ count: subagentCount }} subagents`}
           </span>
         ) : null}
       </TooltipTrigger>
-      <TooltipPopup side="top" align="end">
+      <TooltipPopup side="top" align="start">
         <div className="flex flex-col gap-0.5">
           <span className="font-medium text-foreground">{gt`Context window`}</span>
+          {rate !== null ? (
+            <span>{gt`Last turn average: ${{ rate }} output tokens/s (includes tool time)`}</span>
+          ) : null}
           {model.usedTokens !== null ? (
             <span className="text-muted-foreground">
               {model.maxTokens !== null

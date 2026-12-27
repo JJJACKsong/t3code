@@ -29,6 +29,7 @@ function resolvedColor(style: ReturnType<typeof useResolveClassNames>): string {
 
 export function ThreadContextWindowPill(props: {
   readonly contextWindow: ContextWindowSnapshot | null | undefined;
+  readonly tps?: number | null;
   readonly subagentCount?: number;
   readonly onPress: () => void;
 }) {
@@ -100,6 +101,11 @@ export function ThreadContextWindowPill(props: {
         >
           {label}
         </AppText>
+        {props.tps != null ? (
+          <AppText className="text-xs text-foreground-secondary tabular-nums">
+            {props.tps.toFixed(1)} TPS
+          </AppText>
+        ) : null}
         {subagentCount > 0 ? (
           <View className="rounded-full bg-subtle px-1.5 py-0.5">
             <AppText className="text-[10px] font-t3-medium tabular-nums text-foreground-secondary">

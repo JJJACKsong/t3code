@@ -327,6 +327,7 @@ export interface ThreadDetailScreenProps {
   readonly environmentLabel: string | null;
   readonly feedbackSubmissions: ReadonlyArray<CodexFeedbackSubmission>;
   readonly onDismissFeedback: (id: MessageId) => void;
+  readonly tps?: number | null;
   readonly contextWindow?: ContextWindowSnapshot | null;
   readonly selectedThreadFeed?: ReadonlyArray<ThreadFeedEntry>;
   readonly pendingCreationMessage?: QueuedThreadMessage | null;
@@ -2478,6 +2479,7 @@ function ThreadDetailBody(
                       {!props.draftMode ? (
                         <ThreadContextWindowPill
                           contextWindow={props.contextWindow}
+                          tps={props.tps ?? null}
                           subagentCount={turnSubagents?.subagents.length ?? 0}
                           onPress={() => {
                             navigation.navigate("ThreadTokenAnalytics", {
