@@ -138,7 +138,11 @@ vi.mock("../../../state/use-composer-drafts", () => ({
     key: string,
     value: string,
     at: { readonly text: string; readonly start: number; readonly end: number },
-  ) => store(key, at.text.slice(0, at.start) + value + at.text.slice(at.end)),
+  ) => {
+    // A caret follows what was typed after it in the meantime.
+    const text = at.start === at.end ? (registry.get(typedAtom)[key]?.text ?? "") : at.text;
+    store(key, text.slice(0, at.start) + value + text.slice(at.end));
+  },
   setComposerContextImporting: (key: string, importing: boolean) =>
     registry.set(importsAtom, { [key]: importing }),
 }));
@@ -645,6 +649,37 @@ it("keeps a pasted key out however often the editor reports it", async () => {
   await page.type("TOKEN=");
   await page.type(`TOKEN=${key}`);
   expect(mocks.confirm).toHaveBeenCalledTimes(2);
+});
+
+it("keeps out a second key that comes while the first is asked about or saved", async () => {
+  using page = mount();
+  const { sheet } = replySheet(question);
+  store(question.key, "");
+  mocks.confirm.mockClear();
+  mocks.storeKey.mockClear();
+  const written: string[] = [];
+  using _watch = {
+    [Symbol.dispose]: registry.subscribe(typedAtom, (all) => written.push(all[question.key]!.text)),
+  };
+  await page.render(sheet({ entry, request: question, questionId: "q" }));
+  const body = "aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2);
+  const [first, second, third] = [0, 1, 2].map((from) => `ghp_${body.slice(from, from + 36)}`);
+  const text = () => page.container.querySelector("textarea")!.value;
+  await page.type(first!);
+  await page.type(`${first} and ${second}`);
+  expect(text()).toBe(" and ");
+  let saved = () => {};
+  mocks.storeKey.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => (saved = resolve));
+    return { _tag: "Success", value: { file: "/private/key" } };
+  });
+  await act(async () => mocks.confirm.mock.lastCall![0].onConfirm());
+  await page.type(`${first} and ${second} then TOKEN=${third}`);
+  expect(text()).toBe(" and  then TOKEN=");
+  await act(async () => saved());
+  expect(text()).toMatch(/^GITHUB_TOKEN \(.* and {2}then TOKEN=$/u);
+  expect(mocks.storeKey).toHaveBeenCalledOnce();
+  for (const key of [first, second, third]) expect(written.join()).not.toContain(key);
 });
 
 it("shows what is attached to a new task and lets it go", async () => {

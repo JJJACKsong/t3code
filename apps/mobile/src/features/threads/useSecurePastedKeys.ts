@@ -1,4 +1,5 @@
 import {
+  detectPastedSecret,
   pastedSecretReference,
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
@@ -102,6 +103,15 @@ export function useSecurePastedKeys(input: {
     }
   };
 
+  /** What was typed stays; a key that came along with it does not reach the draft. */
+  const withoutNewKeys = (previous: string, text: string) =>
+    text.replace(/\S+/gu, (word) => {
+      const key = previous.includes(word) ? undefined : detectPastedSecret(word)?.value;
+      if (key === undefined) return word;
+      withheld.current = [...withheld.current, key];
+      return word.replace(key, "");
+    });
+
   /**
    * Call after each editor change with the draft text before and after it, or before writing it
    * when this asks first. Answers what the draft may hold of the new text: all of it, unless this
@@ -110,58 +120,68 @@ export function useSecurePastedKeys(input: {
   return (previous: string, next: string): string => {
     if (!input.canStore && !input.canFill) return next;
     const rest = withheld.current.reduce((text, pasted) => text.replaceAll(pasted, ""), next);
-    if (asking.current && rest !== next) return rest;
-    const paste = pastedSecretsInEdit(previous, next);
-    if (paste === null) {
-      if (rest === next && !asking.current) withheld.current = [];
-      return rest;
+    if (asking.current) return input.asksFirst ? withoutNewKeys(previous, rest) : next;
+    let text = next;
+    let paste = pastedSecretsInEdit(previous, text);
+    if (paste === null && rest === next) {
+      withheld.current = [];
+      return next;
     }
-    if (input.asksFirst) {
-      let from = paste.start;
-      while (previous[from] === next[from]) from += 1;
+    if (paste === null) {
+      text = rest;
+      paste = pastedSecretsInEdit(previous, text);
+    }
+    if (paste === null) return input.canStore ? withoutNewKeys(previous, text) : text;
+    const { start, end, secrets } = paste;
+    const pasted = text.slice(start, end);
+    const withhold = () => {
+      let from = start;
+      while (previous[from] === text[from]) from += 1;
       withheld.current = [
         ...withheld.current,
-        next.slice(from, paste.end),
-        ...paste.secrets.map(({ value }) => value),
+        text.slice(from, end),
+        ...secrets.map(({ value }) => value),
       ];
-    }
+    };
     const kept = input.asksFirst ? previous : next;
-    if (asking.current) return kept;
-    const [only] = paste.secrets;
+    const [only] = secrets;
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
     if (
       input.canFill &&
       only !== undefined &&
-      paste.secrets.length === 1 &&
+      secrets.length === 1 &&
       paste.text === "" &&
       fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
     ) {
-      if (input.asksFirst) return kept;
+      if (input.asksFirst) {
+        withhold();
+        return kept;
+      }
       const { draftKey } = input;
-      const pasted = next.slice(paste.start, paste.end);
       // The native editor drops an edit made inside its own change event, so remove it a frame
       // later, finding it again if another edit moved it first.
       requestAnimationFrame(() => {
-        const { text } = getComposerDraftSnapshot(draftKey);
-        const start = text === next ? paste.start : text.indexOf(pasted);
-        if (start < 0) return;
-        insertComposerDraftText(draftKey, "", { text, start, end: start + pasted.length });
+        const { text: now } = getComposerDraftSnapshot(draftKey);
+        const at = now === next ? start : now.indexOf(pasted);
+        if (at < 0) return;
+        insertComposerDraftText(draftKey, "", { text: now, start: at, end: at + pasted.length });
       });
       return kept;
     }
     if (!input.canStore) {
-      withheld.current = [];
-      return next;
+      if (text === next) withheld.current = [];
+      return text;
     }
+    if (input.asksFirst) withhold();
     asking.current = true;
     const done = () => {
       asking.current = false;
     };
     const target = input.asksFirst
-      ? { text: previous, start: paste.start, end: paste.end - next.length + previous.length }
-      : { text: next, start: paste.start, end: paste.end };
-    const names = paste.secrets.map((secret) => secret.name).join(", ");
-    const single = paste.secrets.length === 1;
+      ? { text: previous, start, end: end - text.length + previous.length }
+      : { text: next, start, end };
+    const names = secrets.map((secret) => secret.name).join(", ");
+    const single = secrets.length === 1;
     void Dialog.confirm({
       title: single ? gt`Save this key privately?` : gt`Save these keys privately?`,
       message: single
@@ -172,8 +192,7 @@ export function useSecurePastedKeys(input: {
       onCancel: () => {
         done();
         withheld.current = [];
-        if (input.asksFirst)
-          insertComposerDraftText(input.draftKey, next.slice(paste.start, paste.end), target);
+        if (input.asksFirst) insertComposerDraftText(input.draftKey, pasted, target);
       },
       // A dialog closed without a choice leaves the draft as if nothing was pasted.
       ...(input.asksFirst ? { onDismiss: done } : {}),
