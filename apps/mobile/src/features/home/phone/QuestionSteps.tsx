@@ -1,3 +1,4 @@
+import { markdownPreview } from "@t3tools/shared/messageSummary";
 import { useAtom } from "@effect/atom-react";
 import {
   homeRequestRef,
@@ -114,7 +115,7 @@ export function QuestionSteps(props: {
           ) : null}
         </View>
       ) : (
-        <CardQuestion>{question.question}</CardQuestion>
+        <CardQuestion>{markdownPreview(question.question) || question.question}</CardQuestion>
       )}
       {question.options.length > 0 ? (
         <View style={{ gap: 6, marginBottom: 6 }}>
