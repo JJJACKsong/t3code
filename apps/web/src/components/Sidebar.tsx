@@ -293,11 +293,15 @@ import {
   SIDEBAR_ENVIRONMENT_SCOPE_ALL,
   SIDEBAR_ENVIRONMENT_SCOPE_DEFAULT,
   SIDEBAR_ENVIRONMENT_SCOPE_STORAGE_KEY,
+  sidebarEnvironmentScopeValueFor,
   sidebarScopeExcludedEnvironmentIds,
   sidebarThreadOriginSchema,
 } from "./sidebar/sidebarFilters.logic";
 import {
   buildHybridProjectFolders,
+  consumeEnvironmentWheelDelta,
+  INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE,
+  stepEnvironmentScope,
   shouldShowThreadEnvironmentLabel,
   type HybridProjectFolder,
 } from "./sidebar/SidebarHybrid.logic";
@@ -4076,6 +4080,54 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         primaryEnvironmentId,
       })
     : [];
+  const wheelSwitchState = useRef(INITIAL_WHEEL_ENVIRONMENT_SWITCH_STATE);
+  const handleEnvironmentWheel = useStableCallback((event: WheelEvent) => {
+    if (
+      !event.shiftKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.defaultPrevented ||
+      environmentScope.isLoading ||
+      environmentOptions.length < 2
+    )
+      return;
+    event.preventDefault();
+    // Chromium can map Shift+vertical wheel to horizontal deltas.
+    const scale =
+      event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? 100
+          : 1;
+    const { nextState, direction } = consumeEnvironmentWheelDelta(wheelSwitchState.current, {
+      deltaX: event.deltaX * scale,
+      deltaY: event.deltaY * scale,
+      now: event.timeStamp,
+    });
+    wheelSwitchState.current = nextState;
+    if (!direction) return;
+    const next = stepEnvironmentScope(
+      environmentScopeId,
+      environmentOptions.map((option) => option.environmentId),
+      direction,
+    );
+    if (next === undefined || next === environmentScopeId) return;
+    const value = sidebarEnvironmentScopeValueFor(
+      next ?? SIDEBAR_ENVIRONMENT_SCOPE_ALL,
+      localId,
+      primaryEnvironmentId,
+    );
+    changeListFilters(() => setEnvironmentScope(value));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a non-passive listener prevents native scrolling only for Shift+wheel
+  useEffect(() => {
+    const container = sidebarContainerRef.current;
+    if (!container || !showEnvironmentControls) return;
+    container.addEventListener("wheel", handleEnvironmentWheel, { passive: false });
+    return () => container.removeEventListener("wheel", handleEnvironmentWheel);
+  }, [handleEnvironmentWheel, showEnvironmentControls]);
+
   const showThreadEnvironmentLabel = shouldShowThreadEnvironmentLabel(
     environmentScopeId,
     allEnvironmentIdentities.length,
