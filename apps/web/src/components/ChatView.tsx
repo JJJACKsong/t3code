@@ -8,6 +8,7 @@ import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import { useThreadTitle } from "../state/threadTitles";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { ComposerProviderUsage } from "./chat/ThreadDetailsUsage";
 import { ThreadContextWindowPill } from "./chat/ThreadContextWindowPill";
 import {
   draftRuntimeModeLimitsInstance,
@@ -4600,6 +4601,14 @@ export default function ChatView(props: ChatViewProps) {
                       threadRef={activeThreadRef}
                       onOpenThread={onOpenRelatedThreadStable}
                     />
+                    {activeProviderStatus && !showProviderSubagentBar ? (
+                      <ComposerProviderUsage
+                        provider={activeProviderStatus}
+                        providers={providerStatuses}
+                        model={activeUsageModel}
+                        sources={serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES}
+                      />
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

@@ -13,6 +13,7 @@ import {
   hubRoutes,
   instanceHubs,
   sortUsageWindows,
+  windowLimitsModel,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -50,6 +51,38 @@ export function resolveThreadDetailsLimits(
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
   return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
+}
+
+/** Match the selected model, preferring the general weekly allowance to a narrower one. */
+export function composerUsageWindows(resolved: ThreadDetailsLimits | null, model: string | null) {
+  if (!resolved) return [];
+  const windows =
+    resolved.kind === "pool"
+      ? resolved.windows
+      : limitsNotice(resolved.limits)
+        ? []
+        : resolved.limits.windows;
+  const applicable = windows.filter((window) => {
+    if (window.kind !== "session" && window.kind !== "weekly") return false;
+    const minutes = window.kind === "session" ? 300 : 7 * 24 * 60;
+    const readings = "members" in window ? window.members.map((member) => member.window) : [window];
+    return (
+      readings.length > 0 &&
+      readings.every(
+        (reading) =>
+          (reading.windowDurationMins === undefined || reading.windowDurationMins === minutes) &&
+          windowLimitsModel(reading, model) &&
+          (!reading.modelIds || (model !== null && reading.modelIds.includes(model))) &&
+          (!reading.providerIds ||
+            (model !== null && reading.providerIds.includes(model.split("/")[0] ?? ""))),
+      )
+    );
+  });
+  const session = applicable.find((window) => window.kind === "session");
+  const weekly =
+    applicable.find((window) => window.id === "seven_day") ??
+    applicable.find((window) => window.kind === "weekly");
+  return [session, weekly].filter((window) => window !== undefined);
 }
 
 export function resolveThreadHttpQuotas(
