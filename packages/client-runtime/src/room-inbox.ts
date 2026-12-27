@@ -1294,17 +1294,54 @@ export function roomApprovalOptions(
     );
 }
 
+/** The requests out of view that still want an answer. */
+function hiddenRequests(
+  requests: readonly ProjectRoomPendingRequestRef[],
+  visible: ReadonlySet<string>,
+  states: ReadonlyMap<string, RequestGateState>,
+  detailFor?: (request: ProjectRoomPendingRequestRef) => ApprovalDetail | undefined,
+) {
+  return requests.filter((request) => {
+    if (visible.has(roomRequestKey(request))) return false;
+    const status = roomApprovalStatus(request, states, detailFor?.(request));
+    return status === "pending" || status === "failed" || status === "loading";
+  });
+}
+
+/** The request out of view to lead to: one that came since the room was opened, else the first. */
+export function roomWaitingHint(input: {
+  readonly requests: readonly ProjectRoomPendingRequestRef[];
+  readonly visible: ReadonlySet<string>;
+  /** Asked when the room was opened, or seen since. */
+  readonly known: ReadonlySet<string>;
+  readonly states: ReadonlyMap<string, RequestGateState>;
+  readonly detailFor?: (request: ProjectRoomPendingRequestRef) => ApprovalDetail | undefined;
+}) {
+  const hidden = hiddenRequests(input.requests, input.visible, input.states, input.detailFor);
+  const came = hidden.find((request) => !input.known.has(roomRequestKey(request)));
+  const request = came ?? hidden[0];
+  if (!request) return null;
+  const key = roomRequestKey(request);
+  return {
+    key,
+    kind: request.kind,
+    isNew: came !== undefined,
+    failed: input.states.get(key) === "failed",
+  };
+}
+
 export function roomApprovalHint(
   requests: readonly ProjectRoomPendingRequestRef[],
   visible: ReadonlySet<string>,
   states: ReadonlyMap<string, RequestGateState>,
   detailFor?: (request: ProjectRoomPendingRequestRef) => ApprovalDetail | undefined,
 ) {
-  const hidden = requests.filter((request) => {
-    if (request.kind !== "approval" || visible.has(roomRequestKey(request))) return false;
-    const status = roomApprovalStatus(request, states, detailFor?.(request));
-    return status === "pending" || status === "failed" || status === "loading";
-  });
+  const hidden = hiddenRequests(
+    requests.filter((request) => request.kind === "approval"),
+    visible,
+    states,
+    detailFor,
+  );
   const first = hidden[0];
   if (!first) return null;
   return {

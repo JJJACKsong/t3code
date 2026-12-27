@@ -50,7 +50,9 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
   useRef,
   useState,
   useSyncExternalStore,
@@ -69,8 +71,11 @@ type FeedProps = {
   actions: (item: RoomTimelineItem) => void;
   sent: RoomOutgoing | null;
   jump: number;
-  /** Counts the times the user asked to see what waits for them. */
-  showWaiting: number;
+  /** The last time the user asked to see what waits for them: one request, or null for the first. */
+  showWaiting: { readonly times: number; readonly key: string | null };
+  /** The requests whose cards are in view, by key. */
+  inView: ReadonlySet<string>;
+  onInViewChange: Dispatch<SetStateAction<ReadonlySet<string>>>;
   /** Phones: types an answer to a member's request. */
   onReply: (target: ReplyTarget) => void;
   host: EnvironmentId;
@@ -172,6 +177,11 @@ export function RoomFeed(props: FeedProps) {
   );
 }
 
+/** Cards load and grow, and the keyboard takes room: whoever is at the end keeps the last one in reach. */
+const FOLLOW_END = {
+  animated: false,
+  on: { dataChange: true, itemLayout: true, footerLayout: true, layout: true },
+} as const;
 const REQUEST_VIEWABILITY = { itemVisiblePercentThreshold: 0 };
 
 function RequestRow(props: { foreground: boolean; children: ReactNode }) {
@@ -197,7 +207,7 @@ function Timeline(
     setAtEnd: (value: boolean) => void;
   },
 ) {
-  const { detail, host, foreground, online, view, atEnd, setAtEnd } = props;
+  const { detail, host, foreground, online, view, atEnd, setAtEnd, inView, onInViewChange } = props;
   const gt = useGT();
   const phone = useAndroidPhone();
   const colors = usePhoneColors();
@@ -244,23 +254,19 @@ function Timeline(
       requests.some((request, index) => roomRequestKey(request) !== shownRequests[index]))
   )
     setShownRequests(requests.map(roomRequestKey));
-  const firstRequest = requests[0] ? roomRequestKey(requests[0]) : null;
-  const lastShown = useRef(props.showWaiting);
+  const { times: showTimes, key: showKey } = props.showWaiting;
+  const showRequest = showKey ?? (requests[0] ? roomRequestKey(requests[0]) : null);
+  const lastShown = useRef(showTimes);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list when the page's menu asks for it
   useEffect(() => {
-    if (!loaded || firstRequest === null || lastShown.current === props.showWaiting) return;
-    lastShown.current = props.showWaiting;
+    if (!loaded || showRequest === null || lastShown.current === showTimes) return;
+    lastShown.current = showTimes;
     void list.current?.scrollToKey({
-      key: firstRequest,
+      key: showRequest,
       animated: true,
       viewPosition: 0,
     });
-  }, [loaded, props.showWaiting, firstRequest]);
-  const [openedWith] = useState(() => new Set(requests.map(roomRequestKey)));
-  const anotherCame =
-    phone &&
-    requests.length > 1 &&
-    requests.some((request) => !openedWith.has(roomRequestKey(request)));
+  }, [loaded, showTimes, showRequest]);
   const [seen, setSeen] = useState(detail.latestSeq);
   const states = phone
     ? roomRequestStates(detail.pendingRequests, answers)
@@ -287,15 +293,12 @@ function Timeline(
       request,
     })),
   ];
-  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
-  const hint = roomApprovalHint(
-    requests,
-    visible,
-    states,
-    online ? mountedApprovalDetail : undefined,
-  );
+  // On a phone the message box says it.
+  const hint = phone
+    ? null
+    : roomApprovalHint(requests, inView, states, online ? mountedApprovalDetail : undefined);
   // The way down would lie over the buttons of a card, and cards are the last thing there is.
-  const cardShows = phone && visible.size > 0;
+  const cardShows = phone && inView.size > 0;
   const hintLabel = hint?.failed
     ? gt`Approval failed. Review requests`
     : hint?.count === 1
@@ -362,7 +365,7 @@ function Timeline(
           const keys = viewableItems
             .filter((token) => token.item.type === "request")
             .map((token) => token.key);
-          setVisible((old) =>
+          onInViewChange((old) =>
             old.size === keys.length && keys.every((key) => old.has(key)) ? old : new Set(keys),
           );
         }}
@@ -373,14 +376,7 @@ function Timeline(
         keyExtractor={(item) => item.id}
         estimatedItemSize={112}
         maintainVisibleContentPosition
-        // Following the end would move the card that is about to be pressed when another comes. The
-        // ones it opened with still load and grow, and the last one has to stay in reach.
-        maintainScrollAtEnd={
-          !anotherCame && {
-            animated: false,
-            on: { dataChange: true, itemLayout: true, footerLayout: true, layout: true },
-          }
-        }
+        maintainScrollAtEnd={FOLLOW_END}
         maintainScrollAtEndThreshold={0.02}
         {...(initialIndex >= 0
           ? { initialScrollIndex: initialIndex }
@@ -509,18 +505,13 @@ function Timeline(
       {hint ? (
         <JumpButton
           label={hintLabel}
-          place={cardShows ? "top" : "bottom"}
-          up={
-            cardShows &&
-            requests.map(roomRequestKey).find((key) => key === hint.key || visible.has(key)) ===
-              hint.key
-          }
           onPress={() =>
             void list.current?.scrollToKey({ key: hint.key, animated: true, viewPosition: 0 })
           }
         />
       ) : cardShows ? null : !atEnd &&
-        (detail.latestSeq > seen || detail.pendingRequests.some((r) => r.kind === "user_input")) ? (
+        (detail.latestSeq > seen ||
+          (!phone && detail.pendingRequests.some((r) => r.kind === "user_input"))) ? (
         <JumpButton label={gt`New messages`} onPress={toEnd} />
       ) : phone && loaded && away ? (
         <JumpButton
@@ -532,27 +523,17 @@ function Timeline(
   );
 }
 
-function JumpButton(props: {
-  readonly label: string;
-  /** At the top it leaves the buttons of the cards at the end free. */
-  readonly place?: "top" | "bottom";
-  readonly up?: boolean;
-  readonly onPress: () => void;
-}) {
+function JumpButton(props: { readonly label: string; readonly onPress: () => void }) {
   const phone = useAndroidPhone();
   return (
     <View
       pointerEvents="box-none"
       className={
-        !phone
-          ? "absolute bottom-2 self-center"
-          : props.place === "top"
-            ? "absolute inset-x-3 top-2 items-center"
-            : "absolute inset-x-3 bottom-2 items-center"
+        phone ? "absolute inset-x-3 bottom-2 items-center" : "absolute bottom-2 self-center"
       }
     >
       {phone ? (
-        <JumpPill label={props.label} up={props.up === true} onPress={props.onPress} />
+        <JumpPill label={props.label} onPress={props.onPress} />
       ) : (
         <Button label={props.label} onPress={props.onPress} />
       )}

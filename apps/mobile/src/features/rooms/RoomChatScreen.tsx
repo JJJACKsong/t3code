@@ -1,9 +1,14 @@
-import { useRoomApprovals } from "./PendingRoomRequestItem";
+import { mountedApprovalDetail, useRoomApprovals } from "./PendingRoomRequestItem";
+import { roomRequestStates } from "@t3tools/client-runtime/home-overview";
+import { useDelayedStatus } from "../../lib/useDelayedStatus";
+import { ThreadHints, type ThreadHint } from "../threads/phone/ThreadHints";
 import { RoomFeed } from "./RoomFeed";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Keyboard } from "react-native";
 import {
   roomChatPresentation,
+  roomRequestKey,
+  roomWaitingHint,
   roomEchoed,
   selectRunningSeats,
   type RoomOutgoing,
@@ -138,6 +143,61 @@ function RoomReply(props: {
   );
 }
 
+const NO_KEYS: ReadonlySet<string> = new Set();
+const NO_HINTS: ReadonlyArray<ThreadHint> = [];
+
+/** Phones: says over the message box that a member waits where the user is not looking. */
+function useRoomWaitingHints(input: {
+  readonly host: EnvironmentId;
+  readonly detail: ProjectRoomSnapshot | null;
+  readonly online: boolean;
+  readonly inView: ReadonlySet<string>;
+  readonly onShow: (key: string) => void;
+}): ReadonlyArray<ThreadHint> {
+  const gt = useGT();
+  const phone = useAndroidPhone();
+  const { detail, inView, online } = input;
+  const answers = useSyncExternalStore(homeSends.subscribe, homeSends.snapshot);
+  const requests = phone && detail && !detail.room.archivedAt ? detail.pendingRequests : [];
+  const [known, setKnown] = useState<ReadonlySet<string> | null>(null);
+  if (detail && known === null) {
+    setKnown(new Set(detail.pendingRequests.map(roomRequestKey)));
+  } else if (known && [...inView].some((key) => !known.has(key))) {
+    setKnown(new Set([...known, ...inView]));
+  }
+  const hint = roomWaitingHint({
+    requests,
+    visible: inView,
+    known: known ?? NO_KEYS,
+    states: roomRequestStates(requests, answers),
+    ...(online ? { detailFor: mountedApprovalDetail } : {}),
+  });
+  // At the end the feed goes on to a new card by itself, and a line that comes and goes would jolt it.
+  const settled = useDelayedStatus(input.host, hint?.key ?? null);
+  if (hint === null || settled !== hint.key) return NO_HINTS;
+  const approval = hint.kind === "approval";
+  return [
+    {
+      source: "asks",
+      text: hint.failed
+        ? gt`It did not go through. Try again.`
+        : hint.isNew
+          ? approval
+            ? gt`Something new needs your approval`
+            : gt`Something new needs your answer`
+          : approval
+            ? gt({ context: "the agent waits" })`Waiting for your approval`
+            : gt({ context: "the agent waits" })`Waiting for your answer`,
+      actions: [
+        {
+          label: gt({ context: "button, scrolls to what the agent asks" })`Go there`,
+          onPress: () => input.onShow(hint.key),
+        },
+      ],
+    },
+  ];
+}
+
 function RoomChat(params: Params) {
   const gt = useGT();
   const phone = useAndroidPhone();
@@ -184,7 +244,14 @@ function RoomChat(params: Params) {
   )
     setSent(null);
   const [jump, setJump] = useState(0);
-  const [showWaiting, setShowWaiting] = useState(0);
+  const [showWaiting, setShowWaiting] = useState<{ times: number; key: string | null }>({
+    times: 0,
+    key: null,
+  });
+  const showRequest = (key: string | null) =>
+    setShowWaiting(({ times }) => ({ times: times + 1, key }));
+  const [inView, setInView] = useState<ReadonlySet<string>>(NO_KEYS);
+  const waitingHints = useRoomWaitingHints({ host, detail, online, inView, onShow: showRequest });
   const [reply, setReply] = useState<{
     readonly target: ReplyTarget;
     readonly open: boolean;
@@ -349,6 +416,8 @@ function RoomChat(params: Params) {
               sent={sent && !roomEchoed(detail.entries, sent) ? sent : null}
               jump={jump}
               showWaiting={showWaiting}
+              inView={inView}
+              onInViewChange={setInView}
               onReply={(target) => setReply({ target, open: true })}
             />
           ) : null}
@@ -356,8 +425,9 @@ function RoomChat(params: Params) {
             <View className={phone ? "px-3" : "gap-2 border-t border-border-subtle px-4 pt-2"}>
               {phone ? null : working}
               <RoomChatComposer
+                waiting={<ThreadHints hints={waitingHints} />}
                 status={
-                  detail.room.pausedAt ? (
+                  waitingHints.length > 0 ? null : detail.room.pausedAt ? (
                     <PhoneText size={13} accessibilityLiveRegion="polite" color={colors.textMuted}>
                       {gt`Everyone is taking a break. Let them go on to write.`}
                     </PhoneText>
@@ -406,7 +476,7 @@ function RoomChat(params: Params) {
             blocked={!canManage || !online || unavailable}
             onClose={closeInfo}
             onOpenThread={openThread}
-            onShowWaiting={() => setShowWaiting((n) => n + 1)}
+            onShowWaiting={() => showRequest(null)}
           />
           <RoomReply
             reply={reply}

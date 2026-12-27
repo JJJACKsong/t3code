@@ -88,11 +88,10 @@ export function BackToLatest(props: {
   );
 }
 
-/** Leads down the page, or up it, floating over it. */
+/** Leads down the page, floating over it. */
 export function JumpPill(props: {
   readonly label: string;
   readonly accessibilityLabel?: string;
-  readonly up?: boolean;
   readonly onPress: () => void;
 }) {
   const colors = usePhoneColors();
@@ -106,12 +105,7 @@ export function JumpPill(props: {
       style={{ boxShadow: colors.shadow }}
       contentStyle={{ minHeight: PILL_HEIGHT, flexDirection: "row", gap: 6, paddingHorizontal: 18 }}
     >
-      <SymbolView
-        name={props.up ? "arrow.up" : "arrow.down"}
-        size={16}
-        type="monochrome"
-        tintColor={colors.onAccent}
-      />
+      <SymbolView name="arrow.down" size={16} type="monochrome" tintColor={colors.onAccent} />
       <PhoneText size={14} weight="semibold" inControl color={colors.onAccent}>
         {props.label}
       </PhoneText>

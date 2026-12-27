@@ -36,6 +36,7 @@ import {
   canMarkRoomRead,
   createRoomApprovalGate,
   roomApprovalHint,
+  roomWaitingHint,
   roomApprovalStatus,
   roomApprovalOptions,
   roomMentionChoices,
@@ -892,6 +893,26 @@ it("points to hidden approvals and signals failed decisions without counting que
     roomApprovalHint(requests, new Set([roomRequestKey(approvalRef)]), statuses),
   ).toMatchObject({ count: 1, key: roomRequestKey(other), failed: true });
   expect(roomApprovalHint([other], new Set([roomRequestKey(other)]), statuses)).toBeNull();
+});
+it("leads to the request that came while the room was open before those it was opened with", () => {
+  const came = {
+    ...approvalRef,
+    kind: "user_input" as const,
+    environmentId: EnvironmentId.make("remote"),
+  };
+  const known = new Set([roomRequestKey(approvalRef)]);
+  const hint = (visible: ReadonlySet<string>, states = new Map()) =>
+    roomWaitingHint({ requests: [approvalRef, came], visible, known, states });
+  expect(hint(new Set())).toMatchObject({
+    key: roomRequestKey(came),
+    kind: "user_input",
+    isNew: true,
+  });
+  expect(hint(new Set([roomRequestKey(came)]))).toMatchObject({
+    key: roomRequestKey(approvalRef),
+    isNew: false,
+  });
+  expect(hint(known, new Map([[roomRequestKey(came), "sent"]]))).toBeNull();
 });
 
 const approvalId = RuntimeRequestId.make("req");
