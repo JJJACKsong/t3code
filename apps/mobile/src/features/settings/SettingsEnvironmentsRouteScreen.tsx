@@ -113,7 +113,7 @@ export function SettingsEnvironmentsRouteScreen() {
   const machineLoad = () => navigation.navigate("Machines");
   return (
     <SettingsScreen
-      title={gt`Environments`}
+      title={phone ? gt`All machines` : gt`Environments`}
       refresh={
         relaySession
           ? {

@@ -2611,6 +2611,10 @@
   "27b24e3e8eaada60": [["path"], " gelesen +", ["count"], " weitere"],
   "1eda8f0046341481": [["path"], " gelesen"],
   "9934be8a15d616f3": [["amount"], " (teilweise)"],
+  "93e877cb492eb774": ["Ein Teil des ", ["provider"], "-Verlaufs konnte nicht gelesen werden."],
+  "4510e72edf508474": [["count", "plural", { "one": [["count"], " Transkriptpfad konnte nicht gelesen werden; die Nutzung ist möglicherweise unvollständig."], "other": [["count"], " Transkriptpfade konnten nicht gelesen werden; die Nutzung ist möglicherweise unvollständig."] }]],
+  "5ed3a70c9118753e": ["Die Kontonutzung von ", ["provider"], " konnte nicht gelesen werden."],
+  "bae7cbeb50c3bc3f": "Das aktive Transkriptverzeichnis fehlt; die Nutzung ist möglicherweise unvollständig.",
   "730cbd27813906fc": [
     ["count", "plural", { "one": [["count"], " fehlerhafter oder inkonsistenter Nutzungseintrag wurde übersprungen; die Nutzung ist möglicherweise unvollständig."], "other": [["count"], " fehlerhafte oder inkonsistente Nutzungseinträge wurden übersprungen; die Nutzung ist möglicherweise unvollständig."] }]
   ],

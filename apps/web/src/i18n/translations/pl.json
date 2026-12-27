@@ -2907,6 +2907,21 @@
   "27b24e3e8eaada60": ["Odczytano ", ["path"], " +", ["count"], " więcej"],
   "1eda8f0046341481": ["Odczytano ", ["path"]],
   "9934be8a15d616f3": [["amount"], " (częściowo)"],
+  "93e877cb492eb774": ["Nie udało się odczytać części historii ", ["provider"], "."],
+  "4510e72edf508474": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się odczytać ", ["count"], " ścieżki transkrypcji; dane użycia mogą być niepełne."],
+        "few": ["Nie udało się odczytać ", ["count"], " ścieżek transkrypcji; dane użycia mogą być niepełne."],
+        "many": ["Nie udało się odczytać ", ["count"], " ścieżek transkrypcji; dane użycia mogą być niepełne."],
+        "other": ["Nie udało się odczytać ", ["count"], " ścieżki transkrypcji; dane użycia mogą być niepełne."]
+      }
+    ]
+  ],
+  "5ed3a70c9118753e": ["Nie udało się odczytać użycia konta ", ["provider"], "."],
+  "bae7cbeb50c3bc3f": "Brakuje aktywnego katalogu transkrypcji; dane użycia mogą być niepełne.",
   "730cbd27813906fc": [
     [
       "count",

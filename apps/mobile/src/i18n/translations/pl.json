@@ -5919,6 +5919,21 @@
   "1eda8f0046341481": ["Przeczytano ", ["path"]],
   "15166c1be00d83be": "Niedostępne",
   "9934be8a15d616f3": [["amount"], " (częściowo)"],
+  "93e877cb492eb774": ["Nie udało się odczytać części historii ", ["provider"], "."],
+  "4510e72edf508474": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się odczytać ", ["count"], " ścieżki transkrypcji; dane użycia mogą być niepełne."],
+        "few": ["Nie udało się odczytać ", ["count"], " ścieżek transkrypcji; dane użycia mogą być niepełne."],
+        "many": ["Nie udało się odczytać ", ["count"], " ścieżek transkrypcji; dane użycia mogą być niepełne."],
+        "other": ["Nie udało się odczytać ", ["count"], " ścieżki transkrypcji; dane użycia mogą być niepełne."]
+      }
+    ]
+  ],
+  "5ed3a70c9118753e": ["Nie udało się odczytać użycia konta ", ["provider"], "."],
+  "bae7cbeb50c3bc3f": "Brakuje aktywnego katalogu transkrypcji; dane użycia mogą być niepełne.",
   "730cbd27813906fc": [
     [
       "count",
@@ -6810,6 +6825,8 @@
   "ad069a02b876b1cd": "pojawiły się nowe commity",
   "e869f6dd42e3d7c2": "trafia teraz do innej gałęzi",
   "ede051a921065569": "Nie można już scalić w ten sposób.",
+  "518a6bcdc38bea91": "Odrzucił to komputer lub serwis z kodem.",
+  "a3f9c94e645c564d": "Nie zostało wysłane. Spróbuj ponownie.",
   "3ba820de360e0089": "Połącz commity w jeden commit.",
   "6412eceb5b20f04d": "Zachowaj commity i dodaj commit scalenia.",
   "150f968e128f81fd": "Dodaj commity bez commita scalenia.",
@@ -7997,6 +8014,8 @@
   "8a79c29136eccfc5": "Pytania do rozważenia",
   "b626be04f15c5cbd": ["Otwórz ", ["path"], " w wierszu ", ["line"], " w pełnym diffie"],
   "a28a72ca7a62c2a7": "Nie udało się uruchomić przewodnika przeglądu.",
+  "3e8037d8ff269665": "Pokaż szczegóły",
+  "48bc5db927c3d58b": "Dlaczego nie scalono",
   "969d53a8513b6346": "Nikt jeszcze nic nie napisał",
   "4ea4982288fa7779": [["open", "plural", { "few": [["said"], ", ", ["open"], " otwarte"], "many": [["said"], ", ", ["open"], " otwartych"], "one": [["said"], ", ", ["open"], " otwarta"], "other": [["said"], ", ", ["open"], " otwartej"] }]],
   "f3c83842e8461878": [["said"], ", wszystko rozwiązane"],
@@ -9423,6 +9442,7 @@
   "89db95eaed5597f6": "Resume failed",
   "a7f55ae92584ae6b": "Archive failed",
   "7f0ad75bd2bded68": "Restore failed",
+  "b6b517375398ece9": "Jeden z członków jest teraz w innym pokoju. Najpierw usuń go stamtąd.",
   "19952f32e4be1de6": "Stop failed",
   "be6637f1538ae755": "Some room seats failed to stop",
   "4afe89282086e672": "Please check the remote seat status.",
