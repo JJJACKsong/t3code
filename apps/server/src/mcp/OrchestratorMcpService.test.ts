@@ -976,10 +976,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         reports = [[1, "REPORT-A"]];
         const reported = yield* service.taskStatus(scope, taskA);
         assert.equal(reported.status, "completed");
-        assert.equal(reported.summary, "REPORT-A");
+        assert.equal(
+          reported.summary,
+          "Run 2 completed without a new report. Report from run 1 follows.\n\nREPORT-A",
+        );
         assert.equal(reported.latestTerminalRunId, runs[2]!.id);
         assert.equal(reported.latestTerminalSummary, silent);
         assert.equal((yield* service.taskStatus(scope, taskB)).summary, silent);
+
+        reports = [
+          [1, "REPORT-A"],
+          [2, '{"revised":true}'],
+        ];
+        assert.equal((yield* service.taskStatus(scope, taskA)).summary, '{"revised":true}');
 
         // A later task's report is not the result of a task that said nothing.
         reports = [[3, "REPORT-B"]];

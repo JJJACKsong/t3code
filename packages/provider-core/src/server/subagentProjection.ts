@@ -335,7 +335,12 @@ export function subagentResultForRun(
     run,
   )) {
     const report = resultOfRun(projection, earlier);
-    if (report.messageId !== null || report.turnItemId !== null) return report;
+    if (report.messageId !== null || report.turnItemId !== null) {
+      return {
+        ...report,
+        text: `Run ${run.ordinal} completed without a new report. Report from run ${earlier.ordinal} follows.\n\n${report.text}`,
+      };
+    }
   }
   return result;
 }
