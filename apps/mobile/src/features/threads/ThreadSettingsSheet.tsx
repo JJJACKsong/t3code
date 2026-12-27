@@ -1038,6 +1038,7 @@ function ThreadSettingsMainContent(props: {
   readonly bottomInset: number;
   readonly topInset: number;
 }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
@@ -1128,7 +1129,10 @@ function ThreadSettingsMainContent(props: {
               type="monochrome"
             />
           )}
-          <Text className="shrink text-xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
+          <Text
+            className="shrink text-xs font-t3-semibold text-foreground-muted"
+            numberOfLines={phone ? 2 : 1}
+          >
             {item.group?.providerLabel ??
               gt({ context: "section heading for favorite models" })`Favorites`}
           </Text>

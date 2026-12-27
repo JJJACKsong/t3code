@@ -253,7 +253,7 @@ function AccountLine(props: {
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10, alignSelf: "stretch" }}>
         <View style={{ flex: 1 }}>
-          <PhoneText size={15} weight="semibold" numberOfLines={1} color={props.color}>
+          <PhoneText size={15} weight="semibold" numberOfLines={2} color={props.color}>
             {props.name}
           </PhoneText>
           {props.sentence ? (

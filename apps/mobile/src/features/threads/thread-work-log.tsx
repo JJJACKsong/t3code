@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -1062,6 +1063,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 ) {
   const { row, expanded } = props;
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const phone = useAndroidPhone();
   const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
@@ -1137,7 +1139,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     const resetAt = failureItem.failure.resetAt;
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
     const resetTime = resetAt
-      ? `${new Date(resetAt).toLocaleString(undefined, {
+      ? `${new Date(resetAt).toLocaleString(locale, {
           month: "short",
           day: "numeric",
           hour: "numeric",
@@ -1183,10 +1185,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             ) : null}
             <Text
-              accessibilityLabel={timestamp.toLocaleString()}
+              accessibilityLabel={timestamp.toLocaleString(locale)}
               className="shrink-0 text-xs text-foreground-muted"
             >
-              {timestamp.toLocaleString(undefined, {
+              {timestamp.toLocaleString(locale, {
                 month: "short",
                 day: "numeric",
                 hour: "numeric",

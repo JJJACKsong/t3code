@@ -1918,6 +1918,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const rawStatus = resolveThreadListStatus(thread);
   const status = resolveThreadListRowStatus(thread);
+  // The server does not settle a thread that asks for something, so the phone's row offers to answer.
+  const asksUser = Face !== undefined && (status === "approval" || status === "input");
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
@@ -2381,7 +2383,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       {
         ...shared,
         direct: [
-          localized(CARD_MENU_ACTIONS[0]!),
+          ...(asksUser ? [] : [localized(CARD_MENU_ACTIONS[0]!)]),
           ...(swipeActions.secondary === "snooze"
             ? [
                 {
@@ -2402,6 +2404,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       m,
     );
   }, [
+    asksUser,
     autoSettleMenuItems,
     canShareWithGuest,
     canContinueElsewhere,
@@ -2544,6 +2547,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ],
   );
   const defaultAction = useMemo(() => {
+    if (asksUser && swipeActions.primary === "settle") {
+      const swipeHint = gt`Opens the thread. Swipe left to handle what it waits for.`;
+      return {
+        accessibilityLabel: gt`Handle ${{ title: thread.title }}`,
+        icon: "arrow.right" as const,
+        label: gt({ context: "swipe action on a chat that waits for the user: opens it" })`Handle`,
+        swipeHint,
+        swipeSnoozeHint: swipeHint,
+        onPress: () => onSelectThread(thread),
+      };
+    }
     if (swipeActions.primary === "archive") {
       return {
         accessibilityLabel: gt`Archive ${{ title: thread.title }}`,
@@ -2587,8 +2601,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     handleSettle,
     handleUnsettle,
     handleUnsnooze,
+    asksUser,
+    onSelectThread,
     swipeActions.primary,
-    thread.title,
+    thread,
   ]);
   const buttons = resolveThreadSwipeButtons(
     swipeActions,

@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -47,6 +48,7 @@ export function useUsageLimitNotice(
 } | null {
   const m = useMessages();
   const gt = useGT();
+  const locale = useFormattingLocale();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +103,7 @@ export function useUsageLimitNotice(
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
-    ? new Date(shownAt).toLocaleString(undefined, {
+    ? new Date(shownAt).toLocaleString(locale, {
         month: "short",
         day: "numeric",
         hour: "numeric",

@@ -21,6 +21,7 @@ import { RowPressable } from "../../../components/ui/RowPressable";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { MOBILE_TYPOGRAPHY } from "../../../lib/typography";
 import { cn } from "../../../lib/cn";
+import { useAndroidPhone } from "../../layout/useAndroidPhone";
 import { SettingsSection } from "./SettingsSection";
 
 const NOTE_CLASS_NAMES = {
@@ -167,6 +168,7 @@ function GridRow(props: {
   readonly accessibilityLabel: string;
   readonly onPress: () => void;
 }) {
+  const phone = useAndroidPhone();
   const { row } = props;
   const { name, detail } = row.grid ?? row;
   return (
@@ -179,7 +181,7 @@ function GridRow(props: {
       <View className="min-h-14 flex-row items-center py-2 pl-4 pr-1">
         {props.leading}
         <View className="min-w-0 flex-1 pl-2">
-          <Text textRole="body" numberOfLines={1}>
+          <Text textRole="body" numberOfLines={phone ? 2 : 1}>
             {name}
           </Text>
           {detail === undefined ? null : (

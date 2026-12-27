@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../../i18n/formattingLocale";
 import { useNavigation } from "@react-navigation/native";
 import { ListRows } from "../../../components/ui/ListSection";
 import {
@@ -50,8 +51,8 @@ import { CLIENT_ICONS } from "./accessClients";
 import { SessionPermissions } from "./SessionPermissions";
 import { useEnvironmentAccess } from "./useEnvironmentAccess";
 
-const formatTimestamp = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const formatTimestamp = (iso: string, locale: string) =>
+  new Date(iso).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
 
 /** Who can reach one environment, pairing links for more, and what this phone may do there. */
 export function EnvironmentAccess({
@@ -63,6 +64,7 @@ export function EnvironmentAccess({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const navigation = useNavigation();
   const access = useEnvironmentAccess(environmentId);
   const revokePairingLink = useAtomCommand(authEnvironment.revokePairingLink, {
@@ -249,7 +251,11 @@ export function EnvironmentAccess({
                     ...clientSessionDetails(clientSession, messages),
                     accessScopeCountLabel(clientSession.scopes, messages),
                   ].join(" · ")}
-                  status={clientSessionStatus(clientSession, formatTimestamp, messages)}
+                  status={clientSessionStatus(
+                    clientSession,
+                    (iso) => formatTimestamp(iso, locale),
+                    messages,
+                  )}
                   scopes={clientSession.scopes}
                   // The server refuses to revoke the clientSession that asks.
                   revoke={
@@ -332,6 +338,7 @@ function PairingLinkRows(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [expanded, setExpanded] = useState<ReadonlyMap<string, AccessPairingLink>>(() => new Map());
   const nowMs = toServerClock(
     props.environmentId,
@@ -347,7 +354,7 @@ function PairingLinkRows(props: {
         icon="link"
         label={link.label ?? gt`Pairing link`}
         description={[state, accessScopeCountLabel(link.scopes, messages)].join(" · ")}
-        status={gt`Link created at ${{ time: formatTimestamp(link.createdAt) }}`}
+        status={gt`Link created at ${{ time: formatTimestamp(link.createdAt, locale) }}`}
         scopes={link.scopes}
         onOpenChange={(open) =>
           setExpanded((current) => togglePairingLinkExpanded(current, link, open))

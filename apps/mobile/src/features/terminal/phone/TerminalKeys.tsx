@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
@@ -9,7 +10,19 @@ import { usePhoneColors } from "../../../components/phone/phoneTheme";
 export const TERMINAL_KEYS_HEIGHT = 60;
 
 /** The most used first, since the row starts where it can be reached. */
-const ORDER = ["esc", "tab", "ctrl", "alt", "cmd", "left", "right", "up", "down", "paste"];
+const ORDER = ["esc", "tab", "ctrl", "up", "down", "left", "right", "alt", "cmd", "paste"];
+
+const EDGE = 12;
+const GAP = 6;
+/** One finger's width: what a key and the gap beside it take. */
+const REACH = 48;
+
+/** The width that leaves the last key in view cut in half, so the row shows that it scrolls. */
+const terminalKeyWidth = (row: number) => {
+  const room = row - EDGE;
+  const whole = Math.max(1, Math.floor(room / REACH - 0.5));
+  return Math.max(REACH, room / (whole + 0.5)) - GAP;
+};
 
 interface Key {
   readonly key: string;
@@ -30,6 +43,7 @@ export function TerminalKeys<T extends Key>(props: {
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
+  const [row, setRow] = useState(0);
   const paste = { key: "paste", label: gt({ context: "verb" })`Paste` };
   const place = ({ key }: Key) => {
     const index = ORDER.indexOf(key);
@@ -54,8 +68,9 @@ export function TerminalKeys<T extends Key>(props: {
         horizontal
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
+        onLayout={(event) => setRow(event.nativeEvent.layout.width)}
         style={{ flex: 1 }}
-        contentContainerStyle={{ gap: 6, paddingLeft: 12, alignItems: "center" }}
+        contentContainerStyle={{ gap: GAP, paddingLeft: EDGE, alignItems: "center" }}
       >
         {keys.map(({ key, label, press }) => {
           const active = key === props.activeKey;
@@ -68,9 +83,13 @@ export function TerminalKeys<T extends Key>(props: {
               radius={active ? 12 : 16}
               pressedRadius={active ? 16 : 10}
               disabled={props.disabled}
-              hitSlop={{ top: 4, bottom: 4 }}
+              hitSlop={{ top: 4, bottom: 4, left: GAP / 2, right: GAP / 2 }}
               onPress={press}
-              contentStyle={{ minHeight: 42, minWidth: 48, paddingHorizontal: 12 }}
+              contentStyle={{
+                minHeight: 42,
+                minWidth: terminalKeyWidth(row),
+                paddingHorizontal: 6,
+              }}
             >
               <PhoneText
                 size={14.5}

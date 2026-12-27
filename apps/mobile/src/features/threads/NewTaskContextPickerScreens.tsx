@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { SectionTitle } from "../../components/phone/PhoneRow";
 import { ListRows } from "../../components/ui/ListSection";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
@@ -68,6 +69,7 @@ function EnvironmentPickerRow(props: {
   onTogglePinned: () => void;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
@@ -153,7 +155,7 @@ function EnvironmentPickerRow(props: {
           {state.retryAt ? (
             <Text className="text-sm text-foreground-muted">
               <T>
-                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>
+                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString(locale)}</Var>
               </T>
             </Text>
           ) : null}
