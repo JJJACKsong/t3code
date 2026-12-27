@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 type MockView = {
   testID?: string;
+  accessibilityLabel?: string;
   children?: ReactNode;
   onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void;
 };
@@ -131,7 +132,11 @@ vi.mock("react-native", () => ({
     createElement("input", { "data-testid": props.testID as string | undefined }),
   View: (props: MockView) => {
     if (props.testID && props.onLayout) mocks.sections.set(props.testID, props);
-    return createElement("div", { "data-testid": props.testID }, props.children);
+    return createElement(
+      "div",
+      { "data-testid": props.testID, "aria-label": props.accessibilityLabel },
+      props.children,
+    );
   },
 }));
 
@@ -1608,6 +1613,146 @@ describe("TaskboardScreen", () => {
       await mounted.unmount();
     },
   );
+
+  it("identifies the capsule as a task and matches screen reader labels on Android phones", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    mocks.phone = true;
+    using _phone = {
+      [Symbol.dispose]: () => {
+        mocks.phone = false;
+      },
+    };
+
+    const longTitle = "Refactor narrow screen taskboard capsule status copy and truncation";
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({
+        tasks: [
+          sampleTask({
+            id: 205,
+            status: "doing",
+            title: longTitle,
+            currentThreadId: "thread-205",
+            prUrl: "",
+            closeCommit: "",
+          }),
+        ],
+      }),
+    );
+    mocks.runAtomCommand.mockResolvedValue({ _tag: "Success", value: {} });
+
+    const mounted = renderWithRegistry(() => (
+      <ThreadTaskboardCapsule
+        environmentId={EnvironmentId.make("env-1")}
+        threadId={ThreadId.make("thread-205")}
+        threadTitle="Android capsule thread"
+      />
+    ));
+    await mounted.render();
+
+    const openBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-capsule-open"]',
+    )!;
+    expect(openBtn.textContent).toContain("Task #205");
+    expect(openBtn.textContent).toContain("In progress");
+    expect(openBtn.textContent).toContain(longTitle);
+    expect(openBtn.getAttribute("aria-label")).toBe(`Open task #205, ${longTitle}, In progress`);
+
+    const completeBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-capsule-close"]',
+    )!;
+    expect(completeBtn.textContent).toContain("Complete task");
+    expect(completeBtn.getAttribute("aria-label")).toBe("Complete task #205");
+
+    await act(async () => {
+      completeBtn.click();
+    });
+
+    const header = mounted.host.querySelector('[data-testid="sheet-header"]')!;
+    expect(header.textContent).toContain("Complete task");
+    expect(header.textContent).toContain(`Task #205 · ${longTitle}`);
+
+    const confirmBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-close-confirm"] button',
+    )!;
+    expect(confirmBtn.textContent).toBe("Complete task");
+    expect(confirmBtn.disabled).toBe(true);
+
+    const summaryInput = mounted.host.querySelector<HTMLInputElement>(
+      '[data-testid="thread-taskboard-close-summary"]',
+    )!;
+    await act(async () => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      valueSetter.call(summaryInput, "   ");
+      summaryInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(confirmBtn.disabled).toBe(true);
+
+    await act(async () => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      valueSetter.call(summaryInput, "Clarified task capsule copy");
+      summaryInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(confirmBtn.disabled).toBe(false);
+    await act(async () => {
+      confirmBtn.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      { label: "taskboard:close" },
+      expect.objectContaining({
+        environmentId: "env-1",
+        input: expect.objectContaining({
+          id: 205,
+          summary: "Clarified task capsule copy",
+        }),
+      }),
+      expect.anything(),
+    );
+    await mounted.unmount();
+
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({
+        tasks: [
+          sampleTask({
+            id: 205,
+            status: "done",
+            title: longTitle,
+            closedThreadId: "thread-205",
+          }),
+        ],
+      }),
+    );
+    const doneMounted = renderWithRegistry(() => (
+      <ThreadTaskboardCapsule
+        environmentId={EnvironmentId.make("env-1")}
+        threadId={ThreadId.make("thread-205")}
+        threadTitle="Android capsule thread"
+      />
+    ));
+    await doneMounted.render();
+
+    const doneOpenBtn = doneMounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-capsule-open"]',
+    )!;
+    expect(doneOpenBtn.textContent).toContain("Task #205");
+    expect(doneOpenBtn.getAttribute("aria-label")).toBe(`Open task #205, ${longTitle}, Completed`);
+    expect(
+      doneMounted.host.querySelector('[data-testid="thread-taskboard-capsule-close"]'),
+    ).toBeNull();
+    const doneBadge = doneMounted.host.querySelector(
+      '[data-testid="thread-taskboard-capsule-done"]',
+    )!;
+    expect(doneBadge.textContent).toContain("Completed");
+    expect(doneBadge.getAttribute("aria-label")).toBe("Task #205 completed");
+    await doneMounted.unmount();
+  });
 
   it("keeps RefreshControl idle on live direct subscriptions and settles manual refreshes reliably", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
