@@ -20,19 +20,40 @@ import {
 } from "../../../state/returned-files";
 import { useComposerDraft } from "../../../state/use-composer-drafts";
 import { homeSendStatesAtom } from "../../home/phone/homeRequests";
-import { aimAtConversation, type AskTarget } from "./messageTarget";
+import {
+  aimAtConversation,
+  targetNotice,
+  type AskTarget,
+  type MessageTarget,
+} from "./messageTarget";
 
-/** Says over the message box whom its words go to, for as long as that is not the conversation. */
+/** What sending does to the request the box speaks to, on one line that names it. */
+export function useTargetLine(ask: AskTarget | null): string | null {
+  const gt = useGT();
+  if (ask === null) return null;
+  const oneLine = (text: string) => text.trim().replace(/\s+/g, " ");
+  if (ask.question) return gt`Answer to: ${{ question: oneLine(ask.question.question) }}`;
+  const approval = ask.request.kind === "approval" ? ask.request.approval : null;
+  const asked = approval?.detail ?? approval?.reason;
+  return asked
+    ? gt`Sending it turns this down: ${{ request: oneLine(asked) }}`
+    : gt`Sending it turns the request down`;
+}
+
+/** Says over the message box whom its words go to, where that is not the conversation. */
 export function AskTargetChip(props: {
   readonly thread: ScopedThreadRef;
-  readonly ask: AskTarget | null;
+  readonly target: MessageTarget;
 }) {
   const gt = useGT();
-  const { ask, thread } = props;
+  const { thread } = props;
+  const { ask } = props.target;
   const threadKey = scopedThreadKey(thread.environmentId, thread.threadId);
   const returned = useAtomValue(returnedRepliesAtom).has(threadKey);
   const draft = useComposerDraft(threadKey);
   const written = draft.text !== "" || draft.attachments.length > 0;
+  const line = useTargetLine(ask);
+  const replyDraft = useComposerDraft(ask?.draftKey ?? threadKey);
   const left = useAtomValue(waitingFileCountAtom(threadKey));
   const sending = useAtomValue(homeSendStatesAtom).get(ask?.request.key ?? "") === "sending";
   if (ask === null) {
@@ -75,8 +96,23 @@ export function AskTargetChip(props: {
       </>
     );
   }
+  const notice = targetNotice(
+    props.target,
+    sending || replyDraft.text !== "" || replyDraft.attachments.length > 0,
+  );
+  if (notice === "none") return null;
   const { request, question } = ask;
   const approval = request.kind === "approval" ? request.approval : null;
+  if (notice === "line") {
+    return (
+      <Chip
+        line
+        text={sending ? gt`Sending…` : (line ?? "")}
+        closeLabel={gt`Write an ordinary message instead`}
+        onClose={sending ? null : () => aimAtConversation(thread)}
+      />
+    );
+  }
   return (
     <Chip
       text={
@@ -95,6 +131,7 @@ export function AskTargetChip(props: {
 
 function Chip(props: {
   readonly text: string;
+  readonly line?: boolean;
   readonly detail?: string | null;
   readonly closeLabel: string;
   readonly onClose: (() => void) | null;
@@ -115,7 +152,12 @@ function Chip(props: {
       }}
     >
       <View accessible accessibilityLiveRegion="polite" style={{ flex: 1, paddingVertical: 7 }}>
-        <PhoneText size={13} weight="semibold" numberOfLines={3} color={colors.onAccent}>
+        <PhoneText
+          size={13}
+          weight="semibold"
+          numberOfLines={props.line ? 1 : 3}
+          color={colors.onAccent}
+        >
           {props.text}
         </PhoneText>
         {props.detail ? (

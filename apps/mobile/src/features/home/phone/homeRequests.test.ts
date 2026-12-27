@@ -533,6 +533,7 @@ async function boot() {
       await pick("library");
     },
     shows: () => registry.get(box),
+    notice: (written: boolean) => target.targetNotice(registry.get(box), written),
     /** Types into the box as it was shown, which may be older than what waits by now. */
     write(text: string, { ask } = registry.get(box)) {
       target.holdTarget(ref, ask);
@@ -1307,6 +1308,27 @@ describe("the message box", () => {
     app.chat.write("w");
     change((thread) => asks(thread, "q0", "user_input", { minute: 6 }));
     expect([app.chat.speaksTo(), app.chat.text()]).toEqual(["q1 q", "w"]);
+  });
+
+  it("explains in full only what the user pressed on a card", async () => {
+    const notice = (written: boolean) => app.chat.notice(written);
+    await open((thread) => asks(thread, "a1", "command"));
+    expect([app.chat.speaksTo(), notice(false), notice(true)]).toEqual(["a1", "none", "line"]);
+    app.chat.write("w");
+    expect(notice(true)).toBe("line");
+    app.chat.say("a1");
+    expect(notice(false)).toBe("full");
+    app.chat.write("words");
+    expect(notice(true)).toBe("full");
+    app.chat.close();
+    expect(notice(false)).toBe("none");
+  });
+
+  it("knows when more than one request waits for its turn", async () => {
+    await open((thread) => asks(thread, "a1", "command"));
+    expect(app.chat.shows().several).toBe(false);
+    change((thread) => asks(thread, "a2", "command", { minute: 9 }));
+    expect(app.chat.shows().several).toBe(true);
   });
 
   it("holds the first letter to what the user saw it go to, whatever waits by then", async () => {

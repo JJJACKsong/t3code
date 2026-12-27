@@ -258,7 +258,7 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ThreadAskContext } from "./phone/PhonePlanCard";
 import { threadAskEntry } from "./phone/askEntry";
-import { AskTargetChip } from "./phone/AskTargetChip";
+import { AskTargetChip, useTargetLine } from "./phone/AskTargetChip";
 import {
   aimAtConversation,
   aimAtRequest,
@@ -1470,14 +1470,17 @@ function ThreadDetailBody(
       { openQuestionCount: props.activePendingUserInput === null ? 0 : 1 },
       messages,
     ) !== null;
+  const targetLine = useTargetLine(ask);
   const askPlaceholder =
     askEntry === null
       ? null
       : ask === null
         ? gt({ context: "placeholder of a conversation's message box" })`Go on`
-        : ask.question
-          ? gt`Type your answer`
-          : gt`Say what to do instead, and this will not run`;
+        : targetLine !== null && props.messageTarget?.several
+          ? targetLine
+          : ask.question
+            ? gt`Type your answer`
+            : gt`Say what to do instead, and this will not run`;
   const replyProblem = useReplyProblem();
   const [usageLimitsPanel, setUsageLimitsPanel] = useState<{
     readonly key: string;
@@ -2843,8 +2846,8 @@ function ThreadDetailBody(
                         redirectsApproval={redirectsApproval || ask !== null}
                         wordsOnly={wordsOnly}
                         targetChip={
-                          askEntry && props.queuedRunEdit === null ? (
-                            <AskTargetChip thread={askEntry} ask={ask} />
+                          askEntry && props.messageTarget && props.queuedRunEdit === null ? (
+                            <AskTargetChip thread={askEntry} target={props.messageTarget} />
                           ) : null
                         }
                         settingsDraftKey={props.settingsDraftKey ?? undefined}

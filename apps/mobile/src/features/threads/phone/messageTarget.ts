@@ -39,11 +39,25 @@ export interface MessageTarget {
   readonly ask: AskTarget | null;
   /** Something the box could answer waits, so an ordinary message is not taken for an answer. */
   readonly waits: boolean;
+  /** The user pressed the button on the card, rather than finding the box aimed at it. */
+  readonly pressed: boolean;
+  /** Another request waits as well, so which one the box answers has to be said. */
+  readonly several: boolean;
 }
+
+/**
+ * How much to say over the box about whom it speaks to. Blank, the box says so itself, so only
+ * words in it need a line, and the button on the card needs what it does in full.
+ */
+export const targetNotice = (
+  { ask, pressed }: MessageTarget,
+  written: boolean,
+): "none" | "line" | "full" =>
+  ask === null ? "none" : pressed ? "full" : written ? "line" : "none";
 
 /** What the user aimed the box at. Holds until something is sent. */
 type Choice =
-  | { readonly ask: string; readonly draftKey: string }
+  | { readonly ask: string; readonly draftKey: string; readonly pressed: boolean }
   /** An ordinary message, whatever these ask. */
   | { readonly over: ReadonlyArray<string> };
 
@@ -83,26 +97,33 @@ const targetAtoms = Atom.family((key: string) => {
     const open = get(requests).get(threadKey)?.requests ?? [];
     const asked = open.filter(isAnsweredHere);
     const waits = asked.length > 0;
+    const states = get(homeSendStatesAtom);
+    const several = asked.filter((request) => nextAsk([request], states)).length > 1;
     const drafts = get(composerDraftsAtom);
     const choice = get(choicesAtom).get(threadKey);
     if (choice && "ask" in choice) {
       const chosen = asked.find((request) => request.key === choice.ask);
-      if (chosen) return { ask: targetIn(chosen, get(questionStepAtom(chosen.key))), waits };
+      if (chosen) {
+        const ask = targetIn(chosen, get(questionStepAtom(chosen.key)));
+        return { ask, waits, pressed: ask !== null && choice.pressed, several };
+      }
       // Words left over from it are on their way to the ordinary message.
-      if (!isBlank(drafts[choice.draftKey])) return { ask: null, waits };
+      if (!isBlank(drafts[choice.draftKey])) return { ask: null, waits, pressed: false, several };
     }
     if (!isBlank(drafts[threadKey]) || get(composerContextImportsAtom)[threadKey]) {
-      return { ask: null, waits };
+      return { ask: null, waits, pressed: false, several };
     }
     const over = choice && "over" in choice ? choice.over : [];
-    const next = nextAsk(open, get(homeSendStatesAtom), over);
+    const next = nextAsk(open, states, over);
     const ask =
       next && isAnsweredHere(next) ? targetIn(next, get(questionStepAtom(next.key))) : null;
-    return { ask, waits };
+    return { ask, waits, pressed: false, several };
   }).pipe(
     Atom.withEquality<MessageTarget>(
       (a, b) =>
         a.waits === b.waits &&
+        a.pressed === b.pressed &&
+        a.several === b.several &&
         a.ask?.request === b.ask?.request &&
         a.ask?.draftKey === b.ask?.draftKey,
     ),
@@ -130,7 +151,11 @@ export function aimAtRequest(
   request: AskedInWords,
   questionId: string | null,
 ): void {
-  choose(thread, { ask: request.key, draftKey: openTypedReply(request, questionId) });
+  choose(thread, {
+    ask: request.key,
+    draftKey: openTypedReply(request, questionId),
+    pressed: true,
+  });
 }
 
 /** Aims the message box at an ordinary message, past everything that waits now. */
@@ -149,7 +174,7 @@ export function holdTarget(thread: ScopedThreadRef, ask: AskTarget | null): void
   const held = appAtomRegistry.get(choicesAtom).get(threadKey);
   if (ask) {
     if (!held || !("ask" in held) || held.draftKey !== ask.draftKey)
-      choose(thread, { ask: ask.request.key, draftKey: ask.draftKey });
+      choose(thread, { ask: ask.request.key, draftKey: ask.draftKey, pressed: false });
   } else if (appAtomRegistry.get(messageTargetAtom(thread)).waits) {
     aimAtConversation(thread);
   }

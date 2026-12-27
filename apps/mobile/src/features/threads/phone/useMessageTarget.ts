@@ -8,7 +8,12 @@ import { watchHomeReplies } from "../../home/phone/homeReplySettlement";
 import { useGlobalVoiceInput } from "../../voice-input/VoiceInputProvider";
 import { messageTargetAtom, type MessageTarget } from "./messageTarget";
 
-const NO_TARGET = Atom.make<MessageTarget>({ ask: null, waits: false });
+const NO_TARGET = Atom.make<MessageTarget>({
+  ask: null,
+  waits: false,
+  pressed: false,
+  several: false,
+});
 
 /** What the message box of a conversation speaks to. Never a request where `thread` is null. */
 export function useMessageTarget(thread: ScopedThreadRef | null): MessageTarget {
@@ -22,5 +27,5 @@ export function useMessageTarget(thread: ScopedThreadRef | null): MessageTarget 
     thread !== null &&
     voice.isBusy &&
     voice.ownerKey === scopedThreadKey(thread.environmentId, thread.threadId);
-  return dictates && target.ask !== null ? { ...target, ask: null } : target;
+  return dictates && target.ask !== null ? { ...target, ask: null, pressed: false } : target;
 }
