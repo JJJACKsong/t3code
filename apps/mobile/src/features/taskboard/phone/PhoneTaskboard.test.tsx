@@ -115,7 +115,12 @@ vi.mock("../../../state/taskboard", async () => {
 });
 
 import type { TaskboardParams } from "../taskboard-mobile";
+import { useBoardVisit } from "../boardVisit";
 import { PhoneTaskboardScreen } from "./PhoneTaskboardScreen";
+
+function Board(params: TaskboardParams) {
+  return <PhoneTaskboardScreen {...params} {...useBoardVisit()} />;
+}
 
 function mountBoard(params: TaskboardParams) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -123,7 +128,7 @@ function mountBoard(params: TaskboardParams) {
   mocks.create.mockClear();
   const page = document.createElement("div");
   const root = createRoot(page);
-  const show = () => act(() => root.render(<PhoneTaskboardScreen {...params} />));
+  const show = () => act(() => root.render(<Board {...params} />));
   show();
   const find = (label: string) =>
     [...page.querySelectorAll("button")].find((button) => button.textContent === label);

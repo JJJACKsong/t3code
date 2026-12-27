@@ -10,14 +10,8 @@ import { PhoneTextArea } from "../../../components/phone/PhoneTextArea";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { SheetAction, SheetError, SheetTitle } from "../../../components/phone/SheetAction";
 import { SheetScroll } from "../../../components/phone/SheetList";
+import type { NewTaskDraft } from "../boardVisit";
 import type { newTaskTarget } from "../taskboard-mobile";
-
-export interface NewTaskDraft {
-  readonly line: string;
-  /** The machine it is for, which only the user changes. */
-  readonly board: TaskboardEnvironmentOption | null;
-  readonly repo: string;
-}
 
 /** Writes a task down for later. The page keeps the draft, so closing the sheet loses nothing. */
 export function NewTaskSheet(props: {

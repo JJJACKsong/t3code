@@ -89,6 +89,9 @@ const mocks = vi.hoisted(() => ({
   goBack: vi.fn(),
   openScratch: vi.fn(),
   dialogAlert: vi.fn(),
+  phone: false,
+  slot: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+  nothing: () => null,
 }));
 
 vi.mock("react-native", () => ({
@@ -185,6 +188,7 @@ vi.mock("react-native-gesture-handler", () => {
 });
 
 vi.mock("react-native-reanimated", () => ({
+  LayoutAnimationConfig: mocks.slot,
   default: {
     View: (props: { testID?: string; children?: ReactNode }) =>
       createElement("div", { "data-testid": props.testID }, props.children),
@@ -443,8 +447,55 @@ vi.mock("../../state/entities", () => ({
 }));
 
 vi.mock("../../components/phone/PhoneChip", () => ({ PhoneChip: () => null }));
-vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
-vi.mock("./phone/PhoneTaskboardScreen", () => ({ PhoneTaskboardScreen: () => null }));
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => mocks.phone }));
+vi.mock("../../components/phone/OfflineBar", () => ({
+  OfflineBar: mocks.nothing,
+  OfflinePage: mocks.nothing,
+  TroubleBar: mocks.nothing,
+}));
+vi.mock("../../components/phone/PhoneIconButton", () => ({ PhoneIconButton: mocks.nothing }));
+vi.mock("../../components/phone/PhoneSheetWindow", () => ({
+  PhoneSheetWindow: (props: { open: boolean; children?: ReactNode }) =>
+    props.open ? mocks.slot(props) : null,
+}));
+vi.mock("../../components/phone/PhoneText", () => ({ PhoneText: mocks.slot }));
+vi.mock("../../components/phone/PhoneTextArea", () => ({
+  PhoneTextArea: (props: { value: string }) =>
+    createElement("output", { "data-testid": "phone-new-task" }, props.value),
+}));
+vi.mock("../../components/phone/SheetAction", () => ({
+  SheetAction: mocks.nothing,
+  SheetError: mocks.nothing,
+  SheetTitle: mocks.nothing,
+}));
+vi.mock("../../components/phone/SheetList", () => ({ SheetScroll: mocks.slot }));
+vi.mock("../../components/phone/phoneTheme", () => ({ usePhoneColors: () => ({}) }));
+vi.mock("../../components/ui/Toast", () => ({ Toast: mocks.nothing }));
+vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
+vi.mock("../home/phone/EnvironmentPager", () => ({ EnvironmentPager: mocks.slot }));
+vi.mock("../home/phone/EnvironmentStrip", () => ({ EnvironmentStrip: mocks.nothing }));
+vi.mock("../home/phone/PhoneHeader", () => ({
+  PhoneHeader: (props: { search: { query: string } }) =>
+    createElement("output", { "data-testid": "phone-search" }, props.search.query),
+}));
+vi.mock("../home/phone/useHeldWhileTouched", () => ({
+  useHeldWhileTouched: (value: unknown) => ({ value }),
+}));
+vi.mock("../settings/settings-navigation", () => ({ openSettings: () => {} }));
+vi.mock("./phone/TaskSections", () => ({ TaskSections: mocks.nothing }));
+vi.mock("./phone/useMarkDone", () => ({ useMarkDone: () => ({ notice: null }) }));
+vi.mock("./phone/useTaskPlace", () => ({ useTaskPlace: () => () => "" }));
+vi.mock("../../state/environments", () => ({
+  useEnvironments: () => ({
+    isReady: true,
+    environments: [
+      { environmentId: "env-1", label: "Mac Studio", connection: { phase: "connected" } },
+    ],
+  }),
+}));
+vi.mock("../../state/shell", () => ({
+  environmentShell: { stateValueAtom: () => Atom.make({ status: "live" }) },
+}));
 vi.mock("../../state/projects", () => ({
   projectEnvironment: { openScratch: { label: "openScratch" } },
 }));
@@ -1015,6 +1066,62 @@ describe("TaskboardScreen", () => {
     await act(async () => setInputValue(note(), "First note and a second"));
     await act(async () => arrive({ _tag: "Success" }));
     expect(note().value).toBe("and a second");
+    await mounted.unmount();
+  });
+
+  it("keeps what was typed when the phone is folded open and shut", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = {
+      [Symbol.dispose]: () => {
+        mocks.phone = false;
+        vi.unstubAllGlobals();
+      },
+    };
+    mocks.phone = true;
+    mocks.snapshotResult = AsyncResult.success(sampleSnapshot());
+    mocks.detailQuery.data = { task: sampleTask(), events: [], links: [] };
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={{ key: "board", name: "Taskboard", params: { taskId: 101 } } as never}
+      />
+    ));
+    await mounted.render();
+    const find = (id: string) => mounted.host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const type = (id: string, text: string) =>
+      act(async () => setInputValue(find(id) as HTMLInputElement, text));
+    const typed = (id: string) => (find(id) as HTMLInputElement | null)?.value;
+    const fold = async (phone: boolean) => {
+      mocks.phone = phone;
+      await mounted.render();
+    };
+
+    await type("taskboard-detail-title-input", "Half a new title");
+    await type("taskboard-append-message-input", "Half a note");
+    await act(async () => find("segment-commit")!.click());
+    await fold(false);
+    expect(typed("taskboard-detail-title-input")).toBe("Half a new title");
+    expect(typed("taskboard-append-message-input")).toBe("Half a note");
+    await type("taskboard-append-sha-input", "abc12");
+    await fold(true);
+    expect(typed("taskboard-append-sha-input")).toBe("abc12");
+
+    // Closed on purpose, it is gone, and the task the page came for stays closed.
+    await act(async () =>
+      [...mounted.host.querySelectorAll("button")]
+        .find((button) => button.textContent === "Close")!
+        .click(),
+    );
+    await fold(false);
+    expect(find("taskboard-detail-modal")).toBeNull();
+
+    await act(async () =>
+      mounted.host.querySelector<HTMLElement>('[data-testid="taskboard-fab"] button')!.click(),
+    );
+    await type("taskboard-quick-entry-input", "Water the plants");
+    await type("appbar-search", "plants");
+    await fold(true);
+    expect(find("phone-new-task")?.textContent).toBe("Water the plants");
+    expect(find("phone-search")?.textContent).toBe("plants");
     await mounted.unmount();
   });
 

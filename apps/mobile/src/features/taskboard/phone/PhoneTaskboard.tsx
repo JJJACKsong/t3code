@@ -37,6 +37,13 @@ import { EnvironmentStrip, type StripEnvironment } from "../../home/phone/Enviro
 import { PhoneHeader } from "../../home/phone/PhoneHeader";
 import { useHeldWhileTouched } from "../../home/phone/useHeldWhileTouched";
 import {
+  newTaskDraftAtom,
+  useForgetTaskEdits,
+  visitedTask,
+  type BoardVisit,
+  type BoardVisitProps,
+} from "../boardVisit";
+import {
   askedTaskBoard,
   computeActiveRepoCounts,
   mergeTaskboards,
@@ -48,7 +55,7 @@ import {
 import { TaskboardDetailModal } from "../TaskboardDetailModal";
 import { useCreateTask } from "../useCreateTask";
 import { useTaskThreads } from "../useTaskThreads";
-import { NewTaskSheet, type NewTaskDraft } from "./NewTaskSheet";
+import { NewTaskSheet } from "./NewTaskSheet";
 import { TaskSections, type TaskFolds } from "./TaskSections";
 import { useMarkDone } from "./useMarkDone";
 import { useTaskboards, type Taskboard } from "./useTaskboards";
@@ -60,7 +67,7 @@ const viewAtom = Atom.make<{ readonly repo: string; readonly folds: TaskFolds }>
   folds: { parked: false, done: false },
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile-taskboard:phone-view"));
 
-export interface PhoneTaskboardProps {
+export interface PhoneTaskboardProps extends BoardVisitProps {
   /** The user's own machines, and the one chosen among them; null for all of them. */
   readonly environments: ReadonlyArray<StripEnvironment>;
   readonly environmentId: EnvironmentId | null;
@@ -107,8 +114,12 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   };
 
   const [view, setView] = useAtom(viewAtom);
-  const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
+  const { visit, onVisit } = props;
+  const { query } = visit;
+  const [askedTask, setAskedTask] = useState<BoardVisit["task"]>(null);
+  const openTask = visit.arrived ? visit.task : askedTask;
+  const setQuery = (query: string) => onVisit({ query });
+  const [searching, setSearching] = useState(query !== "");
   const searchInput = useRef<TextInputInstance>(null);
   const closeSearch = () => {
     setQuery("");
@@ -153,25 +164,26 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
 
   const actions = useTaskThreads();
   const creation = useCreateTask();
-  const [writing, setWriting] = useState(false);
+  const setWriting = (writing: boolean) => onVisit({ writing });
   const [dropped, setDropped] = useState(false);
-  const [draft, setDraft] = useState<NewTaskDraft>({ line: "", board: null, repo: "" });
-  const [openTask, setOpenTask] = useState<{
-    readonly environmentId: EnvironmentId;
-    readonly taskId: number;
-    readonly closing?: boolean;
-  } | null>(null);
+  const [draft, setDraft] = useAtom(newTaskDraftAtom);
+  const forgetEdits = useForgetTaskEdits();
+  const showTask = (board: TaskboardEnvironmentOption, taskId: number, closing = false) =>
+    onVisit({ arrived: true, task: { ...visitedTask(board, taskId), closing } });
+  const closeTask = () => {
+    forgetEdits();
+    onVisit({ arrived: true, task: null });
+  };
   const { dismissNotice, isDone, notice, toggle, undo } = useMarkDone({
     latest: taskOf,
-    onClose: ({ board, task }) =>
-      setOpenTask({ environmentId: board.environmentId, taskId: task.id, closing: true }),
+    onClose: ({ board, task }) => showTask(board, task.id, true),
   });
-  const [asked, setAsked] = useState(props.asked ?? null);
+  const [asked, setAsked] = useState((!visit.arrived && props.asked) || null);
   const [missing, setMissing] = useState<number | null>(null);
   const askedBoard = asked ? askedTaskBoard(reached, asked.environmentId)?.board : undefined;
   if (asked !== null && (askedBoard || isSettled)) {
     setAsked(null);
-    if (askedBoard) setOpenTask({ environmentId: askedBoard.environmentId, taskId: asked.taskId });
+    if (askedBoard) setAskedTask(visitedTask(askedBoard, asked.taskId));
     else setMissing(asked.taskId);
   }
   const detail = openTask
@@ -293,7 +305,13 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
               <View style={{ marginHorizontal: -16 }}>
                 <TroubleBar
                   text={gt`Task #${{ id: missing }} is on a machine that is not connected to this phone, so it can't be shown.`}
-                  action={{ label: gt`OK`, onPress: () => setMissing(null) }}
+                  action={{
+                    label: gt`OK`,
+                    onPress: () => {
+                      setMissing(null);
+                      onVisit({ arrived: true });
+                    },
+                  }}
                 />
               </View>
             ) : null}
@@ -333,8 +351,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
                   rowProps={(row) => {
                     const thread = threads.get(row.task.currentThreadId.trim());
                     const { board, task } = row;
-                    const open = () =>
-                      setOpenTask({ environmentId: row.board.environmentId, taskId: row.task.id });
+                    const open = () => showTask(board, task.id);
                     return {
                       place: placeOf(row),
                       done: isDone(row),
@@ -376,7 +393,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
         </View>
       ) : null}
       <NewTaskSheet
-        open={writing}
+        open={visit.writing}
         draft={shownDraft}
         boards={writable}
         target={target}
@@ -404,15 +421,13 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
           permissions={resolveMobileTaskboardPermissions(detail.board)}
           nowMs={nowMs}
           launchingTaskId={actions.launching?.taskId ?? null}
-          onClose={() => setOpenTask(null)}
-          onOpenTask={(taskId) =>
-            setOpenTask({ environmentId: detail.board.environmentId, taskId })
-          }
+          onClose={closeTask}
+          onOpenTask={(taskId) => showTask(detail.board, taskId)}
           onLaunch={(task, events, links) =>
-            void actions.launch(detail.board, task, { events, links }, () => setOpenTask(null))
+            void actions.launch(detail.board, task, { events, links }, closeTask)
           }
           onNavigateThread={(threadId, environment) => {
-            setOpenTask(null);
+            closeTask();
             actions.open(detail.board, threadId, environment);
           }}
         />

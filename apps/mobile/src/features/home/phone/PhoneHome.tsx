@@ -25,6 +25,7 @@ import { WorkspaceTabsContext } from "../../layout/workspace/WorkspaceTabsContex
 import { useSelectWorkspaceDetail } from "../../layout/workspace/useSelectWorkspaceDetail";
 import type { WorkspaceDetail } from "../../layout/workspace/workspace-detail-selection";
 import { openSettings } from "../../settings/settings-navigation";
+import { useBoardVisit } from "../../taskboard/boardVisit";
 import { PhoneTaskboard } from "../../taskboard/phone/PhoneTaskboard";
 import { useThreadListShelfPreferences } from "../../threads/use-thread-list-shelf-preferences";
 import { useHomeRouteVisible } from "../home-route-visibility";
@@ -99,6 +100,7 @@ export function PhoneHome() {
   const [reply, setReply] = useState<ReplyTarget | null>(null);
   const [fullText, setFullText] = useState<FullText | null>(null);
   const [task, setTask] = useState<QuickTask | null>(null);
+  const board = useBoardVisit();
   const [launchedKey, setLaunchedKey] = useState<string | null>(null);
   const [noticeClearance, setNoticeClearance] = useState(0);
   const searchInput = useRef<TextInputInstance>(null);
@@ -185,6 +187,7 @@ export function PhoneHome() {
   const showPage = (name: Page["name"]) => {
     if (name === page.name) return;
     if (searchOpen) closeSearch();
+    board.onVisit({ query: "" });
     rowOpenRef.current = null;
     const position = (candidate: Page["name"]) =>
       candidate === "folders" ? PHONE_TABS.length : PHONE_TABS.indexOf(candidate);
@@ -283,6 +286,7 @@ export function PhoneHome() {
         >
           {page.name === "tasks" ? (
             <PhoneTaskboard
+              {...board}
               environments={machines}
               environmentId={environmentId}
               attentionEnvironmentIds={overview.attentionEnvironmentIds}

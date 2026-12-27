@@ -10,7 +10,7 @@ import {
   type RoomTimelineItem,
 } from "@t3tools/client-runtime/room-inbox";
 import { RoomChatComposer } from "./RoomChatComposer";
-import { RoomInboxSheet } from "./RoomInboxSheet";
+import { RoomInboxSheet, type HandoffDraft } from "./RoomInboxSheet";
 import { requestThreadRunJump } from "../threads/threadMessageJump";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
@@ -162,6 +162,11 @@ function RoomChat(params: Params) {
   const active = useAppActive();
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const [info, setInfo] = useState(false);
+  const [handoff, setHandoff] = useState<HandoffDraft | null>(null);
+  const closeInfo = () => {
+    setInfo(false);
+    setHandoff(null);
+  };
   const approvals = useRoomApprovals(detail?.pendingRequests ?? []);
   const [picker, setPicker] = useState(false);
   const [item, setItem] = useState<RoomTimelineItem | null>(null);
@@ -393,11 +398,13 @@ function RoomChat(params: Params) {
         <>
           <RoomMoreSheet
             open={info}
+            handoff={handoff}
+            onHandoff={setHandoff}
             environmentId={host}
             detail={detail}
             archivedRoom={query.data?.archivedRoom ?? null}
             blocked={!canManage || !online || unavailable}
-            onClose={() => setInfo(false)}
+            onClose={closeInfo}
             onOpenThread={openThread}
             onShowWaiting={() => setShowWaiting((n) => n + 1)}
           />
@@ -410,10 +417,12 @@ function RoomChat(params: Params) {
       ) : info ? (
         <RoomInboxSheet
           {...page.info}
+          handoff={handoff}
+          onHandoff={setHandoff}
           environmentId={host}
           detail={detail}
           archivedRoom={query.data?.archivedRoom ?? null}
-          onClose={() => setInfo(false)}
+          onClose={closeInfo}
           onOpenThread={openThread}
           blocked={!canManage || !online || unavailable}
         />

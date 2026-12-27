@@ -22,7 +22,7 @@ import { SheetList, SheetScroll, type SheetListRow } from "../../../components/p
 import * as Dialog from "../../../components/ui/Dialog";
 import { SearchField } from "../../../components/ui/SearchField";
 import { roomsEnvironment } from "../../../state/rooms";
-import { formatEntryKindLabel } from "../RoomInboxSheet";
+import { formatEntryKindLabel, type HandoffDraft } from "../RoomInboxSheet";
 import { formatWatermarkBadge, sortSeatsForOwner } from "../roomInboxModel";
 import { useAddSeat, useSeatWords } from "../RoomSeats";
 import { useRoomActions } from "../useRoomActions";
@@ -35,6 +35,8 @@ type Page =
 const MORE: Page = { kind: "more" };
 
 interface RoomMoreProps {
+  readonly handoff: HandoffDraft | null;
+  readonly onHandoff: (draft: HandoffDraft | null) => void;
   readonly environmentId: EnvironmentId;
   readonly detail: ProjectRoomSnapshot | null;
   readonly archivedRoom: ProjectRoomSummary | null;
@@ -48,7 +50,9 @@ interface RoomMoreProps {
 /** Everything a room offers besides talking, behind one button. */
 export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean }) {
   const gt = useGT();
-  const [page, setPage] = useState<Page>(MORE);
+  const [page, setPage] = useState<Page>(
+    props.handoff ? { kind: "handoff", seat: props.handoff.seat } : MORE,
+  );
   const back: Page | null =
     page.kind === "more"
       ? null
@@ -65,7 +69,14 @@ export function RoomMoreSheet(props: RoomMoreProps & { readonly open: boolean })
       closesKeyboard
       label={gt`This group`}
       onClose={props.onClose}
-      {...(back ? { onBack: () => setPage(back) } : {})}
+      {...(back
+        ? {
+            onBack: () => {
+              props.onHandoff(null);
+              setPage(back);
+            },
+          }
+        : {})}
       onClosed={() => setPage(MORE)}
     >
       <RoomMore {...props} page={page} onPage={setPage} />
@@ -352,7 +363,10 @@ function Member(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
               props.actions.isArchived ||
               seat.environmentStatus === "offline",
             opens: true,
-            onPress: () => props.onPage({ kind: "handoff", seat }),
+            onPress: () => {
+              props.onHandoff({ seat, mode: "handoff", note: "" });
+              props.onPage({ kind: "handoff", seat });
+            },
           },
         ]}
       />
@@ -363,8 +377,8 @@ function Member(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
 function Handoff(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
   const gt = useGT();
   const { actions, seat } = props;
-  const [mode, setMode] = useState<"handoff" | "clean">("handoff");
-  const [note, setNote] = useState("");
+  const { mode, note } = props.handoff ?? { mode: "handoff", note: "" };
+  const change = (next: Partial<HandoffDraft>) => props.onHandoff({ seat, mode, note, ...next });
   return (
     <>
       <SheetTitle>{gt`Hand off ${{ name: seat.name || seat.handle }}`}</SheetTitle>
@@ -375,13 +389,13 @@ function Handoff(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
               key: "handoff",
               title: gt`Handoff card`,
               selected: mode === "handoff",
-              onPress: () => setMode("handoff"),
+              onPress: () => change({ mode: "handoff" }),
             },
             {
               key: "clean",
               title: gt`Clean start`,
               selected: mode === "clean",
-              onPress: () => setMode("clean"),
+              onPress: () => change({ mode: "clean" }),
             },
           ]}
         />
@@ -390,7 +404,7 @@ function Handoff(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
         value={note}
         placeholder={gt`Optional handoff note`}
         accessibilityLabel={gt`Optional handoff note`}
-        onChangeText={setNote}
+        onChangeText={(note) => change({ note })}
       />
       <SheetAction
         label={gt`Confirm handoff`}

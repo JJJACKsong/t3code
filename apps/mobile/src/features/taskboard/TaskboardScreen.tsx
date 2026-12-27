@@ -71,6 +71,13 @@ import {
   type TaskboardSectionKey,
   type TaskboardParams,
 } from "./taskboard-mobile";
+import {
+  isVisitedBoard,
+  useBoardVisit,
+  useForgetTaskEdits,
+  visitedTask,
+  type BoardVisitProps,
+} from "./boardVisit";
 import { useCreateTask } from "./useCreateTask";
 import { useTaskThreads } from "./useTaskThreads";
 
@@ -81,14 +88,19 @@ const EMPTY_DIRECT_SNAPSHOT_ATOM = Atom.make(AsyncResult.initial<TaskboardSnapsh
 );
 
 export function TaskboardScreen({ route }: StaticScreenProps<TaskboardParams | undefined>) {
+  const board = useBoardVisit();
   return useAndroidPhone() ? (
-    <PhoneTaskboardScreen {...route.params} />
+    <PhoneTaskboardScreen {...route.params} {...board} />
   ) : (
-    <WideTaskboard params={route.params} />
+    <WideTaskboard params={route.params} {...board} />
   );
 }
 
-function WideTaskboard({ params }: { readonly params: TaskboardParams | undefined }) {
+function WideTaskboard({
+  params,
+  visit,
+  onVisit,
+}: BoardVisitProps & { readonly params: TaskboardParams | undefined }) {
   const gt = useGT();
   const resolve = useMessages();
   const navigation = useNavigation();
@@ -105,8 +117,8 @@ function WideTaskboard({ params }: { readonly params: TaskboardParams | undefine
 
   const [selectedEnv, setSelectedEnv] = useState<{
     readonly env: string;
-    readonly via?: string;
-  } | null>(null);
+    readonly via?: string | undefined;
+  } | null>(visit.task && { env: visit.task.environmentId, via: visit.task.via });
   const [pinnedTarget, setPinnedTarget] = useState<TaskboardEnvironmentOption | null>(null);
 
   const requestedEnv = selectedEnv?.env ?? params?.targetEnvironmentId ?? params?.environmentId;
@@ -226,9 +238,12 @@ function WideTaskboard({ params }: { readonly params: TaskboardParams | undefine
 
   const [activeFilter, setActiveFilter] = useState<TaskboardFilterTab>("all");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchText, setSearchText] = useState("");
+  const searchText = visit.query;
+  const setSearchText = (query: string) => onVisit({ query });
   const [repoFilter, setRepoFilter] = useState("");
-  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const createModalOpen = visit.writing;
+  const setCreateModalOpen = (writing: boolean) => onVisit({ writing });
+  const forgetEdits = useForgetTaskEdits();
   const [collapsedSections, setCollapsedSections] = useState<Record<TaskboardSectionKey, boolean>>({
     attention: false,
     doing: false,
@@ -236,11 +251,6 @@ function WideTaskboard({ params }: { readonly params: TaskboardParams | undefine
     parked: true,
   });
 
-  const [detailSelection, setDetailSelection] = useState<{
-    readonly envKey: string;
-    readonly taskId: number;
-  } | null>(null);
-  const [initialTaskConsumed, setInitialTaskConsumed] = useState(false);
   const [doneModalEnvKey, setDoneModalEnvKey] = useState<string | null>(null);
 
   const routeRequestedEnv = params?.targetEnvironmentId ?? params?.environmentId;
@@ -253,24 +263,21 @@ function WideTaskboard({ params }: { readonly params: TaskboardParams | undefine
           (activeTarget.kind === "peer" && activeTarget.hostEnvironmentId === routeRequestedVia))));
 
   const routeTaskId =
-    !initialTaskConsumed &&
-    routeEnvMatches &&
-    activeEnvKey.length > 0 &&
-    params?.taskId !== undefined
+    !visit.arrived && routeEnvMatches && activeEnvKey.length > 0 && params?.taskId !== undefined
       ? params.taskId
       : null;
   const detailTaskId =
-    detailSelection?.envKey === activeEnvKey ? detailSelection.taskId : routeTaskId;
+    visit.task !== null && activeTarget !== null && isVisitedBoard(activeTarget, visit.task)
+      ? visit.task.taskId
+      : routeTaskId;
   const doneModalOpen = activeEnvKey.length > 0 && doneModalEnvKey === activeEnvKey;
 
   const openDetailModal = (taskId: number) => {
-    if (!activeEnvKey) return;
-    setInitialTaskConsumed(true);
-    setDetailSelection({ envKey: activeEnvKey, taskId });
+    if (activeTarget) onVisit({ arrived: true, task: visitedTask(activeTarget, taskId) });
   };
   const closeDetailModal = () => {
-    setInitialTaskConsumed(true);
-    setDetailSelection(null);
+    forgetEdits();
+    onVisit({ arrived: true, task: null });
   };
 
   const selectEnvironmentOption = (option: TaskboardEnvironmentOption) => {
@@ -283,10 +290,8 @@ function WideTaskboard({ params }: { readonly params: TaskboardParams | undefine
       env: option.environmentId,
       ...(option.kind === "peer" ? { via: option.hostEnvironmentId } : {}),
     });
-    setInitialTaskConsumed(true);
+    onVisit({ arrived: true, task: null, writing: false });
     setRepoFilter("");
-    setCreateModalOpen(false);
-    setDetailSelection(null);
     setDoneModalEnvKey(null);
   };
 

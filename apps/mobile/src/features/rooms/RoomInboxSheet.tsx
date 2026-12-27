@@ -138,7 +138,16 @@ function SeatRow(props: {
   );
 }
 
+/** A handoff being filled in. The room keeps it, so unfolding the phone does not lose the note. */
+export interface HandoffDraft {
+  readonly seat: ProjectRoomSeatView;
+  readonly mode: "handoff" | "clean";
+  readonly note: string;
+}
+
 export function RoomInboxSheet(props: {
+  readonly handoff: HandoffDraft | null;
+  readonly onHandoff: (draft: HandoffDraft | null) => void;
   readonly visible: boolean;
   approvals: ReturnType<typeof useRoomApprovals>;
   readonly environmentId: EnvironmentId;
@@ -156,9 +165,7 @@ export function RoomInboxSheet(props: {
   const [adding, setAdding] = useState(false);
   const actions = useRoomActions(props);
   const { busy, isArchived, isPaused, room: activeRoom, summaryCards, unreadCount } = actions;
-  const [handoffTarget, setHandoffTarget] = useState<ProjectRoomSeatView | null>(null);
-  const [handoffNote, setHandoffNote] = useState("");
-  const [handoffMode, setHandoffMode] = useState<"handoff" | "clean">("handoff");
+  const { handoff, onHandoff } = props;
 
   const detail = props.detail;
   const { approvals } = props;
@@ -172,11 +179,8 @@ export function RoomInboxSheet(props: {
     props.onOpenThread(target);
   };
 
-  const confirmHandoff = async (seat: ProjectRoomSeatView) => {
-    if (!(await actions.handOff(seat.seatId, handoffMode, handoffNote))) return;
-    setHandoffTarget(null);
-    setHandoffNote("");
-    setHandoffMode("handoff");
+  const confirmHandoff = async ({ seat, mode, note }: HandoffDraft) => {
+    if (await actions.handOff(seat.seatId, mode, note)) onHandoff(null);
   };
 
   return (
@@ -284,10 +288,10 @@ export function RoomInboxSheet(props: {
                   </View>
                 ) : null}
 
-                {detail !== null && handoffTarget !== null ? (
+                {detail !== null && handoff !== null ? (
                   <View className="gap-2 rounded-xl border border-warning-border bg-warning p-3">
                     <AppText className="text-sm font-t3-semibold text-foreground">
-                      {`${gt`Hand off`} @${handoffTarget.name || handoffTarget.handle}`}
+                      {`${gt`Hand off`} @${handoff.seat.name || handoff.seat.handle}`}
                     </AppText>
                     <AppText className="text-xs text-foreground-muted">
                       {gt`Start a fresh context on the same seat thread while keeping role, branch, and permissions.`}
@@ -295,10 +299,10 @@ export function RoomInboxSheet(props: {
                     <View className="flex-row items-center gap-2">
                       <Pressable
                         accessibilityRole="button"
-                        onPress={() => setHandoffMode("handoff")}
+                        onPress={() => onHandoff({ ...handoff, mode: "handoff" })}
                         className={cn(
                           "rounded-full border px-3 py-1 active:opacity-80",
-                          handoffMode === "handoff"
+                          handoff.mode === "handoff"
                             ? "border-primary bg-primary/10"
                             : "border-border-subtle bg-card",
                         )}
@@ -309,10 +313,10 @@ export function RoomInboxSheet(props: {
                       </Pressable>
                       <Pressable
                         accessibilityRole="button"
-                        onPress={() => setHandoffMode("clean")}
+                        onPress={() => onHandoff({ ...handoff, mode: "clean" })}
                         className={cn(
                           "rounded-full border px-3 py-1 active:opacity-80",
-                          handoffMode === "clean"
+                          handoff.mode === "clean"
                             ? "border-primary bg-primary/10"
                             : "border-border-subtle bg-card",
                         )}
@@ -323,8 +327,8 @@ export function RoomInboxSheet(props: {
                       </Pressable>
                     </View>
                     <TextInput
-                      value={handoffNote}
-                      onChangeText={setHandoffNote}
+                      value={handoff.note}
+                      onChangeText={(note) => onHandoff({ ...handoff, note })}
                       placeholder={gt`Optional handoff note`}
                       className="rounded-lg border border-border-subtle bg-card px-3 py-2 text-sm text-foreground"
                       multiline
@@ -333,7 +337,7 @@ export function RoomInboxSheet(props: {
                       <Pressable
                         accessibilityRole="button"
                         disabled={busy}
-                        onPress={() => void confirmHandoff(handoffTarget)}
+                        onPress={() => void confirmHandoff(handoff)}
                         className="rounded-full bg-primary px-3 py-1.5 active:opacity-80"
                       >
                         <AppText className="text-xs font-t3-semibold text-primary-foreground">
@@ -342,10 +346,7 @@ export function RoomInboxSheet(props: {
                       </Pressable>
                       <Pressable
                         accessibilityRole="button"
-                        onPress={() => {
-                          setHandoffTarget(null);
-                          setHandoffNote("");
-                        }}
+                        onPress={() => onHandoff(null)}
                         className="rounded-full border border-border-subtle bg-card px-3 py-1.5 active:opacity-80"
                       >
                         <AppText className="text-xs font-t3-medium text-foreground">
@@ -401,11 +402,7 @@ export function RoomInboxSheet(props: {
                         seat={seat}
                         isBusy={busy}
                         onOpenThread={runOpenThread}
-                        onRequestHandoff={(target) => {
-                          setHandoffTarget(target);
-                          setHandoffNote("");
-                          setHandoffMode("handoff");
-                        }}
+                        onRequestHandoff={(seat) => onHandoff({ seat, mode: "handoff", note: "" })}
                       />
                     ))}
                   </View>
