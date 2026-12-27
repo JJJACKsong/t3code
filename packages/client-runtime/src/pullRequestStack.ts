@@ -32,6 +32,24 @@ export function pullRequestStackMergeScope(stack: PullRequestStack, number: numb
   return { position: position + 1, layers, heads, blocker };
 }
 
+/**
+ * The branches a layer may go into while the stack is the one shown: the open layer below it, or
+ * the base of the stack. A layer that merged in between is still named until the host moves it on.
+ */
+export function pullRequestStackLayerBases(
+  stack: PullRequestStack,
+  number: number,
+): ReadonlyArray<string> {
+  const bases: Array<string> = [];
+  const position = stack.layers.findIndex((layer) => layer.number === number);
+  for (let index = position - 1; index >= 0; index -= 1) {
+    const below = stack.layers[index]!;
+    bases.push(below.headBranch);
+    if (below.state !== "merged") return bases;
+  }
+  return [...bases, stack.base];
+}
+
 /** Saved membership supplies navigation while offline, never revisions for a merge. */
 export function savedPullRequestStack(
   links: readonly ThreadPullRequestLink[],

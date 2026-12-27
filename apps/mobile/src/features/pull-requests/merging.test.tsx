@@ -494,6 +494,31 @@ it.each([
   expect(says()).toContain(words);
 });
 
+it("offers no way to merge while the latest commit is not known, and says why", async () => {
+  await draw({
+    ...ready,
+    headSha: undefined,
+    checks: [{ name: "test", status: "failure" }],
+  } as never);
+  expect(page.querySelector("#page #merge-anyway")).toBeNull();
+  expect(pageSays()).toContain("Its latest commit could not be read");
+});
+
+it("does not offer to merge a stack whose layers go into other branches than it showed", async () => {
+  await draw(ready, true);
+  machine.below = { ...ready, number: LAYER_BELOW, headSha: "x", baseBranch: "release" };
+  await press("page");
+  machine.below = { ...machine.below, baseBranch: "main" };
+  change({ baseBranch: "release" });
+  await press("page");
+  await wait(UNDO_MS);
+  expect(mocks.dialogs).toEqual([
+    expect.stringContaining("The stack changed"),
+    expect.stringContaining("The stack changed"),
+  ]);
+  expect(machine.sent).toEqual([]);
+});
+
 it("does not offer to merge a stack that moved or cannot be read", async () => {
   await draw(ready, true);
   machine.below = { ...ready, number: LAYER_BELOW, headSha: "y" };

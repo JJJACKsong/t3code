@@ -11,6 +11,9 @@ import { pullRequestChecksSummary } from "./pullRequestStatus";
 export type MergeSubject = PullRequestActionSubject &
   Pick<PullRequestDetail, "provider" | "checks" | "headSha" | "mergeQueue" | "reviewDecision">;
 
+/** Without the commit to name, a newer one could be merged unseen. */
+export const UNKNOWN_COMMIT = msg("Its latest commit could not be read, so it can't be merged.");
+
 interface Connection {
   readonly connected: boolean;
   readonly canWrite: boolean;
@@ -65,8 +68,7 @@ export function mergeProblems(
       : []),
     ...checks,
     ...(review ? [problem(review.accessibleLabel)] : []),
-    // Without the commit to name, a newer one could be merged unseen.
-    ...(pr.headSha === undefined ? [problem(resolve(msg("Open it to merge")))] : []),
+    ...(pr.headSha === undefined ? [problem(resolve(UNKNOWN_COMMIT))] : []),
   ];
 }
 

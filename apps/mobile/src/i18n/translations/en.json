@@ -5867,6 +5867,7 @@
   "a4eda188f4f06e36": "Load more pull requests",
   "247651a96f65337f": [{ "i": 1, "v": "v" }, " isn't installed on ", { "i": 2, "v": "v" }, ", so requests here use your own GitHub login and its lower rate limit."],
   "09ac9dd6becaf880": ["Install on ", { "i": 1, "v": "v" }],
+  "a93b41b9e8c4373c": "Its latest commit could not be read, so it can't be merged.",
   "5aa187b2d1749681": "It merges by itself once it is ready.",
   "972e1593e926a362": "Open it to merge",
   "795640a018faf6cb": "its current state could not be read",

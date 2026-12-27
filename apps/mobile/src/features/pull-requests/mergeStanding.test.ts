@@ -36,7 +36,12 @@ describe("mergeLacks", () => {
     ["held-back runs", { workflowApprovalsRequired: 1 }, online, "Checks need attention"],
     ["asked-for changes", { reviewDecision: "changes-requested" }, online, "Changes requested"],
     ["a missing review", { reviewDecision: "review-required" }, online, "Review required"],
-    ["an unnamed commit", { headSha: undefined }, online, "Open it to merge"],
+    [
+      "an unnamed commit",
+      { headSha: undefined },
+      online,
+      "Its latest commit could not be read, so it can't be merged.",
+    ],
   ] as const)("names %s", (_name, change, connection, text) => {
     expect(mergeLacks({ ...ready, ...change } as MergeSubject, connection)).toBe(text);
   });

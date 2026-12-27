@@ -6349,6 +6349,7 @@
   "a4eda188f4f06e36": "Cargar más pull requests",
   "247651a96f65337f": [{ "i": 1, "v": "v" }, " no está instalado en ", { "i": 2, "v": "v" }, ", así que las solicitudes de aquí usan tu propio inicio de sesión de GitHub y su límite de solicitudes, que es menor."],
   "09ac9dd6becaf880": ["Instalar en ", { "i": 1, "v": "v" }],
+  "a93b41b9e8c4373c": "No se pudo leer el último commit, así que no se puede fusionar.",
   "5aa187b2d1749681": "Se fusiona sola en cuanto esté lista.",
   "972e1593e926a362": "Ábrela para fusionar",
   "795640a018faf6cb": "no se pudo leer su estado actual",

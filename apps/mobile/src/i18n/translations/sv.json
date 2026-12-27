@@ -6119,6 +6119,7 @@
   "a4eda188f4f06e36": "Läs in fler pull requests",
   "247651a96f65337f": [{ "i": 1, "v": "v" }, " är inte installerad på ", { "i": 2, "v": "v" }, ", så begäranden här använder din egen GitHub-inloggning och dess lägre gräns."],
   "09ac9dd6becaf880": ["Installera på ", { "i": 1, "v": "v" }],
+  "a93b41b9e8c4373c": "Den senaste commiten kunde inte läsas, så det går inte att slå ihop.",
   "5aa187b2d1749681": "Sammanfogas av sig själv när den är klar.",
   "972e1593e926a362": "Öppna för att sammanfoga",
   "795640a018faf6cb": "det aktuella läget kunde inte läsas",

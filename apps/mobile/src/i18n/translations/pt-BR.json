@@ -6313,6 +6313,7 @@
   "a4eda188f4f06e36": "Carregar mais pull requests",
   "247651a96f65337f": [{ "i": 1, "v": "v" }, " não está instalado em ", { "i": 2, "v": "v" }, ", então as requisições aqui usam seu próprio login do GitHub e o limite de requisições menor dele."],
   "09ac9dd6becaf880": ["Instalar em ", { "i": 1, "v": "v" }],
+  "a93b41b9e8c4373c": "Não foi possível ler o commit mais recente, então não dá para mesclar.",
   "5aa187b2d1749681": "É mesclado sozinho assim que estiver pronto.",
   "972e1593e926a362": "Abra para mesclar",
   "795640a018faf6cb": "não foi possível ler o estado atual",

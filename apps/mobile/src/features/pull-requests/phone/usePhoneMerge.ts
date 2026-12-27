@@ -1,11 +1,12 @@
 import { useNavigation } from "@react-navigation/native";
+import { pullRequestStackLayerBases } from "@t3tools/client-runtime/pull-request-stack";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 
 import * as Dialog from "../../../components/ui/Dialog";
 import { holdMerge, mergeNow } from "../mergeHold";
-import { mergeProblems } from "../mergeStanding";
+import { mergeProblems, UNKNOWN_COMMIT } from "../mergeStanding";
 import { pinnedMerge, readPullRequestAnew } from "../pinnedMerge";
 import { useSharedMerge } from "../useMergeWithUndo";
 import type { PullRequestParams } from "../usePullRequestDiff";
@@ -34,7 +35,9 @@ export function usePhoneMerge(props: {
     ...new Set(mergeProblems(shown, permissions, m).map(({ text }) => text)),
   ];
   const problems = problemsOf(pr);
-  const canMerge = merge.canMerge && merge.status === null && shared.stage === null && !reading;
+  const reason = merge.reason ?? (pr.headSha === undefined ? m(UNKNOWN_COMMIT) : null);
+  const canMerge =
+    merge.canMerge && reason === null && merge.status === null && shared.stage === null && !reading;
 
   const pinned = (shown: PullRequestDetail, below: ReadonlyArray<PullRequestDetail>) =>
     method === undefined
@@ -64,12 +67,18 @@ export function usePhoneMerge(props: {
         onPress: () => confirmed && mergeNow(confirmed),
       },
     ]);
-  const askForStack = async (heads: NonNullable<typeof scope>["heads"]) => {
+  const askForStack = async (
+    shownStack: NonNullable<typeof stack.stack>,
+    heads: NonNullable<typeof scope>["heads"],
+  ) => {
     setReading(true);
     const read = await Promise.all(
       heads.map(async ({ number, headSha }) => ({
         number,
         headSha,
+        // The page names the branch of its own pull request, the stack those of the layers below.
+        bases:
+          number === pr.number ? [pr.baseBranch] : pullRequestStackLayerBases(shownStack, number),
         now: await readPullRequestAnew(params, number),
       })),
     );
@@ -86,7 +95,8 @@ export function usePhoneMerge(props: {
     const shown = read.flatMap(({ now }) => (now === null ? [] : [now]));
     const top = shown.at(-1);
     const moved = read.filter(
-      ({ headSha, now }) => now?.headSha !== headSha || now.state !== "open",
+      ({ headSha, bases, now }) =>
+        now?.headSha !== headSha || now.state !== "open" || !bases.includes(now.baseBranch),
     );
     if (top === undefined || top.headSha !== pr.headSha || moved.length > 0) {
       stack.refresh();
@@ -111,8 +121,8 @@ export function usePhoneMerge(props: {
   };
   const press = () => {
     if (!canMerge) return;
-    if (scope && layers > 1) {
-      void askForStack(scope.heads);
+    if (stack.stack && scope && layers > 1) {
+      void askForStack(stack.stack, scope.heads);
       return;
     }
     const single = pinned(pr, []);
@@ -120,5 +130,5 @@ export function usePhoneMerge(props: {
       ask(gt`It is not ready yet: ${{ problems: problems.join(", ") }}.`, false, single);
     else if (single) holdMerge(single);
   };
-  return { ...merge, ...shared, canMerge, layers, problems, reading, press };
+  return { ...merge, ...shared, reason, canMerge, layers, problems, reading, press };
 }

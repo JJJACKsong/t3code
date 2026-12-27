@@ -6794,6 +6794,7 @@
   "a4eda188f4f06e36": "Wczytaj więcej pull requestów",
   "247651a96f65337f": [{ "i": 1, "v": "v" }, " nie jest zainstalowane na ", { "i": 2, "v": "v" }, ", więc żądania tutaj używają Twojego loginu GitHub i jego niższego limitu zapytań."],
   "09ac9dd6becaf880": ["Zainstaluj na ", { "i": 1, "v": "v" }],
+  "a93b41b9e8c4373c": "Nie udało się odczytać najnowszego commita, więc nie można scalić.",
   "5aa187b2d1749681": "Scali się sam, gdy będzie gotowy.",
   "972e1593e926a362": "Otwórz, aby scalić",
   "795640a018faf6cb": "nie udało się odczytać obecnego stanu",

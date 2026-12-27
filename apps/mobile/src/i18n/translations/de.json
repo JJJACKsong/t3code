@@ -6491,6 +6491,7 @@
   "a4eda188f4f06e36": "Weitere Pull Requests laden",
   "247651a96f65337f": [{ "i": 1, "v": "v" }, " ist auf ", { "i": 2, "v": "v" }, " nicht installiert, daher verwenden Anfragen hier deine eigene GitHub-Anmeldung und deren niedrigeres Ratenlimit."],
   "09ac9dd6becaf880": ["Auf ", { "i": 1, "v": "v" }, " installieren"],
+  "a93b41b9e8c4373c": "Der neueste Commit konnte nicht gelesen werden, daher ist kein Merge möglich.",
   "5aa187b2d1749681": "Wird automatisch gemergt, sobald alles bereit ist.",
   "972e1593e926a362": "Zum Mergen öffnen",
   "795640a018faf6cb": "der aktuelle Stand konnte nicht gelesen werden",

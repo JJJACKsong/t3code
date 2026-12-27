@@ -6377,6 +6377,7 @@
   "a4eda188f4f06e36": "Charger plus de pull requests",
   "247651a96f65337f": [{ "i": 1, "v": "v" }, " n’est pas installée sur ", { "i": 2, "v": "v" }, ", les requêtes utilisent donc ici votre propre identifiant GitHub et sa limite de débit plus basse."],
   "09ac9dd6becaf880": ["Installer sur ", { "i": 1, "v": "v" }],
+  "a93b41b9e8c4373c": "Impossible de lire le dernier commit, la fusion ne peut donc pas se faire.",
   "5aa187b2d1749681": "Se fusionne toute seule dès qu’elle est prête.",
   "972e1593e926a362": "Ouvrir pour fusionner",
   "795640a018faf6cb": "son état actuel n’a pas pu être lu",
