@@ -11,7 +11,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { openCommandPalette } from "../commandPaletteBus";
+import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -20,7 +20,16 @@ import { useEnvironmentIdentities } from "../state/environments";
 import { useThreadTitle } from "../state/threadTitles";
 import { buildThreadRouteParams, isThreadRoutePathname } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
-import { moveTab, neighborTab, tabSignal } from "./threadTabs.logic";
+import { isTerminalFocused } from "../lib/terminalFocus";
+import { registerCommands } from "../shortcuts/dispatcher";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
+import {
+  moveTab,
+  neighborTab,
+  numberedTabCount,
+  tabSignal,
+  threadTabShortcut,
+} from "./threadTabs.logic";
 import "./threadTabs.css";
 
 const TabKeys = Schema.Array(Schema.String);
@@ -76,16 +85,68 @@ export function ThreadTabs() {
     }
     save((current) => current.filter((item) => item !== key));
   };
+  const onTabKey = useStableCallback((event: KeyboardEvent) => {
+    const action = threadTabShortcut(event);
+    const bar = strip.current;
+    if (!bar || (action === null && event.key !== "Alt")) return false;
+    if (
+      modalOpen ||
+      isTerminalFocused() ||
+      isCommandPaletteOpen() ||
+      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)
+    )
+      return false;
+    if (
+      event.key === "Alt" &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !event.isComposing
+    ) {
+      bar.dataset.numbered = "";
+      return false;
+    }
+    if (action === null) return false;
+    const key = action === "close" ? active : keys[action];
+    if (!key) return false;
+    const ref = parseScopedThreadKey(key);
+    if (!ref) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) {
+      if (action === "close") void close(key, ref);
+      else if (key !== active) void open(ref);
+    }
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture tab shortcuts before chat widgets, clearing held Alt on focus loss
+  useEffect(() => {
+    const unregister = registerCommands({}, { capture: true, onKeyDown: onTabKey });
+    const clear = () => {
+      if (strip.current) delete strip.current.dataset.numbered;
+    };
+    const release = (event: KeyboardEvent) => {
+      if (!event.altKey || event.key === "Alt") clear();
+    };
+    window.addEventListener("keyup", release, true);
+    window.addEventListener("blur", clear);
+    return () => {
+      unregister();
+      window.removeEventListener("keyup", release, true);
+      window.removeEventListener("blur", clear);
+    };
+  }, [onTabKey]);
   return (
     <nav className="thread-tabs" aria-label={gt`Threads`} inert={modalOpen}>
       <div className="thread-tabs-scroll" ref={strip}>
-        {keys.map((key) => {
+        {keys.map((key, index) => {
           const ref = parseScopedThreadKey(key);
           if (!ref) return null;
           return (
             <ThreadTab
               key={key}
               tabKey={key}
+              number={index < numberedTabCount ? index + 1 : undefined}
               threadRef={ref}
               active={key === active}
               environment={
@@ -120,6 +181,7 @@ export function ThreadTabs() {
 
 function ThreadTab({
   tabKey,
+  number,
   threadRef,
   active,
   environment,
@@ -129,6 +191,7 @@ function ThreadTab({
   drop,
 }: {
   tabKey: string;
+  number: number | undefined;
   threadRef: ScopedThreadRef;
   active: boolean;
   environment: string | undefined;
@@ -200,7 +263,8 @@ function ThreadTab({
         className="thread-tab-select"
         aria-current={active ? "page" : undefined}
         aria-label={label}
-        title={label}
+        aria-keyshortcuts={number ? "Alt+" + number : undefined}
+        title={number ? label + " · Alt+" + number : label}
         onClick={open}
       >
         {signal === "attention" ? (
@@ -220,7 +284,9 @@ function ThreadTab({
         type="button"
         className="thread-tab-close"
         aria-label={gt`Close` + " · " + title}
-        title={gt`Close`}
+        data-number={number}
+        aria-keyshortcuts={active ? "Control+w" : undefined}
+        title={active ? gt`Close` + " · Ctrl+W" : gt`Close`}
         onClick={close}
       >
         <XIcon size={13} />

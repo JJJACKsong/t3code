@@ -31,6 +31,23 @@ export function tabSignal(
   return "idle";
 }
 
+export const numberedTabCount = 9;
+
+export function threadTabShortcut(
+  event: Pick<
+    KeyboardEvent,
+    "altKey" | "ctrlKey" | "shiftKey" | "metaKey" | "key" | "code" | "isComposing" | "keyCode"
+  >,
+): number | "close" | null {
+  if (event.isComposing || event.keyCode === 229 || event.metaKey || event.shiftKey) return null;
+  if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === "w") return "close";
+  if (!event.altKey || event.ctrlKey) return null;
+  const digit =
+    /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1] ??
+    (/^[1-9]$/.test(event.key) ? event.key : null);
+  return digit ? Number(digit) - 1 : null;
+}
+
 export function moveTab(keys: readonly string[], from: string, to: string) {
   const start = keys.indexOf(from);
   const end = keys.indexOf(to);

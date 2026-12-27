@@ -153,3 +153,16 @@
     transition: none;
   }
 }
+
+.thread-tabs-scroll[data-numbered] .thread-tab-close[data-number] {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.thread-tabs-scroll[data-numbered] .thread-tab-close[data-number] svg {
+  display: none;
+}
+.thread-tabs-scroll[data-numbered] .thread-tab-close[data-number]::before {
+  content: attr(data-number);
+}
