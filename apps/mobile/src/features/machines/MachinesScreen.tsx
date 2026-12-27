@@ -151,7 +151,7 @@ function Action({ title, onPress }: { title: string; onPress: () => void }) {
       onPress={onPress}
       className="min-h-11 justify-center rounded-lg bg-card px-3 active:opacity-60"
     >
-      <Text className="text-sm font-t3-medium text-primary">{title}</Text>
+      <Text className="text-sm font-t3-medium text-link">{title}</Text>
     </Pressable>
   );
 }

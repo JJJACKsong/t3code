@@ -99,7 +99,7 @@ export function TaskboardTimeline(props: {
             phone ? "min-h-12 rounded-full" : "min-h-11 rounded-xl",
           )}
         >
-          <SymbolView name="chevron.up" size={12} tintColorClassName="accent-primary" />
+          <SymbolView name="chevron.up" size={12} tintColorClassName="accent-link" />
           <Text className="text-xs font-t3-medium text-primary-text">
             {gt`Load earlier activity`}
           </Text>
@@ -149,7 +149,7 @@ export function TaskboardTimeline(props: {
                 size={12}
                 tintColorClassName={
                   event.kind === "claim" || event.kind === "handoff"
-                    ? "accent-primary"
+                    ? "accent-link"
                     : event.kind === "park"
                       ? "accent-warning-foreground"
                       : event.kind === "close"
@@ -225,13 +225,13 @@ export function TaskboardTimeline(props: {
                         <SymbolView
                           name={PullRequestGlyph.pullRequest}
                           size={11}
-                          tintColorClassName="accent-primary"
+                          tintColorClassName="accent-link"
                         />
-                        <Text className="text-xs font-t3-medium text-primary">PR</Text>
+                        <Text className="text-xs font-t3-medium text-link">PR</Text>
                         <SymbolView
                           name="arrow.up.right"
                           size={11}
-                          tintColorClassName="accent-primary"
+                          tintColorClassName="accent-link"
                         />
                       </Pressable>
                     ) : (
@@ -253,7 +253,7 @@ export function TaskboardTimeline(props: {
                       )}
                     >
                       <Text
-                        className="max-w-[160px] text-xs font-t3-medium text-primary"
+                        className="max-w-[160px] text-xs font-t3-medium text-link"
                         numberOfLines={1}
                       >
                         {event.threadTitle.trim() ? event.threadTitle : gt`Open thread`}
@@ -261,7 +261,7 @@ export function TaskboardTimeline(props: {
                       <SymbolView
                         name="arrow.up.right"
                         size={11}
-                        tintColorClassName="accent-primary"
+                        tintColorClassName="accent-link"
                       />
                     </Pressable>
                   ) : null}

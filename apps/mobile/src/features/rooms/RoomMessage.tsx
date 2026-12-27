@@ -44,7 +44,7 @@ function Artifact(props: RoomArtifactProps) {
           )}
         </View>
       ) : null}
-      <AppText numberOfLines={2} className="text-sm text-primary">
+      <AppText numberOfLines={2} className="text-sm text-link">
         {name}
       </AppText>
     </Pressable>
@@ -154,7 +154,7 @@ export function RoomMessage(props: {
               <SymbolView
                 name={"taskId" in target ? "square.grid.2x2" : PullRequestGlyph.pullRequest}
                 size={16}
-                tintColorClassName="accent-primary"
+                tintColorClassName="accent-link"
               />
               <View className="min-w-0 flex-1">
                 <AppText className="text-xs text-foreground-muted">

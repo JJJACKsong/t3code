@@ -1693,9 +1693,7 @@ function EnvironmentTasks({
         <EnvironmentMachineSymbol
           kind={resolveEnvironmentMachineKind(environment.serverConfig)}
           size={16}
-          tintColorClassName={
-            Platform.OS === "android" ? "accent-primary" : "accent-foreground-muted"
-          }
+          tintColorClassName={Platform.OS === "android" ? "accent-link" : "accent-foreground-muted"}
         />
       }
     >

@@ -234,7 +234,7 @@ export function RoomInboxSheet(props: {
                           accessibilityRole="button"
                           onPress={() => setAdding(true)}
                         >
-                          <AppText className="py-2 text-primary">{gt`Add seat`}</AppText>
+                          <AppText className="py-2 text-link">{gt`Add seat`}</AppText>
                         </Pressable>
                       )
                     ) : null}
@@ -390,7 +390,7 @@ export function RoomInboxSheet(props: {
                           onPress={() => void actions.setPaused(!isPaused)}
                           hitSlop={6}
                         >
-                          <AppText className="text-xs font-t3-medium text-primary">
+                          <AppText className="text-xs font-t3-medium text-link">
                             {isPaused ? gt`Resume room` : gt`Pause room`}
                           </AppText>
                         </Pressable>
@@ -453,7 +453,7 @@ export function RoomInboxSheet(props: {
                           onPress={() => void actions.markRead()}
                           hitSlop={6}
                         >
-                          <AppText className="text-xs font-t3-medium text-primary">
+                          <AppText className="text-xs font-t3-medium text-link">
                             {`${gt`Mark all read`} (${unreadCount})`}
                           </AppText>
                         </Pressable>

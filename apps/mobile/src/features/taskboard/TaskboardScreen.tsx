@@ -679,7 +679,7 @@ function WideTaskboard({
               >
                 {effectiveRepoFilter}
               </Text>
-              <SymbolView name="xmark" size={11} tintColorClassName="accent-primary" />
+              <SymbolView name="xmark" size={11} tintColorClassName="accent-link" />
             </Pressable>
           ) : null}
         </ScrollView>

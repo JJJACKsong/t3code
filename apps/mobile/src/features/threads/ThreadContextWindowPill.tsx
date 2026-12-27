@@ -41,7 +41,7 @@ export function ThreadContextWindowPill(props: {
   const trackColor = resolvedColor(
     useResolveClassNames(phone ? "text-border" : "text-border-subtle"),
   );
-  const normalColor = resolvedColor(useResolveClassNames("text-primary"));
+  const normalColor = resolvedColor(useResolveClassNames("text-link"));
   const warningColor = resolvedColor(useResolveClassNames("text-warning-foreground"));
   const errorColor = resolvedColor(useResolveClassNames("text-danger-foreground"));
   const progressColor =

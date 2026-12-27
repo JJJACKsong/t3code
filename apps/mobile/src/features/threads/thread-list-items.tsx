@@ -2848,7 +2848,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           <>
             {props.inProjectRoom ? (
               <Text
-                className="max-w-[120px] rounded bg-primary/10 px-1 py-px text-3xs font-t3-medium text-primary"
+                className="max-w-[120px] rounded bg-primary/10 px-1 py-px text-3xs font-t3-medium text-link"
                 numberOfLines={1}
               >
                 {props.roomTitle ?? gt`Room`}

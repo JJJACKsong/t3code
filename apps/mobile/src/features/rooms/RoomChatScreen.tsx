@@ -278,7 +278,7 @@ function RoomChat(params: Params) {
               onPress={() => openThread(lead)}
               className="px-2 py-2 active:opacity-60"
             >
-              <AppText className="font-t3-medium text-primary">{gt`Process`}</AppText>
+              <AppText className="font-t3-medium text-link">{gt`Process`}</AppText>
             </Pressable>
           ) : null
         }

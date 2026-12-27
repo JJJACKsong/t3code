@@ -468,7 +468,7 @@ export function RoomChatComposer(props: {
                 onPress={openPicker}
                 className="min-h-11 flex-1 justify-center"
               >
-                <AppText numberOfLines={1} className="text-primary">
+                <AppText numberOfLines={1} className="text-link">
                   {gt`Send to ${{ name: label }}`} ▾
                 </AppText>
               </Pressable>
@@ -529,7 +529,7 @@ export function RoomChatComposer(props: {
                   onPress={() => close(() => choose(s))}
                 >
                   <SeatIdentity seat={s} hasAttachments={attachments} />
-                  {s === target ? <AppText className="text-primary">✓</AppText> : null}
+                  {s === target ? <AppText className="text-link">✓</AppText> : null}
                 </Pressable>
               ))
             ) : (
@@ -547,7 +547,7 @@ export function RoomChatComposer(props: {
                       })
                     }
                   >
-                    <AppText className="text-base text-primary">{gt`Reply`}</AppText>
+                    <AppText className="text-base text-link">{gt`Reply`}</AppText>
                     <AppText className="text-foreground-muted">{replyTo.detail}</AppText>
                   </Pressable>
                 ) : null}
@@ -556,7 +556,7 @@ export function RoomChatComposer(props: {
                 ) : null}
                 {process ? (
                   <Pressable accessibilityRole="button" onPress={() => close(process.run)}>
-                    <AppText className="text-base text-primary">{gt`View process`}</AppText>
+                    <AppText className="text-base text-link">{gt`View process`}</AppText>
                     <AppText className="text-foreground-muted">{process.detail}</AppText>
                   </Pressable>
                 ) : null}

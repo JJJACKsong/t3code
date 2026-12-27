@@ -78,7 +78,7 @@ function PlainChip(props: ChipProps) {
       <ChipGlass
         isInteractive
         colorScheme={props.colorScheme}
-        tintColorClassName={props.selected ? "accent-primary" : undefined}
+        tintColorClassName={props.selected ? "accent-link" : undefined}
         className={layout}
       >
         {content}

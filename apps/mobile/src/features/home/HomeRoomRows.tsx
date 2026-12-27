@@ -311,7 +311,7 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
               onPress={() => props.onOpenSeat(card.lead)}
               className="-my-2.5 px-2 py-2.5 active:opacity-60"
             >
-              <AppText className="text-xs font-t3-medium text-primary">{chatLabel}</AppText>
+              <AppText className="text-xs font-t3-medium text-link">{chatLabel}</AppText>
             </Pressable>
             {seatCount > 1 ? (
               <Pressable

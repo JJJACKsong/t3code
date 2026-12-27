@@ -161,7 +161,7 @@ export function SettingsEnvironmentsRouteScreen() {
             className="mb-4 min-h-11 justify-center rounded-xl bg-card px-4"
             onPress={machineLoad}
           >
-            <Text className="font-t3-medium text-primary">{gt`Machine load`}</Text>
+            <Text className="font-t3-medium text-link">{gt`Machine load`}</Text>
           </Pressable>
         )}
         {pinnedEnvironments.length > 0 ? (

@@ -439,7 +439,7 @@ function Timeline(
               {view.unread === item.seq ? (
                 <View className="my-3 flex-row items-center gap-2">
                   <View className="h-px flex-1 bg-primary" />
-                  <AppText className="text-xs font-t3-medium text-primary">{gt`New messages below`}</AppText>
+                  <AppText className="text-xs font-t3-medium text-link">{gt`New messages below`}</AppText>
                   <View className="h-px flex-1 bg-primary" />
                 </View>
               ) : null}

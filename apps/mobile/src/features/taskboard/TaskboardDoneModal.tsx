@@ -196,9 +196,9 @@ export function TaskboardDoneModal(props: {
                             <SymbolView
                               name={PullRequestGlyph.pullRequest}
                               size={11}
-                              tintColorClassName="accent-primary"
+                              tintColorClassName="accent-link"
                             />
-                            <Text className="text-xs font-t3-medium text-primary">PR</Text>
+                            <Text className="text-xs font-t3-medium text-link">PR</Text>
                           </View>
                         ) : null}
                         {closedTime ? (

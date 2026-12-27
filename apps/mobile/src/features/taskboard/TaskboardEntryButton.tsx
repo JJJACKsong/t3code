@@ -62,7 +62,7 @@ export function TaskboardEntryButton(props: {
         )}
       >
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
-          <SymbolView name="square.grid.2x2" size={16} tintColorClassName="accent-primary" />
+          <SymbolView name="square.grid.2x2" size={16} tintColorClassName="accent-link" />
           <Text textRole="footnote" numberOfLines={1} className="font-t3-medium text-foreground">
             {gt({ context: "mobile navigation entry button" })`Taskboard`}
           </Text>

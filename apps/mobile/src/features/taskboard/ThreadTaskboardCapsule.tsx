@@ -272,8 +272,8 @@ function ThreadTaskboardCapsuleContent(props: {
                 phone ? "min-h-9 px-3.5" : "px-2.5 py-1",
               )}
             >
-              <SymbolView name="checkmark" size={12} tintColorClassName="accent-primary" />
-              <Text className="text-xs font-t3-medium text-primary">{gt`Close`}</Text>
+              <SymbolView name="checkmark" size={12} tintColorClassName="accent-link" />
+              <Text className="text-xs font-t3-medium text-link">{gt`Close`}</Text>
             </Pressable>
           ) : (
             <View className="flex-row items-center gap-1">

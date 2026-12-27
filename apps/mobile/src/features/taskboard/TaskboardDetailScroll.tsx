@@ -126,7 +126,7 @@ export function TaskboardDetailScroll(props: {
           )}
           onPress={() => jump("timeline", true)}
         >
-          <SymbolView name="arrow.down.circle" size={20} tintColorClassName="accent-primary" />
+          <SymbolView name="arrow.down.circle" size={20} tintColorClassName="accent-link" />
         </Pressable>
       ) : null}
     </>

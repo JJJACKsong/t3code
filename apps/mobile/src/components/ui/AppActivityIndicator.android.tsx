@@ -17,7 +17,7 @@ function AndroidActivityIndicator({
   style,
   ...viewProps
 }: ActivityIndicatorProps) {
-  const { color: primaryColor } = useResolveClassNames("text-primary");
+  const { color: primaryColor } = useResolveClassNames("text-link");
   // Most waits on a phone end sooner; drawing nothing for them avoids a flash.
   const settled = useSettledWait(useAndroidPhone() ? 300 : 0);
   const diameter = typeof size === "number" ? size : size === "large" ? 48 : 20;

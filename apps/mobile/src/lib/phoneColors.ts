@@ -147,6 +147,8 @@ export function phoneThemeVariables(
     "--color-secondary": raised,
     "--color-secondary-foreground": text,
     "--color-secondary-border": raised,
+    // The primary color of some themes is made to be a button, too close to the page to be read.
+    "--color-link": colors.primaryText,
     "--color-danger-foreground": danger,
     "--color-warning-foreground": themeColorWithContrast(
       flattenThemeColor(theme["--color-warning-foreground"], surface),
