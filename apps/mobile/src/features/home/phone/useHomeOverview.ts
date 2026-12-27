@@ -1,13 +1,15 @@
 import {
   homeEnvironmentLink,
   projectHomeOverview,
+  threadNeedsUser,
   type HomeEnvironment,
 } from "@t3tools/client-runtime/home-overview";
-import { projectRoomCards } from "@t3tools/client-runtime/room-inbox";
+import { archivedRoomThreadKeys, projectRoomCards } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
+import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { openableRoomsAtom } from "../../../state/rooms";
 import { environmentShell } from "../../../state/shell";
 import { searchThreadShellsAtom, unconfirmedEnvironmentAtom } from "../../../state/threads";
@@ -51,10 +53,21 @@ const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
 
 /** What waits, runs and finished, from the live rows of every machine. */
 export function useHomeOverview(visible: boolean, environmentId: EnvironmentId | null) {
-  const threads = useLaunchingThreads(useAtomValueWhileVisible(searchThreadShellsAtom, visible));
+  const allThreads = useLaunchingThreads(useAtomValueWhileVisible(searchThreadShellsAtom, visible));
   const roomsByEnvironment = useAtomValueWhileVisible(openableRoomsAtom, visible);
   const environments = useAtomValueWhileVisible(homeEnvironmentsAtom, visible);
-  const now = useThreadListNow(threads);
+  const now = useThreadListNow(allThreads);
+  // An archived room is out of sight with its members, except for one that needs an answer.
+  const threads = useMemo(() => {
+    const archived = archivedRoomThreadKeys(roomsByEnvironment);
+    return archived.size === 0
+      ? allThreads
+      : allThreads.filter(
+          (thread) =>
+            !archived.has(scopedThreadKey(thread.environmentId, thread.id)) ||
+            threadNeedsUser(thread, now),
+        );
+  }, [allThreads, now, roomsByEnvironment]);
   const rooms = useMemo(
     () => projectRoomCards({ roomsByEnvironment, threads, projectTitleByKey: NO_PROJECT_TITLES }),
     [roomsByEnvironment, threads],

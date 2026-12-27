@@ -150,6 +150,7 @@ export type HomeListRowItem =
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 const NO_ENVIRONMENTS: ReadonlySet<EnvironmentId> = new Set();
+const NO_THREADS: ReadonlySet<string> = new Set();
 const threadKey = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
 
 const HOME_GROUP_TYPES: ReadonlySet<string> = new Set<HomeGroupItem["type"]>([
@@ -241,6 +242,8 @@ export function partitionRoomThreads(
   cards: ReadonlyArray<RoomCard>,
   threads: ReadonlyArray<EnvironmentThreadShell>,
   unreadEnvironmentIds: ReadonlySet<EnvironmentId> = NO_ENVIRONMENTS,
+  /** Threads that went into the archive with their room. */
+  archivedRoomKeys: ReadonlySet<string> = NO_THREADS,
 ): {
   readonly standaloneThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly heldEnvironmentIds: ReadonlyArray<EnvironmentId>;
@@ -250,9 +253,12 @@ export function partitionRoomThreads(
     cards.flatMap((card) => roomCardSeats(card).map((seat) => [seat.key, card.title] as const)),
   );
   const outsideRooms =
-    roomTitleByThreadKey.size === 0
+    roomTitleByThreadKey.size === 0 && archivedRoomKeys.size === 0
       ? threads
-      : threads.filter((thread) => !roomTitleByThreadKey.has(threadKey(thread)));
+      : threads.filter((thread) => {
+          const key = threadKey(thread);
+          return !roomTitleByThreadKey.has(key) && !archivedRoomKeys.has(key);
+        });
   if (unreadEnvironmentIds.size === 0) {
     return { standaloneThreads: outsideRooms, heldEnvironmentIds: [], roomTitleByThreadKey };
   }

@@ -26,6 +26,7 @@ import {
   roomAttachmentLimitExceeded,
   roomSeatMode,
   activeRoomMembers,
+  archivedRoomThreadKeys,
   roomChatPresentation,
   roomProcessHistoryStep,
   roomCandidates,
@@ -60,6 +61,7 @@ import {
   projectSidebarRoomGrouping,
   promptContainsRoomMention,
   roomDraftNeedsRecipient,
+  roomReplyFor,
 } from "./room-inbox.ts";
 
 const NOW = IsoDateTime.make("2026-12-22T06:00:00.000Z");
@@ -1065,6 +1067,35 @@ it("keeps existing local and remote thread modes and excludes other active seats
   expect(members).toContainEqual({ environmentId: remote, threadId });
   expect(members).not.toContainEqual({ environmentId: ENV_ID, threadId });
   expect(members).toContainEqual({ environmentId: ENV_ID, threadId: group.leadThreadId });
+});
+it("keeps the threads of an archived room with it unless another room has them now", () => {
+  const remote = EnvironmentId.make("remote");
+  const archived = makeRoomSummary({
+    leadThreadId: ThreadId.make("lead"),
+    seatThreadIds: [ThreadId.make("lead"), ThreadId.make("moved")],
+    archivedAt: NOW,
+  });
+  const active = makeRoomSummary({
+    leadThreadId: ThreadId.make("other-lead"),
+    seatThreadIds: [ThreadId.make("other-lead"), ThreadId.make("moved")],
+  });
+  const away = {
+    ...archived,
+    seatThreadRefs: [{ environmentId: remote, threadId: ThreadId.make("away") }],
+  };
+  const keys = (rooms: ReadonlyArray<ProjectRoomSummary>) => [
+    ...archivedRoomThreadKeys(new Map([[ENV_ID, rooms]])),
+  ];
+  expect(keys([active, archived])).toEqual([`${ENV_ID}:lead`]);
+  expect(keys([active, away])).toEqual([`${ENV_ID}:lead`, "remote:away"]);
+  expect(keys([active])).toEqual([]);
+});
+it("quotes what a message says, without its markdown", () => {
+  const [bubble] = projectRoomTimeline([
+    makeEntry({ seq: 1, text: "## Build\n\nThe **tests** pass." }),
+  ]);
+  const seat = { seatId: RoomSeatId.make("seat:writer"), handle: "writer", state: "idle" };
+  expect(roomReplyFor(bubble as never, [seat] as never)?.quote).toBe("Build The tests pass.");
 });
 it("blocks read receipts while the recipient picker is open", () => {
   const page = (picker: boolean) =>

@@ -11,6 +11,7 @@ import { useState } from "react";
 import * as Dialog from "../../components/ui/Dialog";
 import { roomsEnvironment } from "../../state/rooms";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSetRoomArchived } from "./useSetRoomArchived";
 import { countOwnerUnreadSummaries, selectTurnSummaryCards } from "./roomInboxModel";
 
 /** What can be done with a room as a whole, one thing at a time. */
@@ -24,7 +25,7 @@ export function useRoomActions(props: {
   const { detail } = props;
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: false });
   const stopRoom = useAtomCommand(roomsEnvironment.stopRoom, { reportFailure: false });
-  const archiveRoom = useAtomCommand(roomsEnvironment.archiveRoom, { reportFailure: false });
+  const setRoomArchived = useSetRoomArchived();
   const pauseRoom = useAtomCommand(roomsEnvironment.pauseRoom, { reportFailure: false });
   const resumeRoom = useAtomCommand(roomsEnvironment.resumeRoom, { reportFailure: false });
   const handoffSeat = useAtomCommand(roomsEnvironment.handoffSeat, { reportFailure: false });
@@ -74,17 +75,7 @@ export function useRoomActions(props: {
   const setArchived = async (archived: boolean) => {
     if (room === null || busy) return;
     setBusy(true);
-    const result = await archiveRoom({
-      environmentId: props.environmentId,
-      input: { roomId: room.id, archived },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      Dialog.alert(
-        archived ? gt`Archive failed` : gt`Restore failed`,
-        failure instanceof Error ? failure.message : gt`Please try again.`,
-      );
-    }
+    await setRoomArchived(props.environmentId, room.id, archived);
     setBusy(false);
   };
 

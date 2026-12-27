@@ -29,8 +29,7 @@ export function createOpenableRoomsAtom(input: {
       openable.set(
         environmentId,
         summaries.filter(
-          ({ leadThreadId, room }) =>
-            room.archivedAt !== null ||
+          ({ leadThreadId }) =>
             !get(leadGoneAtom(threadKey({ environmentId, threadId: leadThreadId }))),
         ),
       );

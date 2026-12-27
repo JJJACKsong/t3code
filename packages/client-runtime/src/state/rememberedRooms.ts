@@ -12,7 +12,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { isAuthorizationFailure, subscribe } from "../rpc/client.ts";
+import { isAuthorizationFailure, request, subscribe } from "../rpc/client.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import type { RoomsByEnvironment } from "./openableRooms.ts";
 import { persistQuery } from "./queryPersistence.ts";
@@ -28,9 +28,20 @@ const NO_ROOMS: Rooms = [];
 const saysNoRooms = (cause: Cause.Cause<unknown>) =>
   Cause.hasDies(cause) || isAuthorizationFailure(cause);
 
+const isArchived = ({ room }: ProjectRoomSummary) => room.archivedAt !== null;
+
+const readArchivedRooms = request(WS_METHODS.projectRoomList, { includeArchived: true }).pipe(
+  Effect.map(({ rooms }): Rooms => rooms.filter(isArchived)),
+  Effect.catchCauseIf(saysNoRooms, () => Effect.succeed(NO_ROOMS)),
+  Effect.retry({ schedule: Schedule.spaced("1 second"), times: 2 }),
+  Effect.asSome,
+  Effect.orElseSucceed(() => Option.none<Rooms>()),
+);
+
 /**
- * Each machine's rooms as it last named them. Only an answer from the connected machine changes
- * them: a dropped connection, a new subscription and a restart all begin with the last answer.
+ * Each machine's rooms as it last named them, archived ones included. Only an answer from the
+ * connected machine changes them: a dropped connection, a new subscription and a restart all begin
+ * with the last answer.
  */
 export function createRememberedRoomsAtoms<R, ER>(input: {
   readonly runtime: Atom.AtomRuntime<EnvironmentRegistry | R, ER>;
@@ -49,11 +60,33 @@ export function createRememberedRoomsAtoms<R, ER>(input: {
         const last = Effect.suspend(() => {
           const known = lastByEnvironment.get(environmentId);
           return known === undefined
-            ? savedRooms.load(environmentId, SAVED_ROOMS_KEY)
+            ? savedRooms.load(environmentId, SAVED_ROOMS_KEY).pipe(
+                Effect.tap((saved) =>
+                  Effect.sync(() => {
+                    if (Option.isSome(saved)) lastByEnvironment.set(environmentId, saved.value);
+                  }),
+                ),
+              )
             : Effect.succeedSome(known);
         });
+        // The subscription names active rooms only. One that leaves it is looked up among the
+        // archived ones before the change is told, or its members would show as threads of their own.
+        let archivedReadFor: string | null = null;
+        const withArchived = Effect.fnUntraced(function* (active: Rooms) {
+          const activeIds = active.map(({ room }) => room.id);
+          const readFor = [...activeIds].sort().join();
+          let archived = lastByEnvironment.get(environmentId)?.filter(isArchived) ?? NO_ROOMS;
+          if (readFor !== archivedReadFor) {
+            const read = yield* readArchivedRooms;
+            if (Option.isSome(read)) {
+              archived = read.value;
+              archivedReadFor = readFor;
+            }
+          }
+          return [...active, ...archived.filter(({ room }) => !activeIds.includes(room.id))];
+        });
         const live = subscribe(WS_METHODS.projectRoomSubscribe, {}).pipe(
-          Stream.map((event): Rooms => event.rooms),
+          Stream.mapEffect((event) => withArchived(event.rooms)),
           Stream.catchCause((cause) =>
             saysNoRooms(cause) ? Stream.succeed(NO_ROOMS) : Stream.failCause(cause),
           ),

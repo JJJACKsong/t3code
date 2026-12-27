@@ -6,10 +6,13 @@ import { expect, it } from "vite-plus/test";
 
 import { createOpenableRoomsAtom, type RoomsByEnvironment } from "./openableRooms.ts";
 
-it("drops a room once its lead's thread is gone, and moves nothing while nobody can say", () => {
+it.each([
+  ["a room", null],
+  ["an archived room", "2026-01-01T00:00:00.000Z"],
+])("drops %s once its lead's thread is gone, and moves nothing while unsure", (_, archivedAt) => {
   const environmentId = EnvironmentId.make("env");
   const room = {
-    room: { archivedAt: null },
+    room: { archivedAt },
     leadThreadId: ThreadId.make("lead"),
   } as ProjectRoomSummary;
   const gone = Atom.make<boolean | null>(false).pipe(Atom.keepAlive);

@@ -99,10 +99,16 @@ vi.mock("./RoomSeats", () => ({
   useSeatWords: () => ({ status: () => "", place: () => "" }),
 }));
 const stopAll = vi.hoisted(() => vi.fn());
+const summaryCards = vi.hoisted((): Array<object> => []);
 vi.mock("./useRoomActions", () => ({
-  useRoomActions: () => ({ busy: false, isPaused: false, summaryCards: [], stopAll }),
+  useRoomActions: () => ({ busy: false, isPaused: false, summaryCards, stopAll }),
 }));
+vi.mock("../../native/SelectableMarkdownText", () => ({
+  SelectableMarkdownText: (props: { markdown: string }) => <article>{props.markdown}</article>,
+}));
+vi.mock("../files/FileMarkdownPreview", () => ({ useMarkdownPreviewStyles: () => ({}) }));
 vi.mock("./RoomInboxSheet", () => ({ formatEntryKindLabel: () => "" }));
+vi.mock("../../components/phone/BoxFooting", () => ({ MESSAGE_BOX_RADIUS: 30 }));
 vi.mock("../../components/phone/PhoneSheetWindow", () => ({ PhoneSheetWindow: slot }));
 vi.mock("../../components/phone/PhoneButton", () => ({ PhoneButton: () => null }));
 vi.mock("../../components/phone/PhoneText", () => ({ PhoneText: slot }));
@@ -524,10 +530,10 @@ it("takes the quoted message along to a member picked by name", async () => {
   });
 });
 
-it("can stop a room where everyone waits for the user, and says what that does", async () => {
+/** Everything a room offers, with a way to press its rows. */
+async function openRoomMore(seats: ReadonlyArray<ProjectRoomSeatView>) {
   const container = document.createElement("div");
   const root = createRoot(container);
-  const waiting = { ...lead, state: "waiting_owner" as const, pendingRequestCount: 1 };
   await act(async () =>
     root.render(
       <RegistryContext.Provider value={appAtomRegistry}>
@@ -536,7 +542,7 @@ it("can stop a room where everyone waits for the user, and says what that does",
           handoff={null}
           onHandoff={() => {}}
           environmentId={host}
-          detail={{ ...detail, seats: [waiting] }}
+          detail={{ ...detail, seats }}
           archivedRoom={null}
           blocked={false}
           onClose={() => {}}
@@ -546,14 +552,38 @@ it("can stop a room where everyone waits for the user, and says what that does",
       </RegistryContext.Provider>,
     ),
   );
-  const button = [...container.querySelectorAll("button")].find(
-    (item) => item.textContent === "Stop all work",
-  )!;
-  await act(async () => button.click());
+  return {
+    container,
+    press: (title: string) =>
+      act(async () =>
+        [...container.querySelectorAll("button")]
+          .find((item) => item.textContent === title)!
+          .click(),
+      ),
+    close: () => act(async () => root.unmount()),
+  };
+}
+
+it("can stop a room where everyone waits for the user, and says what that does", async () => {
+  const more = await openRoomMore([
+    { ...lead, state: "waiting_owner" as const, pendingRequestCount: 1 },
+  ]);
+  await more.press("Stop all work");
   expect(stopAll).not.toHaveBeenCalled();
   const [asked] = confirm.mock.lastCall!;
   expect(asked.message).toMatch(/queued for them is dropped.*takes a break/);
   asked.onConfirm();
   expect(stopAll).toHaveBeenCalledOnce();
-  await act(async () => root.unmount());
+  await more.close();
+});
+
+it("lists what members said without its markdown, and formats the whole of it", async () => {
+  const text = "## Build\n\nThe **tests** pass. More below.";
+  summaryCards.push({ id: "said", seq: 1, kind: "turn_summary", fromHandle: "lead", text });
+  const more = await openRoomMore([lead]);
+  await more.press("Updates & alerts");
+  await more.press("The tests pass");
+  expect(more.container.querySelector("article")?.textContent).toBe(text);
+  await more.close();
+  summaryCards.length = 0;
 });

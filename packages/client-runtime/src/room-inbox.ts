@@ -29,6 +29,7 @@ import type {
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { detectComposerTrigger } from "@t3tools/shared/composerTrigger";
+import { markdownPreview } from "@t3tools/shared/messageSummary";
 import { foldSearchText } from "@t3tools/shared/path";
 
 import {
@@ -492,7 +493,7 @@ export function roomReplyFor(
   return {
     seatId: seat.seatId,
     name: seat.name || seat.handle,
-    quote: text.replace(/\s+/gu, " ").slice(0, 180),
+    quote: (markdownPreview(text) || text).replace(/\s+/gu, " ").slice(0, 180),
   };
 }
 
@@ -1512,12 +1513,11 @@ export function roomSeatMode(
     return "read_only";
   return thread.worktreePath === null ? "local" : "worktree";
 }
-export function activeRoomMembers(
-  rooms: ReadonlyMap<EnvironmentId, readonly ProjectRoomSummary[]>,
-) {
-  return Array.from(rooms).flatMap(([environmentId, groups]) =>
+type RoomSummaries = ReadonlyMap<EnvironmentId, readonly ProjectRoomSummary[]>;
+const roomMembers = (rooms: RoomSummaries, archived: boolean) =>
+  Array.from(rooms).flatMap(([environmentId, groups]) =>
     groups.flatMap((g) =>
-      g.room.archivedAt
+      (g.room.archivedAt !== null) !== archived
         ? []
         : [
             { environmentId, threadId: g.leadThreadId },
@@ -1525,6 +1525,18 @@ export function activeRoomMembers(
               g.seatThreadIds.map((threadId) => ({ environmentId, threadId }))),
           ],
     ),
+  );
+export const activeRoomMembers = (rooms: RoomSummaries) => roomMembers(rooms, false);
+
+/** `${environmentId}:${threadId}` of those only archived rooms hold; they stay inside with them. */
+export function archivedRoomThreadKeys(rooms: RoomSummaries): ReadonlySet<string> {
+  const key = (member: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }) =>
+    `${member.environmentId}:${member.threadId}`;
+  const active = new Set(roomMembers(rooms, false).map(key));
+  return new Set(
+    roomMembers(rooms, true)
+      .map(key)
+      .filter((member) => !active.has(member)),
   );
 }
 export function roomChatPresentation<A>(

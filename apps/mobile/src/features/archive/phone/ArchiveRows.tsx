@@ -38,13 +38,14 @@ const DELETE = "delete";
 export function ArchiveRow(props: {
   readonly title: string;
   readonly detail: string;
-  /** The room this conversation leads. */
-  readonly room: LedRoom | undefined;
+  /** The room this is, or the one this conversation leads. */
+  readonly room: Pick<LedRoom, "people"> | undefined;
   readonly archivedAt: string;
   readonly first: boolean;
   readonly last: boolean;
-  /** Left out where this phone may not change the conversation. */
-  readonly actions?: { readonly onRestore: () => void; readonly onDelete: () => void } | undefined;
+  readonly onPress?: () => void;
+  /** Left out where this phone may not change it. */
+  readonly actions?: { readonly onRestore: () => void; readonly onDelete?: () => void } | undefined;
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
@@ -52,6 +53,7 @@ export function ArchiveRow(props: {
   return (
     <PhoneRow
       still
+      onPress={props.onPress}
       leading={props.room ? <RoomMark people={props.room.people} /> : undefined}
       title={props.title}
       detail={props.detail}
@@ -71,15 +73,19 @@ export function ArchiveRow(props: {
                   title: gt({ context: "verb, swipe action" })`Unarchive`,
                   image: "arrow.uturn.backward",
                 },
-                {
-                  id: DELETE,
-                  title: gt({ context: "verb, thread action" })`Delete`,
-                  image: "trash",
-                  attributes: { destructive: true },
-                },
+                ...(actions.onDelete
+                  ? [
+                      {
+                        id: DELETE,
+                        title: gt({ context: "verb, thread action" })`Delete`,
+                        image: "trash",
+                        attributes: { destructive: true },
+                      },
+                    ]
+                  : []),
               ]}
               onPressAction={({ nativeEvent }) =>
-                nativeEvent.event === RESTORE ? actions.onRestore() : actions.onDelete()
+                nativeEvent.event === RESTORE ? actions.onRestore() : actions.onDelete?.()
               }
             >
               {(open) => (

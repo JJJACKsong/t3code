@@ -8,6 +8,7 @@ import type {
   ProjectRoomSnapshot,
   ProjectRoomSummary,
 } from "@t3tools/contracts/room";
+import { messageSummary } from "@t3tools/shared/messageSummary";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View, type TextInputInstance } from "react-native";
@@ -21,7 +22,9 @@ import { SheetAction, SheetTitle } from "../../../components/phone/SheetAction";
 import { SheetList, SheetScroll, type SheetListRow } from "../../../components/phone/SheetList";
 import * as Dialog from "../../../components/ui/Dialog";
 import { SearchField } from "../../../components/ui/SearchField";
+import { SelectableMarkdownText } from "../../../native/SelectableMarkdownText";
 import { roomsEnvironment } from "../../../state/rooms";
+import { useMarkdownPreviewStyles } from "../../files/FileMarkdownPreview";
 import { formatEntryKindLabel, type HandoffDraft } from "../RoomInboxSheet";
 import { formatWatermarkBadge, sortSeatsForOwner } from "../roomInboxModel";
 import { useAddSeat, useSeatWords } from "../RoomSeats";
@@ -510,7 +513,7 @@ function Updates(props: InRoom) {
             rows={actions.summaryCards.map((entry) => {
               return {
                 key: entry.id,
-                title: entry.text,
+                title: messageSummary(entry.text) ?? entry.text,
                 detail: `@${entry.fromHandle} · ${formatEntryKindLabel(entry.kind, gt)}`,
                 ...(entry.seq > detail.room.ownerLastReadSeq
                   ? { icon: "circle.fill" as const, iconColor: colors.primary }
@@ -529,6 +532,7 @@ function Updates(props: InRoom) {
 function Update(props: InRoom & { readonly entry: ProjectRoomEntry }) {
   const gt = useGT();
   const colors = usePhoneColors();
+  const styles = useMarkdownPreviewStyles();
   const { entry } = props;
   const target = roomEntryTarget(entry, props.detail.seats);
   return (
@@ -536,9 +540,11 @@ function Update(props: InRoom & { readonly entry: ProjectRoomEntry }) {
       <SheetTitle>{`@${entry.fromHandle} · ${formatEntryKindLabel(entry.kind, gt)}`}</SheetTitle>
       <SheetScroll>
         <View style={{ padding: 16, backgroundColor: colors.card }}>
-          <PhoneText selectable size={15} color={colors.text}>
-            {entry.text}
-          </PhoneText>
+          <SelectableMarkdownText
+            markdown={entry.text}
+            textStyle={styles.nativeTextStyle}
+            preserveSoftBreaks
+          />
         </View>
       </SheetScroll>
       {target ? (

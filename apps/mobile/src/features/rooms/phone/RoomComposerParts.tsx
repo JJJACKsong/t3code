@@ -1,5 +1,6 @@
 import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
 import { canReplyToRoomSeat } from "@t3tools/client-runtime/room-inbox";
+import { markdownPreview } from "@t3tools/shared/messageSummary";
 import { useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
@@ -224,7 +225,7 @@ export function MessageSheet(props: {
         color={colors.textMuted}
         style={{ marginHorizontal: 6, marginBottom: 12 }}
       >
-        {props.text}
+        {markdownPreview(props.text) || props.text}
       </PhoneText>
       <SheetList rows={rows} />
     </PhoneSheetWindow>

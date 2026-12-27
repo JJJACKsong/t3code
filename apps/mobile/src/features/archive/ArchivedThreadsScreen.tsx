@@ -9,7 +9,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar, listSearchMode } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -39,9 +39,11 @@ import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
 import { useWorkspaceNames } from "../../state/use-workspace-names";
 import { threadWorkspaceKey, workspacesAtom } from "../../state/workspaces";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { useSetRoomArchived } from "../rooms/useSetRoomArchived";
 import { ArchiveHeading, ArchiveRow } from "./phone/ArchiveRows";
 import {
   mergeArchiveByWorkspace,
+  type ArchivedEntry,
   type ArchivedThreadGroup,
   type ArchivedThreadSortOrder,
 } from "./archivedThreadList";
@@ -145,12 +147,12 @@ type ArchivedThreadListItem =
       readonly workspaceTitle: string;
     }
   | {
-      readonly kind: "thread";
+      readonly kind: "entry";
       readonly key: string;
       readonly environmentLabel: string | null;
       readonly isFirst: boolean;
       readonly isLast: boolean;
-      readonly thread: EnvironmentThreadShell;
+      readonly entry: ArchivedEntry;
     };
 
 function ProjectGroupLabel(props: {
@@ -187,6 +189,39 @@ function ProjectGroupLabel(props: {
         </View>
       ) : null}
     </View>
+  );
+}
+
+function ArchivedRoomRow(props: {
+  readonly environmentLabel: string | null;
+  readonly isFirst: boolean;
+  readonly isLast: boolean;
+  readonly entry: Extract<ArchivedEntry, { readonly kind: "room" }>;
+}) {
+  const navigation = useNavigation();
+  const setArchived = useSetRoomArchived();
+  const { environmentId, room: summary } = props.entry;
+  const { room } = summary;
+  const canRestore = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  return (
+    <ArchiveRow
+      title={room.title}
+      detail={props.environmentLabel ?? ""}
+      room={{ people: (summary.seatThreadRefs ?? summary.seatThreadIds).length }}
+      archivedAt={room.archivedAt ?? room.updatedAt}
+      first={props.isFirst}
+      last={props.isLast}
+      onPress={() =>
+        navigation.dispatch(
+          StackActions.push("RoomChat", { environmentId, roomId: room.id, title: room.title }),
+        )
+      }
+      actions={
+        canRestore
+          ? { onRestore: () => void setArchived(environmentId, room.id, false) }
+          : undefined
+      }
+    />
   );
 }
 
@@ -390,17 +425,18 @@ export function ArchivedThreadsScreen(props: {
         workspaceTitle: workspaceKey === null ? group.project.title : names.titleOf(workspaceKey),
       });
 
-      group.threads.forEach((thread, index) => {
+      group.entries.forEach((entry, index) => {
+        const { environmentId } = entry.kind === "thread" ? entry.thread : entry;
         items.push({
-          kind: "thread",
-          key: `${thread.environmentId}:${thread.id}`,
+          kind: "entry",
+          key: `${environmentId}:${entry.kind === "thread" ? entry.thread.id : `room:${entry.room.room.id}`}`,
           environmentLabel:
             phone && workspaceKey !== null
-              ? names.machineOf(workspaceKey, thread.environmentId)
+              ? names.machineOf(workspaceKey, environmentId)
               : environmentLabel,
           isFirst: index === 0,
-          isLast: index === group.threads.length - 1,
-          thread,
+          isLast: index === group.entries.length - 1,
+          entry,
         });
       });
     }
@@ -444,17 +480,31 @@ export function ArchivedThreadsScreen(props: {
       );
     }
 
+    const { entry } = item;
+    if (entry.kind === "room") {
+      return (
+        <View style={{ paddingBottom: ROW_GAP }}>
+          <ArchivedRoomRow
+            entry={entry}
+            environmentLabel={item.environmentLabel}
+            isFirst={item.isFirst}
+            isLast={item.isLast}
+          />
+        </View>
+      );
+    }
+
     const row = (
       <ArchivedThreadRow
         environmentLabel={item.environmentLabel}
         isFirst={item.isFirst}
         isLast={item.isLast}
-        onDelete={() => onDeleteThread(item.thread)}
+        onDelete={() => onDeleteThread(entry.thread)}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
-        onUnarchive={() => onUnarchiveThread(item.thread)}
+        onUnarchive={() => onUnarchiveThread(entry.thread)}
         simultaneousSwipeGesture={archiveScrollGesture}
-        thread={item.thread}
+        thread={entry.thread}
       />
     );
     return phone ? <View style={{ paddingBottom: ROW_GAP }}>{row}</View> : row;
@@ -510,7 +560,7 @@ export function ArchivedThreadsScreen(props: {
             contentInsetAdjustmentBehavior="automatic"
             data={listItems}
             estimatedItemSize={62}
-            getItemType={(item) => item.kind}
+            getItemType={(item) => (item.kind === "entry" ? item.entry.kind : item.kind)}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
             keyExtractor={(item) => item.key}

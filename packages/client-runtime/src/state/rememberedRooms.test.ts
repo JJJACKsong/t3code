@@ -48,6 +48,7 @@ const room = {
   leadThreadId: ThreadId.make("lead"),
   seatThreadIds: [ThreadId.make("lead")],
 } as unknown as ProjectRoomSummary;
+const inArchive: ProjectRoomSummary = { ...room, room: { ...room.room, archivedAt: TIME } };
 
 /** One machine, and what this device keeps on disk about it. */
 const makeMachine = Effect.fn("TestRooms.makeMachine")(function* () {
@@ -55,11 +56,20 @@ const makeMachine = Effect.fn("TestRooms.makeMachine")(function* () {
   const answers = yield* Queue.unbounded<ReadonlyArray<ProjectRoomSummary>>();
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession>>(Option.none());
   const disk = new Map<string, string>();
+  const lists = yield* Queue.unbounded<ReadonlyArray<ProjectRoomSummary> | "fails">();
   const openSession = (stream: Stream.Stream<unknown, unknown>) =>
     SubscriptionRef.set(
       session,
       Option.some({
-        client: { [WS_METHODS.projectRoomSubscribe]: () => stream },
+        client: {
+          [WS_METHODS.projectRoomSubscribe]: () => stream,
+          [WS_METHODS.projectRoomList]: () =>
+            Queue.take(lists).pipe(
+              Effect.flatMap((rooms) =>
+                rooms === "fails" ? Effect.fail("busy") : Effect.succeed({ rooms }),
+              ),
+            ),
+        },
       } as unknown as RpcSession),
     );
   const supervisor = {
@@ -89,6 +99,8 @@ const makeMachine = Effect.fn("TestRooms.makeMachine")(function* () {
     connectWithoutRooms: openSession(Stream.die("Unknown request tag")),
     disconnect: SubscriptionRef.set(session, Option.none()),
     answer: (rooms: ReadonlyArray<ProjectRoomSummary>) => Queue.offer(answers, rooms),
+    /** Answers the next time the app asks for every room, archived ones too. */
+    list: (rooms: ReadonlyArray<ProjectRoomSummary> | "fails") => Queue.offer(lists, rooms),
     /** What the app does when it starts: nothing but the disk is left of before. */
     startApp: Effect.sync(() => {
       const atoms = createRememberedRoomsAtoms({
@@ -107,6 +119,10 @@ const makeMachine = Effect.fn("TestRooms.makeMachine")(function* () {
               .get(atoms.roomsByEnvironmentAtom)
               .get(environmentId)
               ?.map(({ room }) => room.title),
+            archived: reader
+              .get(atoms.roomsByEnvironmentAtom)
+              .get(environmentId)
+              ?.some(({ room }) => room.archivedAt !== null),
             unread: reader.get(atoms.unreadEnvironmentIdsAtom).has(environmentId),
           }),
         };
@@ -116,9 +132,10 @@ const makeMachine = Effect.fn("TestRooms.makeMachine")(function* () {
   };
 });
 
-const named = { titles: ["Release"], unread: false };
-const none = { titles: undefined, unread: false };
-const unread = { titles: undefined, unread: true };
+const named = { titles: ["Release"], archived: false, unread: false };
+const putAway = { ...named, archived: true };
+const none = { titles: undefined, archived: undefined, unread: false };
+const unread = { ...none, unread: true };
 
 describe("remembered rooms", () => {
   it.effect("stay through a lost connection until the connected machine drops them", () =>
@@ -129,6 +146,7 @@ describe("remembered rooms", () => {
         TestClock.adjust("1 second").pipe(Effect.map(() => home.read())),
       );
       yield* machine.connect;
+      yield* machine.list([room]);
       yield* machine.answer([room]);
       expect(yield* read).toEqual(named);
 
@@ -140,8 +158,47 @@ describe("remembered rooms", () => {
 
       yield* machine.connect;
       expect(yield* read).toEqual(named);
+      yield* machine.list([]);
       yield* machine.answer([]);
       expect(yield* read).toEqual(none);
+      home.leave();
+    }),
+  );
+
+  it.effect("go from active to archived and back without ever being gone", () =>
+    Effect.gen(function* () {
+      const machine = yield* makeMachine();
+      const app = yield* machine.startApp;
+      let home = app.openHome();
+      const read = Effect.suspend(() =>
+        TestClock.adjust("1 second").pipe(Effect.map(() => home.read())),
+      );
+      yield* machine.connect;
+      yield* machine.list([room]);
+      yield* machine.answer([room]);
+      expect(yield* read).toEqual(named);
+
+      yield* machine.answer([]);
+      expect(yield* read).toEqual(named);
+      yield* machine.list("fails");
+      yield* machine.list([inArchive]);
+      yield* read;
+      expect(yield* read).toEqual(putAway);
+
+      yield* TestClock.adjust("10 seconds");
+      home.leave();
+      yield* machine.disconnect;
+      home = (yield* machine.startApp).openHome();
+      expect(yield* read).toEqual(putAway);
+
+      yield* machine.connect;
+      yield* machine.answer([room]);
+      yield* machine.list("fails");
+      yield* machine.list("fails");
+      yield* machine.list("fails");
+      yield* read;
+      yield* read;
+      expect(yield* read).toEqual(named);
       home.leave();
     }),
   );
@@ -151,6 +208,7 @@ describe("remembered rooms", () => {
       const machine = yield* makeMachine();
       const app = yield* machine.startApp;
       yield* machine.connect;
+      yield* machine.list([room]);
       yield* machine.answer([room]);
       const before = app.openHome();
       yield* TestClock.adjust("100 millis");

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { projectRoomCards } from "@t3tools/client-runtime/room-inbox";
+import { archivedRoomThreadKeys, projectRoomCards } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
@@ -150,9 +150,14 @@ export function useHomeThreadData(
       : NO_UNREAD_ROOMS_ATOM,
     props.visible,
   );
+  const archivedRoomKeys = useMemo(
+    () => (props.onlyOpenableRooms ? archivedRoomThreadKeys(roomSummaries) : undefined),
+    [props.onlyOpenableRooms, roomSummaries],
+  );
   const { standaloneThreads, heldEnvironmentIds, roomTitleByThreadKey } = useMemo(
-    () => partitionRoomThreads(roomCards, props.threads, unreadRoomsEnvironmentIds),
-    [roomCards, props.threads, unreadRoomsEnvironmentIds],
+    () =>
+      partitionRoomThreads(roomCards, props.threads, unreadRoomsEnvironmentIds, archivedRoomKeys),
+    [roomCards, props.threads, unreadRoomsEnvironmentIds, archivedRoomKeys],
   );
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const settledResetKey = `${props.originFilter?.value ?? "all"}:${props.selectedEnvironmentId ?? "all"}:${projectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
