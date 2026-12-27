@@ -148,6 +148,10 @@ export function phoneThemeVariables(
     "--color-secondary-foreground": text,
     "--color-secondary-border": raised,
     "--color-danger-foreground": danger,
+    "--color-warning-foreground": themeColorWithContrast(
+      flattenThemeColor(theme["--color-warning-foreground"], surface),
+      [surface, card, raised],
+    ),
     "--color-prominent-action": primary,
     "--color-prominent-action-foreground": onPrimary,
     "--color-update": accent,

@@ -510,6 +510,8 @@ it("can stop a room where everyone waits for the user, and says what that does",
       <RegistryContext.Provider value={appAtomRegistry}>
         <RoomMoreSheet
           open
+          handoff={null}
+          onHandoff={() => {}}
           environmentId={host}
           detail={{ ...detail, seats: [waiting] }}
           archivedRoom={null}
