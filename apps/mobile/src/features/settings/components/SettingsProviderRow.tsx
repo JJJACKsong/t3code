@@ -93,6 +93,7 @@ export function SettingsProviderRow(props: {
       ) : null}
       {props.onPress && !props.toggle ? (
         <Pressable
+          hitSlop={2}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
           onPress={props.onPress}

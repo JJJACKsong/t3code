@@ -39,6 +39,7 @@ export function ChatGptUsageSummary({
           </Text>
         </View>
         <Pressable
+          hitSlop={5}
           accessibilityRole="link"
           className="min-h-11 justify-center"
           onPress={() => void tryOpenExternalUrl(usage.url)}

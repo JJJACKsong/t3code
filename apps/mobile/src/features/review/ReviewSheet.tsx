@@ -272,6 +272,7 @@ export function ReviewSelectionActionBar(props: {
           <Text className="text-base font-t3-bold text-primary-foreground">{action.title}</Text>
         </View>
         <Pressable
+          hitSlop={3}
           accessibilityRole="button"
           accessibilityLabel={gt`Clear line selection`}
           className="h-12 w-12 items-center justify-center rounded-full bg-primary"
@@ -329,6 +330,7 @@ export function ReviewSelectionActionBar(props: {
         <View className="flex-row gap-2">
           {action.onQuote ? (
             <Pressable
+              hitSlop={5}
               accessibilityRole="button"
               accessibilityLabel={gt`Quote selection in composer`}
               className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full bg-primary px-4"
@@ -347,6 +349,7 @@ export function ReviewSelectionActionBar(props: {
           ) : null}
           {action.onOpenComment ? (
             <Pressable
+              hitSlop={5}
               accessibilityRole="button"
               accessibilityLabel={gt`Comment on selection`}
               className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full border border-border bg-sheet px-4"

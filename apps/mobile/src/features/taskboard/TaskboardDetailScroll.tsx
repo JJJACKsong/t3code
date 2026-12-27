@@ -85,6 +85,7 @@ export function TaskboardDetailScroll(props: {
     if (phone) return <PhoneChip label={label} selected={active} onPress={() => jump(section)} />;
     return (
       <Pressable
+        hitSlop={5}
         testID={`taskboard-jump-${section}`}
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -115,6 +116,7 @@ export function TaskboardDetailScroll(props: {
       {link("timeline", gt`Timeline`)}
       {props.hasEvents ? (
         <Pressable
+          hitSlop={3}
           testID="taskboard-jump-latest"
           accessibilityRole="button"
           accessibilityLabel={gt`Jump to latest activity`}

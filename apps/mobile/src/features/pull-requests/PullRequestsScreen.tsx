@@ -67,6 +67,7 @@ function PullRequestListError(props: { readonly message: string }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <Pressable
+      hitSlop={5}
       accessibilityRole="button"
       accessibilityLabel={props.message}
       accessibilityState={{ expanded }}

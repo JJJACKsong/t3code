@@ -200,6 +200,7 @@ function PendingSecretRequestForm(props: {
 
   const privacy = (
     <Pressable
+      hitSlop={5}
       accessibilityRole="button"
       className="min-h-11 flex-1 flex-row items-center gap-1.5"
       onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}

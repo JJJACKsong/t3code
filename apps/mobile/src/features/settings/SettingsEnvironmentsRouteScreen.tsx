@@ -156,6 +156,7 @@ export function SettingsEnvironmentsRouteScreen() {
           </SettingsSection>
         ) : (
           <Pressable
+            hitSlop={5}
             accessibilityRole="button"
             className="mb-4 min-h-11 justify-center rounded-xl bg-card px-4"
             onPress={machineLoad}

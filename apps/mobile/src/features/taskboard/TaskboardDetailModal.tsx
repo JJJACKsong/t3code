@@ -658,6 +658,7 @@ function TaskboardDetailContent(props: {
           <View className="gap-1.5">
             {links.map((link) => (
               <Pressable
+                hitSlop={3}
                 key={`${link.kind}:${link.direction}:${link.taskId}`}
                 testID={`taskboard-detail-link-${link.taskId}`}
                 accessibilityRole="button"
@@ -696,6 +697,7 @@ function TaskboardDetailContent(props: {
       <View className="gap-1.5">
         {longBackground ? (
           <Pressable
+            hitSlop={5}
             testID="taskboard-detail-toggle-background"
             accessibilityRole="button"
             accessibilityLabel={showBackground ? gt`Collapse description` : gt`Expand description`}

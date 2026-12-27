@@ -203,6 +203,7 @@ export function ConnectionEnvironmentRow(props: {
         />
         {!props.opensDetails ? (
           <Pressable
+            hitSlop={2}
             accessible={false}
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
@@ -283,6 +284,7 @@ export function ConnectionEnvironmentRow(props: {
             <View className="flex-row justify-end gap-2">
               {props.environment.isRelayManaged ? null : (
                 <Pressable
+                  hitSlop={3}
                   className="min-h-[42px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3.5 py-2.5 active:opacity-70"
                   onPress={handleSave}
                 >
@@ -299,6 +301,7 @@ export function ConnectionEnvironmentRow(props: {
               )}
 
               <Pressable
+                hitSlop={3}
                 accessibilityRole="button"
                 accessibilityLabel={gt`Reconnect environment`}
                 accessibilityState={{ disabled: !enabled }}
@@ -315,6 +318,7 @@ export function ConnectionEnvironmentRow(props: {
               </Pressable>
 
               <Pressable
+                hitSlop={3}
                 accessibilityRole="button"
                 accessibilityLabel={gt`Remove environment`}
                 className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-danger-border bg-danger active:opacity-70"

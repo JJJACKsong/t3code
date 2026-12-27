@@ -93,6 +93,7 @@ export function ThreadStatusLine(props: {
     >
       {props.onClose ? (
         <Pressable
+          hitSlop={7}
           accessibilityLabel={gt`Close`}
           accessibilityRole="button"
           className="size-10 items-center justify-center active:opacity-70"

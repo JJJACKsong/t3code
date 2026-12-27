@@ -495,6 +495,7 @@ function CellRow(props: {
         trailing={
           <View className="flex-row items-center">
             <Pressable
+              hitSlop={5}
               accessibilityRole="button"
               accessibilityLabel={`${primaryLabel}, ${title}`}
               accessibilityState={{ disabled: primaryDisabled }}
@@ -508,6 +509,7 @@ function CellRow(props: {
             </Pressable>
             <Menu actions={actions} onPressAction={onPressAction}>
               <Pressable
+                hitSlop={5}
                 accessibilityRole="button"
                 accessibilityLabel={gt`Actions for ${{ title }}`}
                 className="size-11 items-center justify-center active:opacity-60"

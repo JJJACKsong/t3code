@@ -235,6 +235,7 @@ export function AccountLimits(props: {
       )}
       {externalUsage ? (
         <Pressable
+          hitSlop={5}
           accessibilityRole="link"
           className="min-h-11 justify-center"
           onPress={() => void tryOpenExternalUrl(externalUsage.url)}
@@ -302,6 +303,7 @@ export function ResetCredits(props: {
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (
             <Pressable
+              hitSlop={2}
               accessibilityRole="button"
               accessibilityState={{ disabled: busy || !canManageProviders }}
               disabled={busy || !canManageProviders}

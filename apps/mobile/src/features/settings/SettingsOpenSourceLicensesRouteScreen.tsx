@@ -180,6 +180,7 @@ export function SettingsOpenSourceLicenseRouteScreen({ route }: LicenseDetailPro
           </Text>
           {sourceUrl ? (
             <Pressable
+              hitSlop={3}
               accessibilityHint={gt`Opens the project website`}
               accessibilityRole="link"
               onPress={() => void tryOpenExternalUrl(sourceUrl)}

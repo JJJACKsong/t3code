@@ -54,6 +54,7 @@ export function RecentSearchList(props: {
       >
         {queries.map((query) => (
           <Pressable
+            hitSlop={5}
             key={query}
             accessibilityRole="button"
             accessibilityLabel={query}

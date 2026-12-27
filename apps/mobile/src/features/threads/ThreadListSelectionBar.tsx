@@ -596,6 +596,7 @@ function ThreadListSelectionBar(props: {
         <View className="mb-2.5 mt-1 h-px bg-border-subtle" />
         <View className="flex-row items-center gap-2">
           <Pressable
+            hitSlop={2}
             accessibilityRole="button"
             accessibilityLabel={primaryMeta.label}
             accessibilityState={{ disabled: primaryMeta.disabled }}

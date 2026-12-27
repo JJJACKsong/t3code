@@ -1065,6 +1065,7 @@ function MessageAttachmentFile(props: {
         </Pressable>
         {props.standaloneFile ? (
           <Pressable
+            hitSlop={5}
             accessibilityRole="button"
             accessibilityLabel={gt`Download ${{ name: attachment.name }}`}
             accessibilityState={{ disabled, busy: opening }}
@@ -2523,6 +2524,7 @@ function renderFeedEntry(
         )}
         {agentsLabel ? (
           <Pressable
+            hitSlop={2}
             accessibilityRole="button"
             accessibilityLabel={m(msg`Open agents, ${{ agents: agentsLabel }}`)}
             accessibilityHint={m(msg("Opens this turn's subagents"))}

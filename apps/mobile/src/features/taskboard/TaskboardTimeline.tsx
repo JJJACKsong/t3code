@@ -90,6 +90,7 @@ export function TaskboardTimeline(props: {
     <View testID="taskboard-timeline" className="gap-0">
       {ordered.length > visible.length ? (
         <Pressable
+          hitSlop={3}
           testID="taskboard-load-earlier"
           accessibilityRole="button"
           onPress={() => setVisibleCount((count) => count + ACTIVITY_PAGE_SIZE)}
@@ -211,6 +212,7 @@ export function TaskboardTimeline(props: {
                   {event.prUrl.trim() ? (
                     prSafe ? (
                       <Pressable
+                        hitSlop={3}
                         accessibilityRole="link"
                         onPress={() => void Linking.openURL(event.prUrl.trim())}
                         className={cn(

@@ -31,6 +31,7 @@ export function PullRequestActivityFilters({
         }}
       >
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityLabel={gt`Activity type, ${{ kind: kinds.find((kind) => kind.id === value.kind)?.title ?? "" }}`}
           className="min-h-11 flex-row items-center gap-2 active:opacity-60"
@@ -58,6 +59,7 @@ export function PullRequestActivityFilters({
           }}
         >
           <Pressable
+            hitSlop={2}
             accessibilityRole="button"
             accessibilityLabel={gt`${plural(
               { count: hiddenCount },
@@ -87,6 +89,7 @@ export function PullRequestActivityFilters({
           </Pressable>
         </Menu>
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityLabel={value.newestFirst ? gt`Newest first` : gt`Oldest first`}
           onPress={() => onChange({ ...value, newestFirst: !value.newestFirst })}

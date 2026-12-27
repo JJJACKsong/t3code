@@ -153,6 +153,7 @@ export function ReadAloudBarControls(props: {
         <View className="min-w-0 flex-1 flex-row items-center">
           {away?.id === id ? (
             <Pressable
+              hitSlop={5}
               accessibilityRole="button"
               accessibilityLabel={gt`Jump to current`}
               className="h-11 min-w-0 shrink flex-row items-center gap-1 active:opacity-70"
@@ -229,6 +230,7 @@ function BarButton(props: {
   }
   return (
     <Pressable
+      hitSlop={5}
       accessibilityRole="button"
       accessibilityLabel={props.label}
       className="h-11 w-11 items-center justify-center active:opacity-70"

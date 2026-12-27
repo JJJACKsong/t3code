@@ -236,6 +236,7 @@ function ThreadTaskboardCapsuleContent(props: {
           )}
         >
           <Pressable
+            hitSlop={3}
             testID="thread-taskboard-capsule-open"
             accessibilityRole="button"
             accessibilityLabel={gt`Open task #${{ id: props.task.id }}`}

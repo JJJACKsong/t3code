@@ -119,6 +119,7 @@ export function CollapsibleUserMessageBody(props: {
       </View>
       {canCollapse ? (
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityState={{ expanded: props.expanded }}
           onPress={props.onToggle}

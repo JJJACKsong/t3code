@@ -118,6 +118,7 @@ function LoadedMediaVideo(props: {
             <T>Video unavailable</T>
           </AppText>
           <Pressable
+            hitSlop={5}
             accessibilityRole="button"
             accessibilityLabel={gt`Retry video`}
             onPress={() => setAttempt((value) => value + 1)}

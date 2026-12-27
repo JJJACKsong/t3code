@@ -28,6 +28,7 @@ export function PullRequestBodyToggle(props: {
         </View>
       ) : null}
       <Pressable
+        hitSlop={2}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         accessibilityLabel={props.accessibilityLabel}

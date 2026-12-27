@@ -221,6 +221,7 @@ function BrowserBar(
                 style={{ color: inkColor }}
               />
               <Pressable
+                hitSlop={5}
                 accessibilityRole="button"
                 accessibilityLabel={gt`Reload page`}
                 disabled={!props.editable}

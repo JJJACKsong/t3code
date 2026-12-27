@@ -295,6 +295,7 @@ function PoolWindowRow({
   if (single) {
     return (
       <Pressable
+        hitSlop={2}
         accessibilityRole="button"
         accessibilityLabel={[
           accountLabel,
@@ -336,6 +337,7 @@ function PoolWindowRow({
         const resetsIn = resetLabels(window, now, m)?.compact;
         return (
           <Pressable
+            hitSlop={{ top: 9, bottom: 9 }}
             key={account.key}
             accessibilityRole="button"
             accessibilityLabel={
@@ -438,6 +440,7 @@ function PoolWindowRow({
         const resetsIn = reset?.full;
         return (
           <Pressable
+            hitSlop={2}
             key={account.key}
             accessibilityRole="button"
             accessibilityLabel={
@@ -724,6 +727,7 @@ export function UsageLimitsSection({
             <Text className="text-sm text-foreground-muted">{link.message}</Text>
           ) : null}
           <Pressable
+            hitSlop={5}
             accessibilityRole="link"
             className="min-h-11 justify-center"
             onPress={() => void tryOpenExternalUrl(link.url)}
@@ -821,6 +825,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               </View>
               {account.email ? (
                 <Pressable
+                  hitSlop={2}
                   accessibilityRole="button"
                   accessibilityLabel={revealed ? gt`Hide account email` : gt`Reveal account email`}
                   onPress={() => setRevealed((value) => !value)}

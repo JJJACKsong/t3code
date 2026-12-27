@@ -19,6 +19,7 @@ import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { AppBar } from "../../../components/ui/AppBar";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
+import { appAtomRegistry } from "../../../state/atom-registry";
 import { composerPullRequests } from "../../../state/pull-requests";
 import { useEnvironmentQuery } from "../../../state/query";
 import { PullRequestGuideContent } from "../guide/PullRequestGuideScreen";
@@ -85,8 +86,20 @@ export function PullRequestPartScreen({ route }: StaticScreenProps<PartParams>) 
           />
         ) : which === "activity" ? (
           <Activity pr={pr} params={params} />
+        ) : which === "artifacts" ? (
+          <Artifacts pr={pr} params={params} />
         ) : (
-          <Page params={params}>
+          <Page
+            params={params}
+            {...(which === "guide"
+              ? {
+                  onPull: () =>
+                    appAtomRegistry.refresh(
+                      composerPullRequests.reviewGuide(pullRequestTarget(params)),
+                    ),
+                }
+              : {})}
+          >
             {which === "description" ? (
               <Description pr={pr} params={params} />
             ) : which === "checks" ? (
@@ -97,8 +110,6 @@ export function PullRequestPartScreen({ route }: StaticScreenProps<PartParams>) 
               <PullRequestCardGroup>
                 <PullRequestReviewersList pr={pr} params={params} />
               </PullRequestCardGroup>
-            ) : which === "artifacts" ? (
-              <Artifacts pr={pr} params={params} />
             ) : (
               <PullRequestGuideContent params={params} />
             )}
@@ -114,9 +125,13 @@ interface PartProps {
   readonly params: PullRequestParams;
 }
 
-function Page(props: { readonly params: PullRequestParams; readonly children: ReactNode }) {
+function Page(props: {
+  readonly params: PullRequestParams;
+  readonly onPull?: () => void;
+  readonly children: ReactNode;
+}) {
   const insets = useSafeAreaInsets();
-  const pull = usePullRequestPull(props.params);
+  const pull = usePullRequestPull(props.params, props.onPull);
   return (
     <ScrollView
       style={{ flex: 1 }}
@@ -147,7 +162,15 @@ function Description({ pr, params }: PartProps) {
 function Artifacts({ pr, params }: PartProps) {
   const [picked, setPicked] = useState<PullRequestArtifactSelection | null>(null);
   const view = pullRequestArtifactPage(pullRequestTarget(params), pr, picked);
-  return view ? <PullRequestArtifacts view={view} onSelect={setPicked} /> : null;
+  if (!view) return null;
+  return (
+    <Page
+      params={params}
+      onPull={() => appAtomRegistry.refresh(composerPullRequests.artifacts(view.target))}
+    >
+      <PullRequestArtifacts view={view} onSelect={setPicked} />
+    </Page>
+  );
 }
 
 /** Everything that was said and done; a link lands on what it names. */

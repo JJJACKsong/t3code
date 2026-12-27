@@ -168,6 +168,7 @@ function OpenVideoPreviewModal(props: {
         ) : null}
         {saveToLibrary ? (
           <Pressable
+            hitSlop={3}
             accessibilityRole="button"
             accessibilityLabel={saveToLibrary.title}
             disabled={playback.uri === null || saveToLibrary.disabled}
@@ -178,6 +179,7 @@ function OpenVideoPreviewModal(props: {
           </Pressable>
         ) : (
           <Pressable
+            hitSlop={3}
             accessibilityRole="button"
             accessibilityLabel={gt`Save or share video`}
             disabled={playback.uri === null || mediaActions.sharing}

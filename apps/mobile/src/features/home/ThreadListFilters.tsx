@@ -143,6 +143,7 @@ export function ThreadListFilters(props: {
       ) : null}
       {hasActiveFilters ? (
         <Pressable
+          hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
           className="h-8 w-8 items-center justify-center"

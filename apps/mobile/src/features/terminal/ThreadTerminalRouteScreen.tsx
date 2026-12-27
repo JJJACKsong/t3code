@@ -1096,6 +1096,7 @@ function ThreadTerminal(props: {
                 // Under the keyboard this row is unreachable, and the surface's keyboard inset
                 // already reserves that space, so keeping it would leave a gap above the toolbar.
                 <Pressable
+                  hitSlop={2}
                   accessibilityRole="button"
                   onPress={() => {
                     KeyboardController.dismiss();

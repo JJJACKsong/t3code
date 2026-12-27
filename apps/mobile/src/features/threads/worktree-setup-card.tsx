@@ -116,6 +116,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
         <HeaderLabel label={label} active={running && !detailsOpen} failed={failed} />
         <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={running} />
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityLabel={gt`Worktree setup details`}
           accessibilityState={{ expanded: detailsOpen }}
@@ -203,6 +204,7 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps & SetupDetailsCon
         : gt`Worktree ready, setup script failed`;
   return (
     <Pressable
+      hitSlop={10}
       accessibilityRole="button"
       accessibilityLabel={gt`${{ label }}. Show setup details.`}
       onPress={props.onOpenDetails}

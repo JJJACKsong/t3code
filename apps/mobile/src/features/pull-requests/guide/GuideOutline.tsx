@@ -68,6 +68,7 @@ export function GuideOutline({
           }
         >
           <Pressable
+            hitSlop={5}
             accessibilityRole="button"
             accessibilityLabel={gt`Guide options`}
             className="h-11 w-11 items-center justify-center rounded-full active:bg-grouped-card"

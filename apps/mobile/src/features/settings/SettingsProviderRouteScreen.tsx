@@ -579,6 +579,7 @@ export function AccentSwatches(props: {
               const color = PROJECT_ICON_COLORS[name];
               return (
                 <Pressable
+                  hitSlop={2}
                   key={name}
                   accessibilityRole="button"
                   accessibilityLabel={m(groupIconColorLabels[name])}

@@ -109,6 +109,7 @@ function EnvironmentPickerRow(props: {
           ) : null}
         </Pressable>
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityLabel={
             props.pinned ? gt`Unpin ${{ title: props.title }}` : gt`Pin ${{ title: props.title }}`
@@ -124,6 +125,7 @@ function EnvironmentPickerRow(props: {
           />
         </Pressable>
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityLabel={
             expanded
