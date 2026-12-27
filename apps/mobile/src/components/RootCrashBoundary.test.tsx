@@ -15,6 +15,9 @@ vi.mock("react-native", () => ({
   ),
 }));
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- jsdom has no device screen to measure.
+vi.mock("../features/layout/useAndroidPhone", () => ({ useAndroidPhone: () => true }));
+
 const copy = vi.hoisted(() => vi.fn(async (_report: string) => true));
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The real clipboard requires a native device.
 vi.mock("expo-clipboard", () => ({ setStringAsync: copy }));

@@ -1,3 +1,5 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { StateShape } from "../../components/phone/StateShape";
 import { SheetCloseButton } from "../../components/ui/SheetHeader";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -102,6 +104,7 @@ export function DevicePreviewScreen({
   const [selectedKey, setSelectedKey] = useState<string | null>(initialDeviceKey ?? null);
   const [inputConnected, setInputConnected] = useState(false);
   const gt = useGT();
+  const phone = useAndroidPhone();
   const [streamAttempt, setStreamAttempt] = useState(0);
   const [shuttingDown, setShuttingDown] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -306,6 +309,7 @@ export function DevicePreviewScreen({
         <View className="flex-1 items-center justify-center gap-4 px-6">
           {state.error ? (
             <>
+              {phone ? <StateShape size={84} error /> : null}
               <AppText selectable className="text-center text-sm text-foreground-muted">
                 {state.error}
               </AppText>
@@ -402,6 +406,7 @@ function OpenDevicePreview({
   const { session } = preview;
   const { themeVariables } = useAppearancePreferences();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const [viewer] = useState(uuidv4);
   const { access, error, refresh } = useDeviceHubAccess(environmentId, session.hostId, viewer);
   const onUnauthorized = async () => refresh();
@@ -427,6 +432,7 @@ function OpenDevicePreview({
     <View className="flex-1 items-center justify-center gap-4 px-6">
       {error ? (
         <>
+          {phone ? <StateShape size={84} error /> : null}
           <AppText selectable className="text-center text-sm text-foreground-muted">
             {error}
           </AppText>

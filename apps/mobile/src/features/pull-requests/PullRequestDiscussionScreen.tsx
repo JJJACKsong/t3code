@@ -1,3 +1,6 @@
+import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   parsePullRequestAnchor,
@@ -158,6 +161,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
     ).values(),
   ].sort((left, right) => compareTimestamps(left.createdAt, right.createdAt));
+  const phone = useAndroidPhone();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const pendingTop = useRef<number | null>(null);
   const positionedComment = useRef<string | null>(null);
@@ -210,7 +214,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
-              padding: 20,
+              padding: phone ? 16 : 20,
               paddingBottom: canReply ? composerHeight + bottomInset + 24 : 24,
             }}
           >
@@ -245,7 +249,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 <T>This discussion is no longer available.</T>
               </Text>
             ) : null}
-            {comments.map((comment) => (
+            {comments.map((comment, index) => (
               <View
                 key={comment.id}
                 onLayout={(event) => {
@@ -261,8 +265,21 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 }}
                 className={
                   anchor !== null && pullRequestAnchorMatchesUrl(anchor, comment.url)
-                    ? "-mx-3 gap-3 rounded-2xl border border-primary bg-primary/10 px-3 py-4"
-                    : "gap-3 border-b border-border-subtle py-4"
+                    ? cn(
+                        "gap-3 rounded-2xl border border-primary bg-primary/10",
+                        phone ? "p-4" : "-mx-3 px-3 py-4",
+                      )
+                    : phone
+                      ? "gap-3 bg-card p-4"
+                      : "gap-3 border-b border-border-subtle py-4"
+                }
+                style={
+                  phone
+                    ? [
+                        rowCorners(index === 0, index === comments.length - 1),
+                        { marginBottom: ROW_GAP },
+                      ]
+                    : undefined
                 }
               >
                 <View className="flex-row items-center gap-2">

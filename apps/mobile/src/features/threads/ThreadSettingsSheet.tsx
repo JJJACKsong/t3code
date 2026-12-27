@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -817,6 +818,8 @@ function ThreadSettingsOptionsItem(props: {
   readonly showModel: boolean;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
+  const row = phone ? "overflow-hidden rounded-[6px] bg-grouped-card" : undefined;
   const m = useMessages();
   const session = useThreadSettingsSession();
   const configs = useAtomValue(environmentServerConfigsAtom);
@@ -840,7 +843,7 @@ function ThreadSettingsOptionsItem(props: {
         ) : null}
       </View>
       <Animated.View
-        className="overflow-hidden rounded-2xl bg-grouped-card"
+        className={cn("overflow-hidden rounded-2xl", phone ? "gap-[3px]" : "bg-grouped-card")}
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
       >
         {session.displayedDescriptors.map((descriptor) => {
@@ -857,6 +860,7 @@ function ThreadSettingsOptionsItem(props: {
             return (
               <Animated.View
                 key={descriptor.id}
+                className={row}
                 entering={
                   props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
                 }
@@ -897,6 +901,7 @@ function ThreadSettingsOptionsItem(props: {
           return (
             <Animated.View
               key={descriptor.id}
+              className={row}
               entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
               exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
               layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
@@ -909,7 +914,7 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+        <Animated.View className={row} layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <OptionMenu
             isLast
             label={gt({ context: "agent permission mode setting" })`Runtime`}

@@ -1,3 +1,5 @@
+import { ListRows } from "../../components/ui/ListSection";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -58,6 +60,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const navigation = useNavigation();
   const openLinkedRead = useOpenLinkedThreadRead();
   const insets = useSafeAreaInsets();
+  const phone = useAndroidPhone();
   const gt = useGT();
   const m = useMessages();
   const target = route.params;
@@ -151,61 +154,68 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 accessibilityRole="header"
                 className="py-1.5 font-t3-bold text-sm"
               >{gt`Subagents`}</Text>
-              {agents.map((row) => {
-                const { agent, request, item } = row;
-                const child = subagentThreadTarget(
-                  row,
-                  target.environmentId,
-                  reach.ownConnection,
-                  reach.isLinked,
-                );
-                const info = agent ? resolveSubagentRowPresentation(agent, !!child, m) : null;
-                const title = agent?.title ? info?.title : item.label;
-                const progress = subagentCardDetail(info?.detail || agent?.prompt.slice(0, 500));
-                const status =
-                  request && child
-                    ? request.hasPendingApprovals
-                      ? gt`Open approval`
-                      : gt`Open question`
-                    : info?.statusLabel;
-                return (
-                  <Pressable
-                    key={item.taskId}
-                    disabled={!child}
-                    accessibilityRole={child ? "link" : "text"}
-                    onPress={() => {
-                      if (child) openThread(child, item.label);
-                    }}
-                    className="min-h-14 justify-center gap-0.5 py-1.5 active:opacity-60"
-                  >
-                    <View className="flex-row items-center gap-2">
-                      <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-sm">
-                        {title}
-                      </Text>
-                      {status ? (
-                        <Text
-                          className={cn(
-                            "text-xs",
-                            request ? "text-adaptive-sky-600-400" : "text-foreground-muted",
-                          )}
-                        >
-                          {status}
+              <ListRows card="">
+                {agents.map((row) => {
+                  const { agent, request, item } = row;
+                  const child = subagentThreadTarget(
+                    row,
+                    target.environmentId,
+                    reach.ownConnection,
+                    reach.isLinked,
+                  );
+                  const info = agent ? resolveSubagentRowPresentation(agent, !!child, m) : null;
+                  const title = agent?.title ? info?.title : item.label;
+                  const progress = subagentCardDetail(info?.detail || agent?.prompt.slice(0, 500));
+                  const status =
+                    request && child
+                      ? request.hasPendingApprovals
+                        ? gt`Open approval`
+                        : gt`Open question`
+                      : info?.statusLabel;
+                  return (
+                    <Pressable
+                      key={item.taskId}
+                      disabled={!child}
+                      accessibilityRole={child ? "link" : "text"}
+                      onPress={() => {
+                        if (child) openThread(child, item.label);
+                      }}
+                      className={cn(
+                        "min-h-14 justify-center gap-0.5 py-1.5 active:opacity-60",
+                        phone && "px-4 py-3",
+                      )}
+                    >
+                      <View className="flex-row items-center gap-2">
+                        <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-sm">
+                          {title}
+                        </Text>
+                        {status ? (
+                          <Text
+                            className={cn(
+                              "text-xs",
+                              request ? "text-adaptive-sky-600-400" : "text-foreground-muted",
+                            )}
+                          >
+                            {status}
+                          </Text>
+                        ) : null}
+                        {agent?.startedAt ? <AgentElapsed subagent={agent} /> : null}
+                      </View>
+                      {progress && progress !== title ? (
+                        <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                          {progress}
                         </Text>
                       ) : null}
-                      {agent?.startedAt ? <AgentElapsed subagent={agent} /> : null}
-                    </View>
-                    {progress && progress !== title ? (
-                      <Text numberOfLines={1} className="text-xs text-foreground-muted">
-                        {progress}
-                      </Text>
-                    ) : null}
-                  </Pressable>
-                );
-              })}
+                    </Pressable>
+                  );
+                })}
+              </ListRows>
             </View>
           ) : null}
           {work.length ? (
-            <View className={cn("gap-3 py-3", agents.length > 0 && "border-t border-border")}>
+            <View
+              className={cn("gap-3 py-3", agents.length > 0 && !phone && "border-t border-border")}
+            >
               {work.map(({ item, pending, turnItem }) => {
                 const execution = turnItem?.type === "command_execution" ? turnItem : null;
                 const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
@@ -264,7 +274,9 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
             </View>
           ) : null}
           {count > 0 ? (
-            <View className={cn(rows.length > 0 && "border-t border-border pt-1")}>
+            <View
+              className={cn(rows.length > 0 && (phone ? "pt-1" : "border-t border-border pt-1"))}
+            >
               <View className="min-h-11 flex-row items-center justify-between gap-2">
                 <Text accessibilityRole="header" className="shrink font-t3-bold text-sm">
                   {gt`${plural({ count }, { one: part`Watching ${{ count }} pull request`, other: part`Watching ${{ count }} pull requests` })}`}
@@ -282,20 +294,25 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                   </Pressable>
                 ) : null}
               </View>
-              {(expanded ? watches : watches.slice(0, 3)).map(({ link, item }) =>
-                link ? (
-                  <WatchRow
-                    key={item.taskId}
-                    link={link}
-                    showRepository={showRepository}
-                    onOpen={openPr}
-                  />
-                ) : (
-                  <Text key={item.taskId} className="py-2 text-sm">
-                    {item.label}
-                  </Text>
-                ),
-              )}
+              <ListRows card="">
+                {(expanded ? watches : watches.slice(0, 3)).map(({ link, item }) =>
+                  link ? (
+                    <WatchRow
+                      key={item.taskId}
+                      link={link}
+                      showRepository={showRepository}
+                      onOpen={openPr}
+                    />
+                  ) : (
+                    <Text
+                      key={item.taskId}
+                      className={phone ? "px-4 py-4 text-sm" : "py-2 text-sm"}
+                    >
+                      {item.label}
+                    </Text>
+                  ),
+                )}
+              </ListRows>
             </View>
           ) : null}
         </ScrollView>
@@ -360,6 +377,7 @@ function WatchRow({
 }) {
   const m = useMessages();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const pr = link.snapshot;
   const state = pr ? pullRequestStatus(pr, m) : null;
   const checks =
@@ -395,7 +413,10 @@ function WatchRow({
       ]
         .filter(Boolean)
         .join(", ")}
-      className="min-h-14 flex-row items-center gap-2.5 py-1.5 active:opacity-60"
+      className={cn(
+        "min-h-14 flex-row items-center gap-2.5 py-1.5 active:opacity-60",
+        phone && "px-4 py-2.5",
+      )}
     >
       {state ? <SymbolView name={state.icon} size={16} tintColorClassName={state.tint} /> : null}
       <View className="min-w-0 flex-1 gap-0.5">

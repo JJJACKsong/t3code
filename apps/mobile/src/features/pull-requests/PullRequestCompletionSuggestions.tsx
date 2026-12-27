@@ -1,3 +1,5 @@
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
@@ -70,13 +72,14 @@ export function PullRequestCompletionSuggestions({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const phone = useAndroidPhone();
   if (completions.kind === null) return null;
   const copy = COPY[completions.kind];
   return (
     <GlassSurface
       glassEffectStyle="clear"
       tintColorClassName="accent-glass-surface"
-      style={{ borderRadius: 16, overflow: "hidden" }}
+      style={{ borderRadius: phone ? 22 : 16, overflow: "hidden" }}
     >
       {completions.candidates.length > 0 ? (
         <ScrollView
@@ -91,10 +94,15 @@ export function PullRequestCompletionSuggestions({
               accessibilityRole="button"
               accessibilityLabel={gt`Insert ${{ token: completion.token }}`}
               onPress={() => completions.select(completion)}
-              className="flex-row items-center gap-2.5 border-border px-3.5 py-2.5 active:opacity-60"
+              className={cn(
+                "flex-row items-center gap-2.5 border-border px-3.5 py-2.5 active:opacity-60",
+                phone && "min-h-14 px-4",
+              )}
               style={{
                 borderBottomWidth:
-                  index === completions.candidates.length - 1 ? 0 : StyleSheet.hairlineWidth,
+                  phone || index === completions.candidates.length - 1
+                    ? 0
+                    : StyleSheet.hairlineWidth,
               }}
             >
               <CompletionRow completion={completion} />

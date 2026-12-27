@@ -1,5 +1,6 @@
 import { Component, Fragment, type ErrorInfo, type ReactNode, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import { useAndroidPhone } from "../features/layout/useAndroidPhone";
 import { attachCrashScreen, crashReport, saveCrashReport } from "../lib/fatalCrashGuard";
 
 async function copyReport(report: string) {
@@ -21,8 +22,18 @@ function revealCrashScreen() {
   }
 }
 
+// The app's own parts may be what failed, so both looks depend on React Native alone.
+const BUTTON = { padding: 15, borderRadius: 12 };
+const PHONE_BUTTON = {
+  padding: 15,
+  borderRadius: 28,
+  minHeight: 56,
+  justifyContent: "center",
+} as const;
+
 /* oxlint-disable t3code/no-untranslated-copy -- This screen must work when the translation provider itself fails. */
 function CrashScreen({ report, retry }: { report: string; retry: () => void }) {
+  const button = useAndroidPhone() ? PHONE_BUTTON : BUTTON;
   const [copyLabel, setCopyLabel] = useState("复制报错");
   const copy = async () => {
     setCopyLabel((await copyReport(report)) ? "已复制" : "请长按选择报错");
@@ -48,14 +59,14 @@ function CrashScreen({ report, retry }: { report: string; retry: () => void }) {
       <Pressable
         accessibilityRole="button"
         onPress={() => void copy()}
-        style={{ backgroundColor: "#33333b", padding: 15, borderRadius: 12 }}
+        style={[button, { backgroundColor: "#33333b" }]}
       >
         <Text style={{ color: "white", textAlign: "center" }}>{copyLabel}</Text>
       </Pressable>
       <Pressable
         accessibilityRole="button"
         onPress={retry}
-        style={{ backgroundColor: "#eeeef3", padding: 15, borderRadius: 12 }}
+        style={[button, { backgroundColor: "#eeeef3" }]}
       >
         <Text style={{ color: "#111", textAlign: "center" }}>尝试恢复</Text>
       </Pressable>

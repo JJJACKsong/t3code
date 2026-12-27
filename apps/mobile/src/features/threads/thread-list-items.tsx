@@ -1471,6 +1471,14 @@ export interface ThreadRowFace {
     readonly accessibilityHint: string;
     readonly onToggle: () => void;
   }>;
+  /** A project over the threads it holds. */
+  readonly Folder: ComponentType<{
+    readonly folder: ThreadListHybridFolderRowFolder;
+    readonly disabled: boolean;
+    readonly cardGroupPosition: ThreadListCardGroupPosition;
+    readonly onToggle: (folderKey: string) => void;
+    readonly onNewThreadInProject: (project: EnvironmentProject) => void;
+  }>;
 }
 
 export interface ThreadRowFaceContentProps {

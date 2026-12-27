@@ -288,7 +288,15 @@ export function useHomeThreadRows(input: {
     }
     if (isHomeGroupItem(item)) return renderRoomRow(item, openRoomSeat);
     if (item.type === "hybrid-folder") {
-      return (
+      return face ? (
+        <face.Folder
+          folder={item.folder}
+          disabled={item.disabled}
+          cardGroupPosition={item.cardGroupPosition}
+          onToggle={data.toggleHybridFolder}
+          onNewThreadInProject={newThreadInProject}
+        />
+      ) : (
         <ThreadListHybridFolderRow
           folder={item.folder}
           disabled={item.disabled}

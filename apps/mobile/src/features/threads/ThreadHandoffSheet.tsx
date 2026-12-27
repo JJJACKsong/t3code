@@ -1,3 +1,5 @@
+import { ListRows } from "../../components/ui/ListSection";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   isAtomCommandInterrupted,
@@ -67,6 +69,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     setError(failure instanceof Error ? failure.message : gt`Could not move the thread.`);
   };
 
+  const phone = useAndroidPhone();
   const options = targets.data?.options ?? [];
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
@@ -104,34 +107,40 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
           <T>This machine has no linked machines. Link one in Settings on desktop or web.</T>
         </Text>
       ) : (
-        options.map((option) => {
-          const disabled =
-            (option.reason !== null && !option.projectSelectionRequired) ||
-            starting !== null ||
-            outboxWaiting;
-          return (
-            <Pressable
-              key={option.environmentId}
-              accessibilityRole="button"
-              accessibilityState={{ disabled, busy: starting === option.environmentId }}
-              disabled={disabled}
-              onPress={() => {
-                if (option.projectSelectionRequired) setPicked(option.environmentId);
-                else void choose(option.environmentId);
-              }}
-              className="border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
-            >
-              <Text className="text-base font-t3-bold text-foreground">
-                {starting === option.environmentId
-                  ? gt`Moving to ${{ machine: option.label }}…`
-                  : option.label}
-              </Text>
-              {option.reason === null ? null : (
-                <Text className="text-xs text-foreground-muted">{option.reason}</Text>
-              )}
-            </Pressable>
-          );
-        })
+        <ListRows card="">
+          {options.map((option) => {
+            const disabled =
+              (option.reason !== null && !option.projectSelectionRequired) ||
+              starting !== null ||
+              outboxWaiting;
+            return (
+              <Pressable
+                key={option.environmentId}
+                accessibilityRole="button"
+                accessibilityState={{ disabled, busy: starting === option.environmentId }}
+                disabled={disabled}
+                onPress={() => {
+                  if (option.projectSelectionRequired) setPicked(option.environmentId);
+                  else void choose(option.environmentId);
+                }}
+                className={
+                  phone
+                    ? "min-h-14 justify-center px-4 py-3.5 active:opacity-70 disabled:opacity-50"
+                    : "border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
+                }
+              >
+                <Text className="text-base font-t3-bold text-foreground">
+                  {starting === option.environmentId
+                    ? gt`Moving to ${{ machine: option.label }}…`
+                    : option.label}
+                </Text>
+                {option.reason === null ? null : (
+                  <Text className="text-xs text-foreground-muted">{option.reason}</Text>
+                )}
+              </Pressable>
+            );
+          })}
+        </ListRows>
       )}
       {project.picker}
       {needsProject && picked !== undefined && (project.clone || project.projectId) ? (

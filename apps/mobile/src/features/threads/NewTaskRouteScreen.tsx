@@ -1,3 +1,4 @@
+import { ListRows } from "../../components/ui/ListSection";
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
@@ -534,12 +535,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               </Text>
             </View>
           ) : (
-            <View
-              collapsable={false}
-              className={
+            <ListRows
+              card={
                 Platform.OS === "android"
-                  ? "overflow-hidden rounded-[28px] bg-grouped-card"
-                  : "overflow-hidden rounded-[24px] bg-grouped-card"
+                  ? "rounded-[28px] bg-grouped-card"
+                  : "rounded-[24px] bg-grouped-card"
               }
             >
               {visibleScopes.map((scope, scopeIndex) => {
@@ -641,7 +641,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   </View>
                 );
               })}
-            </View>
+            </ListRows>
           )}
         </ScrollView>
       </ScreenContent>

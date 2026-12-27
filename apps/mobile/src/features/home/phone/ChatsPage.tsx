@@ -238,7 +238,7 @@ export function ChatsPage(props: {
     pane: "screen",
     activeNewTask: null,
     takesShortcuts: list.visible,
-    face: view === "conversations" ? face : undefined,
+    face,
     estimatedItemSize: ESTIMATED_ROW_HEIGHT,
     nativeTopInset: 0,
     paddingBottom,

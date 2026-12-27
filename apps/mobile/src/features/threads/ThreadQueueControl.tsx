@@ -1,3 +1,4 @@
+import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -380,13 +381,34 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
-          <View key={run.id} className="flex-row items-center bg-sheet">
+          <View
+            key={run.id}
+            className={
+              phone
+                ? "mx-4 flex-row items-center overflow-hidden"
+                : "flex-row items-center bg-sheet"
+            }
+            style={
+              phone
+                ? [
+                    rowCorners(index === 0, index === queuedRuns.length - 1),
+                    { marginBottom: ROW_GAP },
+                  ]
+                : undefined
+            }
+          >
             <QueueRowSwipeable
               enabled={busyRunId === null && controls.canDismiss}
-              background={theme["--color-sheet"]}
+              background={theme[phone ? "--color-grouped-card" : "--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
-              <View className="mx-5 flex-row items-center border-b border-border">
+              <View
+                className={
+                  phone
+                    ? "flex-row items-center px-4"
+                    : "mx-5 flex-row items-center border-b border-border"
+                }
+              >
                 <Menu
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress

@@ -1,3 +1,5 @@
+import { EmptyState } from "./components/ui/EmptyState";
+import { useAndroidPhone } from "./features/layout/useAndroidPhone";
 import { RoomChatScreen } from "./features/rooms/RoomChatScreen";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
@@ -15,7 +17,14 @@ import {
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { initialWindowMetrics } from "react-native-safe-area-context";
 import { useResolveClassNames } from "uniwind";
 
@@ -605,6 +614,8 @@ function RootStackLayout(props: {
 }
 
 function NotFoundScreen() {
+  const gt = useGT();
+  const phone = useAndroidPhone();
   const navigation = useNavigation();
   const screenBgStyle = StyleSheet.flatten(useResolveClassNames("bg-screen"));
   const primaryBgStyle = StyleSheet.flatten(useResolveClassNames("bg-primary"));
@@ -616,6 +627,22 @@ function NotFoundScreen() {
     },
     primaryBgStyle,
   ]);
+
+  const returnHome = () => navigation.dispatch(StackActions.replace("Home"));
+  if (phone) {
+    return (
+      <View style={[{ flex: 1, justifyContent: "center" }, screenBgStyle]}>
+        <EmptyState
+          variant="plain"
+          tone="error"
+          title={gt`This page isn't here`}
+          detail={gt`The link may be old, or what it pointed to is gone.`}
+          actionLabel={gt`Return home`}
+          onAction={returnHome}
+        />
+      </View>
+    );
+  }
 
   return (
     <ScrollView
@@ -633,10 +660,7 @@ function NotFoundScreen() {
       <Text className="text-3xl font-t3-bold text-foreground" selectable>
         <T>Route not found</T>
       </Text>
-      <Pressable
-        style={returnHomeButtonStyle}
-        onPress={() => navigation.dispatch(StackActions.replace("Home"))}
-      >
+      <Pressable style={returnHomeButtonStyle} onPress={returnHome}>
         <Text className="text-base font-t3-bold text-primary-foreground">
           <T>Return home</T>
         </Text>

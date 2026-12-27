@@ -1,3 +1,5 @@
+import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
+import { ProjectFavicon } from "../../../components/ProjectFavicon";
 import type { MenuAction } from "@react-native-menu/menu";
 import { homeThreadRuns, seatNeedsUser } from "@t3tools/client-runtime/home-overview";
 import {
@@ -240,6 +242,102 @@ const ShelfHeading: ThreadRowFace["Shelf"] = (props) => {
   );
 };
 
+const FolderRow: ThreadRowFace["Folder"] = memo(function FolderRow(props) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  const { folder } = props;
+  const { project, statusDot } = folder;
+  const status =
+    statusDot === "attention"
+      ? gt({ context: "tag on a conversation that waits for the user" })`Needs you`
+      : statusDot === "failed"
+        ? gt({ context: "thread status" })`Failed`
+        : statusDot === "unread"
+          ? gt({ context: "beside a project: a chat of it ended and was not looked at" })`Unseen`
+          : statusDot === "working"
+            ? gt({ context: "thread status" })`Working`
+            : null;
+  const holds = [
+    folder.environmentLabel,
+    folder.activeCount > 0
+      ? gt`${plural(
+          { count: folder.activeCount },
+          {
+            one: part`${{ count: folder.activeCount }} chat`,
+            other: part`${{ count: folder.activeCount }} chats`,
+          },
+        )}`
+      : null,
+    folder.roomSeatCount > 0
+      ? gt`${plural(
+          { count: folder.roomSeatCount },
+          {
+            one: part`${{ count: folder.roomSeatCount }} room seat`,
+            other: part`${{ count: folder.roomSeatCount }} room seats`,
+          },
+        )}`
+      : null,
+  ].filter(Boolean);
+  return (
+    <View
+      style={[
+        FRAMES[props.cardGroupPosition],
+        { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.card },
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[project.title, status, ...holds].filter(Boolean).join(", ")}
+        accessibilityState={{ expanded: folder.expanded, disabled: props.disabled }}
+        android_ripple={{ color: `${colors.text}22` }}
+        disabled={props.disabled}
+        onPress={() => {
+          tapHaptic();
+          props.onToggle(folder.key);
+        }}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          minHeight: ROW_MIN_HEIGHT,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          paddingLeft: ROW_PADDING.horizontal,
+          paddingVertical: ROW_PADDING.vertical,
+        }}
+      >
+        <ProjectFavicon
+          environmentId={project.environmentId}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          size={26}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+        />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <RowText
+            title={project.title}
+            detail={[statusDot === "attention" ? null : status, ...holds]
+              .filter(Boolean)
+              .join(" · ")}
+            color={colors.text}
+            mutedColor={colors.textMuted}
+          />
+        </View>
+        {statusDot === "attention" ? <WaitingTag /> : null}
+        <FoldChevron open={folder.expanded} />
+      </Pressable>
+      <View style={{ paddingHorizontal: 6 }}>
+        <PhoneIconButton
+          accessibilityLabel={gt`New thread in ${{ project: project.title }}`}
+          icon="plus"
+          onPress={() => props.onNewThreadInProject(project)}
+        />
+      </View>
+    </View>
+  );
+});
+
 /** How threads look in the phone's list; their swipes, menu and selection stay the list's. */
 export function useChatRowFace(): ThreadRowFace {
   const { accent, card } = usePhoneColors();
@@ -251,6 +349,7 @@ export function useChatRowFace(): ThreadRowFace {
       Content: ThreadContent,
       Pending: PendingContent,
       Shelf: ShelfHeading,
+      Folder: FolderRow,
     }),
     [accent, card],
   );
