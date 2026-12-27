@@ -119,7 +119,9 @@ function ChatLine(props: {
   const color = accented ? colors.onAccent : colors.text;
   const mutedColor = accented ? themeColorWithAlpha(colors.onAccent, 0.85) : colors.textMuted;
   return (
+    // The machine can go and return at any moment. See FoldBox for why the view must outlast that.
     <View
+      collapsable={false}
       style={{
         minHeight: ROW_MIN_HEIGHT,
         flexDirection: "row",
@@ -421,9 +423,9 @@ function useSectionNews() {
     // Closed, the rows that would show this are out of sight.
     const closed = expanded === false;
     const news = [
-      closed && waiting > 0
+      waiting > 0
         ? gt({
-            context: "beside a closed list of group chats: how many wait for the user",
+            context: "beside the heading of the group chats: how many wait for the user",
           })`${plural(
             { count: waiting },
             {
@@ -649,6 +651,27 @@ export function ChatShowMoreRow(props: {
   );
 }
 
+/** Says why the chats of a machine are not listed: any of them may belong to a group. */
+export function ChatUnreadRoomsRow(props: { readonly machine: string }) {
+  const gt = useGT();
+  const colors = usePhoneColors();
+  return (
+    <View
+      style={{
+        minHeight: 48,
+        justifyContent: "center",
+        paddingHorizontal: ROW_PADDING.horizontal,
+      }}
+    >
+      <PhoneText size={14} color={colors.textMuted}>
+        {gt({
+          context: "in the chat list: a computer that this phone has not reached yet",
+        })`Chats on ${{ machine: props.machine }} show up once it is connected.`}
+      </PhoneText>
+    </View>
+  );
+}
+
 /** Past the mark of the room above, so its members never read as chats of their own. */
 const SEAT_INDENT = 48;
 
@@ -675,6 +698,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
   readonly expanded: boolean;
   readonly cardGroupPosition: ThreadListCardGroupPosition;
   readonly place: ThreadRowPlace | undefined;
+  readonly offline: boolean;
   readonly onOpen: (card: RoomCard) => void;
   /** Left out where the members are listed anyway, or not at all. */
   readonly onToggleSeats: ((card: RoomCard) => void) | undefined;
@@ -683,7 +707,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
   const colors = usePhoneColors();
   const peopleLabel = usePeopleLabel();
   const roomLabel = useRoomLabel();
-  const { card, onToggleSeats, place } = props;
+  const { card, offline, onToggleSeats, place } = props;
   const seats = roomCardSeats(card);
   const seat = speakingSeat(card, props.now);
   const name = seat.name || gt`Room member`;
@@ -702,7 +726,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
       : card.status === "failed"
         ? gt({ context: "thread status" })`Failed`
         : props.timeLabel;
-  const away = place?.away ? gt`Not connected` : "";
+  const away = offline || place?.away ? gt`Not connected` : "";
   return (
     <View
       testID={`home-room-card-${card.key}`}
@@ -736,8 +760,9 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
           place={place}
           title={card.title}
           detail={[peopleLabel(seats.length), line, away].filter(Boolean).join(" · ")}
-          progressKey={seats.some(seatRuns) ? String(card.latestActivityMs) : null}
+          progressKey={!offline && seats.some(seatRuns) ? String(card.latestActivityMs) : null}
           unread={card.unread}
+          dimmed={offline}
           time={time}
           beforeButton={onToggleSeats !== undefined}
         />
@@ -776,13 +801,14 @@ export const ChatSeatRow = memo(function ChatSeatRow(props: {
   readonly roomTitle: string | null;
   readonly cardGroupPosition: ThreadListCardGroupPosition;
   readonly place: ThreadRowPlace | undefined;
+  readonly offline: boolean;
   readonly onOpenSeat: (seat: RoomCardSeat) => void;
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
-  const { place, roomTitle, seat } = props;
+  const { offline, place, roomTitle, seat } = props;
   const { thread } = seat;
-  const running = seatRuns(seat);
+  const running = !offline && seatRuns(seat);
   const said = thread?.source.replySummary ?? "";
   const state =
     seat.tone === "failed"
@@ -803,7 +829,7 @@ export const ChatSeatRow = memo(function ChatSeatRow(props: {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityHint={place?.away ? gt`Not connected` : undefined}
+        accessibilityHint={offline || place?.away ? gt`Not connected` : undefined}
         android_ripple={{ color: `${colors.text}22` }}
         onPress={() => props.onOpenSeat(seat)}
         style={roomTitle === null ? { paddingLeft: SEAT_INDENT } : undefined}
@@ -823,6 +849,7 @@ export const ChatSeatRow = memo(function ChatSeatRow(props: {
               .join(" · ")
           }
           progressKey={running ? String(thread?.source.itemCount ?? 0) : null}
+          dimmed={offline}
           time=""
         />
       </Pressable>

@@ -265,7 +265,6 @@ export function PhoneHome() {
   const openAsking = ({ environmentId, threadId }: ScopedThreadRef) =>
     source.openThread({ environmentId: String(environmentId), threadId: String(threadId) });
   const open = (entry: HomeEntry) => {
-    if ("finishedMs" in entry) void markSeen(entry, { quiet: true });
     openDetail(homeEntryDetail(entry));
   };
   const openEnvironments = () =>
@@ -361,7 +360,7 @@ export function PhoneHome() {
                       onOpenUnsent={source.openPendingTask}
                       onOpenEnvironments={openEnvironments}
                       onOpenThread={openAsking}
-                      onSeen={(entry) => void markSeen(entry)}
+                      onSeen={(entries, options) => void markSeen(entries, options)}
                       onReply={(target) => {
                         setReply(target);
                         setSheet(target);

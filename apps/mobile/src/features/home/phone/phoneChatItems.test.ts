@@ -516,3 +516,48 @@ it("tells what waits on a machine that is away from what can be answered now", (
     expect.arrayContaining([expect.stringContaining("here"), expect.stringContaining("covers")]),
   );
 });
+
+it("keeps the rooms of a machine that went away in their place, and says it is away", () => {
+  const threads = [thread("lead"), thread("writer"), thread("other", { environmentId: OTHER })];
+  const connected = build(threads, { showsSeats: () => true });
+  const away = build(threads, { showsSeats: () => true, awayEnvironmentIds: new Set([ENV]) });
+  expect(outline(away)).toEqual(outline(connected));
+  const offline = ({ items }: typeof away) =>
+    items.flatMap((item) => ("offline" in item && item.offline ? [item.type] : []));
+  expect(offline(connected)).toEqual([]);
+  expect(offline(away)).toEqual(["home-room", "home-room-seat", "home-room-seat"]);
+});
+
+it("holds back the threads of a machine whose rooms were never read, not those of a known room", () => {
+  const threads = [
+    thread("lead"),
+    thread("writer", { environmentId: OTHER }),
+    thread("unknown", { environmentId: OTHER }),
+    thread("mine"),
+  ];
+  const cards = projectRoomCards({
+    roomsByEnvironment: new Map([
+      [
+        ENV,
+        [
+          {
+            ...ROOM,
+            seatThreadRefs: [
+              { environmentId: ENV, threadId: ThreadId.make("lead") },
+              { environmentId: OTHER, threadId: ThreadId.make("writer") },
+            ],
+          },
+        ],
+      ],
+    ]),
+    threads,
+    projectTitleByKey: new Map(),
+  });
+  const { heldEnvironmentIds, standaloneThreads } = partitionRoomThreads(
+    cards,
+    threads,
+    new Set([OTHER]),
+  );
+  expect(standaloneThreads.map(({ id }) => id)).toEqual(["mine"]);
+  expect(heldEnvironmentIds).toEqual([OTHER]);
+});

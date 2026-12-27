@@ -299,6 +299,28 @@ export function projectHomeOverview(input: {
   };
 }
 
+export interface HomeEntryGroup<Entry> {
+  readonly key: string;
+  /** The first of them, which speaks for the rest. */
+  readonly entry: Entry;
+  readonly entries: readonly [Entry, ...Entry[]];
+}
+
+/** What several members of a room do or did is one thing there, at the place of the first. */
+export function homeEntriesByRoom<Entry extends HomeEntry>(
+  entries: ReadonlyArray<Entry>,
+): ReadonlyArray<HomeEntryGroup<Entry>> {
+  const groups = new Map<string, [Entry, ...Entry[]]>();
+  for (const entry of entries) {
+    const { key, room } = entry;
+    const groupKey = room === null ? key : `room:${room.environmentId}:${room.roomId}`;
+    const group = groups.get(groupKey);
+    if (group) group.push(entry);
+    else groups.set(groupKey, [entry]);
+  }
+  return Array.from(groups, ([key, members]) => ({ key, entry: members[0], entries: members }));
+}
+
 /** Only the last thing waiting anywhere is worth a celebration, and only when that is certain. */
 export function homeJustCleared(
   previous: { readonly environmentId: EnvironmentId | null; readonly standing: HomeStanding },

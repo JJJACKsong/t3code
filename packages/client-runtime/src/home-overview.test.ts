@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   activeProposedPlan,
+  homeEntriesByRoom,
   homeApprovalChoices,
   homeJustCleared,
   homeOpenRequests,
@@ -199,6 +200,28 @@ describe("projectHomeOverview", () => {
     ).toEqual(["subagent"]);
     // A subagent outside the room is reached through its parent.
     expect(ids(overview([asking, seat]).waiting)).toEqual(["lead"]);
+  });
+
+  it("has a room finish or work as one thing, by what its last member said", () => {
+    const threads = [
+      thread("lead", finishedRun(at(10))),
+      thread("writer", finishedRun(at(20))),
+      thread("editor", working(at(5))),
+      thread("checker", working(at(6))),
+      thread("alone", finishedRun(at(15))),
+    ];
+    const { finished, running } = overview(threads, {
+      rooms: [room("covers", threads.slice(0, 4))],
+    });
+    const rows = (groups: ReturnType<typeof homeEntriesByRoom<(typeof finished)[number]>>) =>
+      groups.map(({ entry, entries }) => [entry.threadId, entries.length]);
+    expect(rows(homeEntriesByRoom(finished))).toEqual([
+      ["writer", 2],
+      ["alone", 1],
+    ]);
+    expect(homeEntriesByRoom(running).map(({ entries }) => ids(entries))).toEqual([
+      ["checker", "editor"],
+    ]);
   });
 
   it("never calls it clear while a machine cannot be reached or is still loading", () => {

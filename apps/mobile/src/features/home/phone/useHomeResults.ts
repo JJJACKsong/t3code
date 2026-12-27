@@ -10,21 +10,28 @@ import { bringHomeResultBack, homeResultsLeavingAtom, putHomeResultAway } from "
 export function useHomeResults() {
   const gt = useGT();
   const leaving = useAtomValue(homeResultsLeavingAtom);
-  const markSeen = async (entry: HomeFinishedEntry, options?: { readonly quiet?: boolean }) => {
+  /** Puts results away together, as the page shows those of one room. */
+  const markSeen = async (
+    entries: readonly [HomeFinishedEntry, ...HomeFinishedEntry[]],
+    options?: { readonly quiet?: boolean },
+  ) => {
     const sequence = ThreadUndo.nextSequence();
-    const result = await putHomeResultAway(entry);
-    if (options?.quiet || result === "busy") return;
+    const results = await Promise.all(entries.map(putHomeResultAway));
+    const sent = entries.filter((_, index) => results[index] === "sent");
+    const failed = results.includes("failed");
+    if (options?.quiet || (sent.length === 0 && !failed)) return;
     const retry = gt`Check the connection to its machine and try again.`;
-    if (result === "failed") {
+    if (failed) {
       Dialog.alert(gt`Could not put this away`, retry);
       return;
     }
     showThreadUndoNotice({
       action: "PutAway",
       sequence,
-      claim: ThreadUndo.begin("visit", entry.key),
+      claim: ThreadUndo.begin("visit", entries[0].key),
       undo: async () => {
-        if (!(await bringHomeResultBack(entry))) {
+        const back = await Promise.all(sent.map(bringHomeResultBack));
+        if (back.includes(false)) {
           Dialog.alert(gt`Could not bring this back`, retry);
         }
       },

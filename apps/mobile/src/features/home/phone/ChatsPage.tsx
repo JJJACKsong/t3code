@@ -25,6 +25,7 @@ import { THREAD_LIST_ROW_LAYOUT } from "../../threads/threadListAnimations";
 import { HomeCatalogEmpty, HomeListEmpty } from "../HomeListEmpty";
 import {
   buildHomeWorkspaceItems,
+  type HomeUnreadRoomsItem,
   type HomeView,
   type HomeWorkspaceHeadingItem,
 } from "../homeGroupFirstList";
@@ -38,6 +39,7 @@ import {
   ChatRoomsHeading,
   ChatSeatRow,
   ChatShowMoreRow,
+  ChatUnreadRoomsRow,
   ChatWaitingHeading,
   ChatWorkspaceHeading,
   useChatRowFace,
@@ -128,6 +130,14 @@ export function ChatsPage(props: {
     order,
     pinnedAmong,
   } = useMemo((): PhoneChatItems => {
+    const labelOf = new Map(list.environments.map((item) => [item.environmentId, item.label]));
+    const unread = data.heldEnvironmentIds
+      .filter((id) => environmentId === null || id === environmentId)
+      .map((id): HomeUnreadRoomsItem => ({
+        type: "home-unread-rooms",
+        key: `home-unread-rooms:${id}`,
+        machine: labelOf.get(id) ?? "",
+      }));
     const shared = {
       searchQuery: list.searchQuery,
       seatHitKeys: data.seatSearch.hitKeys,
@@ -135,43 +145,46 @@ export function ChatsPage(props: {
       queuedThreadKeys: data.queuedThreadKeys,
       baseItems: baseThreadListItems,
     };
-    return view === "workspaces"
-      ? {
-          items: buildHomeWorkspaceItems(
+    const built: PhoneChatItems =
+      view === "workspaces"
+        ? {
+            items: buildHomeWorkspaceItems(
+              {
+                ...shared,
+                folders: data.workspaceFolders,
+                roomTitleByThreadKey: data.roomTitleByThreadKey,
+                disabled: !data.loaded,
+              },
+              m,
+            ),
+            order: null,
+            pinnedAmong: [],
+          }
+        : buildPhoneChatItems(
             {
               ...shared,
-              folders: data.workspaceFolders,
-              roomTitleByThreadKey: data.roomTitleByThreadKey,
-              disabled: !data.loaded,
+              environmentId,
+              projectKeys: data.scopedProjectKeys,
+              cards: data.roomCards,
+              showsSeats: (key) => shownInFull.has(key) !== data.showRoomSeats,
+              seatMessageKeys: data.seatSearch.messageOnlyKeys,
+              standaloneThreads: data.standaloneThreads,
+              pinnedMoves: data.pinnedMoves,
+              awayEnvironmentIds,
+              workspaces,
+              names,
+              keptOrder,
+              openByWorkspace: data.chatWorkspaceOpenByKey,
+              shownInFull,
             },
             m,
-          ),
-          order: null,
-          pinnedAmong: [],
-        }
-      : buildPhoneChatItems(
-          {
-            ...shared,
-            environmentId,
-            projectKeys: data.scopedProjectKeys,
-            cards: data.roomCards,
-            showsSeats: (key) => shownInFull.has(key) !== data.showRoomSeats,
-            seatMessageKeys: data.seatSearch.messageOnlyKeys,
-            standaloneThreads: data.standaloneThreads,
-            pinnedMoves: data.pinnedMoves,
-            awayEnvironmentIds,
-            workspaces,
-            names,
-            keptOrder,
-            openByWorkspace: data.chatWorkspaceOpenByKey,
-            shownInFull,
-          },
-          m,
-        );
+          );
+    return unread.length === 0 ? built : { ...built, items: [...built.items, ...unread] };
   }, [
     awayEnvironmentIds,
     baseThreadListItems,
     data.chatWorkspaceOpenByKey,
+    data.heldEnvironmentIds,
     data.loaded,
     data.now,
     data.pinnedMoves,
@@ -185,6 +198,7 @@ export function ChatsPage(props: {
     data.workspaceFolders,
     environmentId,
     keptOrder,
+    list.environments,
     list.searchQuery,
     m,
     names,
@@ -284,6 +298,7 @@ export function ChatsPage(props: {
           expanded={item.expanded}
           cardGroupPosition={item.cardGroupPosition}
           place={item.place}
+          offline={item.offline === true}
           onOpen={props.onOpenRoom}
           onToggleSeats={searching ? undefined : toggleSeats}
         />
@@ -293,8 +308,11 @@ export function ChatsPage(props: {
           roomTitle={item.roomTitle}
           cardGroupPosition={item.cardGroupPosition}
           place={item.place}
+          offline={item.offline === true}
           onOpenSeat={openSeat}
         />
+      ) : item.type === "home-unread-rooms" ? (
+        <ChatUnreadRoomsRow machine={item.machine} />
       ) : null,
   });
   const { listRef } = rows;

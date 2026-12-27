@@ -282,6 +282,7 @@ export function buildPhoneChatItems(
           roomNeedsUser: standing.waits,
           timeLabel: "",
           cardGroupPosition: "solo",
+          offline: awayEnvironmentIds.has(seat.environmentId),
         },
         { environmentId: seat.environmentId, workspaceKey },
         { underHeading: true, waits: asking.includes(seat) },
@@ -295,6 +296,7 @@ export function buildPhoneChatItems(
           expanded,
           timeLabel: roomTimeLabel(card, resolve),
           cardGroupPosition: "solo",
+          offline: awayEnvironmentIds.has(environmentId),
         },
         { environmentId, workspaceKey },
         {

@@ -1,4 +1,5 @@
 import {
+  homeEntriesByRoom,
   type HomeEnvironmentLink,
   type HomeFinishedEntry,
   type HomeOverview,
@@ -73,7 +74,10 @@ export interface NowPageProps {
   readonly onOpenUnsent: (task: PendingQueuedTask) => void;
   readonly onOpenEnvironments: () => void;
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
-  readonly onSeen: (entry: HomeFinishedEntry) => void;
+  readonly onSeen: (
+    entries: readonly [HomeFinishedEntry, ...HomeFinishedEntry[]],
+    options?: { readonly quiet?: boolean },
+  ) => void;
   readonly onReply: (target: ReplyTarget) => void;
   readonly onShowText: (content: FullText) => void;
 }
@@ -134,7 +138,8 @@ function NowContent(
   const gt = useGT();
   const colors = usePhoneColors();
   const { arrival, cardKeys, names, overview, requests, workspaceOf } = props;
-  const results = overview.finished;
+  const work = homeEntriesByRoom(overview.running);
+  const results = homeEntriesByRoom(overview.finished);
   const still = useReduceMotionEnabled();
   const [limits, setLimits] = useState({
     waiting: PAGE_ROWS,
@@ -151,10 +156,9 @@ function NowContent(
   const rest = others.slice(0, limits.waiting);
   const hiddenWaiting = others.length - rest.length;
   const unsent = props.unsent.slice(0, limits.running);
-  const running = overview.running.slice(0, limits.running);
+  const running = work.slice(0, limits.running);
   const shownResults = results.slice(0, limits.results);
-  const hiddenRunning =
-    props.unsent.length + overview.running.length - unsent.length - running.length;
+  const hiddenRunning = props.unsent.length + work.length - unsent.length - running.length;
   const hiddenResults = results.length - shownResults.length;
   const runningFrom = 1 + cards.length + rest.length;
   const resultsFrom = runningFrom + 1 + unsent.length + running.length;
@@ -248,12 +252,15 @@ function NowContent(
                 onPress={() => props.onOpenUnsent(task)}
               />
             ))}
-            {running.map((entry, index) => (
+            {running.map(({ key, entry, entries }, index) => (
               <RunningRow
-                key={entry.key}
+                key={key}
                 {...placeOf(entry)}
                 entry={entry}
-                nodded={props.nowMs - (requests.nods.get(entry.key) ?? 0) < JUST_NOW_MS}
+                count={entries.length}
+                nodded={entries.find(
+                  (item) => props.nowMs - (requests.nods.get(item.key) ?? 0) < JUST_NOW_MS,
+                )}
                 nowMs={props.nowMs}
                 first={index === 0 && unsent.length === 0}
                 last={index === running.length - 1}
@@ -261,7 +268,7 @@ function NowContent(
                   slide(runningFrom + 1 + unsent.length + index) ??
                   (entry.key === props.launchedKey
                     ? landFrom(30)
-                    : requests.nods.has(entry.key)
+                    : entries.some((item) => requests.nods.has(item.key))
                       ? landFrom(-26)
                       : undefined)
                 }
@@ -281,18 +288,21 @@ function NowContent(
         <>
           <SectionTitle entering={slide(resultsFrom)}>{gt`Just finished, no hurry`}</SectionTitle>
           <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
-            {shownResults.map((entry, index) => (
+            {shownResults.map(({ key, entry, entries }, index) => (
               <ResultRow
-                key={`${entry.key}:${entry.finishedMs}`}
+                key={`${key}:${entry.finishedMs}`}
                 {...placeOf(entry)}
                 entry={entry}
-                leaving={props.leaving.has(entry.key)}
+                leaving={entries.some((item) => props.leaving.has(item.key))}
                 nowMs={props.nowMs}
                 first={index === 0}
                 last={index === shownResults.length - 1}
                 entering={slide(resultsFrom + 1 + index)}
-                onPress={() => props.onOpen(entry)}
-                onSeen={() => props.onSeen(entry)}
+                onPress={() => {
+                  props.onSeen(entries, { quiet: true });
+                  props.onOpen(entry);
+                }}
+                onSeen={() => props.onSeen(entries)}
               />
             ))}
           </Animated.View>
@@ -442,9 +452,12 @@ function useEntryText(entry: HomeRunningEntry | HomeFinishedEntry, line: string)
 
 function RunningRow(props: {
   readonly entry: HomeRunningEntry;
+  /** How many work at once, where the row stands for a room. */
+  readonly count: number;
   readonly leading: ReactNode;
   readonly overline: string;
-  readonly nodded: boolean;
+  /** The one the user just let go on. */
+  readonly nodded: HomeRunningEntry | undefined;
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
@@ -455,7 +468,7 @@ function RunningRow(props: {
   const m = useMessages();
   const colors = usePhoneColors();
   const roomLabel = useRoomLabel();
-  const { entry, overline } = props;
+  const { count, entry, overline } = props;
   const { thread } = entry;
   const { replySummary } = thread.source;
   // The answer is from before this run, so it must not read as what the run came to.
@@ -464,7 +477,14 @@ function RunningRow(props: {
     : replySummary
       ? gt`Last time: ${{ answer: replySummary }}`
       : gt`On it`;
-  const { detail, title } = useEntryText(entry, line);
+  const { detail: ofOne, title } = useEntryText(props.nodded ?? entry, line);
+  const detail =
+    count === 1 || props.nodded
+      ? ofOne
+      : gt({ context: "line under what waits: how much work runs" })`${plural(
+          { count },
+          { one: part`${{ count }} running`, other: part`${{ count }} running` },
+        )}`;
   const time =
     entry.startedMs === null
       ? gt`just now`

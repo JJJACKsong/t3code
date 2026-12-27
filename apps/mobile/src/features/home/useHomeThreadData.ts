@@ -15,8 +15,10 @@ import { useServerConfigs } from "../../state/entities";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   NO_ROOM_SUMMARIES_ATOM,
+  NO_UNREAD_ROOMS_ATOM,
   openableRoomsAtom,
   roomSummariesByEnvironmentAtom,
+  unreadRoomsEnvironmentIdsAtom,
 } from "../../state/rooms";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
@@ -47,7 +49,10 @@ export function useHomeThreadData(
     readonly selectedThreadKey: string | null;
     /** Rooms stand apart from the other threads. */
     readonly isGroupFirst: boolean;
-    /** Leaves out the rooms whose lead's thread is gone, so their members are listed again. */
+    /**
+     * Leaves out the rooms whose lead's thread is gone, so their members are listed again, and
+     * holds back the threads of machines that have not named their rooms yet.
+     */
     readonly onlyOpenableRooms?: boolean;
     /** False keeps working threads among the others whatever the preference says. */
     readonly shelvesWorking: boolean;
@@ -138,9 +143,16 @@ export function useHomeThreadData(
       }),
     [roomSummaries, isGroupFirst, allThreads, searchProjectTitleByKey],
   );
-  const { standaloneThreads, roomTitleByThreadKey } = useMemo(
-    () => partitionRoomThreads(roomCards, props.threads),
-    [roomCards, props.threads],
+  // A search looks through everything there is.
+  const unreadRoomsEnvironmentIds = useAtomValueWhileVisible(
+    props.onlyOpenableRooms && props.searchQuery.trim().length === 0
+      ? unreadRoomsEnvironmentIdsAtom
+      : NO_UNREAD_ROOMS_ATOM,
+    props.visible,
+  );
+  const { standaloneThreads, heldEnvironmentIds, roomTitleByThreadKey } = useMemo(
+    () => partitionRoomThreads(roomCards, props.threads, unreadRoomsEnvironmentIds),
+    [roomCards, props.threads, unreadRoomsEnvironmentIds],
   );
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const settledResetKey = `${props.originFilter?.value ?? "all"}:${props.selectedEnvironmentId ?? "all"}:${projectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
@@ -315,6 +327,7 @@ export function useHomeThreadData(
     contentOnlyThreadKeys,
     environmentLabelsById,
     folderScopeByKey,
+    heldEnvironmentIds,
     homeAttentionCount,
     isGroupFirst,
     listEnvironments,
