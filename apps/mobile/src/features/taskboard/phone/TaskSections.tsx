@@ -30,13 +30,15 @@ export function TaskSections(props: {
   /** A search or a filter leaves rows out. */
   readonly narrowed: boolean;
   readonly folds: TaskFolds;
+  /** Search forces folded sections open, so toggling them must not write preferences. */
+  readonly foldsLocked?: boolean;
   readonly rowProps: (row: TaskboardRow) => RowProps;
   readonly onFold: (folds: TaskFolds) => void;
   readonly onClear: () => void;
   readonly onWrite: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const { folds, rows, rowProps } = props;
+  const { folds, foldsLocked = false, rows, rowProps } = props;
   const open = [
     { key: "attention", title: gt`Needs you`, rows: rows.attention },
     { key: "doing", title: gt`In progress`, rows: rows.doing },
@@ -75,21 +77,31 @@ export function TaskSections(props: {
           title={gt({ context: "tasks that were put aside" })`Set aside`}
           count={rows.parked.length}
           open={folds.parked}
+          disabled={foldsLocked}
           spaced
-          onPress={() => props.onFold({ ...folds, parked: !folds.parked })}
+          onPress={() => {
+            if (!foldsLocked) props.onFold({ ...folds, parked: !folds.parked });
+          }}
         />
       ) : null}
-      {folds.parked ? <TaskRows rows={rows.parked} rowProps={rowProps} /> : null}
+      {folds.parked && rows.parked.length > 0 ? (
+        <TaskRows rows={rows.parked} rowProps={rowProps} />
+      ) : null}
       {rows.done.length > 0 ? (
         <Fold
           title={gt({ context: "tasks that are finished" })`Done`}
           count={rows.done.length}
           open={folds.done}
+          disabled={foldsLocked}
           spaced={rows.parked.length === 0 || folds.parked}
-          onPress={() => props.onFold({ ...folds, done: !folds.done })}
+          onPress={() => {
+            if (!foldsLocked) props.onFold({ ...folds, done: !folds.done });
+          }}
         />
       ) : null}
-      {folds.done ? <TaskRows rows={rows.done} rowProps={rowProps} /> : null}
+      {folds.done && rows.done.length > 0 ? (
+        <TaskRows rows={rows.done} rowProps={rowProps} />
+      ) : null}
     </View>
   );
 }
@@ -123,6 +135,7 @@ function Fold(props: {
   readonly title: string;
   readonly count: number;
   readonly open: boolean;
+  readonly disabled: boolean;
   readonly spaced: boolean;
   readonly onPress: () => void;
 }) {
@@ -136,6 +149,7 @@ function Fold(props: {
         backgroundColor={colors.card}
         radius={25}
         pressedRadius={14}
+        disabled={props.disabled}
         accessibilityLabel={`${props.title}, ${props.count}`}
         accessibilityState={{ expanded: props.open }}
         onPress={props.onPress}

@@ -51,24 +51,33 @@ export function useMarkDone(props: {
   const m = useMessages();
   const registry = useContext(RegistryContext);
   const [marks, setMarks] = useState<ReadonlyMap<string, Mark>>(new Map());
+  const marksRef = useRef<ReadonlyMap<string, Mark>>(marks);
   const [notice, setNotice] = useState<TaskNotice | null>(null);
   const underWay = useRef(new Set<string>());
+  const mountedRef = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the clock of the last notice stops with the page
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(timer.current);
+    };
+  }, []);
 
   const show = (next: TaskNotice | null) => {
+    if (!mountedRef.current) return;
     clearTimeout(timer.current);
     setNotice(next);
     if (next) timer.current = setTimeout(() => setNotice(null), UNDO_MS);
   };
-  const mark = (key: string, value: Mark | null) =>
-    setMarks((all) => {
-      const next = new Map(all);
-      if (value) next.set(key, value);
-      else next.delete(key);
-      return next;
-    });
+  const mark = (key: string, value: Mark | null) => {
+    const next = new Map(marksRef.current);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    marksRef.current = next;
+    if (mountedRef.current) setMarks(next);
+  };
 
   /** Sends one change of a task and shows it as `done` from now on. Null when it did not get there. */
   const send = async <Input extends object, E>(
@@ -84,7 +93,7 @@ export function useMarkDone(props: {
     const { board, key } = row;
     if (underWay.current.has(key)) return null;
     underWay.current.add(key);
-    const before = marks.get(key) ?? null;
+    const before = marksRef.current.get(key) ?? null;
     mark(key, { done, at: null });
     const { environmentId, target } = taskboardRoute(board);
     const result = await runAtomCommand(
@@ -100,10 +109,11 @@ export function useMarkDone(props: {
     if (result._tag === "Success") {
       const at = result.value.task.updatedAt;
       mark(key, { done, at, ...(done ? { row } : {}) });
-      doneHaptic();
+      if (mountedRef.current) doneHaptic();
       return at;
     }
     mark(key, before);
+    if (!mountedRef.current) return null;
     errorHaptic();
     show({
       failed: true,

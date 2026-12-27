@@ -6,9 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const device = vi.hoisted(() => ({
   phone: true,
+  reduceMotion: false,
   dismissKeyboard: vi.fn(),
   back: null as (() => boolean) | null,
   springs: [] as unknown[],
+  springConfigs: [] as Array<{ target: number; config?: Record<string, number> }>,
   swipe: null as ((event: object) => void) | null,
 }));
 
@@ -23,7 +25,14 @@ vi.mock("react-native", async () => {
     readonly ref?: { current: unknown };
   }
   const frame = { x: 0, y: 0, width: 300, height: 52 };
-  const View = (props: Props) => {
+  const View = (
+    props: Props & {
+      readonly pointerEvents?: string;
+      readonly accessibilityViewIsModal?: boolean;
+      readonly importantForAccessibility?: string;
+      readonly accessibilityElementsHidden?: boolean;
+    },
+  ) => {
     const onLayout = useRef(props.onLayout);
     useLayoutEffect(() => {
       if (props.ref) {
@@ -34,7 +43,21 @@ vi.mock("react-native", async () => {
       }
       onLayout.current?.({ nativeEvent: { layout: frame } });
     }, [props.ref]);
-    return <div>{props.children}</div>;
+    return (
+      <div
+        aria-label={props.accessibilityLabel}
+        data-pointer-events={props.pointerEvents}
+        data-modal={
+          props.accessibilityViewIsModal === undefined
+            ? undefined
+            : String(props.accessibilityViewIsModal)
+        }
+        data-a11y={props.importantForAccessibility}
+        aria-hidden={props.accessibilityElementsHidden}
+      >
+        {props.children}
+      </div>
+    );
   };
   return {
     AccessibilityInfo: { announceForAccessibility: () => {} },
@@ -85,7 +108,10 @@ vi.mock("react-native-reanimated", async () => {
         };
       })[0],
     withSequence: () => "sequence",
-    withSpring: (target: number) => target,
+    withSpring: (target: number, config?: Record<string, number>) => {
+      device.springConfigs.push({ target, ...(config ? { config } : {}) });
+      return target;
+    },
     withTiming: (target: number) => target,
   };
 });
@@ -112,6 +138,7 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("uniwind", () => ({ useResolveClassNames: () => ({}) }));
 vi.mock("../../features/layout/useAndroidPhone", () => ({ useAndroidPhone: () => device.phone }));
+vi.mock("../../lib/appState", () => ({ useReduceMotionEnabled: () => device.reduceMotion }));
 vi.mock("../../lib/backHandler", () => ({
   useHardwareBack: (active: boolean, onBack: () => boolean) => {
     if (active) device.back = onBack;
@@ -165,8 +192,10 @@ let page: HTMLElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   device.phone = true;
+  device.reduceMotion = false;
   device.back = null;
   device.springs.length = 0;
+  device.springConfigs.length = 0;
   device.dismissKeyboard.mockClear();
   page = document.createElement("div");
   document.body.append(page);
@@ -269,6 +298,49 @@ it("closes the keyboard of a sheet that is typed into", () => {
   expect(device.dismissKeyboard).not.toHaveBeenCalled();
   show(sheet(false));
   expect(device.dismissKeyboard).toHaveBeenCalledOnce();
+});
+
+it("uses a calm open spring, swallows exit taps, supports immediateExit, and honors reduceMotion", () => {
+  const onClose = vi.fn();
+  const sheet = (open: boolean, immediateExit = false) => (
+    <PhoneSheetLayer open={open} immediateExit={immediateExit} label="More" onClose={onClose}>
+      <p>Sheet content</p>
+    </PhoneSheetLayer>
+  );
+  show(sheet(true));
+  const openSpring = device.springConfigs[0]!;
+  expect(openSpring.target).toBe(1);
+  expect(openSpring.config?.stiffness).toBe(380);
+  expect(openSpring.config?.damping).toBeCloseTo(2 * 0.9 * Math.sqrt(380), 4);
+
+  // Closing normally keeps the outer layer swallowing taps, while disabling inner card and a11y.
+  show(sheet(false));
+  expect(page.textContent).toContain("Sheet content");
+  const outer = page.querySelector<HTMLElement>("[data-modal]")!;
+  expect(outer.getAttribute("data-pointer-events")).toBe("auto");
+  expect(outer.getAttribute("data-modal")).toBe("false");
+  expect(outer.getAttribute("data-a11y")).toBe("no-hide-descendants");
+  expect(outer.getAttribute("aria-hidden")).toBe("true");
+  const card = page.querySelector<HTMLElement>('[aria-label="More"]')!;
+  expect(card.getAttribute("data-pointer-events")).toBe("none");
+  expect(card.getAttribute("data-a11y")).toBe("no-hide-descendants");
+  expect(card.getAttribute("aria-hidden")).toBe("true");
+  press("Close");
+  expect(onClose).not.toHaveBeenCalled();
+
+  // Handing off immediately unmounts right away with no leftover scrim.
+  show(sheet(true));
+  show(sheet(false, true));
+  expect(page.textContent).not.toContain("Sheet content");
+
+  // Reduced motion skips springs and closes immediately.
+  device.springConfigs.length = 0;
+  device.reduceMotion = true;
+  show(sheet(true));
+  expect(device.springConfigs).toEqual([]);
+  expect(page.textContent).toContain("Sheet content");
+  show(sheet(false));
+  expect(page.textContent).not.toContain("Sheet content");
 });
 
 it("puts a swiped notice away though its slide is cut short or its page is left", () => {

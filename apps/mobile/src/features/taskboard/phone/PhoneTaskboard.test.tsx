@@ -6,7 +6,31 @@ import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(async (_board: { label: string }, _line: string, _repo: string) => "created"),
+  forget: vi.fn(),
+  clearError: vi.fn(),
+  submitting: false,
+  error: null as string | null,
+  scrollTo: vi.fn(),
+  scrollHandlers: {} as {
+    onLayout?: (e: { nativeEvent: { layout: { height: number } } }) => void;
+    onContentSizeChange?: (w: number, h: number) => void;
+    onScroll?: (e: { nativeEvent: { contentOffset: { y: number } } }) => void;
+    onScrollBeginDrag?: () => void;
+  },
+  search: {} as {
+    query: string;
+    onChange: (query: string) => void;
+    onClose: () => void;
+  },
+  sheetClose: () => {},
+  sections: null as null | {
+    folds: { parked: boolean; done: boolean };
+    foldsLocked?: boolean;
+    onFold: (folds: { parked: boolean; done: boolean }) => void;
+    onClear: () => void;
+  },
   phases: { mac: "connected", mini: "connected" } as Record<string, string>,
+  environmentIds: ["mac", "mini"] as Array<string>,
   slot: ({ children }: { children?: ReactNode }) => children,
   button: (props: { label: string; disabled?: boolean; onPress: () => void }) => (
     <button disabled={props.disabled} onClick={props.onPress}>
@@ -15,11 +39,33 @@ const mocks = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock("react-native", () => ({
-  Keyboard: { dismiss: () => {}, isVisible: () => false },
-  ScrollView: mocks.slot,
-  View: mocks.slot,
-}));
+vi.mock("react-native", async () => {
+  const { useImperativeHandle } = await import("react");
+  return {
+    Keyboard: { dismiss: () => {}, isVisible: () => false },
+    ScrollView: (props: {
+      children?: ReactNode;
+      ref?: unknown;
+      horizontal?: boolean;
+      onLayout?: (e: { nativeEvent: { layout: { height: number } } }) => void;
+      onContentSizeChange?: (w: number, h: number) => void;
+      onScroll?: (e: { nativeEvent: { contentOffset: { y: number } } }) => void;
+      onScrollBeginDrag?: () => void;
+    }) => {
+      useImperativeHandle(props.ref as never, () => ({ scrollTo: mocks.scrollTo }));
+      if (!props.horizontal) {
+        mocks.scrollHandlers = {
+          onLayout: props.onLayout,
+          onContentSizeChange: props.onContentSizeChange,
+          onScroll: props.onScroll,
+          onScrollBeginDrag: props.onScrollBeginDrag,
+        };
+      }
+      return props.children;
+    },
+    View: mocks.slot,
+  };
+});
 vi.mock("react-native-reanimated", () => ({ LayoutAnimationConfig: mocks.slot }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ canGoBack: () => false }) }));
@@ -35,17 +81,28 @@ vi.mock("../../../components/phone/PhoneChip", () => ({ PhoneChip: mocks.button 
 vi.mock("../../../components/phone/PressMorph", () => ({
   PressMorph: (props: {
     accessibilityLabel?: string;
+    accessibilityState?: { disabled?: boolean; expanded?: boolean };
+    disabled?: boolean;
     onPress: () => void;
     children?: ReactNode;
   }) => (
-    <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
+    <button
+      type="button"
+      disabled={props.disabled}
+      aria-label={props.accessibilityLabel}
+      aria-disabled={props.disabled === true || props.accessibilityState?.disabled === true}
+      aria-expanded={props.accessibilityState?.expanded}
+      onClick={props.disabled ? undefined : props.onPress}
+    >
       {props.children}
     </button>
   ),
 }));
 vi.mock("../../../components/phone/PhoneSheetWindow", () => ({
-  PhoneSheetWindow: (props: { open: boolean; children: ReactNode }) =>
-    props.open ? <section>{props.children}</section> : null,
+  PhoneSheetWindow: (props: { open: boolean; onClose: () => void; children: ReactNode }) => {
+    mocks.sheetClose = props.onClose;
+    return props.open ? <section>{props.children}</section> : null;
+  },
 }));
 vi.mock("../../../components/phone/PhoneText", () => ({ PhoneText: mocks.slot }));
 const type = vi.hoisted(() => ({ into: (_: string) => {} }));
@@ -80,7 +137,13 @@ vi.mock("../../home/phone/EnvironmentStrip", () => ({
     mocks.button({ label: "Only Mini", onPress: () => props.onSelect("mini") }),
 }));
 vi.mock("../../home/phone/PhoneHeader", () => ({
-  PhoneHeader: (props: { actions: ReactNode }) => props.actions,
+  PhoneHeader: (props: {
+    actions: ReactNode;
+    search: { query: string; onChange: (query: string) => void; onClose: () => void };
+  }) => {
+    mocks.search = props.search;
+    return props.actions;
+  },
 }));
 vi.mock("../../home/phone/useHeldWhileTouched", () => ({
   useHeldWhileTouched: (value: unknown) => ({ value }),
@@ -91,20 +154,36 @@ vi.mock("../TaskboardDetailModal", () => ({
   ),
 }));
 vi.mock("../useCreateTask", () => ({
-  useCreateTask: () => ({ submitting: false, error: null, create: mocks.create, clearError() {} }),
+  useCreateTask: () => ({
+    submitting: mocks.submitting,
+    error: mocks.error,
+    create: mocks.create,
+    forget: mocks.forget,
+    clearError: mocks.clearError,
+  }),
 }));
 vi.mock("../useTaskThreads", () => ({ useTaskThreads: () => ({ launching: null }) }));
-vi.mock("./TaskSections", () => ({ TaskSections: () => null }));
+vi.mock("./TaskSections", () => ({
+  TaskSections: (props: {
+    folds: { parked: boolean; done: boolean };
+    foldsLocked?: boolean;
+    onFold: (folds: { parked: boolean; done: boolean }) => void;
+    onClear: () => void;
+  }) => {
+    mocks.sections = props;
+    return null;
+  },
+}));
 vi.mock("./useMarkDone", () => ({ useMarkDone: () => ({ notice: null }) }));
 vi.mock("./useTaskPlace", () => ({ useTaskPlace: () => () => "" }));
 vi.mock("../../../state/entities", () => ({ useThreadShells: () => [] }));
 vi.mock("../../../state/environments", () => ({
   useEnvironments: () => ({
     isReady: true,
-    environments: ["mac", "mini"].map((id) => ({
+    environments: mocks.environmentIds.map((id) => ({
       environmentId: id,
-      label: id === "mac" ? "Mac" : "Mini",
-      connection: { phase: mocks.phases[id] },
+      label: id === "mac" ? "Mac" : id === "mini" ? "Mini" : id,
+      connection: { phase: mocks.phases[id] ?? "connected" },
     })),
   }),
 }));
@@ -135,7 +214,15 @@ function Board(params: TaskboardParams) {
 function mountBoard(params: TaskboardParams) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.phases = { mac: "connected", mini: "connected" };
+  mocks.environmentIds = ["mac", "mini"];
+  mocks.submitting = false;
+  mocks.error = null;
+  mocks.sections = null;
+  mocks.scrollHandlers = {};
   mocks.create.mockClear();
+  mocks.forget.mockClear();
+  mocks.clearError.mockClear();
+  mocks.scrollTo.mockClear();
   const page = document.createElement("div");
   const root = createRoot(page);
   const show = () => act(() => root.render(<Board {...params} />));
@@ -168,6 +255,7 @@ it("keeps a task for the machine it was written for when that one drops", async 
   expect(board.page.querySelector("output")?.textContent).toBe("Water the plants");
 
   mocks.phases = { mac: "connected", mini: "connected" };
+  mocks.environmentIds = ["mac", "mini"];
   board.show();
   await board.press("Write it down");
   expect(mocks.create).toHaveBeenCalledTimes(1);
@@ -206,4 +294,146 @@ it("never opens the same number on another machine", async () => {
   await away.press("Only Mini");
   expect(away.page.querySelector("article")).toBeNull();
   expect(away.page.textContent).toContain("Task #7 is on a machine that is not connected");
+});
+
+it("locks forced folds during search and restores the saved preference when clearing", async () => {
+  using _board = mountBoard({});
+  expect(mocks.sections?.folds).toEqual({ parked: false, done: false });
+  expect(mocks.sections?.foldsLocked).toBe(false);
+
+  act(() => mocks.sections!.onFold({ parked: true, done: false }));
+  expect(mocks.sections?.folds).toEqual({ parked: true, done: false });
+
+  act(() => mocks.search.onChange("plants"));
+  expect(mocks.sections?.folds).toEqual({ parked: true, done: true });
+  expect(mocks.sections?.foldsLocked).toBe(true);
+
+  act(() => mocks.sections!.onFold({ parked: false, done: false }));
+  act(() => mocks.search.onClose());
+  expect(mocks.sections?.foldsLocked).toBe(false);
+  expect(mocks.sections?.folds).toEqual({ parked: true, done: false });
+
+  // Reset shared keepAlive viewAtom preference for subsequent tests.
+  act(() => mocks.sections!.onFold({ parked: false, done: false }));
+});
+
+it("never lets an earlier create close a reopened sheet or bounce back a closed form", async () => {
+  using board = mountBoard({});
+  let resolveA = (_outcome: string) => {};
+  await board.press("Write down a task");
+  act(() => type.into("Task A"));
+  mocks.create.mockImplementationOnce(() => {
+    mocks.submitting = true;
+    return new Promise((resolve) => (resolveA = resolve));
+  });
+  await board.press("Write it down");
+  board.show();
+
+  // User closes A and reopens to write B while A is still in flight.
+  act(() => mocks.sheetClose());
+  expect(board.page.querySelector("section")).toBeNull();
+  await board.press("Write down a task");
+  act(() => type.into("Task B"));
+  expect(mocks.forget).toHaveBeenCalledTimes(1);
+  mocks.submitting = false;
+  board.show();
+
+  await act(async () => resolveA("created"));
+  expect(board.page.querySelector("section")).not.toBeNull();
+  expect(board.page.querySelector("output")?.textContent).toBe("Task B");
+
+  // A failure after closing must never bounce the old sheet back open.
+  let resolveFail = (_outcome: string) => {};
+  mocks.create.mockImplementationOnce(() => new Promise((resolve) => (resolveFail = resolve)));
+  await board.press("Write it down");
+  act(() => mocks.sheetClose());
+  expect(board.page.querySelector("section")).toBeNull();
+  await act(async () => resolveFail("interrupted"));
+  expect(board.page.querySelector("section")).toBeNull();
+  expect(board.page.querySelector("output")).toBeNull();
+});
+
+it("clears an untouched draft when a closed create finishes successfully", async () => {
+  using board = mountBoard({});
+  let resolveA = (_outcome: string) => {};
+  mocks.create.mockImplementationOnce(() => new Promise((resolve) => (resolveA = resolve)));
+  await board.press("Write down a task");
+  act(() => type.into("Task Once"));
+  await board.press("Write it down");
+  act(() => mocks.sheetClose());
+  expect(board.page.querySelector("section")).toBeNull();
+
+  await act(async () => resolveA("created"));
+  await board.press("Write down a task");
+  expect(board.page.querySelector("output")?.textContent).toBe("");
+});
+
+it("restores scroll offset when switching back to the board after content loads", async () => {
+  {
+    using board = mountBoard({});
+    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 320 } } }));
+    void board;
+  }
+  {
+    using returned = mountBoard({});
+    act(() => mocks.scrollHandlers.onLayout?.({ nativeEvent: { layout: { height: 600 } } }));
+    act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1200));
+    expect(mocks.scrollTo).toHaveBeenCalledWith({ y: 320, animated: false });
+    void returned;
+  }
+});
+
+it("does not record search scroll offsets or keep unbounded non-search entries", async () => {
+  {
+    using board = mountBoard({});
+    act(() => mocks.scrollHandlers.onScrollBeginDrag?.());
+    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 280 } } }));
+    // Scrolling while searching must not overwrite the non-search offset or remember the query.
+    act(() => mocks.search.onChange("secret-query-1"));
+    act(() => mocks.scrollHandlers.onScrollBeginDrag?.());
+    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 760 } } }));
+    act(() => mocks.search.onChange("secret-query-2"));
+    act(() => mocks.scrollHandlers.onScrollBeginDrag?.());
+    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 900 } } }));
+    // Re-entering a previous query must not trigger a scroll restore.
+    act(() => mocks.search.onChange("secret-query-1"));
+    act(() => mocks.scrollHandlers.onLayout?.({ nativeEvent: { layout: { height: 600 } } }));
+    act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1400));
+    expect(mocks.scrollTo).not.toHaveBeenCalled();
+    // Clearing search restores the saved non-search offset (280), not the search offset (760).
+    act(() => mocks.search.onClose());
+    act(() => mocks.scrollHandlers.onLayout?.({ nativeEvent: { layout: { height: 600 } } }));
+    act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1400));
+    expect(mocks.scrollTo).toHaveBeenCalledWith({ y: 280, animated: false });
+    void board;
+  }
+
+  // Saving more than 24 distinct non-search views evicts the oldest entry.
+  const manyEnvs = Array.from({ length: 25 }, (_, index) => `env-${index}`);
+  for (const id of manyEnvs) {
+    using envBoard = mountBoard({ environmentId: id });
+    mocks.environmentIds = manyEnvs;
+    envBoard.show();
+    act(() => mocks.scrollHandlers.onScrollBeginDrag?.());
+    act(() => mocks.scrollHandlers.onScroll?.({ nativeEvent: { contentOffset: { y: 200 } } }));
+    void envBoard;
+  }
+  {
+    using oldest = mountBoard({});
+    mocks.environmentIds = manyEnvs;
+    oldest.show();
+    act(() => mocks.scrollHandlers.onLayout?.({ nativeEvent: { layout: { height: 600 } } }));
+    act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1400));
+    expect(mocks.scrollTo).not.toHaveBeenCalled();
+    void oldest;
+  }
+  {
+    using newest = mountBoard({ environmentId: "env-24" });
+    mocks.environmentIds = manyEnvs;
+    newest.show();
+    act(() => mocks.scrollHandlers.onLayout?.({ nativeEvent: { layout: { height: 600 } } }));
+    act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1400));
+    expect(mocks.scrollTo).toHaveBeenCalledWith({ y: 200, animated: false });
+    void newest;
+  }
 });

@@ -12,6 +12,7 @@ import {
   resolveEnvironmentSwipeDirection,
   stepEnvironmentScopeFromRef,
 } from "../environment-swipe";
+import { useReduceMotionEnabled } from "../../../lib/appState";
 import { FAST_SPRING, SLOW_SPRING } from "../../../components/phone/phoneTheme";
 
 const ARRIVE_FROM = 230;
@@ -30,17 +31,23 @@ export function EnvironmentPager(props: {
   readonly children: ReactNode;
 }) {
   const { environmentIds, selectedEnvironmentId, withAll = true } = props;
+  const reduceMotion = useReduceMotionEnabled();
   const x = useSharedValue(0);
   const opacity = useSharedValue(1);
   const latest = useRef(selectedEnvironmentId);
   const shown = useRef(selectedEnvironmentId);
-  // The page is out of sight from the end of the swipe until this commit has the next machine's.
+  // The page moves out only once a swipe actually resolves to another environment.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs the committed page in from the side its machine lies on, however it was chosen
   useLayoutEffect(() => {
     latest.current = selectedEnvironmentId;
     const from = shown.current;
     if (from === selectedEnvironmentId) return;
     shown.current = selectedEnvironmentId;
+    if (reduceMotion) {
+      x.set(0);
+      opacity.set(1);
+      return;
+    }
     if (opacity.get() === 1) {
       const order = [null, ...environmentIds];
       const forward = order.indexOf(selectedEnvironmentId) > order.indexOf(from);
@@ -49,16 +56,20 @@ export function EnvironmentPager(props: {
     }
     x.set(withSpring(0, SLOW_SPRING));
     opacity.set(withSpring(1, SLOW_SPRING));
-  }, [environmentIds, opacity, selectedEnvironmentId, x]);
+  }, [environmentIds, opacity, reduceMotion, selectedEnvironmentId, x]);
 
   const commit = useEffectEvent((direction: 1 | -1) => {
     const next = props.isBlocked?.()
       ? undefined
       : stepEnvironmentScopeFromRef(latest, environmentIds, direction, withAll);
     if (next === undefined) {
-      x.set(withSpring(0, FAST_SPRING));
+      x.set(reduceMotion ? 0 : withSpring(0, FAST_SPRING));
       opacity.set(1);
       return;
+    }
+    if (!reduceMotion) {
+      x.set(direction * ARRIVE_FROM);
+      opacity.set(0);
     }
     props.onChange(next);
   });
@@ -79,8 +90,7 @@ export function EnvironmentPager(props: {
         x.set(withSpring(0, FAST_SPRING));
         return;
       }
-      x.set(direction * ARRIVE_FROM);
-      opacity.set(0);
+      // Check `isBlocked` and edge bounds on JS before hiding so blocked swipes never flash blank.
       runOnJS(commit)(direction);
     })
     .onFinalize((_event, success) => {

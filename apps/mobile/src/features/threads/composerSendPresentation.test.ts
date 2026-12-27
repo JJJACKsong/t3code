@@ -4,6 +4,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import {
+  DOUBLE_TAP_MS,
+  remainingDoubleTapMs,
   resolveComposerSendPresentation,
   voiceWay,
   type RunningTurnTakes,
@@ -152,5 +154,15 @@ describe("voiceWay", () => {
     [{ wordsOnly: true, transcribes: false }, false, "words"],
   ] as const)("with %o and recordings on: %s, speaking adds %s", (box, rawAudio, way) => {
     expect(voiceWay({ ...box, rawAudio, acceptsAudio: true })).toBe(way);
+  });
+});
+
+describe("remainingDoubleTapMs", () => {
+  it("keeps the guard active until the full window elapses", () => {
+    expect(remainingDoubleTapMs(0, 1000)).toBe(0);
+    expect(remainingDoubleTapMs(1000, 1000)).toBe(DOUBLE_TAP_MS);
+    expect(remainingDoubleTapMs(1000, 1599)).toBe(1);
+    expect(remainingDoubleTapMs(1000, 1600)).toBe(0);
+    expect(remainingDoubleTapMs(1000, 2000)).toBe(0);
   });
 });

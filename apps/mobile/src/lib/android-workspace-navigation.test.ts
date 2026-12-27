@@ -4,7 +4,11 @@ import {
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
-import { linkedThreadStep, returnToAndroidWorkspaceList } from "./android-workspace-navigation";
+import {
+  androidWorkspaceDestinationAnimation,
+  linkedThreadStep,
+  returnToAndroidWorkspaceList,
+} from "./android-workspace-navigation";
 import type { RootStackResetAction } from "./root-stack-reset";
 
 const require = NodeModule.createRequire(import.meta.url);
@@ -172,5 +176,76 @@ describe("Android Settings tab", () => {
     const back = apply(settings, StackActions.pop());
     expect(names(back)).toEqual(["Home"]);
     expect(back.routes[0]?.key).toBe(previous.routes[0]?.key);
+  });
+});
+
+describe("androidWorkspaceDestinationAnimation", () => {
+  const routes = [
+    { key: "home", name: "Home" },
+    { key: "settings", name: "Settings" },
+    { key: "account", name: "SettingsUsageAccount" },
+  ];
+
+  it("uses opaque horizontal push on narrow phones only for normal card pages", () => {
+    expect(
+      androidWorkspaceDestinationAnimation(routes[1]!, routes, false, {
+        opaquePush: true,
+        isPhone: true,
+      }),
+    ).toBe("ios_from_right");
+    expect(
+      androidWorkspaceDestinationAnimation(routes[2]!, routes, false, {
+        opaquePush: true,
+        isPhone: true,
+      }),
+    ).toBe("ios_from_right");
+    expect(
+      androidWorkspaceDestinationAnimation(routes[0]!, routes, false, {
+        opaquePush: false,
+        isPhone: true,
+      }),
+    ).toBeUndefined();
+    // Narrow non-phone (tablet) window keeps Settings root as "none".
+    expect(
+      androidWorkspaceDestinationAnimation(routes[1]!, routes, false, {
+        opaquePush: false,
+        isPhone: false,
+      }),
+    ).toBe("none");
+    expect(
+      androidWorkspaceDestinationAnimation(routes[2]!, routes, false, {
+        opaquePush: false,
+        isPhone: false,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("respects reduced motion on phones and split view", () => {
+    expect(
+      androidWorkspaceDestinationAnimation(routes[2]!, routes, false, {
+        opaquePush: true,
+        reduceMotion: true,
+      }),
+    ).toBe("none");
+    expect(
+      androidWorkspaceDestinationAnimation(routes[2]!, routes, true, { reduceMotion: true }),
+    ).toBe("none");
+  });
+
+  it("keeps split-view detail swaps and settings subpage crossfades unchanged", () => {
+    expect(androidWorkspaceDestinationAnimation({ key: "t", name: "Thread" }, routes, true)).toBe(
+      "none",
+    );
+    expect(androidWorkspaceDestinationAnimation(routes[2]!, routes, true)).toBe("none");
+    expect(
+      androidWorkspaceDestinationAnimation(
+        { key: "account", name: "SettingsUsageAccount" },
+        [
+          { key: "home", name: "Home" },
+          { key: "account", name: "SettingsUsageAccount" },
+        ],
+        true,
+      ),
+    ).toBe("fade");
   });
 });

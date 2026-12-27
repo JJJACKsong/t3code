@@ -508,13 +508,14 @@ function RoomChat(params: Params) {
         <>
           <RoomMoreSheet
             open={info}
+            focused={focused && active}
             handoff={handoff}
             onHandoff={setHandoff}
             environmentId={host}
             detail={detail}
             archivedRoom={query.data?.archivedRoom ?? null}
             blocked={!canManage || !online || unavailable}
-            onClose={closeInfo}
+            onClose={() => setInfo(false)}
             onOpenThread={openThread}
             onShowWaiting={() => showRequest(null)}
           />

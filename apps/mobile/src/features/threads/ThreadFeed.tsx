@@ -339,6 +339,7 @@ import {
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import {
   resolveThreadFeedReflowAnchor,
+  resolveUserMessageToggleAnchor,
   type ThreadFeedReflowAnchor,
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
@@ -578,6 +579,7 @@ export interface ThreadFeedProps {
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   /** `footerShows`: what stands under the last row reaches into view, short of the end or at it. */
   readonly onIsAtEndChange?: (isAtEnd: boolean, footerShows: boolean) => void;
+  readonly onUserScroll?: () => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -3793,7 +3795,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     },
     [readsHere],
   );
-  const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
+  const { listRef, onIsAtEndChange, onUserScroll, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
@@ -4892,6 +4894,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [jumpToMessageId, jumpIndex]);
 
   const viewportRef = useRef<ViewInstance>(null);
+  const scrollReadAloudBy = useEffectEvent((delta: number) => {
+    const list = listRef.current;
+    if (list)
+      void list.scrollToOffset({
+        offset: Math.max(0, list.getState().scroll + delta),
+        animated: !reduceMotion,
+      });
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this feed so read aloud can scroll the word it reads into view
   useEffect(
     () =>
@@ -4901,14 +4911,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             callback({ top, height }),
           ),
         offset: () => listRef.current?.getState().scroll ?? 0,
-        scrollBy: (delta) => {
-          const list = listRef.current;
-          if (list)
-            void list.scrollToOffset({
-              offset: Math.max(0, list.getState().scroll + delta),
-              animated: true,
-            });
-        },
+        scrollBy: scrollReadAloudBy,
       }),
     [listRef],
   );
@@ -5342,16 +5345,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const onToggleUserMessage = useStableCallback((rowId: string, anchorKey: string) => {
     const list = listRef.current;
-    if (expandedWorkRows[rowId] && list) {
-      const anchor = list.anchorVisibleContent({ key: anchorKey, hold: false });
-      const nextKey = groupedFeed[groupedFeed.findIndex((item) => item.id === anchorKey) + 1]?.id;
-      // Once the message top is scrolled away, collapse toward it like the web: what follows stays put.
-      if (anchor && anchor.offset > 0 && nextKey) {
-        onToggleWorkRow(rowId, nextKey);
-        return;
-      }
-    }
-    onToggleWorkRow(rowId, anchorKey);
+    const expanded = expandedWorkRows[rowId] ?? false;
+    const anchor =
+      expanded && list ? list.anchorVisibleContent({ key: anchorKey, hold: false }) : undefined;
+    const nextKey =
+      expanded && list
+        ? groupedFeed[groupedFeed.findIndex((item) => item.id === anchorKey) + 1]?.id
+        : undefined;
+    const target = resolveUserMessageToggleAnchor({
+      expanded,
+      anchorKey,
+      anchorOffset: anchor?.offset,
+      nextKey,
+    });
+    preserveDisclosurePosition(target.anchorKey, target.pauseLiveFollow);
+    toggleWorkRow(rowId);
   });
 
   const onToggleTurnFold = (runId: RunId) => {
@@ -5624,6 +5632,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         <View
           className="flex-1"
           style={splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined}
+          pointerEvents={settling ? "none" : "auto"}
+          importantForAccessibility={settling ? "no-hide-descendants" : "auto"}
+          accessibilityElementsHidden={settling}
         >
           {perfProbe && !settling && props.feed.length > 0 ? (
             <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
@@ -5689,6 +5700,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              onUserScroll?.();
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
                   ? event.nativeEvent.contentOffset.y

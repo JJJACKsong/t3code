@@ -29,6 +29,7 @@ import { initialWindowMetrics } from "react-native-safe-area-context";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
+import { useReduceMotionEnabled } from "./lib/appState";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
 import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
@@ -290,10 +291,7 @@ const SETTINGS_SCREENS = {
   Settings: createNativeStackScreen({
     screen: SettingsRouteScreen,
     linking: "settings",
-    options: {
-      ...pageRoute({ itemStyle: "standard", root: true }),
-      ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
-    },
+    options: pageRoute({ itemStyle: "standard", root: true }),
   }),
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
@@ -1096,11 +1094,37 @@ const FULL_SCREEN_MODAL_ROUTES = new Set(
   }),
 );
 
+// Modal and formSheet routes keep their native sheet/modal transitions instead of horizontal push.
+const PRESENTED_ROUTE_NAMES = new Set(
+  Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
+    const options = (screen as { readonly options?: { readonly presentation?: string } }).options;
+    return options?.presentation === "formSheet" || options?.presentation === "modal" ? [name] : [];
+  }),
+);
+
+// Routes declaring their own animation or contentStyle keep them untouched.
+const CUSTOM_ANIMATION_ROUTES = new Set(
+  Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
+    const options = (screen as { readonly options?: { readonly animation?: unknown } }).options;
+    return options?.animation !== undefined ? [name] : [];
+  }),
+);
+
+const CUSTOM_CONTENT_STYLE_ROUTES = new Set(
+  Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
+    const options = (screen as { readonly options?: { readonly contentStyle?: unknown } }).options;
+    return options?.contentStyle !== undefined ? [name] : [];
+  }),
+);
+
 export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navigator }) {
   const { width, height } = useWindowDimensions();
   const nativeMetrics = useNativeLayoutMetrics();
   const usesSplitView = deriveLayout({ width, height, nativeMetrics }).usesSplitView;
+  const phone = useAndroidPhone();
   const resolve = useMessages();
+  const reduceMotion = useReduceMotionEnabled();
+  const screenBgStyle = StyleSheet.flatten(useResolveClassNames("bg-screen"));
 
   /* oxlint-disable react/no-unstable-nested-components -- React Navigation invokes screenLayout as a render callback. */
   return (
@@ -1113,6 +1137,16 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
             : ROUTE_TITLES[route.name] === undefined
               ? undefined
               : resolve(ROUTE_TITLES[route.name]);
+        const opaquePush =
+          Platform.OS === "android" &&
+          phone &&
+          !usesSplitView &&
+          route.name !== "Home" &&
+          route.name !== "Welcome" &&
+          !PRESENTED_ROUTE_NAMES.has(route.name) &&
+          !FULL_SCREEN_MODAL_ROUTES.has(route.name) &&
+          !CUSTOM_ANIMATION_ROUTES.has(route.name);
+        const applyOpaqueBackground = opaquePush && !CUSTOM_CONTENT_STYLE_ROUTES.has(route.name);
         return {
           ...(title === undefined ? {} : { title }),
           // In release builds react-native-screens decides the iOS status bar style, and its
@@ -1124,7 +1158,9 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
                   route,
                   navigation.getState().routes,
                   usesSplitView,
+                  { reduceMotion, opaquePush, isPhone: phone },
                 ),
+                ...(applyOpaqueBackground ? { contentStyle: screenBgStyle } : {}),
               }
             : {}),
         };

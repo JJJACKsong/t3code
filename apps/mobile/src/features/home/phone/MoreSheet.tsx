@@ -21,6 +21,7 @@ import { SheetList, SheetScroll, type SheetListRow } from "../../../components/p
 /** Everything that has no place in the bar. */
 export function MoreSheet(props: {
   readonly open: boolean;
+  readonly immediateExit?: boolean;
   readonly onClose: () => void;
   readonly onOpenFolders: () => void;
   readonly onOpenFilter: () => void;
@@ -54,7 +55,12 @@ export function MoreSheet(props: {
     },
   ];
   return (
-    <PhoneSheet open={props.open} label={gt`More`} onClose={props.onClose}>
+    <PhoneSheet
+      open={props.open}
+      immediateExit={props.immediateExit}
+      label={gt`More`}
+      onClose={props.onClose}
+    >
       <SheetTitle>{gt`More`}</SheetTitle>
       <SheetScroll>
         <SheetList

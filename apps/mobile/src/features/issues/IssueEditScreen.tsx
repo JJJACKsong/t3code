@@ -1,6 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -30,6 +30,14 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const mounted = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks screen mount lifetime so a late save never navigates back after leaving
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
@@ -46,13 +54,15 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
       m,
     );
     inFlight.current = false;
-    setBusy(false);
+    if (mounted.current) setBusy(false);
     if (failure !== null) {
-      setError(failure);
+      if (mounted.current) setError(failure);
       return;
     }
     refreshIssueLists(target.environmentId);
-    navigation.goBack();
+    if (mounted.current && navigation.isFocused() && navigation.canGoBack()) {
+      navigation.goBack();
+    }
   };
   return (
     <PullRequestSheetContent

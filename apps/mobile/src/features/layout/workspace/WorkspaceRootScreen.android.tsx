@@ -6,7 +6,8 @@ import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
 import { useMemo, type ReactNode } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { useResolveClassNames } from "uniwind";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { AppBar } from "../../../components/ui/AppBar";
@@ -49,6 +50,9 @@ function WorkspaceRoot() {
   const phone = usePhoneScreen();
   // A phone's Home brings its own bars, and its other tabs open from there without any.
   const sharesBars = !layout.usesSplitView && !phone;
+  const paneBackgroundColor = StyleSheet.flatten(
+    useResolveClassNames(layout.usesSplitView ? "bg-screen" : "bg-header"),
+  )?.backgroundColor;
   const controls = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.selectedTab)!;
   const searchResting = useWorkspaceTabsSelector(
@@ -151,6 +155,10 @@ function WorkspaceRoot() {
               <WorkspaceTabPanes
                 tabs={TABS}
                 selected={tab}
+                animate={phone && !layout.usesSplitView}
+                backgroundColor={
+                  typeof paneBackgroundColor === "string" ? paneBackgroundColor : undefined
+                }
                 renderTab={(tab) => (
                   <WorkspaceTabsContext value={paneContext}>
                     <AndroidHomeFabLayout

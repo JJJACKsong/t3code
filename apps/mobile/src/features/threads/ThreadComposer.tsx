@@ -134,6 +134,8 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
+  DOUBLE_TAP_MS,
+  remainingDoubleTapMs,
   resolveComposerSendPresentation,
   voiceWay,
   type ComposerSendPresentation,
@@ -179,9 +181,51 @@ import {
 export const COMPOSER_COLLAPSED_CHROME = 60;
 /** What a phone's card adds to it: its own edges and the row of chips. */
 export const PHONE_COMPOSER_EXTRA = 58;
-/** A tap this soon after the box changed was still meant for what was there before. */
-const DOUBLE_TAP_MS = 600;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
+
+function useTapGuard(enabled: boolean, token: string | boolean, resetWhenFalse = false) {
+  const [guard, setGuard] = useState<{
+    readonly token: string | boolean;
+    readonly armed: boolean;
+    readonly expired: boolean;
+  }>({ token, armed: false, expired: true });
+  const guardUntilRef = useRef(0);
+  if (token !== guard.token) {
+    const armed = enabled && (!resetWhenFalse || token === true);
+    setGuard({ token, armed, expired: !armed });
+  }
+  const active = enabled && guard.armed && !guard.expired;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the visual double-tap guard after the window elapses
+  useEffect(() => {
+    if (!active) {
+      guardUntilRef.current = 0;
+      return;
+    }
+    const startedAt = Date.now();
+    guardUntilRef.current = startedAt + DOUBLE_TAP_MS;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const check = () => {
+      const remaining = remainingDoubleTapMs(startedAt, Date.now(), DOUBLE_TAP_MS);
+      if (remaining > 0) {
+        timer = setTimeout(check, remaining);
+        return;
+      }
+      guardUntilRef.current = 0;
+      setGuard((current) =>
+        current.token === guard.token && current.armed && !current.expired
+          ? { ...current, expired: true }
+          : current,
+      );
+    };
+    timer = setTimeout(check, DOUBLE_TAP_MS);
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      guardUntilRef.current = 0;
+    };
+  }, [active, guard.token]);
+  const isBlocked = () => enabled && (active || Date.now() < guardUntilRef.current);
+  return { active, isBlocked };
+}
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
@@ -395,20 +439,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftAttachments.length > 0 ||
     queuedEditAttachments.length > 0;
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
-  const stopShownAt = useRef(0);
-  const stopWasShown = useRef(showStopAction);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times when Stop took the place of Send, so the second half of a double tap on Send does not stop the agent
-  useEffect(() => {
-    if (showStopAction && !stopWasShown.current) stopShownAt.current = Date.now();
-    stopWasShown.current = showStopAction;
-  }, [showStopAction]);
-  const draftShownAt = useRef(0);
-  const shownDraftKey = useRef(composerDraftKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times when the box began to speak to something else, so the second half of a double tap on Send does not send that too
-  useEffect(() => {
-    if (shownDraftKey.current !== composerDraftKey) draftShownAt.current = Date.now();
-    shownDraftKey.current = composerDraftKey;
-  }, [composerDraftKey]);
+  const stopGuard = useTapGuard(phone, showStopAction, true);
+  const draftGuard = useTapGuard(phone, composerDraftKey);
   // How this one message reaches an agent at work.
   const [followUpChoice, setFollowUpChoice] = useState<ActiveTurnComposerAction | null>(null);
   if (followUpChoice !== null && !hasContent) setFollowUpChoice(null);
@@ -1534,9 +1566,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     <PhoneComposerAction
                       accessibilityLabel={gt`Stop agent`}
                       icon="stop"
-                      disabled={!props.canOperateThread}
+                      disabled={!props.canOperateThread || stopGuard.active}
                       onPress={() => {
-                        if (Date.now() - stopShownAt.current >= DOUBLE_TAP_MS) props.onStopThread();
+                        if (!stopGuard.isBlocked()) props.onStopThread();
                       }}
                     />
                   ) : phone && showResumeAction && !dictationOwnsSend ? (
@@ -1568,9 +1600,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       size={usesLargeControls ? "large" : "regular"}
                       accessibilityLabel={sendBlockedReason ?? sendLabel}
                       presentation={sendPresentation}
-                      disabled={!canTapSend}
+                      disabled={!canTapSend || draftGuard.active}
                       onSend={(followUp) => {
-                        if (phone && Date.now() - draftShownAt.current < DOUBLE_TAP_MS) return;
+                        if (draftGuard.isBlocked()) return;
                         void submitDraft(followUp);
                       }}
                     />

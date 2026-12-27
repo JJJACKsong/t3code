@@ -840,6 +840,7 @@ function ThreadDetailBody(
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
   const [footerShows, setFooterShows] = useState(true);
+  const userScrollVersionRef = useRef(0);
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
   if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
@@ -1984,6 +1985,7 @@ function ThreadDetailBody(
       contentPresentationKind === "ready" &&
       (dismissingKeyboard || nextAnchorMessageId === messageId);
     if (dismissingKeyboard || followSubmission) {
+      const scrollVersionAtSend = userScrollVersionRef.current;
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {
         if (scope.aborted) return;
@@ -1991,7 +1993,13 @@ function ThreadDetailBody(
         recordCrashBreadcrumb("send:dismiss-kb");
         void KeyboardController.dismiss()
           .then(() => {
-            if (!followSubmission || scope.aborted) return;
+            if (
+              !followSubmission ||
+              scope.aborted ||
+              userScrollVersionRef.current !== scrollVersionAtSend
+            ) {
+              return;
+            }
             recordCrashBreadcrumb("send:scroll");
             return scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false });
           })
@@ -2360,6 +2368,9 @@ function ThreadDetailBody(
     onIsAtEndChange: (atEnd: boolean, shows: boolean) => {
       setIsAtEnd(atEnd);
       setFooterShows(shows);
+    },
+    onUserScroll: () => {
+      userScrollVersionRef.current += 1;
     },
     skills: selectedProviderSkills,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,

@@ -7,7 +7,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react-native";
-import { useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import {
   Keyboard,
   ScrollView,
@@ -42,6 +42,7 @@ import {
   visitedTask,
   type BoardVisit,
   type BoardVisitProps,
+  type NewTaskDraft,
 } from "../boardVisit";
 import {
   askedTaskBoard,
@@ -66,6 +67,23 @@ const viewAtom = Atom.make<{ readonly repo: string; readonly folds: TaskFolds }>
   repo: "",
   folds: { parked: false, done: false },
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile-taskboard:phone-view"));
+
+/** In-memory scroll offset per non-search view, bounded so tab switches restore position without retaining queries. */
+const MAX_SCROLL_OFFSETS = 24;
+const scrollOffsets = new Map<string, number>();
+
+function writeScrollOffset(key: string, offset: number): void {
+  if (offset <= 0) {
+    scrollOffsets.delete(key);
+    return;
+  }
+  scrollOffsets.delete(key);
+  scrollOffsets.set(key, offset);
+  if (scrollOffsets.size > MAX_SCROLL_OFFSETS) {
+    const oldest = scrollOffsets.keys().next().value;
+    if (oldest !== undefined) scrollOffsets.delete(oldest);
+  }
+}
 
 export interface PhoneTaskboardProps extends BoardVisitProps {
   /** The user's own machines, and the one chosen among them; null for all of them. */
@@ -136,6 +154,29 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   const placeOf = useTaskPlace(environmentId, props.environments, threads);
   const repos = [...new Set(boards.flatMap(({ snapshot }) => snapshot?.repos ?? []))];
   const repo = repos.includes(view.repo) ? view.repo : "";
+  const foldsLocked = query.trim() !== "";
+  const scrollKey = `${environmentId ?? "all"}:${repo}`;
+  const boardsReady = !isLoading && boards.some(({ snapshot }) => snapshot !== null);
+  const scrollMetrics = useRef({ viewportHeight: 0, contentHeight: 0 });
+  const pendingRestore = useRef<{ readonly key: string; readonly y: number } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- track the saved non-search scroll target whenever the board view key changes
+  useEffect(() => {
+    if (foldsLocked) {
+      pendingRestore.current = null;
+      return;
+    }
+    const saved = scrollOffsets.get(scrollKey) ?? 0;
+    pendingRestore.current = saved > 0 ? { key: scrollKey, y: saved } : null;
+  }, [foldsLocked, scrollKey]);
+  const tryRestoreScroll = () => {
+    const pending = pendingRestore.current;
+    if (foldsLocked || !pending || pending.key !== scrollKey || !boardsReady) return;
+    const { viewportHeight, contentHeight } = scrollMetrics.current;
+    if (viewportHeight <= 0 || contentHeight <= viewportHeight) return;
+    const y = Math.min(pending.y, contentHeight - viewportHeight);
+    pendingRestore.current = null;
+    scroller.current?.scrollTo({ y, animated: false });
+  };
   const tasks = boards.flatMap(({ snapshot }) => snapshot?.tasks ?? []);
   const repoCounts = computeActiveRepoCounts(tasks).byRepo;
   const rows = mergeTaskboards(
@@ -158,13 +199,34 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   const scroller = useRef<ScrollViewInstance>(null);
   useImperativeHandle(
     props.scrollerRef,
-    () => ({ toTop: () => scroller.current?.scrollTo({ y: 0, animated: true }) }),
-    [],
+    () => ({
+      toTop: () => {
+        pendingRestore.current = null;
+        if (!foldsLocked) writeScrollOffset(scrollKey, 0);
+        scroller.current?.scrollTo({ y: 0, animated: true });
+      },
+    }),
+    [foldsLocked, scrollKey],
   );
 
   const actions = useTaskThreads();
   const creation = useCreateTask();
+  const sheetOpenRef = useRef(visit.writing);
+  const sheetSessionRef = useRef(0);
+  const submitSeqRef = useRef(0);
+  const activeSubmitRef = useRef<{
+    readonly id: number;
+    readonly session: number;
+    readonly line: string;
+    readonly boardId: EnvironmentId;
+    readonly draftRepo: string;
+  } | null>(null);
   const setWriting = (writing: boolean) => onVisit({ writing });
+  const closeWriting = () => {
+    sheetOpenRef.current = false;
+    sheetSessionRef.current += 1;
+    setWriting(false);
+  };
   const [dropped, setDropped] = useState(false);
   const [draft, setDraft] = useAtom(newTaskDraftAtom);
   const forgetEdits = useForgetTaskEdits();
@@ -206,6 +268,10 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     useBoardSnapshot(target?.board ?? null)?.repos ?? (draft.repo === "" ? [] : [draft.repo]);
   const shownDraft = targetRepos.includes(draft.repo) ? draft : { ...draft, repo: "" };
   const write = () => {
+    if (!visit.writing) {
+      sheetOpenRef.current = true;
+      sheetSessionRef.current += 1;
+    }
     // A machine is only picked for a task that has no words yet.
     if (draft.line === "" || draft.board === null) {
       const has = inSight && shownBoardOf(inSight)?.snapshot?.repos.includes(repo);
@@ -214,20 +280,45 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     setWriting(true);
   };
   const submit = async (board: TaskboardEnvironmentOption) => {
+    if (creation.submitting) return;
+    sheetOpenRef.current = true;
+    const id = submitSeqRef.current + 1;
+    submitSeqRef.current = id;
+    const submitted = {
+      id,
+      session: sheetSessionRef.current,
+      line: shownDraft.line,
+      boardId: board.environmentId,
+      draftRepo: draft.repo,
+    };
+    activeSubmitRef.current = submitted;
     setDropped(false);
-    const outcome = await creation.create(board, shownDraft.line, shownDraft.repo);
+    const outcome = await creation.create(board, submitted.line, shownDraft.repo);
+    if (outcome === "stale" || activeSubmitRef.current?.id !== submitted.id) return;
+    activeSubmitRef.current = null;
+    const stillSameSession = sheetOpenRef.current && sheetSessionRef.current === submitted.session;
+    const draftUntouched = (now: NewTaskDraft) =>
+      now.line === submitted.line &&
+      (now.board?.environmentId ?? null) === submitted.boardId &&
+      now.repo === submitted.draftRepo;
     if (outcome === "created") {
-      doneHaptic();
-      setDraft((now) => (now.line === shownDraft.line ? { ...now, line: "" } : now));
-    } else {
-      errorHaptic();
-      setDropped(outcome === "interrupted");
+      if (stillSameSession) {
+        doneHaptic();
+        setDraft((now) => (draftUntouched(now) ? { ...now, line: "" } : now));
+        closeWriting();
+      } else if (!sheetOpenRef.current) {
+        // Clear an untouched draft after background completion so the next open won't duplicate it.
+        setDraft((now) => (draftUntouched(now) ? { ...now, line: "" } : now));
+      }
+      return;
     }
-    // A sheet that was closed in the meantime comes back with what went wrong.
-    setWriting(outcome !== "created");
+    // Never bounce a closed form back open or overwrite a reopened draft with an old error.
+    if (!stillSameSession) return;
+    errorHaptic();
+    setDropped(outcome === "interrupted");
   };
 
-  const narrowed = query.trim() !== "" || repo !== "";
+  const narrowed = foldsLocked || repo !== "";
   return (
     <View testID="phone-taskboard" style={{ flex: 1, backgroundColor: colors.surface }}>
       <PhoneHeader
@@ -297,7 +388,10 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
               selected={name === repo}
               trailingIcon={name === repo ? "xmark" : undefined}
               onPress={() => {
-                setView({ ...view, repo: name === repo ? "" : name });
+                const nextRepo = name === repo ? "" : name;
+                pendingRestore.current = null;
+                writeScrollOffset(`${environmentId ?? "all"}:${nextRepo}`, 0);
+                setView((now) => ({ ...now, repo: nextRepo }));
                 scroller.current?.scrollTo({ y: 0, animated: false });
               }}
             />
@@ -315,6 +409,24 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
             ref={scroller}
             {...held.touchProps}
             {...held.scrollProps}
+            onLayout={(event) => {
+              scrollMetrics.current.viewportHeight = event.nativeEvent.layout.height;
+              tryRestoreScroll();
+            }}
+            onContentSizeChange={(_, height) => {
+              scrollMetrics.current.contentHeight = height;
+              tryRestoreScroll();
+            }}
+            onScrollBeginDrag={() => {
+              pendingRestore.current = null;
+              held.scrollProps?.onScrollBeginDrag?.();
+            }}
+            onScroll={(event) => {
+              held.scrollProps?.onScroll?.();
+              if (!foldsLocked && pendingRestore.current === null) {
+                writeScrollOffset(scrollKey, event.nativeEvent.contentOffset.y);
+              }
+            }}
             scrollEventThrottle={16}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
@@ -362,11 +474,14 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
                 <TaskSections
                   rows={shown.rows}
                   narrowed={narrowed}
-                  folds={query.trim() ? { parked: true, done: true } : view.folds}
-                  onFold={(folds) => setView({ ...view, folds })}
+                  folds={foldsLocked ? { parked: true, done: true } : view.folds}
+                  foldsLocked={foldsLocked}
+                  onFold={(folds) => {
+                    if (!foldsLocked) setView((now) => ({ ...now, folds }));
+                  }}
                   onClear={() => {
                     closeSearch();
-                    setView({ ...view, repo: "" });
+                    setView((now) => ({ ...now, repo: "" }));
                   }}
                   onWrite={inSight ? write : undefined}
                   rowProps={(row) => {
@@ -426,12 +541,16 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
             : creation.error
         }
         onChange={(next) => {
+          if (activeSubmitRef.current !== null && creation.submitting) {
+            activeSubmitRef.current = null;
+            creation.forget();
+          }
           creation.clearError();
           setDropped(false);
           setDraft(next);
         }}
         onSubmit={(board) => void submit(board)}
-        onClose={() => setWriting(false)}
+        onClose={closeWriting}
       />
       {detail && openTask ? (
         <TaskboardDetailModal

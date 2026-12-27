@@ -5,12 +5,19 @@ import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
-import { DISMISS_SPRING, SLOW_SPRING, usePhoneColors } from "./phoneTheme";
+import { DISMISS_SPRING, usePhoneColors } from "./phoneTheme";
 
 const TOP_GAP = 8;
 /** How far the sheet reaches below the edge, so a spring that overshoots never lifts it off. */
 const BLEED = 48;
+/** Sheet-specific open spring: damping ratio 0.9, stiffness 380 so it settles calmly without bounce. */
+const SHEET_OPEN_SPRING = {
+  mass: 1,
+  stiffness: 380,
+  damping: 2 * 0.9 * Math.sqrt(380),
+};
 
 /**
  * A sheet that springs up from the bottom edge, in the native sheets' shape. It stays in the page instead of a native modal, so
@@ -22,6 +29,8 @@ interface PhoneSheetProps {
   readonly onClose: () => void;
   /** The sheet has left the screen. */
   readonly onClosed?: () => void;
+  /** Skips exit slide/scrim when handing off straight into another sheet (e.g. More -> Filter). */
+  readonly immediateExit?: boolean;
   /** For a sheet that is typed into: its keyboard leaves along with it. */
   readonly closesKeyboard?: boolean;
   readonly children: ReactNode;
@@ -39,6 +48,7 @@ export function PhoneSheet(props: PhoneSheetProps) {
 export function PhoneSheetLayer(props: PhoneSheetProps) {
   const [mounted, setMounted] = useState(props.open);
   if (props.open && !mounted) setMounted(true);
+  if (!props.open && props.immediateExit && mounted) setMounted(false);
   if (!mounted) return null;
   return (
     <SheetBody
@@ -59,22 +69,28 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
   const colors = usePhoneColors();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
+  const reduceMotion = useReduceMotionEnabled();
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
-  const { closesKeyboard, open } = props;
+  const { closesKeyboard, immediateExit, open } = props;
   const leave = useEffectEvent(props.onClosed);
   const shown = useSharedValue(0);
   const height = useSharedValue(window.height);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the native spring from the open flag and unmounts the sheet once it has left the screen
   useEffect(() => {
     if (open) {
-      shown.set(withSpring(1, SLOW_SPRING));
+      shown.set(reduceMotion ? 1 : withSpring(1, SHEET_OPEN_SPRING));
       return;
     }
     if (closesKeyboard) Keyboard.dismiss();
+    if (reduceMotion || immediateExit) {
+      shown.set(0);
+      leave();
+      return;
+    }
     shown.set(withSpring(0, DISMISS_SPRING));
     const timer = setTimeout(leave, LEAVE_MS);
     return () => clearTimeout(timer);
-  }, [closesKeyboard, open, shown]);
+  }, [closesKeyboard, immediateExit, open, reduceMotion, shown]);
   const scrim = useAnimatedStyle(() => ({ opacity: Math.min(1, Math.max(0, shown.get())) }));
   const card = useAnimatedStyle(() => {
     const progress = shown.get();
@@ -90,19 +106,25 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
   return (
     <View
       style={[StyleSheet.absoluteFill, styles.layer]}
-      accessibilityViewIsModal
-      pointerEvents={open ? "auto" : "none"}
+      accessibilityViewIsModal={open}
+      importantForAccessibility={open ? "auto" : "no-hide-descendants"}
+      accessibilityElementsHidden={!open}
+      pointerEvents="auto"
     >
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }, scrim]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Close`}
+          disabled={!open}
           style={StyleSheet.absoluteFill}
-          onPress={props.onClose}
+          onPress={open ? props.onClose : undefined}
         />
       </Animated.View>
       <Animated.View
         accessibilityLabel={props.label}
+        pointerEvents={open ? "auto" : "none"}
+        importantForAccessibility={open ? "auto" : "no-hide-descendants"}
+        accessibilityElementsHidden={!open}
         onLayout={(event) => height.set(event.nativeEvent.layout.height)}
         style={[
           styles.card,

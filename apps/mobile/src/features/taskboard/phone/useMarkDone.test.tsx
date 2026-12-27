@@ -7,11 +7,15 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({ run: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  run: vi.fn(),
+  doneHaptic: vi.fn(),
+  errorHaptic: vi.fn(),
+}));
 
 vi.mock("../../../components/phone/phoneTheme", () => ({
-  doneHaptic: () => {},
-  errorHaptic: () => {},
+  doneHaptic: mocks.doneHaptic,
+  errorHaptic: mocks.errorHaptic,
 }));
 vi.mock("../../../state/taskboard", () => ({
   taskboardEnvironment: {
@@ -68,6 +72,8 @@ const answer = (updatedAt: string) => ({
 function mountHook() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.run.mockReset();
+  mocks.doneHaptic.mockReset();
+  mocks.errorHaptic.mockReset();
   const page = {
     latest: task as TaskboardTask | undefined,
     onClose: vi.fn(),
@@ -85,6 +91,7 @@ function mountHook() {
   );
   return {
     page,
+    unmount: () => act(() => root.unmount()),
     [Symbol.dispose]() {
       act(() => root.unmount());
       vi.unstubAllGlobals();
@@ -181,4 +188,15 @@ it("leaves closing a task of a linked machine to the user", async () => {
   expect(mocks.run).not.toHaveBeenCalled();
   expect(page.onClose).toHaveBeenCalledExactlyOnceWith(linked);
   expect(page.hook.isDone(linked)).toBe(false);
+});
+
+it("does not trigger haptics when an in-flight mark finishes after unmount", async () => {
+  using mounted = mountHook();
+  let finish = (_: unknown) => {};
+  mocks.run.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  await act(async () => void mounted.page.hook.toggle(row));
+  mounted.unmount();
+  await act(async () => finish({ _tag: "Failure", cause: { reasons: [] } }));
+  expect(mocks.doneHaptic).not.toHaveBeenCalled();
+  expect(mocks.errorHaptic).not.toHaveBeenCalled();
 });

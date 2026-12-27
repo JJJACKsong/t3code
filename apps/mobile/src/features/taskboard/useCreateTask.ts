@@ -23,10 +23,12 @@ export function useCreateTask() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef(0);
+  const inFlight = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an answer that comes after the board closed must not reach it
   useEffect(
     () => () => {
       attempt.current += 1;
+      inFlight.current = false;
     },
     [],
   );
@@ -37,6 +39,7 @@ export function useCreateTask() {
     /** Lets go of a task that is on its way, which still arrives. */
     forget: () => {
       attempt.current += 1;
+      inFlight.current = false;
       setSubmitting(false);
       setError(null);
     },
@@ -44,8 +47,8 @@ export function useCreateTask() {
       board: TaskboardEnvironmentOption,
       line: string,
       repo: string,
-    ): Promise<"created" | "failed" | "interrupted"> => {
-      if (submitting) return "failed";
+    ): Promise<"created" | "failed" | "interrupted" | "stale"> => {
+      if (inFlight.current) return "stale";
       setError(null);
       const parsed = parseMobileQuickEntry(line, repo);
       if (!parsed.ok) {
@@ -54,6 +57,7 @@ export function useCreateTask() {
       }
       const current = attempt.current + 1;
       attempt.current = current;
+      inFlight.current = true;
       setSubmitting(true);
       const { environmentId, target } = taskboardRoute(board);
       const result = await runAtomCommand(
@@ -72,7 +76,8 @@ export function useCreateTask() {
         },
         { label: "taskboard:quick-create", reportFailure: false, reportDefect: true },
       );
-      if (current !== attempt.current) return "failed";
+      if (current !== attempt.current) return "stale";
+      inFlight.current = false;
       setSubmitting(false);
       if (result._tag === "Success") return "created";
       if (isAtomCommandInterrupted(result)) return "interrupted";

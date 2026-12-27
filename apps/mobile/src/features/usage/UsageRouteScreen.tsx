@@ -42,10 +42,17 @@ import {
   part,
   type Msg,
 } from "gt-react-native";
-import { use, useRef, useState, type ReactNode } from "react";
+import { use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
-import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  FadeIn,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ChipRow } from "../../components/phone/ChipRow";
@@ -152,6 +159,7 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const phone = useAndroidPhone();
+  const reduceMotion = useReduceMotionEnabled();
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
@@ -166,6 +174,30 @@ function UsageScreen(props: {
   }
   const { view } = selection;
   const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
+  const prevViewRef = useRef(view);
+  const viewOpacity = useSharedValue(1);
+  const viewShift = useSharedValue(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- softens phone Usage view switches without unmounting or fading from 0 against the dark screen
+  useLayoutEffect(() => {
+    const previous = prevViewRef.current;
+    if (previous === view) return;
+    prevViewRef.current = view;
+    if (!phone || reduceMotion) {
+      viewOpacity.set(1);
+      viewShift.set(0);
+      return;
+    }
+    const order = PHONE_VIEWS.map((option) => option.value);
+    const direction = order.indexOf(view) >= order.indexOf(previous) ? 1 : -1;
+    viewOpacity.set(0.92);
+    viewShift.set(direction * 10);
+    viewOpacity.set(withTiming(1, { duration: 160, easing: Easing.out(Easing.cubic) }));
+    viewShift.set(withTiming(0, { duration: 160, easing: Easing.out(Easing.cubic) }));
+  }, [phone, reduceMotion, view, viewOpacity, viewShift]);
+  const phoneViewStyle = useAnimatedStyle(() => ({
+    opacity: viewOpacity.get(),
+    transform: [{ translateX: viewShift.get() }],
+  }));
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;
@@ -402,8 +434,9 @@ function UsageScreen(props: {
               />
             )}
             <Animated.View
-              key={showingLimits ? "limits" : "usage"}
-              entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
+              key={phone ? "phone-usage" : showingLimits ? "limits" : "usage"}
+              entering={phone ? undefined : FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
+              style={phone ? phoneViewStyle : undefined}
               className="gap-4"
             >
               {accessPrompts.length > 0 ? (

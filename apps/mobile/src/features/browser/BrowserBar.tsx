@@ -137,9 +137,11 @@ function BrowserBar(
   const controlsStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.5], [1, 0], "clamp"),
     transform: [{ scale: interpolate(progress.value, [0, 1], [1, 0.92]) }],
+    pointerEvents: progress.value < 0.5 ? "auto" : "none",
   }));
   const pillStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0.4, 1], [0, 1], "clamp"),
+    pointerEvents: progress.value >= 0.5 ? "auto" : "none",
   }));
   const hairlineStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
 
@@ -161,7 +163,8 @@ function BrowserBar(
         ]}
       />
       <Animated.View
-        pointerEvents={compact ? "none" : "auto"}
+        importantForAccessibility={compact ? "no-hide-descendants" : "auto"}
+        accessibilityElementsHidden={compact}
         style={[
           {
             position: "absolute",
@@ -248,7 +251,8 @@ function BrowserBar(
         </View>
       </Animated.View>
       <Animated.View
-        pointerEvents={compact ? "auto" : "none"}
+        importantForAccessibility={compact ? "auto" : "no-hide-descendants"}
+        accessibilityElementsHidden={!compact}
         style={[
           { position: "absolute", top: pillTop, left: 0, right: 0, height: PILL_ROW_HEIGHT },
           pillStyle,

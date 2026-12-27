@@ -180,6 +180,8 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
         ? draft.trim()
         : undefined;
   const [saving, setSaving] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const requestClose = () => setClosing(true);
   const activeModel = active?.provider === "openrouter" ? active.model : undefined;
   // The model is chosen on this page once OpenRouter is set up; it starts at the default.
   const routedModel = activeModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL;
@@ -212,7 +214,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     value: SettingsSecretValue | null,
     chosen?: CloudSpeechModelId,
   ) => {
-    if (!connection || !canManage || saving) return;
+    if (!connection || !canManage || saving || closing) return;
     const commit =
       value !== null && (editing?.enable || (chosen !== undefined && chosen !== activeModel))
         ? pendingCloudVoiceChoice(id, provider, chosen)
@@ -231,7 +233,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     setSaving(false);
     if (commit) enable(commit);
     reload();
-    onClose();
+    requestClose();
   };
   const catalog = AsyncResult.isSuccess(models) ? (models.value?.models ?? null) : null;
   const content = (() => {
@@ -351,11 +353,11 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     const routedReady =
       (draft.trim() ? credential !== undefined : Boolean(key)) && (!isActive || keyChanged);
     const saveRouted = () => {
-      if (!routedReady) return;
+      if (!routedReady || closing) return;
       if (credential !== undefined && keyChanged)
         return void changeKey(provider, credential, routedModel);
       if (!isActive) enable(() => chooseVoiceDestination(id, provider, routedModel));
-      onClose();
+      requestClose();
     };
     const submit = () => {
       if (routed) saveRouted();
@@ -384,7 +386,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                     reload();
                     if (editing.enable)
                       enable(pendingCloudVoiceChoice(id, "openrouter", routedModel));
-                    onClose();
+                    requestClose();
                   }}
                 />
               )}
@@ -496,6 +498,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
   return (
     <Sheet
       title={editing ? CLOUD_SPEECH_LABELS[editing.provider] : gt`Cloud providers`}
+      open={!closing}
       onClose={onClose}
       dismissDisabled={saving}
     >

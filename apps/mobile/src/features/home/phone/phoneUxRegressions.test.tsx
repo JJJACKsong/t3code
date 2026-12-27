@@ -29,6 +29,18 @@ const mocks = vi.hoisted(() => ({
   overview: null as unknown as HomeOverview,
   useRealSheets: false,
   backHandler: null as null | (() => boolean),
+  projects: [] as ReadonlyArray<{ environmentId: EnvironmentId; id: string; title: string }>,
+  lastQuickTask: null as null | {
+    open: boolean;
+    task: { flowKey: string; draftId: string | null } | null;
+    onClose: () => void;
+    onSent: (
+      task: { flowKey: string; draftId: string | null },
+      message: { environmentId: EnvironmentId; threadId: ThreadId },
+    ) => void;
+  },
+  quickTaskSeq: 0,
+  lastMoreSheetProps: null as null | { open: boolean; immediateExit?: boolean },
 }));
 
 vi.mock("react-native", () => ({
@@ -216,8 +228,22 @@ vi.mock("../../../components/phone/PhoneChip", () => ({
     ),
 }));
 vi.mock("../../../components/phone/PhoneSheet", () => ({
-  PhoneSheet: (props: { open: boolean; label: string; children?: ReactNode }) =>
-    props.open ? createElement("section", { "aria-label": props.label }, props.children) : null,
+  PhoneSheet: (props: {
+    open: boolean;
+    immediateExit?: boolean;
+    label: string;
+    children?: ReactNode;
+  }) => {
+    if (props.label === "More") {
+      mocks.lastMoreSheetProps = {
+        open: props.open,
+        ...(props.immediateExit !== undefined ? { immediateExit: props.immediateExit } : {}),
+      };
+    }
+    return props.open
+      ? createElement("section", { "aria-label": props.label }, props.children)
+      : null;
+  },
 }));
 vi.mock("../../../components/phone/SheetAction", () => ({
   SheetTitle: (props: { children?: ReactNode }) => createElement("h2", null, props.children),
@@ -307,7 +333,7 @@ vi.mock("../useHomeListSource", () => ({
         { environmentId: ENV, label: "Mac" },
         { environmentId: ENV_2, label: "Mini" },
       ],
-      projects: [],
+      projects: mocks.projects,
       pendingTasks: [],
       catalogState: { hasConnections: true },
       selection: { active: false },
@@ -385,12 +411,22 @@ vi.mock("./EnvironmentPager", () => ({
 vi.mock("./ChatsPage", () => ({
   ChatsPage: () => createElement("div", { "data-testid": "chats-page" }),
 }));
-vi.mock("./QuickTaskSheet", () => ({ QuickTaskSheet: () => null }));
+vi.mock("./QuickTaskSheet", () => ({
+  QuickTaskSheet: (props: NonNullable<typeof mocks.lastQuickTask>) => {
+    mocks.lastQuickTask = props;
+    return props.open
+      ? createElement("div", { "data-testid": "quick-task-sheet" }, props.task?.flowKey ?? "")
+      : null;
+  },
+}));
 vi.mock("./ReplySheet", () => ({ ReplySheet: () => null }));
 vi.mock("../../../components/phone/FullTextSheet", () => ({ FullTextSheet: () => null }));
 vi.mock("./PhoneTabBar", () => ({
   PHONE_TABS: ["now", "chats", "tasks"],
-  PhoneTabBar: (props: { onSelect: (tab: "now" | "chats" | "tasks") => void }) =>
+  PhoneTabBar: (props: {
+    onSelect: (tab: "now" | "chats" | "tasks") => void;
+    onNewTask: () => void;
+  }) =>
     createElement(
       "nav",
       null,
@@ -400,12 +436,19 @@ vi.mock("./PhoneTabBar", () => ({
         "ChatsTab",
       ),
       createElement("button", { type: "button", onClick: () => props.onSelect("now") }, "NowTab"),
+      createElement("button", { type: "button", onClick: props.onNewTask }, "NewTaskFab"),
     ),
   usePhoneTabBarClearance: () => 0,
 }));
 vi.mock("./quickTask", () => ({
-  continueQuickTask: vi.fn(),
-  openQuickTask: vi.fn(),
+  continueQuickTask: vi.fn((task: { flowKey: string; draftId: string | null }) => ({
+    ...task,
+    flowKey: `${task.flowKey}:continued`,
+  })),
+  openQuickTask: vi.fn(() => {
+    mocks.quickTaskSeq += 1;
+    return { flowKey: `quick-task:${mocks.quickTaskSeq}`, draftId: null };
+  }),
   openQuickTaskIn: vi.fn(),
 }));
 vi.mock("../../../lib/mobileTheme", () => ({
@@ -443,6 +486,10 @@ beforeEach(() => {
   mocks.selectedProjectKey = null;
   mocks.showRoomSeats = false;
   mocks.backHandler = null;
+  mocks.projects = [];
+  mocks.lastQuickTask = null;
+  mocks.quickTaskSeq = 0;
+  mocks.lastMoreSheetProps = null;
   mocks.setQuery.mockReset();
   mocks.originChange.mockReset();
   mocks.envChange.mockReset();
@@ -842,4 +889,50 @@ it("opens search from Now page, hides room-seats while query is non-empty, keeps
     container.querySelector<HTMLButtonElement>('button[aria-label="Close search"]')!.click(),
   );
   expect(container.querySelector('[data-testid="chats-page"]')).not.toBeNull();
+});
+
+it("ignores a stale quick-task send callback after closing A and reopening B, and passes immediateExit on More -> Filter", async () => {
+  mocks.projects = [{ environmentId: ENV, id: "proj-1", title: "t3code" }];
+  await render(<PhoneHome />);
+
+  const newTaskFab = () =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>("nav button")).find(
+      (button) => button.textContent === "NewTaskFab",
+    )!;
+
+  // Open task A, close A, reopen task B.
+  await act(async () => newTaskFab().click());
+  const taskA = mocks.lastQuickTask!.task!;
+  expect(taskA.flowKey).toBe("quick-task:1");
+  await act(async () => mocks.lastQuickTask!.onClose());
+  await act(async () => newTaskFab().click());
+  const taskB = mocks.lastQuickTask!.task!;
+  expect(taskB.flowKey).toBe("quick-task:2");
+  expect(container.querySelector('[data-testid="quick-task-sheet"]')?.textContent).toBe(
+    "quick-task:2",
+  );
+
+  // Late callback from A must NOT close B.
+  await act(async () =>
+    mocks.lastQuickTask!.onSent(taskA, { environmentId: ENV, threadId: ThreadId.make("t-a") }),
+  );
+  expect(container.querySelector('[data-testid="quick-task-sheet"]')?.textContent).toBe(
+    "quick-task:2",
+  );
+
+  // Current callback from B DOES close B.
+  await act(async () =>
+    mocks.lastQuickTask!.onSent(taskB, { environmentId: ENV, threadId: ThreadId.make("t-b") }),
+  );
+  expect(container.querySelector('[data-testid="quick-task-sheet"]')).toBeNull();
+
+  // More -> Filter sets immediateExit on MoreSheet so scrims do not stack.
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click(),
+  );
+  const filterRow = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('section[aria-label="More"] button'),
+  ).find((button) => button.textContent === "Filter")!;
+  await act(async () => filterRow.click());
+  expect(mocks.lastMoreSheetProps).toEqual({ open: false, immediateExit: true });
 });

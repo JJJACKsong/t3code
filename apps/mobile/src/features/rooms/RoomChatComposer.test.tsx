@@ -99,9 +99,10 @@ vi.mock("./RoomSeats", () => ({
   useSeatWords: () => ({ status: () => "", place: () => "" }),
 }));
 const stopAll = vi.hoisted(() => vi.fn());
+const handOff = vi.hoisted(() => vi.fn(async () => true));
 const summaryCards = vi.hoisted((): Array<object> => []);
 vi.mock("./useRoomActions", () => ({
-  useRoomActions: () => ({ busy: false, isPaused: false, summaryCards, stopAll }),
+  useRoomActions: () => ({ busy: false, isPaused: false, summaryCards, stopAll, handOff }),
 }));
 vi.mock("../../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: { markdown: string }) => <article>{props.markdown}</article>,
@@ -109,12 +110,48 @@ vi.mock("../../native/SelectableMarkdownText", () => ({
 vi.mock("../files/FileMarkdownPreview", () => ({ useMarkdownPreviewStyles: () => ({}) }));
 vi.mock("./RoomInboxSheet", () => ({ formatEntryKindLabel: () => "" }));
 vi.mock("../../components/phone/BoxFooting", () => ({ MESSAGE_BOX_RADIUS: 30 }));
-vi.mock("../../components/phone/PhoneSheetWindow", () => ({ PhoneSheetWindow: slot }));
+const sheetControl = vi.hoisted(() => ({
+  onClosed: undefined as undefined | (() => void),
+  onBack: undefined as undefined | (() => void),
+  lastEntering: undefined as unknown,
+  reduceMotion: false,
+}));
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: (props: { entering?: unknown; children?: ReactNode }) => {
+      sheetControl.lastEntering = props.entering;
+      return props.children;
+    },
+  },
+}));
+vi.mock("../../components/phone/motion", () => ({
+  slideIn: (direction: 1 | -1) => ({ direction }),
+  useEntering: (entering?: unknown) => (sheetControl.reduceMotion ? undefined : entering),
+}));
+vi.mock("../../components/phone/PhoneSheetWindow", () => ({
+  PhoneSheetWindow: (props: {
+    children?: ReactNode;
+    onClosed?: () => void;
+    onBack?: () => void;
+  }) => {
+    sheetControl.onClosed = props.onClosed;
+    sheetControl.onBack = props.onBack;
+    return props.children;
+  },
+}));
 vi.mock("../../components/phone/PhoneButton", () => ({ PhoneButton: () => null }));
 vi.mock("../../components/phone/PhoneText", () => ({ PhoneText: slot }));
-vi.mock("../../components/phone/PhoneTextArea", () => ({ PhoneTextArea: () => null }));
+vi.mock("../../components/phone/PhoneTextArea", () => ({
+  PhoneTextArea: (props: { value: string; onChangeText: (text: string) => void }) => (
+    <textarea value={props.value} onChange={(event) => props.onChangeText(event.target.value)} />
+  ),
+}));
 vi.mock("../../components/phone/SheetAction", () => ({
-  SheetAction: () => null,
+  SheetAction: (props: { label: string; disabled?: boolean; onPress: () => void }) => (
+    <button disabled={props.disabled} onClick={props.onPress}>
+      {props.label}
+    </button>
+  ),
   SheetTitle: slot,
 }));
 vi.mock("../../components/ui/SearchField", () => ({ SearchField: () => null }));
@@ -531,29 +568,73 @@ it("takes the quoted message along to a member picked by name", async () => {
 });
 
 /** Everything a room offers, with a way to press its rows. */
-async function openRoomMore(seats: ReadonlyArray<ProjectRoomSeatView>) {
+async function openRoomMore(
+  seats: ReadonlyArray<ProjectRoomSeatView>,
+  options?: {
+    readonly pendingRequests?: ProjectRoomSnapshot["pendingRequests"];
+    readonly handoff?: {
+      seat: ProjectRoomSeatView;
+      mode: "handoff" | "clean";
+      note: string;
+    } | null;
+    readonly onHandoff?: (
+      draft: { seat: ProjectRoomSeatView; mode: "handoff" | "clean"; note: string } | null,
+    ) => void;
+    readonly onClose?: () => void;
+    readonly onOpenThread?: (thread: { environmentId: EnvironmentId; threadId: ThreadId }) => void;
+    readonly onShowWaiting?: () => void;
+  },
+) {
+  sheetControl.onClosed = undefined;
+  sheetControl.onBack = undefined;
+  sheetControl.lastEntering = undefined;
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () =>
-    root.render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <RoomMoreSheet
-          open
-          handoff={null}
-          onHandoff={() => {}}
-          environmentId={host}
-          detail={{ ...detail, seats }}
-          archivedRoom={null}
-          blocked={false}
-          onClose={() => {}}
-          onOpenThread={() => {}}
-          onShowWaiting={() => {}}
-        />
-      </RegistryContext.Provider>,
-    ),
-  );
+  let state = {
+    open: true,
+    focused: true,
+    handoff: options?.handoff ?? null,
+  };
+  const draw = () =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <RoomMoreSheet
+            open={state.open}
+            focused={state.focused}
+            handoff={state.handoff}
+            onHandoff={(draft) => {
+              state = { ...state, handoff: draft };
+              options?.onHandoff?.(draft);
+            }}
+            environmentId={host}
+            detail={{ ...detail, seats, pendingRequests: options?.pendingRequests ?? [] }}
+            archivedRoom={null}
+            blocked={false}
+            onClose={() => {
+              state = { ...state, open: false };
+              options?.onClose?.();
+            }}
+            onOpenThread={options?.onOpenThread ?? (() => {})}
+            onShowWaiting={options?.onShowWaiting ?? (() => {})}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  await draw();
   return {
     container,
+    draw,
+    setOpen: async (open: boolean) => {
+      state = { ...state, open };
+      await draw();
+    },
+    setFocused: async (focused: boolean) => {
+      state = { ...state, focused };
+      await draw();
+    },
+    finishClose: () => act(async () => sheetControl.onClosed?.()),
+    pressBack: () => act(async () => sheetControl.onBack?.()),
     press: (title: string) =>
       act(async () =>
         [...container.querySelectorAll("button")]
@@ -586,4 +667,108 @@ it("lists what members said without its markdown, and formats the whole of it", 
   expect(more.container.querySelector("article")?.textContent).toBe(text);
   await more.close();
   summaryCards.length = 0;
+});
+
+it("defers waiting jump and thread open until onClosed, and drops stale callbacks on reopen or blur", async () => {
+  const onClose = vi.fn();
+  const onOpenThread = vi.fn();
+  const onShowWaiting = vi.fn();
+  const waiting = [
+    {
+      ...lead,
+      kind: "approval" as const,
+      requestId: "req-1",
+      title: "Run tests?",
+    },
+  ];
+  const more = await openRoomMore([lead], {
+    pendingRequests: waiting,
+    onClose,
+    onOpenThread,
+    onShowWaiting,
+  });
+
+  // Waiting jump waits for onClosed.
+  await more.press("Waiting for me");
+  await more.draw();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onShowWaiting).not.toHaveBeenCalled();
+  await more.finishClose();
+  expect(onShowWaiting).toHaveBeenCalledTimes(1);
+
+  // Interrupted reopen cancels a pending thread open.
+  await more.setOpen(true);
+  await more.press("The lead's own chat");
+  await more.draw();
+  expect(onOpenThread).not.toHaveBeenCalled();
+  await more.setOpen(true);
+  await more.finishClose();
+  expect(onOpenThread).not.toHaveBeenCalled();
+
+  // Losing focus cancels a pending thread open.
+  await more.press("The lead's own chat");
+  await more.draw();
+  await more.setFocused(false);
+  await more.finishClose();
+  expect(onOpenThread).not.toHaveBeenCalled();
+
+  // Normal close while focused fires onOpenThread once onClosed runs.
+  await more.setOpen(true);
+  await more.setFocused(true);
+  await more.press("The lead's own chat");
+  await more.draw();
+  expect(onOpenThread).not.toHaveBeenCalled();
+  await more.finishClose();
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(lead);
+  await more.close();
+});
+
+it("keeps handoff draft until onClosed and ignores stale handoff completion", async () => {
+  const onHandoff = vi.fn();
+  const onClose = vi.fn();
+  let resolveHandOff = (_ok: boolean) => {};
+  handOff.mockReset();
+  handOff.mockImplementationOnce(() => new Promise((resolve) => (resolveHandOff = resolve)));
+
+  const more = await openRoomMore([lead], {
+    handoff: { seat: lead, mode: "clean", note: "Keep this note" },
+    onHandoff,
+    onClose,
+  });
+  await more.press("Confirm handoff");
+  // Backing out before handOff finishes makes the completion stale.
+  await more.pressBack();
+  onHandoff.mockClear();
+  await act(async () => resolveHandOff(true));
+  expect(onClose).not.toHaveBeenCalled();
+
+  // Normal completion closes without clearing draft early, then clears in onClosed.
+  handOff.mockResolvedValueOnce(true);
+  await more.press("Hand off to a fresh context");
+  onHandoff.mockClear();
+  await more.press("Confirm handoff");
+  await more.draw();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onHandoff).not.toHaveBeenCalled();
+  await more.finishClose();
+  expect(onHandoff).toHaveBeenLastCalledWith(null);
+  await more.close();
+});
+
+it("slides sub-pages directionally and disables slide when reduceMotion is enabled", async () => {
+  sheetControl.reduceMotion = false;
+  const more = await openRoomMore([lead]);
+  expect(sheetControl.lastEntering).toBeUndefined();
+  await more.press("Members");
+  expect(sheetControl.lastEntering).toEqual({ direction: 1 });
+  await more.pressBack();
+  expect(sheetControl.lastEntering).toEqual({ direction: -1 });
+  await more.close();
+
+  sheetControl.reduceMotion = true;
+  const reduced = await openRoomMore([lead]);
+  await reduced.press("Members");
+  expect(sheetControl.lastEntering).toBeUndefined();
+  await reduced.close();
+  sheetControl.reduceMotion = false;
 });

@@ -640,6 +640,9 @@ function ThreadTerminal(props: {
   }
   const isAccessoryDismissed = accessory.dismissed;
   const isAccessoryVisible = canOperateTerminal && isKeyboardVisible && !isAccessoryDismissed;
+  // On phones the key bar stays mounted while the keyboard finishes closing, avoiding a jump.
+  const isStickyAccessoryVisible =
+    canOperateTerminal && isKeyboardVisible && (phone || !isAccessoryDismissed);
   // Android's terminal owns an EditText; turning off autoFocus also clears its native focus.
   const terminalAutoFocus =
     Platform.OS === "android"
@@ -648,7 +651,7 @@ function ThreadTerminal(props: {
       : !SHOWCASE_ENABLED;
   const terminalBottomInset =
     (isKeyboardVisible ? keyboardHeight : 0) +
-    (isAccessoryVisible ? (phone ? TERMINAL_KEYS_HEIGHT : TERMINAL_ACCESSORY_HEIGHT) : 0);
+    (isStickyAccessoryVisible ? (phone ? TERMINAL_KEYS_HEIGHT : TERMINAL_ACCESSORY_HEIGHT) : 0);
 
   const terminalMenuSessions: ReadonlyArray<TerminalMenuSession> = buildTerminalMenuSessions(
     {
@@ -876,7 +879,7 @@ function ThreadTerminal(props: {
       disabled={!canOperateTerminal}
       onKey={handleToolbarActionPress}
       onPaste={() => handlePaste(Clipboard.getStringAsync)}
-      onAttach={!isAccessoryVisible && hasNativeTerminalSurface() ? requestCapture : undefined}
+      onAttach={!isKeyboardVisible && hasNativeTerminalSurface() ? requestCapture : undefined}
       onToggleKeyboard={isAccessoryVisible ? handleDismissKeyboard : handleShowKeyboard}
     />
   );
@@ -1112,7 +1115,7 @@ function ThreadTerminal(props: {
                   </Text>
                 </Pressable>
               ) : null}
-              {isAccessoryVisible ? (
+              {isStickyAccessoryVisible ? (
                 <KeyboardStickyView
                   style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
                   offset={{ closed: 0, opened: 0 }}

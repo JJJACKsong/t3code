@@ -113,6 +113,17 @@ export function resolveComposerSendPresentation(
 /** What speaking into a message box adds to it: a recording, its words, or nothing at all. */
 type VoiceWay = "audio" | "words" | "none" | /** The user has not chosen yet. */ "ask";
 
+export const DOUBLE_TAP_MS = 600;
+
+export function remainingDoubleTapMs(
+  shownAt: number,
+  now: number,
+  windowMs: number = DOUBLE_TAP_MS,
+): number {
+  if (shownAt <= 0) return 0;
+  return Math.max(0, windowMs - (now - shownAt));
+}
+
 export function voiceWay(input: {
   readonly acceptsAudio: boolean;
   /** Undefined until the user chose. */

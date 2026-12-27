@@ -76,7 +76,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
-import { isAppActive } from "../../lib/appState";
+import { isAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { roomsEnvironment } from "../../state/rooms";
 import { useEnvironmentScope } from "../../state/session";
 type Target = { environmentId: EnvironmentId; threadId: ThreadId };
@@ -116,6 +116,12 @@ export function RoomFeed(props: FeedProps) {
   const [history, setHistory] = useState(() => initialRoomHistory(detail));
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const request = useRef<number | null>(null);
+  const lastHandledShowTimes = useRef(0);
+  const claimShowTimes = useCallback((next: number) => {
+    if (lastHandledShowTimes.current === next) return false;
+    lastHandledShowTimes.current = next;
+    return true;
+  }, []);
   const [atEnd, setAtEnd] = useState(false);
   if (history.live !== detail.entries) {
     const next = syncRoomHistory(history, detail, status === "loading" || !atEnd);
@@ -195,6 +201,7 @@ export function RoomFeed(props: FeedProps) {
       }}
       atEnd={atEnd}
       setAtEnd={setAtEnd}
+      claimShowTimes={claimShowTimes}
     />
   );
 }
@@ -227,11 +234,13 @@ function Timeline(
     load: () => void;
     atEnd: boolean;
     setAtEnd: (value: boolean) => void;
+    claimShowTimes: (next: number) => boolean;
   },
 ) {
   const { detail, host, foreground, online, view, atEnd, setAtEnd, inView, onInViewChange } = props;
   const gt = useGT();
   const phone = useAndroidPhone();
+  const reduceMotion = useReduceMotionEnabled();
   const colors = usePhoneColors();
   const answers = useSyncExternalStore(homeSends.subscribe, homeSends.snapshot);
   const locale = useFormattingLocale();
@@ -293,17 +302,17 @@ function Timeline(
     },
   );
   if (page !== cards.page || showTimes !== cards.showTimes) setCards({ page, showTimes });
-  const lastShown = useRef(showTimes);
+  const { claimShowTimes } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list when the page's menu asks for it
   useEffect(() => {
-    if (!loaded || showRequest === null || lastShown.current === showTimes) return;
-    lastShown.current = showTimes;
+    if (!loaded || !claimShowTimes(showTimes)) return;
+    if (showRequest === null || (showKey !== null && showRequest !== showKey)) return;
     void list.current?.scrollToKey({
       key: showRequest,
-      animated: true,
+      animated: !reduceMotion,
       viewPosition: 0,
     });
-  }, [loaded, showTimes, showRequest]);
+  }, [claimShowTimes, loaded, reduceMotion, showKey, showRequest, showTimes]);
   const [seen, setSeen] = useState(detail.latestSeq);
   const [previousRequests, setPreviousRequests] = useState(detail.pendingRequests);
   const [handled, setHandled] = useState<string | null>(null);

@@ -93,14 +93,20 @@ export function PhoneHome() {
   const [sheet, setSheetState] = useState<Sheet | null>(null);
   // Sends finish long after the render that started them, so they ask what is open by then.
   const openSheet = useRef<Sheet | null>(null);
+  const openTaskFlowKey = useRef<string | null>(null);
   const setSheet = (next: Sheet | null) => {
     openSheet.current = next;
+    if (next !== "task") openTaskFlowKey.current = null;
     showHomeReply(typeof next === "object" ? (next?.request ?? null) : null);
     setSheetState(next);
   };
   const [reply, setReply] = useState<ReplyTarget | null>(null);
   const [fullText, setFullText] = useState<FullText | null>(null);
-  const [task, setTask] = useState<QuickTask | null>(null);
+  const [task, setTaskState] = useState<QuickTask | null>(null);
+  const setTask = (next: QuickTask | null) => {
+    openTaskFlowKey.current = next?.flowKey ?? null;
+    setTaskState(next);
+  };
   const board = useBoardVisit();
   const [launchedKey, setLaunchedKey] = useState<string | null>(null);
   const [noticeClearance, setNoticeClearance] = useState(0);
@@ -236,8 +242,8 @@ export function PhoneHome() {
   };
   const taskSent = (sent: QuickTask, message: QueuedThreadMessage) => {
     setLaunchedKey(`${message.environmentId}:${message.threadId}`);
-    // Closed while the task was still on its way: the user went on to something else.
-    if (openSheet.current !== "task") return;
+    // Closed or reopened for another task while the send was in flight: ignore the stale callback.
+    if (openSheet.current !== "task" || openTaskFlowKey.current !== sent.flowKey) return;
     if (sent.draftId !== null && getComposerDraftSnapshot(sent.draftId).project) {
       setTask(continueQuickTask(sent));
       return;
@@ -430,6 +436,7 @@ export function PhoneHome() {
         </View>
         <MoreSheet
           open={sheet === "more"}
+          immediateExit={sheet === "filter"}
           onClose={closeSheet}
           onOpenFolders={() => showPage("folders")}
           onOpenFilter={() => {

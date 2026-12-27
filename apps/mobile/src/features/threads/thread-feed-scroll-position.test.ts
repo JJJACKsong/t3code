@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   resolveThreadFeedReflowAnchor,
   resolveThreadFeedSubmissionAnchor,
+  resolveUserMessageToggleAnchor,
 } from "./thread-feed-scroll-position";
 
 describe("resolveThreadFeedSubmissionAnchor", () => {
@@ -55,5 +56,45 @@ describe("resolveThreadFeedReflowAnchor", () => {
 
   it("finds no anchor when the reading line is past the visible rows", () => {
     expect(resolveThreadFeedReflowAnchor(rows, state, 2150)).toBeUndefined();
+  });
+});
+
+describe("resolveUserMessageToggleAnchor", () => {
+  it("always pauses live end-follow when expanding or collapsing", () => {
+    expect(
+      resolveUserMessageToggleAnchor({
+        expanded: false,
+        anchorKey: "msg-1",
+        anchorOffset: 120,
+        nextKey: "msg-2",
+      }),
+    ).toEqual({ anchorKey: "msg-1", pauseLiveFollow: true });
+
+    expect(
+      resolveUserMessageToggleAnchor({
+        expanded: true,
+        anchorKey: "msg-1",
+        anchorOffset: 120,
+        nextKey: "msg-2",
+      }),
+    ).toEqual({ anchorKey: "msg-2", pauseLiveFollow: true });
+
+    expect(
+      resolveUserMessageToggleAnchor({
+        expanded: true,
+        anchorKey: "msg-1",
+        anchorOffset: 0,
+        nextKey: "msg-2",
+      }),
+    ).toEqual({ anchorKey: "msg-1", pauseLiveFollow: true });
+
+    expect(
+      resolveUserMessageToggleAnchor({
+        expanded: true,
+        anchorKey: "msg-1",
+        anchorOffset: 120,
+        nextKey: undefined,
+      }),
+    ).toEqual({ anchorKey: "msg-1", pauseLiveFollow: true });
   });
 });
