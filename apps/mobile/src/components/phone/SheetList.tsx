@@ -38,6 +38,9 @@ export interface SheetListRow {
   readonly onPress: () => void;
 }
 
+/** Two rows, for a window with next to nothing left over its keyboard. */
+const LEAST_HEIGHT = 119;
+
 /** The rows of a sheet, scrolling once they outgrow it. */
 export function SheetScroll(props: { readonly children: ReactNode }) {
   const { height } = useWindowDimensions();
@@ -46,7 +49,11 @@ export function SheetScroll(props: { readonly children: ReactNode }) {
     <ScrollView
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
-      style={{ flexGrow: 0, maxHeight: (height - keyboardHeight) * 0.62, borderRadius: 22 }}
+      style={{
+        flexGrow: 0,
+        maxHeight: Math.max(LEAST_HEIGHT, (height - keyboardHeight) * 0.62),
+        borderRadius: 22,
+      }}
     >
       {props.children}
     </ScrollView>
