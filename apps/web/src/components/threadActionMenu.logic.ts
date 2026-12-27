@@ -103,6 +103,41 @@ export function buildDraftActionMenuItems(
   ];
 }
 
+/** Asks before archiving. `ledRoom` is the title of the room the thread leads. */
+export function archiveThreadQuestion(
+  title: string,
+  ledRoom: string | undefined,
+  resolve: MessageResolver,
+): string {
+  if (ledRoom === undefined) return resolve(msg`Archive thread "${{ title }}"?`);
+  return [
+    resolve(msg`Archive the lead's thread "${{ title }}"?`),
+    resolve(
+      msg`The room "${{ room: ledRoom }}" leaves Rooms, and its other members return to your thread lists. Restore this thread in Settings → Archive to bring the room back.`,
+    ),
+    resolve(msg("To put the whole room away, open it and choose Archive room.")),
+  ].join("\n");
+}
+
+/** Asks before deleting. `ledRoom` is the title of the room the thread leads. */
+export function deleteThreadQuestion(
+  title: string,
+  ledRoom: string | undefined,
+  resolve: MessageResolver,
+): string {
+  const cleared = resolve(msg("This permanently clears conversation history for this thread."));
+  if (ledRoom === undefined)
+    return [resolve(msg`Delete thread "${{ title }}"?`), cleared].join("\n");
+  return [
+    resolve(msg`Delete the lead's thread "${{ title }}"?`),
+    cleared,
+    resolve(
+      msg`The room "${{ room: ledRoom }}" leaves Rooms for good, and its other members return to your thread lists.`,
+    ),
+    resolve(msg("To put the whole room away, open it and choose Archive room.")),
+  ].join("\n");
+}
+
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
@@ -123,6 +158,8 @@ export interface ThreadActionMenuState {
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
+  /** The thread leads a room, so Archive and Delete say that they take the lead's thread. */
+  readonly leadsRoom?: boolean;
   /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
@@ -519,14 +556,18 @@ export function buildSidebarThreadMenuItems(
     [
       {
         id: "archive",
-        label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
+        label: state.leadsRoom
+          ? resolve(msg("Archive lead's thread…"))
+          : resolve(msg({ context: "verb, archive the thread" })`Archive`),
         disabled: state.isRunning,
       },
       {
         id: "delete",
-        label: state.confirmsDelete
-          ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
-          : resolve(msg({ context: "verb, delete the thread" })`Delete`),
+        label: state.leadsRoom
+          ? resolve(msg("Delete lead's thread…"))
+          : state.confirmsDelete
+            ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
+            : resolve(msg({ context: "verb, delete the thread" })`Delete`),
         destructive: true,
       },
     ],
@@ -697,14 +738,18 @@ export function buildThreadActionMenuItems(
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {
       id: "archive",
-      label: resolve(msg("Archive thread")),
+      label: state.leadsRoom
+        ? resolve(msg("Archive lead's thread…"))
+        : resolve(msg("Archive thread")),
       icon: "archive",
       disabled: state.isRunning,
       separatorBefore: true,
     },
     {
       id: "delete",
-      label: resolve(msg({ context: "verb, delete the thread" })`Delete`),
+      label: state.leadsRoom
+        ? resolve(msg("Delete lead's thread…"))
+        : resolve(msg({ context: "verb, delete the thread" })`Delete`),
       destructive: true,
       icon: "trash",
     },

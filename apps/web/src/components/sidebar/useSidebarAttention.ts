@@ -15,8 +15,14 @@ import {
   projectSidebarAttention,
   type SidebarAttentionRow,
 } from "./sidebarAttention.logic";
+import {
+  holdSidebarRooms,
+  projectSidebarRooms,
+  type SidebarRoom,
+  type SidebarRoomScope,
+} from "./sidebarRooms.logic";
 
-/** What waits on the user, runs or just finished, under the sidebar's filters. */
+/** What waits on the user, runs or just finished, and the rooms, under the sidebar's filters. */
 export function useSidebarAttention(input: {
   readonly allThreads: readonly EnvironmentThreadShell[];
   readonly launchingThreadKeys: readonly string[];
@@ -25,6 +31,7 @@ export function useSidebarAttention(input: {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly environmentId: EnvironmentId | null;
   readonly roomsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>;
+  readonly roomScope: SidebarRoomScope;
   readonly now: string;
   readonly routeKey: string | null;
   readonly sectionByKey: ReadonlyMap<string, SidebarSection>;
@@ -33,14 +40,15 @@ export function useSidebarAttention(input: {
   const environments = useHomeEnvironments();
   const localVisitedAtByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
   const [shownRows, setShownRows] = useState<readonly SidebarAttentionRow[]>([]);
+  const [shownRooms, setShownRooms] = useState<readonly SidebarRoom[]>([]);
   const openRow = shownRows.find((row) => row.key === input.routeKey);
-  const { rows, ...attention } = projectSidebarAttention({
+  const { rows, overview, withinFilter, ...attention } = projectSidebarAttention({
     allThreads: input.allThreads,
     launchingThreadKeys: input.launchingThreadKeys,
     origin: input.origin,
     delegatedUnderParent: input.delegatedUnderParent,
     openPastFilterKey: openRow?.pastOriginFilter ? openRow.key : null,
-    roomsByEnvironment: input.roomsByEnvironment,
+    roomCards: input.roomScope.projectCards,
     environments,
     environmentId: input.environmentId,
     scopedProjectKeys: input.scopedProjectKeys,
@@ -55,5 +63,18 @@ export function useSidebarAttention(input: {
     ),
   });
   if (attentionRows !== shownRows) setShownRows(attentionRows);
-  return { ...attention, attentionRows };
+  const rooms = holdSidebarRooms(
+    shownRooms,
+    projectSidebarRooms({
+      cards: input.roomScope.cards,
+      roomsByEnvironment: input.roomsByEnvironment,
+      overview,
+      withinFilter,
+      environments,
+      routeKey: input.routeKey,
+      now: input.now,
+    }),
+  );
+  if (rooms !== shownRooms) setShownRooms(rooms);
+  return { ...attention, attentionRows, rooms };
 }

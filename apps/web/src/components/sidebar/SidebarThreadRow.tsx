@@ -25,13 +25,8 @@ import {
   resolveThreadActivityTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
-import {
-  formatWorkingDurationLabel,
-  resolveThreadProviderStack,
-  workingDurationShownMs,
-} from "@t3tools/client-runtime/state/models";
+import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -65,7 +60,6 @@ import {
   Fragment,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -89,10 +83,6 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
-import {
-  formatCompactRelativeTime,
-  formatRelativeTimeLabel,
-} from "@t3tools/client-runtime/relative-time";
 import { parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -171,10 +161,20 @@ import {
 } from "./sidebarRowLayout";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { attentionRequestLabel, SidebarAttentionDot } from "./SidebarAttentionRows";
-import { sidebarAttentionRowId, type SidebarAttentionRow } from "./sidebarAttention.logic";
+import type { SidebarAttentionRow } from "./sidebarAttention.logic";
+import {
+  roomWaitingLabel,
+  SidebarRoomAvatar,
+  SidebarRoomPausedIcon,
+  SidebarRoomSummary,
+  SidebarRoomTime,
+  SidebarRoomToggle,
+  SidebarSeatContext,
+  SidebarSeatState,
+} from "./SidebarRoomRows";
+import type { SidebarRoom, SidebarRoomSeat } from "./sidebarRooms.logic";
+import { RelativeTimeLabel, WorkingDurationLabel } from "./SidebarTimeLabels";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
-import { useOwnerWindow } from "~/lib/ownerWindow";
-import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
@@ -207,21 +207,6 @@ function PendingSyncLabel() {
   );
 }
 
-// Subscribes to the minute tick itself, so only the label re-renders each
-// minute. The minute is passed as the clock so it is the formatter's input.
-export function RelativeTimeLabel(props: {
-  timestamp: string | null;
-  /** "5m ago" where a bare "5m" would read as how long something ran. */
-  phrase?: boolean;
-}) {
-  const nowMinute = useNowMinute();
-  const m = useMessages();
-  const format = props.phrase ? formatRelativeTimeLabel : formatCompactRelativeTime;
-  return props.timestamp === null
-    ? null
-    : format(props.timestamp, m, Date.parse(`${nowMinute}:00.000Z`));
-}
-
 export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
   const nowMinute = useNowMinute();
   const m = useMessages();
@@ -245,18 +230,6 @@ function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: strin
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
   if (Number.isNaN(startedMs)) return null;
   return <WorkingDurationLabel environmentId={props.environmentId} startedMs={startedMs} />;
-}
-
-// Self-ticking on the shared clock, keeping the snapshot stable until the displayed duration changes.
-function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: number }) {
-  const readShownMs = () =>
-    workingDurationShownMs(
-      toServerClock(props.environmentId, secondTick.getSnapshot()) - props.startedMs,
-    );
-  const clock = visibleClock(secondTick, useOwnerWindow());
-  const shownMs = useSyncExternalStore(clock.subscribe, readShownMs, readShownMs);
-  const messages = useMessages();
-  return <span className="tabular-nums">{formatWorkingDurationLabel(shownMs, messages)}</span>;
 }
 
 function terminalProcessLabel(count: number, resolve: MessageResolver): string {
@@ -926,13 +899,29 @@ function AttentionStateLabel(props: {
 
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
-  // "folder" is a one-line row inside a boring sidebar project folder;
-  // "folder-multiline" adds the card's top and bottom line items under it.
-  // "outline" is a row under a thread group.
+  // "folder" is a one-line row inside a boring sidebar project folder; "folder-multiline" adds
+  // the card's top and bottom line items under it. "outline" is a row under a thread group.
   // "attention" is a one-line row among the threads that wait, run or just finished.
-  variant: "card" | "slim" | "folder" | "folder-multiline" | "outline" | "attention";
+  // "room" is a project room, whose thread is its lead's, and "seat" a member under it.
+  variant:
+    | "card"
+    | "slim"
+    | "folder"
+    | "folder-multiline"
+    | "outline"
+    | "attention"
+    | "room"
+    | "seat";
+  /** Tells apart the rows a thread can have. Its thread key when it has one. */
+  rowId?: string | undefined;
   /** Attention rows: what the row says about its thread. */
   attention?: SidebarAttentionRow | undefined;
+  /** Room rows. */
+  room?: SidebarRoom | undefined;
+  roomExpanded?: boolean | undefined;
+  onToggleRoom?: ((roomKey: string) => void) | undefined;
+  /** Seat rows. */
+  seat?: SidebarRoomSeat | undefined;
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
@@ -945,10 +934,6 @@ type SidebarThreadRowProps = {
   groupTint?: ProjectIconColor | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
-  /** Rows of a project room: the seat's handle, read before its title. */
-  seatHandle?: string | undefined;
-  /** How full the seat's context is, once that needs a look. */
-  seatContextPercent?: number | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
   variantAction: SidebarSweepAction;
@@ -1018,11 +1003,11 @@ function ThreadRenameInput(props: {
   onTitleChange: (title: string) => void;
   onCommit: () => void;
   onCancel: () => void;
+  label: string;
   className?: string | undefined;
 }) {
   // Enter and Escape blur the input as it unmounts; that blur must not commit again.
   const settledRef = useRef(false);
-  const gt = useGT();
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -1041,7 +1026,7 @@ function ThreadRenameInput(props: {
       autoFocus
       value={props.title}
       dir="auto"
-      aria-label={gt`Thread title`}
+      aria-label={props.label}
       onChange={(event) => props.onTitleChange(event.target.value)}
       onFocus={(event) => event.currentTarget.select()}
       onKeyDown={handleKeyDown}
@@ -1128,7 +1113,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       releaseLease?.();
     };
   };
-  const isRegeneratingTitle = thread.titleRegeneration != null;
+  const { attention, room, seat } = props;
+  const rowId = props.rowId ?? threadKey;
+  // A room and its members go by their own names; the thread's title only says what was first asked.
+  const shownTitle = room?.title ?? (seat?.name || thread.title);
+  const roomWaiting = room ? roomWaitingLabel(gt, room) : null;
+  const isRegeneratingTitle = thread.titleRegeneration != null && !room && !seat;
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
@@ -1186,12 +1176,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     props.wokeAt,
     gt,
   );
-  const { attention } = props;
-  const rowId = attention ? sidebarAttentionRowId(threadKey) : threadKey;
-  // A room member goes by its room; the thread's own title only says what it was first asked.
-  const shownTitle = attention?.roomTitle ?? thread.title;
   const shouldRecede =
     !attention &&
+    !room &&
+    !seat &&
     shouldRecedeThreadListRow({
       status,
       isUnread,
@@ -1440,7 +1428,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ? gt`Pending`
       : attention?.group === "waiting"
         ? attentionRequestLabel(gt, attention.request)
-        : (topStatus?.label ?? null),
+        : seat?.state.kind === "waiting"
+          ? attentionRequestLabel(gt, seat.state.request)
+          : (roomWaiting ?? topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1462,6 +1452,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
+      label={room ? gt`Room title` : seat ? gt`Display name` : gt`Thread title`}
       onTitleChange={onRenameTitleChange}
       onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
@@ -1478,7 +1469,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
+        room ? "font-semibold" : shouldRecede || seat ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
@@ -1969,7 +1960,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : "[contain-intrinsic-size:auto_--spacing(13.5)]"
         : outline
           ? "[contain-intrinsic-size:auto_--spacing(6)]"
-          : "[contain-intrinsic-size:auto_--spacing(9)]",
+          : room
+            ? "[contain-intrinsic-size:auto_--spacing(12)]"
+            : "[contain-intrinsic-size:auto_--spacing(9)]",
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
@@ -2032,8 +2025,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-label={accessibility.label}
               aria-current={accessibility.current}
               data-testid={
-                attention
-                  ? "sidebar-row-attention"
+                attention || room || seat
+                  ? `sidebar-row-${variant}`
                   : outline
                     ? "sidebar-row-outline"
                     : inFolder
@@ -2046,9 +2039,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
-                // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && "ps-9",
+                  : cn("flex items-center gap-2.5 px-2.5", room ? "h-12" : "h-9"),
+                // Lines titles up with the folder name, past its chevron and icon, or with the
+                // room's name past its avatar.
+                outline ? "ps-3" : inFolder ? "ps-9" : seat && "ps-14",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2064,7 +2058,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {attention ? (
               <SidebarAttentionDot group={attention.group} failed={attention.failed} />
-            ) : inFolder || !shows("projectIcon") ? null : (
+            ) : room ? (
+              <SidebarRoomAvatar room={room} />
+            ) : inFolder || seat || !shows("projectIcon") ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -2082,28 +2078,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             )}
             {outline && shows("projectIcon") ? projectFavicon : null}
-            {draftIndicator}
-            {props.seatHandle === undefined ? null : (
-              <span className="max-w-[45%] shrink-0 truncate text-sm font-medium">
-                @{props.seatHandle}
+            {room ? (
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {draftIndicator}
+                  {title}
+                  <SidebarRoomPausedIcon room={room} />
+                  {pinIndicator}
+                </span>
+                <SidebarRoomSummary room={room} />
               </span>
+            ) : (
+              <>
+                {draftIndicator}
+                {title}
+              </>
             )}
-            {title}
-            {props.seatContextPercent === undefined ? null : (
-              <SharedTooltipTrigger
-                side="right"
-                render={
-                  <span
-                    role="img"
-                    aria-label={gt`Context ${{ percent: props.seatContextPercent }}% full`}
-                    className="shrink-0 text-xs text-warning-foreground tabular-nums"
-                  />
-                }
-                label={gt`Context ${{ percent: props.seatContextPercent }}% full`}
-              >
-                {props.seatContextPercent}%
-              </SharedTooltipTrigger>
-            )}
+            {seat && seat.contextPercent !== null ? (
+              <SidebarSeatContext percent={seat.contextPercent} />
+            ) : null}
             {outline ? (
               // The title keeps most of the line: a long machine name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
@@ -2112,7 +2105,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : multiline ? (
               titleLineItems
             ) : null}
-            {pinIndicator}
+            {room ? null : pinIndicator}
             {attention && shows("subagents") ? subagentsBadge : null}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
@@ -2128,7 +2121,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "relative flex h-6 shrink-0 items-center justify-end",
-                  outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
+                  outline || roomWaiting !== null
+                    ? "-ml-2.5 *:not-empty:ml-2.5"
+                    : "ml-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2158,7 +2153,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     </span>
                   ) : attention ? (
                     <AttentionStateLabel row={attention} environmentId={thread.environmentId} />
-                  ) : (inFolder || isWokeStatus) && topStatus ? (
+                  ) : seat && (seat.state.kind === "waiting" || seat.state.kind === "running") ? (
+                    <SidebarSeatState seat={seat} />
+                  ) : (inFolder || seat || isWokeStatus) && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     // Outline rows keep the room for the title and show the icon alone.
                     <span
@@ -2170,6 +2167,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       <TopStatusIcon icon={topStatus.icon} />
                       {outline ? null : topStatus.label}
                     </span>
+                  ) : room ? (
+                    <SidebarRoomTime room={room} />
+                  ) : seat ? (
+                    <SidebarSeatState seat={seat} />
                   ) : outline ? null : (
                     <span className="text-xs">
                       <RelativeTimeLabel
@@ -2265,6 +2266,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             )}
             {props.sweepAction !== null ? dragDestination : null}
+            {room && props.onToggleRoom ? (
+              <SidebarRoomToggle
+                room={room}
+                expanded={props.roomExpanded === true}
+                onToggle={props.onToggleRoom}
+              />
+            ) : null}
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>

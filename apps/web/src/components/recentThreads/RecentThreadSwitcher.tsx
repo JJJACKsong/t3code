@@ -39,12 +39,12 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { resolveThreadLastVisitedAt, threadShortcutContext } from "../Sidebar.logic";
 import {
-  RelativeTimeLabel,
   resolveSidebarThreadStatus,
   SidebarProviderStack,
   ThreadTopStatusLabel,
   type SidebarProviderEntry,
 } from "../sidebar/SidebarThreadRow";
+import { RelativeTimeLabel } from "../sidebar/SidebarTimeLabels";
 import { CommandFooter, CommandListHeading, CommandOverlayPopup } from "../ui/command";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
