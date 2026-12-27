@@ -1,7 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-console -- a tiny stdio ACP agent spawned by the server; plain Node keeps it dependency-free.
 /**
- * A scripted `fx` CLI, so the server streams deterministic replies with no model. A prompt picks its
- * reply with a `[[eval:<script>]]` marker (see `scriptOf`) or by being listed in `plays.json`.
+ * A scripted stand-in for the `fx` CLI, registered as an Fx provider instance so the
+ * server streams deterministic replies with no model. A `[[eval:<script>]]` marker in
+ * the prompt picks the reply; see `scriptOf`. `hold` scripts wait for a release file
+ * named after the marker's key in `T3_EVAL_FX_CONTROL_DIR`.
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -42,22 +44,6 @@ const modes = {
   currentModeId: "full-access",
   availableModes: ["auto", "ask", "full-access"].map((id) => ({ id, name: id })),
 };
-
-/** One thing a played turn does; `hold` keeps the turn running until it is cancelled. */
-export type PlayStep =
-  | { readonly say: string }
-  | { readonly update: object }
-  | { readonly request: { readonly method: string; readonly params: object } }
-  | { readonly write: { readonly path: string; readonly text: string } }
-  | { readonly fail: string }
-  | { readonly hold: true };
-
-function playFor(prompt: string): ReadonlyArray<PlayStep> | undefined {
-  const file = NodePath.join(controlDir, "plays.json");
-  if (!NodeFS.existsSync(file)) return undefined;
-  const plays = JSON.parse(NodeFS.readFileSync(file, "utf8")) as Record<string, PlayStep[]>;
-  return Object.entries(plays).find(([text]) => prompt.includes(text))?.[1];
-}
 
 let nextOutgoingId = 1_000_000;
 const pendingReplies = new Map<number, (message: Message) => void>();
@@ -131,28 +117,7 @@ async function streamText(sessionId: string, text: string, chunkMs: number, mess
   }
 }
 
-async function play(sessionId: string, steps: ReadonlyArray<PlayStep>, turn: number) {
-  for (const [index, step] of steps.entries()) {
-    if (cancelled.has(sessionId)) break;
-    if ("say" in step) await streamText(sessionId, step.say, 0, `${sessionId}-m${turn}-${index}`);
-    else if ("update" in step) update(sessionId, step.update);
-    else if ("fail" in step) throw new Error(step.fail);
-    else if ("hold" in step) while (!cancelled.has(sessionId)) await sleep(100);
-    else if ("write" in step) {
-      const file = NodePath.join(workspaces.get(sessionId) ?? process.cwd(), step.write.path);
-      NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
-      NodeFS.writeFileSync(file, step.write.text);
-    } else {
-      const reply = await request(step.request.method, { sessionId, ...step.request.params });
-      if (reply.error) break;
-    }
-  }
-  return { stopReason: cancelled.has(sessionId) ? "cancelled" : "end_turn" };
-}
-
 async function runPrompt(sessionId: string, prompt: string, turn: number): Promise<object> {
-  const steps = playFor(prompt);
-  if (steps) return play(sessionId, steps, turn);
   const script = scriptOf(prompt);
   const messageId = `${sessionId}-m${turn}`;
   if (script.kind === "fail") throw new Error("Scripted provider failure.");
@@ -215,7 +180,6 @@ async function runPrompt(sessionId: string, prompt: string, turn: number): Promi
 }
 
 const turns = new Map<string, number>();
-const workspaces = new Map<string, string>();
 
 async function handle(message: Message) {
   if (message.method === undefined) {
@@ -241,7 +205,6 @@ async function handle(message: Message) {
     case "session/new": {
       sessionCount += 1;
       const sessionId = `eval-session-${process.pid}-${sessionCount}`;
-      if (typeof params.cwd === "string") workspaces.set(sessionId, params.cwd);
       return reply({ sessionId, configOptions, modes });
     }
     case "session/load":

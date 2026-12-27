@@ -25,7 +25,6 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -44,8 +43,6 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
-
-import type { PlayStep } from "./fake-fx.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
@@ -117,8 +114,8 @@ const runCli = (args: ReadonlyArray<string>) =>
       new EnvironmentError({ message: `bin.ts ${args.join(" ")} failed: ${cause}` }),
   });
 
-function writeScratch(baseDir: string, options: EnvironmentOptions) {
-  const workspace = NodePath.join(baseDir, "workspace", options.projectTitle ?? "acme-app");
+function writeScratch(baseDir: string) {
+  const workspace = NodePath.join(baseDir, "workspace/acme-app");
   const control = NodePath.join(baseDir, "control");
   NodeFS.mkdirSync(NodePath.join(baseDir, "userdata"), { recursive: true });
   NodeFS.mkdirSync(control, { recursive: true });
@@ -146,18 +143,15 @@ function writeScratch(baseDir: string, options: EnvironmentOptions) {
     NodePath.join(baseDir, "userdata/settings.json"),
     JSON.stringify({
       providerInstances: {
-        ...options.providerInstances,
         [EVAL_INSTANCE]: {
           driver: "fx",
-          displayName: options.agentName ?? "Eval Bot",
+          displayName: "Eval Bot",
           environment: [{ name: "T3_EVAL_FX_CONTROL_DIR", value: control }],
           config: { enabled: true, binaryPath: launcher },
         },
       },
     }),
   );
-  if (options.plays)
-    NodeFS.writeFileSync(NodePath.join(control, "plays.json"), JSON.stringify(options.plays));
   return { workspace, control };
 }
 
@@ -168,13 +162,6 @@ export interface EnvironmentOptions {
     workspace: string,
   ) => Effect.Effect<void, { readonly message: string }>;
   readonly serverEnv?: Readonly<Record<string, string>>;
-  /** The scratch project's folder and title. */
-  readonly projectTitle?: string;
-  readonly agentName?: string;
-  /** Provider instances beside the scripted one, such as real drivers switched off. */
-  readonly providerInstances?: Readonly<Record<string, object>>;
-  /** Turns the scripted agent plays for a prompt, keyed by the prompt's text. */
-  readonly plays?: Readonly<Record<string, ReadonlyArray<PlayStep>>>;
 }
 
 /** Starts the server in the caller's scope; the scope's end stops it. */
@@ -186,7 +173,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   } & EnvironmentOptions,
 ) {
   NodeFS.rmSync(input.baseDir, { recursive: true, force: true });
-  const { workspace, control } = writeScratch(input.baseDir, input);
+  const { workspace, control } = writeScratch(input.baseDir);
   if (input.prepareWorkspace)
     yield* input
       .prepareWorkspace(workspace)
@@ -286,7 +273,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     );
     return projectId;
   });
-  const projectId = yield* createProject(input.projectTitle ?? "acme-app", workspace);
+  const projectId = yield* createProject("acme-app", workspace);
   const ticket = yield* http
     .execute(HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`))
     .pipe(
@@ -315,10 +302,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     title: string,
     prompt?: string,
     project: ProjectId = projectId,
-    modes: {
-      readonly runtimeMode?: RuntimeMode;
-      readonly interactionMode?: ProviderInteractionMode;
-    } = {},
   ) {
     const threadId = ThreadId.make(yield* uuid);
     yield* client["orchestration.launchThread"]({
@@ -327,8 +310,8 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       projectId: project,
       title,
       modelSelection: { instanceId: EVAL_INSTANCE, model: EVAL_MODEL },
-      runtimeMode: modes.runtimeMode ?? "full-access",
-      interactionMode: modes.interactionMode ?? "default",
+      runtimeMode: "full-access",
+      interactionMode: "default",
       workspaceStrategy: { type: "root" },
       ...(prompt === undefined ? {} : { initialMessage: { text: prompt, attachments: [] } }),
     });
@@ -460,10 +443,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
         if ((yield* projection(thread.id)).runs.length) yield* settled(thread.id);
     }),
     createEmptyThread: (title: string) => create(title),
-    create,
-    createProject,
-    client,
-    projectId,
     delivered,
     waitForPendingInput: (threadId: ThreadId) =>
       until("a pending question", threadId, (value) =>
