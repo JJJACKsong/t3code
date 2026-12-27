@@ -27,12 +27,17 @@ export type MergeHold =
   | { readonly phase: "read"; readonly reading: MergeReading }
   /** Nothing went out. */
   | { readonly phase: "dropped"; readonly why: "moved" | "retargeted" | "left" | "unread" }
-  /** Nothing was merged. Without words nobody confirmed it. */
-  | { readonly phase: "failed"; readonly message: string | null };
+  /** Nothing was merged. Without words nobody confirmed it; `detail` is as in `MergeAnswer`. */
+  | {
+      readonly phase: "failed";
+      readonly message: string | null;
+      readonly detail?: string | undefined;
+    };
 
 export type MergeAnswer =
   | { readonly kind: "read"; readonly reading: MergeReading }
-  | { readonly kind: "refused" | "unsent"; readonly message: string }
+  /** `detail` is what was answered word for word, where the message only sums it up. */
+  | { readonly kind: "refused" | "unsent"; readonly message: string; readonly detail?: string }
   /** The last look before it went out ended it. */
   | { readonly kind: "stopped"; readonly hold: MergeHold }
   | { readonly kind: "unknown" };
@@ -144,18 +149,21 @@ async function carryOut(merge: HeldMerge, clock: ReturnType<typeof watchClock>):
   const answer = await merge.send(stops);
   clock.stop();
   if (answer.kind === "stopped") return end(answer.hold);
-  if (answer.kind === "unsent") return end({ phase: "failed", message: answer.message });
+  const failed = (): MergeHold =>
+    answer.kind === "refused" || answer.kind === "unsent"
+      ? { phase: "failed", message: answer.message, detail: answer.detail }
+      : { phase: "failed", message: null };
+  if (answer.kind === "unsent") return end(failed());
   if (answer.kind === "read" && hasLeftTheUser(answer.reading))
     return end({ phase: "read", reading: answer.reading });
 
-  const refusal = answer.kind === "refused" ? answer.message : null;
-  if (refusal === null) setHold(key, { phase: "checking" });
+  const refused = answer.kind === "refused";
+  if (!refused) setHold(key, { phase: "checking" });
   const sentAt = Date.now();
   for (let looks = 0; ; looks += 1) {
     const seen = await merge.read();
     if (seen !== null && hasLeftTheUser(seen)) return end({ phase: "read", reading: seen });
-    if (seen !== null && (refusal !== null || Date.now() - sentAt >= NEVER_ARRIVED_MS))
-      return end({ phase: "failed", message: refusal });
+    if (seen !== null && (refused || Date.now() - sentAt >= NEVER_ARRIVED_MS)) return end(failed());
     setHold(key, { phase: "checking" });
     await new Promise<void>((resolve) =>
       setTimeout(resolve, LOOK_AGAIN_MS[Math.min(looks, LOOK_AGAIN_MS.length - 1)]),

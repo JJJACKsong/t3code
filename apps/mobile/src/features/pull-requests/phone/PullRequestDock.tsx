@@ -28,6 +28,7 @@ import type { PullRequestParams } from "../usePullRequestDiff";
 import { usePullRequestReviewDraft } from "../usePullRequestReviewDraft";
 import type { PullRequestStackState } from "../usePullRequestStack";
 import { mainStepOf, type MainStep } from "./mainStep";
+import { MergeTrouble } from "./MergeTrouble";
 import { usePhoneMerge } from "./usePhoneMerge";
 
 const MERGE_ANYWAY = "merge-anyway";
@@ -194,7 +195,7 @@ export function PullRequestDock(props: DockProps) {
       : [];
   const canPick = ways.some((action) => !action.attributes?.disabled);
   const mainWidth = useMainWidth(main.label, WAITS.includes(main.step), canPick);
-  const trouble = merge.ended ?? null;
+  const trouble = merge.ended;
   const why =
     permissions.connected && merge.status === null && stage === null && !merge.checkingStack
       ? merge.reason
@@ -214,9 +215,7 @@ export function PullRequestDock(props: DockProps) {
               {`${pr.repository} → ${pr.baseBranch}${method ? ` · ${m(MERGE_METHODS[method].title)}` : ""}`}
             </PhoneText>
             {trouble ? (
-              <PhoneText size={13} color={colors.danger} style={{ textAlign: "center" }}>
-                {trouble}
-              </PhoneText>
+              <MergeTrouble text={trouble} detail={merge.endedDetail} textAlign="center" />
             ) : why ? (
               <PhoneText size={13} color={colors.textMuted} style={{ textAlign: "center" }}>
                 {why}

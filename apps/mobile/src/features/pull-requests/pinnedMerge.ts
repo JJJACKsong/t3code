@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -143,13 +143,18 @@ export function pinnedMerge(input: {
         return result.value ? { kind: "read", reading: result.value } : { kind: "unknown" };
       if (stopped !== null) return { kind: "stopped", hold: stopped };
       if (wentOut && isAtomCommandOutcomeUnknown(result)) return { kind: "unknown" };
+      const kind = wentOut ? "refused" : "unsent";
       const cause = squashAtomCommandFailure(result);
+      const said = errorI18nMessage(cause);
+      if (said !== undefined) return { kind, message: resolveMarkedText(said, resolve) };
       return {
-        kind: wentOut ? "refused" : "unsent",
-        message:
-          cause instanceof Error
-            ? (errorDisplayMessage(cause, resolve) ?? cause.message)
-            : resolve(msg("Try again.")),
+        kind,
+        message: resolve(
+          wentOut
+            ? msg("The machine or the code host refused it.")
+            : msg("It did not go out. Try again."),
+        ),
+        ...(cause instanceof Error && cause.message.trim() !== "" ? { detail: cause.message } : {}),
       };
     },
     ended: (went) => {

@@ -28,6 +28,7 @@ vi.mock("../../../components/phone/PhoneText", () => ({
   PhoneText: (props: { readonly color: string; readonly children?: ReactNode }) =>
     createElement("span", { "data-color": props.color }, props.children),
 }));
+vi.mock("../../../components/phone/FullTextSheet", () => ({ FullTextSheet: () => null }));
 vi.mock("../../../components/phone/PressMorph", () => ({
   PressMorph: (props: {
     readonly accessibilityLabel?: string;

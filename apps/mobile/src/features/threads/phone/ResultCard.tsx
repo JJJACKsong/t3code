@@ -23,6 +23,7 @@ import { composerPullRequests } from "../../../state/pull-requests";
 import { useEnvironmentQuery } from "../../../state/query";
 import { environmentThreadDetails } from "../../../state/threads";
 import { MERGE_METHODS } from "../../pull-requests/pullRequestActions";
+import { MergeTrouble } from "../../pull-requests/phone/MergeTrouble";
 import { useMergeWithUndo } from "../../pull-requests/useMergeWithUndo";
 import { pullRequestTarget } from "../../pull-requests/usePullRequestDiff";
 import { usePullRequestLiveChecks } from "../../pull-requests/usePullRequestLiveChecks";
@@ -195,11 +196,6 @@ function PullRequestResult(props: {
               : `${link.repository} → ${pr.baseBranch}${lacks === null && method ? ` · ${m(MERGE_METHODS[method].title)}` : ""}`}
           </PhoneText>
           <View accessibilityLiveRegion="polite">
-            {merging.ended === null ? null : (
-              <PhoneText size={13} color={colors.danger}>
-                {merging.ended}
-              </PhoneText>
-            )}
             {status === null ? null : (
               <PhoneText size={13} weight="semibold" color={colors.textMuted}>
                 {status}
@@ -209,6 +205,11 @@ function PullRequestResult(props: {
         </View>
         <Chevron />
       </Pressable>
+      {merging.ended === null ? null : (
+        <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: 8 }}>
+          <MergeTrouble text={merging.ended} detail={merging.endedDetail} />
+        </View>
+      )}
       {decision === null && changes === null ? null : (
         <Pills>
           {changes}

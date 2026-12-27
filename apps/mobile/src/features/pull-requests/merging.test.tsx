@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+  Pressable: (props: { readonly onPress: () => void; readonly children?: ReactNode }) =>
+    createElement("button", { "data-more": true, onClick: props.onPress }, props.children),
   View: ({ children }: { readonly children?: ReactNode }) => createElement("div", null, children),
   useWindowDimensions: () => ({ width: 412, height: 900 }),
 }));
@@ -67,6 +69,10 @@ vi.mock("../../components/phone/phoneTheme", () => ({
 vi.mock("../../components/phone/PhoneText", () => ({
   PhoneText: ({ children }: { readonly children?: ReactNode }) =>
     createElement("span", null, children),
+}));
+vi.mock("../../components/phone/FullTextSheet", () => ({
+  FullTextSheet: (props: { readonly open: boolean; readonly content: { readonly text: string } }) =>
+    props.open ? createElement("p", null, props.content.text) : null,
 }));
 vi.mock("../../components/phone/PressMorph", () => ({
   PressMorph: (props: { readonly onPress: () => void; readonly children?: ReactNode }) =>
@@ -451,11 +457,16 @@ it("gives the button back once a merge the machine never got stays open", async 
   expect(machine.sent).toHaveLength(2);
 });
 
-it("says why the host refused, unless it merged all the same", async () => {
-  machine.takes = () => new Error("The branch is protected.");
+it("says in short that it was refused and why on request, unless it merged all the same", async () => {
+  const answer = "Pull request operation runAction failed: The branch is protected.";
+  machine.takes = () => new Error(answer);
   await press("merge");
   await wait(UNDO_MS * 2);
-  expect(says()).toContain("The branch is protected.");
+  expect(says()).toBe("Not merged. The machine or the code host refused it.");
+  expect(pageSays()).toContain("See details");
+  expect(pageSays()).not.toContain("runAction");
+  await act(async () => page.querySelector<HTMLElement>("[data-more]")!.click());
+  expect(pageSays()).toContain(answer);
   machine.takes = () => (change({ state: "merged" }), new Error("The host timed out."));
   await press("merge");
   await wait(UNDO_MS * 2);

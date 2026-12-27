@@ -38,7 +38,8 @@ export function useSharedMerge(params: PullRequestParams, pr: PullRequestDetail 
                 ? gt`Not merged: its current state could not be read. Try again.`
                 : gt`Not merged: you left the app before it went out.`
           : null;
-  return { stage, ended, undo: () => undoMerge(key) };
+  const endedDetail = ended !== null && hold?.phase === "failed" ? hold.detail : undefined;
+  return { stage, ended, endedDetail, undo: () => undoMerge(key) };
 }
 
 /** Merges one pull request at a press, as the user sees it, with a moment to take it back. */
