@@ -339,7 +339,13 @@ export function RoomChatComposer(props: {
             seats={mention.seats}
             onChoose={(seat) => {
               if (!editable()) return;
-              setRoomSelection(key, { recipient: roomAddress(seat) });
+              const recipient = roomAddress(seat);
+              const reply = selection?.reply;
+              // A message goes to whom its reply names, so the quote goes along to the new one.
+              setRoomSelection(key, {
+                recipient,
+                ...(reply ? { reply: { ...reply, ...recipient } } : {}),
+              });
               insertComposerDraftText(key, `@${seat.handle} `, { text: draft.text, ...mention });
             }}
           />

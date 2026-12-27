@@ -194,6 +194,7 @@ import {
   getComposerDraftSnapshot,
   setComposerDraftAttachmentUpload,
   setComposerDraftText,
+  setRoomSelection,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import { RoomMoreSheet } from "./phone/RoomMoreSheet";
@@ -499,6 +500,28 @@ it("says who gets the message whatever happens, and lets a picked name change th
   await act(async () => screen.button("Send")!.click());
   fold.phone = false;
   expect(send.mock.calls[0]![0].input).toMatchObject({ seatId: "beta", text: "@beta tell @lead" });
+});
+
+it("takes the quoted message along to a member picked by name", async () => {
+  fold.phone = true;
+  await using screen = await renderComposer({ ...detail, seats: [lead, beta] });
+  const at = { environmentId: host, threadId: lead.threadId, seatId: lead.seatId };
+  await act(async () =>
+    setRoomSelection(key, { reply: { ...at, name: "lead", quote: "The build is red" } }),
+  );
+  await act(async () => {
+    native.props!.onChangeText("@be");
+    native.props!.onSelectionChange!({ start: 3, end: 3 });
+  });
+  await act(async () => screen.button("@Beta")!.click());
+  expect(screen.recipient()).toBe("Beta");
+  send.mockResolvedValueOnce({ _tag: "Success", value: { delivered: true } });
+  await act(async () => screen.button("Send")!.click());
+  fold.phone = false;
+  expect(send.mock.calls[0]![0].input).toMatchObject({
+    seatId: "beta",
+    text: "> lead: The build is red\n\n@beta",
+  });
 });
 
 it("can stop a room where everyone waits for the user, and says what that does", async () => {
