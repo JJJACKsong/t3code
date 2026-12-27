@@ -32,11 +32,8 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/pre
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { useAndroidPhone } from "../../layout/useAndroidPhone";
 import type { Preferences } from "../../../persistence/mobile-preferences";
-import {
-  isSystemColorsAvailable,
-  readSystemColorPalettes,
-  type MaterialYouPalettes,
-} from "../../../lib/materialYouPalette";
+import { isSystemColorsAvailable, readSystemColorPalettes } from "../../../lib/materialYouPalette";
+import type { MaterialYouPalettes } from "../../../lib/materialYouPalette.types";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";

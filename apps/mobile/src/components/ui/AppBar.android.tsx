@@ -356,3 +356,12 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     </>
   );
 }
+
+export type {
+  AppBarAction,
+  AppBarConfirm,
+  AppBarMenu,
+  AppBarMenuItem,
+  AppBarProps,
+  AppBarSearch,
+} from "./AppBar.types";

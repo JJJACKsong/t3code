@@ -6,7 +6,10 @@ import { flattenStyles } from "./util";
 
 const TextAncestorContext = React.createContext<[boolean, TextStyle]>([false, {}]);
 
-export type SourceTextProps = Omit<TextProps, "onTextLayout" | "onPress" | "onLongPress"> & {
+export type SourceTextProps = Omit<
+  TextProps,
+  "onTextLayout" | "onPress" | "onLongPress" | "tabIndex"
+> & {
   nativeTextRef?: Ref<ComponentRef<typeof Text>>;
   onSelectionChange?: (event: {
     nativeEvent: { target: number; start: number; end: number };

@@ -698,6 +698,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
+    // Metro reads `x.android.ts` where the check above reads `x.ts`, so what only one of them
+    // exports passes there and crashes the app.
+    ...(affected.includes("@t3tools/mobile")
+      ? [
+          command("mobile types on Android", [
+            "run",
+            "--filter",
+            "@t3tools/mobile",
+            "typecheck:android",
+          ]),
+        ]
+      : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
     ...(vitestTests.length > 0
       ? [

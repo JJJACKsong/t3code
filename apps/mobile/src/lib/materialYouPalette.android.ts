@@ -1,6 +1,6 @@
 import { getMaterialColors, isDynamicColorAvailable } from "@expo/ui/jetpack-compose";
 
-import type { MaterialYouPalettes } from "./materialYouPalette";
+import type { MaterialYouPalettes } from "./materialYouPalette.types";
 
 export const isSystemColorsAvailable = isDynamicColorAvailable;
 

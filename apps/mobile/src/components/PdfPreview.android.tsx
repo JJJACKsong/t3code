@@ -14,7 +14,7 @@ import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePre
 import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview";
 import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { ControlPill } from "./ui/ControlPill";
-import type { PdfPreviewProps } from "./PdfPreview";
+import type { PdfPreviewProps } from "./PdfPreview.types";
 
 const preparedPdfAtom = Atom.family((uri: string) =>
   Atom.make(

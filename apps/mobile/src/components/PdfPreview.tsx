@@ -5,12 +5,7 @@ import { WebView } from "react-native-webview";
 
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
 import { webViewDecelerationRate } from "../lib/webViewDecelerationRate";
-
-export interface PdfPreviewProps {
-  readonly uri: string;
-  /** Mints a fresh URL for Retry, since a reconnect can move the environment to a new address. */
-  readonly refreshUri?: () => Promise<string | null>;
-}
+import type { PdfPreviewProps } from "./PdfPreview.types";
 
 export function PdfPreview(props: PdfPreviewProps) {
   const gt = useGT();

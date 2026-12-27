@@ -1,32 +1,38 @@
-import type { NativeHeaderToolbar as IosNativeHeaderToolbar } from "./NativeHeaderToolbar";
+import type {
+  NativeHeaderToolbarRootProps,
+  NativeHeaderToolbarButtonProps,
+  NativeHeaderToolbarMenuProps,
+  NativeHeaderToolbarMenuActionProps,
+  NativeHeaderToolbarCustomProps,
+  NativeHeaderToolbarLabelProps,
+  NativeHeaderToolbarSpacerProps,
+} from "./NativeHeaderToolbar.types";
 
-function NativeHeaderToolbarRoot(_props: Parameters<typeof IosNativeHeaderToolbar>[0]) {
+function NativeHeaderToolbarRoot(_props: NativeHeaderToolbarRootProps) {
   return null;
 }
 
-function NativeHeaderToolbarButton(_props: Parameters<typeof IosNativeHeaderToolbar.Button>[0]) {
+function NativeHeaderToolbarButton(_props: NativeHeaderToolbarButtonProps) {
   return null;
 }
 
-function NativeHeaderToolbarMenu(_props: Parameters<typeof IosNativeHeaderToolbar.Menu>[0]) {
+function NativeHeaderToolbarMenu(_props: NativeHeaderToolbarMenuProps) {
   return null;
 }
 
-function NativeHeaderToolbarMenuAction(
-  _props: Parameters<typeof IosNativeHeaderToolbar.MenuAction>[0],
-) {
+function NativeHeaderToolbarMenuAction(_props: NativeHeaderToolbarMenuActionProps) {
   return null;
 }
 
-function NativeHeaderToolbarCustom(_props: Parameters<typeof IosNativeHeaderToolbar.Custom>[0]) {
+function NativeHeaderToolbarCustom(_props: NativeHeaderToolbarCustomProps) {
   return null;
 }
 
-function NativeHeaderToolbarLabel(_props: Parameters<typeof IosNativeHeaderToolbar.Label>[0]) {
+function NativeHeaderToolbarLabel(_props: NativeHeaderToolbarLabelProps) {
   return null;
 }
 
-function NativeHeaderToolbarSpacer(_props: Parameters<typeof IosNativeHeaderToolbar.Spacer>[0]) {
+function NativeHeaderToolbarSpacer(_props: NativeHeaderToolbarSpacerProps) {
   return null;
 }
 
