@@ -486,7 +486,8 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   return {
     ...actual,
-    useAtomValue: () => ({ _tag: "Initial" }),
+    useAtomValue: (atom: unknown) =>
+      atom === phoneHomeCommandAtom ? actual.useAtomValue(atom as never) : { _tag: "Initial" },
   };
 });
 
@@ -495,6 +496,7 @@ import { NowPage } from "./NowPage";
 import { PhoneHome } from "./PhoneHome";
 import {
   dismissPhoneHomeSheet,
+  phoneHomeCommandAtom,
   phoneHomePageAtom,
   requestPhoneHomeTab,
   startPhoneHomeNewTask,
@@ -917,7 +919,7 @@ it("opens search from Now page, hides room-seats while query is non-empty, keeps
 
   // Opened from Chats -> closing search stays on Chats.
   await act(async () => {
-    requestPhoneHomeTab("chats");
+    requestPhoneHomeTab("chats", registry);
   });
   expect(container.querySelector('[data-testid="chats-page"]')).not.toBeNull();
   await act(async () =>
@@ -935,7 +937,7 @@ it("ignores a stale quick-task send callback after closing A and reopening B, an
 
   // Open task A, capture A's real onSent callback, close A, reopen task B.
   await act(async () => {
-    expect(startPhoneHomeNewTask()).toBe(true);
+    expect(startPhoneHomeNewTask(registry)).toBe(true);
   });
   const taskA = mocks.lastQuickTask!.task!;
   const onSentA = mocks.lastQuickTask!.onSent;
@@ -943,7 +945,7 @@ it("ignores a stale quick-task send callback after closing A and reopening B, an
   expect(taskA.draftId).toBe("draft-1");
   await act(async () => mocks.lastQuickTask!.onClose());
   await act(async () => {
-    expect(startPhoneHomeNewTask()).toBe(true);
+    expect(startPhoneHomeNewTask(registry)).toBe(true);
   });
   const taskB = mocks.lastQuickTask!.task!;
   const onSentB = mocks.lastQuickTask!.onSent;
@@ -981,6 +983,9 @@ it("ignores a stale quick-task send callback after closing A and reopening B, an
   ).find((button) => button.textContent === "Filter")!;
   await act(async () => filterRow.click());
   expect(mocks.lastMoreSheetProps).toEqual({ open: false, immediateExit: true });
+  // While FilterSheet is open after switching from Now to Chats, PhoneHome yields hardware Back to the sheet.
+  expect(mocks.backHandler).toBeNull();
+  expect(container.querySelector('section[aria-label="Filter"]')).not.toBeNull();
 });
 
 it("opens Taskboard from Reminders or Chats header, returns to origin on Back, and leaves directly via bottom tabs", async () => {
@@ -1002,7 +1007,7 @@ it("opens Taskboard from Reminders or Chats header, returns to origin on Back, a
   expect(registry.get(phoneHomePageAtom)).toBe("now");
 
   // Switch to Chats, open Taskboard, return via hardware Back to Chats.
-  await act(async () => requestPhoneHomeTab("chats"));
+  await act(async () => requestPhoneHomeTab("chats", registry));
   expect(registry.get(phoneHomePageAtom)).toBe("chats");
   await act(async () => taskboardBtn().click());
   expect(container.querySelector('[data-testid="phone-taskboard"]')).not.toBeNull();
@@ -1016,55 +1021,57 @@ it("opens Taskboard from Reminders or Chats header, returns to origin on Back, a
   // Leave Taskboard directly by tapping Reminders on the bottom bar.
   await act(async () => taskboardBtn().click());
   expect(container.querySelector('[data-testid="phone-taskboard"]')).not.toBeNull();
-  await act(async () => requestPhoneHomeTab("now"));
+  await act(async () => requestPhoneHomeTab("now", registry));
   expect(container.querySelector('[data-testid="phone-taskboard"]')).toBeNull();
   expect(registry.get(phoneHomePageAtom)).toBe("now");
 
   // Without projects, the FAB falls back to the full composer.
   await act(async () => {
-    expect(startPhoneHomeNewTask()).toBe(true);
+    expect(startPhoneHomeNewTask(registry)).toBe(true);
   });
   expect(mocks.startNewTask).toHaveBeenCalledTimes(1);
 });
 
-it("suppresses FAB while a sheet is open, closes open sheets on tab switch, and routes tasks/folders FAB to startNewTask", async () => {
+it("suppresses FAB while a sheet is open, yields hardware Back to sheets, closes sheets on tab commands, and guards tasks/folders FAB", async () => {
   mocks.projects = [{ environmentId: ENV, id: "proj-1", title: "t3code" }];
   mocks.taskboardCount = 2;
   await render(<PhoneHome />);
   expect(mocks.fabSuppressed).toBe(false);
 
-  // Open More sheet -> FAB is suppressed; switching tab closes it and restores FAB.
+  // Open More sheet -> FAB is suppressed and hardware Back belongs to the sheet; switching tab closes it and restores FAB.
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click(),
   );
   expect(container.querySelector('section[aria-label="More"]')).not.toBeNull();
   expect(mocks.fabSuppressed).toBe(true);
+  expect(mocks.backHandler).toBeNull();
 
-  await act(async () => requestPhoneHomeTab("chats"));
+  await act(async () => requestPhoneHomeTab("chats", registry));
   expect(container.querySelector('section[aria-label="More"]')).toBeNull();
   expect(mocks.fabSuppressed).toBe(false);
   expect(registry.get(phoneHomePageAtom)).toBe("chats");
+  expect(mocks.backHandler).not.toBeNull();
 
   // Leaving PhoneHome via dismissPhoneHomeSheet closes an open sheet.
   await act(async () => {
-    expect(startPhoneHomeNewTask()).toBe(true);
+    expect(startPhoneHomeNewTask(registry)).toBe(true);
   });
   expect(container.querySelector('[data-testid="quick-task-sheet"]')).not.toBeNull();
   expect(mocks.fabSuppressed).toBe(true);
-  await act(async () => dismissPhoneHomeSheet());
+  await act(async () => dismissPhoneHomeSheet(registry));
   expect(container.querySelector('[data-testid="quick-task-sheet"]')).toBeNull();
   expect(mocks.fabSuppressed).toBe(false);
 
-  // On tasks and folders, FAB routes to startNewTask even when projects exist.
+  // On tasks and folders, startPhoneHomeNewTask returns false so the shell routes straight to startNewTask.
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="Taskboard (2)"]')!.click(),
   );
   expect(registry.get(phoneHomePageAtom)).toBe("tasks");
   await act(async () => {
-    expect(startPhoneHomeNewTask()).toBe(true);
+    expect(startPhoneHomeNewTask(registry)).toBe(false);
   });
   expect(container.querySelector('[data-testid="quick-task-sheet"]')).toBeNull();
-  expect(mocks.startNewTask).toHaveBeenCalledTimes(1);
+  expect(mocks.startNewTask).toHaveBeenCalledTimes(0);
 
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.click(),
@@ -1078,10 +1085,24 @@ it("suppresses FAB while a sheet is open, closes open sheets on tab switch, and 
   await act(async () => foldersBtn.click());
   expect(registry.get(phoneHomePageAtom)).toBe("folders");
   await act(async () => {
-    expect(startPhoneHomeNewTask()).toBe(true);
+    expect(startPhoneHomeNewTask(registry)).toBe(false);
   });
   expect(container.querySelector('[data-testid="quick-task-sheet"]')).toBeNull();
-  expect(mocks.startNewTask).toHaveBeenCalledTimes(2);
+  expect(mocks.startNewTask).toHaveBeenCalledTimes(0);
+});
+
+it("applies a selectTab command emitted before PhoneHome mounts once without replaying on remount", async () => {
+  requestPhoneHomeTab("chats", registry);
+  await render(<PhoneHome />);
+  expect(registry.get(phoneHomePageAtom)).toBe("chats");
+  expect(container.querySelector('[data-testid="chats-page"]')).not.toBeNull();
+
+  // Remounting without a new command starts cleanly on Now instead of replaying the old Chats command.
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render(<PhoneHome />);
+  expect(registry.get(phoneHomePageAtom)).toBe("now");
+  expect(container.querySelector('[data-testid="chats-page"]')).toBeNull();
 });
 
 it("forwards NowPage scroll events to both held-while-touched and FAB scroll handlers", async () => {

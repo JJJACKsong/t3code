@@ -5,7 +5,8 @@ import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
-import { useMemo, type ReactNode } from "react";
+import { RegistryContext } from "@effect/atom-react";
+import { use, useMemo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -46,6 +47,7 @@ export function WorkspaceRootScreen() {
 
 function WorkspaceRoot() {
   const gt = useGT();
+  const registry = use(RegistryContext);
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
   const phone = usePhoneScreen();
@@ -171,7 +173,7 @@ function WorkspaceRoot() {
                       onStartNewTask={
                         tab === "threads" && compactPhone
                           ? () => {
-                              if (!startPhoneHomeNewTask()) startNewTask();
+                              if (!startPhoneHomeNewTask(registry)) startNewTask();
                             }
                           : startNewTask
                       }

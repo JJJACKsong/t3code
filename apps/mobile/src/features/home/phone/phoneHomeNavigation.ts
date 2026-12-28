@@ -1,7 +1,14 @@
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+
+import { appAtomRegistry } from "../../../state/atom-registry";
 
 export type PhoneHomeTab = "now" | "chats";
 export type PhoneHomePage = PhoneHomeTab | "tasks" | "folders";
+
+export type PhoneHomeCommand =
+  | { readonly seq: number; readonly kind: "selectTab"; readonly tab: PhoneHomeTab }
+  | { readonly seq: number; readonly kind: "dismissSheet" };
 
 /** Tracks the active PhoneHome sub-page so the native bottom bar highlights the right tab. */
 export const phoneHomePageAtom = Atom.make<PhoneHomePage>("now").pipe(
@@ -9,44 +16,76 @@ export const phoneHomePageAtom = Atom.make<PhoneHomePage>("now").pipe(
   Atom.withLabel("mobile:phone-home-page"),
 );
 
-export interface PhoneHomeHandlers {
-  readonly selectTab: (tab: PhoneHomeTab) => void;
-  readonly dismissSheet: () => void;
-  readonly newTask: () => void;
+/** Monotonic command channel so bottom-bar actions do not depend on mounted callbacks. */
+export const phoneHomeCommandAtom = Atom.make<PhoneHomeCommand | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:phone-home-command"),
+);
+
+let nextCommandSeq = 0;
+const handledSeqByRegistry = new WeakMap<AtomRegistry.AtomRegistry, number>();
+
+export function getHandledPhoneHomeCommandSeq(
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+): number {
+  return handledSeqByRegistry.get(registry) ?? 0;
 }
 
-let activeHandlers: PhoneHomeHandlers | null = null;
-let pendingTab: PhoneHomeTab | null = null;
+export function markPhoneHomeCommandHandled(
+  seq: number,
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+): void {
+  const current = handledSeqByRegistry.get(registry) ?? 0;
+  if (seq > current) handledSeqByRegistry.set(registry, seq);
+}
 
-export function registerPhoneHomeHandlers(handlers: PhoneHomeHandlers): () => void {
-  activeHandlers = handlers;
+/** Pure read of an unconsumed selectTab command emitted before PhoneHome mounted. */
+export function peekPendingPhoneHomeTab(
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+): { readonly seq: number; readonly tab: PhoneHomeTab } | null {
+  const command = registry.get(phoneHomeCommandAtom);
+  if (command === null || command.kind !== "selectTab") return null;
+  return command.seq > getHandledPhoneHomeCommandSeq(registry)
+    ? { seq: command.seq, tab: command.tab }
+    : null;
+}
+
+function writeCommand(
+  command:
+    | { readonly kind: "selectTab"; readonly tab: PhoneHomeTab }
+    | { readonly kind: "dismissSheet" },
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+): void {
+  nextCommandSeq += 1;
+  registry.set(phoneHomeCommandAtom, { ...command, seq: nextCommandSeq });
+}
+
+export function requestPhoneHomeTab(
+  tab: PhoneHomeTab,
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+): void {
+  writeCommand({ kind: "selectTab", tab }, registry);
+}
+
+export function dismissPhoneHomeSheet(registry: AtomRegistry.AtomRegistry = appAtomRegistry): void {
+  writeCommand({ kind: "dismissSheet" }, registry);
+}
+
+let activeNewTask: (() => void) | null = null;
+
+export function registerPhoneHomeNewTask(handler: () => void): () => void {
+  activeNewTask = handler;
   return () => {
-    if (activeHandlers === handlers) activeHandlers = null;
+    if (activeNewTask === handler) activeNewTask = null;
   };
 }
 
-export function consumePendingPhoneHomeTab(): PhoneHomeTab | null {
-  const next = pendingTab;
-  pendingTab = null;
-  return next;
-}
-
-/** Switches the mounted PhoneHome immediately, or queues the tab for its next mount. */
-export function requestPhoneHomeTab(tab: PhoneHomeTab): void {
-  if (activeHandlers) {
-    pendingTab = null;
-    activeHandlers.selectTab(tab);
-    return;
-  }
-  pendingTab = tab;
-}
-
-export function dismissPhoneHomeSheet(): void {
-  activeHandlers?.dismissSheet();
-}
-
-export function startPhoneHomeNewTask(): boolean {
-  if (!activeHandlers) return false;
-  activeHandlers.newTask();
+export function startPhoneHomeNewTask(
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+): boolean {
+  const page = registry.get(phoneHomePageAtom);
+  if (page !== "now" && page !== "chats") return false;
+  if (!activeNewTask) return false;
+  activeNewTask();
   return true;
 }

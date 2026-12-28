@@ -1,4 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { use } from "react";
 import {
   NAVIGATION_TAB_LABELS,
   selectedNavigationTab,
@@ -123,6 +124,7 @@ export function AndroidWorkspaceNavigation(props: {
   const toolbar = useToolbarLayout();
   const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
+  const registry = use(RegistryContext);
   const { layout } = useAdaptiveWorkspaceLayout();
   const phone = usePhoneScreen();
   const phoneHomePage = useAtomValue(phoneHomePageAtom);
@@ -206,17 +208,19 @@ export function AndroidWorkspaceNavigation(props: {
         actionContentColor={nativeColor(colors["--color-primary-foreground"])}
         onTabSelected={(event) => {
           Keyboard.dismiss();
-          if (usePhoneBar) dismissPhoneHomeSheet();
           const tab = event.nativeEvent.tab;
           const workspaceTab: AndroidWorkspaceNavigationTab = tab === "reminders" ? "threads" : tab;
           if (tab === "reminders") {
-            requestPhoneHomeTab("now");
+            requestPhoneHomeTab("now", registry);
             workspace.dispatch({ type: "select", tab: "threads" });
           } else if (tab === "threads" && usePhoneBar) {
-            requestPhoneHomeTab("chats");
+            requestPhoneHomeTab("chats", registry);
             workspace.dispatch({ type: "select", tab: "threads" });
-          } else if (workspaceTab !== "settings") {
-            workspace.dispatch({ type: "select", tab: workspaceTab });
+          } else {
+            if (usePhoneBar) dismissPhoneHomeSheet(registry);
+            if (workspaceTab !== "settings") {
+              workspace.dispatch({ type: "select", tab: workspaceTab });
+            }
           }
           // Reset the root stack even when a nested settings navigator has focus.
           // The provider renders inside the root stack's layout, so the container's root state is

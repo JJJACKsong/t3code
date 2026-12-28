@@ -4,6 +4,7 @@ import { act, createElement, useContext, useState, type ReactNode } from "react"
 import { createRoot } from "react-dom/client";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab.android";
+import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { WorkspaceRootScreen } from "./WorkspaceRootScreen.android";
 import { WorkspaceTabsContext } from "./WorkspaceTabsContext";
 import {
@@ -63,6 +64,8 @@ const mocks = vi.hoisted(() => ({
   state: undefined as WorkspaceTabsState | undefined,
   openWorkspaceTab: (_tab: string) => {},
   workspaceAppBarScopeEnabled: undefined as boolean | undefined,
+  routeName: "Home",
+  lastAppBarOnBack: undefined as (() => void) | undefined,
   screen: { width: 400, height: 800 },
   screenListeners: new Set<() => void>(),
   backListeners: new Set<() => boolean>(),
@@ -206,7 +209,10 @@ vi.mock("../AdaptiveWorkspaceLayout", () => ({
     startNewTask: () => undefined,
   }),
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
+vi.mock("@react-navigation/native", () => ({
+  useIsFocused: () => true,
+  useRoute: () => ({ name: mocks.routeName }),
+}));
 vi.mock("../adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
 }));
@@ -235,7 +241,27 @@ vi.mock("./WorkspaceExtraTab", () => ({
   },
 }));
 vi.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
-vi.mock("../../../components/ui/AppBar", () => ({ AppBar: () => null }));
+vi.mock("../../../components/ui/AppBar", () => ({
+  AppBar: (props: { onBack?: (() => void) | undefined }) => {
+    mocks.lastAppBarOnBack = props.onBack;
+    return null;
+  },
+}));
+vi.mock("../../../native/native-layout-metrics", () => ({
+  useDeviceType: () => "phone",
+}));
+vi.mock("./useSystemWorkspaceTabBar", () => ({
+  useCompactWorkspaceTabs: () => false,
+}));
+vi.mock("../../settings/useSettingsPageBack", () => ({
+  useSettingsPageBack: () => () => undefined,
+}));
+vi.mock("../../../components/ui/ScreenScrollView", () => ({
+  ScreenScrollViewBottomInset: ({ children }: { children: ReactNode }) =>
+    createElement("div", null, children),
+  ScreenScrollViewSurface: ({ children }: { children: ReactNode }) =>
+    createElement("div", null, children),
+}));
 vi.mock("../WorkspaceEmptyDetail", () => ({ WorkspaceEmptyDetail: () => null }));
 vi.mock("../../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => createElement("div", null, children),
@@ -273,6 +299,8 @@ function setup(split: boolean, floating: boolean, state = selected("usage")) {
   mocks.state = state;
   mocks.openWorkspaceTab = () => undefined;
   mocks.workspaceAppBarScopeEnabled = undefined;
+  mocks.routeName = "Home";
+  mocks.lastAppBarOnBack = undefined;
   mocks.screen = { width: 400, height: 800 };
   mocks.backListeners.clear();
   mocks.renderedViews.length = 0;
@@ -495,4 +523,25 @@ it("tracks standalone SettingsArchive pushed from Home/More separately from the 
   expect(androidStandaloneArchiveOpen(stateOf(["Home", "SettingsArchive", "Thread"]))).toBe(false);
   expect(androidStandaloneArchiveOpen(stateOf(["Home", "SettingsLegal"]))).toBe(false);
   expect(androidWorkspaceSettingsOpen(stateOf(["Home", "SettingsLegal"]))).toBe(false);
+});
+
+it("hides the Back arrow on SettingsScreen workspace roots and keeps it on subpages", async () => {
+  using _actEnvironment = setup(false, false, selected("usage"));
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+  const renderSettings = (props: { title: string; workspaceRoot?: boolean }) =>
+    createElement(SettingsScreen, props as Parameters<typeof SettingsScreen>[0], null);
+
+  mocks.routeName = "Home";
+  await act(async () => root.render(renderSettings({ title: "Usage", workspaceRoot: true })));
+  expect(mocks.lastAppBarOnBack).toBeUndefined();
+
+  mocks.routeName = "Settings";
+  await act(async () => root.render(renderSettings({ title: "Settings", workspaceRoot: true })));
+  expect(mocks.lastAppBarOnBack).toBeUndefined();
+
+  mocks.routeName = "SettingsAppearance";
+  await act(async () => root.render(renderSettings({ title: "Appearance" })));
+  expect(typeof mocks.lastAppBarOnBack).toBe("function");
 });

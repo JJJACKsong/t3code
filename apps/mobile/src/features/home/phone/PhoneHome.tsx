@@ -50,9 +50,12 @@ import { PhoneHeader } from "./PhoneHeader";
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import {
-  consumePendingPhoneHomeTab,
+  getHandledPhoneHomeCommandSeq,
+  markPhoneHomeCommandHandled,
+  peekPendingPhoneHomeTab,
+  phoneHomeCommandAtom,
   phoneHomePageAtom,
-  registerPhoneHomeHandlers,
+  registerPhoneHomeNewTask,
   type PhoneHomePage,
   type PhoneHomeTab,
 } from "./phoneHomeNavigation";
@@ -100,8 +103,10 @@ export function PhoneHome() {
   const { showRoomSeats, toggleShowRoomSeats } = useThreadListShelfPreferences();
   const rememberQuery = useRememberThreadSearch();
 
+  const [initialTabCommand] = useState(() => peekPendingPhoneHomeTab(registry));
+  const initialCommandSeqRef = useRef(initialTabCommand?.seq ?? 0);
   const [page, setPage] = useState<Page>(() => ({
-    name: consumePendingPhoneHomeTab() ?? (query === "" ? "now" : "chats"),
+    name: initialTabCommand?.tab ?? (query === "" ? "now" : "chats"),
     arrival: null,
   }));
   const [searchOpen, setSearchOpen] = useState(query !== "");
@@ -246,7 +251,7 @@ export function PhoneHome() {
     return true;
   };
   useHardwareKeyboardCommand("focusSearch", openSearch);
-  useHardwareBack(page.name !== "now" || searching, () => {
+  useHardwareBack(sheet === null && (page.name !== "now" || searching), () => {
     if (searching && Keyboard.isVisible()) Keyboard.dismiss();
     else if (searching) closeSearch();
     else if (page.name === "tasks") showPage(tasksOriginRef.current);
@@ -332,6 +337,8 @@ export function PhoneHome() {
     if (tab === page.name) scroller.current?.toTop();
     else showPage(tab);
   };
+  const command = useAtomValue(phoneHomeCommandAtom);
+  const lastHandledCommandSeqRef = useRef(0);
   const handlersRef = useRef({
     selectTab: selectTabFromBar,
     dismissSheet: () => {
@@ -339,7 +346,7 @@ export function PhoneHome() {
     },
     newTask: fabNewTask,
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the registered bottom-bar and FAB handlers pointed at the latest render closure
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the registered FAB and command handlers pointed at the latest render closure
   useLayoutEffect(() => {
     handlersRef.current = {
       selectTab: selectTabFromBar,
@@ -353,16 +360,25 @@ export function PhoneHome() {
   useLayoutEffect(() => {
     registry.set(phoneHomePageAtom, page.name);
   }, [page.name, registry]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers PhoneHome commands for the shared native bottom bar and AndroidHomeFabLayout
-  useEffect(
-    () =>
-      registerPhoneHomeHandlers({
-        selectTab: (tab) => handlersRef.current.selectTab(tab),
-        dismissSheet: () => handlersRef.current.dismissSheet(),
-        newTask: () => handlersRef.current.newTask(),
-      }),
-    [],
-  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes monotonic bottom-bar commands emitted through phoneHomeCommandAtom
+  useEffect(() => {
+    if (command === null) return;
+    const handled = Math.max(
+      lastHandledCommandSeqRef.current,
+      getHandledPhoneHomeCommandSeq(registry),
+    );
+    if (command.seq <= handled) return;
+    lastHandledCommandSeqRef.current = command.seq;
+    markPhoneHomeCommandHandled(command.seq, registry);
+    if (command.seq === initialCommandSeqRef.current && command.kind === "selectTab") return;
+    if (command.kind === "dismissSheet") {
+      handlersRef.current.dismissSheet();
+      return;
+    }
+    handlersRef.current.selectTab(command.tab);
+  }, [command, registry]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the QuickTaskSheet launcher for AndroidHomeFabLayout while on Reminders or Chats
+  useEffect(() => registerPhoneHomeNewTask(() => handlersRef.current.newTask()), []);
 
   const taskboardButton =
     page.name === "now" || page.name === "chats" ? (
