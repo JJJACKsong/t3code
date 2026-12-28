@@ -2026,6 +2026,75 @@ describe("TaskboardScreen", () => {
 
     await mounted.unmount();
   });
+
+  it("does not let an earlier quick create close a reopened modal", async () => {
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({ tasks: [sampleTask({ id: 101, title: "Existing", status: "todo" })] }),
+    );
+    let resolveFirst!: (value: unknown) => void;
+    mocks.runAtomCommand.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen route={{ key: "board", name: "Taskboard", params: undefined } as never} />
+    ));
+    await mounted.render();
+
+    const openModal = async () => {
+      await act(async () => {
+        mounted.host
+          .querySelector<HTMLButtonElement>('[data-testid="taskboard-fab"] button')
+          ?.click();
+      });
+    };
+
+    await openModal();
+    await act(async () => {
+      setInputValue(
+        mounted.host.querySelector<HTMLInputElement>(
+          '[data-testid="taskboard-quick-entry-input"]',
+        )!,
+        "First task",
+      );
+    });
+    const submitBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="taskboard-quick-entry-submit"] button',
+    )!;
+    await act(async () => {
+      submitBtn.click();
+      submitBtn.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+
+    // Dismiss via header Close while first request is still pending, then reopen.
+    await act(async () => {
+      const closeBtn = Array.from(
+        mounted.host.querySelectorAll<HTMLButtonElement>('[data-testid="sheet-header"] button'),
+      ).find((button) => button.textContent === "Close");
+      closeBtn?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-quick-create-modal"]')).toBeNull();
+
+    await openModal();
+    await act(async () => {
+      resolveFirst(
+        AsyncResult.success({ task: sampleTask({ id: 999, title: "First task", status: "todo" }) }),
+      );
+    });
+    expect(
+      mounted.host.querySelector('[data-testid="taskboard-quick-create-modal"]'),
+    ).not.toBeNull();
+    expect(
+      mounted.host.querySelector<HTMLInputElement>('[data-testid="taskboard-quick-entry-input"]')
+        ?.disabled,
+    ).toBe(false);
+
+    await mounted.unmount();
+  });
 });
 
 void Effect;

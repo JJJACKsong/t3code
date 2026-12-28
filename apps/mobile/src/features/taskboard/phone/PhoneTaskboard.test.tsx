@@ -1,5 +1,7 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Node cannot load the native parts; which machine a task belongs to is decided for real.
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -10,12 +12,21 @@ const mocks = vi.hoisted(() => ({
       _board: { label: string },
       _line: string,
       _repo: string,
-      _callbacks?: { onSettled?: (outcome: "created" | "failed" | "interrupted") => void },
-    ) => "created",
+      _callbacks?: {
+        onStart?: () => void;
+        onSettled?: (outcome: "created" | "failed" | "interrupted") => void;
+      },
+    ) => {
+      _callbacks?.onStart?.();
+      return "created";
+    },
   ),
   forget: vi.fn(),
   clearError: vi.fn(),
   dismissNotice: vi.fn(),
+  runAtomCommand: vi.fn(),
+  useRealCreateTask: false,
+  actionPress: () => {},
   notice: null as null | {
     message: string;
     closed?: { row: { key: string; board: { environmentId: string } }; at: string };
@@ -129,7 +140,10 @@ vi.mock("../../../components/phone/PhoneTextArea", () => ({
   },
 }));
 vi.mock("../../../components/phone/SheetAction", () => ({
-  SheetAction: mocks.button,
+  SheetAction: (props: { label: string; disabled?: boolean; onPress: () => void }) => {
+    mocks.actionPress = props.onPress;
+    return mocks.button(props);
+  },
   SheetError: mocks.slot,
   SheetTitle: () => null,
 }));
@@ -169,15 +183,27 @@ vi.mock("../TaskboardDetailModal", () => ({
     <article>{`${props.environmentId}#${props.taskId}`}</article>
   ),
 }));
-vi.mock("../useCreateTask", () => ({
-  useCreateTask: () => ({
-    submitting: mocks.submitting,
-    error: mocks.error,
-    create: mocks.create,
-    forget: mocks.forget,
-    clearError: mocks.clearError,
-  }),
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  runAtomCommand: mocks.runAtomCommand,
 }));
+vi.mock("../useCreateTask", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../useCreateTask")>();
+  return {
+    useCreateTask: () => {
+      const real = actual.useCreateTask();
+      return mocks.useRealCreateTask
+        ? real
+        : {
+            submitting: mocks.submitting,
+            error: mocks.error,
+            create: mocks.create,
+            forget: mocks.forget,
+            clearError: mocks.clearError,
+          };
+    },
+  };
+});
 vi.mock("../useTaskThreads", () => ({ useTaskThreads: () => ({ launching: null }) }));
 vi.mock("./TaskSections", () => ({
   TaskSections: (props: {
@@ -222,7 +248,10 @@ vi.mock("../../../state/taskboard", async () => {
   const boards: Record<string, unknown> = { mac: boardOf(["shop"]), mini: boardOf(["blog"]) };
   const gone = boardOf([]);
   return {
-    taskboardEnvironment: { snapshot: (id: string) => boards[id] ?? gone },
+    taskboardEnvironment: {
+      snapshot: (id: string) => boards[id] ?? gone,
+      create: { label: "taskboard:create" },
+    },
     useTaskboardPeerHosts: () => ({ peerHosts: [], peerListsLoading: false }),
   };
 });
@@ -235,8 +264,9 @@ function Board(params: TaskboardParams) {
   return <PhoneTaskboardScreen {...params} {...useBoardVisit()} />;
 }
 
-function mountBoard(params: TaskboardParams) {
+function mountBoard(params: TaskboardParams, options?: { realCreateTask?: boolean }) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  mocks.useRealCreateTask = options?.realCreateTask === true;
   mocks.phases = { mac: "connected", mini: "connected" };
   mocks.environmentIds = ["mac", "mini"];
   mocks.notice = null;
@@ -249,6 +279,8 @@ function mountBoard(params: TaskboardParams) {
   mocks.clearError.mockClear();
   mocks.dismissNotice.mockClear();
   mocks.scrollTo.mockClear();
+  mocks.runAtomCommand.mockReset();
+  mocks.actionPress = () => {};
   const page = document.createElement("div");
   const root = createRoot(page);
   const show = () => act(() => root.render(<Board {...params} />));
@@ -358,7 +390,8 @@ it("never lets an earlier create close a reopened sheet or bounce back a closed 
   let resolveA = (_outcome: string) => {};
   await board.press("Write down a task");
   act(() => type.into("Task A"));
-  mocks.create.mockImplementationOnce(() => {
+  mocks.create.mockImplementationOnce((_board, _line, _repo, callbacks) => {
+    callbacks?.onStart?.();
     mocks.submitting = true;
     return new Promise((resolve) => (resolveA = resolve));
   });
@@ -391,7 +424,10 @@ it("never lets an earlier create close a reopened sheet or bounce back a closed 
 
   // A failure after closing must never bounce the old sheet back open.
   let resolveFail = (_outcome: string) => {};
-  mocks.create.mockImplementationOnce(() => new Promise((resolve) => (resolveFail = resolve)));
+  mocks.create.mockImplementationOnce((_board, _line, _repo, callbacks) => {
+    callbacks?.onStart?.();
+    return new Promise((resolve) => (resolveFail = resolve));
+  });
   await board.press("Write it down");
   act(() => mocks.sheetClose());
   expect(board.page.querySelector("section")).toBeNull();
@@ -403,7 +439,10 @@ it("never lets an earlier create close a reopened sheet or bounce back a closed 
 it("clears an untouched draft when a closed or reopened create finishes successfully", async () => {
   using board = mountBoard({});
   let resolveA = (_outcome: string) => {};
-  mocks.create.mockImplementationOnce(() => new Promise((resolve) => (resolveA = resolve)));
+  mocks.create.mockImplementationOnce((_board, _line, _repo, callbacks) => {
+    callbacks?.onStart?.();
+    return new Promise((resolve) => (resolveA = resolve));
+  });
   await board.press("Write down a task");
   act(() => type.into("Task Once"));
   await board.press("Write it down");
@@ -421,6 +460,7 @@ it("clears an untouched draft when a closed or reopened create finishes successf
 it("keeps draft submission locked across tab unmount and clears it when onSettled fires", async () => {
   let settleA: undefined | ((outcome: "created" | "failed" | "interrupted") => void);
   mocks.create.mockImplementationOnce((_board, _line, _repo, callbacks) => {
+    callbacks?.onStart?.();
     settleA = callbacks?.onSettled;
     return new Promise(() => {});
   });
@@ -565,5 +605,226 @@ it("does not record search scroll offsets or keep unbounded non-search entries",
     act(() => mocks.scrollHandlers.onContentSizeChange?.(360, 1400));
     expect(mocks.scrollTo).toHaveBeenCalledWith({ y: 200, animated: false });
     void newest;
+  }
+});
+
+it("never deadlocks on rapid double-tap with the real create lock", async () => {
+  const defer = () => {
+    let resolve!: (value: unknown) => void;
+    const promise = new Promise((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  };
+
+  // A: Two identical callbacks in the same render batch (adb double-tap) must only submit once and unlock on success.
+  {
+    using board = mountBoard({}, { realCreateTask: true });
+    const first = defer();
+    mocks.runAtomCommand.mockReturnValueOnce(first.promise);
+
+    await board.press("Write down a task");
+    act(() => type.into("Verify99"));
+    const tap = mocks.actionPress;
+    await act(async () => {
+      tap();
+      tap();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+    expect(board.find("Writing it down…")?.disabled).toBe(true);
+
+    await act(async () => first.resolve(AsyncResult.success(undefined)));
+    expect(board.page.querySelector("section")).toBeNull();
+
+    // Reopen and create a second task to prove no stale submission lock remains.
+    await board.press("Write down a task");
+    expect(board.page.querySelector("output")?.textContent).toBe("");
+    expect(board.find("Write it down")).toBeDefined();
+
+    const second = defer();
+    mocks.runAtomCommand.mockReturnValueOnce(second.promise);
+    act(() => type.into("Verify100"));
+    await board.press("Write it down");
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
+    await act(async () => second.resolve(AsyncResult.success(undefined)));
+    expect(board.page.querySelector("section")).toBeNull();
+    void board;
+  }
+
+  // B: Same-frame submit + edit in the same session must neither detach the request nor mutate the locked draft.
+  {
+    using board = mountBoard({}, { realCreateTask: true });
+    const req = defer();
+    mocks.runAtomCommand.mockReturnValueOnce(req.promise);
+
+    await board.press("Write down a task");
+    act(() => type.into("Locked draft"));
+    const tap = mocks.actionPress;
+    const change = type.into;
+    await act(async () => {
+      tap();
+      change("Tampered draft");
+    });
+    expect(board.page.querySelector("output")?.textContent).toBe("Locked draft");
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+
+    await act(async () => req.resolve(AsyncResult.success(undefined)));
+    expect(board.page.querySelector("section")).toBeNull();
+    void board;
+  }
+
+  // C: Double-tap failure and interruption both unlock cleanly for single-tap retry with the draft intact.
+  {
+    using board = mountBoard({}, { realCreateTask: true });
+    const failReq = defer();
+    mocks.runAtomCommand.mockReturnValueOnce(failReq.promise);
+
+    await board.press("Write down a task");
+    act(() => type.into("Retry task"));
+    const tap = mocks.actionPress;
+    await act(async () => {
+      tap();
+      tap();
+    });
+    await act(async () => failReq.resolve(AsyncResult.failure(Cause.fail(new Error("boom")))));
+    expect(board.page.querySelector("section")).not.toBeNull();
+    expect(board.page.querySelector("output")?.textContent).toBe("Retry task");
+    expect(board.page.textContent).toContain("boom");
+    expect(board.find("Write it down")?.disabled).toBe(false);
+
+    const droppedReq = defer();
+    mocks.runAtomCommand.mockReturnValueOnce(droppedReq.promise);
+    await board.press("Write it down");
+    await act(async () => droppedReq.resolve(AsyncResult.failure(Cause.interrupt(0))));
+    expect(board.page.querySelector("section")).not.toBeNull();
+    expect(board.page.querySelector("output")?.textContent).toBe("Retry task");
+    expect(board.page.textContent).toContain("connection dropped");
+    expect(board.find("Write it down")?.disabled).toBe(false);
+
+    const okReq = defer();
+    mocks.runAtomCommand.mockReturnValueOnce(okReq.promise);
+    await board.press("Write it down");
+    await act(async () => okReq.resolve(AsyncResult.success(undefined)));
+    expect(board.page.querySelector("section")).toBeNull();
+    void board;
+  }
+
+  // D: Double-tapping a tag-only line that fails validation must not leave the sheet locked.
+  {
+    using board = mountBoard({}, { realCreateTask: true });
+    await board.press("Write down a task");
+    act(() => type.into("#shop"));
+    const tap = mocks.actionPress;
+    await act(async () => {
+      tap();
+      tap();
+    });
+    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
+    expect(board.find("Write it down")?.disabled).toBe(false);
+    expect(board.page.textContent).toContain("cannot be empty");
+
+    const okReq = defer();
+    mocks.runAtomCommand.mockReturnValueOnce(okReq.promise);
+    act(() => type.into("#shop Buy milk"));
+    await board.press("Write it down");
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+    await act(async () => okReq.resolve(AsyncResult.success(undefined)));
+    expect(board.page.querySelector("section")).toBeNull();
+    void board;
+  }
+
+  // E: Double-tap + close + unmount/remount keeps the draft locked until settlement, then clears on success or unlocks on failure.
+  {
+    const okReq = defer();
+    {
+      using board = mountBoard({}, { realCreateTask: true });
+      mocks.runAtomCommand.mockReturnValueOnce(okReq.promise);
+      await board.press("Write down a task");
+      act(() => type.into("Cross tab ok"));
+      const tap = mocks.actionPress;
+      await act(async () => {
+        tap();
+        tap();
+      });
+      act(() => mocks.sheetClose());
+      void board;
+    }
+    {
+      using returned = mountBoard({}, { realCreateTask: true });
+      await returned.press("Write down a task");
+      expect(returned.find("Writing it down…")?.disabled).toBe(true);
+      const staleTap = mocks.actionPress;
+      await act(async () => {
+        staleTap();
+        staleTap();
+      });
+      expect(mocks.runAtomCommand).not.toHaveBeenCalled();
+      await act(async () => okReq.resolve(AsyncResult.success(undefined)));
+      expect(returned.page.querySelector("section")).not.toBeNull();
+      expect(returned.page.querySelector("output")?.textContent).toBe("");
+      void returned;
+    }
+  }
+  {
+    const failReq = defer();
+    {
+      using board = mountBoard({}, { realCreateTask: true });
+      mocks.runAtomCommand.mockReturnValueOnce(failReq.promise);
+      await board.press("Write down a task");
+      act(() => type.into("Cross tab fail"));
+      const tap = mocks.actionPress;
+      await act(async () => {
+        tap();
+        tap();
+      });
+      act(() => mocks.sheetClose());
+      void board;
+    }
+    {
+      using returned = mountBoard({}, { realCreateTask: true });
+      await returned.press("Write down a task");
+      expect(returned.find("Writing it down…")?.disabled).toBe(true);
+      await act(async () => failReq.resolve(AsyncResult.failure(Cause.fail(new Error("offline")))));
+      expect(returned.page.querySelector("output")?.textContent).toBe("Cross tab fail");
+      expect(returned.find("Write it down")?.disabled).toBe(false);
+      const retryReq = defer();
+      mocks.runAtomCommand.mockReturnValueOnce(retryReq.promise);
+      await returned.press("Write it down");
+      expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+      await act(async () => retryReq.resolve(AsyncResult.success(undefined)));
+      expect(returned.page.querySelector("section")).toBeNull();
+      void returned;
+    }
+  }
+
+  // F: Closing, reopening, and editing detaches the previous request so double-tapping the new draft cannot collide with it.
+  {
+    using board = mountBoard({}, { realCreateTask: true });
+    const reqA = defer();
+    const reqB = defer();
+    mocks.runAtomCommand.mockReturnValueOnce(reqA.promise).mockReturnValueOnce(reqB.promise);
+
+    await board.press("Write down a task");
+    act(() => type.into("Task A"));
+    await board.press("Write it down");
+    act(() => mocks.sheetClose());
+    await board.press("Write down a task");
+    act(() => type.into("Task B"));
+
+    const tapB = mocks.actionPress;
+    await act(async () => {
+      tapB();
+      tapB();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
+
+    await act(async () => reqA.resolve(AsyncResult.success(undefined)));
+    expect(board.page.querySelector("section")).not.toBeNull();
+    expect(board.page.querySelector("output")?.textContent).toBe("Task B");
+    expect(board.find("Writing it down…")?.disabled).toBe(true);
+
+    await act(async () => reqB.resolve(AsyncResult.success(undefined)));
+    expect(board.page.querySelector("section")).toBeNull();
+    void board;
   }
 });

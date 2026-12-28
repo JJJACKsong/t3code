@@ -313,7 +313,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   };
   const [dropped, setDropped] = useState(false);
   const [draft, setDraft] = useAtom(newTaskDraftAtom);
-  const [submission, setSubmission] = useAtom(newTaskSubmissionAtom);
+  const [submission] = useAtom(newTaskSubmissionAtom);
   const matchesActiveSubmission = submission !== null && matchesTaskDraft(draft, submission);
   const isSubmitting = creation.submitting || matchesActiveSubmission;
   const sameSessionSubmitting =
@@ -379,47 +379,54 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     setWriting(true);
   };
   const submit = async (board: TaskboardEnvironmentOption) => {
-    if (isSubmitting) return;
-    sheetOpenRef.current = true;
-    const id = nextSubmissionId + 1;
-    nextSubmissionId = id;
-    const submitted = {
-      id,
-      session: sheetSessionRef.current,
-      line: shownDraft.line,
-      boardId: board.environmentId,
-      draftRepo: draft.repo,
-    };
-    activeSubmitRef.current = submitted;
-    setActiveSubmitSession(submitted.session);
-    registry.set(newTaskSubmissionAtom, {
-      id,
-      boardId: submitted.boardId,
-      line: submitted.line,
-      draftRepo: submitted.draftRepo,
-    });
-    setDropped(false);
+    const currentDraft = registry.get(newTaskDraftAtom);
+    const currentSubmission = registry.get(newTaskSubmissionAtom);
+    // Read live refs and atoms so rapid taps in one render batch cannot pass a stale isSubmitting check.
+    if (
+      activeSubmitRef.current !== null ||
+      (currentSubmission !== null && matchesTaskDraft(currentDraft, currentSubmission))
+    ) {
+      return;
+    }
+    const callSession = sheetSessionRef.current;
+    const effectiveRepo = targetRepos.includes(currentDraft.repo) ? currentDraft.repo : "";
+    let submitted: {
+      readonly id: number;
+      readonly session: number;
+      readonly line: string;
+      readonly boardId: EnvironmentId;
+      readonly draftRepo: string;
+    } | null = null;
     let settled = false;
     const settle = (outcome: "created" | "failed" | "interrupted") => {
       if (settled) return;
       settled = true;
-      const currentSubmission = registry.get(newTaskSubmissionAtom);
-      const stillTracked = currentSubmission?.id === id;
+      const finished = submitted;
+      if (finished === null) {
+        if (!mountedRef.current) return;
+        const stillSameSession = sheetOpenRef.current && sheetSessionRef.current === callSession;
+        if (stillSameSession && outcome !== "created") {
+          errorHaptic();
+          setDropped(outcome === "interrupted");
+        }
+        return;
+      }
+      const latestSubmission = registry.get(newTaskSubmissionAtom);
+      const stillTracked = latestSubmission?.id === finished.id;
       if (stillTracked) {
         registry.set(newTaskSubmissionAtom, null);
         if (outcome === "created") {
           // Always clear an untouched draft so reopening or returning from another tab won't duplicate it.
           registry.update(newTaskDraftAtom, (now) =>
-            matchesTaskDraft(now, submitted) ? { ...now, line: "" } : now,
+            matchesTaskDraft(now, finished) ? { ...now, line: "" } : now,
           );
         }
       }
-      if (activeSubmitRef.current?.id !== submitted.id) return;
+      if (activeSubmitRef.current?.id !== finished.id) return;
       activeSubmitRef.current = null;
       if (!mountedRef.current) return;
-      setActiveSubmitSession((current) => (current === submitted.session ? null : current));
-      const stillSameSession =
-        sheetOpenRef.current && sheetSessionRef.current === submitted.session;
+      setActiveSubmitSession((current) => (current === finished.session ? null : current));
+      const stillSameSession = sheetOpenRef.current && sheetSessionRef.current === finished.session;
       if (outcome === "created") {
         if (stillSameSession) {
           doneHaptic();
@@ -432,7 +439,29 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
       errorHaptic();
       setDropped(outcome === "interrupted");
     };
-    const outcome = await creation.create(board, submitted.line, shownDraft.repo, {
+    const outcome = await creation.create(board, currentDraft.line, effectiveRepo, {
+      onStart: () => {
+        sheetOpenRef.current = true;
+        const id = nextSubmissionId + 1;
+        nextSubmissionId = id;
+        const started = {
+          id,
+          session: callSession,
+          line: currentDraft.line,
+          boardId: board.environmentId,
+          draftRepo: currentDraft.repo,
+        };
+        submitted = started;
+        activeSubmitRef.current = started;
+        setActiveSubmitSession(started.session);
+        registry.set(newTaskSubmissionAtom, {
+          id,
+          boardId: started.boardId,
+          line: started.line,
+          draftRepo: started.draftRepo,
+        });
+        setDropped(false);
+      },
       onSettled: settle,
     });
     if (outcome !== "stale") settle(outcome);
@@ -667,15 +696,21 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
             : creation.error
         }
         onChange={(next) => {
+          const currentDraft = registry.get(newTaskDraftAtom);
+          const currentSubmission = registry.get(newTaskSubmissionAtom);
           const changed =
-            next.line !== draft.line ||
-            next.repo !== draft.repo ||
-            (next.board?.environmentId ?? null) !== (draft.board?.environmentId ?? null);
-          if (!changed || sameSessionSubmitting) return;
-          if (isSubmitting) {
+            next.line !== currentDraft.line ||
+            next.repo !== currentDraft.repo ||
+            (next.board?.environmentId ?? null) !== (currentDraft.board?.environmentId ?? null);
+          const active = activeSubmitRef.current;
+          const liveSameSession = active !== null && active.session === sheetSessionRef.current;
+          if (!changed || liveSameSession) return;
+          const liveMatchesSubmission =
+            currentSubmission !== null && matchesTaskDraft(currentDraft, currentSubmission);
+          if (active !== null || liveMatchesSubmission || creation.submitting) {
             activeSubmitRef.current = null;
             setActiveSubmitSession(null);
-            setSubmission(null);
+            registry.set(newTaskSubmissionAtom, null);
             creation.forget();
           }
           creation.clearError();

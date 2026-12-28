@@ -16,6 +16,8 @@ import { taskboardEnvironment } from "../../state/taskboard";
 import { taskboardRoute } from "./taskboard-mobile";
 
 export interface CreateTaskCallbacks {
+  /** Called synchronously once this call acquires the in-flight lock, before awaiting the request. */
+  readonly onStart?: () => void;
   /** Called once the request settles unless forget() cancelled it; survives unmount. */
   readonly onSettled?: (outcome: "created" | "failed" | "interrupted") => void;
 }
@@ -76,6 +78,7 @@ export function useCreateTask() {
       attempt.current = current;
       inFlight.current = true;
       keepAliveRef.current = Boolean(callbacks?.onSettled);
+      callbacks?.onStart?.();
       if (mountedRef.current) setSubmitting(true);
       const { environmentId, target } = taskboardRoute(board);
       const result = await runAtomCommand(

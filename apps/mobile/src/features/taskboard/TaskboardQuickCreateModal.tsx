@@ -1,6 +1,6 @@
 import { useAtom } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
@@ -26,6 +26,8 @@ export function TaskboardQuickCreateModal(props: {
   const [draft, setDraft] = useAtom(newTaskDraftAtom);
   const inputText = draft.line;
   const [selectedRepo, setSelectedRepo] = useState(props.defaultRepo);
+  const sessionRef = useRef(0);
+  const submittingRef = useRef(false);
 
   if (props.visible !== wasVisible) {
     setWasVisible(props.visible);
@@ -37,14 +39,25 @@ export function TaskboardQuickCreateModal(props: {
   if (!props.visible) return null;
 
   const close = () => {
+    sessionRef.current += 1;
     setDraft(EMPTY_TASK_DRAFT);
     props.onClose();
   };
 
   const submit = async () => {
-    if (props.submitting || !inputText.trim()) return;
-    const created = await props.onSubmit(inputText, selectedRepo);
-    if (created) close();
+    if (props.submitting || submittingRef.current || !inputText.trim()) return;
+    const submitSession = sessionRef.current;
+    submittingRef.current = true;
+    // React Compiler bails on try/finally without catch.
+    let created = false;
+    try {
+      created = await props.onSubmit(inputText, selectedRepo);
+    } catch (error) {
+      submittingRef.current = false;
+      throw error;
+    }
+    submittingRef.current = false;
+    if (created && sessionRef.current === submitSession) close();
   };
 
   return (
