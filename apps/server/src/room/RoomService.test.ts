@@ -9,6 +9,7 @@ import {
   projectRoomTimeline,
   firstRoomUnread,
 } from "../../../../packages/client-runtime/src/room-inbox.ts";
+import * as TestClock from "effect/testing/TestClock";
 import { expect, it } from "@effect/vitest";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
@@ -3576,6 +3577,7 @@ it.effect(
               ),
             ),
       };
+      let sweepReads = 0;
       const eventPubSub = yield* PubSub.unbounded<any>();
       const threadRecords = new Map<ThreadId, any>();
       const sentCalls: Array<{
@@ -3697,12 +3699,14 @@ it.effect(
                 ),
             } as never),
             Layer.succeed(ThreadManagement.ThreadManagementService, {
-              getThreadRecords: (id: ThreadId) =>
-                threadRecords.has(id)
+              getThreadRecords: (id: ThreadId, fields: readonly string[]) => {
+                if (id === writerAThread && fields.includes("turnItems")) sweepReads++;
+                return threadRecords.has(id)
                   ? Effect.succeed(threadRecords.get(id))
                   : Effect.fail(
                       new ProjectRoomError({ code: "not_found", message: `Missing ${id}` }),
-                    ),
+                    );
+              },
               getThreadShell: (id: ThreadId) =>
                 Effect.succeed(threadRecords.get(id)?.thread ?? null),
               sendToThread: (input: any) =>
@@ -4048,6 +4052,33 @@ it.effect(
             failure: { message: "生成失败：超时" },
           });
           const beforeFallbackCount = sentCalls.filter((c) => c.threadId === leadThread).length;
+          // A terminal run can wait many sweeps for its room's next human budget.
+          const beforeBlock = (yield* store.getRoom(roomId))!;
+          yield* store.updateRoom({
+            roomId,
+            hopsUsedSinceHuman: beforeBlock.hopBudgetPerHumanTurn,
+            now: NOW,
+          });
+          yield* TestClock.adjust("10 seconds");
+          const blocked = (yield* store.getRoom(roomId))!;
+          expect(blocked.lastBlockReason).toBe("fallback_hop_budget:24");
+          const blockedReads = sweepReads;
+          yield* TestClock.adjust("60 seconds");
+          expect(sweepReads).toBe(blockedReads);
+          expect((yield* store.getRoom(roomId))!.updatedAt).toBe(blocked.updatedAt);
+          expect(sentCalls.filter((c) => c.threadId === leadThread)).toHaveLength(
+            beforeFallbackCount,
+          );
+          yield* store.updateRoom({
+            roomId,
+            hopsUsedSinceHuman: beforeBlock.hopsUsedSinceHuman,
+            now: NOW,
+          });
+          yield* TestClock.adjust("10 seconds");
+          expect(sentCalls.filter((c) => c.threadId === leadThread)).toHaveLength(
+            beforeFallbackCount + 1,
+          );
+
           const fallbackDone = yield* Deferred.make<void>();
           observerMilestone = { target: 11, done: fallbackDone };
           yield* PubSub.publish(eventPubSub, {

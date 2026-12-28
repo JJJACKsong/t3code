@@ -5161,10 +5161,16 @@ export const layer: Layer.Layer<
           for (const room of activeRooms) {
             if (room.pausedAt != null) continue;
             const roomSeats = yield* store.listSeats(room.id).pipe(Effect.orElseSucceed(() => []));
-            const unsettled = yield* store
-              .listUnsettledDispatches(room.id)
-              .pipe(Effect.orElseSucceed(() => []));
-            if (unsettled.length > 0 && room.wakePolicy === "assisted") {
+            // A failed reservation leaves the dispatch pending. Wait for a fresh
+            // budget instead of re-reading the transcript and rewriting the block every sweep.
+            const waitingForBudget =
+              room.hopsUsedSinceHuman >= room.hopBudgetPerHumanTurn &&
+              room.lastBlockReason === `fallback_hop_budget:${room.hopBudgetPerHumanTurn}`;
+            const unsettled =
+              room.wakePolicy === "assisted" && !waitingForBudget
+                ? yield* store.listUnsettledDispatches(room.id).pipe(Effect.orElseSucceed(() => []))
+                : [];
+            if (unsettled.length > 0) {
               const seatById = new Map(roomSeats.map((s) => [s.seatId, s]));
               const nowSweep = yield* nowIso;
               for (const disp of unsettled) {
