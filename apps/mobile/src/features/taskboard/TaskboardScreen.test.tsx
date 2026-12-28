@@ -2095,6 +2095,141 @@ describe("TaskboardScreen", () => {
 
     await mounted.unmount();
   });
+
+  it("releases quick create lock when switching environments and ignores late old settlement", async () => {
+    mocks.peerHostsState = {
+      directEnvironments: [
+        { environmentId: "env-1" as EnvironmentId, label: "Mac mini" },
+        { environmentId: "env-2" as EnvironmentId, label: "MacBook Air" },
+      ],
+      reconnectingDirectEnvironments: [],
+      peerHosts: [],
+      peerListsLoading: false,
+    };
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({ tasks: [sampleTask({ id: 101, title: "Existing", status: "todo" })] }),
+    );
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    mocks.runAtomCommand
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen route={{ key: "board", name: "Taskboard", params: undefined } as never} />
+    ));
+    await mounted.render();
+
+    const openModal = async () => {
+      await act(async () => {
+        mounted.host
+          .querySelector<HTMLButtonElement>('[data-testid="taskboard-fab"] button')
+          ?.click();
+      });
+    };
+
+    await openModal();
+    await act(async () => {
+      setInputValue(
+        mounted.host.querySelector<HTMLInputElement>(
+          '[data-testid="taskboard-quick-entry-input"]',
+        )!,
+        "First env task",
+      );
+    });
+    const firstSubmit = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="taskboard-quick-entry-submit"] button',
+    )!;
+    await act(async () => {
+      firstSubmit.click();
+      firstSubmit.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+
+    // Close modal and switch environments (TaskboardScreen calls creation.forget()).
+    await act(async () => {
+      const closeBtn = Array.from(
+        mounted.host.querySelectorAll<HTMLButtonElement>('[data-testid="sheet-header"] button'),
+      ).find((button) => button.textContent === "Close");
+      closeBtn?.click();
+    });
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-env-pill-env-2"]')
+        ?.click();
+    });
+
+    await openModal();
+    await act(async () => {
+      setInputValue(
+        mounted.host.querySelector<HTMLInputElement>(
+          '[data-testid="taskboard-quick-entry-input"]',
+        )!,
+        "Second env task",
+      );
+    });
+    const secondSubmit = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="taskboard-quick-entry-submit"] button',
+    )!;
+    expect(secondSubmit.disabled).toBe(false);
+
+    // Rapid double-tap on the new environment must submit once (not stay deadlocked, not send twice).
+    await act(async () => {
+      secondSubmit.click();
+      secondSubmit.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
+    expect(mocks.runAtomCommand).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { label: "taskboard:create" },
+      expect.objectContaining({
+        environmentId: "env-2",
+        input: expect.objectContaining({ title: "Second env task" }),
+      }),
+      expect.anything(),
+    );
+
+    // Late resolution of the old env-1 request must neither close env-2 modal nor release its lock.
+    await act(async () => {
+      resolveFirst(
+        AsyncResult.success({
+          task: sampleTask({ id: 999, title: "First env task", status: "todo" }),
+        }),
+      );
+    });
+    expect(
+      mounted.host.querySelector('[data-testid="taskboard-quick-create-modal"]'),
+    ).not.toBeNull();
+    expect(
+      mounted.host.querySelector<HTMLInputElement>('[data-testid="taskboard-quick-entry-input"]')
+        ?.value,
+    ).toBe("Second env task");
+    await act(async () => {
+      secondSubmit.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveSecond(
+        AsyncResult.success({
+          task: sampleTask({ id: 1000, title: "Second env task", status: "todo" }),
+        }),
+      );
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-quick-create-modal"]')).toBeNull();
+
+    await mounted.unmount();
+  });
 });
 
 void Effect;

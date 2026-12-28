@@ -1,6 +1,6 @@
 import { useAtom } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
@@ -27,7 +27,19 @@ export function TaskboardQuickCreateModal(props: {
   const inputText = draft.line;
   const [selectedRepo, setSelectedRepo] = useState(props.defaultRepo);
   const sessionRef = useRef(0);
-  const submittingRef = useRef(false);
+  const nextRequestIdRef = useRef(0);
+  const activeRequestRef = useRef<{ readonly id: number; readonly session: number } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advance modal session and release detached locks when hidden externally or after forget()
+  useEffect(() => {
+    if (!props.visible) {
+      sessionRef.current += 1;
+      activeRequestRef.current = null;
+      return;
+    }
+    if (!props.submitting && activeRequestRef.current !== null) {
+      activeRequestRef.current = null;
+    }
+  }, [props.submitting, props.visible]);
 
   if (props.visible !== wasVisible) {
     setWasVisible(props.visible);
@@ -40,24 +52,31 @@ export function TaskboardQuickCreateModal(props: {
 
   const close = () => {
     sessionRef.current += 1;
+    activeRequestRef.current = null;
     setDraft(EMPTY_TASK_DRAFT);
     props.onClose();
   };
 
   const submit = async () => {
-    if (props.submitting || submittingRef.current || !inputText.trim()) return;
-    const submitSession = sessionRef.current;
-    submittingRef.current = true;
+    if (props.submitting || activeRequestRef.current !== null || !inputText.trim()) return;
+    const id = nextRequestIdRef.current + 1;
+    nextRequestIdRef.current = id;
+    const request = { id, session: sessionRef.current };
+    activeRequestRef.current = request;
     // React Compiler bails on try/finally without catch.
     let created = false;
     try {
       created = await props.onSubmit(inputText, selectedRepo);
     } catch (error) {
-      submittingRef.current = false;
+      if (activeRequestRef.current?.id === request.id) {
+        activeRequestRef.current = null;
+      }
       throw error;
     }
-    submittingRef.current = false;
-    if (created && sessionRef.current === submitSession) close();
+    if (activeRequestRef.current?.id === request.id) {
+      activeRequestRef.current = null;
+    }
+    if (created && sessionRef.current === request.session) close();
   };
 
   return (
