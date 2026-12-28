@@ -326,14 +326,15 @@ function deriveSeatContextWatermark(input: {
   };
 }
 
+const liveRunStatuses = ["preparing", "queued", "starting", "running", "waiting"] as const;
+const seatStatusFilter = {
+  runStatuses: liveRunStatuses,
+  includeLatestRun: true,
+  runtimeRequestStatuses: ["pending"],
+} as const;
+
 function isRunLive(run: Pick<OrchestrationV2Run, "status">): boolean {
-  return (
-    run.status === "preparing" ||
-    run.status === "queued" ||
-    run.status === "starting" ||
-    run.status === "running" ||
-    run.status === "waiting"
-  );
+  return liveRunStatuses.some((status) => status === run.status);
 }
 
 const DEFAULT_ROOM_RULES =
@@ -1961,12 +1962,11 @@ export const layer: Layer.Layer<
 
       const [records, projectTitle, unreadCount] = yield* Effect.all([
         threads
-          .getThreadRecords(seat.threadId, [
-            "runs",
-            "providerThreads",
-            "providerTurns",
-            "runtimeRequests",
-          ])
+          .getThreadRecords(
+            seat.threadId,
+            ["runs", "providerThreads", "providerTurns", "runtimeRequests"],
+            seatStatusFilter,
+          )
           .pipe(Effect.orElseSucceed(() => null)),
         resolveProjectTitle(seat.targetProjectId),
         store.countUnreadForSeat({ roomId: room.id, seat }),
@@ -2174,12 +2174,11 @@ export const layer: Layer.Layer<
           continue;
         }
         const records = yield* threads
-          .getThreadRecords(seat.threadId, [
-            "runs",
-            "providerThreads",
-            "providerTurns",
-            "runtimeRequests",
-          ])
+          .getThreadRecords(
+            seat.threadId,
+            ["runs", "providerThreads", "providerTurns", "runtimeRequests"],
+            seatStatusFilter,
+          )
           .pipe(Effect.orElseSucceed(() => null));
         if (records === null) {
           seatSummaries.push({
@@ -4872,12 +4871,10 @@ export const layer: Layer.Layer<
         return false;
       }
       const records = yield* threads
-        .getThreadRecords(input.seat.threadId, [
-          "runs",
-          "providerThreads",
-          "turnItems",
-          "runtimeRequests",
-        ])
+        .getThreadRecords(input.seat.threadId, ["runs", "providerThreads", "turnItems"], {
+          // Background work from an older run can still hold completion.
+          turnItemStatuses: ["pending", "running", "waiting"],
+        })
         .pipe(Effect.orElseSucceed(() => null));
       if (records === null) return false;
 
@@ -4889,16 +4886,44 @@ export const layer: Layer.Layer<
       const unsettled = yield* store
         .listUnsettledDispatchesForSeat({ roomId: input.room.id, seatId: input.seat.seatId })
         .pipe(Effect.orElseSucceed(() => []));
+      const sortedRuns = [...records.runs]
+        .filter((r) => r.status !== "rolled_back")
+        .toSorted((a, b) => a.ordinal - b.ordinal);
+      const targetRun =
+        input.explicitRunId !== undefined
+          ? records.runs.find((r) => r.id === input.explicitRunId)
+          : sortedRuns.at(-1);
+      // Only read settled output for the target and outstanding reports, never the
+      // entire history. Recheck the status in the same snapshot as the summary items.
+      const summaryIds = new Set(unsettled.map((d) => d.runId).filter((id) => id !== null));
+      if (targetRun && (!hasActiveRun || input.explicitRunId !== undefined)) {
+        summaryIds.add(targetRun.id);
+      }
+      const runIds = records.runs
+        .filter(
+          (run) =>
+            summaryIds.has(run.id) &&
+            (run.status === "completed" || run.status === "failed" || run.status === "interrupted"),
+        )
+        .map((run) => run.id);
+      if (runIds.length === 0) return false;
+      const summaries = yield* threads
+        .getThreadRecords(input.seat.threadId, ["runs", "turnItems"], {
+          runIds,
+          turnItemRunIds: runIds,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (!summaries) return false;
       for (const disp of unsettled) {
         if (disp.runId === null) continue;
-        const dispRun = records.runs.find((r) => r.id === disp.runId);
+        const dispRun = summaries.runs.find((r) => r.id === disp.runId);
         if (
           dispRun !== undefined &&
           (dispRun.status === "completed" ||
             dispRun.status === "failed" ||
             dispRun.status === "interrupted")
         ) {
-          const dispItems = records.turnItems.filter((item) => item.runId === dispRun.id);
+          const dispItems = summaries.turnItems.filter((item) => item.runId === dispRun.id);
           const dispSummary = formatTurnCompleteSummary({
             status: dispRun.status,
             turnItems: dispItems,
@@ -4919,14 +4944,11 @@ export const layer: Layer.Layer<
         return anyFallbackSent;
       }
 
-      const sortedRuns = [...records.runs]
-        .filter((r) => r.status !== "rolled_back")
-        .toSorted((a, b) => a.ordinal - b.ordinal);
-      const targetRun =
-        input.explicitRunId !== undefined
-          ? records.runs.find((r) => r.id === input.explicitRunId)
-          : sortedRuns.at(-1);
-      if (targetRun === undefined) return anyFallbackSent;
+      if (
+        !targetRun ||
+        !summaries.runs.some((r) => r.id === targetRun.id && r.status === targetRun.status)
+      )
+        return anyFallbackSent;
 
       // Only project runs that are still in a valid terminal state (not rolled back / cancelled).
       if (
@@ -4972,7 +4994,7 @@ export const layer: Layer.Layer<
         return anyFallbackSent;
       }
 
-      const runItems = records.turnItems.filter((item) => item.runId === targetRun.id);
+      const runItems = summaries.turnItems.filter((item) => item.runId === targetRun.id);
       const text = formatTurnCompleteSummary({ status: targetRun.status, turnItems: runItems });
 
       // NEVER advance the authoring seat's cursor here; keep mid-run incoming messages visible.
@@ -5179,7 +5201,10 @@ export const layer: Layer.Layer<
                   continue;
                 }
                 const dispRecords = yield* threads
-                  .getThreadRecords(dispSeat.threadId, ["runs", "turnItems"])
+                  .getThreadRecords(dispSeat.threadId, ["runs", "turnItems"], {
+                    runIds: [disp.runId],
+                    turnItemRunIds: [disp.runId],
+                  })
                   .pipe(Effect.orElseSucceed(() => null));
                 const dispRun = dispRecords?.runs.find((r) => r.id === disp.runId);
                 if (

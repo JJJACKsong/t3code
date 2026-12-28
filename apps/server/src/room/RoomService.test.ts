@@ -860,16 +860,33 @@ it.effect(
                 },
               } as never),
               Layer.succeed(ThreadManagement.ThreadManagementService, {
-                getThreadRecords: (id: ThreadId) =>
-                  Effect.succeed(
-                    threadRecords.get(id) ?? {
-                      thread: makeThread(id, "approval-required", "plan"),
-                      runs: [],
-                      providerThreads: [],
-                      turnItems: [],
-                      runtimeRequests: [],
-                    },
-                  ),
+                getThreadRecords: (
+                  id: ThreadId,
+                  fields: readonly string[],
+                  filter?: {
+                    turnItemRunIds?: readonly RunId[];
+                    turnItemStatuses?: readonly string[];
+                  },
+                ) => {
+                  const rec = threadRecords.get(id) ?? {
+                    thread: makeThread(id, "approval-required", "plan"),
+                    runs: [],
+                    providerThreads: [],
+                    turnItems: [],
+                    runtimeRequests: [],
+                  };
+                  if (!fields.includes("turnItems")) return Effect.succeed(rec);
+                  const { turnItemRunIds, turnItemStatuses } = filter ?? {};
+                  expect(turnItemRunIds ?? turnItemStatuses).toBeDefined();
+                  return Effect.succeed({
+                    ...rec,
+                    turnItems: rec.turnItems.filter(
+                      (item: { runId: RunId; status: string }) =>
+                        (!turnItemRunIds || turnItemRunIds.includes(item.runId)) &&
+                        (!turnItemStatuses || turnItemStatuses.includes(item.status)),
+                    ),
+                  });
+                },
                 getThreadShell: (id: ThreadId) =>
                   Effect.succeed(threadRecords.get(id)?.thread ?? null),
                 sendToThread: (input: any) =>
@@ -1010,6 +1027,30 @@ it.effect(
           // Clear background work and emit unblocking provider-thread.updated after join boundary.
           const advisorRecord = threadRecords.get(advisorThread)!;
           advisorRecord.providerThreads = [{ id: "pt:adv", pendingBackgroundTasks: [] }];
+          // The provider is clear, but an older run still owns a live subagent.
+          const earlier = {
+            id: "ti:earlier",
+            runId: RunId.make("run:older"),
+            type: "subagent",
+            status: "running",
+          };
+          advisorRecord.turnItems.push(earlier);
+          const pendingDone = yield* Deferred.make<void>();
+          const pendingSeq = (advisorAfter.joinedEventSequence ?? 0) + 4;
+          observerMilestone = { target: pendingSeq, done: pendingDone };
+          yield* PubSub.publish(eventPubSub, {
+            sequence: pendingSeq,
+            event: {
+              type: "run.updated",
+              threadId: advisorThread,
+              payload: { id: runBgId, ordinal: 1, status: "completed" },
+            },
+          });
+          yield* Deferred.await(pendingDone);
+          expect(
+            (yield* store.listEntries({ roomId })).some((e) => e.kind === "turn_summary"),
+          ).toBe(false);
+          earlier.status = "completed";
           const unblockSeq = (advisorAfter.joinedEventSequence ?? 0) + 5;
           const unblockDone = yield* Deferred.make<void>();
           observerMilestone = { target: unblockSeq, done: unblockDone };
