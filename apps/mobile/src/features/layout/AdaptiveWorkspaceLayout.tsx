@@ -6,6 +6,7 @@ import {
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
+import { useAndroidPhone } from "./useAndroidPhone";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AdaptiveWorkspaceContext,
@@ -299,6 +300,7 @@ function AdaptiveWorkspaceLayoutContent(
   );
   // Settings and Usage occupy the workspace rather than a list/detail pair.
   const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
+  const phone = useAndroidPhone();
   const safeAreaInsets = useSafeAreaInsets();
   const workspacePage =
     Platform.OS === "android" && (androidSettingsOpen || selectedTabUsesColumns === false);
@@ -616,7 +618,7 @@ function AdaptiveWorkspaceLayoutContent(
 
   const projects = useProjects();
   const compactAndroidSettings =
-    Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
+    Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView && !phone;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = () => {
     const state = rootStackState(navigation);
@@ -669,6 +671,7 @@ function AdaptiveWorkspaceLayoutContent(
           )
         : undefined,
       lastProject: saved?.lastThreadProject,
+      onlyOn: phone ? listEnvironmentId : null,
       onReadyMachine: readNewThreadProject,
     });
     // Without a project the draft would only push the picker over itself a frame later; open it directly.

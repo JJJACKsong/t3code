@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -25,28 +25,8 @@ import { environmentPresentations } from "../../state/presentation";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
-import { environmentStatusText } from "./environmentStatusText";
-import type { MessageResolver } from "../../i18n/messages";
-
-function connectionStatusLabel(
-  environment: ConnectedEnvironmentSummary,
-  resolve: MessageResolver,
-): string | null {
-  if (!environment.isEnabled && environment.connectionState !== "unsupported") {
-    return resolve(msg({ context: "environment is switched off" })`Off`);
-  }
-  return environmentStatusText(
-    {
-      phase: environment.connectionState,
-      error: environment.connectionError,
-      ...(environment.i18nConnectionError === undefined
-        ? {}
-        : { i18nError: environment.i18nConnectionError }),
-      traceId: environment.connectionErrorTraceId,
-    },
-    resolve,
-  );
-}
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { connectionStatusLabel } from "./environmentStatusText";
 
 export function ConnectionEnvironmentRow(props: {
   readonly environment: ConnectedEnvironmentSummary;
@@ -65,6 +45,7 @@ export function ConnectionEnvironmentRow(props: {
   ) => Promise<AtomCommandResult<unknown, unknown>>;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const m = useMessages();
   const [localUrl, setLocalUrl] = useState(props.environment.displayUrl);
   const url = props.draftUrl ?? localUrl;
@@ -200,6 +181,7 @@ export function ConnectionEnvironmentRow(props: {
             onPress={() =>
               props.onSetPinned?.(props.environment.environmentId, !props.environment.isPinned)
             }
+            hitSlop={7}
             className="min-h-10 min-w-10 items-center justify-center rounded-xl active:opacity-65"
           >
             <SymbolView
@@ -223,6 +205,7 @@ export function ConnectionEnvironmentRow(props: {
         />
         {!props.opensDetails ? (
           <Pressable
+            hitSlop={2}
             accessible={false}
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
@@ -286,14 +269,14 @@ export function ConnectionEnvironmentRow(props: {
                 </View>
               )}
               <IconButton
-                accessibilityLabel={gt`Reconnect environment`}
+                accessibilityLabel={phone ? gt`Reconnect machine` : gt`Reconnect environment`}
                 icon="arrow.clockwise"
                 variant="tonal"
                 disabled={!enabled}
                 onPress={() => props.onReconnect(props.environment.environmentId)}
               />
               <IconButton
-                accessibilityLabel={gt`Remove environment`}
+                accessibilityLabel={phone ? gt`Remove machine` : gt`Remove environment`}
                 icon="trash"
                 variant="danger"
                 onPress={() => props.onRemove(props.environment.environmentId)}
@@ -303,6 +286,7 @@ export function ConnectionEnvironmentRow(props: {
             <View className="flex-row justify-end gap-2">
               {props.environment.isRelayManaged ? null : (
                 <Pressable
+                  hitSlop={3}
                   className="min-h-[42px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3.5 py-2.5 active:opacity-70"
                   onPress={handleSave}
                 >
@@ -319,6 +303,7 @@ export function ConnectionEnvironmentRow(props: {
               )}
 
               <Pressable
+                hitSlop={3}
                 accessibilityRole="button"
                 accessibilityLabel={gt`Reconnect environment`}
                 accessibilityState={{ disabled: !enabled }}
@@ -335,6 +320,7 @@ export function ConnectionEnvironmentRow(props: {
               </Pressable>
 
               <Pressable
+                hitSlop={3}
                 accessibilityRole="button"
                 accessibilityLabel={gt`Remove environment`}
                 className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-danger-border bg-danger active:opacity-70"

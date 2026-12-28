@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { TextInputWrapper } from "expo-paste-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -46,6 +47,7 @@ type ReviewCommentComposerSheetProps = StaticScreenProps<{
 export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProps) {
   const m = useMessages();
   const navigation = useNavigation();
+  const phone = useAndroidPhone();
   const gt = useGT();
   const { width } = useWindowDimensions();
   const { themeAppearance: selectedTheme } = useAppearancePreferences();
@@ -243,7 +245,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
           <View className="min-h-0 flex-1 gap-4">
             <View className="gap-1 px-1">
               <Text className="text-2xs font-t3-bold text-foreground-muted">
-                {selectionLabel.toUpperCase()}
+                {phone ? selectionLabel : selectionLabel.toUpperCase()}
               </Text>
               <Text
                 className="font-mono text-xs leading-snug text-foreground-muted"

@@ -143,6 +143,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
         <View className="flex-row flex-wrap">
           {ProjectIconColor.literals.map((color) => (
             <Pressable
+              hitSlop={2}
               key={color}
               accessibilityRole="button"
               accessibilityLabel={m(groupIconColorLabels[color])}
@@ -175,6 +176,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
           ) : null}
           {names.map((name) => (
             <Pressable
+              hitSlop={2}
               key={name}
               accessibilityRole="button"
               accessibilityLabel={name}

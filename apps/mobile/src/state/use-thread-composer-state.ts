@@ -7,6 +7,7 @@ import {
   CommandId,
   MessageId,
   type EnvironmentId,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
@@ -152,6 +153,7 @@ import {
   useThreadStructureValue,
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
+import { queueThreadCommand } from "./queue-thread-command";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
@@ -256,13 +258,16 @@ export function appendReviewCommentToDraft(
 }
 
 /** Resolve per call so callbacks created before editing still target the current draft. */
-function activeComposerDraftKey(thread: {
-  readonly environmentId: EnvironmentId;
-  readonly id: ThreadId;
-}): string {
+function activeComposerDraftKey(
+  thread: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+  },
+  askDraftKey: string | null | undefined,
+): string {
   const threadKey = scopedThreadKey(thread.environmentId, thread.id);
   const edit = getQueuedRunEdit(threadKey);
-  return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+  return edit === null ? (askDraftKey ?? threadKey) : queuedEditDraftKey(threadKey, edit.runId);
 }
 
 export function useThreadDraftForThread(input: {
@@ -283,6 +288,8 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState(input: {
+  /** The draft of the request the message box answers, in place of the thread's own. */
+  readonly askDraftKey?: string | null;
   readonly workspaceMissing?: boolean;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
@@ -377,13 +384,16 @@ export function useThreadComposerState(input: {
       : environmentThreadDetails.queueWorkflowAtom(selectedThreadDetailRef),
   );
   const queuedRunEdit = useQueuedRunEdit(selectedThreadKey);
+  const askDraftKey = input.askDraftKey ?? selectedThreadKey;
   const composerDraftKey =
     selectedThreadKey === null
       ? null
       : queuedRunEdit === null
-        ? selectedThreadKey
+        ? askDraftKey
         : queuedEditDraftKey(selectedThreadKey, queuedRunEdit.runId);
-  const selectedDraft = useComposerDraftSettings(composerDraftKey);
+  // An answer goes out under the settings of its conversation.
+  const settingsDraftKey = queuedRunEdit === null ? selectedThreadKey : composerDraftKey;
+  const selectedDraft = useComposerDraftSettings(settingsDraftKey);
   const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
@@ -468,10 +478,25 @@ export function useThreadComposerState(input: {
     [activeRunId],
   );
   const stopRequested = useThreadStructureValue(
-    steerAwaitsStop ? selectedThreadDetailRef : null,
+    steerAwaitsStop || queueWorkflow?.canRestart === true ? selectedThreadDetailRef : null,
     selectStopRequested,
   );
   const canSteerActiveTurn = steerAwaitsStop && !stopRequested;
+  const sameProvider = queueWorkflow?.activeRun?.providerInstanceId === modelSelection?.instanceId;
+  /** What the running turn takes under the provider now picked; null while it takes nothing. */
+  const runningTurnTakes =
+    queueWorkflow == null ||
+    queueWorkflow.activeRun === null ||
+    compactionBlocksSteer ||
+    stopRequested ||
+    freshContext
+      ? null
+      : {
+          runId: queueWorkflow.activeRun.id,
+          live: sameProvider ? queueWorkflow.takesLive : ("nothing" as const),
+          liveStopsTools: queueWorkflow.liveMessageStopsTools,
+          restart: queueWorkflow.canRestart,
+        };
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;
@@ -719,6 +744,7 @@ export function useThreadComposerState(input: {
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
+    intoRunId?: RunId,
   ) => {
     if (
       selectedThreadShell &&
@@ -979,9 +1005,11 @@ export function useThreadComposerState(input: {
     // An approval redirect must steer the waiting turn instead of queueing behind it.
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
     const followUpAction = resolveComposerDispatchMode({
-      running: activeThreadBusy && canSteerActiveTurn,
-      alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
-      activeTurnDefault,
+      running:
+        followUpOverride === "queue" ||
+        (activeThreadBusy && (canSteerActiveTurn || followUpOverride === "restart")),
+      alternateModifier: false,
+      activeTurnDefault: followUpOverride ?? activeTurnDefault,
     });
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
@@ -1023,6 +1051,10 @@ export function useThreadComposerState(input: {
         : followUpDispatchMode === null
           ? {}
           : { dispatchMode: followUpDispatchMode }),
+      ...(intoRunId !== undefined &&
+      (followUpDispatchMode === "steer" || followUpDispatchMode === "restart")
+        ? { intoRunId }
+        : {}),
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
@@ -1082,58 +1114,23 @@ export function useThreadComposerState(input: {
     return null;
   })();
 
-  /** Queues a standalone text command such as `/goal clear` and leaves the composer draft alone. */
-  const onSendCommand = async (text: string) => {
-    if (
-      input.workspaceMissing ||
-      !selectedThreadShell ||
-      selectedThreadCreation !== null ||
-      (selectedEnvironmentRuntime?.connectionState === "connected" &&
-        !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope))
-    ) {
-      return null;
-    }
-    const thread = selectedThreadShell;
-    // Goal commands belong to the thread itself, not the model or modes picked in the draft.
-    const serverConfig = selectedEnvironmentRuntime?.serverConfig;
-    const modelSelection = resolveThreadModelSelection(serverConfig, thread);
-    if (
-      selectedEnvironmentRuntime?.connectionState === "connected" &&
-      isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId)
-    ) {
-      const { title, detail } = describeUnavailableModelSelection(
-        serverConfig,
-        modelSelection,
-        thread.projectId,
-        resolve,
-      );
-      Dialog.alert(title, detail);
-      return null;
-    }
-    const metadata = makeQueuedMessageMetadata();
-    const messageId = MessageId.make(metadata.messageId);
-    await enqueueThreadOutboxMessage({
-      environmentId: thread.environmentId,
-      threadId: thread.id,
-      messageId,
-      commandId: CommandId.make(metadata.commandId),
-      text,
-      restoreToDraft: false,
-      attachments: [],
-      modelSelection,
-      runtimeMode: thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-      createdAt: metadata.createdAt,
-    });
-    return messageId;
-  };
+  const onSendCommand = async (text: string) =>
+    input.workspaceMissing || !selectedThreadShell || selectedThreadCreation !== null
+      ? null
+      : queueThreadCommand({
+          thread: selectedThreadShell,
+          serverConfig: selectedEnvironmentRuntime?.serverConfig,
+          connected: selectedEnvironmentRuntime?.connectionState === "connected",
+          text,
+          resolve,
+        });
 
   const onChangeDraftMessage = (value: string) => {
     if (!selectedThreadShell) {
       return;
     }
 
-    const threadKey = activeComposerDraftKey(selectedThreadShell);
+    const threadKey = activeComposerDraftKey(selectedThreadShell, input.askDraftKey);
     setComposerDraftText(threadKey, value);
   };
 
@@ -1144,9 +1141,12 @@ export function useThreadComposerState(input: {
     onNativePasteText,
     onAttachPreviewFile,
   } = useComposerAttachmentActions({
-    draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
+    draftKey: selectedThreadShell
+      ? activeComposerDraftKey(selectedThreadShell, input.askDraftKey)
+      : null,
     serverConfig: selectedEnvironmentRuntime?.serverConfig,
     queuedEditThreadKey: queuedRunEdit === null ? null : selectedThreadKey,
+    plainText: queuedRunEdit === null && input.askDraftKey != null,
   });
 
   const onRemoveDraftImage = (imageId: string) => {
@@ -1154,7 +1154,7 @@ export function useThreadComposerState(input: {
       return;
     }
 
-    const threadKey = activeComposerDraftKey(selectedThreadShell);
+    const threadKey = activeComposerDraftKey(selectedThreadShell, input.askDraftKey);
     removeComposerDraftAttachment(threadKey, imageId);
   };
 
@@ -1187,8 +1187,10 @@ export function useThreadComposerState(input: {
             toggleKeepFullHistory: () => setKeepFullHistory(selectedThreadKey, !keepFullHistory),
           },
     composerDraftKey,
+    settingsDraftKey,
     followUpBehavior,
     canSteerActiveTurn,
+    runningTurnTakes,
     queueHeld,
     resumableRunId,
     canResume,

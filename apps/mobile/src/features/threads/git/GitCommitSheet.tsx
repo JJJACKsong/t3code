@@ -1,3 +1,4 @@
+import { splitFilePath } from "@t3tools/client-runtime/project-content-search";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { FitSheet } from "../../../components/ui/FitSheet";
@@ -292,9 +293,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         ) : (
           allFiles.map((file) => {
             const included = !excludedFiles.has(file.path);
-            const slash = file.path.lastIndexOf("/");
-            const name = file.path.slice(slash + 1);
-            const directory = slash >= 0 ? file.path.slice(0, slash) : null;
+            const { name, directory } = splitFilePath(file.path);
             return (
               <Pressable
                 key={file.path}

@@ -1,3 +1,5 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { StateShape } from "../../components/phone/StateShape";
 import { SheetCloseButton } from "../../components/ui/SheetHeader";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -102,6 +104,7 @@ export function DevicePreviewScreen({
   const [selectedKey, setSelectedKey] = useState<string | null>(initialDeviceKey ?? null);
   const [inputConnected, setInputConnected] = useState(false);
   const gt = useGT();
+  const phone = useAndroidPhone();
   const [streamAttempt, setStreamAttempt] = useState(0);
   const [shuttingDown, setShuttingDown] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -306,6 +309,7 @@ export function DevicePreviewScreen({
         <View className="flex-1 items-center justify-center gap-4 px-6">
           {state.error ? (
             <>
+              {phone ? <StateShape size={84} error /> : null}
               <AppText selectable className="text-center text-sm text-foreground-muted">
                 {state.error}
               </AppText>
@@ -318,54 +322,65 @@ export function DevicePreviewScreen({
           ) : null}
         </View>
       )}
-      {embedded ? null : controlsVisible ? (
-        <Animated.View
-          entering={OVERLAY_ENTERING}
-          exiting={OVERLAY_EXITING}
-          pointerEvents="box-none"
-          className="absolute inset-0"
-        >
-          {inputConnected ? (
-            <Pressable
-              accessibilityLabel={gt`Hide device controls`}
-              className="absolute inset-0 bg-black/30"
-              onPress={() => setControlsVisible(false)}
-            />
-          ) : null}
-          <View className="px-3" style={{ paddingTop: Math.max(insets.top, 12) }}>
-            <GlassSurface className="flex-row items-center gap-1 p-1">
-              <SheetCloseButton accessibilityLabel={gt`Close device preview`} onClose={onClose} />
-              <AppText numberOfLines={1} className="flex-1 text-center font-t3-medium text-base">
-                {preview?.name ?? gt({ context: "screen title" })`Devices`}
-              </AppText>
-              <ControlPill
-                accessibilityLabel={gt({ context: "device home button" })`Home`}
-                icon="house"
-                disabled={!inputConnected}
-                onPress={pressHome}
+      {embedded ? null : (
+        <>
+          {controlsVisible && inputConnected ? (
+            <Animated.View
+              entering={OVERLAY_ENTERING}
+              exiting={OVERLAY_EXITING}
+              className="absolute inset-0"
+            >
+              <Pressable
+                accessibilityLabel={gt`Hide device controls`}
+                className="flex-1 bg-black/30"
+                onPress={() => setControlsVisible(false)}
               />
-              <DeviceOptionsMenu items={menuItems} />
-            </GlassSurface>
-          </View>
-        </Animated.View>
-      ) : (
-        <View
-          pointerEvents="box-none"
-          className="absolute self-center"
-          style={{
-            top: Math.max(insets.top, 12),
-            transform: [{ translateX: (handleBounds.left - handleBounds.right) / 2 }],
-          }}
-        >
-          <GlassSurface className="flex-row items-center gap-1 p-1">
-            <SheetCloseButton accessibilityLabel={gt`Close device preview`} onClose={onClose} />
-            <ControlPill
-              accessibilityLabel={gt`Show device controls`}
-              icon="chevron.down"
-              onPress={() => setControlsVisible(true)}
-            />
-          </GlassSurface>
-        </View>
+            </Animated.View>
+          ) : null}
+          {controlsVisible ? (
+            <Animated.View
+              key="expanded-controls"
+              entering={OVERLAY_ENTERING}
+              pointerEvents="box-none"
+              className="absolute inset-x-0 top-0 px-3"
+              style={{ paddingTop: Math.max(insets.top, 12) }}
+            >
+              <GlassSurface className="flex-row items-center gap-1 p-1">
+                <SheetCloseButton accessibilityLabel={gt`Close device preview`} onClose={onClose} />
+                <AppText numberOfLines={1} className="flex-1 text-center font-t3-medium text-base">
+                  {preview?.name ?? gt({ context: "screen title" })`Devices`}
+                </AppText>
+                <ControlPill
+                  accessibilityLabel={gt({ context: "device home button" })`Home`}
+                  icon="house"
+                  disabled={!inputConnected}
+                  onPress={pressHome}
+                />
+                <DeviceOptionsMenu items={menuItems} />
+              </GlassSurface>
+            </Animated.View>
+          ) : (
+            <Animated.View
+              key="compact-controls"
+              entering={OVERLAY_ENTERING}
+              pointerEvents="box-none"
+              className="absolute self-center"
+              style={{
+                top: Math.max(insets.top, 12),
+                transform: [{ translateX: (handleBounds.left - handleBounds.right) / 2 }],
+              }}
+            >
+              <GlassSurface className="flex-row items-center gap-1 p-1">
+                <SheetCloseButton accessibilityLabel={gt`Close device preview`} onClose={onClose} />
+                <ControlPill
+                  accessibilityLabel={gt`Show device controls`}
+                  icon="chevron.down"
+                  onPress={() => setControlsVisible(true)}
+                />
+              </GlassSurface>
+            </Animated.View>
+          )}
+        </>
       )}
     </View>
   );
@@ -402,6 +417,7 @@ function OpenDevicePreview({
   const { session } = preview;
   const { themeVariables } = useAppearancePreferences();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const [viewer] = useState(uuidv4);
   const { access, error, refresh } = useDeviceHubAccess(environmentId, session.hostId, viewer);
   const onUnauthorized = async () => refresh();
@@ -427,6 +443,7 @@ function OpenDevicePreview({
     <View className="flex-1 items-center justify-center gap-4 px-6">
       {error ? (
         <>
+          {phone ? <StateShape size={84} error /> : null}
           <AppText selectable className="text-center text-sm text-foreground-muted">
             {error}
           </AppText>

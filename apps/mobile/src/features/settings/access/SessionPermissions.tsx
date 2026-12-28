@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { ListRows } from "../../../components/ui/ListSection";
 import { sessionGrantsScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -31,7 +32,7 @@ export function SessionPermissions({
   const failed = sessionResult._tag === "Failure";
   const [open, setOpen] = useState(false);
   return (
-    <>
+    <ListRows>
       <ListActionRow
         icon="checkmark.circle"
         label={gt`Your permissions`}
@@ -73,6 +74,6 @@ export function SessionPermissions({
           )}
         </View>
       ) : null}
-    </>
+    </ListRows>
   );
 }

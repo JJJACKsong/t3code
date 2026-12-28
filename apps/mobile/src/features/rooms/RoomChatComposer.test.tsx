@@ -9,13 +9,14 @@ import {
   type ProjectRoomSeatView,
   type ProjectRoomSnapshot,
 } from "@t3tools/contracts/room";
-import { act, useImperativeHandle, type ReactNode } from "react";
+import { act, useEffect, useImperativeHandle, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { ComposerEditorProps } from "../../native/T3ComposerEditor.types";
 
 const native = vi.hoisted(() => ({
+  mounts: 0,
   props: null as ComposerEditorProps | null,
   flush: async () => true,
 }));
@@ -26,6 +27,7 @@ const send = vi.hoisted(() => vi.fn());
 vi.mock("../../native/T3ComposerEditor", () => ({
   ComposerEditor: (props: ComposerEditorProps) => {
     native.props = props;
+    useState(() => (native.mounts += 1));
     useImperativeHandle(props.ref, () => ({
       focus: () => {},
       blur: () => {},
@@ -69,7 +71,8 @@ vi.mock("expo-file-system", () => ({
   Paths: { document: { uri: "file:///documents" } },
 }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+const confirm = vi.hoisted(() => vi.fn());
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn(), confirm }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: slot }));
 vi.mock("../../components/ui/Sheet", () => ({ Sheet: slot }));
 vi.mock("../../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
@@ -90,7 +93,131 @@ vi.mock("../threads/ComposerAttachmentButton", () => ({ ComposerAttachmentButton
 vi.mock("../settings/appearance/useScaledTextRole", () => ({
   useComposerTextRole: () => ({ fontSize: 16, lineHeight: 24 }),
 }));
-vi.mock("./RoomSeats", () => ({ SeatIdentity: () => null }));
+vi.mock("./RoomSeats", () => ({
+  SeatIdentity: () => null,
+  useAddSeat: (props: { close: () => void }) => {
+    addSeatClose.current = props.close;
+    return {
+      query: "",
+      search: () => {},
+      rows: [],
+      showMore: null,
+      disabled: false,
+      choose: () => {},
+    };
+  },
+  useSeatWords: () => ({ status: () => "", place: () => "" }),
+}));
+const stopAll = vi.hoisted(() => vi.fn());
+const handOff = vi.hoisted(() => vi.fn(async () => true));
+const roomActionsMounts = vi.hoisted(() => ({ count: 0 }));
+const addSeatClose = vi.hoisted(() => ({ current: undefined as undefined | (() => void) }));
+const summaryCards = vi.hoisted((): Array<object> => []);
+vi.mock("./useRoomActions", () => ({
+  useRoomActions: () => {
+    useState(() => (roomActionsMounts.count += 1));
+    return { busy: false, isPaused: false, summaryCards, stopAll, handOff };
+  },
+}));
+vi.mock("../../native/SelectableMarkdownText", () => ({
+  SelectableMarkdownText: (props: { markdown: string }) => <article>{props.markdown}</article>,
+}));
+vi.mock("../files/FileMarkdownPreview", () => ({ useMarkdownPreviewStyles: () => ({}) }));
+vi.mock("./RoomInboxSheet", () => ({ formatEntryKindLabel: () => "" }));
+vi.mock("../../components/phone/BoxFooting", () => ({ MESSAGE_BOX_RADIUS: 30 }));
+const sheetControl = vi.hoisted(() => ({
+  onClosed: undefined as undefined | (() => void),
+  onBack: undefined as undefined | (() => void),
+  lastEntering: undefined as unknown,
+  reduceMotion: false,
+  immediateClose: false,
+}));
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: (props: { entering?: unknown; children?: ReactNode }) => {
+      sheetControl.lastEntering = props.entering;
+      return props.children;
+    },
+  },
+}));
+vi.mock("../../components/phone/motion", () => ({
+  slideIn: (direction: 1 | -1) => ({ direction }),
+  useEntering: (entering?: unknown) => (sheetControl.reduceMotion ? undefined : entering),
+}));
+vi.mock("../../components/phone/PhoneSheetWindow", () => ({
+  PhoneSheetWindow: (props: {
+    open: boolean;
+    children?: ReactNode;
+    onClosed?: () => void;
+    onBack?: () => void;
+  }) => {
+    sheetControl.onClosed = props.onClosed;
+    sheetControl.onBack = props.onBack;
+    // Matches PhoneSheet's passive useEffect closing synchronously under reduceMotion (via useEffectEvent).
+    useEffect(() => {
+      if (!props.open && sheetControl.immediateClose) {
+        sheetControl.onClosed?.();
+      }
+    }, [props.open]);
+    return props.children;
+  },
+}));
+vi.mock("../../components/phone/PhoneButton", () => ({ PhoneButton: () => null }));
+vi.mock("../../components/phone/PhoneText", () => ({ PhoneText: slot }));
+vi.mock("../../components/phone/PhoneTextArea", () => ({
+  PhoneTextArea: (props: { value: string; onChangeText: (text: string) => void }) => (
+    <textarea value={props.value} onChange={(event) => props.onChangeText(event.target.value)} />
+  ),
+}));
+vi.mock("../../components/phone/SheetAction", () => ({
+  SheetAction: (props: { label: string; disabled?: boolean; onPress: () => void }) => (
+    <button disabled={props.disabled} onClick={props.onPress}>
+      {props.label}
+    </button>
+  ),
+  SheetTitle: slot,
+}));
+vi.mock("../../components/ui/SearchField", () => ({ SearchField: () => null }));
+vi.mock("../../components/phone/SheetList", () => ({
+  SheetScroll: slot,
+  SheetList: (props: {
+    rows: ReadonlyArray<{ key: string; title: string; disabled?: boolean; onPress: () => void }>;
+  }) =>
+    props.rows.map((row) => (
+      <button key={row.key} disabled={row.disabled} onClick={row.onPress}>
+        {row.title}
+      </button>
+    )),
+}));
+vi.mock("./phone/RoomComposerParts", () => ({
+  MessageSheet: () => null,
+  RecipientSheet: () => null,
+  RoomComposerLine: (props: { recipient: string }) => <output>{props.recipient}</output>,
+  MentionChips: (props: {
+    seats: ReadonlyArray<ProjectRoomSeatView>;
+    onChoose: (seat: ProjectRoomSeatView) => void;
+  }) =>
+    props.seats.map((seat) => (
+      <button key={seat.seatId} onClick={() => props.onChoose(seat)}>
+        {`@${seat.name}`}
+      </button>
+    )),
+  RoomReplyLine: () => null,
+}));
+vi.mock("../../components/phone/phoneTheme", () => ({ usePhoneColors: () => ({}) }));
+vi.mock("../../components/phone/PhoneComposerAction", () => ({
+  PhoneComposerAction: (props: {
+    accessibilityLabel: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button disabled={props.disabled} onClick={props.onPress}>
+      {props.accessibilityLabel}
+    </button>
+  ),
+}));
+const fold = vi.hoisted(() => ({ phone: false }));
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => fold.phone }));
 vi.mock("../../lib/composerImages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/composerImages")>()),
   convertPastedImagesToAttachments: convertImages,
@@ -114,7 +241,11 @@ vi.mock("../../state/server", async () => {
   const environment = { capabilities: { fileAttachments: { maxUploadBytes: 50_000_000 } } };
   return { environmentServerConfigsAtom: Atom.make(new Map([["env", { environment }]])) };
 });
-vi.mock("../../state/rooms", () => ({ roomsEnvironment: { sendSeat: {} } }));
+vi.mock("../../state/rooms", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const permissionAtom = () => Atom.make(true);
+  return { roomsEnvironment: { sendSeat: {}, addSeat: { permissionAtom } } };
+});
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => send }));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => Symbol("rpc-command"),
@@ -129,8 +260,10 @@ import {
   getComposerDraftSnapshot,
   setComposerDraftAttachmentUpload,
   setComposerDraftText,
+  setRoomSelection,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
+import { RoomMoreSheet } from "./phone/RoomMoreSheet";
 import { RoomChatComposer } from "./RoomChatComposer";
 
 const host = EnvironmentId.make("env");
@@ -189,33 +322,40 @@ const detail: ProjectRoomSnapshot = {
 };
 const key = roomChatKey(host, roomId);
 
-async function renderComposer() {
+async function renderComposer(room = detail, status?: ReactNode) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await waitForComposerDraftsLoaded();
   native.flush = async () => true;
   send.mockReset();
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () =>
-    root.render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <RoomChatComposer
-          preview={() => {}}
-          host={host}
-          detail={detail}
-          enabled
-          picker={false}
-          setPicker={() => {}}
-          item={null}
-          dismiss={() => {}}
-          process={() => {}}
-          outgoing={() => {}}
-        />
-      </RegistryContext.Provider>,
-    ),
-  );
+  const draw = () =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <RoomChatComposer
+            preview={() => {}}
+            host={host}
+            detail={room}
+            status={status}
+            enabled
+            picker={false}
+            setPicker={() => {}}
+            item={null}
+            dismiss={() => {}}
+            process={() => {}}
+            outgoing={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  await draw();
   return {
+    draw,
     sendButton: () => container.querySelector("button")!,
+    button: (label: string) =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === label),
+    recipient: () => container.querySelector("output")!.textContent,
     [Symbol.asyncDispose]: async () => act(() => root.unmount()),
   };
 }
@@ -314,6 +454,23 @@ it("sends the text an input method commits as Send is tapped", async () => {
   expect(getComposerDraftSnapshot(key).text).toBe("");
 });
 
+it("keeps the message box when the phone unfolds, and sends from either side", async () => {
+  fold.phone = true;
+  await using screen = await renderComposer();
+  const { mounts } = native;
+  await act(async () => native.props!.onChangeText("half a message"));
+  fold.phone = false;
+  await screen.draw();
+  expect(native.mounts).toBe(mounts);
+  fold.phone = true;
+  await screen.draw();
+  send.mockResolvedValueOnce({ _tag: "Success", value: { delivered: true } });
+  await act(async () => screen.sendButton().click());
+  fold.phone = false;
+  expect(native.mounts).toBe(mounts);
+  expect(send.mock.calls[0]![0].input.text).toBe("half a message");
+});
+
 const uploaded = (id: string): DraftComposerFileAttachment => ({
   type: "file",
   id,
@@ -378,4 +535,304 @@ it("sends once with the pasted attachment when Return is pressed during a paste"
     text: "look",
     attachments: [{ id: "uploaded-pasted" }],
   });
+});
+
+const beta: ProjectRoomSeatView = {
+  ...lead,
+  seatId: RoomSeatId.make("beta"),
+  handle: RoomHandle.make("beta"),
+  name: "Beta",
+  role: "seat",
+  threadId: ThreadId.make("beta"),
+};
+
+it("says who gets the message whatever happens, and lets a picked name change that", async () => {
+  fold.phone = true;
+  await using screen = await renderComposer({ ...detail, seats: [lead, beta] }, "Beta is working");
+  const type = (text: string) =>
+    act(async () => {
+      native.props!.onChangeText(text);
+      native.props!.onSelectionChange!({ start: text.length, end: text.length });
+    });
+  expect(screen.recipient()).toBe("Group lead");
+  await type("@be");
+  expect(screen.recipient()).toBe("Group lead");
+  await act(async () => screen.button("@Beta")!.click());
+  expect(screen.recipient()).toBe("Beta");
+  expect(getComposerDraftSnapshot(key).text).toBe("@beta ");
+  await type("@beta tell @lead ");
+  expect(screen.recipient()).toBe("Beta");
+  send.mockResolvedValueOnce({ _tag: "Success", value: { delivered: true } });
+  await act(async () => screen.button("Send")!.click());
+  fold.phone = false;
+  expect(send.mock.calls[0]![0].input).toMatchObject({ seatId: "beta", text: "@beta tell @lead" });
+});
+
+it("takes the quoted message along to a member picked by name", async () => {
+  fold.phone = true;
+  await using screen = await renderComposer({ ...detail, seats: [lead, beta] });
+  const at = { environmentId: host, threadId: lead.threadId, seatId: lead.seatId };
+  await act(async () =>
+    setRoomSelection(key, { reply: { ...at, name: "lead", quote: "The build is red" } }),
+  );
+  await act(async () => {
+    native.props!.onChangeText("@be");
+    native.props!.onSelectionChange!({ start: 3, end: 3 });
+  });
+  await act(async () => screen.button("@Beta")!.click());
+  expect(screen.recipient()).toBe("Beta");
+  send.mockResolvedValueOnce({ _tag: "Success", value: { delivered: true } });
+  await act(async () => screen.button("Send")!.click());
+  fold.phone = false;
+  expect(send.mock.calls[0]![0].input).toMatchObject({
+    seatId: "beta",
+    text: "> lead: The build is red\n\n@beta",
+  });
+});
+
+/** Everything a room offers, with a way to press its rows. */
+async function openRoomMore(
+  seats: ReadonlyArray<ProjectRoomSeatView>,
+  options?: {
+    readonly pendingRequests?: ProjectRoomSnapshot["pendingRequests"];
+    readonly handoff?: {
+      seat: ProjectRoomSeatView;
+      mode: "handoff" | "clean";
+      note: string;
+    } | null;
+    readonly onHandoff?: (
+      draft: { seat: ProjectRoomSeatView; mode: "handoff" | "clean"; note: string } | null,
+    ) => void;
+    readonly onClose?: () => void;
+    readonly onOpenThread?: (thread: { environmentId: EnvironmentId; threadId: ThreadId }) => void;
+    readonly onShowWaiting?: () => void;
+  },
+) {
+  sheetControl.onClosed = undefined;
+  sheetControl.onBack = undefined;
+  sheetControl.lastEntering = undefined;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  let state = {
+    open: true,
+    focused: true,
+    handoff: options?.handoff ?? null,
+  };
+  const draw = () =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <RoomMoreSheet
+            open={state.open}
+            focused={state.focused}
+            handoff={state.handoff}
+            onHandoff={(draft) => {
+              state = { ...state, handoff: draft };
+              options?.onHandoff?.(draft);
+            }}
+            environmentId={host}
+            detail={{ ...detail, seats, pendingRequests: options?.pendingRequests ?? [] }}
+            archivedRoom={null}
+            blocked={false}
+            onClose={() => {
+              state = { ...state, open: false };
+              options?.onClose?.();
+            }}
+            onOpenThread={options?.onOpenThread ?? (() => {})}
+            onShowWaiting={options?.onShowWaiting ?? (() => {})}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  await draw();
+  return {
+    container,
+    draw,
+    setOpen: async (open: boolean) => {
+      state = { ...state, open };
+      await draw();
+    },
+    setFocused: async (focused: boolean) => {
+      state = { ...state, focused };
+      await draw();
+    },
+    finishClose: () => act(async () => sheetControl.onClosed?.()),
+    pressBack: () => act(async () => sheetControl.onBack?.()),
+    press: (title: string) =>
+      act(async () =>
+        [...container.querySelectorAll("button")]
+          .find((item) => item.textContent === title)!
+          .click(),
+      ),
+    close: () => act(async () => root.unmount()),
+  };
+}
+
+it("can stop a room where everyone waits for the user, and says what that does", async () => {
+  const more = await openRoomMore([
+    { ...lead, state: "waiting_owner" as const, pendingRequestCount: 1 },
+  ]);
+  await more.press("Stop all work");
+  expect(stopAll).not.toHaveBeenCalled();
+  const [asked] = confirm.mock.lastCall!;
+  expect(asked.message).toMatch(/queued for them is dropped.*takes a break/);
+  asked.onConfirm();
+  expect(stopAll).toHaveBeenCalledOnce();
+  await more.close();
+});
+
+it("lists what members said without its markdown, and formats the whole of it", async () => {
+  const text = "## Build\n\nThe **tests** pass. More below.";
+  summaryCards.push({ id: "said", seq: 1, kind: "turn_summary", fromHandle: "lead", text });
+  const more = await openRoomMore([lead]);
+  await more.press("Updates & alerts");
+  await more.press("The tests pass");
+  expect(more.container.querySelector("article")?.textContent).toBe(text);
+  await more.close();
+  summaryCards.length = 0;
+});
+
+it("defers waiting jump and thread open until onClosed, and drops stale callbacks on reopen or blur", async () => {
+  const onClose = vi.fn();
+  const onOpenThread = vi.fn();
+  const onShowWaiting = vi.fn();
+  const waiting = [
+    {
+      ...lead,
+      kind: "approval" as const,
+      requestId: "req-1",
+      title: "Run tests?",
+    },
+  ];
+  const more = await openRoomMore([lead], {
+    pendingRequests: waiting,
+    onClose,
+    onOpenThread,
+    onShowWaiting,
+  });
+
+  // Waiting jump waits for onClosed.
+  await more.press("Waiting for me");
+  await more.draw();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onShowWaiting).not.toHaveBeenCalled();
+  await more.finishClose();
+  expect(onShowWaiting).toHaveBeenCalledTimes(1);
+
+  // Interrupted reopen cancels a pending thread open.
+  await more.setOpen(true);
+  await more.press("The lead's own chat");
+  await more.draw();
+  expect(onOpenThread).not.toHaveBeenCalled();
+  await more.setOpen(true);
+  await more.finishClose();
+  expect(onOpenThread).not.toHaveBeenCalled();
+
+  // Losing focus cancels a pending thread open.
+  await more.press("The lead's own chat");
+  await more.draw();
+  await more.setFocused(false);
+  await more.finishClose();
+  expect(onOpenThread).not.toHaveBeenCalled();
+
+  // Normal close while focused fires onOpenThread once onClosed runs.
+  await more.setOpen(true);
+  await more.setFocused(true);
+  await more.press("The lead's own chat");
+  await more.draw();
+  expect(onOpenThread).not.toHaveBeenCalled();
+  await more.finishClose();
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(lead);
+  await more.close();
+});
+
+it("keeps handoff draft until onClosed, preserves useRoomActions, and ignores stale completion after re-entering the same seat", async () => {
+  const onHandoff = vi.fn();
+  const onClose = vi.fn();
+  let resolveHandOff = (_ok: boolean) => {};
+  handOff.mockReset();
+  handOff.mockImplementationOnce(() => new Promise((resolve) => (resolveHandOff = resolve)));
+  roomActionsMounts.count = 0;
+
+  const more = await openRoomMore([lead], {
+    handoff: { seat: lead, mode: "clean", note: "Keep this note" },
+    onHandoff,
+    onClose,
+  });
+  expect(roomActionsMounts.count).toBe(1);
+  await more.press("Confirm handoff");
+  // Back out and re-enter the same member's handoff page before the first call completes.
+  await more.pressBack();
+  await more.press("Hand off to a fresh context");
+  expect(roomActionsMounts.count).toBe(1);
+  onHandoff.mockClear();
+  await act(async () => resolveHandOff(true));
+  expect(onClose).not.toHaveBeenCalled();
+
+  // Normal completion closes without clearing draft early, then clears in onClosed.
+  handOff.mockResolvedValueOnce(true);
+  onHandoff.mockClear();
+  await more.press("Confirm handoff");
+  await more.draw();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onHandoff).not.toHaveBeenCalled();
+  await more.finishClose();
+  expect(onHandoff).toHaveBeenLastCalledWith(null);
+  await more.close();
+});
+
+it("fires deferred jump and thread navigation when reduceMotion closes synchronously inside child useEffect", async () => {
+  sheetControl.reduceMotion = true;
+  sheetControl.immediateClose = true;
+  const onShowWaiting = vi.fn();
+  const onOpenThread = vi.fn();
+  const waiting = [{ ...lead, kind: "approval" as const, requestId: "req-rm", title: "Run?" }];
+  const more = await openRoomMore([lead], {
+    pendingRequests: waiting,
+    onShowWaiting,
+    onOpenThread,
+  });
+
+  await more.press("Waiting for me");
+  await more.draw();
+  expect(onShowWaiting).toHaveBeenCalledTimes(1);
+
+  await more.setOpen(true);
+  await more.press("The lead's own chat");
+  await more.draw();
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(lead);
+  await more.close();
+  sheetControl.reduceMotion = false;
+  sheetControl.immediateClose = false;
+});
+
+it("ignores stale AddMember close callbacks after navigating to another sub-page", async () => {
+  const more = await openRoomMore([lead]);
+  await more.press("Add a member");
+  const staleClose = addSeatClose.current!;
+  await more.pressBack();
+  await more.press("Whiteboard");
+  expect(more.container.textContent).toContain("Whiteboard");
+  act(() => staleClose());
+  expect(more.container.textContent).toContain("Whiteboard");
+  expect(more.container.textContent).not.toContain("Group lead");
+  await more.close();
+});
+
+it("slides sub-pages directionally and disables slide when reduceMotion is enabled", async () => {
+  sheetControl.reduceMotion = false;
+  const more = await openRoomMore([lead]);
+  expect(sheetControl.lastEntering).toBeUndefined();
+  await more.press("Members");
+  expect(sheetControl.lastEntering).toEqual({ direction: 1 });
+  await more.pressBack();
+  expect(sheetControl.lastEntering).toEqual({ direction: -1 });
+  await more.close();
+
+  sheetControl.reduceMotion = true;
+  const reduced = await openRoomMore([lead]);
+  await reduced.press("Members");
+  expect(sheetControl.lastEntering).toBeUndefined();
+  await reduced.close();
+  sheetControl.reduceMotion = false;
 });

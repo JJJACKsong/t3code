@@ -6,25 +6,16 @@ import {
 import { updatedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   parsePullRequestAnchor,
-  pullRequestAnchorMatchesUrl,
   pullRequestDiffPathMatches,
   pullRequestLinkCommit,
   resolvePullRequestAnchorRange,
-  resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
-import { WebView } from "react-native-webview";
 import { T, useGT, useMessages, useLocale, plural, part, select } from "gt-react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { Chip } from "../../components/ui/Chip";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
 import { guideFocusedRows, type GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestGuideContent } from "./guide/PullRequestGuideScreen";
 import { useReviewGuidesEnabled } from "./guide/useReviewGuide";
-import {
-  filterPullRequestActivity,
-  type ActivityFilter,
-} from "@t3tools/client-runtime/pull-request-activity-filter";
 import { PullRequestActivityFilters } from "./PullRequestActivityFilters";
 import { usePullRequestActivityFilter } from "./usePullRequestActivityFilter";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -36,15 +27,12 @@ import {
   PR_ROW_EXIT,
   PR_POSITION_LAYOUT,
 } from "./pullRequestAnimations";
-import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
-import { openOnProviderLabel, PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import * as Clipboard from "expo-clipboard";
 import { Button } from "../../components/ui/Button";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { usePullRequestDescription } from "./usePullRequestDescription";
-import { usePullRequestAction } from "./usePullRequestAction";
 import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments";
 import { usePullRequestFileFilter } from "./usePullRequestFileFilter";
 import {
@@ -60,10 +48,9 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomRefresh } from "@effect/atom-react";
 import {
   pullRequestArtifactPage,
-  type PullRequestArtifactPage,
   type PullRequestArtifactSelection,
 } from "@t3tools/client-runtime/state/pull-requests";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -77,23 +64,21 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  pullRequestConversationThreads,
   type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
 import { PullRequestOverviewLoading } from "./PullRequestOverviewLoading";
-import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
 import { pullRequestStatus } from "./pullRequestStatus";
 import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { OfflineBar, TroubleBar } from "../../components/phone/OfflineBar";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
@@ -106,7 +91,6 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { RelativeTime } from "../../components/RelativeTime";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
-import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestReactions } from "./PullRequestReactions";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useProject } from "../../state/entities";
@@ -125,11 +109,9 @@ import {
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useNativeReviewDiffBridge } from "../review/useNativeReviewDiffBridge";
-import { pullRequestTimelineRows } from "./PullRequestTimeline";
 import {
   PullRequestActionToolbar,
   PullRequestCardGroup,
-  PullRequestCardRow,
   usePullRequestVerticalControls,
 } from "./PullRequestControls";
 import {
@@ -145,11 +127,10 @@ import {
   PullRequestDiffStats,
   PullRequestReadStatus,
 } from "./PullRequestPresentation";
-import { usePullRequestFilesSection } from "./PullRequestFiles";
-import { usePullRequestMaintainerEdits } from "./usePullRequestMaintainerEdits";
+import { ChangeBreakdownLine, usePullRequestFilesSection } from "./PullRequestFiles";
 import { PullRequestDescription } from "./PullRequestDescription";
 import { PullRequestMediaVisibleContext } from "./PullRequestMedia";
-import { PullRequestMarkdown, PullRequestMarkdownRepository } from "./PullRequestMarkdown";
+import { PullRequestMarkdownRepository } from "./PullRequestMarkdown";
 import {
   PullRequestStatusMenu,
   PullRequestChecksRow,
@@ -167,74 +148,15 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
-
-function usePullRequestActivityRows(
-  params: PullRequestParams,
-  filter: ActivityFilter,
-  provider: PullRequestDetail["provider"] | undefined,
-  permissions: ReturnType<typeof usePullRequestPermissions>,
-) {
-  const navigation = useNavigation();
-  const messages = useMessages();
-  const result = useEnvironmentQuery(composerPullRequests.activity(requestTarget(params)));
-  const filtered =
-    result.data && provider ? filterPullRequestActivity(result.data, filter, provider) : null;
-  const rows = (() => {
-    if (!filtered) return [];
-    const rows = pullRequestTimelineRows(
-      filtered.activity,
-      params,
-      navigation,
-      { permissions, onChanged: result.refresh, provider },
-      filter.newestFirst,
-      messages,
-    );
-    if (!rows.length)
-      rows.push({
-        key: "empty",
-        date: "",
-        content: (
-          <Text className="py-6 text-sm text-foreground-muted">
-            <T>No activity matches these filters.</T>
-          </Text>
-        ),
-      });
-    return rows;
-  })();
-  const location = parsePullRequestAnchor(params.navigationUrl);
-  const anchor =
-    location?.kind !== "timeline"
-      ? null
-      : result.data
-        ? resolvePullRequestReviewAnchor(
-            location.anchor,
-            result.data.comments,
-            result.data.reviewThreads,
-          )
-        : location.anchor;
-  const targetComment = anchor
-    ? result.data?.comments.find((comment) => pullRequestAnchorMatchesUrl(anchor, comment.url))
-    : null;
-  const targetThread = anchor
-    ? result.data &&
-      pullRequestConversationThreads(result.data).find((thread) =>
-        thread.comments.some((comment) => pullRequestAnchorMatchesUrl(anchor, comment.url)),
-      )
-    : null;
-  const targetKey = targetThread
-    ? `discussion:${targetThread.id}`
-    : targetComment
-      ? `comment:${targetComment.id}`
-      : null;
-  return {
-    rows,
-    targetKey,
-    targetThread,
-    hiddenCount: filtered?.hiddenCount ?? 0,
-    pending: result.isPending && !result.data,
-    error: result.error,
-  };
-}
+import { PullRequestArtifacts } from "./PullRequestArtifacts";
+import { PullRequestLabels } from "./PullRequestLabels";
+import { usePullRequestActivityRows } from "./usePullRequestActivityRows";
+import { usePullRequestMenu } from "./usePullRequestMenu";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import type { PullRequestAgentTask } from "@t3tools/client-runtime/pull-request-agent-tasks";
+import { DiffDock, type DiffDockHandle } from "../review/phone/DiffDock";
+import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
+import { PhonePullRequest } from "./phone/PhonePullRequest";
 
 function PullRequestIdentity(props: {
   readonly pr: PullRequestDetail | PullRequestListEntry | PullRequestSummary;
@@ -319,57 +241,6 @@ function PullRequestIdentity(props: {
   );
 }
 
-function PullRequestLabels(props: {
-  readonly pr: PullRequestDetail;
-  readonly params: PullRequestParams;
-}) {
-  const navigation = useNavigation();
-  const gt = useGT();
-  const connected = usePullRequestConnected(props.params.environmentId);
-  const canWrite = useAtomValue(
-    composerPullRequests.setLabels.permissionAtom(requestTarget(props.params).environmentId),
-  );
-  const editable =
-    connected &&
-    canWrite &&
-    props.pr.capabilities.labels === true &&
-    props.pr.viewerPermissions.labels !== false;
-  if (!props.pr.labels.length && !editable) return null;
-  return (
-    <Animated.View layout={PR_ROW_LAYOUT} className="flex-row flex-wrap gap-2">
-      {props.pr.labels.map((label) => {
-        const color = pullRequestLabelColor(label.color);
-        // Tinted like the list row's label pills, at the overview's chip size.
-        return (
-          <View
-            key={label.name}
-            className="max-w-full flex-row items-center gap-1.5 rounded-2xl bg-grouped-card px-3 py-1"
-            style={color ? { backgroundColor: `${color}20` } : undefined}
-          >
-            {color ? (
-              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
-            ) : null}
-            <Text textRole="caption" className="shrink text-foreground-muted" numberOfLines={1}>
-              {label.name}
-            </Text>
-          </View>
-        );
-      })}
-      {editable ? (
-        <Chip
-          label={
-            props.pr.labels.length ? gt({ context: "verb, edit labels" })`Edit` : gt`Add labels`
-          }
-          icon="tag"
-          size="small"
-          accessibilityLabel={gt`Edit labels`}
-          onPress={() => navigation.navigate("PullRequestLabels", props.params)}
-        />
-      ) : null}
-    </Animated.View>
-  );
-}
-
 function PullRequestOverview(props: {
   readonly pr: PullRequestDetail;
   readonly description: ReturnType<typeof usePullRequestDescription>;
@@ -425,152 +296,6 @@ function PullRequestOverview(props: {
   );
 }
 
-function HtmlArtifact({
-  target,
-  number,
-  updatedAt,
-}: {
-  target: PullRequestArtifactPage["target"];
-  number: number;
-  updatedAt: string;
-}) {
-  const gt = useGT();
-  const [approved, setApproved] = useState<string | null>(null);
-  const { data, error } = useEnvironmentQuery(
-    composerPullRequests.artifacts({
-      ...target,
-      input: { ...target.input, html: { number, updatedAt } },
-    }),
-  );
-  const html = data?.html;
-  if (html === undefined) {
-    return error || data ? (
-      <Text className="text-sm text-foreground-muted">{error ?? gt`Preview unavailable`}</Text>
-    ) : (
-      <AppActivityIndicator />
-    );
-  }
-  const preview = approved === html;
-  return (
-    <>
-      <SegmentedControl
-        options={[
-          { value: "source", label: gt({ context: "file view mode, raw source text" })`Source` },
-          { value: "preview", label: gt({ context: "file view mode" })`Preview` },
-        ]}
-        selected={preview ? "preview" : "source"}
-        onSelect={(mode) => setApproved(mode === "preview" ? html : null)}
-      />
-      <View className="h-96 overflow-hidden rounded-xl">
-        <WebView
-          key={preview ? "preview" : "source"}
-          source={{ html: pullRequestArtifactDocument(html, preview) }}
-          javaScriptEnabled={preview}
-          allowFileAccess={false}
-          incognito={Platform.OS === "ios"}
-          cacheEnabled={false}
-          nestedScrollEnabled
-          originWhitelist={["*"]}
-          onShouldStartLoadWithRequest={({ url }) =>
-            url === "about:blank" || url === "about:srcdoc"
-          }
-        />
-      </View>
-    </>
-  );
-}
-
-function PullRequestArtifacts({
-  view,
-  onSelect,
-}: {
-  readonly view: PullRequestArtifactPage;
-  readonly onSelect: (selection: PullRequestArtifactSelection) => void;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const { url, revision, expanded, target } = view;
-  const { page } = target.input;
-  const select = (page: number, expanded: number | null) => onSelect({ revision, page, expanded });
-  const { data, error, refresh, isPending } = useEnvironmentQuery(
-    composerPullRequests.artifacts(target),
-  );
-  return (
-    <View className="gap-3">
-      {error ? (
-        <PullRequestCardGroup>
-          <PullRequestCardRow
-            title={gt`Could not load artifacts`}
-            detail={error}
-            value={gt`Retry`}
-            icon="arrow.clockwise"
-            onPress={isPending ? undefined : refresh}
-            last
-          />
-        </PullRequestCardGroup>
-      ) : !data || !data.items.length ? (
-        <Text className="py-6 text-center text-sm text-foreground-muted">
-          {data ? gt`No artifacts for this revision` : gt`Loading…`}
-        </Text>
-      ) : null}
-      {data?.items.map((item) => {
-        const expandable = item.markdown !== null || item.htmlUpdatedAt !== undefined;
-        const open = expandable && expanded === item.number;
-        const artifactUrl = `${url}/${item.number}`;
-        const openLink = () => void tryOpenExternalUrl(artifactUrl, "pull-request");
-        return (
-          <PullRequestCardGroup key={item.number}>
-            <PullRequestCardRow
-              title={item.name}
-              icon={expandable ? "doc.text" : "arrow.up.right"}
-              detail={[item.author && `@${item.author}`, item.commitSha?.slice(0, 7)]
-                .filter(Boolean)
-                .join(" · ")}
-              expanded={expandable ? open : undefined}
-              onPress={expandable ? () => select(page, open ? null : item.number) : openLink}
-              last={!open}
-            />
-            {open ? (
-              <View className="gap-3 p-4">
-                {item.htmlUpdatedAt !== undefined ? (
-                  <HtmlArtifact
-                    key={item.htmlUpdatedAt}
-                    target={target}
-                    number={item.number}
-                    updatedAt={item.htmlUpdatedAt}
-                  />
-                ) : item.markdown !== null ? (
-                  <PullRequestMarkdown markdown={item.markdown} artifactUrl={artifactUrl} />
-                ) : null}
-                <Button
-                  label={openOnProviderLabel(view.provider, messages)}
-                  tone="text"
-                  icon="arrow.up.right"
-                  onPress={openLink}
-                />
-              </View>
-            ) : null}
-          </PullRequestCardGroup>
-        );
-      })}
-      {page > 1 || data?.hasNextPage ? (
-        <View className="flex-row justify-between">
-          <Button
-            label={gt`Previous`}
-            disabled={page === 1}
-            onPress={() => select(page - 1, null)}
-          />
-          <Button
-            label={gt`Next`}
-            disabled={!data?.hasNextPage}
-            onPress={() => select(page + 1, null)}
-          />
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
 const NO_TAB_ROWS: ReadonlyArray<{ readonly key: string; readonly content: ReactNode }> = [];
 
 function usePullRequestToolbarHeight(bottomInset: number) {
@@ -579,19 +304,26 @@ function usePullRequestToolbarHeight(bottomInset: number) {
 }
 
 export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestParams>) {
+  // A link's query lands on this route; only the pull request's own fields go further.
+  const params = useMemo(() => pullRequestParams(route.params), [route.params]);
+  usePullRequestEnvironmentFallback(params);
+  return useAndroidPhone() ? (
+    <PhonePullRequest params={params} />
+  ) : (
+    <WidePullRequest params={params} />
+  );
+}
+
+function WidePullRequest({ params }: { readonly params: PullRequestParams }) {
   const returnToList = useAndroidWorkspaceBack();
   const { layout } = useAdaptiveWorkspaceLayout();
   const navigation = useNavigation();
   const gt = useGT();
-  const messages = useMessages();
   const insets = useSafeAreaInsets();
   const [toolbarHeight, setToolbarHeight] = usePullRequestToolbarHeight(insets.bottom);
   const contentTopInset = useContentTopInset();
   // Only iOS lists run under the bottom safe area; Android's floating toolbar pads its own.
   const contentBottomInset = Platform.OS === "ios" ? insets.bottom : 0;
-  // A link's query lands on this route; only the pull request's own fields go further.
-  const params = useMemo(() => pullRequestParams(route.params), [route.params]);
-  usePullRequestEnvironmentFallback(params);
   const connected = usePullRequestConnected(params.environmentId);
   const [chosenSection, setSection] = useState<"overview" | "artifacts" | "activity" | "guide">(
     () => {
@@ -763,27 +495,13 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const definition = sourceControlClients.get(identity?.provider);
   const terminology = definition.changeRequest;
   const description = usePullRequestDescription(params, pr, permissions.canEditChangeRequest);
-  const action = usePullRequestAction(params, pr);
-  const maintainerEdits = usePullRequestMaintainerEdits(
+  const pullRequestMenu = usePullRequestMenu({
     params,
     pr,
-    permissions.canEditMaintainerEdits,
-  );
-  const showsDeleteBranch = pr !== null && canPerformPullRequestAction(pr, "delete-branch");
-  const stateAction = action.available("close")
-    ? "close"
-    : action.available("reopen")
-      ? "reopen"
-      : null;
-  const runStateAction = () =>
-    stateAction === "close" ? action.confirmClose() : void action.perform("reopen");
-  const confirmDeleteBranch = () =>
-    pr &&
-    action.confirm(
-      "delete-branch",
-      pullRequestActionLabel("delete-branch", terminology, messages),
-      gt`Delete ${{ branch: pr.headBranch }} from ${{ repository: pr.headRepositoryNameWithOwner ?? pr.repository }}? Local branches and worktrees are not changed.`,
-    );
+    link,
+    permissions,
+    savingDescription: description.pending,
+  });
   const stack = usePullRequestStack(params, pr);
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
   const refreshGuide = useAtomRefresh(composerPullRequests.reviewGuide(target));
@@ -825,126 +543,6 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     }
   };
   const verticalControls = usePullRequestVerticalControls();
-  const pullRequestMenu: AppBarMenu = {
-    title: gt`${select(
-      { term: changeRequestTermKind(terminology) },
-      {
-        mr: "Merge request",
-        cr: "Change request",
-        other: "Pull request",
-      },
-    )} actions`,
-    icon: "ellipsis",
-    items: [
-      ...(permissions.verdicts.length
-        ? [
-            {
-              id: "submit-review",
-              title: gt`Submit review`,
-              icon: "text.bubble",
-              onPress: () =>
-                navigation.navigate("PullRequestReview", {
-                  ...params,
-                  mode: "review",
-                  reviewedHeadSha: pr?.headSha,
-                }),
-            },
-          ]
-        : []),
-      ...(permissions.canComment
-        ? [
-            {
-              id: "add-comment",
-              title: gt`Add comment`,
-              icon: "plus.bubble",
-              onPress: () =>
-                navigation.navigate("PullRequestReview", { ...params, mode: "comment" }),
-            },
-          ]
-        : []),
-      ...(permissions.canEditChangeRequest
-        ? [
-            {
-              id: "edit-title",
-              title: gt`Edit title`,
-              icon: "pencil",
-              onPress: () => navigation.navigate("PullRequestEdit", { ...params, field: "title" }),
-            },
-            {
-              id: "edit-description",
-              title: gt`Edit description`,
-              icon: "doc.text",
-              disabled: description.pending,
-              subtitle: description.pending ? gt`Saving…` : undefined,
-              onPress: () => navigation.navigate("PullRequestEdit", { ...params, field: "body" }),
-            },
-          ]
-        : []),
-      ...(maintainerEdits.visible
-        ? [
-            {
-              id: "maintainer-edits",
-              title: gt`Allow edits from maintainers`,
-              icon: "pencil",
-              selected: maintainerEdits.value,
-              disabled: maintainerEdits.saving,
-              subtitle: maintainerEdits.subtitle,
-              onPress: maintainerEdits.toggle,
-            },
-          ]
-        : []),
-      ...(link
-        ? [
-            {
-              id: "open-on-provider",
-              title: openOnProviderLabel(link.provider, messages),
-              icon: "arrow.up.right",
-              onPress: () => void tryOpenExternalUrl(link.url, "pull-request"),
-            },
-            {
-              id: "copy-link",
-              title: gt`Copy link`,
-              icon: "link",
-              onPress: () => copyPullRequestLink(link),
-            },
-            {
-              id: "share",
-              title: gt`Share…`,
-              icon: "square.and.arrow.up",
-              onPress: () => sharePullRequestLink(link),
-            },
-          ]
-        : []),
-      ...(stateAction
-        ? [
-            {
-              id: "state",
-              title: pullRequestActionLabel(stateAction, terminology, messages),
-              icon: PR_ACTION_ICONS[stateAction],
-              destructive: stateAction === "close",
-              onPress: runStateAction,
-            },
-          ]
-        : []),
-      ...(showsDeleteBranch
-        ? [
-            {
-              id: "delete-branch",
-              title: pullRequestActionLabel("delete-branch", terminology, messages),
-              icon: PR_ACTION_ICONS["delete-branch"],
-              destructive: true,
-              disabled: !action.available("delete-branch"),
-              subtitle: action.busy
-                ? gt`Deleting…`
-                : connected
-                  ? pr.headBranch
-                  : gt`Reconnect to delete this branch.`,
-              onPress: confirmDeleteBranch,
-            },
-          ]
-        : []),
-    ],
-  };
   // Built outside the tab map: an update that leaves a tab's body as it was hands its list the
   // same element, so the list skips re-rendering the body.
   const overviewBody = (
@@ -1255,6 +853,50 @@ export function PullRequestFileRouteScreen(props: PullRequestFileRouteProps) {
   );
 }
 
+function helperMenuItem(
+  agent: ReturnType<typeof usePullRequestAgentActions>,
+  task: PullRequestAgentTask,
+): AppBarMenuItem {
+  const action = agent.menuAction(task);
+  const base = { id: task, title: action.title, icon: action.image };
+  const pick = (id: string) => () => agent.select(id);
+  return action.subactions && !action.attributes.disabled
+    ? {
+        ...base,
+        items: action.subactions.map((item) => ({
+          id: item.id ?? item.title,
+          title: item.title,
+          subtitle: item.subtitle,
+          disabled: item.attributes?.disabled,
+          onPress: pick(item.id ?? item.title),
+        })),
+      }
+    : { ...base, disabled: action.attributes.disabled, onPress: pick(task) };
+}
+
+/** What a phone says over a pull request's diff: whether it is from before, and what kind of files changed. */
+function PhoneDiffTop(props: {
+  readonly params: PullRequestDiffParams;
+  readonly missing: boolean;
+}) {
+  const breakdown = useEnvironmentQuery(
+    composerPullRequests.changeBreakdown(requestTarget(props.params)),
+  ).data;
+  return (
+    <>
+      <OfflineBar
+        environmentId={EnvironmentId.make(props.params.environmentId)}
+        missing={props.missing}
+      />
+      {breakdown && !props.params.commit ? (
+        <View style={{ paddingHorizontal: 22, paddingBottom: 10 }}>
+          <ChangeBreakdownLine breakdown={breakdown} />
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -1478,6 +1120,9 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     canHighlight: true,
   });
   const [NativeDiffView] = useState(() => resolveNativeReviewDiffView());
+  const phone = useAndroidPhone();
+  const [picking, setPicking] = useState(false);
+  const diffDockRef = useRef<DiffDockHandle>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the next page of the paged diff query until the jump target file has loaded
   useEffect(() => {
     if (!targetFile) loadMore();
@@ -1509,6 +1154,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     );
   };
   const visibleFile = data.files.find((file) => file.id === visibleFileId) ?? targetFile;
+  const agent = usePullRequestAgentActions(route.params, detail.data, visibleFile?.path);
   const keepVisibleFile = () => {
     setJumpPath(visibleFile?.path ?? route.params.path);
     setSelectedRowId(null);
@@ -1521,7 +1167,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     keepVisibleFile();
     filter.toggleViewedFiles();
   };
-  const title = commit ? gt`Commit changes` : gt`Changes`;
+  const title = commit ? gt`Commit changes` : phone ? gt`What changed` : gt`Changes`;
   const reportedFileCount =
     filter.hideTestFiles || filter.hiddenViewedCount
       ? undefined
@@ -1531,6 +1177,13 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const seekingFile = !targetFile && result.nextCursor !== null;
   const loadingDiff = (result.isPending && !data.rows.length) || (seekingFile && !result.error);
   const verticalControls = usePullRequestVerticalControls();
+  const openFiles = () => navigation.navigate("PullRequestFiles", route.params);
+  const submitReview = () =>
+    navigation.navigate("PullRequestReview", {
+      ...route.params,
+      mode: "review",
+      reviewedHeadSha: diffHead.sha ?? undefined,
+    });
   const diffMenu: AppBarMenu = {
     title: gt`Diff options`,
     icon: "ellipsis",
@@ -1541,12 +1194,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
               id: "submit-review",
               title: gt`Submit review`,
               icon: "text.bubble",
-              onPress: () =>
-                navigation.navigate("PullRequestReview", {
-                  ...route.params,
-                  mode: "review",
-                  reviewedHeadSha: diffHead.sha ?? undefined,
-                }),
+              onPress: submitReview,
             },
           ]
         : []),
@@ -1609,7 +1257,40 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
             },
           ]
         : []),
+      ...(phone && agent.canAsk && !agent.disabled
+        ? [
+            {
+              id: "helpers",
+              inline: true,
+              items: agent.actions.map(({ task }) => helperMenuItem(agent, task)),
+            },
+          ]
+        : []),
     ],
+  };
+  const reload = () => {
+    if (resetOnReload) navigation.setParams(resetOnReload);
+    const target = requestTarget(route.params);
+    // The host keeps answers from before the push, viewed marks among them.
+    void runAtomCommand(
+      registry,
+      composerPullRequests.invalidate,
+      { environmentId: target.environmentId, input: { reference: target.input } },
+      { reportFailure: false },
+    ).finally(() => {
+      result.refresh();
+      registry.refresh(composerPullRequests.filesViewed(target));
+      // Set with the diff refresh, not before it: until then the old rows are on screen
+      // and must stay stale so a line comment cannot anchor to them under the new head.
+      const head = AsyncResult.getOrElse(
+        registry.get(composerPullRequests.detail(target)),
+        () => null,
+      )?.headSha;
+      setDiffHead({ scopeKey, sha: head ?? null });
+      jumpedUnder.current = null;
+      setSelectedRowId(null);
+      setFoldChoices(new Map());
+    });
   };
   return (
     <View className="flex-1 android:bg-header ios:bg-screen">
@@ -1643,8 +1324,14 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
             : ""
         }`}
         onBack={() => navigation.goBack()}
+        actions={
+          phone
+            ? [{ accessibilityLabel: gt`Changed files`, icon: "file.diff", onPress: openFiles }]
+            : undefined
+        }
         menus={verticalControls ? undefined : [diffMenu]}
       />
+      {phone ? <PhoneDiffTop params={route.params} missing={!data.rows.length} /> : null}
       {replacingDraftId ? (
         <Text className="px-4 py-2 text-xs text-foreground-muted">
           <T>Select a current line, then choose “Move draft to this line” from its menu.</T>
@@ -1653,7 +1340,12 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       {viewed.error ? (
         <Text className="px-4 py-2 text-xs text-danger-foreground">{viewed.error}</Text>
       ) : null}
-      {staleDiff ? (
+      {staleDiff && phone ? (
+        <TroubleBar
+          text={gt`The branch changed. Reload before adding line comments.`}
+          action={{ label: gt`Reload changes`, onPress: reload }}
+        />
+      ) : staleDiff ? (
         <View
           className="flex-row items-center gap-2 px-4 py-2"
           style={{ paddingTop: contentTopInset + 8 }}
@@ -1661,33 +1353,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
           <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
             <T>The branch changed. Reload before adding line comments.</T>
           </Text>
-          <Button
-            label={gt`Reload changes`}
-            onPress={() => {
-              if (resetOnReload) navigation.setParams(resetOnReload);
-              const target = requestTarget(route.params);
-              // The host keeps answers from before the push, viewed marks among them.
-              void runAtomCommand(
-                registry,
-                composerPullRequests.invalidate,
-                { environmentId: target.environmentId, input: { reference: target.input } },
-                { reportFailure: false },
-              ).finally(() => {
-                result.refresh();
-                registry.refresh(composerPullRequests.filesViewed(target));
-                // Set with the diff refresh, not before it: until then the old rows are on screen
-                // and must stay stale so a line comment cannot anchor to them under the new head.
-                const head = AsyncResult.getOrElse(
-                  registry.get(composerPullRequests.detail(target)),
-                  () => null,
-                )?.headSha;
-                setDiffHead({ scopeKey, sha: head ?? null });
-                jumpedUnder.current = null;
-                setSelectedRowId(null);
-                setFoldChoices(new Map());
-              });
-            }}
-          />
+          <Button label={gt`Reload changes`} onPress={reload} />
         </View>
       ) : null}
       <ScreenContent>
@@ -1724,6 +1390,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                 onPressLine={(event) => {
                   const rowId = event.nativeEvent.rowId ?? null;
                   setSelectedRowId(rowId);
+                  setPicking(false);
                   if (event.nativeEvent.gesture !== "longPress") commentOnLine(rowId);
                 }}
                 onToggleViewedFile={(event) => {
@@ -1763,7 +1430,10 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                   }
                 }}
                 onToggleFile={onToggleFile}
-                onVisibleFileChange={(event) => setVisibleFileId(event.nativeEvent.fileId ?? null)}
+                onVisibleFileChange={(event) => {
+                  setVisibleFileId(event.nativeEvent.fileId ?? null);
+                  diffDockRef.current?.setVisibleFile(event.nativeEvent.fileId ?? null);
+                }}
                 appearanceScheme={themeAppearance}
                 rowHeight={nativeReviewDiffStyle.rowHeight}
                 contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
@@ -1842,15 +1512,44 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
           ) : null}
         </View>
       </ScreenContent>
-      <PullRequestActionToolbar
-        pr={detail.data}
-        params={route.params}
-        reviewedHeadSha={diffHead.sha ?? undefined}
-        filePath={visibleFile?.path}
-        menu={diffMenu}
-        onOpenFiles={() => navigation.navigate("PullRequestFiles", route.params)}
-        onHeightChange={setToolbarHeight}
-      />
+      {phone ? (
+        <DiffDock
+          ref={diffDockRef}
+          files={data.files}
+          startFileId={targetFile?.id}
+          note={picking && canCommentOnDiff ? gt`Tap the line you mean` : null}
+          main={
+            permissions.verdicts.length > 0 && reviewDraft.draft.comments.length > 0
+              ? {
+                  label: gt`Submit review · ${{ count: reviewDraft.draft.comments.length }}`,
+                  onPress: () => submitReview(),
+                }
+              : canCommentOnDiff && data.files.length > 0
+                ? {
+                    label: gt({
+                      context: "button, then the user picks lines of a diff to comment on",
+                    })`Say something about it`,
+                    onPress: () => setPicking((now) => !now),
+                  }
+                : null
+          }
+          onGoTo={(fileId) => {
+            setFoldChoices((current) => withFileDiffFold(current, fileId, false));
+            scrollToFile(fileId);
+          }}
+          onHeightChange={setToolbarHeight}
+        />
+      ) : (
+        <PullRequestActionToolbar
+          pr={detail.data}
+          params={route.params}
+          reviewedHeadSha={diffHead.sha ?? undefined}
+          filePath={visibleFile?.path}
+          menu={diffMenu}
+          onOpenFiles={openFiles}
+          onHeightChange={setToolbarHeight}
+        />
+      )}
     </View>
   );
 }

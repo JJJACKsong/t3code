@@ -17,7 +17,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useState, useSyncExternalStore } from "react";
 import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -73,8 +73,8 @@ export function MachinesScreen() {
         paddingBottom={24}
         background={theme.screen}
       >
-        {rows.length === 0 ? <Text color={theme.secondary}>{m(copy.empty)}</Text> : null}
-        {rows.map((row) => {
+        {rows?.length === 0 ? <Text color={theme.secondary}>{m(copy.empty)}</Text> : null}
+        {rows?.map((row) => {
           const project = projects.find((p) => p.environmentId === row.id && p.archivedAt == null);
           return (
             <MachineCard
@@ -126,7 +126,7 @@ function MachineCard({
   const [window, setWindow] = useState<30 | 1440>(30);
   const m = useMessages();
   const theme = useTheme();
-  const view = machineView(row, m);
+  const view = machineView(row, m, useFormattingLocale());
   const points = window === 30 ? row.sample?.recent : row.sample?.day;
   const direct = row.direct?.connected;
   return (

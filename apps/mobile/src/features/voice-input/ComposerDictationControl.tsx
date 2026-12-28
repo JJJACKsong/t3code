@@ -160,7 +160,7 @@ export function ComposerDictationLevelPill(props: {
 }
 
 function VoiceActionButton(props: {
-  readonly size?: "regular" | "large";
+  readonly size?: "regular" | "large" | "phone";
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
   readonly icon: AppSymbolName;
@@ -200,7 +200,10 @@ function VoiceActionButton(props: {
           return;
         if (!props.disabled) props.onPress();
       }}
-      style={{ opacity: props.disabled && !props.loading ? 0.4 : 1 }}
+      style={{
+        opacity: props.disabled && !props.loading ? 0.4 : 1,
+        ...(props.size === "phone" ? { width: 48, height: 48 } : {}),
+      }}
     >
       {props.loading ? (
         <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
@@ -279,7 +282,7 @@ export function ComposerDictationError(props: {
  * and a non-tappable spinner while preparing or finishing.
  */
 export function ComposerDictationButton(props: {
-  readonly size?: "regular" | "large";
+  readonly size?: "regular" | "large" | "phone";
   readonly state: VoiceInputState;
   readonly statusLabel: string | null;
   readonly rawAudio?: boolean;

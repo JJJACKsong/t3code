@@ -41,6 +41,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import { actionableProposedPlan } from "@t3tools/shared/proposedPlanText";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DelegatedTaskStallReactor from "./DelegatedTaskStallReactor.ts";
@@ -1117,6 +1118,152 @@ it.effect("implements a proposed plan that the command projection leaves out", (
     });
 
     assert.equal((yield* projections.getPlan(threadId, planId))?.status, "completed");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("starts the newest plan once, whoever confirms it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:confirm-plan");
+    const older = PlanId.make("plan:z-older");
+    const newer = PlanId.make("plan:a-newer");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-confirm-plan"),
+      threadId,
+      projectId: ProjectId.make("project:confirm-plan"),
+      title: "Plan",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "mobile",
+    });
+    const write = Effect.fnUntraced(function* (
+      index: number,
+      planId: PlanId,
+      status: "active" | "draft" = "active",
+    ) {
+      const nodeId = NodeId.make(`node:confirm-plan:${index}`);
+      yield* projections.apply({
+        id: EventId.make(`confirm-plan:plan:${index}`),
+        type: "plan.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: planId,
+          threadId,
+          runId: null,
+          nodeId,
+          kind: "proposed_plan",
+          status,
+          markdown: `# Plan ${index}\n`,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`confirm-plan:item:${index}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`turn-item:confirm-plan:${index}`),
+          threadId,
+          runId: null,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: index + 1,
+          status: status === "active" ? "completed" : "interrupted",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "proposed_plan",
+          planId,
+          markdown: `# Plan ${index}\n`,
+          streaming: false,
+        },
+      });
+    });
+    yield* write(0, older);
+    yield* write(1, newer);
+    const confirm = (planId: PlanId, commandId: string) =>
+      orchestrator.dispatch({
+        type: "plan.implement",
+        commandId: CommandId.make(commandId),
+        threadId,
+        planId,
+        createdBy: "user",
+        creationSource: "mobile",
+      });
+    const state = Effect.gen(function* () {
+      const projection = yield* projections.getThreadProjection(threadId);
+      const { thread, runs, messages } = projection;
+      const offered = actionableProposedPlan(projection.plans, projection.visibleTurnItems);
+      assert.equal(
+        (yield* orchestrator.getThreadShell(threadId))?.hasActionableProposedPlan,
+        offered !== undefined,
+      );
+      return {
+        mode: thread.interactionMode,
+        offered: offered?.id,
+        plans: [
+          (yield* projections.getPlan(threadId, older))?.status,
+          (yield* projections.getPlan(threadId, newer))?.status,
+        ],
+        runs: runs.length,
+        asked: messages.map((message) => message.text),
+      };
+    });
+
+    assert.match(
+      String((yield* Effect.flip(confirm(older, "confirm-older"))).cause),
+      /does not wait to be carried out/,
+    );
+    const waiting = {
+      mode: "plan",
+      offered: newer,
+      plans: ["active", "active"],
+      runs: 0,
+      asked: [],
+    };
+    assert.deepStrictEqual<unknown>(yield* state, waiting);
+    // Codex and Cursor write each plan under its own id, and leave one cut short a draft.
+    yield* write(1, newer, "draft");
+    for (const planId of [older, newer]) {
+      assert.match(
+        String((yield* Effect.flip(confirm(planId, `confirm-unfinished:${planId}`))).cause),
+        /does not wait to be carried out/,
+      );
+    }
+    assert.deepStrictEqual<unknown>(yield* state, {
+      ...waiting,
+      offered: undefined,
+      plans: ["active", "draft"],
+    });
+    yield* write(1, newer);
+    assert.deepStrictEqual<unknown>(yield* state, waiting);
+    const started = {
+      mode: "default",
+      offered: undefined,
+      plans: ["superseded", "completed"],
+      runs: 1,
+      asked: ["PLEASE IMPLEMENT THIS PLAN:\n# Plan 1"],
+    } as const;
+    const first = yield* confirm(newer, "confirm-newer");
+    assert.deepStrictEqual<unknown>(yield* state, started);
+    assert.equal((yield* confirm(newer, "confirm-newer")).sequence, first.sequence);
+    assert.match(
+      String((yield* Effect.flip(confirm(newer, "confirm-elsewhere"))).cause),
+      /does not wait to be carried out/,
+    );
+    assert.deepStrictEqual<unknown>(yield* state, started);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -3549,7 +3696,7 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a message waits for the worktree a launch is still preparing", () =>
+it.effect("work waits for the worktree a launch is still preparing", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -3584,8 +3731,19 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
         creationSource: "mcp",
       })
       .pipe(Effect.forkChild);
+    const confirmed = yield* orchestrator
+      .dispatch({
+        type: "plan.implement",
+        commandId: CommandId.make("confirm-before-bind"),
+        threadId,
+        planId: PlanId.make("plan:missing"),
+        createdBy: "user",
+        creationSource: "mobile",
+      })
+      .pipe(Effect.exit, Effect.forkChild);
     yield* Effect.yieldNow;
     assert.deepEqual((yield* projections.getThreadProjection(threadId)).runs, []);
+    assert.isUndefined(confirmed.pollUnsafe());
 
     yield* orchestrator.dispatch({
       type: "thread.metadata.update",
@@ -3595,6 +3753,7 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     });
     yield* release;
     yield* Fiber.join(sent);
+    yield* Fiber.join(confirmed);
 
     const projection = yield* projections.getThreadProjection(threadId);
     assert.equal(projection.thread.worktreePath, "/repo-worktrees/t3-send-before-bind");

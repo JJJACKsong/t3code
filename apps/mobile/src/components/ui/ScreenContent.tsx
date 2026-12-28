@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
 import { KeyboardPaddedBody } from "./KeyboardPaddedBody";
 
 const SURFACE_CLASS_NAMES = {
@@ -32,6 +33,8 @@ export function ScreenContent({
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
+  // A phone's page is one surface with its bar.
+  const phone = useAndroidPhone();
   if (Platform.OS !== "android") {
     return onLayout ? (
       <View className="flex-1" onLayout={onLayout}>
@@ -45,7 +48,7 @@ export function ScreenContent({
   return (
     <View className={fitToContents ? "shrink bg-header" : "flex-1 bg-header"}>
       <View
-        className={`overflow-hidden rounded-t-[28px] ${SURFACE_CLASS_NAMES[surface]}`}
+        className={`overflow-hidden ${phone ? "" : "rounded-t-[28px]"} ${SURFACE_CLASS_NAMES[surface]}`}
         collapsable={false}
         onLayout={onLayout}
         style={{

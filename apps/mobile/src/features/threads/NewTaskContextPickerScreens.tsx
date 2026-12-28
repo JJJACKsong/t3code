@@ -1,3 +1,7 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { SectionTitle } from "../../components/phone/PhoneRow";
+import { ListRows } from "../../components/ui/ListSection";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
@@ -19,7 +23,7 @@ import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -65,6 +69,7 @@ function EnvironmentPickerRow(props: {
   onTogglePinned: () => void;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
@@ -106,6 +111,7 @@ function EnvironmentPickerRow(props: {
           ) : null}
         </Pressable>
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityLabel={
             props.pinned ? gt`Unpin ${{ title: props.title }}` : gt`Pin ${{ title: props.title }}`
@@ -121,6 +127,7 @@ function EnvironmentPickerRow(props: {
           />
         </Pressable>
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityLabel={
             expanded
@@ -148,7 +155,7 @@ function EnvironmentPickerRow(props: {
           {state.retryAt ? (
             <Text className="text-sm text-foreground-muted">
               <T>
-                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>
+                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString(locale)}</Var>
               </T>
             </Text>
           ) : null}
@@ -189,21 +196,19 @@ function ToggleRow(props: {
   );
 }
 
-function PickerSurface(props: { readonly children: ReactNode }) {
-  return (
-    <View
-      className={
-        Platform.OS === "android"
-          ? "overflow-hidden rounded-[28px] bg-grouped-card"
-          : "overflow-hidden rounded-2xl bg-grouped-card"
-      }
-    >
-      {props.children}
-    </View>
+function PickerHeading(props: { readonly title: string }) {
+  const phone = useAndroidPhone();
+  return phone ? (
+    <SectionTitle>{props.title}</SectionTitle>
+  ) : (
+    <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
+      {props.title.toUpperCase()}
+    </Text>
   );
 }
 
 export function NewTaskEnvironmentPickerRouteScreen() {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const flow = useNewTaskFlow();
   const { onSetEnvironmentPinned } = useRemoteConnections();
@@ -212,7 +217,11 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);
   const otherEnvironments = flow.environments.filter((environment) => !environment.isPinned);
   const renderRows = (environments: typeof flow.environments) => (
-    <PickerSurface>
+    <ListRows
+      card={
+        Platform.OS === "android" ? "rounded-[28px] bg-grouped-card" : "rounded-2xl bg-grouped-card"
+      }
+    >
       {environments.map((environment, index) => (
         <EnvironmentPickerRow
           key={String(environment.environmentId)}
@@ -234,11 +243,15 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           title={environment.environmentLabel}
         />
       ))}
-    </PickerSurface>
+    </ListRows>
   );
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
-      <AppBar title={gt`Environment`} hideBottomBorder onBack={() => navigation.goBack()} />
+      <AppBar
+        title={phone ? gt`Machine` : gt`Environment`}
+        hideBottomBorder
+        onBack={() => navigation.goBack()}
+      />
       <ScreenContent>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
@@ -253,18 +266,18 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           {pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">
-                <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
-                  {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
-                </Text>
+                <PickerHeading
+                  title={gt({ context: "section heading for pinned environments" })`Pinned`}
+                />
                 {renderRows(pinnedEnvironments)}
               </View>
               {otherEnvironments.length > 0 ? (
                 <View className="gap-2">
-                  <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
-                    {gt({
+                  <PickerHeading
+                    title={gt({
                       context: "section heading for unpinned environments",
-                    })`Other environments`.toUpperCase()}
-                  </Text>
+                    })`Other environments`}
+                  />
                   {renderRows(otherEnvironments)}
                 </View>
               ) : null}
@@ -514,6 +527,7 @@ export function BranchPickerScreen(props: {
     readonly onChangeStartFromOrigin: (value: boolean) => void;
   };
 }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
@@ -543,18 +557,21 @@ export function BranchPickerScreen(props: {
     paddingTop: 16,
   };
 
-  const renderBranch = ({ item, index }: { readonly item: VcsRef; readonly index: number }) => (
-    <SelectionRow
-      icon="arrow.triangle.branch"
-      disabled={props.selectionDisabled ?? false}
-      isFirst={index === 0}
-      isLast={index === props.branches.length - 1}
-      onPress={() => props.onSelect(item)}
-      selected={selectedBranchName === item.name}
-      subtitle={branchBadgeLabel({ branch: item, project: props.project }, m)?.toUpperCase()}
-      title={item.name}
-    />
-  );
+  const renderBranch = ({ item, index }: { readonly item: VcsRef; readonly index: number }) => {
+    const badge = branchBadgeLabel({ branch: item, project: props.project }, m);
+    return (
+      <SelectionRow
+        icon="arrow.triangle.branch"
+        disabled={props.selectionDisabled ?? false}
+        isFirst={index === 0}
+        isLast={index === props.branches.length - 1}
+        onPress={() => props.onSelect(item)}
+        selected={selectedBranchName === item.name}
+        subtitle={(phone ? badge : badge?.toUpperCase()) ?? undefined}
+        title={item.name}
+      />
+    );
+  };
 
   const branchListHeader = props.worktree ? (
     <View

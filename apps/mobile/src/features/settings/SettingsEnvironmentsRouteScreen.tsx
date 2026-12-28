@@ -1,3 +1,7 @@
+import { SettingsSection } from "./components/SettingsSection";
+import { ListRow } from "../../components/ui/ListRow";
+import { SectionTitle } from "../../components/phone/PhoneRow";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useNavigation } from "@react-navigation/native";
@@ -30,6 +34,7 @@ import {
 const SHOWCASE_ENABLED = process.env.EXPO_PUBLIC_SHOWCASE === "1";
 
 export function SettingsEnvironmentsRouteScreen() {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const {
     connectedEnvironments,
@@ -105,13 +110,14 @@ export function SettingsEnvironmentsRouteScreen() {
     });
   };
 
+  const machineLoad = () => navigation.navigate("Machines");
   return (
     <SettingsScreen
       title={gt`Environments`}
       refresh={
         relaySession
           ? {
-              accessibilityLabel: gt`Refresh cloud environments`,
+              accessibilityLabel: phone ? gt`Refresh machines` : gt`Refresh cloud environments`,
               disabled: isRefreshingCloud,
               onPress: () => void refreshCloudEnvironments(),
             }
@@ -131,7 +137,7 @@ export function SettingsEnvironmentsRouteScreen() {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="px-5 pt-4"
+        contentContainerClassName={phone ? "px-4 pt-2" : "px-5 pt-4"}
         contentContainerStyle={{
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
@@ -144,20 +150,25 @@ export function SettingsEnvironmentsRouteScreen() {
           ) : undefined
         }
       >
-        <Pressable
-          accessibilityRole="button"
-          className="mb-4 min-h-11 justify-center rounded-xl bg-card px-4"
-          onPress={() => navigation.navigate("Machines")}
-        >
-          <Text className="font-t3-medium text-primary">{gt`Machine load`}</Text>
-        </Pressable>
+        {phone ? (
+          <SettingsSection>
+            <ListRow icon="chart.bar.xaxis" label={gt`Machine load`} onPress={machineLoad} />
+          </SettingsSection>
+        ) : (
+          <Pressable
+            hitSlop={5}
+            accessibilityRole="button"
+            className="mb-4 min-h-11 justify-center rounded-xl bg-card px-4"
+            onPress={machineLoad}
+          >
+            <Text className="font-t3-medium text-link">{gt`Machine load`}</Text>
+          </Pressable>
+        )}
         {pinnedEnvironments.length > 0 ? (
-          <View collapsable={false} className="mb-5 gap-3">
-            <View className="px-1">
-              <Text className="text-sm font-t3-bold text-foreground-muted">
-                {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
-              </Text>
-            </View>
+          <View collapsable={false} className={phone ? undefined : "mb-5 gap-3"}>
+            <GroupHeading>
+              {gt({ context: "section heading for pinned environments" })`Pinned`}
+            </GroupHeading>
             <LocalEnvironmentList
               environments={pinnedEnvironments}
               expandedId={null}
@@ -175,15 +186,18 @@ export function SettingsEnvironmentsRouteScreen() {
         {/* Its empty state would claim nothing is connected while saved T3 Connect rows are listed below. */}
         {unpinnedLocalEnvironments.length > 0 ||
         (pinnedEnvironments.length === 0 && connectedCloudEnvironments.length === 0) ? (
-          <View collapsable={false} className={pinnedEnvironments.length > 0 ? "gap-3" : undefined}>
+          <View
+            collapsable={false}
+            className={phone ? "mt-3" : pinnedEnvironments.length > 0 ? "gap-3" : undefined}
+          >
             {pinnedEnvironments.length > 0 ? (
-              <View className="px-1">
-                <Text className="text-sm font-t3-bold text-foreground-muted">
-                  {gt({
-                    context: "section heading for unpinned environments",
-                  })`Other environments`.toUpperCase()}
-                </Text>
-              </View>
+              <GroupHeading>
+                {phone
+                  ? gt({ context: "section heading for unpinned machines" })`Other machines`
+                  : gt({
+                      context: "section heading for unpinned environments",
+                    })`Other environments`}
+              </GroupHeading>
             ) : null}
             <LocalEnvironmentList
               environments={unpinnedLocalEnvironments}
@@ -216,5 +230,16 @@ export function SettingsEnvironmentsRouteScreen() {
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function GroupHeading(props: { readonly children: string }) {
+  if (useAndroidPhone()) return <SectionTitle>{props.children}</SectionTitle>;
+  return (
+    <View className="px-1">
+      <Text className="text-sm font-t3-bold text-foreground-muted">
+        {props.children.toUpperCase()}
+      </Text>
+    </View>
   );
 }

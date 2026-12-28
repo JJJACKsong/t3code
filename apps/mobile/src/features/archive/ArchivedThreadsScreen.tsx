@@ -9,7 +9,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar, listSearchMode } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -28,9 +28,25 @@ import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
+import { ledRoomsAtom } from "../../state/rooms";
 import { useEnvironmentScope } from "../../state/session";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
-import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
+import { useAtomValue } from "@effect/atom-react";
+import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
+import { TroubleBar } from "../../components/phone/OfflineBar";
+import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
+import { useWorkspaceNames } from "../../state/use-workspace-names";
+import { threadWorkspaceKey, workspacesAtom } from "../../state/workspaces";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { useSetRoomArchived } from "../rooms/useSetRoomArchived";
+import { ArchiveHeading, ArchiveRow } from "./phone/ArchiveRows";
+import {
+  mergeArchiveByWorkspace,
+  type ArchivedEntry,
+  type ArchivedThreadGroup,
+  type ArchivedThreadSortOrder,
+} from "./archivedThreadList";
 import { SettingsScreenContent } from "../settings/components/SettingsScreen";
 
 export interface ArchivedThreadsHeaderEnvironment {
@@ -50,6 +66,7 @@ function ArchivedThreadsHeader(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const { width } = useWindowDimensions();
   const hasCustomFilter = props.selectedEnvironmentId !== null || props.sortOrder !== "newest";
   return (
@@ -73,11 +90,11 @@ function ArchivedThreadsHeader(props: {
           items: [
             {
               id: "environment",
-              title: gt({ context: "filter menu heading" })`Environment`,
+              title: phone ? gt`Machine` : gt({ context: "filter menu heading" })`Environment`,
               items: [
                 {
                   id: "all-environments",
-                  title: gt`All environments`,
+                  title: phone ? gt`All machines` : gt`All environments`,
                   selected: props.selectedEnvironmentId === null,
                   onPress: () => props.onEnvironmentChange(null),
                 },
@@ -127,14 +144,16 @@ type ArchivedThreadListItem =
       readonly environmentMachine: EnvironmentMachineKind;
       readonly isFirstGroup: boolean;
       readonly project: EnvironmentProject;
+      readonly workspaceKey: string;
+      readonly workspaceTitle: string;
     }
   | {
-      readonly kind: "thread";
+      readonly kind: "entry";
       readonly key: string;
       readonly environmentLabel: string | null;
       readonly isFirst: boolean;
       readonly isLast: boolean;
-      readonly thread: EnvironmentThreadShell;
+      readonly entry: ArchivedEntry;
     };
 
 function ProjectGroupLabel(props: {
@@ -174,6 +193,39 @@ function ProjectGroupLabel(props: {
   );
 }
 
+function ArchivedRoomRow(props: {
+  readonly environmentLabel: string | null;
+  readonly isFirst: boolean;
+  readonly isLast: boolean;
+  readonly entry: Extract<ArchivedEntry, { readonly kind: "room" }>;
+}) {
+  const navigation = useNavigation();
+  const setArchived = useSetRoomArchived();
+  const { environmentId, room: summary } = props.entry;
+  const { room } = summary;
+  const canRestore = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  return (
+    <ArchiveRow
+      title={room.title}
+      detail={props.environmentLabel ?? ""}
+      room={{ people: (summary.seatThreadRefs ?? summary.seatThreadIds).length }}
+      archivedAt={room.archivedAt ?? room.updatedAt}
+      first={props.isFirst}
+      last={props.isLast}
+      onPress={() =>
+        navigation.dispatch(
+          StackActions.push("RoomChat", { environmentId, roomId: room.id, title: room.title }),
+        )
+      }
+      actions={
+        canRestore
+          ? { onRestore: () => void setArchived(environmentId, room.id, false) }
+          : undefined
+      }
+    />
+  );
+}
+
 function ArchivedThreadRow(props: {
   readonly environmentLabel: string | null;
   readonly isFirst: boolean;
@@ -187,6 +239,10 @@ function ArchivedThreadRow(props: {
 }) {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
+  const phone = useAndroidPhone();
+  const room = useAtomValue(ledRoomsAtom, (rooms) =>
+    rooms.get(scopedThreadKey(props.thread.environmentId, props.thread.id)),
+  );
   const cardColor = useUniwindTheme()["--color-grouped-card"];
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
@@ -195,7 +251,19 @@ function ArchivedThreadRow(props: {
   const subtitle = [props.environmentLabel, props.thread.branch].filter((part): part is string =>
     Boolean(part),
   );
-  const rowContent = (
+  const rowContent = phone ? (
+    <ArchiveRow
+      title={room?.title ?? props.thread.title}
+      detail={subtitle.join(" · ")}
+      room={room}
+      archivedAt={props.thread.archivedAt ?? props.thread.updatedAt}
+      first={props.isFirst}
+      last={props.isLast}
+      actions={
+        canOperateThread ? { onRestore: props.onUnarchive, onDelete: props.onDelete } : undefined
+      }
+    />
+  ) : (
     <View
       className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
     >
@@ -239,13 +307,15 @@ function ArchivedThreadRow(props: {
       </View>
     </View>
   );
-  const containerStyle = {
-    borderTopLeftRadius: props.isFirst ? 20 : 0,
-    borderTopRightRadius: props.isFirst ? 20 : 0,
-    borderBottomLeftRadius: props.isLast ? 20 : 0,
-    borderBottomRightRadius: props.isLast ? 20 : 0,
-    overflow: "hidden" as const,
-  };
+  const containerStyle = phone
+    ? { ...rowCorners(props.isFirst, props.isLast), overflow: "hidden" as const }
+    : {
+        borderTopLeftRadius: props.isFirst ? 20 : 0,
+        borderTopRightRadius: props.isFirst ? 20 : 0,
+        borderBottomLeftRadius: props.isLast ? 20 : 0,
+        borderBottomRightRadius: props.isLast ? 20 : 0,
+        overflow: "hidden" as const,
+      };
   if (!canOperateThread) return <View style={containerStyle}>{rowContent}</View>;
 
   return (
@@ -274,6 +344,15 @@ function ArchivedThreadRow(props: {
 
 function ArchiveError(props: { readonly message: string; readonly onRetry: () => void }) {
   const gt = useGT();
+  if (useAndroidPhone())
+    return (
+      <View style={{ marginHorizontal: -16 }}>
+        <TroubleBar
+          text={`${gt`Could not load every archive`}. ${props.message}`}
+          action={{ label: gt`Try again`, onPress: props.onRetry }}
+        />
+      </View>
+    );
   return (
     <View className="mb-4 rounded-[20px] border border-danger-border bg-danger p-4">
       <Text className="text-base font-t3-bold text-danger-foreground">
@@ -315,10 +394,24 @@ export function ArchivedThreadsScreen(props: {
     [props.environments],
   );
   const serverConfigs = useServerConfigs();
+  const phone = useAndroidPhone();
+  const workspaces = useAtomValue(workspacesAtom);
+  const names = useWorkspaceNames(props.selectedEnvironmentId, props.environments);
   const listItems = useMemo<ReadonlyArray<ArchivedThreadListItem>>(() => {
     const items: ArchivedThreadListItem[] = [];
-    for (let groupIndex = 0; groupIndex < props.groups.length; groupIndex++) {
-      const group = props.groups[groupIndex]!;
+    const workspaceOf = (project: Pick<EnvironmentProject, "environmentId" | "id">) => {
+      const key = threadWorkspaceKey(workspaces, {
+        environmentId: project.environmentId,
+        projectId: project.id,
+      });
+      return key === SCRATCH_PROJECT_SCOPE_KEY ? null : key;
+    };
+    const groups = phone
+      ? mergeArchiveByWorkspace(props.groups, workspaceOf, props.sortOrder)
+      : props.groups;
+    for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
+      const group = groups[groupIndex]!;
+      const workspaceKey = workspaceOf(group.project);
       const environmentLabel = environmentLabelsById.get(group.project.environmentId) ?? null;
       items.push({
         kind: "project",
@@ -329,21 +422,35 @@ export function ArchivedThreadsScreen(props: {
         ),
         isFirstGroup: groupIndex === 0,
         project: group.project,
+        workspaceKey: group.key,
+        workspaceTitle: workspaceKey === null ? group.project.title : names.titleOf(workspaceKey),
       });
 
-      group.threads.forEach((thread, index) => {
+      group.entries.forEach((entry, index) => {
+        const { environmentId } = entry.kind === "thread" ? entry.thread : entry;
         items.push({
-          kind: "thread",
-          key: `${thread.environmentId}:${thread.id}`,
-          environmentLabel,
+          kind: "entry",
+          key: `${environmentId}:${entry.kind === "thread" ? entry.thread.id : `room:${entry.room.room.id}`}`,
+          environmentLabel:
+            phone && workspaceKey !== null
+              ? names.machineOf(workspaceKey, environmentId)
+              : environmentLabel,
           isFirst: index === 0,
-          isLast: index === group.threads.length - 1,
-          thread,
+          isLast: index === group.entries.length - 1,
+          entry,
         });
       });
     }
     return items;
-  }, [environmentLabelsById, props.groups, serverConfigs]);
+  }, [
+    environmentLabelsById,
+    names,
+    phone,
+    props.groups,
+    props.sortOrder,
+    serverConfigs,
+    workspaces,
+  ]);
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current && openSwipeableRef.current !== methods) {
       openSwipeableRef.current.close();
@@ -359,7 +466,11 @@ export function ArchivedThreadsScreen(props: {
   const isFiltered = props.searchQuery.trim().length > 0 || props.selectedEnvironmentId !== null;
   const renderListItem = ({ item }: { item: ArchivedThreadListItem }) => {
     if (item.kind === "project") {
-      return (
+      return phone ? (
+        <View style={item.isFirstGroup ? undefined : { paddingTop: 12 }}>
+          <ArchiveHeading workspaceKey={item.workspaceKey} title={item.workspaceTitle} />
+        </View>
+      ) : (
         <View className={item.isFirstGroup ? undefined : "pt-4"}>
           <ProjectGroupLabel
             environmentLabel={item.environmentLabel}
@@ -370,19 +481,34 @@ export function ArchivedThreadsScreen(props: {
       );
     }
 
-    return (
+    const { entry } = item;
+    if (entry.kind === "room") {
+      return (
+        <View style={{ paddingBottom: ROW_GAP }}>
+          <ArchivedRoomRow
+            entry={entry}
+            environmentLabel={item.environmentLabel}
+            isFirst={item.isFirst}
+            isLast={item.isLast}
+          />
+        </View>
+      );
+    }
+
+    const row = (
       <ArchivedThreadRow
         environmentLabel={item.environmentLabel}
         isFirst={item.isFirst}
         isLast={item.isLast}
-        onDelete={() => onDeleteThread(item.thread)}
+        onDelete={() => onDeleteThread(entry.thread)}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
-        onUnarchive={() => onUnarchiveThread(item.thread)}
+        onUnarchive={() => onUnarchiveThread(entry.thread)}
         simultaneousSwipeGesture={archiveScrollGesture}
-        thread={item.thread}
+        thread={entry.thread}
       />
     );
+    return phone ? <View style={{ paddingBottom: ROW_GAP }}>{row}</View> : row;
   };
   const listEmptyComponent = useMemo(() => {
     if (isInitialLoad) {
@@ -400,13 +526,15 @@ export function ArchivedThreadsScreen(props: {
       <EmptyState
         detail={
           isFiltered
-            ? gt`Try another search or environment.`
+            ? phone
+              ? gt`Try another search or machine.`
+              : gt`Try another search or environment.`
             : gt`Threads you archive will appear here.`
         }
         title={isFiltered ? gt`No matching threads` : gt`No archived threads`}
       />
     );
-  }, [gt, isFiltered, isInitialLoad]);
+  }, [gt, isFiltered, isInitialLoad, phone]);
 
   return (
     // Without this native container, formSheet resizing mistakes the background for a header and collapses the list.
@@ -435,7 +563,7 @@ export function ArchivedThreadsScreen(props: {
             contentInsetAdjustmentBehavior="automatic"
             data={listItems}
             estimatedItemSize={62}
-            getItemType={(item) => item.kind}
+            getItemType={(item) => (item.kind === "entry" ? item.entry.kind : item.kind)}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
             keyExtractor={(item) => item.key}

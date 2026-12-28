@@ -18,7 +18,9 @@ const SECRET_MENU_ACTION: MenuAction = { id: "secret", title: msg("Add Secret"),
 
 export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
-  readonly size?: "regular" | "large";
+  /** Why it is off. */
+  readonly hint?: string | undefined;
+  readonly size?: "regular" | "large" | "phone";
   readonly supportsFiles?: boolean;
   readonly children?: ReactNode;
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
@@ -34,9 +36,11 @@ export function ComposerAttachmentButton(props: {
   const button = props.children ?? (
     <Pressable
       accessibilityLabel={label}
+      accessibilityHint={props.hint}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
       className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
+      style={props.size === "phone" ? { width: 48, height: 48 } : undefined}
       disabled={props.disabled}
     >
       <SymbolView

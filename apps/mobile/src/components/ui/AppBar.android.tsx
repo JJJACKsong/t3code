@@ -7,6 +7,8 @@ import { BottomSheetContext } from "./BottomSheetContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { BAR_GAP } from "../phone/PhoneBar";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
@@ -87,6 +89,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inFormSheet = use(RoutedFormSheetContext);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
   const { themeVariables } = useAppearancePreferences();
+  const phone = useAndroidPhone();
+  const backIcon = phone ? "chevron.left" : "arrow.left";
   const inWorkspace = useHasWorkspaceAppBar();
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
@@ -228,6 +232,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       title={props.title}
       titleContent={titleContent}
       subtitle={props.subtitle}
+      subtitleStatus={props.subtitleStatus}
       subtitleAccent={props.subtitleAccent}
       onBack={props.onClose ? undefined : props.onBack}
       leading={
@@ -302,12 +307,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           style={{
             paddingTop,
             paddingBottom,
-            paddingStart: hasLeadingSearchControl ? 4 : 16,
-            paddingEnd: hasTrailingSearchControl ? 4 : 16,
+            paddingStart: phone ? 12 : hasLeadingSearchControl ? 4 : 16,
+            paddingEnd: phone ? 16 : hasTrailingSearchControl ? 4 : 16,
             borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
           }}
         >
-          <View className="flex-row items-center gap-1" style={{ height }}>
+          <View
+            className="flex-row items-center gap-1"
+            style={phone ? { minHeight: height, gap: BAR_GAP } : { height }}
+          >
             {inline ? (
               props.onClose ? (
                 <ScreenHeaderButton
@@ -318,14 +326,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
               ) : props.onBack ? (
                 <ScreenHeaderButton
                   accessibilityLabel={gt`Navigate up`}
-                  icon="arrow.left"
+                  icon={backIcon}
                   onPress={props.onBack}
                 />
               ) : null
             ) : (
               <ScreenHeaderButton
                 accessibilityLabel={search.closeAccessibilityLabel ?? gt`Close search`}
-                icon="arrow.left"
+                icon={backIcon}
                 onPress={closeSearch}
               />
             )}
@@ -348,3 +356,12 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     </>
   );
 }
+
+export type {
+  AppBarAction,
+  AppBarConfirm,
+  AppBarMenu,
+  AppBarMenuItem,
+  AppBarProps,
+  AppBarSearch,
+} from "./AppBar.types";

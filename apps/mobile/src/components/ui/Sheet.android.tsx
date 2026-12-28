@@ -3,6 +3,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { FormSheet } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
 import { AppBar } from "./AppBar";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
@@ -14,6 +15,7 @@ export type { SheetProps } from "./Sheet.types";
 export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
   const gt = useGT();
+  const phone = useAndroidPhone();
   const [kept, setKept] = useState(true);
   const isOpen = kept && props.open !== false;
   const { confirm, pages = [] } = props;
@@ -77,10 +79,12 @@ export function Sheet(props: SheetProps) {
                 ))}
               </SheetOpenContext>
             </ScreenContent>
-            <View
-              pointerEvents="none"
-              className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
-            />
+            {phone ? null : (
+              <View
+                pointerEvents="none"
+                className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
+              />
+            )}
           </View>
         </RoutedFormSheetContext>
       </BottomSheetContext>

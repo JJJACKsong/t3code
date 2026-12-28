@@ -115,6 +115,7 @@ function ActivityRow(props: {
   return (
     <View>
       <Pressable
+        hitSlop={2}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         disabled={!activity.canExpand}

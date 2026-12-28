@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Arr from "effect/Array";
@@ -6,7 +7,9 @@ import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useMemo, useState } from "react";
 
 import { useEnvironments } from "../../state/environments";
+import { NO_ROOM_SUMMARIES_ATOM, openableRoomsAtom } from "../../state/rooms";
 import { useArchivedThreadListActions } from "../home/useThreadListActions";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   ArchivedThreadsScreen,
   type ArchivedThreadsHeaderEnvironment,
@@ -61,16 +64,18 @@ export function ArchivedThreadsRouteScreen() {
     [environments],
   );
   const { error, isLoading, refresh, snapshots } = useArchivedThreadSnapshots(environmentIds);
+  const rooms = useAtomValue(useAndroidPhone() ? openableRoomsAtom : NO_ROOM_SUMMARIES_ATOM);
   const groups = useMemo(
     () =>
       buildArchivedThreadGroups({
         snapshots,
+        rooms,
         environmentLabels,
         environmentId: activeSelectedEnvironmentId,
         searchQuery,
         sortOrder,
       }),
-    [activeSelectedEnvironmentId, environmentLabels, searchQuery, snapshots, sortOrder],
+    [activeSelectedEnvironmentId, environmentLabels, rooms, searchQuery, snapshots, sortOrder],
   );
   const refreshChangedEnvironment = (thread: { readonly environmentId: EnvironmentId }) => {
     refreshArchivedThreadsForEnvironment(thread.environmentId);

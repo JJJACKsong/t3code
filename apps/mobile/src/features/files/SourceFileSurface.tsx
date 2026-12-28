@@ -13,6 +13,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { usePhoneBottomInset } from "../../components/ui/useBarInset";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { WebView } from "react-native-webview";
@@ -281,6 +282,8 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   const gt = useGT();
   const usesAutomaticInsets = Platform.OS === "ios" && !props.embedded;
   const insets = useSafeAreaInsets();
+  const phoneBottomInset = usePhoneBottomInset();
+  const endInset = props.embedded ? 0 : phoneBottomInset;
   const appTheme = useUniwindTheme();
   const foreground = appTheme["--color-foreground"];
   const { codeSurface, codeWordBreak, monoFontFamily } = useAppearanceCodeSurface();
@@ -408,7 +411,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       cacheEnabled={false}
       setSupportMultipleWindows={false}
       onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}
-      style={{ flex: 1, backgroundColor: "transparent" }}
+      style={{ flex: 1, backgroundColor: "transparent", marginBottom: endInset }}
     />
   ) : null;
 
@@ -431,7 +434,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
         minWidth: codeWordBreak ? undefined : "100%",
         paddingBottom:
           codeSurface.rowHeight +
-          (hasSelection ? 128 + (usesAutomaticInsets ? 0 : insets.bottom) : 0),
+          (hasSelection ? 128 + (usesAutomaticInsets ? 0 : insets.bottom) : endInset),
         paddingTop: 8,
       }}
       renderItem={renderLine}
@@ -445,7 +448,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       contentInsetAdjustmentBehavior={usesAutomaticInsets ? "automatic" : "never"}
       automaticallyAdjustsScrollIndicatorInsets={usesAutomaticInsets}
       contentContainerStyle={{
-        paddingBottom: codeSurface.rowHeight,
+        paddingBottom: codeSurface.rowHeight + endInset,
         paddingHorizontal: 12,
         paddingTop: 8,
       }}

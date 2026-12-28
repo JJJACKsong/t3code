@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { View } from "react-native";
 
 import { AppText, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
@@ -9,14 +10,19 @@ type ConnectionFormFieldProps = Omit<AppTextInputProps, "accessibilityLabel" | "
 };
 
 export function ConnectionFormField({ label, className, ...inputProps }: ConnectionFormFieldProps) {
+  const phone = useAndroidPhone();
   return (
     <View collapsable={false} className={cn("gap-1.5", className)}>
       <AppText
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        className="text-2xs font-t3-bold tracking-[0.8px] text-foreground-muted"
+        className={
+          phone
+            ? "text-sm font-t3-medium text-foreground-muted"
+            : "text-2xs font-t3-bold tracking-[0.8px] text-foreground-muted"
+        }
       >
-        {label.toUpperCase()}
+        {phone ? label : label.toUpperCase()}
       </AppText>
       <AppTextInput
         {...inputProps}

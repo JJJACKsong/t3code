@@ -118,6 +118,7 @@ vi.mock("react-native", () => ({
     ),
 }));
 vi.mock("../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
+vi.mock("../features/layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
 vi.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
 }));
@@ -261,12 +262,16 @@ vi.mock("@legendapp/list/react-native", () => ({
 vi.mock("react-native-reanimated", () => {
   const transition = { delay: () => transition, duration: () => transition };
   return {
-    default: { View: ({ children }: { children?: ReactNode }) => children },
+    default: {
+      View: ({ children }: { children?: ReactNode }) => children,
+      createAnimatedComponent: (component: unknown) => component,
+    },
     FadeIn: transition,
     FadeInDown: transition,
     FadeInUp: transition,
   };
 });
+vi.mock("../features/threads/RequestCard", () => ({}));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));

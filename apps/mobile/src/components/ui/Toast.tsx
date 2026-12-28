@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION, MOBILE_SHAPE } from "../../lib/designTokens";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Platform,
@@ -24,33 +24,18 @@ import Animated, {
   type EntryAnimationsValues,
 } from "react-native-reanimated";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { PhoneSnackbar } from "../phone/PhoneSnackbar";
 import { AppText } from "./AppText";
 import { Button } from "./Button";
 import { GlassSurface } from "./GlassSurface";
 import { useControlTheme } from "./useControlTheme";
 import { IconButton } from "./IconButton";
 import { AppActivityIndicator } from "./AppActivityIndicator";
-import { type AppSymbolName, SymbolView } from "./AppSymbol";
+import { SymbolView } from "./AppSymbol";
+import type { ToastProps } from "./Toast.types";
 
-export type ToastProps = {
-  readonly message: string;
-  readonly description?: string;
-  readonly singleLine?: boolean;
-  readonly tone?: "default" | "success" | "warning" | "danger";
-  /** Replaces the icon the tone gives. */
-  readonly icon?: AppSymbolName;
-  readonly busy?: boolean;
-  readonly action?: { readonly label: string; readonly onPress: () => void };
-  /** Details a chevron beside the message reveals below it while `expanded`. */
-  readonly children?: ReactNode;
-  readonly expanded?: boolean;
-  readonly onExpandedChange?: (expanded: boolean) => void;
-  /** The toast's height without its details, which stays put while they animate open. */
-  readonly onCollapsedHeightChange?: (height: number) => void;
-} & (
-  | { readonly dismissMode: "swipe"; readonly onDismiss: () => void }
-  | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
-);
+export type { ToastProps } from "./Toast.types";
 
 export function Toast(props: ToastProps) {
   return props.dismissMode === "swipe" ? (
@@ -60,7 +45,18 @@ export function Toast(props: ToastProps) {
   );
 }
 
-function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
+type ToastContentProps = ToastProps & { readonly glassReady?: boolean };
+
+function ToastContent(props: ToastContentProps) {
+  // Details that open below the message are drawn for the page's own colors.
+  return useAndroidPhone() && !props.children ? (
+    <PhoneSnackbar {...props} />
+  ) : (
+    <GlassToastContent {...props} />
+  );
+}
+
+function GlassToastContent(props: ToastContentProps) {
   const gt = useGT();
   const { fontScale } = useWindowDimensions();
   const { colorScheme } = useControlTheme();
@@ -283,12 +279,29 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
   const { onDismiss } = props;
   const translation = useSharedValue(0);
   const width = useSharedValue(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation on unmount
+  // An animation cut short never reports its end, so a timer ends the swipe, or leaving the page does.
+  const swiped = useRef<{
+    readonly timer: ReturnType<typeof setTimeout>;
+    readonly dismiss: () => void;
+  } | null>(null);
+  const finishSwipe = useCallback(() => {
+    const pending = swiped.current;
+    if (pending === null) return;
+    swiped.current = null;
+    clearTimeout(pending.timer);
+    pending.dismiss();
+  }, []);
+  const leave = () => {
+    if (swiped.current !== null) return;
+    swiped.current = { timer: setTimeout(finishSwipe, SWIPE_TIMING.duration), dismiss: onDismiss };
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation and settles a swipe on unmount
   useLayoutEffect(
     () => () => {
       cancelAnimation(translation);
+      finishSwipe();
     },
-    [translation],
+    [finishSwipe, translation],
   );
   const gesture = usePanGesture({
     activeOffsetX: [-10, 10],
@@ -303,11 +316,8 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
           (Math.abs(event.velocityX) > 800 && event.translationX * event.velocityX > 0))
       ) {
         const direction = Math.sign(event.translationX || event.velocityX);
-        translation.set(
-          withTiming(direction * (width.value + 24), SWIPE_TIMING, (finished) => {
-            if (finished) runOnJS(onDismiss)();
-          }),
-        );
+        translation.set(withTiming(direction * (width.value + 24), SWIPE_TIMING));
+        runOnJS(leave)();
       } else {
         translation.set(withTiming(0, SWIPE_TIMING));
       }

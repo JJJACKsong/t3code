@@ -28,6 +28,8 @@ import type {
 } from "@t3tools/contracts/room";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
+import { detectComposerTrigger } from "@t3tools/shared/composerTrigger";
+import { markdownPreview } from "@t3tools/shared/messageSummary";
 import { foldSearchText } from "@t3tools/shared/path";
 
 import {
@@ -146,6 +148,27 @@ export function selectAttentionSeats(
   return seats.filter((seat) => seat.state === "error" || seat.state === "paused");
 }
 
+const TURN_REPORT = /^(本轮(?:完成|失败|已中断)：)(.+)$/gmu;
+const LEADING_MARKS = /^\s*(?:(?:[-*+>]|#{1,6})\s+)+/u;
+const CODE_OR_HEADING = /(`+)[^`].*?\1|(?<=\s)#{2,6}\s+/gu;
+
+/**
+ * An entry as it reads. The server writes a finished turn as one line behind its result, where
+ * the marks of a heading no longer start a line and Markdown shows them as typed.
+ */
+function readableRoomEntry(entry: ProjectRoomEntry): ProjectRoomEntry {
+  if (entry.fromHandle.toLowerCase() === "owner") return entry;
+  const text = entry.text.replace(
+    TURN_REPORT,
+    (_line, result: string, reply: string) =>
+      result +
+      reply
+        .replace(LEADING_MARKS, "")
+        .replace(CODE_OR_HEADING, (found, ticks?: string) => (ticks ? found : "")),
+  );
+  return text === entry.text ? entry : { ...entry, text };
+}
+
 /** Selects the newest room entries shown in compact inbox streams (summaries + watermark alerts). */
 export function selectTurnSummaryCards(
   entries: ReadonlyArray<ProjectRoomEntry>,
@@ -154,7 +177,8 @@ export function selectTurnSummaryCards(
   return dedupeRoomEntriesBySourceRunId(entries)
     .filter((entry) => entry.kind === "turn_summary" || entry.kind === "watermark")
     .slice(-limit)
-    .reverse();
+    .reverse()
+    .map(readableRoomEntry);
 }
 
 /**
@@ -259,6 +283,23 @@ export function promptContainsRoomMention(prompt: string, handle: string): boole
     "iu",
   );
   return pattern.test(prompt);
+}
+
+/** The members that the `@` before the cursor may mean, and the text a choice replaces. */
+export function roomMentionChoices<T extends Pick<ProjectRoomSeatView, "handle" | "name">>(
+  text: string,
+  cursor: number,
+  seats: ReadonlyArray<T>,
+) {
+  const trigger = detectComposerTrigger(text, cursor);
+  if (trigger?.kind !== "path") return null;
+  const query = foldSearchText(trigger.query);
+  const found = seats.filter((seat) =>
+    [seat.handle, seat.name].some((name) => foldSearchText(name).includes(query)),
+  );
+  return found.length === 0
+    ? null
+    : { start: trigger.rangeStart, end: trigger.rangeEnd, seats: found };
 }
 
 /** A recovered draft has text, but no proof that its author chose a recipient.
@@ -474,7 +515,7 @@ export function roomReplyFor(
   return {
     seatId: seat.seatId,
     name: seat.name || seat.handle,
-    quote: text.replace(/\s+/gu, " ").slice(0, 180),
+    quote: (markdownPreview(text) || text).replace(/\s+/gu, " ").slice(0, 180),
   };
 }
 
@@ -514,8 +555,9 @@ export function projectRoomTimeline(
 ): RoomTimelineItem[] {
   const maxChars = options?.maxCollapsedChars ?? ROOM_TIMELINE_COLLAPSE_MAX_CHARS;
   const maxLines = options?.maxCollapsedLines ?? ROOM_TIMELINE_COLLAPSE_MAX_LINES;
-  const deduped = dedupeRoomEntriesBySourceRunId(entries);
-  const sorted = [...deduped].sort((a, b) => a.seq - b.seq);
+  const sorted = dedupeRoomEntriesBySourceRunId(entries)
+    .map(readableRoomEntry)
+    .sort((a, b) => a.seq - b.seq);
 
   return sorted.map((entry): RoomTimelineItem => {
     const isSystemLike = entry.kind === "system" || entry.kind === "watermark";
@@ -714,6 +756,8 @@ export interface RoomCard {
   readonly projectTitles: ReadonlyArray<string>;
   readonly projectKeys: ReadonlySet<string>;
   readonly latestActivityMs: number;
+  /** It holds messages the user has not read. */
+  readonly unread: boolean;
 }
 
 const SEAT_TONE_BY_STATE: Readonly<Record<RoomSeatState, RoomSeatTone>> = {
@@ -854,6 +898,7 @@ export function projectRoomCards(input: {
         projectTitles: [...projectTitles],
         projectKeys,
         latestActivityMs,
+        unread: summary.ownerUnreadCount > 0,
       });
     }
   }
@@ -915,6 +960,7 @@ export function roomCardsAreEqual(previous: RoomCard, next: RoomCard): boolean {
     previous.key === next.key &&
     previous.title === next.title &&
     previous.status === next.status &&
+    previous.unread === next.unread &&
     seatsEqual(previous.lead, next.lead) &&
     previous.members.length === next.members.length &&
     previous.members.every((seat, index) => seatsEqual(seat, next.members[index]!))
@@ -1193,6 +1239,28 @@ export function roomRequestKey(request: ProjectRoomPendingRequestRef) {
   return JSON.stringify([request.environmentId, request.threadId, request.requestId]);
 }
 
+/**
+ * What waits in a room, whoever asked first before the rest. The room lists it member by member.
+ * What is already on screen keeps its place, so nothing that comes later moves it.
+ */
+export function roomRequestsInOrder(
+  requests: readonly ProjectRoomPendingRequestRef[],
+  shown: readonly string[],
+  /** Null while this client does not know when it was asked. */
+  askedMs: (request: ProjectRoomPendingRequestRef) => number | null,
+): readonly ProjectRoomPendingRequestRef[] {
+  const place = (request: ProjectRoomPendingRequestRef) => {
+    const at = shown.indexOf(roomRequestKey(request));
+    return at < 0
+      ? ([shown.length, askedMs(request) ?? Number.MAX_VALUE] as const)
+      : ([at, 0] as const);
+  };
+  return requests
+    .map((request) => ({ request, place: place(request) }))
+    .sort((a, b) => a.place[0] - b.place[0] || a.place[1] - b.place[1])
+    .map(({ request }) => request);
+}
+
 export function roomRequestSeat(
   request: ProjectRoomPendingRequestRef,
   seats: readonly ProjectRoomSeatView[],
@@ -1250,17 +1318,54 @@ export function roomApprovalOptions(
     );
 }
 
+/** The requests out of view that still want an answer. */
+function hiddenRequests(
+  requests: readonly ProjectRoomPendingRequestRef[],
+  visible: ReadonlySet<string>,
+  states: ReadonlyMap<string, RequestGateState>,
+  detailFor?: (request: ProjectRoomPendingRequestRef) => ApprovalDetail | undefined,
+) {
+  return requests.filter((request) => {
+    if (visible.has(roomRequestKey(request))) return false;
+    const status = roomApprovalStatus(request, states, detailFor?.(request));
+    return status === "pending" || status === "failed" || status === "loading";
+  });
+}
+
+/** The request out of view to lead to: one that came since the room was opened, else the first. */
+export function roomWaitingHint(input: {
+  readonly requests: readonly ProjectRoomPendingRequestRef[];
+  readonly visible: ReadonlySet<string>;
+  /** Asked when the room was opened, or seen since. */
+  readonly known: ReadonlySet<string>;
+  readonly states: ReadonlyMap<string, RequestGateState>;
+  readonly detailFor?: (request: ProjectRoomPendingRequestRef) => ApprovalDetail | undefined;
+}) {
+  const hidden = hiddenRequests(input.requests, input.visible, input.states, input.detailFor);
+  const came = hidden.find((request) => !input.known.has(roomRequestKey(request)));
+  const request = came ?? hidden[0];
+  if (!request) return null;
+  const key = roomRequestKey(request);
+  return {
+    key,
+    kind: request.kind,
+    isNew: came !== undefined,
+    failed: input.states.get(key) === "failed",
+  };
+}
+
 export function roomApprovalHint(
   requests: readonly ProjectRoomPendingRequestRef[],
   visible: ReadonlySet<string>,
   states: ReadonlyMap<string, RequestGateState>,
   detailFor?: (request: ProjectRoomPendingRequestRef) => ApprovalDetail | undefined,
 ) {
-  const hidden = requests.filter((request) => {
-    if (request.kind !== "approval" || visible.has(roomRequestKey(request))) return false;
-    const status = roomApprovalStatus(request, states, detailFor?.(request));
-    return status === "pending" || status === "failed" || status === "loading";
-  });
+  const hidden = hiddenRequests(
+    requests.filter((request) => request.kind === "approval"),
+    visible,
+    states,
+    detailFor,
+  );
   const first = hidden[0];
   if (!first) return null;
   return {
@@ -1431,12 +1536,11 @@ export function roomSeatMode(
     return "read_only";
   return thread.worktreePath === null ? "local" : "worktree";
 }
-export function activeRoomMembers(
-  rooms: ReadonlyMap<EnvironmentId, readonly ProjectRoomSummary[]>,
-) {
-  return Array.from(rooms).flatMap(([environmentId, groups]) =>
+type RoomSummaries = ReadonlyMap<EnvironmentId, readonly ProjectRoomSummary[]>;
+const roomMembers = (rooms: RoomSummaries, archived: boolean) =>
+  Array.from(rooms).flatMap(([environmentId, groups]) =>
     groups.flatMap((g) =>
-      g.room.archivedAt
+      (g.room.archivedAt !== null) !== archived
         ? []
         : [
             { environmentId, threadId: g.leadThreadId },
@@ -1444,6 +1548,18 @@ export function activeRoomMembers(
               g.seatThreadIds.map((threadId) => ({ environmentId, threadId }))),
           ],
     ),
+  );
+export const activeRoomMembers = (rooms: RoomSummaries) => roomMembers(rooms, false);
+
+/** `${environmentId}:${threadId}` of those only archived rooms hold; they stay inside with them. */
+export function archivedRoomThreadKeys(rooms: RoomSummaries): ReadonlySet<string> {
+  const key = (member: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }) =>
+    `${member.environmentId}:${member.threadId}`;
+  const active = new Set(roomMembers(rooms, false).map(key));
+  return new Set(
+    roomMembers(rooms, true)
+      .map(key)
+      .filter((member) => !active.has(member)),
   );
 }
 export function roomChatPresentation<A>(

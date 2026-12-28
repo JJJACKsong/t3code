@@ -2,6 +2,7 @@ import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
   AlertDialog,
   Button,
+  FilledTonalButton,
   OutlinedButton,
   Icon,
   FlowRow,
@@ -12,6 +13,7 @@ import {
 } from "@expo/ui/jetpack-compose";
 import { verticalScroll } from "@expo/ui/jetpack-compose/modifiers";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 
@@ -59,6 +61,7 @@ function submitRequest(dialog: DialogRequest) {
 
 function closeUnanswered(dialog: DialogRequest) {
   if (dialog.kind === "alert") dialog.request.options?.onDismiss?.();
+  else if (dialog.kind === "confirm" && dialog.request.onDismiss) dialog.request.onDismiss();
   else dialog.request.onCancel?.();
 }
 
@@ -109,9 +112,14 @@ export function Host() {
   const m = useMessages();
   const presented = useSyncExternalStore(subscribe, getPresented, getPresented);
 
-  const handleCancel = () => {
+  const handleDismiss = () => {
     if (!presented || !dismiss(presented.id)) return;
     closeUnanswered(presented);
+  };
+
+  const handleCancel = () => {
+    if (!presented || presented.kind === "alert" || !dismiss(presented.id)) return;
+    presented.request.onCancel?.();
   };
 
   const handleConfirm = (nativeInputValue?: string) => {
@@ -148,6 +156,7 @@ export function Host() {
           action.onPress?.();
         }}
         onCancel={handleCancel}
+        onDismiss={handleDismiss}
         onConfirm={handleConfirm}
       />
     );
@@ -162,6 +171,7 @@ export function Host() {
       }
       inputPlaceholder={presented.kind === "text-input" ? presented.request.placeholder : undefined}
       onCancel={handleCancel}
+      onDismiss={handleDismiss}
       onConfirm={handleConfirm}
     />
   ) : null;
@@ -170,6 +180,7 @@ export function Host() {
 function DialogPresentation(props: DialogPresentationProps) {
   const gt = useGT();
   const { themeVariables: colors } = useAppearancePreferences();
+  const phone = useAndroidPhone();
   const titleTypography = useScaledTextRole("title");
   const bodyTypography = useScaledTextRole("footnote");
   const inputTypography = useScaledTextRole("body");
@@ -190,23 +201,33 @@ function DialogPresentation(props: DialogPresentationProps) {
   const destructive = actions.some((action) => action.style === "destructive");
   // Error text colors can be pastel in dark themes. Filled actions need a white-label contrast pair.
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
+  const destructiveText = themeColorWithContrast(
+    colors["--color-danger-foreground"],
+    colors["--color-secondary"],
+  );
   const renderAction = (action: AlertButton, index: number) => {
     const isDestructive = action.style === "destructive";
-    const isPrimary = isDestructive || index === actions.length - 1;
-    const Component = isPrimary ? Button : OutlinedButton;
+    // A phone warns with red words; the filled button stays for what is safe to press.
+    const last = index === actions.length - 1;
+    const filled = isDestructive ? !phone : last;
+    const Component = filled ? Button : phone ? FilledTonalButton : OutlinedButton;
     return (
       <Component
         key={index}
         onClick={() => (props.alertActions ? props.onAlertAction?.(action) : action.onPress?.())}
         colors={{
-          containerColor: isDestructive
-            ? destructiveFill
-            : isPrimary
-              ? colors["--color-prominent-action"]
-              : "#00000000",
+          containerColor: !filled
+            ? phone
+              ? colors["--color-secondary"]
+              : "#00000000"
+            : isDestructive
+              ? destructiveFill
+              : colors["--color-prominent-action"],
           contentColor: isDestructive
-            ? "#ffffff"
-            : isPrimary
+            ? phone
+              ? destructiveText
+              : "#ffffff"
+            : filled
               ? colors["--color-prominent-action-foreground"]
               : colors["--color-foreground"],
         }}
@@ -218,7 +239,7 @@ function DialogPresentation(props: DialogPresentationProps) {
   return (
     <NativeThemeHost ignoreSafeAreaKeyboardInsets style={{ height: 0, width: 0 }}>
       <AlertDialog
-        onDismissRequest={props.onCancel}
+        onDismissRequest={props.onDismiss}
         properties={{
           dismissOnBackPress: props.dismissable ?? true,
           dismissOnClickOutside: props.dismissable ?? true,
@@ -315,5 +336,6 @@ interface DialogPresentationProps {
   readonly inputInitialValue?: string;
   readonly inputPlaceholder?: string;
   readonly onCancel: () => void;
+  readonly onDismiss: () => void;
   readonly onConfirm: (inputValue?: string) => void;
 }

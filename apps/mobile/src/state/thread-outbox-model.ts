@@ -9,6 +9,7 @@ import {
   IsoDateTime,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
   type ProjectId as ProjectIdType,
 } from "@t3tools/contracts/baseSchemas";
@@ -48,6 +49,14 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 // v4 file-backed writes require native baselines with embedded readers and storage guards.
 const THREAD_OUTBOX_SCHEMA_VERSION = 4;
 
+/** A task on a machine's board that a new thread takes over once it starts. */
+export const StartedTaskSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  id: Schema.Int,
+  title: Schema.String,
+});
+export type StartedTask = typeof StartedTaskSchema.Type;
+
 const QueuedThreadCreationSchema = Schema.Struct({
   projectId: ProjectId,
   projectTitle: Schema.optional(Schema.String),
@@ -59,6 +68,7 @@ const QueuedThreadCreationSchema = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
+  task: Schema.optional(StartedTaskSchema),
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
@@ -73,6 +83,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  intoRunId: Schema.optional(RunId),
   compactBeforeSend: Schema.optional(Schema.Boolean),
   freshContext: Schema.optional(Schema.Boolean),
   runtimeMode: Schema.optional(RuntimeMode),
@@ -97,6 +108,7 @@ export interface QueuedThreadCreation {
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */
   readonly startsFromRepositoryDefaults?: boolean;
+  readonly task?: StartedTask;
 }
 
 export interface QueuedThreadMessage {
@@ -113,6 +125,8 @@ export interface QueuedThreadMessage {
   readonly interactionMode?: ProviderInteractionModeType;
   /** Captured at enqueue because draining may occur long after the tap. */
   readonly dispatchMode?: ComposerDispatchMode;
+  /** The turn a steer or restart was meant for. Once that is over, the message queues instead. */
+  readonly intoRunId?: RunId;
   /** Sends "When you return"'s `/compact` ahead of the message, which queues behind it. */
   readonly compactBeforeSend?: boolean;
   /** Starts a new provider session (`/clear`). */

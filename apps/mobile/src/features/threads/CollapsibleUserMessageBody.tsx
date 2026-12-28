@@ -8,6 +8,7 @@ import {
   type ViewInstance,
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { FoldBox } from "../../components/FoldBox";
 import { AppText as Text } from "../../components/ui/AppText";
 
 const FOLDED_HEIGHT = 176;
@@ -92,7 +93,7 @@ export function CollapsibleUserMessageBody(props: {
 
   return (
     <View>
-      <View style={clipped ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" } : undefined}>
+      <FoldBox foldedTo={clipped ? FOLDED_HEIGHT : null} overflow="scroll">
         <View
           ref={contentRef}
           onLayout={(event: LayoutChangeEvent) => {
@@ -116,9 +117,10 @@ export function CollapsibleUserMessageBody(props: {
             </Svg>
           </View>
         ) : null}
-      </View>
+      </FoldBox>
       {canCollapse ? (
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityState={{ expanded: props.expanded }}
           onPress={props.onToggle}

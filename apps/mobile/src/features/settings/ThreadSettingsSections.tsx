@@ -25,6 +25,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   managedSettingReason,
   resolveMobileSettingsTargets,
@@ -131,6 +132,7 @@ export function AutoSettleSettingsRows(props: {
   readonly pending: boolean;
 }) {
   const m = useMessages();
+  const phone = useAndroidPhone();
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -237,7 +239,7 @@ export function AutoSettleSettingsRows(props: {
         ) : null}
       </SettingsSection>
       {!props.pending && mismatches.length > 0 ? (
-        <SettingsSection title={gt`Across environments`}>
+        <SettingsSection title={phone ? gt`Machines` : gt`Across environments`}>
           <View className="gap-3 p-4">
             <Text className="text-base text-foreground">
               <T>Auto-settle defaults differ</T>

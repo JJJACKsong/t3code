@@ -11,6 +11,9 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { PhoneTreeRow } from "../../components/phone/PhoneTreeRow";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { cn } from "../../lib/cn";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
 import {
@@ -38,30 +41,54 @@ const FileTreeRow = function FileTreeRow(props: {
   readonly selected: boolean;
   readonly expanded: boolean;
   readonly loading: boolean;
+  /** Phones: the rows share one rounded outline. */
+  readonly first: boolean;
+  readonly last: boolean;
   readonly onPressDirectory: (path: string, expand: boolean) => void;
   readonly onPreviewFile?: (path: string) => void;
   readonly onPressFile: (path: string) => void;
 }) {
   const { node, depth } = props.item;
   const gt = useGT();
+  const phone = useAndroidPhone();
+
+  const press = () => {
+    if (node.kind === "directory") props.onPressDirectory(node.path, !props.expanded);
+    else props.onPressFile(node.path);
+  };
+  const preview = () => {
+    if (node.kind === "file") props.onPreviewFile?.(node.path);
+  };
+  const loading =
+    node.kind === "directory" && props.expanded && props.loading ? (
+      <AppActivityIndicator size="small" accessibilityLabel={gt`Loading ${{ name: node.name }}`} />
+    ) : null;
+  if (phone)
+    return (
+      <PhoneTreeRow
+        path={node.path}
+        expanded={node.kind === "directory" ? props.expanded : null}
+        depth={depth}
+        first={props.first}
+        last={props.last}
+        selected={props.selected}
+        dimmed={node.ignored === true}
+        accessibilityLabel={node.path}
+        trailing={loading}
+        onPressIn={preview}
+        onPress={press}
+      >
+        {node.name}
+      </PhoneTreeRow>
+    );
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={node.path}
       accessibilityState={{ selected: props.selected }}
-      onPressIn={() => {
-        if (node.kind === "file") {
-          props.onPreviewFile?.(node.path);
-        }
-      }}
-      onPress={() => {
-        if (node.kind === "directory") {
-          props.onPressDirectory(node.path, !props.expanded);
-          return;
-        }
-        props.onPressFile(node.path);
-      }}
+      onPressIn={preview}
+      onPress={press}
       className={cn(
         "mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle android:min-h-[48px]",
         props.selected && "bg-thread-selected",
@@ -92,12 +119,7 @@ const FileTreeRow = function FileTreeRow(props: {
       >
         {node.name}
       </Text>
-      {node.kind === "directory" && props.expanded && props.loading ? (
-        <AppActivityIndicator
-          size="small"
-          accessibilityLabel={gt`Loading ${{ name: node.name }}`}
-        />
-      ) : null}
+      {loading}
     </Pressable>
   );
 };
@@ -130,6 +152,7 @@ export function FileTreeBrowser(props: {
     readonly selectedPathAtPress: string | null;
   } | null>(null);
   const headerInset = useContentTopInset();
+  const phone = useAndroidPhone();
   const bottomInset = useContentBottomInset();
   const {
     onLoadDirectory,
@@ -205,9 +228,17 @@ export function FileTreeBrowser(props: {
     }, OPTIMISTIC_SELECTION_TIMEOUT_MS);
     onSelectFile(path);
   };
-  const renderItem = ({ item }: { readonly item: VisibleFileTreeNode }) => (
+  const renderItem = ({
+    item,
+    index,
+  }: {
+    readonly item: VisibleFileTreeNode;
+    readonly index: number;
+  }) => (
     <FileTreeRow
       item={item}
+      first={index === 0}
+      last={index === visibleNodes.length - 1}
       selected={item.node.kind === "file" && item.node.path === selectedPath}
       expanded={
         props.searchResultPaths !== null
@@ -237,7 +268,7 @@ export function FileTreeBrowser(props: {
       automaticallyAdjustsScrollIndicatorInsets
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
-      estimatedItemSize={Platform.OS === "android" ? 48 : 46}
+      estimatedItemSize={phone ? 59 : Platform.OS === "android" ? 48 : 46}
       recycleItems
       maintainVisibleContentPosition
       extraData={extraData}
@@ -262,7 +293,20 @@ export function FileTreeBrowser(props: {
       }
       ListEmptyComponent={
         <View className="px-4 py-5">
-          {props.error && props.entries.length === 0 ? (
+          {phone && !(props.isPending && !props.error) ? (
+            <EmptyState
+              variant="plain"
+              tone={props.error ? "error" : "empty"}
+              title={props.error ? gt`Files unavailable` : gt`No files found`}
+              detail={
+                props.error ??
+                (props.searchQuery.trim().length > 0
+                  ? gt`Try a different search.`
+                  : gt`The workspace is empty.`)
+              }
+              {...(props.error ? { actionLabel: gt`Try again`, onAction: props.onRefresh } : {})}
+            />
+          ) : props.error && props.entries.length === 0 ? (
             <>
               <Text className="text-sm font-t3-bold text-foreground">
                 <T>Files unavailable</T>

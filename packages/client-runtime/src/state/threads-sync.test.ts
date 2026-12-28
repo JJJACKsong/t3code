@@ -2616,6 +2616,7 @@ describe("EnvironmentThreads", () => {
         threadId: THREAD_ID,
         pendingRequestIds: [],
         unansweredRequestIds: [],
+        takenAnswers: new Map([[expect.any(String), { color: "Red" }]]),
       });
       expect(yield* Queue.size(announced)).toBe(0);
     }),

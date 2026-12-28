@@ -1,3 +1,4 @@
+import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -17,6 +18,7 @@ import {
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Atom from "effect/reactivity/Atom";
@@ -43,6 +45,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -62,7 +65,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
   buildCancelQueuedRunCommand,
+  queuedMessageWay,
   resolveThreadQueueRowControls,
+  type QueuedMessageWay,
 } from "./threadQueueControlPresentation";
 
 const REMOVE_ACTION_WIDTH = 76;
@@ -73,6 +78,8 @@ const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
+
+const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
@@ -151,9 +158,25 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
+  const phone = useAndroidPhone();
   const threadShell = useQuietThreadShell(target);
   const workspaceMissing = useMissingWorkspace(threadShell) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
+  const providers = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => config?.providers ?? NO_PROVIDERS,
+  );
+  const wayLabels: Record<QueuedMessageWay, string> = {
+    start: gt`Send now`,
+    live: gt`Send now`,
+    "skip-compaction": gt`Skip compaction and send`,
+    restart: gt({ context: "how a message reaches an agent at work" })`Stop and start over`,
+    "when-ready": gt({
+      context: "button, the agent gets this message as soon as its turn has started",
+    })`Tell it once it starts`,
+    first: gt({ context: "button, moves a queued message" })`Move to the front`,
+    "is-first": gt({ context: "state of a queued message" })`Up next`,
+  };
   const editing = useQueuedRunEdit(threadKey);
   const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
@@ -338,30 +361,65 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           isGuestMessage: context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });
+        const selection =
+          (message?.followsThreadSelection ? threadShell?.modelSelection : null) ??
+          run.modelSelection;
+        // Phones name what sending it now really does.
+        const way =
+          phone && workflow
+            ? queuedMessageWay(workflow, index, {
+                instanceId: selection.instanceId,
+                skills:
+                  providers.find((item) => item.instanceId === selection.instanceId)?.skills ?? [],
+              })
+            : "live";
+        const canSend = controls.canSend && way !== null && way !== "is-first";
+        const sendNow = way === null ? null : wayLabels[way];
         const title =
           composerModelMentionsToPlainText(
             controls.displayText,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
-          <View key={run.id} className="flex-row items-center bg-sheet">
+          <View
+            key={run.id}
+            className={
+              phone
+                ? "mx-4 flex-row items-center overflow-hidden"
+                : "flex-row items-center bg-sheet"
+            }
+            style={
+              phone
+                ? [
+                    rowCorners(index === 0, index === queuedRuns.length - 1),
+                    { marginBottom: ROW_GAP },
+                  ]
+                : undefined
+            }
+          >
             <QueueRowSwipeable
               enabled={busyRunId === null && controls.canDismiss}
-              background={theme["--color-sheet"]}
+              background={theme[phone ? "--color-grouped-card" : "--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
-              <View className="mx-5 flex-row items-center border-b border-border">
+              <View
+                className={
+                  phone
+                    ? "flex-row items-center px-4"
+                    : "mx-5 flex-row items-center border-b border-border"
+                }
+              >
                 <Menu
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...(sendNow !== null && (workflow?.canPromoteToSteer || workflow?.canSendNow)
                       ? [
                           {
                             id: "steer",
-                            title: gt`Send now`,
-                            attributes: { disabled: !controls.canSend },
+                            title: sendNow,
+                            attributes: { disabled: !canSend },
                             image: "arrow.up",
                           },
                         ]
@@ -428,7 +486,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       </Text>
                     </View>
                     {controls.isEditing ? (
-                      <Text className="shrink-0 text-2xs tracking-wide text-primary">
+                      <Text className="shrink-0 text-2xs tracking-wide text-link">
                         {gt({
                           context: "status badge on the queued message being edited",
                         })`Editing`.toUpperCase()}
@@ -436,12 +494,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
+                {sendNow !== null && (workflow?.canPromoteToSteer || workflow?.canSendNow) ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
-                    disabled={!controls.canSend}
+                    accessibilityLabel={
+                      phone
+                        ? gt`${{ action: sendNow }}, queued message ${{ number: index + 1 }}`
+                        : gt`Send now, queued message ${{ number: index + 1 }}`
+                    }
+                    disabled={!canSend}
                     onPress={() => void act(run.id, "steer")}
                     className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
                   >
@@ -452,7 +514,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         tintColorClassName="accent-primary-foreground"
                       />
                       <Text className="font-t3-medium text-sm text-primary-foreground">
-                        <T>Send now</T>
+                        {sendNow}
                       </Text>
                     </View>
                   </Pressable>

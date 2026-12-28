@@ -50,6 +50,7 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -196,6 +197,7 @@ export function SettingsEnvironmentMaintenanceRouteScreen() {
 }
 
 function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const m = useMessages();
   const environmentMenu = useSettingsEnvironmentMenu();
@@ -651,7 +653,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 ) : null}
                 {!projectSelected ? (
-                  <SettingsSection title={gt`Manage environments`}>
+                  <SettingsSection title={phone ? gt`Machines` : gt`Manage environments`}>
                     {selectedTargets.map((target) => (
                       <SettingsRow
                         key={target.environmentId}

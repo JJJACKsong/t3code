@@ -17,6 +17,8 @@ export function PullRequestReadStatus(props: {
   readonly error: string | null;
   readonly terminology: ChangeRequestTerminology;
   readonly onOpenSettings?: () => void;
+  /** Offered where the settings can't help. */
+  readonly onRetry?: () => void;
 }) {
   const gt = useGT();
   return props.pending ? (
@@ -32,9 +34,12 @@ export function PullRequestReadStatus(props: {
         },
       )}`}
       detail={props.error}
-      {...(props.onOpenSettings === undefined
-        ? {}
-        : { actionLabel: gt`Open settings`, onAction: props.onOpenSettings })}
+      tone="error"
+      {...(props.onOpenSettings
+        ? { actionLabel: gt`Open settings`, onAction: props.onOpenSettings }
+        : props.onRetry
+          ? { actionLabel: gt`Try again`, onAction: props.onRetry }
+          : {})}
       variant="plain"
     />
   ) : null;

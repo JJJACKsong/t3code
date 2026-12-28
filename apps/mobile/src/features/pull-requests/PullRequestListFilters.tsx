@@ -11,6 +11,7 @@ import {
   toggledPullRequestLabels,
   type PullRequestListControls,
 } from "./pullRequestList";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import type { MessageResolver } from "../../i18n/messages";
 
 const STATES = {
@@ -55,6 +56,8 @@ const ROW_STYLE =
   Platform.OS === "android"
     ? { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8, gap: 8 }
     : { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10, gap: 8 };
+const keyOf = (project: { readonly environmentId: string; readonly id: string }) =>
+  JSON.stringify([project.environmentId, project.id]);
 const id = (field: string, value: string) => JSON.stringify([field, value]);
 function choices(field: string, options: Readonly<Record<string, string>>, selected: string) {
   return Object.entries(options).map(([value, title]) => ({
@@ -69,6 +72,15 @@ export interface PullRequestFilterMenu {
   readonly onSelect: (id: string) => void;
   /** Whether any filter, the environment, or a non-default sort is active. */
   readonly customized: boolean;
+  readonly projects: {
+    /** The action whose choices are projects. */
+    readonly menuId: string;
+    /** Which project a choice is; "All projects" is none. */
+    readonly byActionId: ReadonlyMap<
+      string,
+      { readonly environmentId: string; readonly id: string }
+    >;
+  };
 }
 
 /**
@@ -94,6 +106,7 @@ export function usePullRequestListFilters(props: {
 }) {
   const { value } = props;
   const m = useMessages();
+  const phone = useAndroidPhone();
   const projects = useProjectsInSidebarOrder(props.projects);
   const selectedLabels = distinctIgnoringCase(value.filters.labels?.flat() ?? []);
   const author = value.filters.author;
@@ -133,9 +146,7 @@ export function usePullRequestListFilters(props: {
         props.onChange({ ...value, sort: next as PullRequestListControls["sort"] });
         break;
       case "project": {
-        const project = projects.find(
-          (project) => JSON.stringify([project.environmentId, project.id]) === next,
-        );
+        const project = projects.find((project) => keyOf(project) === next);
         props.onChange({
           ...value,
           projectId: project?.id,
@@ -237,10 +248,7 @@ export function usePullRequestListFilters(props: {
         "project",
         Object.fromEntries([
           ["", m(msg("All projects"))],
-          ...projects.map((project) => [
-            JSON.stringify([project.environmentId, project.id]),
-            project.title,
-          ]),
+          ...projects.map((project) => [keyOf(project), project.title]),
         ]),
         value.projectId ? JSON.stringify([value.projectEnvironmentId, value.projectId]) : "",
       ),
@@ -267,10 +275,11 @@ export function usePullRequestListFilters(props: {
     ...(author && author !== "me" ? [author] : []),
     ...props.authors,
   ]).slice(0, 60);
+  const allEnvironments = m(phone ? msg("All machines") : msg("All environments"));
   const environmentActions = choices(
     "environment",
     Object.fromEntries([
-      ["", m(msg("All environments"))],
+      ["", allEnvironments],
       ...props.environments.map((environment) => [environment.id, environment.label]),
     ]),
     props.environmentId ?? "",
@@ -311,6 +320,11 @@ export function usePullRequestListFilters(props: {
       author ?? "",
     ),
   ];
+  // What a phone's chips turn on and off themselves.
+  const quickCount =
+    Number(value.state === "all") +
+    Number(value.involvement !== "all") +
+    Number(value.filters.checks === "failing");
   const customized = count > 0 || value.sort !== "updated" || props.environmentId !== null;
   // The Android header's filter button opens every filter.
   const headerMenu: PullRequestFilterMenu | null =
@@ -319,7 +333,7 @@ export function usePullRequestListFilters(props: {
           actions: [
             {
               id: "environment",
-              title: m(msg({ context: "filter menu" })`Environment`),
+              title: m(phone ? msg("Machine") : msg({ context: "filter menu" })`Environment`),
               subactions: environmentActions,
             },
             {
@@ -347,18 +361,29 @@ export function usePullRequestListFilters(props: {
           ],
           onSelect: select,
           customized,
+          projects: {
+            menuId: "projects",
+            byActionId: new Map(
+              projects.map((project) => [id("project", keyOf(project)), project]),
+            ),
+          },
         }
       : null;
   return {
     headerMenu,
     select,
+    resetAll: () => select(id("reset", "environment")),
+    quick: (field: "involvement" | "state" | "checks", next: string) => select(id(field, next)),
     count,
+    customizedFurther:
+      count > quickCount || value.sort !== "updated" || props.environmentId !== null,
+    checks: value.filters.checks,
     more,
     reset,
     environmentLabel:
       props.environments.length > 1
         ? (props.environments.find((environment) => environment.id === props.environmentId)
-            ?.label ?? m(msg("All environments")))
+            ?.label ?? allEnvironments)
         : null,
     environmentActions,
     state: value.state,

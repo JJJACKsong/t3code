@@ -268,6 +268,20 @@ export function useThreadList(input: {
     activeReorderMask,
     activeReorderDisabled,
   ]);
+  /** What a list that splits the pinned threads needs to offer moves within its own parts. */
+  const pinnedMoves = useMemo(
+    () => ({
+      ordered: orderedReorderSections.pinned,
+      allThreads: threads,
+      section: "pinned" as const,
+      pendingOrder: input.pendingOrder,
+      reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(
+        orderedReorderSections.pinned,
+        pinnedReorderMask,
+      ),
+    }),
+    [orderedReorderSections, threads, input.pendingOrder, pinnedReorderMask],
+  );
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const scopes = useMemo(
     () =>
@@ -425,7 +439,14 @@ export function useThreadList(input: {
     input.shelfPreferencesLoaded,
     messages,
   ]);
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, olderSettledFailed };
+  return {
+    layout,
+    items,
+    pinnedMoves,
+    contentOnlyThreadKeys,
+    olderSettledShelf,
+    olderSettledFailed,
+  };
 }
 
 const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();

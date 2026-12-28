@@ -39,9 +39,11 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => ({}),
   createEnvironmentRpcQueryAtomFamily: () => () => roomList.atom,
   createEnvironmentRpcSubscriptionAtomFamily: () => () => roomList.atom,
+  createEnvironmentSubscriptionAtomFamily: () => () => roomList.atom,
 }));
 vi.mock("../../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("../../state/server", () => ({ environmentServerConfigsAtom: {} }));
+vi.mock("../../state/threads", () => ({ environmentThreadShells: {} }));
+vi.mock("../../connection/catalog", () => ({ environmentCatalog: {} }));
 vi.mock("../../state/presentation", async () => {
   const { Atom } = await import("effect/reactivity");
   const connected = Atom.make("connected");

@@ -12,6 +12,7 @@ import {
   retryAfterRoomMismatch,
 } from "@t3tools/client-runtime/room-inbox";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { textAddedSince } from "@t3tools/client-runtime/state/thread-requests";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
@@ -101,7 +102,9 @@ import {
 import {
   decodeQueuedThreadMessage,
   encodeQueuedThreadMessage,
+  StartedTaskSchema,
   type QueuedThreadMessage,
+  type StartedTask,
 } from "./thread-outbox-model";
 import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
 import {
@@ -552,6 +555,8 @@ export interface ComposerDraftProject {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly createdAt: string;
+  /** The task its thread takes over once it starts. */
+  readonly task?: StartedTask;
 }
 
 export interface ComposerDraftContent {
@@ -604,6 +609,7 @@ const ComposerDraftProjectSchema = Schema.Struct({
   environmentId: EnvironmentIdSchema,
   projectId: ProjectIdSchema,
   createdAt: Schema.String,
+  task: Schema.optional(StartedTaskSchema),
 });
 
 // Recovery can exceed send limits; keep payloads reloadable and let send guards request trimming.
@@ -2410,6 +2416,32 @@ export function clearComposerDraftContent(
   }
 }
 
+/**
+ * Leaves in a draft only what was added after `sent` went out, with the settings it was written
+ * under. False when nothing was. Text the user changed instead of continuing stays whole.
+ */
+export function keepComposerDraftAdditions(draftKey: string, sent: ComposerDraft): boolean {
+  const draft = getComposerDraftSnapshot(draftKey);
+  const continued = draft.text.startsWith(sent.text);
+  const text = textAddedSince(sent.text, draft.text);
+  const sentIds = new Set(sent.attachments.map((attachment) => attachment.id));
+  const attachments = continued
+    ? draft.attachments.filter((attachment) => !sentIds.has(attachment.id))
+    : draft.attachments;
+  if (text.trim() === "" && attachments.length === 0) return false;
+  if (!continued) return true;
+  markComposerDraftReset(draftKey);
+  updateComposerDrafts((current) =>
+    withComposerDraft(current, draftKey, {
+      ...draft,
+      text,
+      attachments,
+      context: referencedComposerContext(text, draft.context),
+    }),
+  );
+  return true;
+}
+
 export function clearComposerDraft(
   draftKey: string,
   options?: { readonly deferAttachmentCleanup?: boolean },
@@ -2446,12 +2478,14 @@ export function removeComposerDraftsForEnvironment(
 export function createNewTaskDraft(project: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly task?: StartedTask | undefined;
 }): string {
   const draftKey = newTaskDraftKey(newDraftId());
   const stamp: ComposerDraftProject = {
     environmentId: project.environmentId,
     projectId: project.projectId,
     createdAt: new Date().toISOString(),
+    ...(project.task ? { task: project.task } : {}),
   };
   updateComposerDrafts((current) => ({
     ...current,
@@ -2518,6 +2552,7 @@ export function retargetNewTaskDraft(
           environmentId: project.environmentId,
           projectId: project.projectId,
           createdAt: stamp?.createdAt ?? new Date().toISOString(),
+          ...(stamp?.task ? { task: stamp.task } : {}),
         },
       },
     };

@@ -8,6 +8,8 @@ import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardComma
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import type { SharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
+import { usePhoneScreen } from "../useAndroidPhone";
+import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import type { PullRequestFilterMenu } from "../../pull-requests/PullRequestListFilters";
 import { openSettings } from "../../settings/settings-navigation";
@@ -17,11 +19,15 @@ import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequ
 export function ListSearchToolbar(props: {
   readonly tab: SharedSlotTab;
   readonly filters?: PullRequestFilterMenu | null;
+  /** Phones: how many the list has, under the title. */
+  readonly summary?: string | null;
   readonly onRequestVisibility?: () => void;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const { filters, tab: section } = props;
+  const phone = usePhoneScreen();
+  const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabControls()!;
   const { dispatch, getScrollOffset, recordScrollOffset, isTabActive } = workspace;
   const { onRequestVisibility } = props;
@@ -61,14 +67,25 @@ export function ListSearchToolbar(props: {
   }, [searching, closeSearch, navigation, isTabActive, section]);
   return (
     <AppBar
-      title="T3 Code"
-      titleContent={
-        <WorkspaceConnectionTitle
-          grow
-          onPress={() => openSettings(navigation, "SettingsEnvironments")}
-          brand={<SharedSlotTitle tab={section} />}
-        />
-      }
+      {...(phone
+        ? {
+            title:
+              section === "issues"
+                ? gt({ context: "short menu entry for issues" })`Issue`
+                : gt({ context: "short menu entry for pull requests" })`PR`,
+            subtitle: props.summary,
+            onBack: () => selectTab("threads"),
+          }
+        : {
+            title: "T3 Code",
+            titleContent: (
+              <WorkspaceConnectionTitle
+                grow
+                onPress={() => openSettings(navigation, "SettingsEnvironments")}
+                brand={<SharedSlotTitle tab={section} />}
+              />
+            ),
+          })}
       search={{
         value: tab.query,
         onChangeText: (query) => dispatch({ type: "query", tab: section, query }),
@@ -82,7 +99,7 @@ export function ListSearchToolbar(props: {
         onClose: closeSearch,
       }}
       menus={
-        filters
+        filters && !phone
           ? [
               {
                 title: section === "issues" ? gt`Filter issues` : gt`Filter pull requests`,

@@ -141,6 +141,7 @@ export function ThreadSubagentGroup(props: {
       })}
       {toggle ? (
         <Pressable
+          hitSlop={2}
           accessibilityRole="button"
           accessibilityState={{ expanded: toggle.expanded }}
           accessibilityValue={{ text: toggle.summary }}

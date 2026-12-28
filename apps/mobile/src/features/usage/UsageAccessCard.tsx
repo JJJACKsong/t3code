@@ -1,5 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  nameProviderAccount,
+  resolveProviderInstanceDisplayName,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
 import {
   isAtomCommandInterrupted,
@@ -27,6 +30,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { SettingsSection } from "../settings/components/SettingsSection";
 
 export interface UsageAccessPrompt extends UsageAccessRequest {
@@ -39,6 +43,7 @@ const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${pro
 /** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
 export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const messages = useMessages();
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
@@ -113,9 +118,12 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
             const snapshot = providersByEnvironment
               .get(prompt.environmentId)
               ?.find((provider) => provider.instanceId === prompt.instanceId);
-            const label = resolveProviderInstanceDisplayName(
+            const instanceName = resolveProviderInstanceDisplayName(
               snapshot ?? { instanceId: prompt.instanceId, driver: prompt.driver },
             );
+            const label = phone
+              ? nameProviderAccount(prompt.driver, instanceName).name
+              : instanceName;
             const allowed = !declined.has(key);
             return (
               <ListRowLayout

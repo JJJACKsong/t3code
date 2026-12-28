@@ -266,6 +266,7 @@ export function collectExternalUsageLinks(
       readonly label: string;
       readonly url: string;
       readonly driver: ServerProvider["driver"];
+      readonly iconUrl: string | undefined;
       readonly message: string | undefined;
       readonly accounts: readonly string[];
     }
@@ -283,6 +284,7 @@ export function collectExternalUsageLinks(
         links.set(key, {
           ...external,
           driver: provider.driver,
+          iconUrl: existing?.iconUrl ?? provider.iconUrl,
           message: existing?.message ?? provider.usageLimits?.unavailable?.message,
           accounts: [...new Set([...(existing?.accounts ?? []), account])],
         });
@@ -390,6 +392,7 @@ export interface LimitAccount {
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
+  readonly iconUrl?: string | undefined;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -493,6 +496,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       namedBy,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
+      iconUrl: previous.iconUrl ?? next.iconUrl,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
@@ -519,6 +523,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,
+        iconUrl: provider.iconUrl,
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
@@ -960,13 +965,26 @@ export function limitsNotice(
   return limits.windows.length === 0 ? copy.noLimitsReported() : null;
 }
 
-export function collectLimitNotices(
+export interface LimitNotice {
+  readonly text: string;
+  /** Absent where a hub has something to say of itself. */
+  readonly driver?: ServerProvider["driver"];
+  readonly iconUrl?: string | undefined;
+}
+
+export const collectLimitNotices = (presentations: LimitPresentations): readonly string[] =>
+  collectLimitNoticesByProvider(presentations).map((notice) => notice.text);
+
+export function collectLimitNoticesByProvider(
   presentations: LimitPresentations,
   copy: LimitNoticeCopy = DEFAULT_LIMIT_NOTICE_COPY,
-): readonly string[] {
+): readonly LimitNotice[] {
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
-  const notices = new Set<string>();
+  const notices = new Map<string, LimitNotice>();
+  const add = (text: string, provider?: Omit<LimitNotice, "text">) => {
+    if (!notices.has(text)) notices.set(text, { text, ...provider });
+  };
   // A failed hub read needs no notice when another report already shows the account's row.
   const failedAccounts = unshownFailedHubAccounts(presentations);
   for (const presentation of presentations.values()) {
@@ -982,13 +1000,18 @@ export function collectLimitNotices(
       }
       const notice = limits ? limitsNotice(limits, copy) : null;
       const name = provider.displayName?.trim() || String(provider.driver);
-      if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
+      if (notice) {
+        add(`${label(environmentLabel, name)}: ${notice}`, {
+          driver: provider.driver,
+          iconUrl: provider.iconUrl,
+        });
+      }
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.error) {
-        notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
+        add(`${label(environmentLabel, source.label)}: ${source.error}`);
       } else if (source.accounts.length === 0 && source.unreadProviders?.length) {
-        notices.add(
+        add(
           copy.unreadProviders(
             label(environmentLabel, source.label),
             source.unreadProviders.join(", "),
@@ -998,17 +1021,19 @@ export function collectLimitNotices(
         (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
         0
       ) {
-        notices.add(copy.noAccountsReported(label(environmentLabel, source.label)));
+        add(copy.noAccountsReported(label(environmentLabel, source.label)));
       }
       for (const account of source.accounts) {
         const name = failedAccounts.get(account);
         if (name === undefined) continue;
         const notice = limitsNotice(account.usageLimits, copy);
-        notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
+        add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`, {
+          driver: account.driver,
+        });
       }
     }
   }
-  return [...notices];
+  return [...notices.values()];
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {

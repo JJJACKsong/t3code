@@ -13,6 +13,7 @@ import {
   splitMarkdown,
   withMarkdownDefinitions,
 } from "@t3tools/shared/markdownChunks";
+import { usePhoneBottomInset } from "../../components/ui/useBarInset";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
@@ -102,6 +103,7 @@ export function FileMarkdownPreview(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const phoneBottomInset = usePhoneBottomInset();
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [expandedFile, setExpandedFile] = useState<FilePreviewSource | null>(null);
   const [expandedVideo, setExpandedVideo] = useState<VideoPreviewSource | null>(null);
@@ -302,7 +304,11 @@ export function FileMarkdownPreview(props: {
           chunks.length
         }
         recycleItems={false}
-        contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 18 }}
+        contentContainerStyle={{
+          paddingHorizontal: 18,
+          paddingTop: 18,
+          paddingBottom: 18 + phoneBottomInset,
+        }}
         ItemSeparatorComponent={ChunkSeparator}
         renderItem={({ item }) => (
           <View className="mx-auto w-full max-w-[760px]">

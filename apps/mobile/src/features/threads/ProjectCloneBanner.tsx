@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { Button } from "../../components/ui/Button";
 import {
   projectCloneDisplayName,
@@ -20,10 +21,16 @@ export function ProjectCloneBanner(props: {
   const gt = useGT();
   const m = useMessages();
   const { clone } = props;
+  const phone = useAndroidPhone();
   const name = projectCloneDisplayName(clone);
   if (clone.phase === "running") {
     return (
-      <View className="flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-3">
+      <View
+        className={cn(
+          "flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-3",
+          phone && "min-h-16 border-0 px-4",
+        )}
+      >
         <AppActivityIndicator size="small" />
         <View className="min-w-0 flex-1">
           <Text className="font-t3-medium text-sm" numberOfLines={1}>
@@ -44,13 +51,21 @@ export function ProjectCloneBanner(props: {
     <View
       className={cn(
         "rounded-2xl border px-3.5 py-3",
-        cancelled ? "border-warning-border bg-warning" : "border-danger-border bg-danger",
+        phone
+          ? "border-0 bg-card px-4"
+          : cancelled
+            ? "border-warning-border bg-warning"
+            : "border-danger-border bg-danger",
       )}
     >
       <Text
         className={cn(
           "font-t3-medium text-sm",
-          cancelled ? "text-warning-foreground" : "text-danger-foreground",
+          !cancelled
+            ? "text-danger-foreground"
+            : phone
+              ? "text-foreground"
+              : "text-warning-foreground",
         )}
         numberOfLines={1}
       >
@@ -70,8 +85,10 @@ export function ProjectCloneBanner(props: {
 }
 
 function BannerAction(props: { readonly label: string; readonly onPress: () => void }) {
+  const phone = useAndroidPhone();
   return (
     <Button
+      {...(phone ? { size: "compact" as const } : {})}
       label={props.label}
       tone="secondary"
       accessibilityLabel={props.label}

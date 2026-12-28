@@ -3,18 +3,23 @@ import { RoomId } from "@t3tools/contracts/room";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  applyHomeAnswers,
-  homeActiveRequest,
+  activeProposedPlan,
+  homeEntriesByRoom,
   homeApprovalChoices,
   homeJustCleared,
-  mergeHomeConversations,
-  messageHeadline,
+  homeOpenRequests,
+  homeReplyArrived,
+  homeRequestRef,
+  homeRequestsWith,
+  openThreadStatus,
   projectHomeOverview,
   type HomeEnvironmentLink,
 } from "./home-overview.ts";
 import { createRequestGate } from "./request-gate.ts";
 import type { RoomCard, RoomCardSeat } from "./room-inbox.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
+import type { ThreadPendingUserInput } from "./state/threadRequests.ts";
+import { roomConversationStanding, threadConversationStanding } from "./workspace-conversations.ts";
 
 const MAC = EnvironmentId.make("mac");
 const MINI = EnvironmentId.make("mini");
@@ -81,6 +86,7 @@ function room(title: string, threads: ReadonlyArray<EnvironmentThreadShell>): Ro
     projectTitles: [],
     projectKeys: new Set(),
     latestActivityMs: Date.parse(at(5)),
+    unread: false,
   };
 }
 
@@ -196,6 +202,39 @@ describe("projectHomeOverview", () => {
     expect(ids(overview([asking, seat]).waiting)).toEqual(["lead"]);
   });
 
+  it("lists a room once, for what matters most of all its members do", () => {
+    const listed = (members: ReadonlyArray<EnvironmentThreadShell>) => {
+      const alone = [thread("alone", finishedRun(at(15))), thread("alone-runs", working(at(4)))];
+      const result = overview([...members, ...alone], { rooms: [room("covers", members)] });
+      const { running, finished } = homeEntriesByRoom(result);
+      return {
+        waiting: ids(result.waiting),
+        running: running.map(({ entries }) => ids(entries)),
+        finished: finished.map(({ entries }) => ids(entries)),
+      };
+    };
+    const lead = thread("lead", finishedRun(at(10)));
+    const writer = thread("writer", finishedRun(at(20)));
+    const editor = thread("editor", working(at(5)));
+    const checker = thread("checker", working(at(6)));
+    const asks = thread("asks", { hasPendingApprovals: true });
+    expect(listed([lead, writer])).toEqual({
+      waiting: [],
+      running: [["alone-runs"]],
+      finished: [["writer", "lead"], ["alone"]],
+    });
+    expect(listed([lead, writer, editor, checker])).toEqual({
+      waiting: [],
+      running: [["checker", "editor"], ["alone-runs"]],
+      finished: [["alone"]],
+    });
+    expect(listed([lead, writer, editor, asks])).toEqual({
+      waiting: ["asks"],
+      running: [["alone-runs"]],
+      finished: [["alone"]],
+    });
+  });
+
   it("never calls it clear while a machine cannot be reached or is still loading", () => {
     expect(overview([]).standing).toBe("clear");
     expect(overview([], { mini: "syncing" }).standing).toBe("syncing");
@@ -237,57 +276,100 @@ describe("projectHomeOverview", () => {
   });
 });
 
-it("drops an answered request at once, and lists the thread again when it asks once more", () => {
-  const before = overview([thread("asks", { hasPendingApprovals: true })], { mini: "offline" });
-  const answers = new Map([
-    ["mac:asks", { requestKey: "mac:asks:1", request: "approval" as const, resumes: true }],
-  ]);
-  const answered = applyHomeAnswers(before, answers, new Map([["mac:asks", "mac:asks:1"]]));
-  // The other machine cannot say whether something waits there.
-  expect(answered.standing).toBe("unreachable");
-  expect(answered.waiting).toEqual([]);
-  expect(ids(answered.running)).toEqual(["asks"]);
-  const again = applyHomeAnswers(before, answers, new Map([["mac:asks", "mac:asks:2"]]));
-  expect(ids(again.waiting)).toEqual(["asks"]);
+const approval = (requestId: string) => ({
+  requestId: RuntimeRequestId.make(requestId),
+  requestKind: "command" as const,
+  createdAt: at(1),
+  responseCapability: "live" as const,
+});
+describe("homeReplyArrived", () => {
+  const projection = {
+    runtimeRequests: [
+      { id: "a", feedback: "not this one" },
+      { id: "q", answers: { one: "main", many: ["main", "both of them"] } },
+    ],
+  } as unknown as Parameters<typeof homeReplyArrived>[2];
+  it.each([
+    ["a", null, " not this one", true],
+    ["a", null, "not", false],
+    ["q", "one", "main", true],
+    ["q", "many", "both of them", true],
+    ["q", "one", "both of them", false],
+  ] as const)("%s %s: %s", (id, questionId, text, arrived) => {
+    expect(homeReplyArrived(id, { questionId, text }, projection)).toBe(arrived);
+  });
 });
 
-describe("homeActiveRequest", () => {
-  const approval = (requestId: string) => ({
-    requestId: RuntimeRequestId.make(requestId),
-    requestKind: "command" as const,
-    createdAt: at(1),
-    responseCapability: "live" as const,
-  });
-  const parent = { environmentId: MAC, threadId: ThreadId.make("lead") };
-  const child = { environmentId: MINI, threadId: ThreadId.make("subagent") };
+it("offers the newest open plan once it is written, with its text from the timeline", () => {
+  const offered = (newest: "active" | "draft" | "completed" | "superseded") =>
+    activeProposedPlan({
+      plans: [
+        { id: "z-old", kind: "proposed_plan", status: "active", markdown: "Old" },
+        {
+          id: "a-new",
+          kind: "proposed_plan",
+          status: newest,
+          markdown: "",
+          detailInTurnItem: true,
+        },
+      ],
+      visibleTurnItems: [
+        { item: { type: "proposed_plan", planId: "z-old", markdown: "Old" } },
+        { item: { type: "proposed_plan", planId: "a-new", markdown: "New" } },
+        { item: { type: "assistant_message", text: "Ready." } },
+      ],
+    } as never);
+  expect(offered("active")).toEqual({ planId: "a-new", markdown: "New" });
+  expect(offered("draft")).toBeNull();
+  expect(offered("completed")).toBeNull();
+  expect(offered("superseded")).toEqual({ planId: "z-old", markdown: "Old" });
+});
 
-  it("answers in the thread that asked, on its own machine", () => {
+describe("homeOpenRequests", () => {
+  it("lists a thread's own requests first and names the subagent that asks", () => {
+    const lead = { environmentId: MAC, threadId: ThreadId.make("lead") };
+    const child = { environmentId: MINI, threadId: ThreadId.make("subagent") };
     const plan = { planId: PlanId.make("p"), markdown: "# Plan" };
-    const children = [{ thread: child, title: "subagent", approval: approval("1") }];
-    expect(
-      homeActiveRequest({
-        thread: parent,
-        pending: { approvals: [], userInputs: [] },
-        children,
-        plan,
-      }),
-    ).toMatchObject({ thread: child, key: "mini:subagent:1" });
-    expect(
-      homeActiveRequest({
-        thread: parent,
-        pending: { approvals: [approval("1")], userInputs: [] },
-        children,
-        plan,
-      }),
-    ).toMatchObject({ thread: parent, key: "mac:lead:1" });
-    expect(homeActiveRequest({ thread: parent, pending: null, children: [], plan })).toMatchObject({
-      kind: "plan",
-      thread: parent,
-      key: "mac:lead:p",
+    const input = {
+      thread: lead,
+      pending: { approvals: [approval("1")], userInputs: [] },
+      children: [{ thread: child, title: "Run the tests", approval: approval("1") }],
+      plan,
+    };
+    expect(homeOpenRequests(input)).toMatchObject([
+      { kind: "approval", key: "mac:lead:1", thread: lead, child: null },
+      {
+        kind: "approval",
+        key: "mini:subagent:1",
+        thread: child,
+        child: { title: "Run the tests" },
+      },
+      { kind: "plan", key: "mac:lead:p", thread: lead, child: null },
+    ]);
+    expect(homeOpenRequests({ ...input, pending: null, children: [], plan: null })).toEqual([]);
+  });
+
+  it("lists whoever asked first before the rest, also one on its way out", () => {
+    const asks = (id: string, minute: number) => ({ ...approval(id), createdAt: at(minute) });
+    const question = { ...asks("question", 1), questions: [] } as unknown as ThreadPendingUserInput;
+    const requests = homeOpenRequests({
+      thread: { environmentId: MAC, threadId: ThreadId.make("lead") },
+      pending: { approvals: [asks("late", 4), asks("middle", 3)], userInputs: [question] },
+      children: [
+        {
+          thread: { environmentId: MINI, threadId: ThreadId.make("subagent") },
+          title: "Run the tests",
+          approval: asks("theirs", 2),
+        },
+      ],
+      plan: { planId: PlanId.make("plan"), markdown: "# Plan" },
     });
-    expect(
-      homeActiveRequest({ thread: parent, pending: null, children: [], plan: null }),
-    ).toBeNull();
+    const ids = (all: typeof requests) => all.map((request) => homeRequestRef(request).id);
+    expect(ids(requests)).toEqual(["question", "theirs", "middle", "late", "plan"]);
+    const middle = requests[2]!;
+    const others = requests.filter((request) => request !== middle);
+    expect(ids(homeRequestsWith(others, middle))).toEqual(ids(requests));
+    expect(homeRequestsWith(requests, middle)).toBe(requests);
   });
 
   it("only ever allows once", () => {
@@ -298,15 +380,17 @@ describe("homeActiveRequest", () => {
     expect(homeApprovalChoices({ options: [always, session, project, cancel] })).toMatchObject({
       accept: null,
       decline: "cancel",
+      others: [always, session, project],
     });
     expect(
       homeApprovalChoices({ options: [session, { decision: "accept", label: "Once" }] }),
-    ).toMatchObject({ accept: "accept", decline: null });
+    ).toMatchObject({ accept: "accept", decline: null, others: [session] });
     expect(homeApprovalChoices({ supportsFeedback: true })).toEqual({
       accept: "accept",
       acceptWarning: null,
       decline: "decline",
       takesFeedback: true,
+      others: [{ decision: "acceptForSession", label: null }],
     });
   });
 });
@@ -337,33 +421,81 @@ it("sends one decision for a double tap, keeps a failure retryable and forgets s
   expect(gate.snapshot().size).toBe(0);
 });
 
-it("merges rooms and threads with those waiting on top, then the pins as ordered", () => {
-  const asks = thread("asks", { hasPendingApprovals: true, latestUserMessageAt: at(1) });
-  const recent = thread("recent", { latestUserMessageAt: at(9) });
-  const old = thread("old", { latestUserMessageAt: at(2) });
-  const pinnedOld = thread("pinned-old", { latestUserMessageAt: at(1) });
-  const pinnedNew = thread("pinned-new", { latestUserMessageAt: at(8) });
-  const merged = mergeHomeConversations(
-    [room("Covers", [thread("lead")])],
-    [
-      { threads: [pinnedOld], pinned: true },
-      { threads: [pinnedNew], pinned: true },
-      // A group stays together and sorts by its latest thread.
-      { threads: [old, recent], pinned: false },
-      { threads: [asks], pinned: false },
-    ],
+it("has a room wait while a member's plan does, until the user puts it away", () => {
+  const plan = (overrides: Partial<EnvironmentThreadShell> = {}) =>
+    thread("planner", {
+      ...finishedRun(at(3)),
+      interactionMode: "plan",
+      hasActionableProposedPlan: true,
+      ...overrides,
+    });
+  const waits = (member: EnvironmentThreadShell) =>
+    roomConversationStanding(room("Covers", [thread("lead"), member]), NOW);
+  expect(waits(plan())).toMatchObject({ waits: true, waitingSinceMs: Date.parse(at(3)) });
+  expect(waits(plan({ settledOverride: "settled" })).waits).toBe(false);
+  expect(waits(plan({ snoozedAt: at(4), snoozedUntil: "2026-01-03T09:00:00.000Z" })).waits).toBe(
+    false,
   );
-  expect(
-    merged.map((entry) =>
-      entry.type === "room" ? entry.card.title : entry.item.threads.map((item) => item.id).join(),
-    ),
-  ).toEqual(["asks", "pinned-old", "pinned-new", "old,recent", "Covers"]);
 });
 
-it("reads the first line that says something out of a message", () => {
-  expect(messageHeadline("\n---\n## **Done**: see [the PR](https://x.y/1)\nmore")).toBe(
-    "Done: see the PR",
-  );
-  expect(messageHeadline("```ts\nconst a = 1;\n```\n- `a` 写好了")).toBe("a 写好了");
-  expect(messageHeadline("```\nonly code\n```")).toBe("only code");
+it("lets a thread put off for later wait again once it asks something new", () => {
+  const waits = (asks: Partial<EnvironmentThreadShell>) =>
+    threadConversationStanding(
+      thread("member", {
+        latestUserMessageAt: at(1),
+        snoozedAt: at(5),
+        snoozedUntil: "2026-01-03T09:00:00.000Z",
+        ...asks,
+      }),
+      NOW,
+    ).waits;
+  expect(waits({ hasPendingUserInput: true, pendingUserInputAt: at(3) })).toBe(false);
+  expect(waits({ hasPendingUserInput: true, pendingUserInputAt: at(7) })).toBe(true);
+  expect(waits({ hasPendingApprovals: true })).toBe(true);
+});
+
+describe("openThreadStatus", () => {
+  const seen = { lastVisitedAt: at(50) };
+  const planReady = {
+    ...finishedRun(at(10)),
+    interactionMode: "plan",
+    hasActionableProposedPlan: true,
+  } as Partial<EnvironmentThreadShell>;
+  it.each<
+    [string, Partial<EnvironmentThreadShell>, EnvironmentThreadShell["connectionPhase"], unknown]
+  >([
+    ["a finished run on a machine that is gone", finishedRun(at(10)), "offline", "offline"],
+    ["a request on a machine that is gone", { hasPendingApprovals: true }, "error", "offline"],
+    ["an approval", { hasPendingApprovals: true }, "connected", "needs-user"],
+    ["a question", { hasPendingUserInput: true }, "connected", "needs-user"],
+    ["a plan to confirm", planReady, "connected", "needs-user"],
+    ["running work", working(at(10)), "connected", "working"],
+    ["work that waits for other chats", working(at(10), true), "connected", "waiting"],
+    [
+      "a failure",
+      {
+        ...finishedRun(at(10), "failed"),
+        runtime: { status: "failed" } as EnvironmentThreadShell["runtime"],
+      },
+      "connected",
+      "failed",
+    ],
+    [
+      "a used up limit",
+      {
+        ...finishedRun(at(10), "failed"),
+        runtime: {
+          status: "failed",
+          lastErrorClass: "usage_limit",
+        } as EnvironmentThreadShell["runtime"],
+      },
+      "connected",
+      "limited",
+    ],
+    ["a stopped run", finishedRun(at(10), "interrupted"), "connected", null],
+    ["a finished run", finishedRun(at(10)), "connected", "done"],
+    ["a chat without a run", {}, "connected", null],
+  ])("names %s", (id, state, phase, expected) => {
+    expect(openThreadStatus(thread(id, { ...state, ...seen }), phase)).toBe(expected);
+  });
 });

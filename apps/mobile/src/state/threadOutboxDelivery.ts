@@ -14,6 +14,7 @@ import {
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { runIsStillActive } from "@t3tools/client-runtime/state/thread-workflows";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -29,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -55,6 +57,7 @@ import {
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
+import { markLateFollowUp } from "./late-follow-ups";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
@@ -67,6 +70,7 @@ import {
   threadOutboxRevision,
   updateThreadOutboxMessage,
 } from "./thread-outbox";
+import { taskboardEnvironment } from "./taskboard";
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
@@ -78,10 +82,16 @@ import {
   threadOutboxRetryDelayMs,
   type QueuedThreadCreation,
   type QueuedThreadMessage,
+  type StartedTask,
   type ThreadOutboxCommandStage,
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
-import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+  threadFamilies,
+} from "./threads";
 import {
   appendComposerDraftAttachments,
   composerDraftsAtom,
@@ -632,6 +642,7 @@ function stampRecoveryDraftProject(queuedMessage: QueuedThreadMessage, draftKey:
       environmentId: queuedMessage.environmentId,
       projectId: queuedMessage.creation.projectId,
       createdAt: queuedMessage.createdAt,
+      ...(queuedMessage.creation.task ? { task: queuedMessage.creation.task } : {}),
     },
   });
 }
@@ -734,6 +745,25 @@ const deliveryCommand = <W, A, E>(
       return result;
     }),
   );
+
+/** Puts a task under the thread that just started on it, so its board shows it in progress. */
+const claimStartedTask = Effect.fn("ThreadOutbox.claimStartedTask")(function* (
+  task: StartedTask,
+  { environmentId, threadId }: QueuedThreadMessage,
+  m: M,
+) {
+  const claimed = yield* deliveryCommand(taskboardEnvironment.claim, {
+    environmentId: task.environmentId,
+    input: { id: task.id, threadId, threadTitle: task.title, actor: "user", envId: environmentId },
+  });
+  if (AsyncResult.isSuccess(claimed)) return;
+  setThreadComposerError(
+    scopedThreadKey(environmentId, threadId),
+    m(
+      msg`The thread started, but the board does not show it on task #${{ id: task.id }}. Ask the agent to claim the task.`,
+    ),
+  );
+});
 
 function reportCommandFailure(
   queuedMessage: QueuedThreadMessage,
@@ -1032,6 +1062,25 @@ export function createThreadOutboxDelivery(): {
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
     if (!hasAccess()) return;
+    const { intoRunId } = queuedMessage;
+    const live = findThread(
+      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      queuedMessage,
+    );
+    const late =
+      intoRunId !== undefined &&
+      !runIsStillActive(
+        intoRunId,
+        live ?? thread,
+        Option.getOrNull(
+          appAtomRegistry.get(
+            environmentThreadDetails.stateAtom({
+              environmentId: queuedMessage.environmentId,
+              threadId: queuedMessage.threadId,
+            }),
+          ).data,
+        ),
+      );
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: {
@@ -1059,7 +1108,7 @@ export function createThreadOutboxDelivery(): {
         runtimeMode: sendSettings.runtimeMode,
         interactionMode: sendSettings.interactionMode,
         createdAt: queuedMessage.createdAt,
-        dispatchMode: queuedMessage.dispatchMode ?? "start",
+        dispatchMode: late ? "queue" : (queuedMessage.dispatchMode ?? "start"),
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
         resendAfterSocketLoss: false,
       },
@@ -1071,6 +1120,12 @@ export function createThreadOutboxDelivery(): {
     }
     if (failure?.action === "restore") {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
+    }
+    if (late && live?.runtime?.activeRunId != null) {
+      markLateFollowUp(
+        scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
+        queuedMessage.messageId,
+      );
     }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
     const outcome = yield* completeQueuedMessageDelivery(
@@ -1272,6 +1327,8 @@ export function createThreadOutboxDelivery(): {
       deliveryRevision,
       deliveredSequence(deliveryResult),
     );
+    if (creation.task && (outcome === "edited" || outcome === "removed"))
+      yield* claimStartedTask(creation.task, queuedMessage, m);
     if (outcome === "edited") {
       if (isEditingQueuedMessage(queuedMessage.messageId)) return;
       return yield* recoverEditedCreationAfterDelivery(persistedMessage);

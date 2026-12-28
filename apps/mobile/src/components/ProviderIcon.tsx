@@ -24,6 +24,8 @@ type ProviderIconProps = {
   readonly provider: string | null | undefined;
   readonly iconUrl?: string | null | undefined;
   readonly size?: number;
+  /** Draws a logo of one ink in the color of the text beside it. */
+  readonly color?: string;
 };
 
 function AcpRegistryFallbackIcon(props: { readonly color: string; readonly size: number }) {
@@ -80,7 +82,7 @@ export function ProviderIcon(props: ProviderIconProps) {
   const isDarkMode = themeAppearance === "dark";
   const gradientId = useId();
   const size = props.size ?? 16;
-  const mono = isDarkMode ? "#e5e5e5" : "#171717";
+  const mono = props.color ?? (isDarkMode ? "#e5e5e5" : "#171717");
 
   if (props.provider?.trim().toLowerCase() === "antigravity") {
     return (
@@ -146,7 +148,11 @@ export function ProviderIcon(props: ProviderIconProps) {
             fill={
               path.gradient
                 ? `url(#${gradientId}-${index})`
-                : themeFill(path.fill ?? packageIcon.fill)
+                : path.fill
+                  ? themeFill(path.fill)
+                  : packageIcon.fill.light === packageIcon.fill.dark
+                    ? packageIcon.fill.light
+                    : (props.color ?? themeFill(packageIcon.fill))
             }
           />
         ))}

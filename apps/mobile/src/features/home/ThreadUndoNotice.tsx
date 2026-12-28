@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { type ReactNode, use, useRef, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -40,6 +41,8 @@ export function ThreadUndoNotice(props: {
 }) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
+  // A phone's own tab bar floats too, whatever the navigation style says.
+  const phone = useAndroidPhone();
   const notice = useThreadUndoNotice();
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
@@ -95,7 +98,7 @@ export function ThreadUndoNotice(props: {
               columnMetrics?.safeArea.bottom ?? 0,
               (workspace?.bottomClearance ?? 0) - workspacePadding,
             ) + 8
-      : floatingTabsEnabled && keyboardHeight === 0
+      : (floatingTabsEnabled || phone) && keyboardHeight === 0
         ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
   const reportClearance = (measuredHeight?: number) => {
@@ -138,7 +141,9 @@ export function ThreadUndoNotice(props: {
           ? gt`Settled thread`
           : notice.action === "Snoozed"
             ? gt`Snoozed thread`
-            : gt`Unpinned thread`;
+            : notice.action === "PutAway"
+              ? gt`Result put away`
+              : gt`Unpinned thread`;
   return (
     <View
       key={hasSelectionBar ? "selection-bar" : instance.key}

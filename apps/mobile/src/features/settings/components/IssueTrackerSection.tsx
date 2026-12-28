@@ -7,6 +7,7 @@ import {
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
+import { ListRows } from "../../../components/ui/ListSection";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
@@ -297,7 +298,7 @@ export function IssueTrackerProjectRows(props: {
     if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);
   };
-  return projects.map((project) => {
+  const rows = projects.map((project) => {
     // A project bound to another tracker or account keeps that binding; this row shows it unbound.
     const value = bound(project.id);
     const options = issueTrackerScopeOptions(tracker, value);
@@ -344,4 +345,5 @@ export function IssueTrackerProjectRows(props: {
       </Menu>
     );
   });
+  return <ListRows>{rows}</ListRows>;
 }

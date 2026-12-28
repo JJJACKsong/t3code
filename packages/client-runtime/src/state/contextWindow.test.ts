@@ -9,7 +9,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens, latestTurnTps } from "./contextWindow.ts";
+import { compactBeforeSendTokens, keptProviderTurns, latestTurnTps } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -71,6 +71,42 @@ describe("latestTurnTps", () => {
     expect(latestTurnTps([{ ...turn, completedAt: turn.startedAt }], id)).toBeNull();
     expect(latestTurnTps([{ ...turn, startedAt: null }], id)).toBeNull();
     expect(latestTurnTps([turn], null)).toBeNull();
+    expect(
+      latestTurnTps(
+        [
+          turn,
+          {
+            ...turn,
+            completedAt: DateTime.makeUnsafe(4500),
+            turnTokenUsage: { ...turn.turnTokenUsage, localCommand: true },
+          },
+        ],
+        id,
+      ),
+    ).toBeNull();
+  });
+
+  it("excludes rolled-back turns through keptProviderTurns", () => {
+    const kept = keptProviderTurns({
+      runs: [
+        { id: RunId.make("kept-run"), status: "completed" },
+        { id: RunId.make("rewound-run"), status: "rolled_back" },
+      ] as never,
+      attempts: [
+        { id: "attempt-kept", runId: RunId.make("kept-run") },
+        { id: "attempt-rewound", runId: RunId.make("rewound-run") },
+      ] as never,
+      providerTurns: [
+        { ...turn, runAttemptId: "attempt-kept" },
+        {
+          ...turn,
+          runAttemptId: "attempt-rewound",
+          completedAt: DateTime.makeUnsafe(6000),
+          turnTokenUsage: { ...turn.turnTokenUsage, outputTokens: 250 },
+        },
+      ] as never,
+    });
+    expect(latestTurnTps(kept, id)).toBe(20.4);
   });
 });
 

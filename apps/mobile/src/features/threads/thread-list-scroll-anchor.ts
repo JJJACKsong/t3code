@@ -75,7 +75,11 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
         item.type !== "hybrid-activity-header" &&
         item.type !== "home-section" &&
         item.type !== "home-room" &&
-        item.type !== "home-room-seat"
+        item.type !== "home-room-seat" &&
+        item.type !== "home-waiting" &&
+        item.type !== "home-workspace" &&
+        item.type !== "home-workspace-more" &&
+        item.type !== "home-unread-rooms"
       ) {
         seenShelf = true;
       }

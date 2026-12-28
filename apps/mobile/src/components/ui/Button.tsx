@@ -1,24 +1,9 @@
-import type { ReactNode } from "react";
-import { SymbolView, type AppSymbolName } from "./AppSymbol";
+import { SymbolView } from "./AppSymbol";
+import type { ButtonProps } from "./Button.types";
 import { Pressable } from "react-native";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText } from "./AppText";
 import { cn } from "../../lib/cn";
-
-export interface ButtonProps {
-  readonly label: string;
-  readonly accessibilityLabel?: string;
-  readonly icon?: AppSymbolName;
-  /** A mark that is not a system symbol, such as a provider's logo; shown in place of `icon`. */
-  readonly leading?: ReactNode;
-  readonly onPress: () => void;
-  readonly disabled?: boolean;
-  readonly accessibilityHint?: string;
-  readonly loading?: boolean;
-  readonly tone?: "primary" | "secondary" | "danger" | "text" | "contrast";
-  readonly fullWidth?: boolean;
-  readonly size?: "default" | "compact";
-}
 
 const TONE_CLASS_NAMES = {
   contrast: ["bg-foreground", "text-screen"],

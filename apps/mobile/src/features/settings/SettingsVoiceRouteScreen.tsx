@@ -1,3 +1,6 @@
+import { ROW_GAP } from "../../components/phone/phoneTheme";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { ListRows } from "../../components/ui/ListSection";
 import { ReadAloudSection } from "./ReadAloudSection";
 import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -433,6 +436,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
       }),
     });
   };
+  const phone = useAndroidPhone();
   const dropSteps = (from: number, translation: number) =>
     rowHeight === 0
       ? 0
@@ -468,38 +472,40 @@ export function SettingsVoiceAdvancedRouteScreen() {
               : gt`Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.`
           }
         >
-          {entries.map((entry, index) => {
-            const key = microphoneEntryKey(entry);
-            const shift =
-              dragFrom === -1 || index === dragFrom
-                ? 0
-                : dragFrom < dragTo && index > dragFrom && index <= dragTo
-                  ? -rowHeight
-                  : dragFrom > dragTo && index < dragFrom && index >= dragTo
-                    ? rowHeight
-                    : 0;
-            return (
-              <MicrophoneRow
-                key={`${key}:${drops}`}
-                entry={entry}
-                position={index + 1}
-                count={entries.length}
-                reorderable={ready}
-                offset={index === dragFrom ? (drag?.translation ?? 0) : shift}
-                lifted={index === dragFrom}
-                onHeight={setRowHeight}
-                onDragStart={() => setDrag({ key, translation: 0 })}
-                onDragMove={(translation) => setDrag({ key, translation })}
-                onDragEnd={(translation, cancelled) => {
-                  setDrag(null);
-                  setDrops((count) => count + 1);
-                  if (!cancelled) move(key, dropSteps(index, translation));
-                }}
-                onStep={(direction) => move(key, direction === "up" ? -1 : 1)}
-                onForget={isMicrophoneDevice(entry) ? () => forget(key) : undefined}
-              />
-            );
-          })}
+          <ListRows movable>
+            {entries.map((entry, index) => {
+              const key = microphoneEntryKey(entry);
+              const shift =
+                dragFrom === -1 || index === dragFrom
+                  ? 0
+                  : dragFrom < dragTo && index > dragFrom && index <= dragTo
+                    ? -rowHeight
+                    : dragFrom > dragTo && index < dragFrom && index >= dragTo
+                      ? rowHeight
+                      : 0;
+              return (
+                <MicrophoneRow
+                  key={`${key}:${drops}`}
+                  entry={entry}
+                  position={index + 1}
+                  count={entries.length}
+                  reorderable={ready}
+                  offset={index === dragFrom ? (drag?.translation ?? 0) : shift}
+                  lifted={index === dragFrom}
+                  onHeight={(height) => setRowHeight(height + (phone ? ROW_GAP : 0))}
+                  onDragStart={() => setDrag({ key, translation: 0 })}
+                  onDragMove={(translation) => setDrag({ key, translation })}
+                  onDragEnd={(translation, cancelled) => {
+                    setDrag(null);
+                    setDrops((count) => count + 1);
+                    if (!cancelled) move(key, dropSteps(index, translation));
+                  }}
+                  onStep={(direction) => move(key, direction === "up" ? -1 : 1)}
+                  onForget={isMicrophoneDevice(entry) ? () => forget(key) : undefined}
+                />
+              );
+            })}
+          </ListRows>
         </SettingsSection>
         <ReadAloudSection />
       </ScrollView>
@@ -524,6 +530,7 @@ function MicrophoneRow(props: {
   const gt = useGT();
   const m = useMessages();
   const { lifted, offset, entry, onForget } = props;
+  const phone = useAndroidPhone();
   const kind = KINDS[entry.kind];
   const title = isMicrophoneDevice(entry) ? entry.name : m(kind.row);
   const { width: windowWidth } = useWindowDimensions();
@@ -578,6 +585,7 @@ function MicrophoneRow(props: {
       onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
       className={cn(
         props.position > 1 && !lifted && "border-t border-border-subtle",
+        phone && "overflow-hidden rounded-md",
         lifted && "bg-grouped-card shadow-md",
       )}
     >

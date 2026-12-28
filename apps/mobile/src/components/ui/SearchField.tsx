@@ -1,6 +1,8 @@
 import { useState, type RefObject } from "react";
 import { Pressable, TextInput, type TextInputInstance, View } from "react-native";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
@@ -28,6 +30,7 @@ export function SearchField({
   onClear,
 }: SearchFieldProps) {
   const { scale, mediumIconSize } = useAndroidControlSizing();
+  const phone = useAndroidPhone();
   // The owner's query can reach this field several commits after a keystroke. Show the native
   // text locally and skip `value`s this field sent itself, so a late one cannot rewrite the field.
   const [field, setField] = useState({ text: value, value, sent: [] as string[] });
@@ -45,11 +48,14 @@ export function SearchField({
   };
   return (
     <View
-      className="min-w-0 flex-1 flex-row items-center rounded-full border border-input-border bg-input"
+      className={cn(
+        "min-w-0 flex-1 flex-row items-center rounded-full",
+        phone ? "bg-card" : "border border-input-border bg-input",
+      )}
       style={{
         minHeight: Math.max(48, 42 * scale),
         gap: 7 * scale,
-        paddingHorizontal: 10.5 * scale,
+        paddingHorizontal: (phone ? 16 : 10.5) * scale,
       }}
     >
       <SymbolView

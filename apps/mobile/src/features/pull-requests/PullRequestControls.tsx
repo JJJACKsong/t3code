@@ -18,6 +18,8 @@ import { Menu } from "../../components/ui/Menu";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { createNativeHeaderMenu } from "../../components/ui/nativeHeaderMenu.ios";
 
+import { ROW_GAP, usePhoneColors } from "../../components/phone/phoneTheme";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
@@ -26,10 +28,16 @@ import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
 
 export function PullRequestCardGroup(props: { readonly children: ReactNode }) {
+  const phone = useAndroidPhone();
   return (
     <Animated.View
       layout={PR_ROW_LAYOUT}
-      className="overflow-hidden rounded-[22px] border border-composer-border border-continuous bg-grouped-card"
+      className={
+        phone
+          ? "overflow-hidden rounded-[22px]"
+          : "overflow-hidden rounded-[22px] border border-composer-border border-continuous bg-grouped-card"
+      }
+      style={phone ? { gap: ROW_GAP } : undefined}
     >
       {props.children}
     </Animated.View>
@@ -49,8 +57,11 @@ export function PullRequestCardRow(props: {
   readonly compact?: boolean;
   readonly menu?: boolean;
   readonly expanded?: boolean;
+  readonly selected?: boolean;
   readonly children?: ReactNode;
 }) {
+  const phone = useAndroidPhone();
+  const colors = usePhoneColors();
   return (
     <Pressable
       accessibilityRole={props.onPress || props.menu ? "button" : undefined}
@@ -58,7 +69,17 @@ export function PullRequestCardRow(props: {
       accessibilityState={props.expanded === undefined ? undefined : { expanded: props.expanded }}
       onPress={props.onPress}
       disabled={!props.onPress && !props.menu}
-      className={`${props.compact ? "min-h-11 py-2.5" : "min-h-13 py-3"} flex-row items-center gap-3 px-4 ${props.last || props.compact ? "" : "border-b border-border-subtle"} ${props.onPress ? "active:opacity-70" : ""}`}
+      className={
+        phone
+          ? "min-h-[58px] flex-row items-center gap-3 rounded-md px-4 py-2.5"
+          : `${props.compact ? "min-h-11 py-2.5" : "min-h-13 py-3"} flex-row items-center gap-3 px-4 ${props.last || props.compact ? "" : "border-b border-border-subtle"} ${props.selected ? "bg-thread-selected" : ""} ${props.onPress ? "active:opacity-70" : ""}`
+      }
+      style={
+        phone
+          ? { backgroundColor: props.selected ? colors.accent : colors.card, overflow: "hidden" }
+          : undefined
+      }
+      android_ripple={phone ? { color: `${colors.text}22` } : undefined}
     >
       <SymbolView
         name={props.icon}

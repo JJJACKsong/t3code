@@ -1,3 +1,5 @@
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -48,6 +50,7 @@ import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
+import { useOrganizeProject } from "./useOrganizeProject";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
@@ -149,6 +152,7 @@ function ProjectOverviewContent(props: {
 }) {
   const m = useMessages();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
   const displayName = deriveProjectGroupLabel({
@@ -168,11 +172,7 @@ function ProjectOverviewContent(props: {
     label: "project name update",
     reportFailure: true,
   });
-  const organizeProject = useAtomCommand(projectEnvironment.update, {
-    label: "project update",
-    reportFailure: true,
-  });
-  const [isOrganizing, setIsOrganizing] = useState(false);
+  const { isOrganizing, organize } = useOrganizeProject();
   const memberTargets = allMembers.map((member) =>
     props.connectedTargets.find((entry) => entry.environmentId === member.environmentId),
   );
@@ -189,33 +189,6 @@ function ProjectOverviewContent(props: {
         target === undefined ||
         target.serverConfig.environment.capabilities.projectOrganization === true,
     );
-  // One machine at a time, stopping at the first failure, as web does.
-  const organize = async (input: { readonly pinned?: boolean; readonly archived?: boolean }) => {
-    setIsOrganizing(true);
-    for (const member of allMembers) {
-      if (!readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope)) {
-        Dialog.alert(gt`Failed to update project`, gt`This connection can no longer change it.`);
-        break;
-      }
-      const result = await organizeProject({
-        environmentId: member.environmentId,
-        input: { projectId: member.id, ...input },
-      });
-      if (result._tag === "Failure") {
-        if (!isAtomCommandInterrupted(result)) {
-          const error = squashAtomCommandFailure(result);
-          Dialog.alert(
-            gt`Failed to update "${{ project: member.title }}"`,
-            error instanceof Error
-              ? (errorDisplayMessage(error, m) ?? error.message)
-              : gt`An error occurred.`,
-          );
-        }
-        break;
-      }
-    }
-    setIsOrganizing(false);
-  };
   const nextName = (draftName ?? displayName).trim();
   const canSave = !isSaving && nextName.length > 0 && nextName !== displayName;
 
@@ -367,7 +340,10 @@ function ProjectOverviewContent(props: {
           <View className="flex-row items-center gap-3">
             <AppTextInput
               accessibilityLabel={gt`Project name`}
-              className="min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
+              className={cn(
+                "min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground",
+                phone && "min-h-14 bg-input",
+              )}
               value={draftName ?? displayName}
               onChangeText={setDraftName}
               onSubmitEditing={saveName}
@@ -398,7 +374,7 @@ function ProjectOverviewContent(props: {
             }
             value={props.group.pinned}
             disabled={isOrganizing || offline}
-            onValueChange={(pinned) => void organize({ pinned })}
+            onValueChange={(pinned) => void organize(allMembers, { pinned })}
           />
           <SettingsActionRow
             icon="archivebox"
@@ -409,7 +385,7 @@ function ProjectOverviewContent(props: {
                 : gt`Hides the project from project pickers. Threads and files are kept.`
             }
             disabled={isOrganizing || offline}
-            onPress={() => void organize({ archived: !props.group.archived })}
+            onPress={() => void organize(allMembers, { archived: !props.group.archived })}
           />
         </SettingsSection>
       ) : null}
@@ -506,6 +482,7 @@ function RemoveCheckoutAction(props: {
   readonly onPress: () => void;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const canRemove = useEnvironmentScope(props.member.environmentId, AuthOrchestrationOperateScope);
   return (
     <Pressable
@@ -513,7 +490,11 @@ function RemoveCheckoutAction(props: {
       accessibilityLabel={gt`Remove checkout ${{ path: props.member.workspaceRoot }}`}
       disabled={props.disabled || !canRemove}
       onPress={props.onPress}
-      className="self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
+      hitSlop={{ top: 10, bottom: 10 }}
+      className={cn(
+        "self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40",
+        phone && "bg-secondary",
+      )}
     >
       <Text className="font-t3-medium text-xs text-danger-foreground">
         <T>Remove checkout</T>

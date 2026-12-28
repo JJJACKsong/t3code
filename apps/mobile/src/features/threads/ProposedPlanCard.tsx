@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, PlanId } from "@t3tools/contracts/baseSchemas";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { useMessages, useGT } from "gt-react-native";
 
@@ -16,16 +16,20 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { CopyTextButton } from "./CopyTextButton";
+import { PhonePlanCard } from "./phone/PhonePlanCard";
 
 export function ProposedPlanCard(props: {
   readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string | null | undefined;
+  readonly planId: PlanId;
   readonly markdown: string;
   readonly renderMarkdown: (text: string) => ReactNode;
 }) {
   const m = useMessages();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(props.environmentId));
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const inFlight = useRef(false);
@@ -58,6 +62,29 @@ export function ProposedPlanCard(props: {
     }
   };
 
+  const askWhere = () =>
+    Dialog.prompt({
+      title: gt`Save plan to workspace`,
+      // The write replaces an existing file, and the RPC has no create-only mode.
+      message: gt`Enter a path relative to the thread's workspace. A file already at that path is replaced.`,
+      initialValue: lastPath,
+      confirmText: gt({ context: "verb, confirm button" })`Save`,
+      onConfirm: (path) => void save(path),
+    });
+  const canSave = canWrite && Boolean(props.workspaceRoot);
+
+  if (phone) {
+    return (
+      <PhonePlanCard
+        planId={props.planId}
+        markdown={props.markdown}
+        contents={contents}
+        renderMarkdown={props.renderMarkdown}
+        saving={saving}
+        onSave={canSave ? askWhere : null}
+      />
+    );
+  }
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="flex-row items-center gap-2">
@@ -71,17 +98,8 @@ export function ProposedPlanCard(props: {
         <Button
           label={saving ? gt`Saving...` : gt`Save to workspace`}
           tone="secondary"
-          disabled={!canWrite || !props.workspaceRoot || saving}
-          onPress={() =>
-            Dialog.prompt({
-              title: gt`Save plan to workspace`,
-              // The write replaces an existing file, and the RPC has no create-only mode.
-              message: gt`Enter a path relative to the thread's workspace. A file already at that path is replaced.`,
-              initialValue: lastPath,
-              confirmText: gt({ context: "verb, confirm button" })`Save`,
-              onConfirm: (path) => void save(path),
-            })
-          }
+          disabled={!canSave || saving}
+          onPress={askWhere}
         />
       </View>
     </View>

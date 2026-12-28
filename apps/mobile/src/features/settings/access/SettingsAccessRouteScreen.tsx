@@ -30,6 +30,7 @@ import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
 import { pushSettingsPage } from "../settings-navigation";
 import { CLIENT_ICONS, refreshAccess, useAccessClients } from "./accessClients";
+import { useAndroidPhone } from "../../layout/useAndroidPhone";
 import { EnvironmentAccess } from "./EnvironmentAccess";
 
 type AccessSide = "environments" | "clients";
@@ -41,6 +42,7 @@ type AccessSide = "environments" | "clients";
 export function SettingsAccessRouteScreen({
   route,
 }: StaticScreenProps<{ readonly side?: AccessSide } | undefined>) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const navigation = useNavigation();
   const access = useAccessClients();
@@ -68,7 +70,7 @@ export function SettingsAccessRouteScreen({
         <>
           <SegmentedControl
             options={[
-              { value: "environments", label: gt`Environments` },
+              { value: "environments", label: phone ? gt`Machines` : gt`Environments` },
               { value: "clients", label: gt`Clients` },
             ]}
             selected={side ?? "environments"}
@@ -157,6 +159,7 @@ function Environments({ environments, deviceKey }: ReturnType<typeof useAccessCl
 
 /** Asks which environment the link is for, unless there is only one. */
 function NewPairingLink(props: { readonly environments: ReadonlyArray<AccessEnvironment> }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const navigation = useNavigation();
   const label = gt`New pairing link`;
@@ -170,7 +173,7 @@ function NewPairingLink(props: { readonly environments: ReadonlyArray<AccessEnvi
         <ListActionRow icon="plus" label={label} onPress={() => open(first.environmentId)} />
       ) : (
         <Menu
-          title={gt`Environment`}
+          title={phone ? gt`Machine` : gt`Environment`}
           actions={props.environments.map((environment) => ({
             id: environment.environmentId,
             title: environment.label,

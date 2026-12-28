@@ -31,7 +31,7 @@ export function createRequestGate() {
     if (status !== "live") return status;
     const token = Symbol();
     pending.set(key, token);
-    const finish = (state: RequestGateState) => {
+    const finish = <State extends RequestGateState>(state: State) => {
       if (pending.get(key) === token) {
         pending.delete(key);
         publish(new Map(states).set(key, state));

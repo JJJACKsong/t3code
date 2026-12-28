@@ -89,6 +89,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import { actionableProposedPlan } from "@t3tools/shared/proposedPlanText";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import {
@@ -138,6 +139,7 @@ import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
+import { latestReplyText, writeReplySummary } from "./replySummary.ts";
 import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 import {
@@ -1428,6 +1430,14 @@ export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, Projec
   "t3/orchestration-v2/ProjectionStore/ProjectionStoreV2",
 ) {}
 
+const ENDED_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+  "rolled_back",
+]);
+
 // The provider batch owns the writer, so no other write can change these rows before it commits.
 export interface ProviderBatchProjection {
   readonly nodeReads: Map<NodeId, string | undefined>;
@@ -1906,6 +1916,7 @@ type ShellThreadRow = {
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
+  readonly reply_summary: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
@@ -2749,9 +2760,8 @@ export function threadShellFromProjection(
     latestVisibleMessage: null,
     latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
     latestUserAuthoredMessageAt,
-    hasActionableProposedPlan: projection.plans.some(
-      (plan) => plan.kind === "proposed_plan" && plan.status === "active",
-    ),
+    hasActionableProposedPlan:
+      actionableProposedPlan(projection.plans, projection.visibleTurnItems) !== undefined,
     pendingBackgroundTasks: [...pendingBackgroundTasks],
     ...(runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent")
       ? { runningSubagentCount }
@@ -2940,6 +2950,7 @@ type ShellThreadState = {
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
   readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
+  readonly replySummary: string | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
@@ -3037,6 +3048,7 @@ function shellFromState(input: {
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     latestVisibleMessage: null,
+    replySummary: input.state.replySummary,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
@@ -3463,6 +3475,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // threshold. Reusing the inserted event costs no extra JSON binding at any size.
     const canRepeatPayload = (payload: string | Statement.Fragment) =>
       typeof payload !== "string" || payload.length <= 32 * 1024;
+    // Written only when a thread stops, at a run's end or to ask the user, so a list row neither
+    // reads message bodies nor changes while an answer streams.
+    const refreshReplySummary = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      writes: Array<Statement.Statement<unknown>>,
+    ) {
+      const [said] = yield* readProjectionRow(writes, latestReplyText(sql, threadId));
+      writes.push(writeReplySummary(sql, threadId, said?.payload_json));
+    });
     const apply: (
       event: OrchestrationV2DomainEvent,
       pending?: Array<Statement.Statement<unknown>>,
@@ -3695,6 +3716,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ),
                 )}
             `);
+              if (ENDED_RUN_STATUSES.has(event.payload.status)) {
+                yield* refreshReplySummary(event.payload.threadId, writes);
+              }
               break;
             }
             case "run.background-work-cancelled": {
@@ -4144,6 +4168,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 resolved_at = excluded.resolved_at,
                 payload_json = excluded.payload_json
             `);
+              if (event.payload.status === "pending") {
+                yield* refreshReplySummary(event.threadId, writes);
+              }
               break;
             }
             case "message.updated": {
@@ -13159,6 +13186,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               t.thread_id,
               t.payload_json,
               t.updated_at,
+              t.reply_summary,
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
               presented.run_id AS latest_run_id,
@@ -13280,13 +13308,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS pending_link_request_payload_json,
               ${awarenessOnly ? sql`NULL` : latestUserMessageAt} AS latest_user_message_at,
               ${awarenessOnly ? linkReplyAt : latestUserAuthoredMessageAt} AS latest_user_authored_message_at,
-              EXISTS (
+              -- actionableProposedPlan: only the newest plan counts, once it is written to its end.
+              CASE WHEN EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_plans plan
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) THEN COALESCE((
+                SELECT plan.status = 'active'
+                FROM orchestration_v2_projection_turn_items item
+                  INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                CROSS JOIN orchestration_v2_projection_plans plan
+                  ON plan.plan_id = json_extract(item.payload_json, '$.planId')
+                WHERE item.thread_id = t.thread_id
+                  AND item.type = 'proposed_plan'
+                  AND plan.thread_id = t.thread_id
+                  AND plan.kind = 'proposed_plan'
+                  AND plan.status <> 'superseded'
+                ORDER BY item.ordinal DESC, item.turn_item_id DESC
+                LIMIT 1
+              ), 1) ELSE 0 END AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -14089,6 +14131,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             row.last_error,
           ),
           pendingRuntimeRequest,
+          replySummary: row.reply_summary,
           latestUserMessageAt:
             row.latest_user_message_at === null
               ? null

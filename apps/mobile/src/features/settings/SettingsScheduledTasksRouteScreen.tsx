@@ -1,4 +1,7 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { cn } from "../../lib/cn";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
+import { ListRows } from "../../components/ui/ListSection";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import * as Dialog from "../../components/ui/Dialog";
@@ -144,7 +147,7 @@ function describeSchedule(
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
     return resolve(
-      msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
+      msg`Once, ${{ date: formatRunAtDate(runAt, locale) }} at ${{ time: formatRunAtTime(runAt, locale) }}`,
     );
   }
   if (task.schedule.type === "interval")
@@ -153,29 +156,29 @@ function describeSchedule(
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatTime(task.schedule.timeOfDay);
+  const time = formatTime(task.schedule.timeOfDay, locale);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
 }
 
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
-function formatTime(value: string): string {
+function formatTime(value: string, locale: string): string {
   const [hours, minutes] = value.split(":").map(Number);
   if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
-  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
+  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString(locale, {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
   });
 }
 
-function formatRunAtDate(value: Date): string {
-  return value.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+function formatRunAtDate(value: Date, locale: string): string {
+  return value.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
 }
 
-function formatRunAtTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function formatRunAtTime(value: Date, locale: string): string {
+  return value.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 }
 
 function timePickerValue(value: string): Date {
@@ -208,6 +211,22 @@ function repeatLabel(
     DAYS.filter((day) => days.has(day.index))
       .map((day) => weekdayShortLabel(day.index, locale))
       .join(", ") || resolve(msg("Choose days"))
+  );
+}
+
+/** What the row above it means. On a phone it stands in a block of its own. */
+function RowNote(props: { readonly children: ReactNode; readonly problem?: boolean }) {
+  const phone = useAndroidPhone();
+  return (
+    <Text
+      className={cn(
+        "px-4 pb-3 text-sm",
+        phone && "pt-3",
+        props.problem ? "text-danger-foreground" : "text-foreground-muted",
+      )}
+    >
+      {props.children}
+    </Text>
   );
 }
 
@@ -256,7 +275,7 @@ function WebhookFilterRows(props: {
       filters.map((filter) => (filter.id === id ? { ...filter, ...patch } : filter)),
     );
   return (
-    <>
+    <ListRows>
       {props.filters.map((filter, index) => (
         <View key={filter.id}>
           <View className="flex-row items-center gap-3 border-t border-border-subtle px-4 pt-3">
@@ -330,14 +349,14 @@ function WebhookFilterRows(props: {
         </Pressable>
       ) : null}
       {props.filters.length > 0 ? (
-        <Text className="px-4 pb-3 text-sm text-foreground-muted">
+        <RowNote>
           <T>
             Runs only when every filter matches. Other requests are logged as filtered. Separate “is
             one of” values with commas; a value can't contain a comma.
           </T>
-        </Text>
+        </RowNote>
       ) : null}
-    </>
+    </ListRows>
   );
 }
 
@@ -1207,8 +1226,8 @@ function TaskForm({
                 accessibilityRole="button"
                 accessibilityLabel={
                   runAtZone
-                    ? gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay) }} ${{ zone: runAtZone }}`
-                    : gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay) }}`
+                    ? gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay, locale) }} ${{ zone: runAtZone }}`
+                    : gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay, locale) }}`
                 }
                 onPress={() => setTimePickerOpen((open) => !open)}
                 className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
@@ -1220,7 +1239,7 @@ function TaskForm({
                   textRole="footnote"
                   className="min-w-0 flex-1 text-right text-foreground-muted"
                 >
-                  {formatTime(draft.schedule.timeOfDay)}
+                  {formatTime(draft.schedule.timeOfDay, locale)}
                   {runAtZone ? ` ${runAtZone}` : ""}
                 </Text>
                 <SymbolView
@@ -1296,7 +1315,8 @@ function TaskForm({
           ) : draft.schedule.mode === "once" ? (
             (["date", "time"] as const).map((field) => {
               const runAt = new Date(draft.schedule.runAt);
-              const label = field === "date" ? formatRunAtDate(runAt) : formatRunAtTime(runAt);
+              const label =
+                field === "date" ? formatRunAtDate(runAt, locale) : formatRunAtTime(runAt, locale);
               return (
                 <View key={field}>
                   <Pressable
@@ -1392,9 +1412,9 @@ function TaskForm({
                   }))
                 }
               />
-              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              <RowNote>
                 <T>Requests with the same key run only once within 7 days.</T>
-              </Text>
+              </RowNote>
               <FormField
                 label={gt`Coalesce key template`}
                 value={draft.schedule.coalesceKey}
@@ -1422,12 +1442,12 @@ function TaskForm({
                   }))
                 }
               />
-              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              <RowNote>
                 <T>
                   Coalescing runs the latest payload when the window from the first delivery closes.
                   Empty keys run normally.
                 </T>
-              </Text>
+              </RowNote>
             </>
           ) : (
             <>
@@ -1445,17 +1465,17 @@ function TaskForm({
                 }
               />
               {!(parseIntervalMinutes(draft.schedule.intervalMinutes) >= 1) ? (
-                <Text className="px-4 pb-3 text-sm text-danger-foreground">
+                <RowNote problem>
                   <T>Intervals must be at least 1 minute. Update this interval before saving.</T>
-                </Text>
+                </RowNote>
               ) : draft.task?.schedule.type === "interval" &&
                 draft.task.schedule.everyMs < 60_000 ? (
-                <Text className="px-4 pb-3 text-sm text-foreground-muted">
+                <RowNote>
                   <T>
                     This task previously ran more than once per minute. Saving requires an interval
                     of at least 1 minute.
                   </T>
-                </Text>
+                </RowNote>
               ) : null}
             </>
           )}
@@ -1470,9 +1490,9 @@ function TaskForm({
                 borderTop
                 onChange={(gateScript) => setDraft((current) => ({ ...current, gateScript }))}
               />
-              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              <RowNote>
                 <T>Runs before each scheduled run. The agent starts only if it exits 0.</T>
-              </Text>
+              </RowNote>
             </>
           ) : null}
           <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
@@ -1674,9 +1694,7 @@ function EnvironmentTasks({
         <EnvironmentMachineSymbol
           kind={resolveEnvironmentMachineKind(environment.serverConfig)}
           size={16}
-          tintColorClassName={
-            Platform.OS === "android" ? "accent-primary" : "accent-foreground-muted"
-          }
+          tintColorClassName={Platform.OS === "android" ? "accent-link" : "accent-foreground-muted"}
         />
       }
     >
@@ -1720,7 +1738,7 @@ function EnvironmentTasks({
                 {!task.enabled
                   ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · Paused`
                   : task.nextRunAt
-                    ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
+                    ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, locale, m) }}`
                     : describeSchedule(task, tasks.data?.timeZone, m, locale)}
               </Text>
               {task.blockedByPolicy ? (
@@ -1785,6 +1803,7 @@ function EnvironmentTasks({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt`Actions for ${{ title: task.title }}`}
+                hitSlop={5}
                 className="h-11 w-11 items-center justify-center"
               >
                 <SymbolView
@@ -1809,9 +1828,15 @@ function ScheduledTaskTemplates({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const phone = useAndroidPhone();
   return (
-    <View className="border-t border-border-subtle">
-      <Text className="px-4 pt-3 text-sm font-t3-medium text-foreground-muted">
+    <ListRows>
+      <Text
+        className={cn(
+          "border-t border-border-subtle px-4 pt-3 text-sm font-t3-medium text-foreground-muted",
+          phone && "pb-3",
+        )}
+      >
         <T>Start from an example</T>
       </Text>
       {SCHEDULED_TASK_TEMPLATES.map((template, index) => (
@@ -1842,6 +1867,6 @@ function ScheduledTaskTemplates({
           />
         </View>
       ))}
-    </View>
+    </ListRows>
   );
 }

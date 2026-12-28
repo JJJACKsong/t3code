@@ -5,6 +5,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 const safeAreaMock = { top: 0, right: 0, bottom: 0, left: 0 };
 
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
+vi.mock("../../components/phone/ChipRow", () => ({ ChipRow: () => null }));
+vi.mock("../../components/phone/PhoneChip", () => ({ PhoneChip: () => null }));
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },
   Pressable: (props: {

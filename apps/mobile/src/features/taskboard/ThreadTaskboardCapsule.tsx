@@ -25,6 +25,7 @@ import { cn } from "../../lib/cn";
 import { useProjects } from "../../state/entities";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { vcsEnvironment } from "../../state/vcs";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import {
   matchTaskForThread,
@@ -45,6 +46,19 @@ function statusDotClassName(status: TaskboardStatus): string {
       return "bg-adaptive-emerald-600-400";
     case "todo":
       return "bg-foreground-tertiary";
+  }
+}
+
+function taskStatusLabel(status: TaskboardStatus, gt: ReturnType<typeof useGT>): string {
+  switch (status) {
+    case "doing":
+      return gt`In progress`;
+    case "parked":
+      return gt`Parked`;
+    case "done":
+      return gt`Completed`;
+    case "todo":
+      return gt`To do`;
   }
 }
 
@@ -87,6 +101,7 @@ function ThreadTaskboardCapsuleContent(props: {
   const resolve = useMessages();
   const registry = useContext(RegistryContext);
   const navigation = useNavigation();
+  const phone = useAndroidPhone();
 
   const [closeOpen, setCloseOpen] = useState(false);
   const [summary, setSummary] = useState("");
@@ -179,7 +194,9 @@ function ThreadTaskboardCapsuleContent(props: {
     const trimmedSummary = summary.trim();
     if (!trimmedSummary || submitting || awaitingPrChoice) {
       if (!trimmedSummary) {
-        setErrorMessage(gt`Close summary cannot be empty`);
+        setErrorMessage(
+          phone ? gt`Completion summary cannot be empty` : gt`Close summary cannot be empty`,
+        );
       }
       return;
     }
@@ -219,6 +236,15 @@ function ThreadTaskboardCapsuleContent(props: {
 
   const selectedPrOption =
     prDefaults.prOptions.find((option) => option.url === prUrl.trim()) ?? null;
+  const statusLabel = taskStatusLabel(props.task.status, gt);
+  const taskTag = gt`Task #${{ id: props.task.id }}`;
+  const openAccessibilityLabel = phone
+    ? gt`Open task #${{ id: props.task.id }}, ${{ title: props.task.title }}, ${{ status: statusLabel }}`
+    : gt`Open task #${{ id: props.task.id }}`;
+  const completeActionLabel = phone ? gt`Complete task` : gt`Close`;
+  const completeActionAccessibilityLabel = phone
+    ? gt`Complete task #${{ id: props.task.id }}`
+    : gt`Close task`;
 
   return (
     <>
@@ -228,43 +254,106 @@ function ThreadTaskboardCapsuleContent(props: {
       >
         <View
           className={cn(
-            "flex-row items-center gap-2 rounded-full border border-border-subtle bg-card py-1.5 pl-3",
-            props.task.status === "done" ? "pr-3" : "pr-1.5",
+            "flex-row items-center gap-2",
+            phone
+              ? "rounded-2xl bg-grouped-card py-2 pl-3.5"
+              : "rounded-full border border-border-subtle bg-card py-1.5 pl-3",
+            props.task.status === "done" ? "pr-3" : phone ? "pr-2" : "pr-1.5",
           )}
         >
           <Pressable
+            hitSlop={3}
             testID="thread-taskboard-capsule-open"
             accessibilityRole="button"
-            accessibilityLabel={gt`Open task #${{ id: props.task.id }}`}
+            accessibilityLabel={openAccessibilityLabel}
             onPress={handleOpenBoard}
-            className="min-w-0 flex-1 flex-row items-center gap-2 active:opacity-75"
+            className={cn(
+              "min-w-0 flex-1 active:opacity-75",
+              phone ? "min-h-12 justify-center gap-0.5" : "flex-row items-center gap-2",
+            )}
           >
-            <View
-              className={cn("h-2 w-2 shrink-0 rounded-full", statusDotClassName(props.task.status))}
-            />
-            <Text className="shrink-0 font-t3-mono text-xs tabular-nums text-foreground-muted">
-              #{props.task.id}
-            </Text>
-            <Text
-              numberOfLines={1}
-              className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
-            >
-              {props.task.title}
-            </Text>
+            {phone ? (
+              <>
+                <View className="min-w-0 flex-row items-center gap-1.5">
+                  <View
+                    className={cn(
+                      "h-2 w-2 shrink-0 rounded-full",
+                      statusDotClassName(props.task.status),
+                    )}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    className="min-w-0 flex-1 text-[11px] font-t3-medium tabular-nums text-foreground-muted"
+                  >
+                    {props.task.status === "done" ? taskTag : `${taskTag} · ${statusLabel}`}
+                  </Text>
+                </View>
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  className="min-w-0 text-xs font-t3-medium text-foreground"
+                >
+                  {props.task.title}
+                </Text>
+              </>
+            ) : (
+              <>
+                <View
+                  className={cn(
+                    "h-2 w-2 shrink-0 rounded-full",
+                    statusDotClassName(props.task.status),
+                  )}
+                />
+                <Text className="shrink-0 font-t3-mono text-xs tabular-nums text-foreground-muted">
+                  #{props.task.id}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
+                >
+                  {props.task.title}
+                </Text>
+              </>
+            )}
           </Pressable>
 
           {props.task.status !== "done" ? (
             <Pressable
               testID="thread-taskboard-capsule-close"
               accessibilityRole="button"
-              accessibilityLabel={gt`Close task`}
+              accessibilityLabel={completeActionAccessibilityLabel}
               onPress={() => void handleOpenCloseModal()}
               hitSlop={6}
-              className="flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-75"
+              className={cn(
+                "shrink-0 flex-row items-center gap-1 rounded-full bg-subtle active:opacity-75",
+                phone ? "min-h-9 px-3" : "px-2.5 py-1",
+              )}
             >
-              <SymbolView name="checkmark" size={12} tintColorClassName="accent-primary" />
-              <Text className="text-xs font-t3-medium text-primary">{gt`Close`}</Text>
+              <SymbolView name="checkmark" size={12} tintColorClassName="accent-link" />
+              <Text
+                numberOfLines={phone ? 1 : undefined}
+                className="text-xs font-t3-medium text-link"
+              >
+                {completeActionLabel}
+              </Text>
             </Pressable>
+          ) : phone ? (
+            <View
+              testID="thread-taskboard-capsule-done"
+              accessible
+              accessibilityLabel={gt`Task #${{ id: props.task.id }} completed`}
+              className="shrink-0 flex-row items-center gap-1"
+            >
+              <SymbolView
+                name="checkmark.circle"
+                size={13}
+                tintColorClassName="accent-adaptive-emerald-700-300"
+              />
+              <Text numberOfLines={1} className="text-xs font-t3-medium text-foreground-secondary">
+                {statusLabel}
+              </Text>
+            </View>
           ) : (
             <View className="flex-row items-center gap-1">
               <SymbolView
@@ -290,8 +379,12 @@ function ThreadTaskboardCapsuleContent(props: {
               <SafeAreaView style={{ flex: 1 }}>
                 <SheetHeader
                   presentation="inline"
-                  title={gt`Close & archive task`}
-                  subtitle={`#${props.task.id} · ${props.task.title}`}
+                  title={phone ? gt`Complete task` : gt`Close & archive task`}
+                  subtitle={
+                    phone
+                      ? `${taskTag} · ${props.task.title}`
+                      : `#${props.task.id} · ${props.task.title}`
+                  }
                   onClose={handleDismissCloseModal}
                   accessibilityLabel={gt`Cancel`}
                 />
@@ -430,7 +523,7 @@ function ThreadTaskboardCapsuleContent(props: {
                       <Button
                         size="compact"
                         tone="primary"
-                        label={gt`Close task`}
+                        label={phone ? gt`Complete task` : gt`Close task`}
                         loading={submitting}
                         disabled={submitting || awaitingPrChoice || !summary.trim()}
                         onPress={() => void handleConfirmClose()}

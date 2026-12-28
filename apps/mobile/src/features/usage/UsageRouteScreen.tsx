@@ -42,16 +42,27 @@ import {
   part,
   type Msg,
 } from "gt-react-native";
-import { use, useRef, useState, type ReactNode } from "react";
+import { use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
-import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  FadeIn,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ChipRow } from "../../components/phone/ChipRow";
+import { PhoneChip } from "../../components/phone/PhoneChip";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { providerMenuImage } from "../../components/ui/menuActionItems";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -62,6 +73,7 @@ import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
+import { PhoneAway, PhoneNoUsage } from "./phone/PhoneUsageStates";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
@@ -70,6 +82,7 @@ import type { UsageChartMetric } from "./usageChartData";
 import {
   PROVIDER_LABEL,
   PROVIDER_ORDER,
+  usageProviderDriver,
   useProviderColors,
   useUsageMixColors,
 } from "./usageProviders";
@@ -79,6 +92,13 @@ const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
   { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
   { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
+] as const satisfies readonly { value: UsageView; label: string | Msg }[];
+
+/** On phones the limits lead, and each view is named after the question it answers. */
+const PHONE_VIEWS = [
+  { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
+  { value: "cost", label: msg({ context: "usage view chip" })`What it cost` },
+  { value: "tokens", label: msg({ context: "usage view chip" })`Tokens used` },
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
@@ -138,6 +158,8 @@ function UsageScreen(props: {
     label: m(option.label),
     accessibilityLabel: m(option.accessibilityLabel),
   }));
+  const phone = useAndroidPhone();
+  const reduceMotion = useReduceMotionEnabled();
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
@@ -152,6 +174,30 @@ function UsageScreen(props: {
   }
   const { view } = selection;
   const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
+  const prevViewRef = useRef(view);
+  const viewOpacity = useSharedValue(1);
+  const viewShift = useSharedValue(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- softens phone Usage view switches without unmounting or fading from 0 against the dark screen
+  useLayoutEffect(() => {
+    const previous = prevViewRef.current;
+    if (previous === view) return;
+    prevViewRef.current = view;
+    if (!phone || reduceMotion) {
+      viewOpacity.set(1);
+      viewShift.set(0);
+      return;
+    }
+    const order = PHONE_VIEWS.map((option) => option.value);
+    const direction = order.indexOf(view) >= order.indexOf(previous) ? 1 : -1;
+    viewOpacity.set(0.92);
+    viewShift.set(direction * 10);
+    viewOpacity.set(withTiming(1, { duration: 160, easing: Easing.out(Easing.cubic) }));
+    viewShift.set(withTiming(0, { duration: 160, easing: Easing.out(Easing.cubic) }));
+  }, [phone, reduceMotion, view, viewOpacity, viewShift]);
+  const phoneViewStyle = useAnimatedStyle(() => ({
+    opacity: viewOpacity.get(),
+    transform: [{ translateX: viewShift.get() }],
+  }));
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;
@@ -178,9 +224,13 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
   );
-  const sourceMessages = usageSourceMessages(
-    selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-    m,
+  const sources = selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []);
+  // Phones put a logo to every message, so each provider's are gathered on their own.
+  const sourceMessages = (phone ? PROVIDER_ORDER : [null]).flatMap((provider) =>
+    usageSourceMessages(
+      provider ? sources.filter(({ fingerprint }) => fingerprint.provider === provider) : sources,
+      m,
+    ).map((text) => ({ provider, text })),
   );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
@@ -219,6 +269,11 @@ function UsageScreen(props: {
     },
     m,
   );
+  const filteredOut =
+    hiddenProviders.size > 0 &&
+    merged.providers.length === 0 &&
+    sourceMessages.length === 0 &&
+    progress.label === null;
   const selectWindow = (days: number) => {
     setWindowSelection({
       days,
@@ -262,12 +317,24 @@ function UsageScreen(props: {
     items: [null, ...PROVIDER_ORDER].map((provider) => ({
       id: `provider:${provider ?? "all"}`,
       title: provider === null ? gt`All providers` : PROVIDER_LABEL[provider],
+      ...(phone
+        ? {
+            icon:
+              provider === null
+                ? "square.grid.2x2"
+                : providerMenuImage(usageProviderDriver(provider)),
+          }
+        : {}),
       selected: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
       onPress: () => setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider)),
     })),
   };
   const filterMenu = {
-    title: showingLimits ? gt`Filter usage environments` : gt`Filters`,
+    title: !showingLimits
+      ? gt`Filters`
+      : phone
+        ? gt`Filter usage by machine`
+        : gt`Filter usage environments`,
     icon:
       selectedEnvironmentIds === null && (showingLimits || hiddenProviders.size === 0)
         ? ("line.3.horizontal.decrease" as const)
@@ -275,7 +342,7 @@ function UsageScreen(props: {
     items: [
       {
         id: "all",
-        title: gt`All environments`,
+        title: phone ? gt`All machines` : gt`All environments`,
         selected: selectedEnvironmentIds === null,
         onPress: () => setSelectedEnvironmentIds(null),
       },
@@ -301,25 +368,46 @@ function UsageScreen(props: {
       trailing={props.headerTrailing}
       workspaceRoot={props.workspace}
     >
+      {phone && !headerOnly ? (
+        <ChipRow accessibilityLabel={gt({ context: "screen title" })`Usage`}>
+          {PHONE_VIEWS.map((option) => (
+            <PhoneChip
+              key={option.value}
+              label={m(option.label)}
+              selected={view === option.value}
+              onPress={() => setView(option.value)}
+            />
+          ))}
+        </ChipRow>
+      ) : null}
       {headerOnly ? null : (
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}
           className="flex-1"
-          contentContainerClassName="px-5 pt-4"
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+          contentContainerClassName={phone ? undefined : "px-5 pt-4"}
+          contentContainerStyle={{
+            paddingBottom: Math.max(insets.bottom, 18) + 18,
+            ...(phone ? { paddingHorizontal: 16 } : null),
+          }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
-            showingLimits || canReadDiagnostics ? (
+            phone || showingLimits || canReadDiagnostics ? (
               <RefreshControl
-                refreshing={showingLimits ? limits.refreshing : refreshingUsage}
+                enabled={showingLimits || canReadDiagnostics}
+                refreshing={
+                  (showingLimits || canReadDiagnostics) &&
+                  (showingLimits ? limits.refreshing : refreshingUsage)
+                }
                 onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
               />
             ) : undefined
           }
         >
           <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
-            {wide ? (
+            {phone ? (
+              <PhoneAway environments={selectedEnvironments} limits={showingLimits} />
+            ) : wide ? (
               <View className="flex-row items-center gap-3">
                 {showingLimits ? (
                   <View className="flex-1" />
@@ -350,8 +438,9 @@ function UsageScreen(props: {
               />
             )}
             <Animated.View
-              key={showingLimits ? "limits" : "usage"}
-              entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
+              key={phone ? "phone-usage" : showingLimits ? "limits" : "usage"}
+              entering={phone ? undefined : FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
+              style={phone ? phoneViewStyle : undefined}
               className="gap-4"
             >
               {accessPrompts.length > 0 ? (
@@ -384,7 +473,18 @@ function UsageScreen(props: {
                       </T>
                     </Text>
                   ) : null}
-                  {isPending ? (
+                  {phone &&
+                  (isPending ||
+                    selectedEnvironments.length === 0 ||
+                    !canReadDiagnostics ||
+                    filteredOut) ? (
+                    <PhoneNoUsage
+                      pending={isPending}
+                      connected={environments.length > 0}
+                      environments={selectedEnvironments}
+                      onShowAll={filteredOut ? () => setHiddenProviders(new Set()) : undefined}
+                    />
+                  ) : isPending ? (
                     <Text className="py-16 text-center text-base text-foreground-muted">
                       <T>Scanning provider transcripts…</T>
                     </Text>
@@ -406,20 +506,26 @@ function UsageScreen(props: {
                         </Text>
                       ))}
                     </View>
-                  ) : hiddenProviders.size > 0 &&
-                    merged.providers.length === 0 &&
-                    sourceMessages.length === 0 &&
-                    progress.label === null ? (
+                  ) : filteredOut ? (
                     <Text className="py-16 text-center text-base text-foreground-muted">
                       <T>No activity matches these filters.</T>
                     </Text>
                   ) : (
                     <>
-                      {sourceMessages.map((message) => (
-                        <Text key={message} className="text-sm text-foreground-muted">
-                          {message}
-                        </Text>
-                      ))}
+                      {sourceMessages.map(({ provider, text }) =>
+                        provider ? (
+                          <View key={`${provider}:${text}`} className="flex-row gap-2">
+                            <ProviderIcon provider={usageProviderDriver(provider)} size={16} />
+                            <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
+                              {text}
+                            </Text>
+                          </View>
+                        ) : (
+                          <Text key={text} className="text-sm text-foreground-muted">
+                            {text}
+                          </Text>
+                        ),
+                      )}
                       <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
                         {wide ? (
                           <View className="flex-row gap-6">
@@ -698,7 +804,7 @@ function UsageRows({
               columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-4" : "w-1/2 pl-4",
             )}
           >
-            <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
+            <ProviderIcon provider={usageProviderDriver(provider)} size={20} />
             <View className="min-w-0 flex-1 gap-0.5">
               <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
                 {name}

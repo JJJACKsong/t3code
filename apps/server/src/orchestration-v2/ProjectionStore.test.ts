@@ -27,6 +27,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
@@ -10058,6 +10059,81 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isDefined(rolledBackShellThread);
       assert.isNull(rolledBackShellThread.latestVisibleMessage);
       assert.deepEqual(rolledBackShellThread?.pendingBackgroundTasks ?? [], []);
+    }),
+  );
+
+  it.effect("keeps one sentence of the last answer, written only when the thread stops", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:reply-summary");
+      const makeSummaryRun = (ordinal: number, status: OrchestrationV2Run["status"]) =>
+        makeRun(threadId, RunId.make(`run:reply-summary:${ordinal}`), now, {
+          ordinal,
+          providerThreadId: ProviderThreadId.make("provider-thread:reply-summary"),
+          userMessageId: MessageId.make(`message:reply-summary:${ordinal}:user`),
+          rootNodeId: NodeId.make(`node:reply-summary:${ordinal}`),
+          status,
+          completedAt: status === "running" ? null : now,
+        });
+      let step = 0;
+      const setRun = (ordinal: number, status: OrchestrationV2Run["status"]) =>
+        projectionStore.apply(
+          runEvent(`event:reply-summary:${step++}`, "run.updated", makeSummaryRun(ordinal, status)),
+        );
+      const say = (ordinal: number, text: string, streaming: boolean) =>
+        projectionStore.apply(
+          messageUpdatedEvent(
+            `event:reply-summary:${step++}`,
+            makeMessage(threadId, MessageId.make(`message:reply-summary:${ordinal}`), now, {
+              runId: RunId.make(`run:reply-summary:${ordinal}`),
+              createdAt: DateTime.add(now, { seconds: ordinal }),
+              text,
+              streaming,
+            }),
+          ),
+        );
+      const summary = Effect.gen(function* () {
+        const listed = (yield* projectionStore.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        );
+        const shell = yield* projectionStore.getThreadShell(threadId);
+        assert.equal(listed?.replySummary, shell?.replySummary);
+        return shell?.replySummary;
+      });
+
+      yield* projectionStore.apply(
+        threadCreatedEvent("event:reply-summary:thread", makeThread(threadId, now)),
+      );
+      yield* setRun(1, "running");
+      yield* say(1, "**Three** options. Pick", true);
+      assert.isNull(yield* summary);
+      yield* projectionStore.apply({
+        id: EventId.make("event:reply-summary:request"),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make("request:reply-summary"),
+          nodeId: NodeId.make("node:reply-summary:1"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+      assert.equal(yield* summary, "Three options");
+      yield* setRun(1, "completed");
+      yield* setRun(2, "running");
+      yield* say(2, "Went with the first.", false);
+      assert.equal(yield* summary, "Three options");
+      yield* setRun(2, "completed");
+      assert.equal(yield* summary, "Went with the first");
+      yield* setRun(2, "rolled_back");
+      assert.equal(yield* summary, "Three options");
     }),
   );
 

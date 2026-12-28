@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
@@ -10,7 +11,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -123,7 +124,11 @@ export function SettingsDiagnosticsRouteScreen() {
             <EmptyState
               icon="exclamationmark.triangle"
               title={gt`Crash log unavailable`}
-              detail={gt`Startup crash records are only kept in store and TestFlight builds.`}
+              detail={
+                Platform.OS === "android"
+                  ? gt`Startup crash records are only kept in store builds.`
+                  : gt`Startup crash records are only kept in store and TestFlight builds.`
+              }
             />
           ) : records.length === 0 ? (
             <EmptyState
@@ -247,10 +252,11 @@ function EmptyState(props: {
 
 function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: boolean }) {
   const { record } = props;
+  const locale = useFormattingLocale();
   return (
     <View className={props.first ? "gap-1.5 p-4" : "gap-1.5 border-t border-border-subtle p-4"}>
       <Text className="text-xs text-foreground-muted">
-        {new Date(record.timestamp).toLocaleString()}
+        {new Date(record.timestamp).toLocaleString(locale)}
       </Text>
       <Text selectable className="text-base leading-snug text-danger-foreground">
         {record.description}

@@ -5,6 +5,8 @@ export interface RunFolds {
   readonly expandedRunIds: ReadonlySet<RunId>;
   /** The interrupted run the timeline opened by itself, so only that one closes by itself. */
   readonly autoExpandedRunId: RunId | null;
+  /** Open runs that list every step, also those the reader's setting leaves out. */
+  readonly fullyListedRunIds: ReadonlySet<RunId>;
 }
 
 interface LatestRun {
@@ -15,6 +17,7 @@ interface LatestRun {
 export const INITIAL_RUN_FOLDS: RunFolds = {
   expandedRunIds: new Set(),
   autoExpandedRunId: null,
+  fullyListedRunIds: new Set(),
 };
 
 export function expandRunFold(folds: RunFolds, runId: RunId): RunFolds {
@@ -25,10 +28,18 @@ export function expandRunFold(folds: RunFolds, runId: RunId): RunFolds {
 function collapseRunFold(folds: RunFolds, runId: RunId): RunFolds {
   const expandedRunIds = new Set(folds.expandedRunIds);
   expandedRunIds.delete(runId);
+  const fullyListedRunIds = new Set(folds.fullyListedRunIds);
+  fullyListedRunIds.delete(runId);
   return {
     expandedRunIds,
     autoExpandedRunId: folds.autoExpandedRunId === runId ? null : folds.autoExpandedRunId,
+    fullyListedRunIds,
   };
+}
+
+/** Holds until the fold closes. */
+export function listEveryStep(folds: RunFolds, runId: RunId): RunFolds {
+  return { ...folds, fullyListedRunIds: new Set(folds.fullyListedRunIds).add(runId) };
 }
 
 export function toggleRunFold(folds: RunFolds, runId: RunId): RunFolds {

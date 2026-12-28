@@ -12,6 +12,7 @@ import {
   RoomId,
   RoomSeatId,
   type ProjectRoomEntry,
+  type ProjectRoomPendingRequestRef,
   type ProjectRoomSummary,
 } from "@t3tools/contracts/room";
 import * as DateTime from "effect/DateTime";
@@ -25,6 +26,7 @@ import {
   roomAttachmentLimitExceeded,
   roomSeatMode,
   activeRoomMembers,
+  archivedRoomThreadKeys,
   roomChatPresentation,
   roomProcessHistoryStep,
   roomCandidates,
@@ -35,9 +37,12 @@ import {
   canMarkRoomRead,
   createRoomApprovalGate,
   roomApprovalHint,
+  roomWaitingHint,
   roomApprovalStatus,
   roomApprovalOptions,
+  roomMentionChoices,
   roomRequestKey,
+  roomRequestsInOrder,
   initialRoomHistory,
   prependRoomPage,
   roomHistoryView,
@@ -53,9 +58,11 @@ import {
   isImageArtifactRef,
   projectRoomCards,
   projectRoomTimeline,
+  selectTurnSummaryCards,
   projectSidebarRoomGrouping,
   promptContainsRoomMention,
   roomDraftNeedsRecipient,
+  roomReplyFor,
 } from "./room-inbox.ts";
 
 const NOW = IsoDateTime.make("2026-12-22T06:00:00.000Z");
@@ -269,6 +276,33 @@ describe("projectRoomTimeline", () => {
     expect(items.map((i) => i.type)).toEqual(["owner_bubble", "member_bubble"]);
     expect(items[0]?.text).toBe("帮我检查第一段措辞");
     expect(items[1]?.text).toBe("本轮完成：已精简第一段措辞。");
+  });
+
+  it.each([
+    [
+      "本轮完成：## Part 1 the runs a why it **broke** …",
+      "本轮完成：Part 1 the runs a why it **broke** …",
+    ],
+    [
+      "本轮失败：# 结果 没跑通。 ## 原因 少了 C# 的包，见 #12 ### 下一步 - 重试\n改动：a.ts, b.ts",
+      "本轮失败：结果 没跑通。 原因 少了 C# 的包，见 #12 下一步 - 重试\n改动：a.ts, b.ts",
+    ],
+    [
+      "[自动兜底回报 · @writer · completed]\n本轮完成：- 加了 `grep ' ## ' a.md` 这一步",
+      "[自动兜底回报 · @writer · completed]\n本轮完成：加了 `grep ' ## ' a.md` 这一步",
+    ],
+  ])("shows no heading marks in a turn told on one line: %j", (text, shown) => {
+    const entry = makeEntry({ seq: 1, kind: "turn_summary", fromHandle: "writer", text });
+    expect(projectRoomTimeline([entry])[0]?.text).toBe(shown);
+    expect(selectTurnSummaryCards([entry])[0]?.text).toBe(shown);
+  });
+
+  it("leaves what was written with its own lines alone", () => {
+    const text = "## 结果\n本轮完成得很顺\n\n## 下一步";
+    const post = makeEntry({ seq: 1, kind: "agent_post", fromHandle: "writer", text });
+    const asked = "本轮完成：## 是什么意思";
+    const owner = makeEntry({ seq: 2, kind: "owner_message", fromHandle: "owner", text: asked });
+    expect(projectRoomTimeline([post, owner]).map((item) => item.text)).toEqual([text, asked]);
   });
 
   it("keeps legacy owner agent_post with same sourceRunId from suppressing seat turn_summary", () => {
@@ -890,6 +924,26 @@ it("points to hidden approvals and signals failed decisions without counting que
   ).toMatchObject({ count: 1, key: roomRequestKey(other), failed: true });
   expect(roomApprovalHint([other], new Set([roomRequestKey(other)]), statuses)).toBeNull();
 });
+it("leads to the request that came while the room was open before those it was opened with", () => {
+  const came = {
+    ...approvalRef,
+    kind: "user_input" as const,
+    environmentId: EnvironmentId.make("remote"),
+  };
+  const known = new Set([roomRequestKey(approvalRef)]);
+  const hint = (visible: ReadonlySet<string>, states = new Map()) =>
+    roomWaitingHint({ requests: [approvalRef, came], visible, known, states });
+  expect(hint(new Set())).toMatchObject({
+    key: roomRequestKey(came),
+    kind: "user_input",
+    isNew: true,
+  });
+  expect(hint(new Set([roomRequestKey(came)]))).toMatchObject({
+    key: roomRequestKey(approvalRef),
+    isNew: false,
+  });
+  expect(hint(known, new Map([[roomRequestKey(came), "sent"]]))).toBeNull();
+});
 
 const approvalId = RuntimeRequestId.make("req");
 const waiting = { live: true, requests: [{ id: approvalId, status: "pending" as const }] };
@@ -1042,6 +1096,35 @@ it("keeps existing local and remote thread modes and excludes other active seats
   expect(members).not.toContainEqual({ environmentId: ENV_ID, threadId });
   expect(members).toContainEqual({ environmentId: ENV_ID, threadId: group.leadThreadId });
 });
+it("keeps the threads of an archived room with it unless another room has them now", () => {
+  const remote = EnvironmentId.make("remote");
+  const archived = makeRoomSummary({
+    leadThreadId: ThreadId.make("lead"),
+    seatThreadIds: [ThreadId.make("lead"), ThreadId.make("moved")],
+    archivedAt: NOW,
+  });
+  const active = makeRoomSummary({
+    leadThreadId: ThreadId.make("other-lead"),
+    seatThreadIds: [ThreadId.make("other-lead"), ThreadId.make("moved")],
+  });
+  const away = {
+    ...archived,
+    seatThreadRefs: [{ environmentId: remote, threadId: ThreadId.make("away") }],
+  };
+  const keys = (rooms: ReadonlyArray<ProjectRoomSummary>) => [
+    ...archivedRoomThreadKeys(new Map([[ENV_ID, rooms]])),
+  ];
+  expect(keys([active, archived])).toEqual([`${ENV_ID}:lead`]);
+  expect(keys([active, away])).toEqual([`${ENV_ID}:lead`, "remote:away"]);
+  expect(keys([active])).toEqual([]);
+});
+it("quotes what a message says, without its markdown", () => {
+  const [bubble] = projectRoomTimeline([
+    makeEntry({ seq: 1, text: "## Build\n\nThe **tests** pass." }),
+  ]);
+  const seat = { seatId: RoomSeatId.make("seat:writer"), handle: "writer", state: "idle" };
+  expect(roomReplyFor(bubble as never, [seat] as never)?.quote).toBe("Build The tests pass.");
+});
 it("blocks read receipts while the recipient picker is open", () => {
   const page = (picker: boolean) =>
     roomChatPresentation(createRoomApprovalGate(), true, {
@@ -1115,4 +1198,51 @@ it("shows all host tasks once and follows the closing thread when a task finishe
     { environmentId: ENV_ID, taskId: 2 },
   ]);
   expect(project([done]).get(2)?.[0]?.status).toBe("Done");
+});
+
+it("shows what waits in a room oldest first, and puts what comes later under it", () => {
+  const ask = (seat: string, requestId = seat): ProjectRoomPendingRequestRef => ({
+    environmentId: ENV_ID,
+    threadId: ThreadId.make(seat),
+    requestId,
+    seatId: RoomSeatId.make(seat),
+    handle: RoomHandle.make(seat),
+    name: seat,
+    kind: "approval",
+    title: "",
+  });
+  const asked: Record<string, number> = { a: 30, b: 10, c: 20 };
+  const order = (
+    requests: ReadonlyArray<ProjectRoomPendingRequestRef>,
+    shown: ReadonlyArray<ProjectRoomPendingRequestRef> = [],
+  ) =>
+    roomRequestsInOrder(
+      requests,
+      shown.map(roomRequestKey),
+      ({ threadId }) => asked[threadId] ?? null,
+    );
+  const names = (requests: ReadonlyArray<ProjectRoomPendingRequestRef>) =>
+    requests.map(({ requestId }) => requestId);
+  const first = order([ask("a"), ask("far"), ask("b")]);
+  expect(names(first)).toEqual(["b", "a", "far"]);
+  // The room lists its members in one order, so a new one comes in anywhere.
+  expect(names(order([ask("a"), ask("far"), ask("b", "b2"), ask("c")], first))).toEqual([
+    "a",
+    "far",
+    "b2",
+    "c",
+  ]);
+});
+
+it("offers the members a typed @ may mean", () => {
+  const seats = [
+    { handle: "alpha", name: "Writer" },
+    { handle: "beta", name: "Checker" },
+  ];
+  const found = (text: string) =>
+    roomMentionChoices(text, text.length, seats)?.seats.map(({ handle }) => handle) ?? null;
+  expect(found("ask @")).toEqual(["alpha", "beta"]);
+  expect(found("ask @check")).toEqual(["beta"]);
+  expect(found("ask @beta ")).toBeNull();
+  expect(found("me@beta")).toBeNull();
 });

@@ -1,4 +1,9 @@
-import { LegendList, type LegendListRef, useViewabilityAmount } from "@legendapp/list/react-native";
+import {
+  LegendList,
+  type LegendListProps,
+  type LegendListRef,
+  useViewabilityAmount,
+} from "@legendapp/list/react-native";
 import {
   canMarkRoomRead,
   initialRoomHistory,
@@ -9,12 +14,14 @@ import {
   roomDayBreaks,
   roomHistoryView,
   roomRequestKey,
+  roomRequestsInOrder,
   roomApprovalHint,
   type RoomTimelineItem,
   type RoomOutgoing,
   syncRoomHistory,
   validRoomPage,
 } from "@t3tools/client-runtime/room-inbox";
+import { roomRequestStates, waitingSinceMs } from "@t3tools/client-runtime/home-overview";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useNowMinuteMs } from "../../lib/clock";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -26,6 +33,15 @@ import {
   mountedApprovalDetail,
 } from "./PendingRoomRequestItem";
 import { RoomMessage } from "./RoomMessage";
+import { OwnerBubble, PhoneRoomMessage } from "./phone/PhoneRoomMessage";
+import { RoomAsk } from "./phone/RoomAsk";
+import { PhoneText } from "../../components/phone/PhoneText";
+import { usePhoneColors } from "../../components/phone/phoneTheme";
+import type { ReplyTarget } from "../home/phone/AskCard";
+import { homeSends } from "../home/phone/homeRequests";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { ChatList } from "../threads/ChatList";
+import { JumpPill } from "../threads/phone/OverMessageBox";
 
 import { useNavigation } from "@react-navigation/native";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -36,20 +52,54 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useThreadShells } from "../../state/entities";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { useGT, useMessages } from "gt-react-native";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  EMPTY_REQUEST_PAGE,
+  showOnRequestPage,
+  stepRequestPage,
+} from "@t3tools/client-runtime/request-page";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  type Dispatch,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Pressable, View } from "react-native";
+import { KeyboardStickyView } from "react-native-keyboard-controller";
+import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
-import { isAppActive } from "../../lib/appState";
+import { isAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { roomsEnvironment } from "../../state/rooms";
 import { useEnvironmentScope } from "../../state/session";
 type Target = { environmentId: EnvironmentId; threadId: ThreadId };
+/** Where the message box of a room stands on phones. */
+export type RoomBox = {
+  readonly height: SharedValue<number>;
+  /** Its room under the box while the keyboard is down, which the open keyboard takes over. */
+  readonly bottomInset: number;
+};
 type FeedProps = {
   approvals: ReturnType<typeof useRoomApprovals>;
   actions: (item: RoomTimelineItem) => void;
   sent: RoomOutgoing | null;
   jump: number;
+  /** Phones: the message box floats over the end of the list, and rises with the keyboard. */
+  box: RoomBox;
+  /** The last time the user asked to see what waits for them: one request, or null for the first. */
+  showWaiting: { readonly times: number; readonly key: string | null };
+  /** The requests whose cards are in view, by key. */
+  inView: ReadonlySet<string>;
+  onInViewChange: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  /** Phones: types an answer to a member's request. */
+  onReply: (target: ReplyTarget) => void;
   host: EnvironmentId;
   detail: ProjectRoomSnapshot;
   online: boolean;
@@ -59,12 +109,19 @@ type FeedProps = {
 };
 export function RoomFeed(props: FeedProps) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const { detail, host, online, foreground } = props;
 
   const getPage = useAtomCommand(roomsEnvironment.history, { reportFailure: false });
   const [history, setHistory] = useState(() => initialRoomHistory(detail));
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const request = useRef<number | null>(null);
+  const lastHandledShowTimes = useRef(0);
+  const claimShowTimes = useCallback((next: number) => {
+    if (lastHandledShowTimes.current === next) return false;
+    lastHandledShowTimes.current = next;
+    return true;
+  }, []);
   const [atEnd, setAtEnd] = useState(false);
   if (history.live !== detail.entries) {
     const next = syncRoomHistory(history, detail, status === "loading" || !atEnd);
@@ -125,9 +182,12 @@ export function RoomFeed(props: FeedProps) {
   if (!ready)
     return (
       <View className="flex-1 justify-center px-4">
-        {button ?? (
-          <AppText className="text-center text-foreground-muted">{gt`Loading group chat…`}</AppText>
-        )}
+        {button ??
+          (phone ? (
+            <AppActivityIndicator size="large" accessibilityLabel={gt`Loading group chat…`} />
+          ) : (
+            <AppText className="text-center text-foreground-muted">{gt`Loading group chat…`}</AppText>
+          ))}
       </View>
     );
   return (
@@ -141,22 +201,26 @@ export function RoomFeed(props: FeedProps) {
       }}
       atEnd={atEnd}
       setAtEnd={setAtEnd}
+      claimShowTimes={claimShowTimes}
     />
   );
 }
 
+/** Cards load and grow, and the keyboard takes room: whoever is at the end keeps the last one in reach. */
+const FOLLOW_END = {
+  animated: false,
+  on: { dataChange: true, itemLayout: true, footerLayout: true, layout: true },
+} as const;
 const REQUEST_VIEWABILITY = { itemVisiblePercentThreshold: 0 };
 
-function RequestRow(
-  props: React.ComponentProps<typeof PendingRoomRequestItem> & { foreground: boolean },
-) {
+function RequestRow(props: { foreground: boolean; children: ReactNode }) {
   const [visible, setVisible] = useState(false);
   const [height, setHeight] = useState(144);
   useViewabilityAmount(useCallback((token) => setVisible(token.sizeVisible > 0), []));
   // Keep the measured space when the card releases its thread subscription.
   return visible && props.foreground ? (
     <View className="py-1.5" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-      <PendingRoomRequestItem {...props} />
+      {props.children}
     </View>
   ) : (
     <View style={{ height }} />
@@ -170,19 +234,25 @@ function Timeline(
     load: () => void;
     atEnd: boolean;
     setAtEnd: (value: boolean) => void;
+    claimShowTimes: (next: number) => boolean;
   },
 ) {
-  const { detail, host, foreground, online, view, atEnd, setAtEnd } = props;
+  const { detail, host, foreground, online, view, atEnd, setAtEnd, inView, onInViewChange } = props;
   const gt = useGT();
+  const phone = useAndroidPhone();
+  const reduceMotion = useReduceMotionEnabled();
+  const colors = usePhoneColors();
+  const answers = useSyncExternalStore(homeSends.subscribe, homeSends.snapshot);
   const locale = useFormattingLocale();
   const time = useMessageTimeFormatter();
   const now = useNowMinuteMs(foreground);
   const board = useAtomValue(taskboardEnvironment.snapshot(host));
-  const cards = roomLinkCards(
+  const threads = useThreadShells();
+  const linkCards = roomLinkCards(
     host,
     view.items,
     detail.seats,
-    useThreadShells(),
+    threads,
     AsyncResult.getOrElse(board, () => null)?.tasks ?? [],
     useMessages(),
   );
@@ -200,32 +270,80 @@ function Timeline(
     });
     return () => cancelAnimationFrame(frame);
   }, [loaded, props.jump]);
+  const [shownRequests, setShownRequests] = useState<ReadonlyArray<string>>([]);
+  const requests = phone
+    ? roomRequestsInOrder(detail.pendingRequests, shownRequests, (request) => {
+        const thread = threads.find(
+          (item) => item.id === request.threadId && item.environmentId === request.environmentId,
+        );
+        return thread?.source.pendingRuntimeRequest ? waitingSinceMs(thread) : null;
+      })
+    : detail.pendingRequests;
+  if (
+    phone &&
+    (requests.length !== shownRequests.length ||
+      requests.some((request, index) => roomRequestKey(request) !== shownRequests[index]))
+  )
+    setShownRequests(requests.map(roomRequestKey));
+  const { times: showTimes, key: showKey } = props.showWaiting;
+  const showRequest = showKey ?? (requests[0] ? roomRequestKey(requests[0]) : null);
+  const states = phone
+    ? roomRequestStates(detail.pendingRequests, answers)
+    : props.approvals.states;
+  const [cards, setCards] = useState({ page: EMPTY_REQUEST_PAGE, showTimes });
+  const page = stepRequestPage(
+    cards.showTimes === showTimes || showRequest === null
+      ? cards.page
+      : showOnRequestPage(cards.page, showRequest),
+    requests.map(roomRequestKey),
+    {
+      inView: (key) => inView.has(key),
+      answered: (key) => states.get(key) === "sending" || states.get(key) === "sent",
+    },
+  );
+  if (page !== cards.page || showTimes !== cards.showTimes) setCards({ page, showTimes });
+  const { claimShowTimes } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list when the page's menu asks for it
+  useEffect(() => {
+    if (!loaded || !claimShowTimes(showTimes)) return;
+    if (showRequest === null || (showKey !== null && showRequest !== showKey)) return;
+    void list.current?.scrollToKey({
+      key: showRequest,
+      animated: !reduceMotion,
+      viewPosition: 0,
+    });
+  }, [claimShowTimes, loaded, reduceMotion, showKey, showRequest, showTimes]);
   const [seen, setSeen] = useState(detail.latestSeq);
   const [previousRequests, setPreviousRequests] = useState(detail.pendingRequests);
   const [handled, setHandled] = useState<string | null>(null);
   if (previousRequests !== detail.pendingRequests) {
     const remaining = new Set(detail.pendingRequests.map(roomRequestKey));
     const removed = previousRequests.find(
-      (r) => r.kind === "approval" && !remaining.has(roomRequestKey(r)),
+      (r) =>
+        r.kind === "approval" &&
+        !remaining.has(roomRequestKey(r)) &&
+        // What the user answered here needs no telling.
+        !(phone && roomRequestStates([r], answers).size > 0),
     );
     if (removed) setHandled(removed.name || removed.handle);
     setPreviousRequests(detail.pendingRequests);
   }
   const rows = [
     ...view.items,
-    ...detail.pendingRequests.map((request) => ({
-      type: "request" as const,
-      id: roomRequestKey(request),
-      request,
-    })),
+    ...requests
+      .filter((request) => !phone || page.shown.includes(roomRequestKey(request)))
+      .map((request) => ({
+        type: "request" as const,
+        id: roomRequestKey(request),
+        request,
+      })),
   ];
-  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
-  const hint = roomApprovalHint(
-    detail.pendingRequests,
-    visible,
-    props.approvals.states,
-    online ? mountedApprovalDetail : undefined,
-  );
+  // On a phone the message box says it.
+  const hint = phone
+    ? null
+    : roomApprovalHint(requests, inView, states, online ? mountedApprovalDetail : undefined);
+  // The way down would lie over the buttons of a card, and cards are the last thing there is.
+  const cardShows = phone && inView.size > 0;
   const hintLabel = hint?.failed
     ? gt`Approval failed. Review requests`
     : hint?.count === 1
@@ -241,9 +359,13 @@ function Timeline(
       state && state.scrollLength > 0 && state.distanceFromEnd <= 2 && state.end >= rows.length - 1,
     );
   };
+  const [away, setAway] = useState(false);
+  const toEnd = () => void list.current?.scrollToEnd({ animated: true });
   const measure = () => {
     const end = atBottom();
     setAtEnd(end);
+    const state = list.current?.getState();
+    if (state) setAway(state.scrollLength > 0 && state.distanceFromEnd > state.scrollLength / 2);
     if (end) setSeen(detail.latestSeq);
   };
   const update = useEffectEvent(measure);
@@ -280,30 +402,24 @@ function Timeline(
   }, [eligible, detail.latestSeq]);
   return (
     <View className="flex-1">
-      <LegendList
-        ref={list}
+      <RoomList
+        listRef={list}
+        box={phone ? props.box : null}
+        cardShows={cardShows}
         data={rows}
         viewabilityConfig={REQUEST_VIEWABILITY}
         onViewableItemsChanged={({ viewableItems }) => {
           const keys = viewableItems
             .filter((token) => token.item.type === "request")
             .map((token) => token.key);
-          setVisible((old) =>
+          onInViewChange((old) =>
             old.size === keys.length && keys.every((key) => old.has(key)) ? old : new Set(keys),
           );
         }}
-        renderScrollComponent={NativeScrollView}
         style={{ flex: 1 }}
-        contentInsetAdjustmentBehavior="never"
         contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12 }}
         keyExtractor={(item) => item.id}
         estimatedItemSize={112}
-        maintainVisibleContentPosition
-        maintainScrollAtEnd={{
-          animated: false,
-          on: { dataChange: true, itemLayout: true, footerLayout: true, layout: true },
-        }}
-        maintainScrollAtEndThreshold={0.02}
         {...(initialIndex >= 0
           ? { initialScrollIndex: initialIndex }
           : { initialScrollAtEnd: true })}
@@ -317,8 +433,9 @@ function Timeline(
           <AppText className="py-6 text-center text-foreground-muted">{gt`No messages yet.`}</AppText>
         }
         extraData={{
-          cards,
+          linkCards,
           approvals: props.approvals,
+          phone,
           dates,
           unread: view.unread,
           seats: detail.seats,
@@ -330,19 +447,31 @@ function Timeline(
         renderItem={({ item }) => {
           if (item.type === "request")
             return (
-              <RequestRow
-                key={item.id}
-                chat
-                approvals={props.approvals}
-                foreground={foreground}
-                host={host}
-                seats={detail.seats}
-                request={item.request}
-                blocked={!online || Boolean(detail.room.archivedAt)}
-                onOpenThread={props.openThread}
-              />
+              <RequestRow key={item.id} foreground={foreground}>
+                {phone ? (
+                  <RoomAsk
+                    request={item.request}
+                    seats={detail.seats}
+                    arrangement={page.shown.join()}
+                    disabled={!online || Boolean(detail.room.archivedAt)}
+                    onOpenThread={props.openThread}
+                    onReply={props.onReply}
+                  />
+                ) : (
+                  <PendingRoomRequestItem
+                    chat
+                    approvals={props.approvals}
+                    host={host}
+                    seats={detail.seats}
+                    request={item.request}
+                    blocked={!online || Boolean(detail.room.archivedAt)}
+                    onOpenThread={props.openThread}
+                  />
+                )}
+              </RequestRow>
             );
           const day = dates.get(item.seq);
+          const Message = phone ? PhoneRoomMessage : RoomMessage;
           return (
             <View>
               {day ? (
@@ -357,12 +486,12 @@ function Timeline(
               {view.unread === item.seq ? (
                 <View className="my-3 flex-row items-center gap-2">
                   <View className="h-px flex-1 bg-primary" />
-                  <AppText className="text-xs font-t3-medium text-primary">{gt`New messages below`}</AppText>
+                  <AppText className="text-xs font-t3-medium text-link">{gt`New messages below`}</AppText>
                   <View className="h-px flex-1 bg-primary" />
                 </View>
               ) : null}
-              <RoomMessage
-                cards={cards.get(item.seq)}
+              <Message
+                cards={linkCards.get(item.seq)}
                 host={host}
                 item={item}
                 actions={() => props.actions(item)}
@@ -375,7 +504,22 @@ function Timeline(
         }}
         ListFooterComponent={
           <View className="gap-3">
-            {props.sent ? (
+            {props.sent && phone ? (
+              <View style={{ alignSelf: "flex-end", maxWidth: "82%", marginTop: 12 }}>
+                <OwnerBubble>
+                  <PhoneText size={15} color={colors.onAccent}>
+                    {props.sent.text}
+                  </PhoneText>
+                </OwnerBubble>
+                <PhoneText
+                  size={12}
+                  color={colors.textMuted}
+                  style={{ alignSelf: "flex-end", paddingTop: 5, paddingHorizontal: 8 }}
+                >
+                  {props.sent.entryId ? gt`Sent` : gt`Sending…`}
+                </PhoneText>
+              </View>
+            ) : props.sent ? (
               <View className="self-end max-w-[88%] rounded-2xl bg-user-bubble p-3">
                 <AppText className="text-user-bubble-foreground">{props.sent.text}</AppText>
                 <AppText className="text-xs text-user-bubble-foreground">
@@ -402,23 +546,106 @@ function Timeline(
         }
       />
       {hint ? (
-        <View className="absolute bottom-2 self-center">
-          <Button
-            label={hintLabel}
-            onPress={() =>
-              void list.current?.scrollToKey({ key: hint.key, animated: true, viewPosition: 0 })
-            }
-          />
-        </View>
-      ) : !atEnd &&
-        (detail.latestSeq > seen || detail.pendingRequests.some((r) => r.kind === "user_input")) ? (
-        <View className="absolute bottom-2 self-center">
-          <Button
-            label={gt`New messages`}
-            onPress={() => void list.current?.scrollToEnd({ animated: true })}
-          />
-        </View>
+        <JumpButton
+          box={props.box}
+          label={hintLabel}
+          onPress={() =>
+            void list.current?.scrollToKey({ key: hint.key, animated: true, viewPosition: 0 })
+          }
+        />
+      ) : cardShows ? null : !atEnd &&
+        (detail.latestSeq > seen ||
+          (!phone && detail.pendingRequests.some((r) => r.kind === "user_input"))) ? (
+        <JumpButton box={props.box} label={gt`New messages`} onPress={toEnd} />
+      ) : phone && loaded && away ? (
+        <JumpButton
+          box={props.box}
+          label={gt({ context: "button, scrolls a chat to its newest message" })`Back to latest`}
+          onPress={toEnd}
+        />
       ) : null}
     </View>
+  );
+}
+
+/** A phone shows a room in the same list as a conversation, message box and keyboard included. */
+function RoomList<Item>(
+  props: Pick<
+    LegendListProps<Item>,
+    | "data"
+    | "viewabilityConfig"
+    | "onViewableItemsChanged"
+    | "style"
+    | "contentContainerStyle"
+    | "estimatedItemSize"
+    | "initialScrollIndex"
+    | "initialScrollAtEnd"
+    | "onLoad"
+    | "onContentSizeChange"
+    | "onScroll"
+    | "onStartReached"
+    | "onStartReachedThreshold"
+    | "ListHeaderComponent"
+    | "ListEmptyComponent"
+    | "ListFooterComponent"
+    | "extraData"
+  > & {
+    readonly keyExtractor: (item: Item) => string;
+    readonly renderItem: (row: { readonly item: Item }) => ReactNode;
+    readonly listRef: RefObject<LegendListRef | null>;
+    readonly box: RoomBox | null;
+    readonly cardShows: boolean;
+  },
+) {
+  const { listRef, box, cardShows, ...list } = props;
+  return box ? (
+    <ChatList
+      {...list}
+      listRef={listRef}
+      contentInsetEndAdjustment={box.height}
+      keyboardOffset={box.bottomInset}
+      keepsCardsInReach={cardShows}
+    />
+  ) : (
+    <LegendList
+      {...list}
+      ref={listRef}
+      renderScrollComponent={NativeScrollView}
+      contentInsetAdjustmentBehavior="never"
+      maintainVisibleContentPosition
+      maintainScrollAtEnd={FOLLOW_END}
+      maintainScrollAtEndThreshold={0.02}
+    />
+  );
+}
+
+type JumpButtonProps = {
+  readonly box: RoomBox;
+  readonly label: string;
+  readonly onPress: () => void;
+};
+
+function JumpButton(props: JumpButtonProps) {
+  return useAndroidPhone() ? (
+    <JumpOverBox {...props} />
+  ) : (
+    <View pointerEvents="box-none" className="absolute bottom-2 self-center">
+      <Button label={props.label} onPress={props.onPress} />
+    </View>
+  );
+}
+
+function JumpOverBox({ box, label, onPress }: JumpButtonProps) {
+  const lifted = useAnimatedStyle(() => ({ transform: [{ translateY: -box.height.value }] }));
+  return (
+    <KeyboardStickyView
+      pointerEvents="box-none"
+      style={{ position: "absolute", left: 12, right: 12, bottom: 8 }}
+      offset={{ closed: 0, opened: box.bottomInset }}
+    >
+      <Animated.View pointerEvents="box-none" style={[{ alignItems: "center" }, lifted]}>
+        <JumpPill label={label} onPress={onPress} />
+      </Animated.View>
+    </KeyboardStickyView>
   );
 }

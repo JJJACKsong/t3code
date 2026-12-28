@@ -16,7 +16,7 @@ import {
   collectVisibleTurns,
   computeSummaryCacheHitRate,
   computeTurnBarShares,
-  formatRmbCost,
+  contextUsageLabel,
   isThreadTokenAnalyticsEmpty,
   resolveContextUsagePercent,
   resolveContextUsageTone,
@@ -218,17 +218,25 @@ describe("thread-token-analytics", () => {
     expect(dangerPill.usedPercent).toBe(85);
   });
 
+  it.each([
+    [84_000, 200_000, "42%/200K"],
+    [420_000, 1_000_000, "42%/1M"],
+    [420_000, 1_048_576, "40%/1M"],
+    [750_000, 1_500_000, "50%/1.5M"],
+    [100_000, 999_999, "10%/1M"],
+    [1, 1_000_000, "1%/1M"],
+    [0, 1_000_000, "--%/1M"],
+    [84_000, null, undefined],
+    [null, null, undefined],
+  ])("names a context of %s in %s tokens %s", (usedTokens, maxTokens, text) => {
+    const usedPercent = resolveContextUsagePercent(usedTokens, maxTokens);
+    expect(contextUsageLabel({ usedPercent, usedTokens, maxTokens })?.text).toBe(text);
+  });
+
   it("clamps context usage percentages and guards invalid denominators", () => {
     expect(resolveContextUsagePercent(500, 200)).toBe(100);
     expect(resolveContextUsagePercent(100, 0)).toBeNull();
     expect(resolveContextUsagePercent(-1, 100)).toBeNull();
-  });
-
-  it("converts USD costs to CNY using shared RMB rate", () => {
-    expect(formatRmbCost(1, "en-US")).toBe("CN¥6.71");
-    expect(formatRmbCost(1, "zh-CN")).toBe("¥6.71");
-    expect(formatRmbCost(0, "en-US")).toBe("CN¥0.00");
-    expect(formatRmbCost(-5, "zh-CN")).toBe("¥0.00");
   });
 
   it("selects scoped summary and computes cache hit rate and input totals", () => {

@@ -1,6 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { openThreadStatus } from "@t3tools/client-runtime/home-overview";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -63,6 +64,8 @@ import { Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { EmptyState } from "../../components/ui/EmptyState";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
@@ -121,7 +124,10 @@ import type {
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
-import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  resolveProjectDisplayTitle,
+  SCRATCH_PROJECT_SCOPE_KEY,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   type EnvironmentProject,
@@ -133,6 +139,11 @@ import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/s
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { useWorkspaceTitle } from "../../state/use-workspace-names";
+import { threadWorkspaceKey, workspacesAtom } from "../../state/workspaces";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { useMessageTarget } from "./phone/useMessageTarget";
+import { threadRowStatusLabel } from "./thread-list-items";
 import {
   projectThreadContentPresentation,
   THREAD_CONTENT_READY,
@@ -186,6 +197,7 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 }
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
+const RECONNECT_HINT_DELAY_MS = 5_000;
 const NO_ENVIRONMENT_ATOM = Atom.make(false);
 const AVAILABLE_CONNECTION_STATE_ATOM: Atom.Atom<{
   readonly connectionState: EnvironmentConnectionPhase;
@@ -267,6 +279,27 @@ function ThreadRouteMessage(props: {
   // while text too large to fit still starts below the header and scrolls.
   const headerInset = use(HeaderHeightContext) ?? 0;
   const inset = Platform.OS === "ios" ? headerInset : 0;
+  if (useAndroidPhone()) {
+    return (
+      <ThreadRouteFallbackLayout
+        {...(props.subtitle === undefined ? {} : { subtitle: props.subtitle })}
+      >
+        <ScreenScrollView className="flex-1" contentContainerClassName="flex-grow justify-center">
+          <EmptyState
+            variant="plain"
+            tone="error"
+            title={props.title}
+            detail={props.detail}
+            action={
+              <View className="max-w-full flex-row flex-wrap justify-center gap-2">
+                {props.children}
+              </View>
+            }
+          />
+        </ScreenScrollView>
+      </ThreadRouteFallbackLayout>
+    );
+  }
   return (
     <ThreadRouteFallbackLayout
       {...(props.subtitle === undefined ? {} : { subtitle: props.subtitle })}
@@ -304,6 +337,9 @@ function ThreadRouteButton(props: {
   readonly busy?: boolean;
 }) {
   const busy = props.busy === true;
+  if (useAndroidPhone()) {
+    return <Button tone={props.tone} label={props.label} loading={busy} onPress={props.onPress} />;
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -341,12 +377,13 @@ function ThreadUnavailableScreen(props: {
   readonly onOpenConnections: () => void;
   readonly onAddEnvironment: () => void;
 }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const { environment } = props;
   if (props.reason === "unknown-environment") {
     return (
       <ThreadRouteMessage
-        title={gt`Environment not added`}
+        title={phone ? gt`Machine not added` : gt`Environment not added`}
         detail={gt`Add it to open this thread.`}
       >
         <ThreadRouteButton
@@ -710,27 +747,80 @@ function ThreadRouteHeader(
     readonly statusAccent: boolean;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
+    readonly connectionState: EnvironmentConnectionPhase;
   },
 ) {
+  const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
-    props;
+  const {
+    project,
+    statusLabel,
+    statusAccent,
+    environmentLabel,
+    originLabel,
+    connectionState,
+    ...headerProps
+  } = props;
   const projectTitle = project
     ? (scratchProjectDefaultLabel(project, m) ??
       resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
     : null;
-  const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+  const phone = useAndroidPhone();
+  const workspaces = useAtomValue(workspacesAtom);
+  const workspaceTitle = useWorkspaceTitle();
+  const workspaceKey = project
+    ? threadWorkspaceKey(workspaces, {
+        environmentId: project.environmentId,
+        projectId: project.id,
+      })
+    : null;
+  const { thread } = props;
+  const status = thread ? openThreadStatus(thread, connectionState) : null;
+  const goalActive = thread?.goal?.status === "active";
+  const label =
+    status === null || status === "needs-user"
+      ? undefined
+      : threadRowStatusLabel(status === "done" ? "ready" : status, {
+          goalActive,
+          unread: status === "done",
+        });
+  const ownStatusText =
+    status === "needs-user"
+      ? gt({ context: "tag on a conversation that waits for the user" })`Needs you`
+      : label && label.label !== null
+        ? m(label.label)
+        : null;
+  const statusText = status === "offline" ? ownStatusText : (statusLabel ?? ownStatusText);
+  // A project the workspace list does not know is not a loose chat.
+  const workspace =
+    workspaceKey === null
+      ? null
+      : workspaceKey === SCRATCH_PROJECT_SCOPE_KEY && !project?.isScratch
+        ? projectTitle
+        : workspaceTitle(workspaceKey);
+  const place = phone
+    ? [
+        workspace,
+        workspaceKey !== null && (workspaces.byKey.get(workspaceKey)?.machineCount ?? 1) > 1
+          ? environmentLabel
+          : null,
+        originLabel,
+      ]
+    : [projectTitle, environmentLabel, originLabel];
+  const placeText = place.filter(Boolean).join(" · ");
   return (
     <ThreadHeader
       {...headerProps}
-      subtitle={subtitle}
-      subtitleAccent={statusLabel !== null && statusAccent}
+      subtitle={phone ? placeText : (statusLabel ?? placeText)}
+      subtitleStatus={phone ? statusText : null}
+      subtitleAccent={statusAccent && statusLabel !== null && !(phone && status === "offline")}
     />
   );
 }
+
+type ActivityKind = "side-chats" | "background" | "hints";
 
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
@@ -772,7 +862,10 @@ function ThreadRouteContent(
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
+  const phone = useAndroidPhone();
+  const messageTarget = useMessageTarget(phone ? selectedThreadDetailRef : null);
   const composer = useThreadComposerState({
+    askDraftKey: messageTarget.ask?.draftKey ?? null,
     startSideChat,
     workspaceMissing: missingWorkspace !== null,
   });
@@ -1499,11 +1592,19 @@ function ThreadRouteContent(
     connectionRetrying ? routeConnectionError : null,
     RECONNECT_ERROR_DELAY_MS,
   );
+  const awaitingApproval = routeEnvironmentRuntime?.connectionAwaitingApproval === true;
+  // Attempts end and begin again within one outage, so they count as one.
+  const connectionRetriesInVain =
+    useDelayedStatus(
+      environmentId ?? "",
+      phone && connectionRetrying && !awaitingApproval ? true : null,
+      RECONNECT_HINT_DELAY_MS,
+    ) === true;
   const connectionStatusLabel = connectionRetryLabel(
     {
       connectionError: retryConnectionError,
       connectionState: routeConnectionState,
-      connectionAwaitingApproval: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+      connectionAwaitingApproval: awaitingApproval,
     },
     m,
   );
@@ -1545,20 +1646,26 @@ function ThreadRouteContent(
     contentPresentation.kind === "ready" && !threadHandoffClosesComposer(selectedThread?.handoff);
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
-  const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
+  // On a phone they open in a sheet, which lists the asking ones as well.
+  const canShowSideChats =
+    canShowActivity && sideChats.length > (phone ? 0 : pendingSideChats.length);
   const [activity, setActivity] = useState<{
     thread: string | null;
-    kind: "side-chats" | "background";
+    kind: ActivityKind;
   } | null>(null);
   if (
     activity &&
     (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
+      !(activity.kind === "hints"
+        ? phone
+        : activity.kind === "side-chats"
+          ? canShowSideChats
+          : canShowBackground && !phone))
   ) {
     setActivity(null);
   }
   const hideActivity = () => setActivity(null);
-  const toggleActivity = (kind: "side-chats" | "background") =>
+  const toggleActivity = (kind: ActivityKind) =>
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
@@ -1566,6 +1673,14 @@ function ThreadRouteContent(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
   const activityItems: AppBarMenuItem[] = [];
+  if (phone) {
+    activityItems.push({
+      id: "thread-state",
+      title: gt({ context: "sheet, what a conversation is up to" })`What's going on`,
+      icon: "info.circle",
+      onPress: () => toggleActivity("hints"),
+    });
+  }
   if (hasSubagents && !props.inspectorPresentation) {
     activityItems.push({
       id: "thread-agents",
@@ -1579,7 +1694,7 @@ function ThreadRouteContent(
       id: "thread-side-chats",
       title: m(msg("Side chats")),
       icon: "bubble.left.and.bubble.right",
-      selected: activity?.kind === "side-chats",
+      ...(phone ? {} : { selected: activity?.kind === "side-chats" }),
       onPress: () => toggleActivity("side-chats"),
     });
   }
@@ -1588,8 +1703,16 @@ function ThreadRouteContent(
       id: "thread-background-work",
       title: gt`Background work`,
       icon: "terminal",
-      selected: activity?.kind === "background",
-      onPress: () => toggleActivity("background"),
+      ...(phone ? {} : { selected: activity?.kind === "background" }),
+      onPress: phone
+        ? () => {
+            if (selectedThread)
+              navigation.navigate("ThreadBackgroundWork", {
+                environmentId: selectedThread.environmentId,
+                threadId: selectedThread.id,
+              });
+          }
+        : () => toggleActivity("background"),
     });
   }
   const activityMenu: AppBarMenu | null = activityItems.length
@@ -1649,6 +1772,7 @@ function ThreadRouteContent(
                 statusAccent={syncingMessages}
                 environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
                 originLabel={headerOriginLabel}
+                connectionState={routeConnectionState}
                 gitControls={threadGitControlProps}
                 activityMenu={activityMenu}
                 hasThreadCwd={selectedThreadCwd !== null}
@@ -1670,7 +1794,10 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
-        sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
+        sideChats={phone || activity?.kind === "side-chats" ? sideChats : pendingSideChats}
+        {...(canShowSideChats ? { onShowSideChats: () => toggleActivity("side-chats") } : {})}
+        hintsAsked={activity?.kind === "hints"}
+        onHintsAnswered={hideActivity}
         onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
@@ -1724,9 +1851,12 @@ function ThreadRouteContent(
         activeThreadBusy={composer.activeThreadBusy}
         canStopThread={stopTarget !== null}
         queuedRunEdit={composer.queuedRunEdit}
+        messageTarget={messageTarget}
         composerDraftKey={composer.composerDraftKey}
+        settingsDraftKey={composer.settingsDraftKey}
         followUpBehavior={composer.followUpBehavior}
         canSteerActiveTurn={composer.canSteerActiveTurn}
+        runningTurnTakes={composer.runningTurnTakes}
         isSavingQueuedEdit={composer.isSavingQueuedEdit}
         onCancelQueuedRunEdit={composer.cancelQueuedRunEdit}
         onRemoveQueuedEditAttachment={composer.onRemoveQueuedEditAttachment}
@@ -1758,6 +1888,7 @@ function ThreadRouteContent(
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}
+        connectionRetriesInVain={connectionRetriesInVain}
         onReconnectEnvironment={handleReconnectEnvironment}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
         onRespondToApproval={requests.onRespondToApproval}

@@ -8,12 +8,18 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
-import * as Option from "effect/Option";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import {
+  createOpenableRoomsAtom,
+  type RoomsByEnvironment,
+} from "@t3tools/client-runtime/state/openable-rooms";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import { createRememberedRoomsAtoms } from "@t3tools/client-runtime/state/remembered-rooms";
 import * as Atom from "effect/reactivity/Atom";
 
+import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { environmentServerConfigsAtom } from "./server";
+import { scopedThreadKey } from "../lib/scopedEntities";
+import { environmentThreadShells } from "./threads";
 
 export const roomsEnvironment = {
   history: createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -87,24 +93,51 @@ export const roomsEnvironment = {
   }),
 };
 
-/**
- * Rooms on every known machine, one subscription each. A dropped connection keeps the last rooms,
- * so their seats do not spill into the thread list until it returns.
- */
-export const roomSummariesByEnvironmentAtom = Atom.make((get) => {
-  const byEnvironment = new Map<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>();
-  for (const environmentId of get(environmentServerConfigsAtom).keys()) {
-    const event = AsyncResult.value(get(roomsEnvironment.subscribe({ environmentId, input: {} })));
-    if (Option.isSome(event) && event.value.rooms.length > 0) {
-      byEnvironment.set(environmentId, event.value.rooms);
+const rememberedRooms = createRememberedRoomsAtoms({
+  runtime: connectionAtomRuntime,
+  environmentIdsAtom: Atom.make((get) =>
+    Array.from(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))),
+  ),
+});
+
+export const roomSummariesByEnvironmentAtom = rememberedRooms.roomsByEnvironmentAtom;
+export const unreadRoomsEnvironmentIdsAtom = rememberedRooms.unreadEnvironmentIdsAtom;
+
+/** The rooms that can be opened: without its lead's thread a room hands its members back. */
+export const openableRoomsAtom = createOpenableRoomsAtom({
+  roomsAtom: roomSummariesByEnvironmentAtom,
+  threadGoneAtom: environmentThreadShells.threadGoneAtom,
+}).pipe(Atom.withLabel("mobile-rooms:openable"));
+
+export interface LedRoom {
+  readonly title: string;
+  /** Everyone in it, the lead included. */
+  readonly people: number;
+  readonly archived: boolean;
+}
+
+/** The room each thread leads, by `<environment id>:<thread id>`, archived rooms included. */
+export const ledRoomsAtom = Atom.make((get): ReadonlyMap<string, LedRoom> => {
+  const rooms = new Map<string, LedRoom>();
+  for (const [environmentId, summaries] of get(roomSummariesByEnvironmentAtom)) {
+    for (const { leadThreadId, room, seatThreadIds, seatThreadRefs } of summaries) {
+      const archived = room.archivedAt !== null;
+      const key = scopedThreadKey(environmentId, leadThreadId);
+      if (archived && rooms.has(key)) continue;
+      const people = (seatThreadRefs ?? seatThreadIds).length;
+      rooms.set(key, { title: room.title, people, archived });
     }
   }
-  return byEnvironment as ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>;
-}).pipe(Atom.withLabel("mobile-rooms:summaries-by-environment"));
+  return rooms;
+}).pipe(Atom.withLabel("mobile-rooms:led"));
 
-export const NO_ROOM_SUMMARIES_ATOM = Atom.make<
-  ReadonlyMap<EnvironmentId, ReadonlyArray<ProjectRoomSummary>>
->(new Map()).pipe(Atom.withLabel("mobile-rooms:none"));
+export const NO_UNREAD_ROOMS_ATOM = Atom.make((): ReadonlySet<EnvironmentId> => new Set()).pipe(
+  Atom.withLabel("mobile-rooms:none-unread"),
+);
+
+export const NO_ROOM_SUMMARIES_ATOM = Atom.make<RoomsByEnvironment>(new Map()).pipe(
+  Atom.withLabel("mobile-rooms:none"),
+);
 
 export function notificationRooms(host: string, signal: AbortSignal) {
   const environmentId = EnvironmentId.make(host);

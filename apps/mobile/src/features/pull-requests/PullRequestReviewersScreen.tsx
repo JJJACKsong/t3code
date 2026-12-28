@@ -1,3 +1,6 @@
+import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { AppBar, type AppBarSearch } from "../../components/ui/AppBar";
@@ -27,7 +30,11 @@ import { msg, T, useGT, useMessages, select } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useContentTopInset, useSearchToolbarInset } from "../../components/ui/useBarInset";
+import {
+  useContentTopInset,
+  usePhoneBottomInset,
+  useSearchToolbarInset,
+} from "../../components/ui/useBarInset";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Button } from "../../components/ui/Button";
@@ -64,6 +71,7 @@ const TRUNCATED_LABELS: Record<
 export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequestParams>) {
   const navigation = useNavigation();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const m = useMessages();
   const contentTopInset = useContentTopInset();
   const listRef = useRef<LegendListRef>(null);
@@ -219,6 +227,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
       }
     : undefined;
   const searchToolbarInset = useSearchToolbarInset(reviewerSearch);
+  const phoneBottomInset = usePhoneBottomInset();
   return (
     <View className="flex-1 bg-sheet">
       <AppBar
@@ -234,7 +243,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             ref={listRef}
             data={candidates}
             keyExtractor={(candidate) => `${candidate.kind}:${candidate.id}`}
-            extraData={{ allowed, draft }}
+            extraData={{ allowed, draft, phone }}
             estimatedItemSize={64}
             recycleItems
             renderScrollComponent={NativeScrollView}
@@ -242,7 +251,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             automaticallyAdjustKeyboardInsets
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingBottom: 24 + searchToolbarInset }}
+            contentContainerStyle={{ paddingBottom: 24 + searchToolbarInset + phoneBottomInset }}
             ListHeaderComponent={
               <View className="gap-3 px-4 py-4">
                 <Text className="text-xs text-foreground-muted">
@@ -265,7 +274,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
                 ) : null}
               </View>
             }
-            renderItem={({ item }) => {
+            renderItem={({ item, index }) => {
               const id = `${item.kind}:${item.id}`;
               const requested = isSelected(draft, id, item.isRequested);
               return (
@@ -285,7 +294,18 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
                   onPress={() =>
                     setDraft((current) => toggleSelection(current, id, item, item.isRequested))
                   }
-                  className="min-h-16 flex-row items-center gap-3 border-b border-border-subtle px-4 py-3 active:opacity-70"
+                  className={cn(
+                    "min-h-16 flex-row items-center gap-3 border-b border-border-subtle px-4 py-3 active:opacity-70",
+                    phone && "mx-4 bg-grouped-card",
+                  )}
+                  style={
+                    phone
+                      ? [
+                          rowCorners(index === 0, index === candidates.length - 1),
+                          { marginBottom: ROW_GAP },
+                        ]
+                      : undefined
+                  }
                 >
                   <PullRequestAvatar actor={item} size={32} />
                   <View className="min-w-0 flex-1 gap-0.5">

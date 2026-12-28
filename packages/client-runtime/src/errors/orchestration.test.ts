@@ -3,7 +3,7 @@ import { OrchestrationV2ThreadLaunchError } from "@t3tools/contracts/orchestrati
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { wasLaunchThreadIdTaken } from "./orchestration.ts";
+import { threadChangeFailureText, wasLaunchThreadIdTaken } from "./orchestration.ts";
 
 const launchError = (fields: { readonly threadIdTaken?: true } = {}) =>
   new OrchestrationV2ThreadLaunchError({
@@ -22,5 +22,17 @@ describe("wasLaunchThreadIdTaken", () => {
     expect(wasLaunchThreadIdTaken(decode(launchError({ threadIdTaken: true })))).toBe(true);
     expect(wasLaunchThreadIdTaken(decode(launchError()))).toBe(false);
     expect(wasLaunchThreadIdTaken(new Error("Failed to launch thread"))).toBe(false);
+  });
+});
+
+describe("threadChangeFailureText", () => {
+  const text = (message: string) => threadChangeFailureText(new Error(message), "Not settled.");
+
+  it("never shows the thread id the server names", () => {
+    expect(
+      text("Thread e974-1 is waiting on an approval or question. Answer it before settling."),
+    ).toBe("This thread is waiting for your answer. Answer it first, then settle it.");
+    expect(text("Thread e974-1 does something new.")).toBe("Not settled.");
+    expect(text("The disk is full.")).toBe("The disk is full.");
   });
 });

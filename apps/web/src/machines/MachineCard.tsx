@@ -8,6 +8,7 @@ import {
 import { useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 
@@ -15,7 +16,7 @@ export function MachineCard({ row, children }: { row: MachineRow; children?: Rea
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const [window, setWindow] = useState<30 | 1440>(30);
-  const view = machineView(row, m);
+  const view = machineView(row, m, useFormattingLocale());
   const points = window === 30 ? row.sample?.recent : row.sample?.day;
   return (
     <article className="rounded-xl border border-border bg-card">

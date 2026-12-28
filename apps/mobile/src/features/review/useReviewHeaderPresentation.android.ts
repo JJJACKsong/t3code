@@ -1,10 +1,11 @@
 import { useGT } from "gt-react-native";
 
-import type { useReviewHeaderPresentation as useIosReviewHeaderPresentation } from "./useReviewHeaderPresentation";
+import type {
+  ReviewHeaderInput,
+  ReviewHeaderPresentation,
+} from "./useReviewHeaderPresentation.types";
 
-export function useReviewHeaderPresentation(
-  props: Parameters<typeof useIosReviewHeaderPresentation>[0],
-): ReturnType<typeof useIosReviewHeaderPresentation> {
+export function useReviewHeaderPresentation(props: ReviewHeaderInput): ReviewHeaderPresentation {
   const gt = useGT();
   return {
     title: gt`Review changes`,

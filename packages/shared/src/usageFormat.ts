@@ -55,6 +55,7 @@ export function formatMalformedUsageWarning(count: number): string {
 
 export function usageSourceMessages(
   sources: readonly UsageSource[],
+  problem: (message: string) => string = (message) => message,
   malformedWarning: (count: number) => string = formatMalformedUsageWarning,
 ): readonly string[] {
   const sourceKey = sourceIdentity(sources.map((source) => source.fingerprint));
@@ -80,7 +81,7 @@ export function usageSourceMessages(
       const warning = formatMalformedUsageWarning(source.malformedRecords);
       if (message?.endsWith(warning)) message = message.slice(0, -warning.length).trim();
     }
-    if (message) messages.add(message);
+    if (message) messages.add(problem(message));
   }
   const malformedRecords = [...malformedBySource.values()].reduce(
     (total, count) => total + count,
@@ -92,19 +93,6 @@ export function usageSourceMessages(
 
 export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), true).format(value);
-}
-
-// China Foreign Exchange Trade System USD/CNY central parity, 2026-11-26.
-// https://www.chinamoney.com.cn/chinese/bkccpr/index.html?tab=2
-const USAGE_USD_TO_CNY_RATE = 6.7096;
-
-export function formatRmbFromUsd(value: number, locale?: string): string {
-  return new Intl.NumberFormat(formatLocale(locale), {
-    style: "currency",
-    currency: "CNY",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value * USAGE_USD_TO_CNY_RATE);
 }
 
 export function formatCount(value: number, locale?: string): string {

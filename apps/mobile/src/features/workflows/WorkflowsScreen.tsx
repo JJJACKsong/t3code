@@ -1,3 +1,8 @@
+import { PhoneSmallButton } from "../../components/phone/PhoneSmallButton";
+import { TroubleBar } from "../../components/phone/OfflineBar";
+import { SectionTitle } from "../../components/phone/PhoneRow";
+import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
@@ -58,14 +63,14 @@ const NOTHING: Record<WorkflowListTab, string> = {
 export const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
   input: "text-warning-foreground",
   failed: "text-danger-foreground",
-  working: "text-primary",
+  working: "text-link",
   quiet: "text-foreground-muted",
   done: "text-foreground-muted",
 };
 
 // The same few colours every time for one workflow, so a list is read by its marks.
 const CHIP_CLASS = [
-  "bg-primary/15 text-primary",
+  "bg-primary/15 text-link",
   "bg-warning/20 text-warning-foreground",
   "bg-danger/15 text-danger-foreground",
   "bg-subtle-strong text-foreground-secondary",
@@ -87,7 +92,10 @@ function RunRow(props: {
   readonly onOpen: () => void;
   /** Null when the run has no subject, or one this device cannot open. */
   readonly onOpenSubject: (() => void) | null;
+  readonly first: boolean;
+  readonly last: boolean;
 }) {
+  const phone = useAndroidPhone();
   const { run } = props.node;
   const m = useMessages();
   const state = workflowRunState(props.node, m);
@@ -95,7 +103,12 @@ function RunRow(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${run.title}, ${state.word}`}
-      className="gap-1 border-b border-border-subtle px-5 py-3 active:bg-subtle"
+      className={
+        phone
+          ? "gap-1 bg-card px-4 py-3 active:opacity-70"
+          : "gap-1 border-b border-border-subtle px-5 py-3 active:bg-subtle"
+      }
+      style={phone ? rowCorners(props.first, props.last) : undefined}
       onPress={props.onOpen}
     >
       <View className="flex-row items-center gap-2">
@@ -115,13 +128,13 @@ function RunRow(props: {
           accessibilityRole="link"
           disabled={props.onOpenSubject === null}
           onPress={props.onOpenSubject ?? undefined}
-          hitSlop={6}
+          hitSlop={phone ? 14 : 6}
           className="self-start active:opacity-60"
         >
           <Text
             className={cn(
               "text-xs",
-              props.onOpenSubject === null ? "text-foreground-secondary" : "text-primary",
+              props.onOpenSubject === null ? "text-foreground-secondary" : "text-link",
             )}
             numberOfLines={1}
           >
@@ -156,6 +169,7 @@ function EnvironmentRuns(props: {
   const subjectOpener = useWorkflowSubjectOpener(props.environmentId);
   const [showSkipped, setShowSkipped] = useState(false);
   const { snapshot, tab } = props;
+  const phone = useAndroidPhone();
   const visible = listedWorkflowRuns(snapshot.runs, showSkipped);
   const inTab = workflowRunLists(
     groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions),
@@ -166,8 +180,10 @@ function EnvironmentRuns(props: {
       ? inTab
       : inTab.filter((node) => workflowRunAsksKind(snapshot.workflows, node, kind));
   return (
-    <View>
-      {props.label === null ? null : (
+    <View className={phone ? "px-3" : undefined} style={phone ? { gap: ROW_GAP } : undefined}>
+      {props.label === null ? null : phone ? (
+        <SectionTitle>{props.label}</SectionTitle>
+      ) : (
         <Text className="px-5 pb-1 pt-3 font-t3-medium text-xs text-foreground-muted">
           {props.label}
         </Text>
@@ -177,8 +193,10 @@ function EnvironmentRuns(props: {
           {kind === null ? m(NOTHING[tab]) : gt`No questions of this kind wait on you.`}
         </Text>
       ) : (
-        listed.map((node) => (
+        listed.map((node, index) => (
           <RunRow
+            first={index === 0}
+            last={index === listed.length - 1}
             key={node.run.runId}
             node={node}
             onOpenSubject={node.run.subject === undefined ? null : subjectOpener(node.run.subject)}
@@ -192,15 +210,26 @@ function EnvironmentRuns(props: {
         ))
       )}
       {tab === "all" && visible.skipped > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          className="items-center px-5 py-4"
-          onPress={() => setShowSkipped(!showSkipped)}
-        >
-          <Text className="text-xs text-foreground-muted">
-            {showSkipped ? gt`Hide skipped` : gt`Show ${{ count: visible.skipped }} skipped`}
-          </Text>
-        </Pressable>
+        phone ? (
+          <View className="items-center pt-1">
+            <PhoneSmallButton
+              label={
+                showSkipped ? gt`Hide skipped` : gt`Show ${{ count: visible.skipped }} skipped`
+              }
+              onPress={() => setShowSkipped(!showSkipped)}
+            />
+          </View>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            className="items-center px-5 py-4"
+            onPress={() => setShowSkipped(!showSkipped)}
+          >
+            <Text className="text-xs text-foreground-muted">
+              {showSkipped ? gt`Hide skipped` : gt`Show ${{ count: visible.skipped }} skipped`}
+            </Text>
+          </Pressable>
+        )
       ) : null}
     </View>
   );
@@ -224,6 +253,7 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
 /** The Workflows tab: what waits on you first, in every environment this device is connected to. */
 export function WorkflowsScreen() {
   const { environments, isReady } = useEnvironments();
+  const phone = useAndroidPhone();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
   const gt = useGT();
@@ -239,8 +269,12 @@ export function WorkflowsScreen() {
     return (
       <EmptyState
         variant="plain"
-        title={gt`No environment connected`}
-        detail={gt`Connect an environment to see its workflow runs.`}
+        title={phone ? gt`No machine yet` : gt`No environment connected`}
+        detail={
+          phone
+            ? gt`Connect a machine to see its workflow runs.`
+            : gt`Connect an environment to see its workflow runs.`
+        }
       />
     );
   }
@@ -289,12 +323,19 @@ export function WorkflowsScreen() {
       {sections.flatMap(({ environment, snapshot, error }) =>
         snapshot === null && error !== null
           ? [
-              <Text
-                key={`error:${environment.environmentId}`}
-                className="px-5 py-3 text-sm text-danger-foreground"
-              >
-                {environments.length > 1 ? `${environment.label}: ${error}` : error}
-              </Text>,
+              phone ? (
+                <TroubleBar
+                  key={`error:${environment.environmentId}`}
+                  text={environments.length > 1 ? `${environment.label}: ${error}` : error}
+                />
+              ) : (
+                <Text
+                  key={`error:${environment.environmentId}`}
+                  className="px-5 py-3 text-sm text-danger-foreground"
+                >
+                  {environments.length > 1 ? `${environment.label}: ${error}` : error}
+                </Text>
+              ),
             ]
           : [],
       )}
@@ -308,7 +349,7 @@ export function WorkflowsScreen() {
         ) : null
       ) : (
         <>
-          <View className="px-5 pb-2 pt-3">
+          <View className={phone ? "px-3 pb-3 pt-2" : "px-5 pb-2 pt-3"}>
             <SegmentedControl
               options={TABS.map((option) => ({ ...option, label: m(option.label) }))}
               selected={shown}
@@ -320,7 +361,7 @@ export function WorkflowsScreen() {
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerClassName="gap-2 px-5 pb-2"
+              contentContainerClassName={phone ? "gap-1.5 px-3 pb-3" : "gap-2 px-5 pb-2"}
             >
               <Chip
                 label={gt({ context: "filter, every kind of workflow question" })`All kinds`}

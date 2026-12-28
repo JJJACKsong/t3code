@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
+import { issueEventSentence, issueStateName } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
@@ -33,6 +33,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { usePhoneBottomInset } from "../../components/ui/useBarInset";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
@@ -53,6 +54,13 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { usePullToRefresh } from "../../state/use-pull-to-refresh";
+import { ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OfflineBar } from "../../components/phone/OfflineBar";
+import { PhoneRows } from "../../components/phone/PhoneRows";
+import { useProjectPlace } from "../../state/use-workspace-names";
+import { useWorkspaceState } from "../../state/workspace";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { PhoneIssueHead } from "./phone/PhoneIssueHead";
 import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
@@ -117,7 +125,8 @@ function IssueStateControl(props: {
   readonly onMove: (state: string) => void;
 }) {
   const gt = useGT();
-  const status = issueStatus(props.state);
+  const m = useMessages();
+  const status = issueStatus(props.state, m);
   const moves = props.states;
   const trigger = (
     <Pressable
@@ -140,7 +149,7 @@ function IssueStateControl(props: {
       <Menu
         title={gt`Issue state`}
         // The name is the id: unique within a workflow, and a NUL separator would end the native string.
-        actions={moves.map((move) => ({ id: move.name, title: move.name }))}
+        actions={moves.map((move) => ({ id: move.name, title: issueStateName(move.name, m) }))}
         onPressAction={({ nativeEvent }) => {
           if (moves.some((move) => move.name === nativeEvent.event))
             props.onMove(nativeEvent.event);
@@ -248,49 +257,65 @@ function LinkedPullRequests(props: {
   const navigation = useNavigation();
   // Only a git host's tracker shares its host with the change request it links.
   const sameHost = sourceControlClients.find(props.params.tracker) !== undefined;
+  const phone = useAndroidPhone();
+  const open = (link: IssueLinkedPullRequest) =>
+    sameHost
+      ? navigation.dispatch(
+          StackActions.push("PullRequest", {
+            environmentId: props.params.environmentId,
+            projectId: props.params.projectId,
+            repository: link.repository,
+            number: link.number,
+            ...(props.params.host ? { host: props.params.host } : {}),
+          }),
+        )
+      : void tryOpenExternalUrl(link.url);
+  const closes = (link: IssueLinkedPullRequest) =>
+    link.closesIssue ? ` · ${gt({ context: "the pull request closes this issue" })`closes`}` : "";
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>
         <T>Linked pull requests</T>
       </PullRequestSectionHeading>
-      {props.links.map((link) => {
-        const status = pullRequestStatus(link, m);
-        return (
-          <Pressable
-            key={`${link.repository}#${link.number}`}
-            accessibilityRole="button"
-            accessibilityLabel={gt`${{ status: status.label }} pull request ${{ number: String(link.number) }}, ${{ title: link.title }}`}
-            onPress={() =>
-              sameHost
-                ? navigation.dispatch(
-                    StackActions.push("PullRequest", {
-                      environmentId: props.params.environmentId,
-                      projectId: props.params.projectId,
-                      repository: link.repository,
-                      number: link.number,
-                      ...(props.params.host ? { host: props.params.host } : {}),
-                    }),
-                  )
-                : void tryOpenExternalUrl(link.url)
-            }
-            className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
-          >
-            <SymbolView name={status.icon} size={15} tintColorClassName={status.tint} />
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm" numberOfLines={2}>
-                {link.title}
-              </Text>
-              <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
-                {link.repository}#{link.number}
-                {link.closesIssue
-                  ? ` · ${gt({ context: "the pull request closes this issue" })`closes`}`
-                  : ""}
-              </Text>
-            </View>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-          </Pressable>
-        );
-      })}
+      {phone ? (
+        <PhoneRows
+          rows={props.links.map((link) => {
+            const status = pullRequestStatus(link, m);
+            return {
+              key: `${link.repository}#${link.number}`,
+              leading: <SymbolView name={status.icon} size={20} tintColorClassName={status.tint} />,
+              title: link.title,
+              detail: `${status.label} · ${link.repository}#${link.number}${closes(link)}`,
+              onPress: () => open(link),
+            };
+          })}
+        />
+      ) : (
+        props.links.map((link) => {
+          const status = pullRequestStatus(link, m);
+          return (
+            <Pressable
+              key={`${link.repository}#${link.number}`}
+              accessibilityRole="button"
+              accessibilityLabel={gt`${{ status: status.label }} pull request ${{ number: String(link.number) }}, ${{ title: link.title }}`}
+              onPress={() => open(link)}
+              className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
+            >
+              <SymbolView name={status.icon} size={15} tintColorClassName={status.tint} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-sm" numberOfLines={2}>
+                  {link.title}
+                </Text>
+                <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
+                  {link.repository}#{link.number}
+                  {closes(link)}
+                </Text>
+              </View>
+              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          );
+        })
+      )}
     </View>
   );
 }
@@ -322,39 +347,54 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
     hiddenKeys,
     hidingAnywhere,
   );
+  const phone = useAndroidPhone();
   if (threads.length === 0) return null;
+  const open = (threadId: ThreadId) =>
+    openThread({ environmentId: props.params.environmentId, threadId });
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>
         <T>Linked threads</T>
       </PullRequestSectionHeading>
-      {threads.map((thread) => {
-        const title = thread.title || gt`Untitled thread`;
-        return (
-          <Pressable
-            key={thread.id}
-            accessibilityRole="button"
-            accessibilityLabel={gt`Open thread ${{ title }}`}
-            onPress={() =>
-              openThread({ environmentId: props.params.environmentId, threadId: thread.id })
-            }
-            className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
-          >
-            <SymbolView name="bubble.left" size={15} tintColorClassName="accent-icon-muted" />
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm" numberOfLines={2}>
-                {title}
-              </Text>
-              {thread.archivedAt !== null ? (
-                <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
-                  <T>Archived thread</T>
+      {phone ? (
+        <PhoneRows
+          rows={threads.map((thread) => ({
+            key: thread.id,
+            leading: (
+              <SymbolView name="bubble.left" size={20} tintColorClassName="accent-icon-muted" />
+            ),
+            title: thread.title || gt`Untitled thread`,
+            detail: thread.archivedAt === null ? "" : gt`Archived thread`,
+            onPress: () => open(thread.id),
+          }))}
+        />
+      ) : (
+        threads.map((thread) => {
+          const title = thread.title || gt`Untitled thread`;
+          return (
+            <Pressable
+              key={thread.id}
+              accessibilityRole="button"
+              accessibilityLabel={gt`Open thread ${{ title }}`}
+              onPress={() => open(thread.id)}
+              className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
+            >
+              <SymbolView name="bubble.left" size={15} tintColorClassName="accent-icon-muted" />
+              <View className="min-w-0 flex-1">
+                <Text className="text-sm" numberOfLines={2}>
+                  {title}
                 </Text>
-              ) : null}
-            </View>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-          </Pressable>
-        );
-      })}
+                {thread.archivedAt !== null ? (
+                  <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
+                    <T>Archived thread</T>
+                  </Text>
+                ) : null}
+              </View>
+              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          );
+        })
+      )}
     </View>
   );
 }
@@ -527,6 +567,18 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   );
   const [composerFocused, setComposerFocused] = useState(false);
   const connected = usePullRequestConnected(params.environmentId);
+  const phone = useAndroidPhone();
+  const { environments } = useWorkspaceState();
+  const place = useProjectPlace(
+    null,
+    environments.map((item) => ({
+      environmentId: item.environmentId,
+      label: item.environmentLabel,
+    })),
+  )(
+    { environmentId: target.environmentId, projectId: ProjectId.make(params.projectId) },
+    params.scope,
+  );
   const detailAtom = issueEnvironment.detail(target);
   const detailQuery = useEnvironmentQuery(detailAtom);
   const pullRefresh = usePullToRefresh(detailAtom);
@@ -544,6 +596,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
+  const phoneBottomInset = usePhoneBottomInset();
 
   const timeline = detail
     ? [
@@ -614,7 +667,13 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       <View className="flex-1 bg-screen">
         <AppBar
           title={issue?.displayKey ?? params.issueKey}
-          subtitle={connected ? params.scope : gt`${{ scope: params.scope }} · Offline`}
+          subtitle={
+            phone
+              ? place.title
+              : connected
+                ? params.scope
+                : gt`${{ scope: params.scope }} · Offline`
+          }
           onBack={layout.usesSplitView ? undefined : returnToList}
           menus={[
             {
@@ -669,6 +728,9 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
             },
           ]}
         />
+        {phone ? (
+          <OfflineBar environmentId={target.environmentId} missing={issue === null} />
+        ) : null}
         <ScreenContent>
           {!usesNativeWorkspaceColumns ? (
             <NativeLayoutObserver onChange={setScreenMetrics} />
@@ -694,7 +756,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
             contentContainerStyle={{
               paddingHorizontal: 16,
               paddingTop: 8,
-              paddingBottom: showComposer ? composerHeight + 16 : 24,
+              paddingBottom: showComposer ? composerHeight + 16 : 24 + phoneBottomInset,
             }}
           >
             {!issue ? (
@@ -703,20 +765,41 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   title={gt`Couldn't load this issue`}
                   detail={detailQuery.error}
                   variant="plain"
+                  tone="error"
+                  {...(phone ? { actionLabel: gt`Try again`, onAction: detailQuery.refresh } : {})}
                 />
               ) : (
                 <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
               )
             ) : (
               <View className="gap-5">
-                <IssueIdentity
-                  issue={issue}
-                  access={access}
-                  busy={busy === "state"}
-                  onMove={moveTo}
-                  onEditLabels={() => navigation.navigate("IssueLabels", identity)}
-                  onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
-                />
+                {phone ? (
+                  <PhoneIssueHead
+                    issue={issue}
+                    states={access?.states ?? []}
+                    busy={busy === "state"}
+                    onMove={moveTo}
+                    onEditLabels={
+                      access?.labels
+                        ? () => navigation.navigate("IssueLabels", identity)
+                        : undefined
+                    }
+                    onEditAssignees={
+                      access?.assignees
+                        ? () => navigation.navigate("IssueAssignees", identity)
+                        : undefined
+                    }
+                  />
+                ) : (
+                  <IssueIdentity
+                    issue={issue}
+                    access={access}
+                    busy={busy === "state"}
+                    onMove={moveTo}
+                    onEditLabels={() => navigation.navigate("IssueLabels", identity)}
+                    onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
+                  />
+                )}
                 {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
                   <Text selectable className="text-sm text-danger-foreground">
                     {mutationError ?? olderCommentsError ?? detailQuery.error}
@@ -728,6 +811,10 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                       title={gt`Couldn't load this issue`}
                       detail={detailQuery.error}
                       variant="plain"
+                      tone="error"
+                      {...(phone
+                        ? { actionLabel: gt`Try again`, onAction: detailQuery.refresh }
+                        : {})}
                     />
                   ) : (
                     <IssueLoadingBody />

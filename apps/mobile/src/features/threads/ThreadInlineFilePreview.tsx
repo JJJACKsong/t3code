@@ -323,6 +323,7 @@ function InlineAudio(
       <FileCardHeader {...props} onOpen={open} />
       <View className="h-14 flex-row items-center gap-3 px-3 pb-2">
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityLabel={
             playing ? gt`Pause audio` : error || status.error ? gt`Retry audio` : gt`Play audio`

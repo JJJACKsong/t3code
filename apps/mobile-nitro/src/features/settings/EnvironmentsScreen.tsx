@@ -11,6 +11,7 @@ import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, relayEnvironmentDiscovery } from "../../state/cloud.ts";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -26,6 +27,7 @@ export function EnvironmentsScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
+  const ready = useAtomValue(environmentCatalog.catalogValueAtom).isReady;
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const [refreshing, setRefreshing] = useState(false);
   const pinned = presentations.filter((presentation) => presentation.entry.pinned === true);
@@ -117,7 +119,7 @@ export function EnvironmentsScreen() {
             {renderCard("pinned-card", pinned)}
           </View>
         ) : null}
-        {local.length === 0 && pinned.length === 0 && cloud.length === 0 ? (
+        {ready && local.length === 0 && pinned.length === 0 && cloud.length === 0 ? (
           <View
             key="empty"
             layout={{

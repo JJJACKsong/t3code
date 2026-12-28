@@ -4,8 +4,10 @@ import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
+import { CodeSpans } from "../../../components/ui/CodeSpans";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
+import { useAndroidPhone } from "../../layout/useAndroidPhone";
 import { ConnectionStatusDot } from "../../connection/ConnectionStatusDot";
 
 /**
@@ -29,6 +31,15 @@ export function SettingsProviderRow(props: {
   };
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
+  const detail = props.detail ? (
+    <Text
+      className="min-w-0 shrink font-mono text-xs text-foreground-muted"
+      numberOfLines={phone ? undefined : 1}
+    >
+      {props.detail}
+    </Text>
+  ) : null;
   const summary = (
     <View className="min-w-0 flex-1 gap-0.5">
       <View className="flex-row items-center gap-2 overflow-hidden">
@@ -42,20 +53,19 @@ export function SettingsProviderRow(props: {
             />
           </View>
         </View>
-        <Text className="shrink-0 text-base font-t3-bold leading-snug text-foreground">
+        <Text
+          className={cn(
+            "text-base font-t3-bold leading-snug text-foreground",
+            phone ? "min-w-0 shrink" : "shrink-0",
+          )}
+        >
           {props.label}
         </Text>
-        {props.detail ? (
-          <Text
-            className="min-w-0 shrink font-mono text-xs text-foreground-muted"
-            numberOfLines={1}
-          >
-            {props.detail}
-          </Text>
-        ) : null}
+        {phone ? null : detail}
       </View>
-      <Text className="text-xs text-foreground-muted" numberOfLines={2}>
-        {props.description}
+      {phone ? detail : null}
+      <Text className="text-xs text-foreground-muted" numberOfLines={phone ? undefined : 2}>
+        {phone ? <CodeSpans text={props.description} /> : props.description}
       </Text>
     </View>
   );
@@ -71,7 +81,7 @@ export function SettingsProviderRow(props: {
           className="min-w-0 flex-1 active:opacity-70"
           accessibilityRole="button"
           accessibilityLabel={gt`Manage ${{ provider: props.label }}`}
-          accessibilityHint={props.description}
+          accessibilityHint={phone ? props.description.replaceAll("`", "") : props.description}
           onPress={props.onPress}
         >
           {summary}
@@ -93,6 +103,7 @@ export function SettingsProviderRow(props: {
       ) : null}
       {props.onPress && !props.toggle ? (
         <Pressable
+          hitSlop={2}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
           onPress={props.onPress}

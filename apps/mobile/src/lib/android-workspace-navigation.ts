@@ -70,12 +70,24 @@ export function returnToAndroidWorkspaceList(
 // Split view: Thread, PullRequest, and a Settings page picked from the list swap the detail pane
 // rather than stack, so they don't animate. Pages opened from a Settings page crossfade inside the
 // pane's card; the default push edge-extends the incoming page, bleeding a stripe beside the list.
+// On narrow Android phones, normal card pages use an opaque horizontal push and reverse pop.
 export function androidWorkspaceDestinationAnimation(
   route: { readonly key: string; readonly name: string },
   routes: readonly { readonly key: string; readonly name: string }[],
   usesSplitView: boolean,
+  options?: {
+    readonly reduceMotion?: boolean;
+    readonly opaquePush?: boolean;
+    /** Preserves Settings root's prior `"none"` on non-phone Android narrow windows. */
+    readonly isPhone?: boolean;
+  },
 ) {
-  if (!usesSplitView) return undefined;
+  if (options?.reduceMotion) return "none" as const;
+  if (!usesSplitView) {
+    if (options?.opaquePush) return "ios_from_right" as const;
+    if (route.name === "Settings" && options?.isPhone === false) return "none" as const;
+    return undefined;
+  }
   if (route.name === "Thread" || route.name === "PullRequest" || route.name === "Issue")
     return "none" as const;
   if (route.name === "Settings" || !isSettingsRoute(route.name)) return undefined;

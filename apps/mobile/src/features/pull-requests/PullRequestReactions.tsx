@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useNavigation } from "@react-navigation/native";
 import {
   applyPendingPullRequestReactions,
@@ -41,6 +42,7 @@ export function ReactionPills(props: {
   const gt = useGT();
   const messages = useMessages();
   const locale = useLocale();
+  const phone = useAndroidPhone();
   const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
   const values = retainPendingPullRequestReactions(props.reactions, pending);
   if (values.size !== pending.size) setPending(values);
@@ -95,7 +97,7 @@ export function ReactionPills(props: {
             void toggle(content, !reacted);
           }}
         >
-          <View className={cn(PILL, "border-border-subtle")}>
+          <View className={cn(PILL, "border-border-subtle", phone && "bg-grouped-card")}>
             <SymbolView name="face.smiling" size={15} tintColorClassName="accent-icon-muted" />
           </View>
         </Menu>

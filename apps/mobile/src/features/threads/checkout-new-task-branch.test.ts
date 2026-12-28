@@ -12,9 +12,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { checkoutNewTaskBranch } from "./checkout-new-task-branch";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
+const gitEnv = { ...process.env, LC_ALL: "C" };
+const execGit = (args: ReadonlyArray<string>) => exec("git", args, { env: gitEnv });
 let directory: string;
 let cwd: string;
-const git = (...args: string[]) => exec("git", ["-C", cwd, ...args]);
+const git = (...args: string[]) => execGit(["-C", cwd, ...args]);
 const branch = { name: "feature/a", current: false, isDefault: false, worktreePath: null };
 const environmentId = EnvironmentId.make("branch-test-environment");
 
@@ -23,7 +25,7 @@ beforeEach(async () => {
     await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-branch-selection-")),
   );
   cwd = NodePath.join(directory, "project");
-  await exec("git", ["init", "-b", "main", cwd]);
+  await execGit(["init", "-b", "main", cwd]);
   await git("config", "user.name", "Branch test");
   await git("config", "user.email", "branch-test@example.com");
   await NodeFSP.writeFile(NodePath.join(cwd, "file.txt"), "main\n");
@@ -47,20 +49,15 @@ const readRefs: CheckoutInput["readRefs"] = (request) =>
   settlePromise(async () => {
     expect(request.environmentId).toBe(environmentId);
     const input = decodeListRefsInput(request.input);
-    const { stdout: rootPath } = await exec("git", [
-      "-C",
-      input.cwd,
-      "rev-parse",
-      "--show-toplevel",
-    ]);
-    const { stdout: head } = await exec("git", [
+    const { stdout: rootPath } = await execGit(["-C", input.cwd, "rev-parse", "--show-toplevel"]);
+    const { stdout: head } = await execGit([
       "-C",
       input.cwd,
       "rev-parse",
       "--symbolic-full-name",
       "HEAD",
     ]);
-    const { stdout } = await exec("git", [
+    const { stdout } = await execGit([
       "-C",
       input.cwd,
       "for-each-ref",
@@ -111,14 +108,14 @@ function selectBranch(switchRef: CheckoutInput["switchRef"]) {
 const switchRef: CheckoutInput["switchRef"] = (request) =>
   settlePromise(async () => {
     expect(request.environmentId).toBe(environmentId);
-    await exec("git", ["-C", request.input.cwd, "checkout", request.input.refName]);
-    const { stdout } = await exec("git", ["-C", request.input.cwd, "branch", "--show-current"]);
+    await execGit(["-C", request.input.cwd, "checkout", request.input.refName]);
+    const { stdout } = await execGit(["-C", request.input.cwd, "branch", "--show-current"]);
     return { refName: stdout.trim() || null };
   });
 
 async function addRemote(remoteName: string, sourceRef = branch.name) {
   const remotePath = NodePath.join(directory, `${remoteName.replaceAll("/", "-")}.git`);
-  await exec("git", ["init", "--bare", remotePath]);
+  await execGit(["init", "--bare", remotePath]);
   await git("remote", "add", remoteName, remotePath);
   await git("push", remoteName, `${sourceRef}:refs/heads/${branch.name}`);
   const { stdout } = await git(
@@ -139,7 +136,7 @@ describe("new-task branch checkout", () => {
   it("switches to a free branch despite stale current and worktree metadata", async () => {
     const previousWorktree = NodePath.join(directory, "previous-worktree");
     await git("worktree", "add", previousWorktree, branch.name);
-    await exec("git", ["-C", previousWorktree, "checkout", "-b", "other-branch"]);
+    await execGit(["-C", previousWorktree, "checkout", "-b", "other-branch"]);
     const result = await checkoutNewTaskBranch({
       branch: { ...branch, current: true, worktreePath: previousWorktree },
       project: { environmentId, workspaceRoot: cwd },

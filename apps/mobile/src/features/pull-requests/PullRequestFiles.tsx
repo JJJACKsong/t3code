@@ -17,6 +17,9 @@ import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { PhoneRow } from "../../components/phone/PhoneRow";
+import { ROW_GAP } from "../../components/phone/phoneTheme";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import type { ReviewParsedDiff, ReviewRenderableFile } from "../review/reviewModel";
@@ -147,43 +150,77 @@ const FileRow = memo(function FileRow(props: {
   readonly viewed: boolean;
   /** Shown under the file name where files aren't grouped by directory. */
   readonly directory?: string;
+  /** Phones: where the row stands among the files next to it. */
+  readonly first?: boolean;
+  readonly last?: boolean;
   readonly onPress: (path: string) => void;
 }) {
   const { file } = props;
+  const phone = useAndroidPhone();
   const gt = useGT();
   const values = { path: file.path, additions: file.additions, deletions: file.deletions };
+  const label = props.viewed
+    ? gt`View diff for ${{ path: values.path }}, ${plural(
+        { additions: values.additions },
+        {
+          one: part`${{ additions: values.additions }} addition`,
+          other: part`${{ additions: values.additions }} additions`,
+        },
+      )}, ${plural(
+        { deletions: values.deletions },
+        {
+          one: part`${{ deletions: values.deletions }} deletion`,
+          other: part`${{ deletions: values.deletions }} deletions`,
+        },
+      )}, viewed`
+    : gt`View diff for ${{ path: values.path }}, ${plural(
+        { additions: values.additions },
+        {
+          one: part`${{ additions: values.additions }} addition`,
+          other: part`${{ additions: values.additions }} additions`,
+        },
+      )}, ${plural(
+        { deletions: values.deletions },
+        {
+          one: part`${{ deletions: values.deletions }} deletion`,
+          other: part`${{ deletions: values.deletions }} deletions`,
+        },
+      )}`;
+  const trailing = (
+    <>
+      <PullRequestDiffStats additions={file.additions} deletions={file.deletions} compact />
+      {props.viewed ? (
+        <SymbolView
+          name="checkmark.circle.fill"
+          size={18}
+          tintColorClassName="accent-adaptive-emerald-600-400"
+        />
+      ) : null}
+      <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+    </>
+  );
+  if (phone)
+    return (
+      <PhoneRow
+        still
+        first={props.first === true}
+        last={props.last === true}
+        leading={<PierreEntryIcon kind="file" path={file.path} size={20} />}
+        title={file.path.split("/").at(-1) ?? file.path}
+        detail={
+          file.previousPath
+            ? gt`Renamed from ${{ path: file.previousPath }}`
+            : (props.directory ?? "")
+        }
+        accessibilityLabel={label}
+        onPress={() => props.onPress(file.path)}
+        trailing={trailing}
+      />
+    );
   return (
     <RowPressable
       accessibilityRole="button"
-      accessibilityLabel={
-        props.viewed
-          ? gt`View diff for ${{ path: values.path }}, ${plural(
-              { additions: values.additions },
-              {
-                one: part`${{ additions: values.additions }} addition`,
-                other: part`${{ additions: values.additions }} additions`,
-              },
-            )}, ${plural(
-              { deletions: values.deletions },
-              {
-                one: part`${{ deletions: values.deletions }} deletion`,
-                other: part`${{ deletions: values.deletions }} deletions`,
-              },
-            )}, viewed`
-          : gt`View diff for ${{ path: values.path }}, ${plural(
-              { additions: values.additions },
-              {
-                one: part`${{ additions: values.additions }} addition`,
-                other: part`${{ additions: values.additions }} additions`,
-              },
-            )}, ${plural(
-              { deletions: values.deletions },
-              {
-                one: part`${{ deletions: values.deletions }} deletion`,
-                other: part`${{ deletions: values.deletions }} deletions`,
-              },
-            )}`
-      }
+      accessibilityLabel={label}
       onPress={() => props.onPress(file.path)}
       className="min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3 active:opacity-70"
     >
@@ -205,25 +242,23 @@ const FileRow = memo(function FileRow(props: {
           </Text>
         ) : null}
       </View>
-      <PullRequestDiffStats additions={file.additions} deletions={file.deletions} compact />
-      {props.viewed ? (
-        <SymbolView
-          name="checkmark.circle.fill"
-          size={18}
-          tintColorClassName="accent-adaptive-emerald-600-400"
-        />
-      ) : null}
-      <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+      {trailing}
     </RowPressable>
   );
 });
 
 function FileRowSkeleton(props: { readonly index: number }) {
+  const phone = useAndroidPhone();
   return (
     <View
       accessible={false}
       importantForAccessibility="no-hide-descendants"
-      className="min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3"
+      className={
+        phone
+          ? "min-h-14 flex-row items-center gap-3 rounded-md bg-grouped-card px-4 py-3"
+          : "min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3"
+      }
+      style={phone ? { marginBottom: ROW_GAP } : undefined}
     >
       <View className="size-5 rounded-md bg-subtle-strong" />
       <View className="flex-1 gap-2">
@@ -336,7 +371,7 @@ function FilesFooter({ files }: { readonly files: ChangedFiles }) {
   );
 }
 
-function ChangeBreakdownLine(props: {
+export function ChangeBreakdownLine(props: {
   readonly breakdown: NonNullable<PullRequestChangeBreakdown>;
 }) {
   const m = useMessages();
@@ -471,7 +506,7 @@ function DirectoryRow(props: {
       accessibilityLabel={label}
       accessibilityState={{ expanded: !props.collapsed }}
       onPress={props.onPress}
-      className="min-h-11 flex-row items-center gap-2 pt-4 pb-2 active:opacity-70"
+      className="min-h-11 flex-row items-center gap-2 pt-4 pb-2 android:min-h-12 active:opacity-70"
     >
       <SymbolView
         name={props.collapsed ? "chevron.right" : "chevron.down"}
@@ -496,6 +531,8 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
   const { diff, filter, viewed, parsed, loading } = files;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [animationsReady, setAnimationsReady] = useState(false);
+  const phone = useAndroidPhone();
+  const items = parsed.kind === "files" ? groupByDirectory(parsed.files, collapsed) : [];
   const toggleDirectory = (directory: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
@@ -539,15 +576,18 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
         <AnimatedLegendList
           renderScrollComponent={NativeScrollView}
           className="flex-1"
-          data={parsed.kind === "files" ? groupByDirectory(parsed.files, collapsed) : []}
+          data={items}
+          // A row keeps its shape until extraData says its neighbors changed.
+          extraData={items}
           keyExtractor={(item) => item.key}
           getItemType={(item) => item.kind}
           itemLayoutAnimation={PR_ROW_LAYOUT}
           onLoad={() => setAnimationsReady(true)}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <Animated.View
               entering={animationsReady ? PR_ROW_ENTER : undefined}
               exiting={animationsReady ? PR_ROW_EXIT : undefined}
+              style={phone && item.kind === "file" ? { marginBottom: ROW_GAP } : undefined}
             >
               {item.kind === "directory" ? (
                 <DirectoryRow
@@ -559,6 +599,8 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
                 <FileRow
                   file={item.file}
                   viewed={viewed.isViewed(item.file.path)}
+                  first={items[index - 1]?.kind !== "file"}
+                  last={items[index + 1]?.kind !== "file"}
                   onPress={(path) => {
                     requestPullRequestFileJump(navigation.getState()?.routes ?? [], path);
                     navigation.dispatch(

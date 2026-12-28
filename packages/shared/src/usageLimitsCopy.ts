@@ -9,8 +9,9 @@ import type { M } from "gt-i18n";
 
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
-  collectLimitNotices as collectLimitNoticesWith,
+  collectLimitNoticesByProvider as collectLimitNoticesByProviderWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
+  type LimitNotice,
   type LimitPool,
   type LimitPresentations,
   limitsNotice as limitsNoticeWith,
@@ -81,7 +82,15 @@ export function collectLimitNotices(
   presentations: LimitPresentations,
   resolve: M = mSource,
 ): readonly string[] {
-  return collectLimitNoticesWith(presentations, limitNoticeCopy(resolve));
+  return collectLimitNoticesByProvider(presentations, resolve).map((notice) => notice.text);
+}
+
+/** @public */
+export function collectLimitNoticesByProvider(
+  presentations: LimitPresentations,
+  resolve: M = mSource,
+): readonly LimitNotice[] {
+  return collectLimitNoticesByProviderWith(presentations, limitNoticeCopy(resolve));
 }
 
 /** @public */

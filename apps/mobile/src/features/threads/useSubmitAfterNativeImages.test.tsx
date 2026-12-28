@@ -1,3 +1,4 @@
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,8 +18,8 @@ function setup() {
       readResetGeneration: () => generation,
       blocked,
       onPasteImages,
-      onSubmit: (action) => {
-        if (!blocked) onSubmit(action);
+      onSubmit: (...press) => {
+        if (!blocked) onSubmit(...press);
       },
     });
     useLayoutEffect(() => {
@@ -98,7 +99,7 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   act(release);
   expect(state.onSubmit).not.toHaveBeenCalled();
   act(() => finishContext(true));
-  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", undefined);
   state.onSubmit.mockClear();
   const stale = state.queue.afterDictation();
   const finishStale = state.queue.beginContextPaste();
@@ -123,8 +124,26 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   await Promise.all([first, second]);
   expect(state.onSubmit).not.toHaveBeenCalled();
   state.setBlocked(false);
-  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", undefined);
   state.setBlocked(true);
   state.setBlocked(false);
   expect(state.onSubmit).toHaveBeenCalledOnce();
+});
+
+it("remembers which turn Send was pressed into until dictation and pictures are in", async () => {
+  using state = setup();
+  const first = RunId.make("run-1");
+  const second = RunId.make("run-2");
+  const release = state.queue.afterDictation("steer", first);
+  const paste = state.queue.pasteImages(["picture"]);
+  act(release);
+  await state.finish(true);
+  await paste;
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", first);
+  state.onSubmit.mockClear();
+  const another = state.queue.pasteImages(["picture"]);
+  expect(state.queue.deferSend("steer", second)).toBe(true);
+  await state.finish(true);
+  await another;
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", second);
 });

@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
@@ -92,9 +93,10 @@ interface ComposerCommandPopoverProps {
 }
 
 function PopoverSurface(props: { readonly children: React.ReactNode; readonly style?: ViewStyle }) {
+  const phone = useAndroidPhone();
   const baseStyle: ViewStyle = {
     flexShrink: 1,
-    borderRadius: 16,
+    borderRadius: phone ? 22 : 16,
     overflow: "hidden",
     ...props.style,
   };
@@ -188,27 +190,32 @@ const CommandRow = memo(function CommandRow(props: {
   readonly isSlashSkill: boolean;
 }) {
   const m = useMessages();
+  const phone = useAndroidPhone();
   const iconName = itemIcon(props.item, m);
+  const iconSize = phone ? 20 : 16;
 
   return (
     <Pressable
       accessibilityRole="button"
       onPress={props.onPress}
-      className="flex-row items-center gap-2.5 border-border px-3.5 py-2.5 active:opacity-60"
-      style={{ borderBottomWidth: props.isLast ? 0 : StyleSheet.hairlineWidth }}
+      className={cn(
+        "flex-row items-center border-border active:opacity-60",
+        phone ? "min-h-14 gap-3 px-4 py-2" : "gap-2.5 px-3.5 py-2.5",
+      )}
+      style={{ borderBottomWidth: props.isLast || phone ? 0 : StyleSheet.hairlineWidth }}
     >
       {props.item.type === "path" ? (
-        <PierreEntryIcon path={props.item.path} kind={props.item.kind} size={16} />
+        <PierreEntryIcon path={props.item.path} kind={props.item.kind} size={iconSize} />
       ) : props.item.type === "model" ? (
         <ProviderIcon
           iconUrl={props.item.option.providerIconUrl}
           provider={props.item.option.providerDriver}
-          size={16}
+          size={iconSize}
         />
       ) : iconName ? (
         <SymbolView
           name={iconName}
-          size={14}
+          size={phone ? 18 : 14}
           tintColorClassName={
             props.item.type === "pull-request"
               ? pullRequestStatus(props.item.pullRequest, m).tint
@@ -234,7 +241,10 @@ const CommandRow = memo(function CommandRow(props: {
         )}
       </Text>
       {props.item.description ? (
-        <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
+        <Text
+          className={cn("min-w-0 flex-1 text-foreground-muted", phone ? "text-sm" : "text-xs")}
+          numberOfLines={1}
+        >
           {props.item.description}
         </Text>
       ) : null}
@@ -248,20 +258,26 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
   const m = useMessages();
   // UIKit can treat the results as the screen's main scroll view and resize the menu mid-swipe.
   usePreventHeaderMinimization();
+  const phone = useAndroidPhone();
   const label = groupLabel(props.triggerKind, props.items, m);
 
   return (
     <PopoverSurface>
       {label ? (
-        <View className="px-3.5 pt-2.5 pb-1">
-          <Text className="text-3xs font-t3-bold tracking-[0.8px] text-foreground-muted">
-            {label.toUpperCase()}
+        <View className={phone ? "px-4 pt-3 pb-1" : "px-3.5 pt-2.5 pb-1"}>
+          <Text
+            className={cn(
+              "font-t3-bold text-foreground-muted",
+              phone ? "text-sm" : "text-3xs tracking-[0.8px]",
+            )}
+          >
+            {phone ? label : label.toUpperCase()}
           </Text>
         </View>
       ) : null}
       {props.items.length > 0 ? (
         <ScrollView
-          className="max-h-[180px]"
+          className={phone ? "max-h-[220px]" : "max-h-[180px]"}
           keyboardShouldPersistTaps="always"
           showsVerticalScrollIndicator={false}
         >
@@ -276,8 +292,8 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
           ))}
         </ScrollView>
       ) : (
-        <View className="px-3.5 py-2.5">
-          <Text className="text-xs text-foreground-tertiary">
+        <View className={phone ? "px-4 py-3.5" : "px-3.5 py-2.5"}>
+          <Text className={cn("text-foreground-tertiary", phone ? "text-sm" : "text-xs")}>
             {props.error ?? emptyText(props.triggerKind, props.isLoading, m)}
           </Text>
         </View>

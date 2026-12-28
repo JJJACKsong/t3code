@@ -22,6 +22,7 @@ import { useBarInset } from "../../components/ui/useBarInset";
 import { WorkspaceColumnMetricsContext } from "../../native/v5-workspace-context";
 import { isDuoDevice } from "../../lib/device-type";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 type BrowserBarProps = {
@@ -136,9 +137,11 @@ function BrowserBar(
   const controlsStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.5], [1, 0], "clamp"),
     transform: [{ scale: interpolate(progress.value, [0, 1], [1, 0.92]) }],
+    pointerEvents: progress.value < 0.5 ? "auto" : "none",
   }));
   const pillStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0.4, 1], [0, 1], "clamp"),
+    pointerEvents: progress.value >= 0.5 ? "auto" : "none",
   }));
   const hairlineStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
 
@@ -160,7 +163,8 @@ function BrowserBar(
         ]}
       />
       <Animated.View
-        pointerEvents={compact ? "none" : "auto"}
+        importantForAccessibility={compact ? "no-hide-descendants" : "auto"}
+        accessibilityElementsHidden={compact}
         style={[
           {
             position: "absolute",
@@ -220,6 +224,7 @@ function BrowserBar(
                 style={{ color: inkColor }}
               />
               <Pressable
+                hitSlop={5}
                 accessibilityRole="button"
                 accessibilityLabel={gt`Reload page`}
                 disabled={!props.editable}
@@ -246,7 +251,8 @@ function BrowserBar(
         </View>
       </Animated.View>
       <Animated.View
-        pointerEvents={compact ? "auto" : "none"}
+        importantForAccessibility={compact ? "auto" : "no-hide-descendants"}
+        accessibilityElementsHidden={!compact}
         style={[
           { position: "absolute", top: pillTop, left: 0, right: 0, height: PILL_ROW_HEIGHT },
           pillStyle,
@@ -345,9 +351,22 @@ function RoundButton(props: {
   readonly ink: Ink;
   readonly onPress: () => void;
 }) {
+  const phone = useAndroidPhone();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={props.label} onPress={props.onPress}>
-      <Glass ink={props.ink} className="size-10 items-center justify-center rounded-full">
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      hitSlop={phone ? { top: 4, bottom: 4 } : undefined}
+      onPress={props.onPress}
+    >
+      <Glass
+        ink={props.ink}
+        className={
+          phone
+            ? "size-[42px] items-center justify-center rounded-[15px]"
+            : "size-10 items-center justify-center rounded-full"
+        }
+      >
         <SymbolView
           name={props.icon}
           size={17}

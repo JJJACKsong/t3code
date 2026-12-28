@@ -1,3 +1,4 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   CHATGPT_ACCOUNT_HINT,
@@ -567,10 +568,11 @@ function ProviderAccountSummary({
   readonly email: string | undefined;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const [revealed, setRevealed] = useState(false);
   const content = (
     <>
-      <Text textRole="body" className="text-foreground" numberOfLines={1}>
+      <Text textRole="body" className="text-foreground" numberOfLines={phone ? 2 : 1}>
         {name}
       </Text>
       <Text

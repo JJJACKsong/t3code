@@ -30,15 +30,14 @@ import {
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { useAndroidPhone } from "../../layout/useAndroidPhone";
 import type { Preferences } from "../../../persistence/mobile-preferences";
-import {
-  isSystemColorsAvailable,
-  readSystemColorPalettes,
-  type MaterialYouPalettes,
-} from "../../../lib/materialYouPalette";
+import { isSystemColorsAvailable, readSystemColorPalettes } from "../../../lib/materialYouPalette";
+import type { MaterialYouPalettes } from "../../../lib/materialYouPalette.types";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
+import { PHONE_RADII, phoneThemeVariables } from "../../../lib/phoneColors";
 import {
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
@@ -125,12 +124,15 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
+  phone: boolean,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (appearance: MobileThemeAppearance) => {
     const base = getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS);
-    return themeIds[appearance] === "material-you" && palettes
+    const systemPalette = themeIds[appearance] === "material-you" && palettes !== null;
+    const variables = systemPalette
       ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
       : base;
+    return phone ? phoneThemeVariables(variables, systemPalette) : variables;
   };
   return { light: resolve("light"), dark: resolve("dark") };
 }
@@ -232,9 +234,11 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
+  const phone = useAndroidPhone();
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
+    phone,
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
@@ -391,7 +395,9 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   return (
     <AppearancePreferencesContext.Provider value={value}>
       <ScopedTheme theme={activeThemeName}>
-        <ScopedVariables variables={themeVariables}>{props.children}</ScopedVariables>
+        <ScopedVariables variables={phone ? { ...themeVariables, ...PHONE_RADII } : themeVariables}>
+          {props.children}
+        </ScopedVariables>
       </ScopedTheme>
     </AppearancePreferencesContext.Provider>
   );

@@ -1,37 +1,96 @@
 import { MOBILE_SHAPE } from "../../lib/designTokens";
-import { Children, Fragment, isValidElement, useEffect, type ReactNode } from "react";
-import { AccessibilityInfo, Platform, StyleSheet, View } from "react-native";
+import { Children, Fragment, isValidElement, type ReactElement, type ReactNode } from "react";
+import { Platform, StyleSheet, View } from "react-native";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
+import { cn } from "../../lib/cn";
+import { ROW_GAP, usePhoneTextSize } from "../phone/phoneTheme";
 import { AppText as Text } from "./AppText";
+import type { ListSectionProps } from "./ListSection.types";
+import { SectionProblem } from "./SectionProblem";
 
 export const LIST_SECTION_RADIUS =
   Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
 
-export function ListSection(props: {
-  readonly title?: string;
-  readonly titleIcon?: ReactNode;
-  readonly trailing?: ReactNode;
+const isFragment = (node: ReactNode): node is ReactElement<{ readonly children?: ReactNode }> =>
+  isValidElement(node) && node.type === Fragment;
+
+/** On a phone every row is a block of its own, and the group rounds the outermost corners. */
+function rowsOf(
+  children: ReactNode,
+  phone: boolean,
+  separated: boolean,
+  movable = false,
+): ReactNode {
+  return Children.toArray(children).map((row, index) => (
+    <Fragment key={isValidElement(row) ? row.key : index}>
+      {separated && !phone && index > 0 ? (
+        <View className="ml-4 bg-border-subtle" style={{ height: StyleSheet.hairlineWidth }} />
+      ) : null}
+      {isFragment(row) ? (
+        rowsOf(row.props.children, phone, false, movable)
+      ) : (
+        <View
+          className={phone && !movable ? "bg-grouped-card" : undefined}
+          style={phone && !movable ? { borderRadius: 6, overflow: "hidden" } : undefined}
+        >
+          {row}
+        </View>
+      )}
+    </Fragment>
+  ));
+}
+
+/** The rows of one component, which its section would otherwise draw as a single row. */
+export function ListRows(props: {
   readonly children: ReactNode;
-  /** Explains the section, or why its rows are locked. */
-  readonly footer?: string;
-  /** What is wrong with the section's values, above the footer and read out when it appears. */
-  readonly problem?: string | undefined;
-  /** Draws a hairline between rows, for forms. */
-  readonly separated?: boolean;
+  /** The card around them where no section draws it, by the look it has off a phone. */
+  readonly card?: string;
+  /** The rows draw their own card, so one being dragged shows over the others. */
+  readonly movable?: boolean;
 }) {
+  const phone = useAndroidPhone();
+  const { card } = props;
   return (
-    <View className="gap-2">
-      {props.title ? (
-        <View className="flex-row items-center justify-between gap-3">
+    <View
+      collapsable={false}
+      className={cn(card !== undefined && "overflow-hidden", phone ? "bg-screen" : card)}
+      style={
+        phone ? { gap: ROW_GAP, ...(card === undefined ? {} : { borderRadius: 22 }) } : undefined
+      }
+    >
+      {rowsOf(props.children, phone, false, props.movable)}
+    </View>
+  );
+}
+
+/** Opening a foldable changes the look alone, so what is typed or open inside a row stays. */
+export function ListSection(props: ListSectionProps) {
+  const phone = useAndroidPhone();
+  const phoneText = usePhoneTextSize();
+  return (
+    <View className={phone ? undefined : "gap-2"}>
+      {props.title || (phone && props.trailing) ? (
+        <View
+          className="flex-row items-center justify-between gap-3"
+          style={phone ? { minHeight: 28, marginHorizontal: 6, marginBottom: 6 } : undefined}
+        >
           <View
-            className={
-              Platform.OS === "android"
-                ? "min-w-0 flex-1 flex-row items-center gap-2 px-4"
-                : "min-w-0 flex-1 flex-row items-center gap-2 px-2"
-            }
+            className={cn(
+              "min-w-0 flex-1 flex-row items-center gap-2",
+              !phone && (Platform.OS === "android" ? "px-4" : "px-2"),
+            )}
           >
             {props.titleIcon}
-            <Text textRole="footnote" className="shrink font-t3-medium text-foreground-muted">
+            <Text
+              textRole="footnote"
+              accessibilityRole={phone ? "header" : undefined}
+              className={cn(
+                "shrink text-foreground-muted",
+                phone ? "font-t3-bold" : "font-t3-medium",
+              )}
+              style={phone ? phoneText(14) : undefined}
+            >
               {props.title}
             </Text>
           </View>
@@ -39,47 +98,25 @@ export function ListSection(props: {
         </View>
       ) : null}
       <View
-        className="overflow-hidden border-continuous bg-grouped-card"
-        style={{ borderRadius: LIST_SECTION_RADIUS }}
+        className={cn("overflow-hidden", !phone && "border-continuous bg-grouped-card")}
+        style={phone ? { gap: ROW_GAP, borderRadius: 22 } : { borderRadius: LIST_SECTION_RADIUS }}
       >
-        {props.separated
-          ? Children.toArray(props.children).map((row, index) => (
-              <Fragment key={isValidElement(row) ? row.key : index}>
-                {index > 0 ? (
-                  <View
-                    className="ml-4 bg-border-subtle"
-                    style={{ height: StyleSheet.hairlineWidth }}
-                  />
-                ) : null}
-                {row}
-              </Fragment>
-            ))
-          : props.children}
+        {rowsOf(props.children, phone, props.separated === true)}
       </View>
-      {props.problem ? <SectionProblem message={props.problem} /> : null}
+      {props.problem ? (
+        <View style={phone ? { marginTop: 8 } : undefined}>
+          <SectionProblem message={props.problem} />
+        </View>
+      ) : null}
       {props.footer ? (
-        <Text textRole="footnote" className="px-4 text-foreground-muted">
+        <Text
+          textRole="footnote"
+          className="px-4 text-foreground-muted"
+          style={phone ? [phoneText(13), { marginTop: 8 }] : undefined}
+        >
           {props.footer}
         </Text>
       ) : null}
     </View>
-  );
-}
-
-function SectionProblem(props: { readonly message: string }) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
-  useEffect(() => {
-    // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
-    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
-  }, [props.message]);
-  return (
-    <Text
-      textRole="footnote"
-      accessibilityRole="alert"
-      accessibilityLiveRegion="polite"
-      className="px-4 text-danger-foreground"
-    >
-      {props.message}
-    </Text>
   );
 }

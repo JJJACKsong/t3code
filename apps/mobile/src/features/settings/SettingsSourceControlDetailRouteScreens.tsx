@@ -18,6 +18,7 @@ import type { ReactNode } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { CodeSpans } from "../../components/ui/CodeSpans";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironments } from "../../state/environments";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
@@ -25,6 +26,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { sourceControlEnvironment } from "../../state/sourceControl";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   IssueTrackerCredentialForm,
   IssueTrackerProjectRows,
@@ -97,6 +99,12 @@ export function SettingsSourceControlProviderRouteScreen({
   const credentials = definition?.credentials;
   const appSignIn = item?.appSignIn === true ? credentials?.appSignIn : undefined;
   const disabled = !canWrite || !canUpdate;
+  const phone = useAndroidPhone();
+  const summary = item
+    ? [Option.getOrNull(item.version), sourceControlProviderSummary(item, messages)]
+        .filter(Boolean)
+        .join(phone ? "\n" : " · ")
+    : "";
   return (
     <DetailPage
       title={
@@ -110,9 +118,7 @@ export function SettingsSourceControlProviderRouteScreen({
         <>
           {item ? (
             <Text selectable className="px-2 text-sm text-foreground-muted">
-              {[Option.getOrNull(item.version), sourceControlProviderSummary(item, messages)]
-                .filter(Boolean)
-                .join(" · ")}
+              {phone ? <CodeSpans text={summary} /> : summary}
             </Text>
           ) : null}
           {appSignIn ? (

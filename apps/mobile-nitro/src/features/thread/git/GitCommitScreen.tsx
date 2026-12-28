@@ -1,3 +1,4 @@
+import { splitFilePath } from "@t3tools/client-runtime/project-content-search";
 import { useAtomValue } from "@effect/atom-react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -280,12 +281,12 @@ export function GitCommitScreen() {
             <CardGroup>
               {files.map((file) => {
                 const included = !excluded.has(file.path);
-                const slash = file.path.lastIndexOf("/");
+                const { name, directory } = splitFilePath(file.path);
                 return (
                   <SelectionRow
                     key={file.path}
-                    title={file.path.slice(slash + 1)}
-                    {...(slash >= 0 ? { subtitle: file.path.slice(0, slash) } : {})}
+                    title={name}
+                    {...(directory ? { subtitle: directory } : {})}
                     selected={included}
                     disabled={false}
                     leading={

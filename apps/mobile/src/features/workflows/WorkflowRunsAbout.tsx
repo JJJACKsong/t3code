@@ -8,6 +8,9 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PhoneRows } from "../../components/phone/PhoneRows";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHeading";
@@ -24,46 +27,59 @@ export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput
   const rows = useAtomValue(
     serverEnvironment.workflowRunsAboutEverywhere({ environmentIds, input: props.item }),
   );
+  const phone = useAndroidPhone();
   if (rows.length === 0) return null;
+  const open = (environmentId: EnvironmentId, runId: string) =>
+    navigation.dispatch(StackActions.push("WorkflowRun", { environmentId, runId }));
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>{gt`Workflow runs`}</PullRequestSectionHeading>
-      {rows.map(({ environmentId, node }) => {
-        const state = workflowRunState(node, m);
-        const question = node.questions[0];
-        return (
-          <Pressable
-            key={`${environmentId}:${node.run.runId}`}
-            accessibilityRole="button"
-            accessibilityLabel={`${node.run.title}, ${state.word}`}
-            onPress={() =>
-              navigation.dispatch(
-                StackActions.push("WorkflowRun", {
-                  environmentId,
-                  runId: node.run.runId,
-                }),
-              )
-            }
-            className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
-          >
-            <WorkflowChip name={node.run.workflow} />
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm" numberOfLines={2}>
-                {node.run.title}
-              </Text>
-              {question === undefined ? null : (
-                <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
-                  {readWorkflowQuestion(question).title}
+      {phone ? (
+        <PhoneRows
+          rows={rows.map(({ environmentId, node }) => ({
+            key: `${environmentId}:${node.run.runId}`,
+            overline: node.run.workflow,
+            title: node.run.title,
+            detail: [
+              workflowRunState(node, m).word,
+              node.questions[0] && readWorkflowQuestion(node.questions[0]).title,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            onPress: () => open(environmentId, node.run.runId),
+          }))}
+        />
+      ) : (
+        rows.map(({ environmentId, node }) => {
+          const state = workflowRunState(node, m);
+          const question = node.questions[0];
+          return (
+            <Pressable
+              key={`${environmentId}:${node.run.runId}`}
+              accessibilityRole="button"
+              accessibilityLabel={`${node.run.title}, ${state.word}`}
+              onPress={() => open(environmentId, node.run.runId)}
+              className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
+            >
+              <WorkflowChip name={node.run.workflow} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-sm" numberOfLines={2}>
+                  {node.run.title}
                 </Text>
-              )}
-            </View>
-            <Text className={cn("font-t3-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
-              {state.word}
-            </Text>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-          </Pressable>
-        );
-      })}
+                {question === undefined ? null : (
+                  <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
+                    {readWorkflowQuestion(question).title}
+                  </Text>
+                )}
+              </View>
+              <Text className={cn("font-t3-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
+                {state.word}
+              </Text>
+              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          );
+        })
+      )}
     </View>
   );
 }

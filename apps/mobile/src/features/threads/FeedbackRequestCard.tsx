@@ -21,12 +21,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { RequestCard, SettledRequest } from "./RequestCard";
 
 const TITLE = msg("Feedback for the T3 team");
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
@@ -51,20 +51,15 @@ export function FeedbackRequestCard(props: {
         ? "checkmark"
         : "minus";
   return (
-    <View className="mb-3 gap-2 px-1">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((value) => !value)}
-        className="min-h-9 flex-row items-center gap-2"
-      >
-        <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
-        <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
-          {m(TITLE)} · {display.label}
-        </Text>
-      </Pressable>
+    <SettledRequest
+      icon={icon}
+      iconColor={props.iconColor}
+      label={`${m(TITLE)} · ${display.label}`}
+      expanded={open}
+      onToggle={() => setOpen((value) => !value)}
+    >
       {open ? <FeedbackPreview preview={item.preview} /> : null}
-    </View>
+    </SettledRequest>
   );
 }
 
@@ -113,15 +108,25 @@ function PendingFeedbackRequest(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
-      <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground">
-          <T>Send this report to the T3 team?</T>
-        </Text>
-        <Text className="font-sans text-xs text-foreground-muted">
-          <T>This is everything that leaves your machine. Nothing is sent unless you tap Send.</T>
-        </Text>
-      </View>
+    <RequestCard
+      environmentId={props.environmentId}
+      asks="feedback"
+      title={gt`Send this report to the T3 team?`}
+      effect={gt`This is everything that leaves your machine. Nothing is sent unless you tap Send.`}
+      answers={{
+        yes: {
+          label: gt`Send`,
+          disabled: submitting || !canAnswer,
+          onPress: () => void send("send"),
+        },
+        no: {
+          label: gt`Don't send`,
+          disabled: submitting || !canAnswer,
+          onPress: () => void send("decline"),
+        },
+        sending: submitting,
+      }}
+    >
       {props.item.conversationTrace !== undefined ? (
         <View className="flex-row items-center gap-3">
           <View className="flex-1 gap-0.5">
@@ -150,20 +155,7 @@ function PendingFeedbackRequest(props: {
           <T>Only someone who can run agents on this machine can send or decline it.</T>
         </Text>
       ) : null}
-      <Button
-        label={gt`Send`}
-        tone="primary"
-        fullWidth
-        disabled={submitting || !canAnswer}
-        onPress={() => void send("send")}
-      />
-      <Button
-        label={gt`Don't send`}
-        tone="text"
-        disabled={submitting || !canAnswer}
-        onPress={() => void send("decline")}
-      />
-    </View>
+    </RequestCard>
   );
 }
 

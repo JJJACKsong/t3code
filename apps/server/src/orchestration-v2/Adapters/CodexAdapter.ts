@@ -6007,8 +6007,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const artifacts = yield* buildProposedPlanArtifacts({
                 context: resolved.context,
                 nativeItemId: update.itemId,
-                // A finished proposal stays active until Implement consumes it.
-                status: "active",
+                // A finished proposal stays active until Implement consumes it; one cut short
+                // stays a draft, so nothing offers to implement it.
+                status: update.completed && !interrupted ? "active" : "draft",
                 markdown: update.text,
                 completed: update.completed && !interrupted,
                 interrupted: update.completed && interrupted,

@@ -1,3 +1,4 @@
+import { issueStateName } from "@t3tools/client-runtime/issue-presentation";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
@@ -156,7 +157,7 @@ function StateControl(props: {
   const m = useMessages();
   const theme = useTheme();
   const { moveTo } = useIssueContext();
-  const status = issueStatus(props.state);
+  const status = issueStatus(props.state, m);
   const color = toneColor(theme, status.tone);
   const moves = props.busy ? [] : props.states;
   return (
@@ -180,7 +181,7 @@ function StateControl(props: {
           // The name is the id: unique within a workflow.
           items={moves.map((move) => ({
             id: move.name,
-            title: move.name,
+            title: issueStateName(move.name, m),
             group: m(msg("Issue state")),
             on: false,
           }))}

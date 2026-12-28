@@ -52,9 +52,40 @@ const CHECK_PRIORITY = {
   success: 6,
 };
 
+/** Moves a pull request between draft, ready, closed and open, or takes it back once merged. */
+export function usePullRequestStatusActions({ pr, params }: RowProps) {
+  const action = usePullRequestAction(params, pr);
+  const gt = useGT();
+  const m = useMessages();
+  const terminology = sourceControlClients.get(pr.provider).changeRequest;
+  const perform = (id: PullRequestAction) => {
+    if (id === "close") action.confirmClose();
+    else if (id === "revert")
+      action.confirm(
+        id,
+        pullRequestActionLabel("revert", terminology, m),
+        gt`Open a new ${select(
+          { term: changeRequestTermKind(terminology) },
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )} that reverses these changes?`,
+      );
+    else void action.perform(id);
+  };
+  return STATUS_ACTIONS.filter(action.available).map((id) => ({
+    id,
+    title: pullRequestActionLabel(id, terminology, m),
+    icon: PR_ACTION_ICONS[id],
+    destructive: id === "close",
+    onPress: () => perform(id),
+  }));
+}
+
 export function PullRequestStatusMenu(props: RowProps) {
-  const action = usePullRequestAction(props.params, props.pr);
-  const actions = STATUS_ACTIONS.filter(action.available);
+  const actions = usePullRequestStatusActions(props);
   const gt = useGT();
   const m = useMessages();
   const status = pullRequestStatus(props.pr, m);
@@ -92,31 +123,15 @@ export function PullRequestStatusMenu(props: RowProps) {
           other: "Pull request",
         },
       )} status`}
-      actions={actions.map((id) => ({
+      actions={actions.map(({ id, title, icon, destructive }) => ({
         id,
-        title: pullRequestActionLabel(id, terminology, m),
-        image: PR_ACTION_ICONS[id],
-        attributes: { destructive: id === "close" },
+        title,
+        image: icon,
+        attributes: { destructive },
       }))}
-      onPressAction={({ nativeEvent }) => {
-        const selected = actions.find((id) => id === nativeEvent.event);
-        if (!selected) return;
-        if (selected === "close") action.confirmClose();
-        else if (selected === "revert")
-          action.confirm(
-            selected,
-            pullRequestActionLabel("revert", terminology, m),
-            gt`Open a new ${select(
-              { term },
-              {
-                mr: "merge request",
-                cr: "change request",
-                other: "pull request",
-              },
-            )} that reverses these changes?`,
-          );
-        else void action.perform(selected);
-      }}
+      onPressAction={({ nativeEvent }) =>
+        actions.find(({ id }) => id === nativeEvent.event)?.onPress()
+      }
     >
       {trigger}
     </Menu>
@@ -134,8 +149,6 @@ export function PullRequestChecksRow(props: RowProps) {
   const gt = useGT();
   const m = useMessages();
   const checks = pullRequestChecksSummary(props.pr, m);
-  const action = usePullRequestAction(props.params, props.pr);
-  const definition = sourceControlClients.get(props.pr.provider);
   return (
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
@@ -155,85 +168,127 @@ export function PullRequestChecksRow(props: RowProps) {
           exiting={PR_ROW_EXIT}
           className="pl-8"
         >
-          {props.pr.state === "open" && props.pr.checks.some(isFailingCheck) ? (
-            <PullRequestAgentRow {...props} task="feedback" title={gt`Fix failing checks`} />
-          ) : null}
-          {action.available("approve-workflows") ? (
-            <PullRequestCardRow
-              title={gt`Approve workflows`}
-              icon="checkmark"
-              detail={gt`${plural(
-                { count: props.pr.workflowApprovalsRequired ?? 0 },
-                {
-                  one: part`${{ count: props.pr.workflowApprovalsRequired ?? 0 }} waiting for approval`,
-                  other: part`${{ count: props.pr.workflowApprovalsRequired ?? 0 }} waiting for approval`,
-                },
-              )}`}
-              onPress={() =>
-                action.confirm(
-                  "approve-workflows",
-                  gt`Approve workflows`,
-                  gt`Allow this ${select(
-                    { term: changeRequestTermKind(definition.changeRequest) },
-                    {
-                      mr: "merge request",
-                      cr: "change request",
-                      other: "pull request",
-                    },
-                  )}'s workflows to run? Review the workflow changes first.`,
-                )
-              }
-            />
-          ) : null}
-          {[...props.pr.checks]
-            .sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status])
-            .map((check) => {
-              const status = checkStatus(check, m);
-              const url = check.url;
-              return (
-                <PullRequestCardRow
-                  key={`${check.name}:${url}`}
-                  title={check.name}
-                  icon={status.icon}
-                  tint={status.tint}
-                  value={status.label}
-                  detail={check.description ?? undefined}
-                  onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
-                />
-              );
-            })}
-          {!props.pr.checks.length ? (
-            <Text className="px-4 py-3 text-xs text-foreground-muted">
-              <T>No checks reported.</T>
-            </Text>
-          ) : null}
-          <PullRequestCardRow
-            title={gt`Open checks on provider`}
-            icon="arrow.up.right"
-            onPress={() =>
-              void tryOpenExternalUrl(
-                definition.changeRequestChecksUrl?.(props.pr.url) ?? props.pr.url,
-                "pull-request",
-              )
-            }
-          />
+          <PullRequestChecksList {...props} />
         </Animated.View>
       ) : null}
     </Animated.View>
   );
 }
 
-export function PullRequestBranchRow(props: RowProps) {
+/** Every check, worst first, with what can be done about them. */
+export function PullRequestChecksList(props: RowProps) {
+  const gt = useGT();
+  const m = useMessages();
+  const action = usePullRequestAction(props.params, props.pr);
+  const definition = sourceControlClients.get(props.pr.provider);
+  return (
+    <>
+      {props.pr.state === "open" && props.pr.checks.some(isFailingCheck) ? (
+        <PullRequestAgentRow {...props} task="feedback" title={gt`Fix failing checks`} />
+      ) : null}
+      {action.available("approve-workflows") ? (
+        <PullRequestCardRow
+          title={gt`Approve workflows`}
+          icon="checkmark"
+          detail={gt`${plural(
+            { count: props.pr.workflowApprovalsRequired ?? 0 },
+            {
+              one: part`${{ count: props.pr.workflowApprovalsRequired ?? 0 }} waiting for approval`,
+              other: part`${{ count: props.pr.workflowApprovalsRequired ?? 0 }} waiting for approval`,
+            },
+          )}`}
+          onPress={() =>
+            action.confirm(
+              "approve-workflows",
+              gt`Approve workflows`,
+              gt`Allow this ${select(
+                { term: changeRequestTermKind(definition.changeRequest) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}'s workflows to run? Review the workflow changes first.`,
+            )
+          }
+        />
+      ) : null}
+      {[...props.pr.checks]
+        .sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status])
+        .map((check) => {
+          const status = checkStatus(check, m);
+          const url = check.url;
+          return (
+            <PullRequestCardRow
+              key={`${check.name}:${url}`}
+              title={check.name}
+              icon={status.icon}
+              tint={status.tint}
+              value={status.label}
+              detail={check.description ?? undefined}
+              onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
+            />
+          );
+        })}
+      {!props.pr.checks.length ? (
+        <Text className="px-4 py-3 text-xs text-foreground-muted">
+          <T>No checks reported.</T>
+        </Text>
+      ) : null}
+      <PullRequestCardRow
+        title={gt`Open checks on provider`}
+        icon="arrow.up.right"
+        onPress={() =>
+          void tryOpenExternalUrl(
+            definition.changeRequestChecksUrl?.(props.pr.url) ?? props.pr.url,
+            "pull-request",
+          )
+        }
+      />
+    </>
+  );
+}
+
+/** Brings the branch up to date, or has its conflicts resolved. */
+export function usePullRequestBranchActions(props: RowProps) {
   const action = usePullRequestAction(props.params, props.pr);
   const agent = usePullRequestAgentActions(props.params, props.pr);
   const gt = useGT();
-  const m = useMessages();
   const methods = action.available("update-branch")
     ? allowedPullRequestUpdateMethods(props.pr)
     : [];
   const canResolve =
     agent.canAsk && props.pr.state === "open" && props.pr.mergeability === "conflicting";
-  const summary = action.busy ? gt`Updating…` : pullRequestBranchSummary(props.pr, m);
+  return {
+    busy: action.busy,
+    actions: [
+      ...(canResolve ? [agent.menuAction("conflicts")] : []),
+      ...methods.map((id) => ({
+        id,
+        title: gt`Update with ${select(
+          { method: id },
+          {
+            merge: "merge",
+            rebase: "rebase",
+            other: part`${{ method: id }}`,
+          },
+        )}`,
+        image: "arrow.up.circle",
+      })),
+    ],
+    select: (event: string) => {
+      const method = methods.find((id) => id === event);
+      if (method) void action.perform("update-branch", method);
+      else agent.select(event);
+    },
+  };
+}
+
+export function PullRequestBranchRow(props: RowProps) {
+  const { actions, busy, select } = usePullRequestBranchActions(props);
+  const gt = useGT();
+  const m = useMessages();
+  const summary = busy ? gt`Updating…` : pullRequestBranchSummary(props.pr, m);
   const clean = props.pr.mergeability === "mergeable";
   const conflicting = props.pr.mergeability === "conflicting";
   const row = (
@@ -256,47 +311,29 @@ export function PullRequestBranchRow(props: RowProps) {
             : undefined
       }
       value={
-        conflicting || (clean && props.pr.baseComparison !== "behind" && !action.busy)
+        conflicting || (clean && props.pr.baseComparison !== "behind" && !busy)
           ? undefined
           : summary
       }
       compact
-      menu={methods.length > 0 || canResolve}
+      menu={actions.length > 0}
       accessibilityLabel={gt`Branch, ${{ summary }}`}
     />
   );
-  if (!methods.length && !canResolve) return row;
+  if (!actions.length) return row;
   return (
     <Menu
       title={gt({ context: "git branch" })`Branch`}
-      actions={[
-        ...(canResolve ? [agent.menuAction("conflicts")] : []),
-        ...methods.map((id) => ({
-          id,
-          title: gt`Update with ${select(
-            { method: id },
-            {
-              merge: "merge",
-              rebase: "rebase",
-              other: part`${{ method: id }}`,
-            },
-          )}`,
-          image: "arrow.up.circle",
-        })),
-      ]}
-      onPressAction={({ nativeEvent }) => {
-        const method = methods.find((id) => id === nativeEvent.event);
-        if (method) void action.perform("update-branch", method);
-        else agent.select(nativeEvent.event);
-      }}
+      actions={actions}
+      onPressAction={({ nativeEvent }) => select(nativeEvent.event)}
     >
       {row}
     </Menu>
   );
 }
 
-export function PullRequestReviewersRow(props: RowProps) {
-  const [expanded, setExpanded] = useState(false);
+/** Who reviewed it, whom it still waits for, and the way to ask someone. */
+export function PullRequestReviewersList(props: RowProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
@@ -317,6 +354,92 @@ export function PullRequestReviewersRow(props: RowProps) {
     props.pr.capabilities.reviewers.request &&
     props.pr.viewerPermissions.requestReviewers;
   return (
+    <>
+      {summary.reviews.map((review) => (
+        <View
+          key={review.id}
+          accessibilityLabel={`${review.author?.login ?? gt`Unknown reviewer`}, ${
+            review.reviewState === "APPROVED"
+              ? review.outdated
+                ? gt`Approved before the latest commit`
+                : gt({ context: "review state" })`Approved`
+              : review.reviewState === "CHANGES_REQUESTED"
+                ? gt`Changes requested`
+                : gt({ context: "review state" })`Commented`
+          }`}
+          className="min-h-14 flex-row items-center gap-3 px-4 py-2"
+        >
+          <SymbolView
+            name={
+              review.reviewState === "APPROVED"
+                ? "checkmark"
+                : review.reviewState === "CHANGES_REQUESTED"
+                  ? "plusminus"
+                  : "bubble.left"
+            }
+            size={18}
+            tintColorClassName={
+              review.reviewState === "APPROVED" && !review.outdated
+                ? "accent-adaptive-emerald-600-400"
+                : review.reviewState === "CHANGES_REQUESTED"
+                  ? "accent-danger-foreground"
+                  : "accent-icon-muted"
+            }
+          />
+          <PullRequestAvatar actor={review.author} size={32} />
+          <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
+            {review.author?.login ?? gt`Unknown reviewer`}
+          </Text>
+          {review.reviewState === "APPROVED" && review.outdated ? (
+            <Text className="shrink-0 text-sm text-foreground-muted">{gt`Outdated`}</Text>
+          ) : null}
+        </View>
+      ))}
+      {props.pr.reviewers
+        .filter(
+          (reviewer) =>
+            !summary.reviews.some(
+              (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
+            ),
+        )
+        .map((reviewer) => (
+          <View
+            key={reviewer.login}
+            accessibilityLabel={gt`${{ login: reviewer.login }}, Review requested`}
+            className="min-h-14 flex-row items-center gap-3 px-4 py-2"
+          >
+            <SymbolView name="clock" size={18} tintColorClassName="accent-icon-muted" />
+            <PullRequestAvatar actor={reviewer} size={32} />
+            <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
+              {reviewer.login}
+            </Text>
+          </View>
+        ))}
+      {canRequest ? (
+        <PullRequestCardRow
+          title={gt`Request review`}
+          icon="person.badge.plus"
+          onPress={() => navigation.navigate("PullRequestReviewers", props.params)}
+        />
+      ) : (
+        <PullRequestCardRow
+          title={gt`View reviewers on provider`}
+          icon="arrow.up.right"
+          onPress={() => void tryOpenExternalUrl(props.pr.url, "pull-request")}
+        />
+      )}
+    </>
+  );
+}
+
+export function PullRequestReviewersRow(props: RowProps) {
+  const [expanded, setExpanded] = useState(false);
+  const m = useMessages();
+  const activity = useEnvironmentQuery(
+    composerPullRequests.activity(pullRequestTarget(props.params)),
+  );
+  const summary = pullRequestReviewSummary(props.pr, activity.data, m);
+  return (
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
         title={summary.title}
@@ -334,79 +457,7 @@ export function PullRequestReviewersRow(props: RowProps) {
           exiting={PR_ROW_EXIT}
           className="pl-8"
         >
-          {summary.reviews.map((review) => (
-            <View
-              key={review.id}
-              accessibilityLabel={`${review.author?.login ?? gt`Unknown reviewer`}, ${
-                review.reviewState === "APPROVED"
-                  ? review.outdated
-                    ? gt`Approved before the latest commit`
-                    : gt({ context: "review state" })`Approved`
-                  : review.reviewState === "CHANGES_REQUESTED"
-                    ? gt`Changes requested`
-                    : gt({ context: "review state" })`Commented`
-              }`}
-              className="min-h-14 flex-row items-center gap-3 px-4 py-2"
-            >
-              <SymbolView
-                name={
-                  review.reviewState === "APPROVED"
-                    ? "checkmark"
-                    : review.reviewState === "CHANGES_REQUESTED"
-                      ? "plusminus"
-                      : "bubble.left"
-                }
-                size={18}
-                tintColorClassName={
-                  review.reviewState === "APPROVED" && !review.outdated
-                    ? "accent-adaptive-emerald-600-400"
-                    : review.reviewState === "CHANGES_REQUESTED"
-                      ? "accent-danger-foreground"
-                      : "accent-icon-muted"
-                }
-              />
-              <PullRequestAvatar actor={review.author} size={32} />
-              <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
-                {review.author?.login ?? gt`Unknown reviewer`}
-              </Text>
-              {review.reviewState === "APPROVED" && review.outdated ? (
-                <Text className="shrink-0 text-sm text-foreground-muted">{gt`Outdated`}</Text>
-              ) : null}
-            </View>
-          ))}
-          {props.pr.reviewers
-            .filter(
-              (reviewer) =>
-                !summary.reviews.some(
-                  (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
-                ),
-            )
-            .map((reviewer) => (
-              <View
-                key={reviewer.login}
-                accessibilityLabel={gt`${{ login: reviewer.login }}, Review requested`}
-                className="min-h-14 flex-row items-center gap-3 px-4 py-2"
-              >
-                <SymbolView name="clock" size={18} tintColorClassName="accent-icon-muted" />
-                <PullRequestAvatar actor={reviewer} size={32} />
-                <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
-                  {reviewer.login}
-                </Text>
-              </View>
-            ))}
-          {canRequest ? (
-            <PullRequestCardRow
-              title={gt`Request review`}
-              icon="person.badge.plus"
-              onPress={() => navigation.navigate("PullRequestReviewers", props.params)}
-            />
-          ) : (
-            <PullRequestCardRow
-              title={gt`View reviewers on provider`}
-              icon="arrow.up.right"
-              onPress={() => void tryOpenExternalUrl(props.pr.url, "pull-request")}
-            />
-          )}
+          <PullRequestReviewersList {...props} />
         </Animated.View>
       ) : null}
     </Animated.View>

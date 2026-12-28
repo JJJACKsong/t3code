@@ -21,6 +21,7 @@ export function MediaPreviewHeader(props: {
         </AppText>
         <MediaActionsMenu media={props.media} inModal />
         <Pressable
+          hitSlop={3}
           accessibilityRole="button"
           accessibilityLabel={props.closeAccessibilityLabel}
           onPress={props.onClose}

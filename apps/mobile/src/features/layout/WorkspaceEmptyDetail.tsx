@@ -39,8 +39,6 @@ export function WorkspaceEmptyDetail(props: {
                 <FloatingActionButton
                   label={gt`Add environment`}
                   icon="plus"
-                  variant="extended"
-                  tone="primary"
                   onPress={props.onAddConnection}
                 />
               }
@@ -76,7 +74,7 @@ export function WorkspaceEmptyDetail(props: {
             </Text>
             {props.onStartNewTask && !pullRequests && !issues && !settings ? (
               Platform.OS === "android" ? (
-                <NewThreadButton extended className="mt-2" onPress={props.onStartNewTask} />
+                <NewThreadButton className="mt-2" onPress={props.onStartNewTask} />
               ) : (
                 <Pressable
                   accessibilityRole="button"

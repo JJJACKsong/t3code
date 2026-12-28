@@ -1,5 +1,6 @@
+import { useAtom } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
@@ -8,6 +9,7 @@ import { Button } from "../../components/ui/Button";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
+import { EMPTY_TASK_DRAFT, newTaskDraftAtom } from "./boardVisit";
 
 export function TaskboardQuickCreateModal(props: {
   readonly visible: boolean;
@@ -21,42 +23,71 @@ export function TaskboardQuickCreateModal(props: {
 }) {
   const gt = useGT();
   const [wasVisible, setWasVisible] = useState(false);
-  const [inputText, setInputText] = useState("");
+  const [draft, setDraft] = useAtom(newTaskDraftAtom);
+  const inputText = draft.line;
   const [selectedRepo, setSelectedRepo] = useState(props.defaultRepo);
+  const sessionRef = useRef(0);
+  const nextRequestIdRef = useRef(0);
+  const activeRequestRef = useRef<{ readonly id: number; readonly session: number } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advance modal session and release detached locks when hidden externally or after forget()
+  useEffect(() => {
+    if (!props.visible) {
+      sessionRef.current += 1;
+      activeRequestRef.current = null;
+      return;
+    }
+    if (!props.submitting && activeRequestRef.current !== null) {
+      activeRequestRef.current = null;
+    }
+  }, [props.submitting, props.visible]);
 
   if (props.visible !== wasVisible) {
     setWasVisible(props.visible);
     if (props.visible) {
-      setInputText("");
-      setSelectedRepo(props.defaultRepo);
+      setSelectedRepo(props.repos.includes(draft.repo) ? draft.repo : props.defaultRepo);
     }
   }
 
   if (!props.visible) return null;
 
+  const close = () => {
+    sessionRef.current += 1;
+    activeRequestRef.current = null;
+    setDraft(EMPTY_TASK_DRAFT);
+    props.onClose();
+  };
+
   const submit = async () => {
-    if (props.submitting || !inputText.trim()) return;
-    const created = await props.onSubmit(inputText, selectedRepo);
-    if (created) {
-      setInputText("");
-      props.onClose();
+    if (props.submitting || activeRequestRef.current !== null || !inputText.trim()) return;
+    const id = nextRequestIdRef.current + 1;
+    nextRequestIdRef.current = id;
+    const request = { id, session: sessionRef.current };
+    activeRequestRef.current = request;
+    // React Compiler bails on try/finally without catch.
+    let created = false;
+    try {
+      created = await props.onSubmit(inputText, selectedRepo);
+    } catch (error) {
+      if (activeRequestRef.current?.id === request.id) {
+        activeRequestRef.current = null;
+      }
+      throw error;
     }
+    if (activeRequestRef.current?.id === request.id) {
+      activeRequestRef.current = null;
+    }
+    if (created && sessionRef.current === request.session) close();
   };
 
   return (
-    <Modal
-      visible
-      animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={props.onClose}
-    >
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
       <SafeAreaProvider style={{ flex: 1 }}>
         <View testID="taskboard-quick-create-modal" className="flex-1 bg-screen">
           <SafeAreaView style={{ flex: 1 }}>
             <SheetHeader
               presentation="inline"
               title={gt`New task`}
-              onClose={props.onClose}
+              onClose={close}
               accessibilityLabel={gt`Close new task`}
             />
 
@@ -66,7 +97,7 @@ export function TaskboardQuickCreateModal(props: {
                   testID="taskboard-quick-entry-input"
                   value={inputText}
                   onChangeText={(text) => {
-                    setInputText(text);
+                    setDraft((now) => ({ ...now, line: text }));
                     if (props.error) props.onClearError();
                   }}
                   autoFocus
@@ -155,7 +186,7 @@ export function TaskboardQuickCreateModal(props: {
                   tone="secondary"
                   label={gt`Cancel`}
                   disabled={props.submitting}
-                  onPress={props.onClose}
+                  onPress={close}
                 />
                 <View testID="taskboard-quick-entry-submit">
                   <Button

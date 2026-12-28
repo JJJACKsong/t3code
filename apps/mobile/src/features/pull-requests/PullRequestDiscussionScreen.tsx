@@ -1,3 +1,6 @@
+import { ROW_GAP, rowCorners } from "../../components/phone/phoneTheme";
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   parsePullRequestAnchor,
@@ -25,6 +28,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
+import { usePhoneBottomInset } from "../../components/ui/useBarInset";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { compareTimestamps } from "../../lib/time";
@@ -59,6 +63,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const bottomInset = keyboardVisible ? 8 : Math.max(insets.bottom, 12);
+  const phoneBottomInset = usePhoneBottomInset();
   const activity = useEnvironmentQuery(composerPullRequests.activity(target));
   const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const permissions = usePullRequestPermissions(params, detail.data);
@@ -158,6 +163,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
     ).values(),
   ].sort((left, right) => compareTimestamps(left.createdAt, right.createdAt));
+  const phone = useAndroidPhone();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const pendingTop = useRef<number | null>(null);
   const positionedComment = useRef<string | null>(null);
@@ -210,8 +216,8 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
-              padding: 20,
-              paddingBottom: canReply ? composerHeight + bottomInset + 24 : 24,
+              padding: phone ? 16 : 20,
+              paddingBottom: 24 + (canReply ? composerHeight + bottomInset : phoneBottomInset),
             }}
           >
             {activity.isPending && !thread ? <AppActivityIndicator /> : null}
@@ -245,7 +251,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 <T>This discussion is no longer available.</T>
               </Text>
             ) : null}
-            {comments.map((comment) => (
+            {comments.map((comment, index) => (
               <View
                 key={comment.id}
                 onLayout={(event) => {
@@ -261,8 +267,21 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 }}
                 className={
                   anchor !== null && pullRequestAnchorMatchesUrl(anchor, comment.url)
-                    ? "-mx-3 gap-3 rounded-2xl border border-primary bg-primary/10 px-3 py-4"
-                    : "gap-3 border-b border-border-subtle py-4"
+                    ? cn(
+                        "gap-3 rounded-2xl border border-primary bg-primary/10",
+                        phone ? "p-4" : "-mx-3 px-3 py-4",
+                      )
+                    : phone
+                      ? "gap-3 bg-card p-4"
+                      : "gap-3 border-b border-border-subtle py-4"
+                }
+                style={
+                  phone
+                    ? [
+                        rowCorners(index === 0, index === comments.length - 1),
+                        { marginBottom: ROW_GAP },
+                      ]
+                    : undefined
                 }
               >
                 <View className="flex-row items-center gap-2">

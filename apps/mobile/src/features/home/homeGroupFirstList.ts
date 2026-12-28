@@ -12,6 +12,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type ThreadListMessageMatches,
+  type ThreadListThreadRow,
   createThreadListTimeLabelResolver,
   searchThreadList,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -23,6 +24,7 @@ import { mSource } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { ThreadListCardGroupPosition } from "../threads/thread-list-row-appearance";
+import { threadRowPlacesAreEqual, type ThreadRowPlace } from "../threads/threadRowPlace";
 import {
   buildHybridFolderRows,
   buildHybridInProgressRows,
@@ -48,7 +50,16 @@ export interface HomeSectionHeaderItem {
   readonly count: number | null;
 }
 
-export interface HomeRoomCardItem {
+interface Placed {
+  readonly place?: ThreadRowPlace;
+}
+
+interface RoomPlaced extends Placed {
+  /** Its machine cannot be reached, so the row shows how it was last known. */
+  readonly offline?: boolean;
+}
+
+export interface HomeRoomCardItem extends RoomPlaced {
   readonly type: "home-room";
   readonly key: string;
   readonly card: RoomCard;
@@ -57,7 +68,7 @@ export interface HomeRoomCardItem {
   readonly cardGroupPosition: ThreadListCardGroupPosition;
 }
 
-export interface HomeRoomSeatItem {
+export interface HomeRoomSeatItem extends RoomPlaced {
   readonly type: "home-room-seat";
   readonly key: string;
   readonly seat: RoomCardSeat;
@@ -69,24 +80,98 @@ export interface HomeRoomSeatItem {
   readonly cardGroupPosition: ThreadListCardGroupPosition;
 }
 
-export type HomeListRowItem =
-  | HybridThreadListRowItem
-  | HomeSectionHeaderItem
-  | HomeRoomCardItem
-  | HomeRoomSeatItem;
-
-const NO_KEYS: ReadonlySet<string> = new Set();
-const threadKey = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
-
-export function isHomeGroupItem(
-  item: HomeListRowItem,
-): item is HomeSectionHeaderItem | HomeRoomCardItem | HomeRoomSeatItem {
-  return (
-    item.type === "home-section" || item.type === "home-room" || item.type === "home-room-seat"
-  );
+/** Stands over the rooms, which no workspace lists. */
+export interface HomeRoomsHeadingItem {
+  readonly type: "home-rooms";
+  readonly key: "home-rooms";
+  /** Null where the list shows one workspace, so it stays open. */
+  readonly expanded: boolean | null;
+  readonly total: number;
+  readonly waiting: number;
+  readonly running: number;
+  readonly unseen: number;
 }
 
+/** Stands over the conversations of every workspace that wait for the user. */
+export interface HomeWaitingHeadingItem {
+  readonly type: "home-waiting";
+  readonly key: "home-waiting";
+  readonly first: boolean;
+}
+
+export interface HomeWorkspaceHeadingItem {
+  readonly type: "home-workspace";
+  readonly key: string;
+  readonly workspaceKey: string;
+  readonly title: string;
+  readonly first: boolean;
+  /** Null where the workspace is all the list shows, so it stays open. */
+  readonly expanded: boolean | null;
+  readonly total: number;
+  readonly running: number;
+  readonly unseen: number;
+}
+
+export interface HomeWorkspaceMoreItem {
+  readonly type: "home-workspace-more";
+  readonly key: string;
+  readonly workspaceKey: string;
+  /** 0 where every conversation is shown and the row hides some again. */
+  readonly hidden: number;
+  readonly cardGroupPosition: ThreadListCardGroupPosition;
+}
+
+/** Stands for the threads of a machine that never named its rooms to this device. */
+export interface HomeUnreadRoomsItem {
+  readonly type: "home-unread-rooms";
+  readonly key: string;
+  readonly machine: string;
+}
+
+/** Rows only a home list has. */
+export type HomeGroupItem =
+  | HomeSectionHeaderItem
+  | HomeRoomCardItem
+  | HomeRoomSeatItem
+  | HomeRoomsHeadingItem
+  | HomeWaitingHeadingItem
+  | HomeWorkspaceHeadingItem
+  | HomeWorkspaceMoreItem
+  | HomeUnreadRoomsItem;
+
+export type HomeThreadRowItem = ThreadListThreadRow & Placed;
+type HomePendingRowItem = Extract<HybridThreadListRowItem, { type: "list-pending" }> & Placed;
+
+export type HomeListRowItem =
+  | Exclude<HybridThreadListRowItem, { type: "list-thread" | "list-pending" }>
+  | HomeThreadRowItem
+  | HomePendingRowItem
+  | HomeGroupItem;
+
+const NO_KEYS: ReadonlySet<string> = new Set();
+const NO_ENVIRONMENTS: ReadonlySet<EnvironmentId> = new Set();
+const NO_THREADS: ReadonlySet<string> = new Set();
+const threadKey = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
+
+const HOME_GROUP_TYPES: ReadonlySet<string> = new Set<HomeGroupItem["type"]>([
+  "home-section",
+  "home-room",
+  "home-room-seat",
+  "home-rooms",
+  "home-waiting",
+  "home-workspace",
+  "home-workspace-more",
+  "home-unread-rooms",
+]);
+
+export function isHomeGroupItem(item: HomeListRowItem): item is HomeGroupItem {
+  return HOME_GROUP_TYPES.has(item.type);
+}
+
+const placeOf = (item: HomeListRowItem) => ("place" in item ? item.place : undefined);
+
 export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRowItem): boolean {
+  if (!threadRowPlacesAreEqual(placeOf(previous), placeOf(item))) return false;
   if (!isHomeGroupItem(previous) && !isHomeGroupItem(item)) {
     return hybridThreadListRowsAreEqual(previous, item);
   }
@@ -94,6 +179,7 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
   if (previous.type === "home-room" && item.type === "home-room") {
     return (
       previous.expanded === item.expanded &&
+      previous.offline === item.offline &&
       previous.timeLabel === item.timeLabel &&
       previous.cardGroupPosition === item.cardGroupPosition &&
       roomCardsAreEqual(previous.card, item.card)
@@ -102,6 +188,7 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
   if (previous.type === "home-room-seat" && item.type === "home-room-seat") {
     return (
       previous.roomTitle === item.roomTitle &&
+      previous.offline === item.offline &&
       previous.roomNeedsUser === item.roomNeedsUser &&
       previous.timeLabel === item.timeLabel &&
       previous.cardGroupPosition === item.cardGroupPosition &&
@@ -111,6 +198,34 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
       previous.seat.projectTitle === item.seat.projectTitle
     );
   }
+  if (previous.type === "home-rooms" && item.type === "home-rooms") {
+    return (
+      previous.expanded === item.expanded &&
+      previous.total === item.total &&
+      previous.waiting === item.waiting &&
+      previous.running === item.running &&
+      previous.unseen === item.unseen
+    );
+  }
+  if (previous.type === "home-workspace" && item.type === "home-workspace") {
+    return (
+      previous.title === item.title &&
+      previous.first === item.first &&
+      previous.expanded === item.expanded &&
+      previous.total === item.total &&
+      previous.running === item.running &&
+      previous.unseen === item.unseen
+    );
+  }
+  if (previous.type === "home-workspace-more" && item.type === "home-workspace-more") {
+    return previous.hidden === item.hidden && previous.cardGroupPosition === item.cardGroupPosition;
+  }
+  if (previous.type === "home-waiting") {
+    return item.type === "home-waiting" && previous.first === item.first;
+  }
+  if (previous.type === "home-unread-rooms") {
+    return item.type === "home-unread-rooms" && previous.machine === item.machine;
+  }
   return (
     previous.type === "home-section" &&
     item.type === "home-section" &&
@@ -118,22 +233,45 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
   );
 }
 
-/** Splits rooms' threads from the rest: a lead shows as its room's card, a member inside it. */
+/**
+ * Splits rooms' threads from the rest: a lead shows as its room's card, a member inside it. A
+ * machine that has not named its rooms yet has its threads held back, or members would show as
+ * threads of their own until it does.
+ */
 export function partitionRoomThreads(
   cards: ReadonlyArray<RoomCard>,
   threads: ReadonlyArray<EnvironmentThreadShell>,
+  unreadEnvironmentIds: ReadonlySet<EnvironmentId> = NO_ENVIRONMENTS,
+  /** Threads that went into the archive with their room. */
+  archivedRoomKeys: ReadonlySet<string> = NO_THREADS,
 ): {
   readonly standaloneThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly heldEnvironmentIds: ReadonlyArray<EnvironmentId>;
   readonly roomTitleByThreadKey: ReadonlyMap<string, string>;
 } {
   const roomTitleByThreadKey = new Map(
     cards.flatMap((card) => roomCardSeats(card).map((seat) => [seat.key, card.title] as const)),
   );
+  const outsideRooms =
+    roomTitleByThreadKey.size === 0 && archivedRoomKeys.size === 0
+      ? threads
+      : threads.filter((thread) => {
+          const key = threadKey(thread);
+          return !roomTitleByThreadKey.has(key) && !archivedRoomKeys.has(key);
+        });
+  if (unreadEnvironmentIds.size === 0) {
+    return { standaloneThreads: outsideRooms, heldEnvironmentIds: [], roomTitleByThreadKey };
+  }
+  const held = outsideRooms.filter((thread) => unreadEnvironmentIds.has(thread.environmentId));
   return {
-    standaloneThreads:
-      roomTitleByThreadKey.size === 0
-        ? threads
-        : threads.filter((thread) => !roomTitleByThreadKey.has(threadKey(thread))),
+    standaloneThreads: outsideRooms.filter(
+      (thread) => !unreadEnvironmentIds.has(thread.environmentId),
+    ),
+    heldEnvironmentIds: [
+      ...new Set(
+        held.flatMap((thread) => (thread.archivedAt === null ? [thread.environmentId] : [])),
+      ),
+    ],
     roomTitleByThreadKey,
   };
 }
@@ -174,9 +312,16 @@ export function searchRoomSeats(input: {
   };
 }
 
-interface HomeScope {
+export interface HomeScope {
   readonly environmentId: EnvironmentId | null;
   readonly projectKeys: ReadonlySet<string> | null;
+}
+
+export function roomTimeLabel(card: RoomCard, resolve: MessageResolver): string {
+  const elapsedMs = Number.isFinite(card.latestActivityMs)
+    ? relativeTimeElapsedMs(card.latestActivityMs)
+    : null;
+  return elapsedMs === null ? "" : formatCompactRelativeElapsed(elapsedMs, resolve);
 }
 
 function threadInScope(thread: EnvironmentThreadShell, scope: HomeScope): boolean {
@@ -216,12 +361,33 @@ export function countHomeAttention(
   return rooms.length + threads.length;
 }
 
-interface HomeListContext extends HomeScope {
+export interface HomeListContext extends HomeScope {
   readonly searchQuery: string;
   /** Room seats the search matched (see `searchRoomSeats`). */
   readonly seatHitKeys: ReadonlySet<string>;
   readonly now: string;
   readonly queuedThreadKeys?: ReadonlySet<string>;
+}
+
+/** The room seats in scope a list shows apart from their cards: the members, unless told others. */
+export function listedRoomSeats(
+  cards: ReadonlyArray<RoomCard>,
+  input: HomeScope & Pick<HomeListContext, "searchQuery" | "seatHitKeys">,
+  seatsOf: (card: RoomCard) => ReadonlyArray<RoomCardSeat> = (card) => card.members,
+): ReadonlyArray<{ readonly card: RoomCard; readonly seat: RoomCardSeat }> {
+  const searching = input.searchQuery.trim().length > 0;
+  return cards.flatMap((card) =>
+    seatsOf(card)
+      .filter(
+        (seat) =>
+          seat.thread?.archivedAt == null &&
+          (seat.thread === null
+            ? input.environmentId === null || seat.environmentId === input.environmentId
+            : threadInScope(seat.thread, input)) &&
+          (!searching || input.seatHitKeys.has(seat.key)),
+      )
+      .map((seat) => ({ card, seat })),
+  );
 }
 
 /** Frames every thread as a card, as in-progress rows are, so the list never mixes two styles. */
@@ -279,13 +445,6 @@ export function buildHomeConversationItems(
           },
           false,
         );
-  const roomTimeLabel = (card: RoomCard) => {
-    const elapsedMs = Number.isFinite(card.latestActivityMs)
-      ? relativeTimeElapsedMs(card.latestActivityMs)
-      : null;
-    return elapsedMs === null ? "" : formatCompactRelativeElapsed(elapsedMs, resolve);
-  };
-
   const roomItems = cards.flatMap((card): HomeListRowItem[] => {
     const expanded = input.expandedRoomKeys.has(card.key);
     // The lead is listed too: the card's summary counts it, and it can be the seat that waits.
@@ -302,7 +461,7 @@ export function buildHomeConversationItems(
         key: `home-room:${card.key}`,
         card,
         expanded,
-        timeLabel: roomTimeLabel(card),
+        timeLabel: roomTimeLabel(card, resolve),
         cardGroupPosition: seats.length > 0 ? "first" : "solo",
       },
       ...seats.map((seat, index): HomeRoomSeatItem => ({
@@ -341,20 +500,7 @@ export function buildHomeConversationItems(
   );
   const shelfIndex = firstShelf < 0 ? standaloneItems.length : firstShelf;
 
-  const seats = !input.showRoomSeats
-    ? []
-    : cards.flatMap((card) =>
-        card.members
-          .filter(
-            (seat) =>
-              seat.thread?.archivedAt == null &&
-              (seat.thread === null
-                ? input.environmentId === null || seat.environmentId === input.environmentId
-                : threadInScope(seat.thread, input)) &&
-              (!searching || input.seatHitKeys.has(seat.key)),
-          )
-          .map((seat) => ({ card, seat })),
-      );
+  const seats = input.showRoomSeats ? listedRoomSeats(cards, input) : [];
   const seatItems = seats.map(({ card, seat }, index): HomeListRowItem => {
     const key = `home-seat-thread:${card.key}:${seat.key}`;
     return seat.thread === null

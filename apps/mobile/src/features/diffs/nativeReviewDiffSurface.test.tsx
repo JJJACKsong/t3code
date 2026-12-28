@@ -141,6 +141,7 @@ vi.mock("../settings/appearance/useAppearanceCodeSurface", () => ({
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light", themeId: "test" }),
 }));
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
 vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 
 import { resolveNativeReviewDiffView } from "./nativeReviewDiffSurface";

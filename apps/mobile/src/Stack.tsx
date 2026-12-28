@@ -1,3 +1,5 @@
+import { EmptyState } from "./components/ui/EmptyState";
+import { useAndroidPhone } from "./features/layout/useAndroidPhone";
 import { RoomChatScreen } from "./features/rooms/RoomChatScreen";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
@@ -15,11 +17,19 @@ import {
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { initialWindowMetrics } from "react-native-safe-area-context";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
+import { useReduceMotionEnabled } from "./lib/appState";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
 import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
@@ -36,6 +46,7 @@ import {
   PullRequestFileRouteScreen,
 } from "./features/pull-requests/PullRequestRouteScreen";
 import { PullRequestFilesSheet } from "./features/pull-requests/PullRequestFiles";
+import { PullRequestPartScreen } from "./features/pull-requests/phone/PullRequestPartScreen";
 import { PullRequestReviewSheet } from "./features/pull-requests/PullRequestReviewSheet";
 import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen";
 import { PullRequestLabelsScreen } from "./features/pull-requests/PullRequestLabelsScreen";
@@ -280,10 +291,7 @@ const SETTINGS_SCREENS = {
   Settings: createNativeStackScreen({
     screen: SettingsRouteScreen,
     linking: "settings",
-    options: {
-      ...pageRoute({ itemStyle: "standard", root: true }),
-      ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
-    },
+    options: pageRoute({ itemStyle: "standard", root: true }),
   }),
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
@@ -604,6 +612,8 @@ function RootStackLayout(props: {
 }
 
 function NotFoundScreen() {
+  const gt = useGT();
+  const phone = useAndroidPhone();
   const navigation = useNavigation();
   const screenBgStyle = StyleSheet.flatten(useResolveClassNames("bg-screen"));
   const primaryBgStyle = StyleSheet.flatten(useResolveClassNames("bg-primary"));
@@ -615,6 +625,22 @@ function NotFoundScreen() {
     },
     primaryBgStyle,
   ]);
+
+  const returnHome = () => navigation.dispatch(StackActions.replace("Home"));
+  if (phone) {
+    return (
+      <View style={[{ flex: 1, justifyContent: "center" }, screenBgStyle]}>
+        <EmptyState
+          variant="plain"
+          tone="error"
+          title={gt`This page isn't here`}
+          detail={gt`The link may be old, or what it pointed to is gone.`}
+          actionLabel={gt`Return home`}
+          onAction={returnHome}
+        />
+      </View>
+    );
+  }
 
   return (
     <ScrollView
@@ -632,10 +658,7 @@ function NotFoundScreen() {
       <Text className="text-3xl font-t3-bold text-foreground" selectable>
         <T>Route not found</T>
       </Text>
-      <Pressable
-        style={returnHomeButtonStyle}
-        onPress={() => navigation.dispatch(StackActions.replace("Home"))}
-      >
+      <Pressable style={returnHomeButtonStyle} onPress={returnHome}>
         <Text className="text-base font-t3-bold text-primary-foreground">
           <T>Return home</T>
         </Text>
@@ -680,6 +703,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
         parse: { number: Number },
       },
       options: pageRoute({ duoMinimize: "never" }),
+    }),
+    PullRequestPart: createNativeStackScreen({
+      screen: PullRequestPartScreen,
+      options: pageRoute(),
     }),
     PullRequestGuideStop: createNativeStackScreen({
       screen: PullRequestGuideStopScreen,
@@ -1067,11 +1094,37 @@ const FULL_SCREEN_MODAL_ROUTES = new Set(
   }),
 );
 
+// Modal and formSheet routes keep their native sheet/modal transitions instead of horizontal push.
+const PRESENTED_ROUTE_NAMES = new Set(
+  Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
+    const options = (screen as { readonly options?: { readonly presentation?: string } }).options;
+    return options?.presentation === "formSheet" || options?.presentation === "modal" ? [name] : [];
+  }),
+);
+
+// Routes declaring their own animation or contentStyle keep them untouched.
+const CUSTOM_ANIMATION_ROUTES = new Set(
+  Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
+    const options = (screen as { readonly options?: { readonly animation?: unknown } }).options;
+    return options?.animation !== undefined ? [name] : [];
+  }),
+);
+
+const CUSTOM_CONTENT_STYLE_ROUTES = new Set(
+  Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
+    const options = (screen as { readonly options?: { readonly contentStyle?: unknown } }).options;
+    return options?.contentStyle !== undefined ? [name] : [];
+  }),
+);
+
 export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navigator }) {
   const { width, height } = useWindowDimensions();
   const nativeMetrics = useNativeLayoutMetrics();
   const usesSplitView = deriveLayout({ width, height, nativeMetrics }).usesSplitView;
+  const phone = useAndroidPhone();
   const resolve = useMessages();
+  const reduceMotion = useReduceMotionEnabled();
+  const screenBgStyle = StyleSheet.flatten(useResolveClassNames("bg-screen"));
 
   /* oxlint-disable react/no-unstable-nested-components -- React Navigation invokes screenLayout as a render callback. */
   return (
@@ -1084,6 +1137,16 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
             : ROUTE_TITLES[route.name] === undefined
               ? undefined
               : resolve(ROUTE_TITLES[route.name]);
+        const opaquePush =
+          Platform.OS === "android" &&
+          phone &&
+          !usesSplitView &&
+          route.name !== "Home" &&
+          route.name !== "Welcome" &&
+          !PRESENTED_ROUTE_NAMES.has(route.name) &&
+          !FULL_SCREEN_MODAL_ROUTES.has(route.name) &&
+          !CUSTOM_ANIMATION_ROUTES.has(route.name);
+        const applyOpaqueBackground = opaquePush && !CUSTOM_CONTENT_STYLE_ROUTES.has(route.name);
         return {
           ...(title === undefined ? {} : { title }),
           // In release builds react-native-screens decides the iOS status bar style, and its
@@ -1095,7 +1158,9 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
                   route,
                   navigation.getState().routes,
                   usesSplitView,
+                  { reduceMotion, opaquePush, isPhone: phone },
                 ),
+                ...(applyOpaqueBackground ? { contentStyle: screenBgStyle } : {}),
               }
             : {}),
         };

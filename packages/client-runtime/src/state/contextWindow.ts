@@ -337,6 +337,15 @@ export function shouldOfferResumeCompaction(input: {
   return availableAt !== null && Number.isFinite(now) && now >= availableAt;
 }
 
+/** Whether the user can have this provider instance compact a thread's context. */
+export const providerCompacts = (
+  providers: ReadonlyArray<ServerProvider> | undefined,
+  instanceId: ServerProvider["instanceId"],
+): boolean =>
+  providers
+    ?.find((provider) => provider.instanceId === instanceId)
+    ?.slashCommands.some((command) => command.name === "compact") ?? false;
+
 /**
  * The tokens a plain send into an idle thread compacts first, as web's composer does under
  * "When you return", or null when it sends as is. Web reads the same state for its "Compact and
@@ -373,7 +382,7 @@ export function compactBeforeSendTokens(input: {
     !input.threadIdle ||
     COMPACT_COMMAND_PATTERN.test(input.text) ||
     resolveIdleCompaction(input.settings, provider.instanceId) === "off" ||
-    !provider.slashCommands.some((command) => command.name === "compact") ||
+    !providerCompacts(input.providers, provider.instanceId) ||
     resolvePendingHandoff(projection, input.selection, input.providers) !== null ||
     projection.runtimeRequests.some((request) => request.status === "pending") ||
     projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||

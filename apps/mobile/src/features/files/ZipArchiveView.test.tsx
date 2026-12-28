@@ -13,6 +13,12 @@ const server = vi.hoisted(() => ({
   refresh: vi.fn(async () => "file:///first.zip"),
 }));
 
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
+vi.mock("../../components/phone/OfflineBar", () => ({ TroubleBar: () => null }));
+vi.mock("../../components/phone/PhoneText", () => ({ PhoneText: () => null }));
+vi.mock("../../components/phone/phoneTheme", () => ({ usePhoneColors: () => ({}) }));
+vi.mock("../../components/phone/PhoneTreeRow", () => ({ PhoneTreeRow: () => null }));
+vi.mock("../../components/ui/SearchField", () => ({ SearchField: () => null }));
 vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
 }));
@@ -131,8 +137,22 @@ vi.mock("../../components/ui/AppBar", () => {
 vi.mock("../../components/ui/useBarInset", () => ({
   useContentTopInset: () => 0,
   useContentBottomInset: () => 0,
+  usePhoneBottomInset: () => 0,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/EmptyState", () => ({
+  EmptyState: (props: {
+    readonly title: string;
+    readonly detail: string;
+    readonly action?: ReactNode;
+  }) => (
+    <>
+      {props.title}
+      {props.detail}
+      {props.action}
+    </>
+  ),
+}));
 vi.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
 vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));

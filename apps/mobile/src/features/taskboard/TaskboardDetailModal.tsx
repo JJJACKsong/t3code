@@ -24,11 +24,20 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Notice } from "../../components/ui/Notice";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { PhoneChip } from "../../components/phone/PhoneChip";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
 import { useEnvironmentQuery } from "../../state/query";
 import { taskboardEnvironment } from "../../state/taskboard";
-import { canTransitionTaskStatus, type MobileTaskboardPermissions } from "./taskboard-mobile";
+import {
+  canTransitionTaskStatus,
+  closeTaskInput,
+  withoutSent,
+  type MobileTaskboardPermissions,
+} from "./taskboard-mobile";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { useTaskEdits } from "./boardVisit";
+import { TaskboardCard } from "./TaskboardCard";
 import { TaskboardDetailScroll } from "./TaskboardDetailScroll";
 import { TaskboardTimeline } from "./TaskboardTimeline";
 
@@ -67,6 +76,8 @@ function mobileLinkStatusLabel(status: TaskboardStatus, gt: ReturnType<typeof us
 
 export function TaskboardDetailModal(props: {
   readonly taskId: number | null;
+  /** Opens with the step that closes the task. */
+  readonly closing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly targetEnvironmentId?: EnvironmentId | undefined;
   readonly permissions: MobileTaskboardPermissions;
@@ -100,6 +111,7 @@ export function TaskboardDetailModal(props: {
 
   const detail = detailQuery.data;
   const isLoading = detailQuery.isPending && detail === null;
+  const key = `${props.environmentId}:${props.targetEnvironmentId ?? "local"}:${props.taskId}`;
 
   return (
     <Modal
@@ -121,7 +133,9 @@ export function TaskboardDetailModal(props: {
             ) : null}
             {detail ? (
               <TaskboardDetailContent
-                key={`${props.environmentId}:${props.targetEnvironmentId ?? "local"}:${detail.task.id}`}
+                key={key}
+                editsKey={key}
+                closing={props.closing === true}
                 environmentId={props.environmentId}
                 targetEnvironmentId={props.targetEnvironmentId}
                 permissions={props.permissions}
@@ -157,6 +171,8 @@ export function TaskboardDetailModal(props: {
 }
 
 function TaskboardDetailContent(props: {
+  readonly closing: boolean;
+  readonly editsKey: string;
   readonly environmentId: EnvironmentId;
   readonly targetEnvironmentId: EnvironmentId | undefined;
   readonly permissions: MobileTaskboardPermissions;
@@ -175,37 +191,32 @@ function TaskboardDetailContent(props: {
   const gt = useGT();
   const m = useMessages();
   const resolve = useMessages();
+  const phone = useAndroidPhone();
   const registry = useContext(RegistryContext);
   const { task, events, links } = props.detail;
   const { permissions } = props;
   const taskEnvId = props.targetEnvironmentId ?? props.environmentId;
 
-  const [titleDraft, setTitleDraft] = useState<string | null>(null);
-  const [nextStepDraft, setNextStepDraft] = useState<string | null>(null);
-  const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
+  const { edits, change } = useTaskEdits(props.editsKey);
   const [backgroundExpanded, setBackgroundExpanded] = useState(false);
-  const [repoDraft, setRepoDraft] = useState<string | null>(null);
-
-  const [parkFormOpen, setParkFormOpen] = useState(false);
-  const [parkReasonInput, setParkReasonInput] = useState(task.parkReason);
-  const [closeFormOpen, setCloseFormOpen] = useState(false);
-  const [closeSummary, setCloseSummary] = useState(task.closeSummary);
-  const [closePrUrl, setClosePrUrl] = useState(task.prUrl);
-  const [closeCommit, setCloseCommit] = useState(task.closeCommit);
-
-  const [appendMode, setAppendMode] = useState<"note" | "commit">("note");
-  const [appendMessage, setAppendMessage] = useState("");
-  const [appendSha, setAppendSha] = useState("");
+  const form = edits.form === undefined ? (props.closing ? "close" : null) : edits.form;
+  const parkReasonInput = edits.parkReason ?? task.parkReason;
+  const closeSummary = edits.closeSummary ?? task.closeSummary;
+  const closePrUrl = edits.closePrUrl ?? task.prUrl;
+  const closeCommit = edits.closeCommit ?? task.closeCommit;
+  const appendMode = edits.messageKind ?? "note";
+  const appendMessage = edits.message ?? "";
+  const appendSha = edits.messageSha ?? "";
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
 
-  const effectiveTitle = titleDraft ?? task.title;
-  const effectiveNextStep = nextStepDraft ?? task.nextStep;
-  const effectiveDescription = descriptionDraft ?? task.description;
-  const effectiveRepo = repoDraft ?? task.repo;
+  const effectiveTitle = edits.title ?? task.title;
+  const effectiveNextStep = edits.nextStep ?? task.nextStep;
+  const effectiveDescription = edits.description ?? task.description;
+  const effectiveRepo = edits.repo ?? task.repo;
   const longBackground =
     task.description.length > 160 || task.description.split("\n", 6).length > 5;
   const showBackground = !longBackground || backgroundExpanded;
@@ -258,27 +269,28 @@ function TaskboardDetailContent(props: {
       envId: taskEnvId,
     });
     if (ok) {
-      setTitleDraft((draft) => (draft === titleDraft ? null : draft));
-      setRepoDraft((draft) => (draft === repoDraft ? null : draft));
-      setNextStepDraft((draft) => (draft === nextStepDraft ? null : draft));
-      setDescriptionDraft((draft) => (draft === descriptionDraft ? null : draft));
+      change((now) => ({
+        title: now.title === edits.title ? undefined : now.title,
+        repo: now.repo === edits.repo ? undefined : now.repo,
+        nextStep: now.nextStep === edits.nextStep ? undefined : now.nextStep,
+        description: now.description === edits.description ? undefined : now.description,
+      }));
       setFeedbackNotice(gt`Saved changes`);
     }
   };
 
   const hasUnsavedFieldChanges =
-    (titleDraft !== null && titleDraft.trim() !== task.title) ||
-    (repoDraft !== null && repoDraft.trim() !== task.repo) ||
-    (nextStepDraft !== null && nextStepDraft.trim() !== task.nextStep) ||
-    (descriptionDraft !== null && descriptionDraft !== task.description);
+    (edits.title !== undefined && edits.title.trim() !== task.title) ||
+    (edits.repo !== undefined && edits.repo.trim() !== task.repo) ||
+    (edits.nextStep !== undefined && edits.nextStep.trim() !== task.nextStep) ||
+    (edits.description !== undefined && edits.description !== task.description);
 
   const handleSelectStatus = async (nextStatus: TaskboardStatus) => {
     if (busy) return;
     setFeedbackError(null);
     setFeedbackNotice(null);
     if (nextStatus === task.status && nextStatus !== "done") {
-      setParkFormOpen(false);
-      setCloseFormOpen(false);
+      change({ form: null });
       return;
     }
     const check = canTransitionTaskStatus(task.status, nextStatus, permissions);
@@ -287,17 +299,14 @@ function TaskboardDetailContent(props: {
       return;
     }
     if (nextStatus === "done") {
-      setParkFormOpen(false);
-      setCloseFormOpen(true);
+      change({ form: "close" });
       return;
     }
     if (nextStatus === "parked") {
-      setCloseFormOpen(false);
-      setParkFormOpen(true);
+      change({ form: "park" });
       return;
     }
-    setParkFormOpen(false);
-    setCloseFormOpen(false);
+    change({ form: null });
     if (task.status === "done") {
       await runMutation(taskboardEnvironment.reopen, {
         id: task.id,
@@ -323,7 +332,7 @@ function TaskboardDetailContent(props: {
       actor: "user",
       envId: taskEnvId,
     });
-    if (ok) setParkFormOpen(false);
+    if (ok) change({ form: null });
   };
 
   const handleSubmitClose = async () => {
@@ -333,14 +342,15 @@ function TaskboardDetailContent(props: {
       return;
     }
     const ok = await runMutation(taskboardEnvironment.close, {
-      id: task.id,
-      summary: closeSummary.trim(),
-      ...(closePrUrl.trim() ? { prUrl: closePrUrl.trim() } : {}),
-      ...(closeCommit.trim() ? { commitSha: closeCommit.trim() } : {}),
+      ...closeTaskInput(task, {
+        summary: closeSummary,
+        prUrl: closePrUrl,
+        commitSha: closeCommit,
+      }),
       actor: "user",
       envId: taskEnvId,
     });
-    if (ok) setCloseFormOpen(false);
+    if (ok) change({ form: null });
   };
 
   const handleAppendSubmit = async () => {
@@ -366,8 +376,10 @@ function TaskboardDetailContent(props: {
             envId: taskEnvId,
           });
     if (ok) {
-      setAppendMessage("");
-      setAppendSha("");
+      change((now) => ({
+        message: withoutSent(now.message ?? "", appendMessage),
+        messageSha: withoutSent(now.messageSha ?? "", appendSha),
+      }));
     }
   };
 
@@ -392,7 +404,7 @@ function TaskboardDetailContent(props: {
       ) : null}
 
       {/* Title + Status + Primary Launch */}
-      <View className="gap-3 rounded-xl border border-border-subtle bg-card p-3.5">
+      <TaskboardCard className="gap-3">
         {permissions.canEditFields ? (
           <TextInput
             testID="taskboard-detail-title-input"
@@ -402,7 +414,7 @@ function TaskboardDetailContent(props: {
             submitBehavior="blurAndSubmit"
             returnKeyType="done"
             value={effectiveTitle}
-            onChangeText={setTitleDraft}
+            onChangeText={(title) => change({ title })}
             placeholder={gt`Task title`}
             accessibilityLabel={gt`Task title`}
             className="min-h-11 rounded-xl px-3 py-2 text-base font-t3-semibold"
@@ -415,6 +427,18 @@ function TaskboardDetailContent(props: {
           {STATUS_OPTIONS.map((option) => {
             const active = task.status === option.value;
             const check = canTransitionTaskStatus(task.status, option.value, permissions);
+            if (phone) {
+              return (
+                <PhoneChip
+                  key={option.value}
+                  label={resolve(option.label)}
+                  selected={active}
+                  disabled={busy}
+                  dimmed={!check.allowed}
+                  onPress={() => void handleSelectStatus(option.value)}
+                />
+              );
+            }
             return (
               <Pressable
                 key={option.value}
@@ -490,19 +514,16 @@ function TaskboardDetailContent(props: {
             ) : null}
           </View>
         )}
-      </View>
+      </TaskboardCard>
 
       {/* Park inline form */}
-      {parkFormOpen && permissions.canParkAndClose ? (
-        <View
-          testID="taskboard-park-form"
-          className="gap-2.5 rounded-xl border border-warning-border bg-card p-3.5"
-        >
+      {form === "park" && permissions.canParkAndClose ? (
+        <TaskboardCard testID="taskboard-park-form" tone="warning" className="gap-2.5">
           <Text className="text-sm font-t3-semibold text-foreground">{gt`Park task`}</Text>
           <TextInput
             testID="taskboard-park-reason-input"
             value={parkReasonInput}
-            onChangeText={setParkReasonInput}
+            onChangeText={(parkReason) => change({ parkReason })}
             placeholder={gt`Why is this paused? (optional)`}
             accessibilityLabel={gt`Park reason`}
             className="min-h-11 rounded-xl px-3 py-2 text-sm"
@@ -521,26 +542,28 @@ function TaskboardDetailContent(props: {
               tone="text"
               size="compact"
               label={gt`Cancel`}
-              onPress={() => setParkFormOpen(false)}
+              onPress={() => change({ form: null })}
             />
           </View>
-        </View>
+        </TaskboardCard>
       ) : null}
 
       {/* Close / Archive inline form */}
-      {closeFormOpen && permissions.canParkAndClose ? (
-        <View
-          testID="taskboard-close-form"
-          className="gap-2.5 rounded-xl border border-border bg-card p-3.5"
-        >
+      {form === "close" && permissions.canParkAndClose ? (
+        <TaskboardCard testID="taskboard-close-form" tone="strong" className="gap-2.5">
           <Text className="text-sm font-t3-semibold text-foreground">
             {gt`Close & archive task`}
           </Text>
+          {phone && permissions.isPeerTarget ? (
+            <Text className="text-sm text-foreground-muted">
+              {gt`A task on a linked machine needs a sentence before it can be marked done.`}
+            </Text>
+          ) : null}
           <TextInput
             testID="taskboard-close-summary-input"
             multiline
             value={closeSummary}
-            onChangeText={setCloseSummary}
+            onChangeText={(closeSummary) => change({ closeSummary })}
             placeholder={gt`Summary of what was completed (required)`}
             accessibilityLabel={gt`Completion summary`}
             textAlignVertical="top"
@@ -549,7 +572,7 @@ function TaskboardDetailContent(props: {
           <TextInput
             testID="taskboard-close-pr-input"
             value={closePrUrl}
-            onChangeText={setClosePrUrl}
+            onChangeText={(closePrUrl) => change({ closePrUrl })}
             placeholder={gt`PR URL (optional)`}
             accessibilityLabel={gt`PR URL`}
             autoCapitalize="none"
@@ -558,7 +581,7 @@ function TaskboardDetailContent(props: {
           <TextInput
             testID="taskboard-close-sha-input"
             value={closeCommit}
-            onChangeText={setCloseCommit}
+            onChangeText={(closeCommit) => change({ closeCommit })}
             placeholder={gt`Commit SHA (optional)`}
             accessibilityLabel={gt`Commit SHA`}
             autoCapitalize="none"
@@ -579,10 +602,10 @@ function TaskboardDetailContent(props: {
               tone="text"
               size="compact"
               label={gt`Cancel`}
-              onPress={() => setCloseFormOpen(false)}
+              onPress={() => change({ form: null })}
             />
           </View>
-        </View>
+        </TaskboardCard>
       ) : null}
     </>
   );
@@ -600,7 +623,7 @@ function TaskboardDetailContent(props: {
             submitBehavior="blurAndSubmit"
             returnKeyType="done"
             value={effectiveNextStep}
-            onChangeText={setNextStepDraft}
+            onChangeText={(nextStep) => change({ nextStep })}
             placeholder={gt`What should happen next?`}
             accessibilityLabel={gt`Next step`}
             className="min-h-11 rounded-xl px-3 py-2 text-sm"
@@ -616,7 +639,7 @@ function TaskboardDetailContent(props: {
           <TextInput
             testID="taskboard-detail-repo-input"
             value={effectiveRepo}
-            onChangeText={setRepoDraft}
+            onChangeText={(repo) => change({ repo })}
             placeholder={gt`Repository tag (optional)`}
             accessibilityLabel={gt`Repository`}
             autoCapitalize="none"
@@ -635,12 +658,16 @@ function TaskboardDetailContent(props: {
           <View className="gap-1.5">
             {links.map((link) => (
               <Pressable
+                hitSlop={3}
                 key={`${link.kind}:${link.direction}:${link.taskId}`}
                 testID={`taskboard-detail-link-${link.taskId}`}
                 accessibilityRole="button"
                 disabled={!props.onOpenTask}
                 onPress={() => props.onOpenTask?.(link.taskId)}
-                className="flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-screen px-3 py-2 active:opacity-75"
+                className={cn(
+                  "flex-row items-center justify-between gap-2 rounded-xl bg-screen px-3 py-2 active:opacity-75",
+                  phone ? "min-h-12" : "border border-border-subtle",
+                )}
               >
                 <View className="min-w-0 flex-1 flex-row items-center gap-2">
                   <View className="rounded-md bg-subtle px-1.5 py-0.5">
@@ -670,6 +697,7 @@ function TaskboardDetailContent(props: {
       <View className="gap-1.5">
         {longBackground ? (
           <Pressable
+            hitSlop={5}
             testID="taskboard-detail-toggle-background"
             accessibilityRole="button"
             accessibilityLabel={showBackground ? gt`Collapse description` : gt`Expand description`}
@@ -691,7 +719,7 @@ function TaskboardDetailContent(props: {
             multiline
             scrollEnabled={false}
             value={effectiveDescription}
-            onChangeText={setDescriptionDraft}
+            onChangeText={(description) => change({ description })}
             placeholder={gt`Context, links, acceptance criteria…`}
             accessibilityLabel={gt`Background`}
             textAlignVertical="top"
@@ -720,13 +748,13 @@ function TaskboardDetailContent(props: {
           { value: "commit", label: gt`Record commit` },
         ]}
         selected={appendMode}
-        onSelect={(value) => setAppendMode(value)}
+        onSelect={(messageKind) => change({ messageKind })}
       />
       <TextInput
         testID="taskboard-append-message-input"
         multiline
         value={appendMessage}
-        onChangeText={setAppendMessage}
+        onChangeText={(message) => change({ message })}
         placeholder={
           appendMode === "commit"
             ? gt`What did this commit accomplish?`
@@ -740,7 +768,7 @@ function TaskboardDetailContent(props: {
         <TextInput
           testID="taskboard-append-sha-input"
           value={appendSha}
-          onChangeText={setAppendSha}
+          onChangeText={(messageSha) => change({ messageSha })}
           placeholder={gt`Commit SHA (optional)`}
           accessibilityLabel={gt`Commit SHA`}
           autoCapitalize="none"
@@ -813,7 +841,7 @@ function TaskboardDetailContent(props: {
         timeline={timeline}
         hasEvents={events.length > 0}
       >
-        <View className="gap-2 rounded-xl border border-border-subtle bg-card p-3.5">
+        <TaskboardCard className="gap-2">
           {!permissions.canDelete ? (
             <>
               <View testID="taskboard-delete-button">
@@ -868,7 +896,7 @@ function TaskboardDetailContent(props: {
               />
             </View>
           )}
-        </View>
+        </TaskboardCard>
       </TaskboardDetailScroll>
     </>
   );

@@ -1,5 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ThreadTokenAnalytics,
   ThreadTokenAggregateSummary,
@@ -7,9 +8,9 @@ import type {
   ThreadTokenModelBreakdown,
 } from "@t3tools/contracts/usage";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { formatCount, formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
+import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { msg, type Msg, useGT, useLocale, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -29,7 +30,6 @@ import {
   collectVisibleTurns,
   computeSummaryCacheHitRate,
   computeTurnBarShares,
-  formatRmbCost,
   isThreadTokenAnalyticsEmpty,
   resolveHeroContextCard,
   sortMobileAnalyticsNodes,
@@ -40,7 +40,15 @@ import {
   type ThreadTokenAnalyticsScope,
   type VisibleTurnRow,
 } from "./thread-token-analytics";
-import { PROVIDER_LABEL, usageProviderKind, useUsageMixColors } from "./usageProviders";
+import { ProviderIcon } from "../../components/ProviderIcon";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { CompactContext } from "../threads/phone/CompactContext";
+import {
+  PROVIDER_LABEL,
+  usageProviderDriver,
+  usageProviderKind,
+  useUsageMixColors,
+} from "./usageProviders";
 
 export type ThreadTokenAnalyticsParams = {
   readonly environmentId: string;
@@ -68,19 +76,20 @@ const TONE_TEXT_CLASS: Record<ContextUsageTone, string> = {
   error: "text-danger-foreground",
 };
 
-function providerDisplayName(driver: string): string {
-  const kind = usageProviderKind(driver);
-  return kind ? PROVIDER_LABEL[kind] : driver;
-}
+const useCardClass = () =>
+  useAndroidPhone()
+    ? "gap-3 rounded-[28px] bg-card p-5"
+    : "gap-3 rounded-xl border border-border-subtle bg-card p-4";
 
 function MetricTile(props: {
   readonly label: string;
   readonly value: string;
   readonly detail: string;
 }) {
+  const lines = useAndroidPhone() ? 2 : 1;
   return (
     <View className="flex-1 rounded-lg border border-border-subtle bg-screen px-3 py-2.5">
-      <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+      <Text className="text-xs text-foreground-muted" numberOfLines={lines}>
         {props.label}
       </Text>
       <Text
@@ -89,7 +98,7 @@ function MetricTile(props: {
       >
         {props.value}
       </Text>
-      <Text className="mt-0.5 text-[11px] tabular-nums text-foreground-muted" numberOfLines={1}>
+      <Text className="mt-0.5 text-[11px] tabular-nums text-foreground-muted" numberOfLines={lines}>
         {props.detail}
       </Text>
     </View>
@@ -101,7 +110,10 @@ function HeroContextCard(props: {
   readonly summary: ThreadTokenAggregateSummary;
   readonly hasFocusedNode: boolean;
   readonly locale: string | undefined;
+  /** What the user can do about the context, below how full it is. */
+  readonly action: ReactNode;
 }) {
+  const cardClass = useCardClass();
   const gt = useGT();
   const { hero, summary, locale } = props;
   const inputTotal = totalInputTokens(summary.totals);
@@ -119,10 +131,7 @@ function HeroContextCard(props: {
     : null;
 
   return (
-    <View
-      testID="thread-token-analytics-hero"
-      className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
-    >
+    <View testID="thread-token-analytics-hero" className={cardClass}>
       {hero ? (
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2">
@@ -166,6 +175,7 @@ function HeroContextCard(props: {
               {gt`Showing peak recorded context from turns.`}
             </Text>
           ) : null}
+          {props.action}
         </View>
       ) : null}
 
@@ -190,11 +200,11 @@ function HeroContextCard(props: {
           />
           <MetricTile
             label={gt`Est. cost`}
-            value={formatRmbCost(summary.costUsd, locale)}
+            value={formatUsd(summary.costUsd, locale)}
             detail={
               summary.cacheSavingsUsd > 0
-                ? gt`Saved ${{ amount: formatRmbCost(summary.cacheSavingsUsd, locale) }}`
-                : gt`Estimated in CNY`
+                ? gt`Saved ${{ amount: formatUsd(summary.cacheSavingsUsd, locale) }}`
+                : gt`Estimated in USD`
             }
           />
         </View>
@@ -207,15 +217,14 @@ function ModelBreakdownCard(props: {
   readonly models: ReadonlyArray<ThreadTokenModelBreakdown>;
   readonly locale: string | undefined;
 }) {
+  const cardClass = useCardClass();
   const gt = useGT();
+  const phone = useAndroidPhone();
   if (props.models.length === 0) return null;
   const maxTokens = Math.max(1, ...props.models.map((item) => item.totalTokens));
 
   return (
-    <View
-      testID="thread-token-analytics-models"
-      className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
-    >
+    <View testID="thread-token-analytics-models" className={cardClass}>
       <View className="flex-row items-center justify-between gap-2">
         <Text className="text-sm font-t3-semibold text-foreground">{gt`Models`}</Text>
         <Text className="text-xs tabular-nums text-foreground-muted">
@@ -225,6 +234,7 @@ function ModelBreakdownCard(props: {
       <View className="gap-3">
         {props.models.map((item) => {
           const shareRatio = Math.min(1, Math.max(0, item.totalTokens / maxTokens));
+          const kind = usageProviderKind(item.provider);
           const cacheHitRate = computeSummaryCacheHitRate({
             totals: item.totalTotals,
             cacheHitRate: item.cacheHitRate,
@@ -239,7 +249,7 @@ function ModelBreakdownCard(props: {
                   {item.model}
                 </Text>
                 <Text className="text-sm font-t3-semibold tabular-nums text-foreground">
-                  {formatRmbCost(item.costUsd, props.locale)}
+                  {formatUsd(item.costUsd, props.locale)}
                 </Text>
               </View>
               <View className="h-1.5 w-full overflow-hidden rounded-full bg-subtle">
@@ -249,8 +259,17 @@ function ModelBreakdownCard(props: {
                 />
               </View>
               <View className="flex-row items-center justify-between gap-2">
-                <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-                  {gt`${{ provider: providerDisplayName(item.provider) }} · ${{ turns: formatCount(item.turnCount, props.locale) }} turns · ${{ cache: formatPercent(cacheHitRate) }} cache`}
+                {phone ? (
+                  <ProviderIcon
+                    provider={kind ? usageProviderDriver(kind) : item.provider}
+                    size={16}
+                  />
+                ) : null}
+                <Text
+                  className="min-w-0 flex-1 text-xs text-foreground-muted"
+                  numberOfLines={phone ? 2 : 1}
+                >
+                  {gt`${{ provider: kind ? PROVIDER_LABEL[kind] : item.provider }} · ${{ turns: formatCount(item.turnCount, props.locale) }} turns · ${{ cache: formatPercent(cacheHitRate) }} cache`}
                 </Text>
                 <Text className="text-xs tabular-nums text-foreground-muted">
                   {formatTokens(item.totalTokens)}
@@ -271,21 +290,25 @@ function NodesBreakdownCard(props: {
   readonly onClearFilter: () => void;
   readonly locale: string | undefined;
 }) {
+  const cardClass = useCardClass();
+  const phone = useAndroidPhone();
   const gt = useGT();
   const resolve = useMessages();
 
   return (
-    <View
-      testID="thread-token-analytics-nodes"
-      className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
-    >
+    <View testID="thread-token-analytics-nodes" className={cardClass}>
       <View className="flex-row items-center justify-between gap-2">
         <Text className="text-sm font-t3-semibold text-foreground">{gt`Threads & subagents`}</Text>
         {props.focusedNodeId !== null ? (
           <Pressable
             accessibilityRole="button"
             onPress={props.onClearFilter}
-            className="rounded-md bg-subtle px-2 py-1 active:opacity-75"
+            hitSlop={phone ? 10 : undefined}
+            className={
+              phone
+                ? "min-h-8 justify-center rounded-full bg-subtle px-3 active:opacity-75"
+                : "rounded-md bg-subtle px-2 py-1 active:opacity-75"
+            }
           >
             <Text className="text-xs font-t3-medium text-foreground">{gt`Clear filter`}</Text>
           </Pressable>
@@ -306,8 +329,15 @@ function NodesBreakdownCard(props: {
               accessibilityState={{ selected }}
               onPress={() => props.onToggleNode(node.nodeId)}
               className={cn(
-                "flex-row items-center justify-between gap-3 rounded-lg border px-3 py-2.5 active:opacity-80",
-                selected ? "border-primary bg-subtle" : "border-border-subtle bg-screen",
+                "flex-row items-center justify-between gap-3 px-3 py-2.5 active:opacity-80",
+                phone ? "rounded-2xl" : "rounded-lg border",
+                phone
+                  ? selected
+                    ? "bg-subtle-strong"
+                    : "bg-subtle"
+                  : selected
+                    ? "border-primary bg-subtle"
+                    : "border-border-subtle bg-screen",
               )}
             >
               <View className="min-w-0 flex-1 gap-0.5">
@@ -322,7 +352,7 @@ function NodesBreakdownCard(props: {
               </View>
               <View className="items-end">
                 <Text className="text-sm font-t3-semibold tabular-nums text-foreground">
-                  {formatRmbCost(node.costUsd, props.locale)}
+                  {formatUsd(node.costUsd, props.locale)}
                 </Text>
                 <Text className="text-xs tabular-nums text-foreground-muted">
                   {formatTokens(node.totalTokens)}
@@ -343,6 +373,7 @@ function TurnBreakdownCard(props: {
   readonly showNodeTitles: boolean;
   readonly locale: string | undefined;
 }) {
+  const cardClass = useCardClass();
   const gt = useGT();
   const resolve = useMessages();
   const mixColors = useUsageMixColors();
@@ -356,10 +387,7 @@ function TurnBreakdownCard(props: {
   const hasMoreTurns = props.turns.length > INITIAL_VISIBLE_TURNS;
 
   return (
-    <View
-      testID="thread-token-analytics-turns"
-      className="gap-3 rounded-xl border border-border-subtle bg-card p-4"
-    >
+    <View testID="thread-token-analytics-turns" className={cardClass}>
       <View className="flex-row items-center justify-between gap-2">
         <Text className="text-sm font-t3-semibold text-foreground">{gt`Turns`}</Text>
         <Text className="text-xs tabular-nums text-foreground-muted">
@@ -370,7 +398,9 @@ function TurnBreakdownCard(props: {
       <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
         <View className="flex-row items-center gap-1.5">
           <View className="h-2 w-2 rounded-full" style={{ backgroundColor: mixColors.input }} />
-          <Text className="text-[11px] text-foreground-muted">{gt`Input`}</Text>
+          <Text className="text-[11px] text-foreground-muted">{gt({
+            context: "input tokens",
+          })`Input`}</Text>
         </View>
         <View className="flex-row items-center gap-1.5">
           <View className="h-2 w-2 rounded-full" style={{ backgroundColor: mixColors.cacheRead }} />
@@ -385,7 +415,9 @@ function TurnBreakdownCard(props: {
         </View>
         <View className="flex-row items-center gap-1.5">
           <View className="h-2 w-2 rounded-full" style={{ backgroundColor: mixColors.output }} />
-          <Text className="text-[11px] text-foreground-muted">{gt`Output`}</Text>
+          <Text className="text-[11px] text-foreground-muted">{gt({
+            context: "output tokens",
+          })`Output`}</Text>
         </View>
       </View>
 
@@ -422,7 +454,7 @@ function TurnBreakdownCard(props: {
                     {formatTokens(turn.totalTokens)}
                   </Text>
                   <Text className="text-xs font-t3-semibold tabular-nums text-foreground">
-                    {formatRmbCost(turn.costUsd, props.locale)}
+                    {formatUsd(turn.costUsd, props.locale)}
                   </Text>
                 </View>
               </View>
@@ -498,6 +530,7 @@ function TurnBreakdownCard(props: {
 }
 
 function AnalyticsContentBody(props: {
+  readonly threadRef: ScopedThreadRef;
   readonly data: OrchestrationV2ThreadTokenAnalytics;
   readonly scope: ThreadTokenAnalyticsScope;
   readonly onSelectScope: (scope: ThreadTokenAnalyticsScope) => void;
@@ -510,6 +543,7 @@ function AnalyticsContentBody(props: {
   readonly locale: string | undefined;
 }) {
   const resolve = useMessages();
+  const phone = useAndroidPhone();
   const { data } = props;
   const hasSubagents = data.summary.subagentCount > 0;
   const effectiveScope: ThreadTokenAnalyticsScope = hasSubagents ? props.scope : "all";
@@ -581,6 +615,11 @@ function AnalyticsContentBody(props: {
         summary={summaryForCards}
         hasFocusedNode={effectiveFocusedNodeId !== null}
         locale={props.locale}
+        action={
+          phone && effectiveFocusedNodeId === null && effectiveScope !== "subagents" ? (
+            <CompactContext threadRef={props.threadRef} />
+          ) : null
+        }
       />
 
       <ModelBreakdownCard models={sortedModels} locale={props.locale} />
@@ -684,6 +723,7 @@ export function ThreadTokenAnalyticsScreen({
                 </View>
               ) : (
                 <AnalyticsContentBody
+                  threadRef={{ environmentId, threadId }}
                   data={query.data}
                   scope={scope}
                   onSelectScope={setScope}

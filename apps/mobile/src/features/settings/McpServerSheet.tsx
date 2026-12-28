@@ -49,6 +49,7 @@ import { type SheetFormHandle, SheetFormScrollView } from "../../components/ui/S
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { ArgumentsSection } from "./ArgumentsSection";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { toolCommands, useAllToolsEnvironments } from "./tools";
 
 type FormSection = ReturnType<typeof draftProblemSection> | "environments";
@@ -66,6 +67,7 @@ export function McpServerSheet(props: {
   readonly onAdded: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => void;
   readonly onClose: () => void;
 }) {
+  const phone = useAndroidPhone();
   const gt = useGT();
   const m = useMessages();
   const { mode, environmentIds } = props.form;
@@ -297,7 +299,7 @@ export function McpServerSheet(props: {
             }}
           >
             <ListSection
-              title={gt`Environments`}
+              title={phone ? gt`Machines` : gt`Environments`}
               separated
               problem={environmentProblem}
               {...(fixedNote === null ? {} : { footer: m(fixedNote) })}

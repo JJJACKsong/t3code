@@ -1,6 +1,6 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { issueDisplayKey } from "@t3tools/client-runtime/issue-presentation";
-import { useGT, plural, part } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 
@@ -35,7 +35,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
     : props.sidebar
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
-  const status = issueStatus(item.state);
+  const status = issueStatus(item.state, useMessages());
   return (
     <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
       <Pressable

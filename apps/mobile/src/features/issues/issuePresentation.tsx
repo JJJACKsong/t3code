@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import { issueStateName, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -20,13 +20,16 @@ import { issueTarget, type IssueParams } from "./issueParams";
 
 // Open and completed wear the pull request colors for open and merged; closed any other way
 // than completed is grey, because work that stopped must not look like work that finished.
-export function issueStatus(state: IssueState): {
+export function issueStatus(
+  state: IssueState,
+  resolve: MessageResolver,
+): {
   readonly label: string;
   readonly icon: AppSymbolName;
   readonly tint: string;
   readonly text: string;
 } {
-  const label = state.name;
+  const label = issueStateName(state.name, resolve);
   if (state.category === "open")
     return {
       label,

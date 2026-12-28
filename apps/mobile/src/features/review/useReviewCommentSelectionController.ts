@@ -48,11 +48,14 @@ export function useReviewCommentSelectionController(input: {
   >;
   readonly selectionMode?: "diff" | "file";
   readonly onQuoted?: () => void;
+  /** A range that ends on the line it began on is that line. */
+  readonly oneLineRanges?: boolean;
 }) {
   const {
     environmentId,
     nativeReviewDiffData,
     onQuoted,
+    oneLineRanges = false,
     selectedSection,
     selectionMode = "diff",
     threadId,
@@ -61,6 +64,7 @@ export function useReviewCommentSelectionController(input: {
   const messages = useMessages();
   const navigation = useNavigation();
   const [sheetId] = useState(nextReviewSheetId);
+  const [picking, setPicking] = useState(false);
   // Scoping the selection to this sheet, thread, section and diff drops it when the sheet
   // reopens, either changes, or a section comes back with different lines.
   const scope = reviewCommentSelectionScope(
@@ -76,7 +80,9 @@ export function useReviewCommentSelectionController(input: {
   const { target: activeCommentTarget, pending: pendingRange } = useReviewCommentSelection(scope);
   const hasActiveTarget =
     activeCommentTarget !== null &&
-    (selectionMode === "file" || activeCommentTarget.startIndex !== activeCommentTarget.endIndex);
+    (selectionMode === "file" ||
+      activeCommentTarget.startIndex !== activeCommentTarget.endIndex ||
+      (oneLineRanges && pendingRange !== null));
 
   const openReviewCommentSheet = () => {
     if (!environmentId || !threadId) {
@@ -152,7 +158,14 @@ export function useReviewCommentSelectionController(input: {
           onOpenComment: null,
           onQuote: null,
         }
-      : null;
+      : picking
+        ? {
+            title: gt`Tap the first line`,
+            subtitle: null,
+            onOpenComment: null,
+            onQuote: null,
+          }
+        : null;
 
   const pressLine = (rowId: string | undefined, gesture: "tap" | "longPress" | undefined) => {
     if (!selectedSection || scope === null || !rowId) {
@@ -198,7 +211,8 @@ export function useReviewCommentSelectionController(input: {
       return;
     }
 
-    if (gesture === "longPress") {
+    if (gesture === "longPress" || picking) {
+      setPicking(false);
       startReviewCommentRange(scope, {
         sectionId: selectedSection.id,
         sectionTitle: selectedSection.title,
@@ -243,6 +257,10 @@ export function useReviewCommentSelectionController(input: {
     selectionAction,
     pressLine,
     onPressLine,
-    clearSelection: clearReviewCommentTarget,
+    startPicking: () => setPicking(true),
+    clearSelection: () => {
+      setPicking(false);
+      clearReviewCommentTarget();
+    },
   };
 }

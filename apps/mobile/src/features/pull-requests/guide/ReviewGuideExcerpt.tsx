@@ -66,6 +66,7 @@ export function ReviewGuideExcerpt({
       ) : null}
       <View className="overflow-hidden rounded-lg border border-border-subtle">
         <Pressable
+          hitSlop={5}
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ path: excerpt.path }} at line ${{ line: excerpt.start }} in full diff`}
           onPress={onOpen}

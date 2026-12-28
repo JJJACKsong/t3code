@@ -1,3 +1,5 @@
+import { useAndroidPhone } from "../layout/useAndroidPhone";
+import { ListRows } from "../../components/ui/ListSection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
@@ -227,6 +229,7 @@ function PairingForm({
     }
   };
 
+  const addLabel = gt`Add environment`;
   const signIn = showSignIn ? (
     <View className="gap-2">
       <Button
@@ -244,12 +247,12 @@ function PairingForm({
 
   return (
     <SettingsScreen
-      title={linked ? gt`Connect to ${{ environment: linked.label }}` : gt`Add environment`}
+      title={linked ? gt`Connect to ${{ environment: linked.label }}` : addLabel}
       actions={[
         {
           accessibilityLabel: connecting
             ? gt({ context: "connection status" })`Connecting`
-            : gt`Add environment`,
+            : addLabel,
           loading: connecting,
           icon: "checkmark",
           tintColor: headerIconColor,
@@ -286,10 +289,9 @@ function PairingForm({
             <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
               {gt`Or enter the address and code`}
             </Text>
-            <View
-              collapsable={false}
-              className={cn(
-                "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
+            <ListRows
+              card={cn(
+                "rounded-[26px] border-continuous border bg-grouped-card",
                 pairingConnectionError ? "border-danger-foreground" : "border-transparent",
               )}
             >
@@ -300,8 +302,8 @@ function PairingForm({
                 value={hostInput}
                 onChangeText={handleHostChange}
               />
-              <View className="ml-4 border-t border-border-subtle" />
               <PairingInputRow
+                separated
                 label={gt({ context: "pairing code field" })`Code`}
                 placeholder={gt`Pairing code`}
                 returnKeyType="go"
@@ -311,7 +313,7 @@ function PairingForm({
                   if (!connectDisabled) void handleSubmit();
                 }}
               />
-            </View>
+            </ListRows>
             <Text
               accessibilityLiveRegion="polite"
               className={cn(
@@ -466,12 +468,21 @@ function T3ConnectSection() {
 
 function PairingInputRow({
   label,
+  separated = false,
   ...inputProps
 }: Omit<AppTextInputProps, "accessibilityLabel" | "className"> & {
   readonly label: string;
+  readonly separated?: boolean;
 }) {
+  const phone = useAndroidPhone();
   return (
-    <View collapsable={false} className="min-h-[48px] flex-row items-center gap-3 px-4">
+    <View
+      collapsable={false}
+      className={cn("min-h-[48px] flex-row items-center gap-3 px-4", phone && "min-h-16")}
+    >
+      {separated && !phone ? (
+        <View className="absolute top-0 right-0 left-4 border-t border-border-subtle" />
+      ) : null}
       <Text
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"

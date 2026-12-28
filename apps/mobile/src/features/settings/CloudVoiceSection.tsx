@@ -2,7 +2,7 @@ import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import { setCloudSpeechKey } from "@t3tools/client-runtime/voice-input";
-import { OpenRouterSignIn } from "./OpenRouterSignIn";
+import { createCloudVoiceSignInGuard, OpenRouterSignIn } from "./OpenRouterSignIn";
 import { VoiceStatusRow } from "./VoiceModelSection";
 import { CatalogPicker } from "./CatalogPicker";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
@@ -28,7 +28,7 @@ import {
 } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ScrollView, TextInput, View } from "react-native";
 import { Sheet } from "../../components/ui/Sheet";
 import * as Dialog from "../../components/ui/Dialog";
@@ -180,6 +180,17 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
         ? draft.trim()
         : undefined;
   const [saving, setSaving] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [signInGuard] = useState(createCloudVoiceSignInGuard);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates pending sign-in callbacks when the sheet unmounts
+  useEffect(() => {
+    signInGuard.reopen();
+    return () => signInGuard.close();
+  }, [signInGuard]);
+  const requestClose = () => {
+    signInGuard.close();
+    setClosing(true);
+  };
   const activeModel = active?.provider === "openrouter" ? active.model : undefined;
   // The model is chosen on this page once OpenRouter is set up; it starts at the default.
   const routedModel = activeModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL;
@@ -194,6 +205,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     }
   };
   const edit = (provider: CloudSpeechProvider, enable: boolean) => {
+    signInGuard.invalidate();
     const stored = environment.serverConfig?.settings.cloudSpeechCredentials?.[provider];
     const ref =
       isSecretReference(stored) && sources.some((candidate) => candidate.id === stored.provider)
@@ -204,6 +216,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     setEditing({ provider, enable });
   };
   const reset = () => {
+    signInGuard.invalidate();
     setDraft("");
     setEditing(null);
   };
@@ -212,7 +225,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     value: SettingsSecretValue | null,
     chosen?: CloudSpeechModelId,
   ) => {
-    if (!connection || !canManage || saving) return;
+    if (!connection || !canManage || saving || closing) return;
     const commit =
       value !== null && (editing?.enable || (chosen !== undefined && chosen !== activeModel))
         ? pendingCloudVoiceChoice(id, provider, chosen)
@@ -231,7 +244,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     setSaving(false);
     if (commit) enable(commit);
     reload();
-    onClose();
+    requestClose();
   };
   const catalog = AsyncResult.isSuccess(models) ? (models.value?.models ?? null) : null;
   const content = (() => {
@@ -351,11 +364,11 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     const routedReady =
       (draft.trim() ? credential !== undefined : Boolean(key)) && (!isActive || keyChanged);
     const saveRouted = () => {
-      if (!routedReady) return;
+      if (!routedReady || closing) return;
       if (credential !== undefined && keyChanged)
         return void changeKey(provider, credential, routedModel);
       if (!isActive) enable(() => chooseVoiceDestination(id, provider, routedModel));
-      onClose();
+      requestClose();
     };
     const submit = () => {
       if (routed) saveRouted();
@@ -379,12 +392,21 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
             <View className="gap-3 px-4 py-3">
               {routed && connection && (
                 <OpenRouterSignIn
+                  key={`${id}:${provider}:${editing.enable ? "enable" : "manage"}`}
                   prepared={connection}
+                  onSignInStart={() =>
+                    signInGuard.begin(
+                      editing.enable
+                        ? pendingCloudVoiceChoice(id, "openrouter", routedModel)
+                        : null,
+                    )
+                  }
                   onSignedIn={() => {
+                    const result = signInGuard.consume();
+                    if (!result.valid) return;
                     reload();
-                    if (editing.enable)
-                      enable(pendingCloudVoiceChoice(id, "openrouter", routedModel));
-                    onClose();
+                    if (result.commit) enable(result.commit);
+                    requestClose();
                   }}
                 />
               )}
@@ -496,7 +518,9 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
   return (
     <Sheet
       title={editing ? CLOUD_SPEECH_LABELS[editing.provider] : gt`Cloud providers`}
+      open={!closing}
       onClose={onClose}
+      onCloseRequest={requestClose}
       dismissDisabled={saving}
     >
       <ScrollView

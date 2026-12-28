@@ -6,6 +6,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ChipRow } from "../../components/phone/ChipRow";
+import { PhoneChip } from "../../components/phone/PhoneChip";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { cn } from "../../lib/cn";
 import { basename } from "./filePath";
@@ -49,6 +52,7 @@ export function WorkspaceFileEditor(props: {
   readonly onExitEdit: () => void;
 }) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const resolve = useMessages();
   const locale = useLocale();
   const insets = useSafeAreaInsets();
@@ -78,7 +82,13 @@ export function WorkspaceFileEditor(props: {
       className="flex-1 bg-screen"
       style={{ paddingTop: topInset }}
     >
-      <View className="flex-row items-center justify-between gap-2 border-b border-border-subtle bg-card px-3.5 py-2.5">
+      <View
+        className={
+          phone
+            ? "flex-row flex-wrap items-center justify-between gap-2 px-4 pb-2"
+            : "flex-row items-center justify-between gap-2 border-b border-border-subtle bg-card px-3.5 py-2.5"
+        }
+      >
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
           <Text
             testID="file-editor-filename"
@@ -103,20 +113,37 @@ export function WorkspaceFileEditor(props: {
         </View>
 
         <View className="flex-row items-center gap-2">
-          <Pressable
-            testID="file-editor-exit-button"
-            accessibilityRole="button"
-            disabled={props.isSaving}
-            onPress={props.onExitEdit}
-            className={cn(
-              "rounded-lg border border-border px-2.5 py-1.5 active:opacity-75",
-              props.isSaving && "opacity-50",
-            )}
-          >
-            <Text className="text-xs font-t3-medium text-foreground-secondary">{gt`Done`}</Text>
-          </Pressable>
+          {phone ? (
+            <Button
+              tone="text"
+              size="compact"
+              label={gt`Done`}
+              disabled={props.isSaving}
+              onPress={props.onExitEdit}
+            />
+          ) : (
+            <Pressable
+              testID="file-editor-exit-button"
+              accessibilityRole="button"
+              disabled={props.isSaving}
+              onPress={props.onExitEdit}
+              className={cn(
+                "rounded-lg border border-border px-2.5 py-1.5 active:opacity-75",
+                props.isSaving && "opacity-50",
+              )}
+            >
+              <Text className="text-xs font-t3-medium text-foreground-secondary">{gt`Done`}</Text>
+            </Pressable>
+          )}
 
-          {props.isMarkdown ? (
+          {props.isMarkdown && phone ? (
+            <Button
+              tone="secondary"
+              size="compact"
+              label={props.previewMode ? gt`Edit` : gt`Preview`}
+              onPress={props.onTogglePreview}
+            />
+          ) : props.isMarkdown ? (
             <Pressable
               testID="file-editor-preview-toggle"
               accessibilityRole="button"
@@ -176,13 +203,26 @@ export function WorkspaceFileEditor(props: {
               placeholder={gt`Start writing...`}
               className={cn(
                 "flex-1 rounded-xl border border-border-subtle bg-card px-3.5 py-3 text-foreground",
+                phone && "rounded-[22px] border-0 px-4",
                 props.isMarkdown ? "text-[15px] leading-6" : "text-[13px] leading-5",
               )}
               style={props.isMarkdown ? undefined : { fontFamily: monospaceFont }}
             />
           </View>
 
-          {props.isMarkdown ? (
+          {props.isMarkdown && phone ? (
+            <ChipRow>
+              {MARKDOWN_TOOLBAR_ITEMS.map((item) => (
+                <PhoneChip
+                  key={item.id}
+                  label={resolve(item.label)}
+                  accessibilityLabel={resolve(item.accessibilityLabel)}
+                  disabled={props.isSaving}
+                  onPress={() => handleMarkdownToolbarPress(item.id)}
+                />
+              ))}
+            </ChipRow>
+          ) : props.isMarkdown ? (
             <View
               testID="file-editor-markdown-toolbar"
               className="border-t border-border-subtle bg-card py-2"
@@ -214,7 +254,10 @@ export function WorkspaceFileEditor(props: {
 
           <View
             testID="file-editor-stats-bar"
-            className="flex-row items-center justify-between border-t border-border-subtle bg-card px-4 py-2"
+            className={cn(
+              "flex-row items-center justify-between px-4 py-2",
+              !phone && "border-t border-border-subtle bg-card",
+            )}
             style={{ paddingBottom: Math.max(insets.bottom, 8) }}
           >
             <Text className="text-xs tabular-nums text-foreground-muted">

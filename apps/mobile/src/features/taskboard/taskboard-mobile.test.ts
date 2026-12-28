@@ -21,14 +21,19 @@ import {
   canTransitionTaskStatus,
   computeActiveRepoCounts,
   filterAndSortDoneTasks,
+  markDoneInput,
+  mergeTaskboards,
   reconcileTaskboardManualRefresh,
   resolveMobileTaskLiveState,
   resolveMobileTaskRowInteraction,
   resolveMobileTaskRowSummary,
   resolveMobileTaskboardPermissions,
   selectVisibleDirectEnvironments,
+  startedTask,
   stepTaskboardEnvironmentOption,
+  taskboardAnswered,
   taskboardEnvironmentOptionKey,
+  undoMarkDone,
 } from "./taskboard-mobile";
 
 const mockResolve = ((raw, vars) => {
@@ -66,6 +71,22 @@ function makeTask(overrides: Partial<TaskboardTask> = {}): TaskboardTask {
 }
 
 describe("taskboard-mobile pure logic", () => {
+  it("finds what was begun for a task by its machine and number", () => {
+    const mac = EnvironmentId.make("mac");
+    const task = { environmentId: mac, id: 7, title: "#7 Water plants" };
+    const project = { environmentId: mac, projectId: ProjectId.make("home"), createdAt: "" };
+    const drafts = {
+      "new-task:other": { project: { ...project, task: { ...task, id: 8 } } },
+      "new-task:asked": { project: { ...project, task } },
+    };
+    expect(startedTask(task, drafts, [])).toMatchObject({
+      kind: "draft",
+      draftId: "new-task:asked",
+    });
+    const mini = { ...task, environmentId: EnvironmentId.make("mini") };
+    expect(startedTask(mini, drafts, [])).toBeNull();
+  });
+
   it("filters, searches, and sorts done tasks", () => {
     const tasks = [
       makeTask({ id: 3, status: "todo", repo: "web", sortOrder: 200, title: "Web polish" }),
@@ -560,6 +581,11 @@ describe("taskboard-mobile pure logic", () => {
       resolveMobileTaskRowInteraction(staleTask, { canLaunch: true, isReadOnly: false }),
     ).toEqual({ rowAction: "detail", trailingAction: "details" });
 
+    // The thread was deleted, so there is only the task left to look at.
+    expect(
+      resolveMobileTaskRowInteraction(approvalTask, { canLaunch: true, isReadOnly: false }, true),
+    ).toEqual({ rowAction: "detail", trailingAction: "details" });
+
     // Environment swipe stepping wraps cleanly
     const envOptions = mergeTaskboardEnvironmentOptions({
       directEnvironments: [
@@ -571,5 +597,121 @@ describe("taskboard-mobile pure logic", () => {
     const firstKey = taskboardEnvironmentOptionKey(envOptions[0]!);
     expect(stepTaskboardEnvironmentOption(envOptions, firstKey, 1)?.environmentId).toBe("env-2");
     expect(stepTaskboardEnvironmentOption(envOptions, firstKey, -1)?.environmentId).toBe("env-2");
+  });
+
+  it("shows the boards of several machines as one and keeps tasks with the same number apart", () => {
+    const [mac, mini] = mergeTaskboardEnvironmentOptions({
+      directEnvironments: [
+        { environmentId: EnvironmentId.make("mac"), label: "Mac" },
+        { environmentId: EnvironmentId.make("mini"), label: "Mini" },
+      ],
+      peerHosts: [],
+    });
+    const threadId = ThreadId.make("thread-1");
+    const waiting = {
+      id: threadId,
+      environmentId: EnvironmentId.make("mini"),
+      runtime: { status: "waiting", activeRunId: "run-1" },
+      latestRun: null,
+      hasPendingApprovals: true,
+      hasPendingUserInput: false,
+    } as unknown as EnvironmentThreadShell;
+    const merge = (repoFilter: string, searchQuery: string) =>
+      mergeTaskboards(
+        [
+          {
+            board: mac!,
+            tasks: [
+              makeTask({ id: 1, status: "todo", repo: "web" }),
+              makeTask({ id: 2, status: "done", closedAt: "2026-12-10T03:00:00.000Z" }),
+              makeTask({ id: 3, status: "parked" }),
+            ],
+          },
+          {
+            board: mini!,
+            tasks: [
+              makeTask({ id: 1, status: "doing", currentThreadId: threadId }),
+              makeTask({ id: 2, status: "done", closedAt: "2026-12-10T05:00:00.000Z" }),
+            ],
+          },
+        ],
+        {
+          repoFilter,
+          searchQuery,
+          nowMs: Date.parse("2026-12-11T00:00:00.000Z"),
+          threads: indexTaskThreads([waiting]),
+          resolve: mockResolve,
+        },
+      );
+    const keys = (sections: ReturnType<typeof mergeTaskboards>) =>
+      Object.fromEntries(
+        Object.entries(sections).map(([name, rows]) => [name, rows.map(({ key }) => key)]),
+      );
+    expect(keys(merge("", ""))).toEqual({
+      attention: ["mini:1"],
+      doing: [],
+      todo: ["mac:1"],
+      parked: ["mac:3"],
+      done: ["mini:2", "mac:2"],
+    });
+    expect(keys(merge("web", ""))).toEqual({
+      attention: [],
+      doing: [],
+      todo: ["mac:1"],
+      parked: [],
+      done: [],
+    });
+  });
+
+  it("closes a task without losing what it held, and puts it back", () => {
+    const task = makeTask({
+      status: "parked",
+      parkReason: "Waits for the parts",
+      closeSummary: "Shipped the first half",
+      prUrl: "https://example.com/pull/1",
+      closeCommit: "abc1234",
+      closedThreadId: "thread-0",
+      currentThreadId: " thread-1 ",
+    });
+    expect(markDoneInput(task, "Marked done")).toEqual({
+      id: 1,
+      summary: "Shipped the first half",
+      prUrl: "https://example.com/pull/1",
+      commitSha: "abc1234",
+      threadId: "thread-1",
+      threadTitle: "",
+      expectedCurrentThreadId: "thread-1",
+    });
+    expect(markDoneInput(makeTask(), "Marked done")).not.toHaveProperty("expectedCurrentThreadId");
+    expect(undoMarkDone(task)).toEqual({
+      id: 1,
+      status: "parked",
+      parkReason: "Waits for the parts",
+      closeSummary: "Shipped the first half",
+      prUrl: "https://example.com/pull/1",
+      closeCommit: "abc1234",
+      closedThreadId: "thread-0",
+    });
+  });
+
+  it("ends a pull once a board has news, though a live one never stops waiting", () => {
+    const snapshot: TaskboardSnapshot = {
+      tasks: [],
+      revision: 1,
+      counts: { todo: 0, doing: 0, parked: 0, done: 0, active: 0, all: 0 },
+      repos: [],
+    };
+    const before = AsyncResult.success<TaskboardSnapshot, unknown>(snapshot, { waiting: true });
+    expect(taskboardAnswered(before, before)).toBe(false);
+    expect(
+      taskboardAnswered(
+        before,
+        AsyncResult.success(snapshot, { waiting: true, timestamp: before.timestamp }),
+      ),
+    ).toBe(false);
+    expect(taskboardAnswered(before, AsyncResult.success({ ...snapshot }, { waiting: true }))).toBe(
+      true,
+    );
+    expect(taskboardAnswered(before, AsyncResult.fail("away"))).toBe(true);
   });
 });

@@ -288,6 +288,9 @@ interface ThreadSwipeableProps {
 
 const COLLAPSED_ROW_STYLE = { height: 0, overflow: "hidden" } as const;
 
+const DISMISS_SLIDE_MS = 220;
+const DISMISS_COLLAPSE_MS = 180;
+
 export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const m = useMessages();
   const swipeableRef = useRef<SwipeableMethods | null>(null);
@@ -386,42 +389,25 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   }, [actionsFor, props.dormant, restoreRow]);
 
   const dismiss = useCallback(
-    (translation: SharedValue<number>, id: number) => {
+    (translation: SharedValue<number>) => {
       "worklet";
       if (dismissing.value) return;
       dismissing.set(true);
       const timing = {
-        duration: 220,
+        duration: DISMISS_SLIDE_MS,
         easing: Easing.out(Easing.cubic),
         reduceMotion: ReduceMotion.System,
       };
       actionOpacity.set(withTiming(0, timing));
       translation.set(
         withTiming(Math.min(translation.value, -rowWidth.value), timing, (finished) => {
-          if (!finished) return;
-          // LegendList re-measures rows only on React commits, so a UI-thread height animation
-          // reaches it in late jumps. Collapse through React and let its transition move rows.
-          if (listAnimatesLayout) {
-            runOnJS(collapseInList)(id);
-            return;
+          if (finished && !listAnimatesLayout) {
+            collapse.set(withTiming(1, { ...timing, duration: DISMISS_COLLAPSE_MS }));
           }
-          collapse.set(
-            withTiming(1, { ...timing, duration: 180 }, (collapsed) => {
-              if (collapsed) runOnJS(finishDismiss)(id);
-            }),
-          );
         }),
       );
     },
-    [
-      actionOpacity,
-      collapse,
-      collapseInList,
-      dismissing,
-      finishDismiss,
-      listAnimatesLayout,
-      rowWidth,
-    ],
+    [actionOpacity, collapse, dismissing, listAnimatesLayout, rowWidth],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this row's animated dismissal in the module-level thread dismissal registry
   useLayoutEffect(
@@ -436,7 +422,12 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             });
             setIsDismissing(true);
             if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current);
-            runOnUI(dismiss)(activeTranslationRef.current ?? fallbackTranslation, id);
+            runOnUI(dismiss)(activeTranslationRef.current ?? fallbackTranslation);
+            // The thread is acted on once the row is gone. A timer, as an animation cut short by a
+            // covered page never reports its end. LegendList re-measures rows only on React commits,
+            // so there the row collapses through React and the list's transition moves the rest.
+            if (listAnimatesLayout) setTimeout(() => collapseInList(id), DISMISS_SLIDE_MS);
+            else setTimeout(() => finishDismiss(id), DISMISS_SLIDE_MS + DISMISS_COLLAPSE_MS);
             const dismissal = {
               finished,
               restore: () => {
@@ -446,7 +437,17 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             dismissalRef.current = dismissal;
             return dismissal;
           }),
-    [dismiss, fallbackTranslation, onSwipeableClose, props.dormant, props.threadKey, restoreRow],
+    [
+      collapseInList,
+      dismiss,
+      fallbackTranslation,
+      finishDismiss,
+      listAnimatesLayout,
+      onSwipeableClose,
+      props.dormant,
+      props.threadKey,
+      restoreRow,
+    ],
   );
   const dismissStyle = useAnimatedStyle(() => ({
     // Native prop updates omit undefined, leaving a collapsed height in place.

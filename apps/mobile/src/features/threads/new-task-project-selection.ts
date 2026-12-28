@@ -250,6 +250,8 @@ export function newTaskDestination(options: {
   readonly currentProject: ProjectRef | undefined;
   readonly filteredProject: ProjectRef | undefined;
   readonly lastProject: ProjectRef | undefined;
+  /** The one machine the user is looking at: work neither starts on another by itself nor moves there. */
+  readonly onlyOn?: EnvironmentId | null;
   /** Moves the pick off a machine that cannot run a thread. */
   readonly onReadyMachine: (project: EnvironmentProject) => EnvironmentProject;
 }) {
@@ -260,13 +262,17 @@ export function newTaskDestination(options: {
     );
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
+  const isElsewhere = (project: EnvironmentProject | undefined) =>
+    options.onlyOn != null && project?.environmentId !== options.onlyOn;
   const picked =
     options.useLastProject === false
       ? undefined
       : (find(options.currentProject) ??
         find(options.filteredProject) ??
-        (last?.archivedAt == null ? last : undefined));
-  const project = picked && options.onReadyMachine(picked);
+        (last?.archivedAt == null && !isElsewhere(last) ? last : undefined));
+  const project =
+    picked &&
+    (options.onlyOn != null && !isElsewhere(picked) ? picked : options.onReadyMachine(picked));
   return project
     ? {
         draft: {

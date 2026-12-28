@@ -6,9 +6,8 @@ import {
 } from "../lib/composerImages";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
+import { appendUnsentQuestionAttachments } from "./returned-files";
 import {
-  appendComposerDraftAttachments,
-  clearComposerDraft,
   getComposerDraftSnapshot,
   releaseUnusedComposerAttachmentFiles,
 } from "./use-composer-drafts";
@@ -63,32 +62,6 @@ export function resolveQuestionImagePreparations(key: string, threadKey: string 
   const pending = imagePreparations.get(key);
   imagePreparations.delete(key);
   for (const resolve of pending ?? []) resolve(threadKey);
-}
-
-export function appendUnsentQuestionAttachments(
-  threadKey: string,
-  attachments: Parameters<typeof appendComposerDraftAttachments>[1],
-  allOrNothing = false,
-): number {
-  const { text } = getComposerDraftSnapshot(threadKey);
-  // Chips go after the draft's text, never over a selection the user left in it.
-  return appendComposerDraftAttachments(threadKey, attachments, {
-    appendReference: true,
-    insertion: { text, start: text.length, end: text.length },
-    allOrNothing,
-  });
-}
-
-/**
- * Moves a question draft's attachments to the thread draft. When the thread draft has no room
- * for all of them it moves none and returns false: what it rejects would be deleted.
- */
-export function moveQuestionAttachmentsToThread(key: string, threadKey: string): boolean {
-  const { attachments } = getComposerDraftSnapshot(key);
-  if (attachments.length === 0) return true;
-  if (appendUnsentQuestionAttachments(threadKey, attachments, true) > 0) return false;
-  clearComposerDraft(key);
-  return true;
 }
 
 interface QuestionAttachmentScope {

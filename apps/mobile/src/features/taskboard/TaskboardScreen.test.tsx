@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 type MockView = {
   testID?: string;
+  accessibilityLabel?: string;
   children?: ReactNode;
   onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void;
 };
@@ -89,6 +90,9 @@ const mocks = vi.hoisted(() => ({
   goBack: vi.fn(),
   openScratch: vi.fn(),
   dialogAlert: vi.fn(),
+  phone: false,
+  slot: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+  nothing: () => null,
 }));
 
 vi.mock("react-native", () => ({
@@ -128,7 +132,11 @@ vi.mock("react-native", () => ({
     createElement("input", { "data-testid": props.testID as string | undefined }),
   View: (props: MockView) => {
     if (props.testID && props.onLayout) mocks.sections.set(props.testID, props);
-    return createElement("div", { "data-testid": props.testID }, props.children);
+    return createElement(
+      "div",
+      { "data-testid": props.testID, "aria-label": props.accessibilityLabel },
+      props.children,
+    );
   },
 }));
 
@@ -185,6 +193,7 @@ vi.mock("react-native-gesture-handler", () => {
 });
 
 vi.mock("react-native-reanimated", () => ({
+  LayoutAnimationConfig: mocks.slot,
   default: {
     View: (props: { testID?: string; children?: ReactNode }) =>
       createElement("div", { "data-testid": props.testID }, props.children),
@@ -442,6 +451,57 @@ vi.mock("../../state/entities", () => ({
   useThreadShells: () => mocks.threadShells,
 }));
 
+vi.mock("../../components/phone/PhoneChip", () => ({ PhoneChip: () => null }));
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => mocks.phone }));
+vi.mock("../../components/phone/OfflineBar", () => ({
+  OfflineBar: mocks.nothing,
+  OfflinePage: mocks.nothing,
+  TroubleBar: mocks.nothing,
+}));
+vi.mock("../../components/phone/PhoneIconButton", () => ({ PhoneIconButton: mocks.nothing }));
+vi.mock("../../components/phone/PressMorph", () => ({ PressMorph: mocks.slot }));
+vi.mock("../../components/phone/PhoneSheetWindow", () => ({
+  PhoneSheetWindow: (props: { open: boolean; children?: ReactNode }) =>
+    props.open ? mocks.slot(props) : null,
+}));
+vi.mock("../../components/phone/PhoneText", () => ({ PhoneText: mocks.slot }));
+vi.mock("../../components/phone/PhoneTextArea", () => ({
+  PhoneTextArea: (props: { value: string }) =>
+    createElement("output", { "data-testid": "phone-new-task" }, props.value),
+}));
+vi.mock("../../components/phone/SheetAction", () => ({
+  SheetAction: mocks.nothing,
+  SheetError: mocks.nothing,
+  SheetTitle: mocks.nothing,
+}));
+vi.mock("../../components/phone/SheetList", () => ({ SheetScroll: mocks.slot }));
+vi.mock("../../components/phone/phoneTheme", () => ({ usePhoneColors: () => ({}) }));
+vi.mock("../../components/ui/Toast", () => ({ Toast: mocks.nothing }));
+vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
+vi.mock("../home/phone/EnvironmentPager", () => ({ EnvironmentPager: mocks.slot }));
+vi.mock("../home/phone/EnvironmentStrip", () => ({ EnvironmentStrip: mocks.nothing }));
+vi.mock("../home/phone/PhoneHeader", () => ({
+  PhoneHeader: (props: { search: { query: string } }) =>
+    createElement("output", { "data-testid": "phone-search" }, props.search.query),
+}));
+vi.mock("../home/phone/useHeldWhileTouched", () => ({
+  useHeldWhileTouched: (value: unknown) => ({ value }),
+}));
+vi.mock("../settings/settings-navigation", () => ({ openSettings: () => {} }));
+vi.mock("./phone/TaskSections", () => ({ TaskSections: mocks.nothing }));
+vi.mock("./phone/useMarkDone", () => ({ useMarkDone: () => ({ notice: null }) }));
+vi.mock("./phone/useTaskPlace", () => ({ useTaskPlace: () => () => "" }));
+vi.mock("../../state/environments", () => ({
+  useEnvironments: () => ({
+    isReady: true,
+    environments: [
+      { environmentId: "env-1", label: "Mac Studio", connection: { phase: "connected" } },
+    ],
+  }),
+}));
+vi.mock("../../state/shell", () => ({
+  environmentShell: { stateValueAtom: () => Atom.make({ status: "live" }) },
+}));
 vi.mock("../../state/projects", () => ({
   projectEnvironment: { openScratch: { label: "openScratch" } },
 }));
@@ -977,6 +1037,100 @@ describe("TaskboardScreen", () => {
     await mounted.unmount();
   });
 
+  it("keeps the thread of a task whose summary is written later, and words typed while a note goes out", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    mocks.snapshotResult = AsyncResult.success(sampleSnapshot());
+    mocks.detailQuery.data = {
+      task: sampleTask({ status: "done", closeSummary: "Done", closedThreadId: "thread-7" }),
+      events: [],
+      links: [],
+    };
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={{ key: "board", name: "Taskboard", params: { taskId: 101 } } as never}
+      />
+    ));
+    await mounted.render();
+    const find = (selector: string) => mounted.host.querySelector<HTMLElement>(selector)!;
+    const press = (selector: string) => act(async () => find(selector).click());
+
+    mocks.runAtomCommand.mockClear().mockResolvedValue({ _tag: "Success" });
+    await press('[data-testid="detail-status-done"]');
+    await press('[data-testid="taskboard-close-confirm"] button');
+    expect(mocks.runAtomCommand.mock.calls[0]![2].input).toMatchObject({
+      id: 101,
+      summary: "Done",
+      threadId: "thread-7",
+    });
+
+    let arrive = (_: unknown) => {};
+    mocks.runAtomCommand.mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
+    const note = () => find('[data-testid="taskboard-append-message-input"]') as HTMLInputElement;
+    await act(async () => setInputValue(note(), "First note"));
+    await press('[data-testid="taskboard-append-submit"] button');
+    await act(async () => setInputValue(note(), "First note and a second"));
+    await act(async () => arrive({ _tag: "Success" }));
+    expect(note().value).toBe("and a second");
+    await mounted.unmount();
+  });
+
+  it("keeps what was typed when the phone is folded open and shut", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = {
+      [Symbol.dispose]: () => {
+        mocks.phone = false;
+        vi.unstubAllGlobals();
+      },
+    };
+    mocks.phone = true;
+    mocks.snapshotResult = AsyncResult.success(sampleSnapshot());
+    mocks.detailQuery.data = { task: sampleTask(), events: [], links: [] };
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen
+        route={{ key: "board", name: "Taskboard", params: { taskId: 101 } } as never}
+      />
+    ));
+    await mounted.render();
+    const find = (id: string) => mounted.host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const type = (id: string, text: string) =>
+      act(async () => setInputValue(find(id) as HTMLInputElement, text));
+    const typed = (id: string) => (find(id) as HTMLInputElement | null)?.value;
+    const fold = async (phone: boolean) => {
+      mocks.phone = phone;
+      await mounted.render();
+    };
+
+    await type("taskboard-detail-title-input", "Half a new title");
+    await type("taskboard-append-message-input", "Half a note");
+    await act(async () => find("segment-commit")!.click());
+    await fold(false);
+    expect(typed("taskboard-detail-title-input")).toBe("Half a new title");
+    expect(typed("taskboard-append-message-input")).toBe("Half a note");
+    await type("taskboard-append-sha-input", "abc12");
+    await fold(true);
+    expect(typed("taskboard-append-sha-input")).toBe("abc12");
+
+    // Closed on purpose, it is gone, and the task the page came for stays closed.
+    await act(async () =>
+      [...mounted.host.querySelectorAll("button")]
+        .find((button) => button.textContent === "Close")!
+        .click(),
+    );
+    await fold(false);
+    expect(find("taskboard-detail-modal")).toBeNull();
+
+    await act(async () =>
+      mounted.host.querySelector<HTMLElement>('[data-testid="taskboard-fab"] button')!.click(),
+    );
+    await type("taskboard-quick-entry-input", "Water the plants");
+    await type("appbar-search", "plants");
+    await fold(true);
+    expect(find("phone-new-task")?.textContent).toBe("Water the plants");
+    expect(find("phone-search")?.textContent).toBe("plants");
+    await mounted.unmount();
+  });
+
   it("reveals older events in batches without renumbering relays", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
@@ -1461,6 +1615,146 @@ describe("TaskboardScreen", () => {
     },
   );
 
+  it("identifies the capsule as a task and matches screen reader labels on Android phones", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    mocks.phone = true;
+    using _phone = {
+      [Symbol.dispose]: () => {
+        mocks.phone = false;
+      },
+    };
+
+    const longTitle = "Refactor narrow screen taskboard capsule status copy and truncation";
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({
+        tasks: [
+          sampleTask({
+            id: 205,
+            status: "doing",
+            title: longTitle,
+            currentThreadId: "thread-205",
+            prUrl: "",
+            closeCommit: "",
+          }),
+        ],
+      }),
+    );
+    mocks.runAtomCommand.mockResolvedValue({ _tag: "Success", value: {} });
+
+    const mounted = renderWithRegistry(() => (
+      <ThreadTaskboardCapsule
+        environmentId={EnvironmentId.make("env-1")}
+        threadId={ThreadId.make("thread-205")}
+        threadTitle="Android capsule thread"
+      />
+    ));
+    await mounted.render();
+
+    const openBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-capsule-open"]',
+    )!;
+    expect(openBtn.textContent).toContain("Task #205");
+    expect(openBtn.textContent).toContain("In progress");
+    expect(openBtn.textContent).toContain(longTitle);
+    expect(openBtn.getAttribute("aria-label")).toBe(`Open task #205, ${longTitle}, In progress`);
+
+    const completeBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-capsule-close"]',
+    )!;
+    expect(completeBtn.textContent).toContain("Complete task");
+    expect(completeBtn.getAttribute("aria-label")).toBe("Complete task #205");
+
+    await act(async () => {
+      completeBtn.click();
+    });
+
+    const header = mounted.host.querySelector('[data-testid="sheet-header"]')!;
+    expect(header.textContent).toContain("Complete task");
+    expect(header.textContent).toContain(`Task #205 · ${longTitle}`);
+
+    const confirmBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-close-confirm"] button',
+    )!;
+    expect(confirmBtn.textContent).toBe("Complete task");
+    expect(confirmBtn.disabled).toBe(true);
+
+    const summaryInput = mounted.host.querySelector<HTMLInputElement>(
+      '[data-testid="thread-taskboard-close-summary"]',
+    )!;
+    await act(async () => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      valueSetter.call(summaryInput, "   ");
+      summaryInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(confirmBtn.disabled).toBe(true);
+
+    await act(async () => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      valueSetter.call(summaryInput, "Clarified task capsule copy");
+      summaryInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(confirmBtn.disabled).toBe(false);
+    await act(async () => {
+      confirmBtn.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      { label: "taskboard:close" },
+      expect.objectContaining({
+        environmentId: "env-1",
+        input: expect.objectContaining({
+          id: 205,
+          summary: "Clarified task capsule copy",
+        }),
+      }),
+      expect.anything(),
+    );
+    await mounted.unmount();
+
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({
+        tasks: [
+          sampleTask({
+            id: 205,
+            status: "done",
+            title: longTitle,
+            closedThreadId: "thread-205",
+          }),
+        ],
+      }),
+    );
+    const doneMounted = renderWithRegistry(() => (
+      <ThreadTaskboardCapsule
+        environmentId={EnvironmentId.make("env-1")}
+        threadId={ThreadId.make("thread-205")}
+        threadTitle="Android capsule thread"
+      />
+    ));
+    await doneMounted.render();
+
+    const doneOpenBtn = doneMounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="thread-taskboard-capsule-open"]',
+    )!;
+    expect(doneOpenBtn.textContent).toContain("Task #205");
+    expect(doneOpenBtn.getAttribute("aria-label")).toBe(`Open task #205, ${longTitle}, Completed`);
+    expect(
+      doneMounted.host.querySelector('[data-testid="thread-taskboard-capsule-close"]'),
+    ).toBeNull();
+    const doneBadge = doneMounted.host.querySelector(
+      '[data-testid="thread-taskboard-capsule-done"]',
+    )!;
+    expect(doneBadge.textContent).toContain("Completed");
+    expect(doneBadge.getAttribute("aria-label")).toBe("Task #205 completed");
+    await doneMounted.unmount();
+  });
+
   it("keeps RefreshControl idle on live direct subscriptions and settles manual refreshes reliably", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
@@ -1729,6 +2023,210 @@ describe("TaskboardScreen", () => {
     expect(mounted.host.querySelector('[data-testid="sheet-header"]')?.textContent).toContain(
       "#102",
     );
+
+    await mounted.unmount();
+  });
+
+  it("does not let an earlier quick create close a reopened modal", async () => {
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({ tasks: [sampleTask({ id: 101, title: "Existing", status: "todo" })] }),
+    );
+    let resolveFirst!: (value: unknown) => void;
+    mocks.runAtomCommand.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen route={{ key: "board", name: "Taskboard", params: undefined } as never} />
+    ));
+    await mounted.render();
+
+    const openModal = async () => {
+      await act(async () => {
+        mounted.host
+          .querySelector<HTMLButtonElement>('[data-testid="taskboard-fab"] button')
+          ?.click();
+      });
+    };
+
+    await openModal();
+    await act(async () => {
+      setInputValue(
+        mounted.host.querySelector<HTMLInputElement>(
+          '[data-testid="taskboard-quick-entry-input"]',
+        )!,
+        "First task",
+      );
+    });
+    const submitBtn = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="taskboard-quick-entry-submit"] button',
+    )!;
+    await act(async () => {
+      submitBtn.click();
+      submitBtn.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+
+    // Dismiss via header Close while first request is still pending, then reopen.
+    await act(async () => {
+      const closeBtn = Array.from(
+        mounted.host.querySelectorAll<HTMLButtonElement>('[data-testid="sheet-header"] button'),
+      ).find((button) => button.textContent === "Close");
+      closeBtn?.click();
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-quick-create-modal"]')).toBeNull();
+
+    await openModal();
+    await act(async () => {
+      resolveFirst(
+        AsyncResult.success({ task: sampleTask({ id: 999, title: "First task", status: "todo" }) }),
+      );
+    });
+    expect(
+      mounted.host.querySelector('[data-testid="taskboard-quick-create-modal"]'),
+    ).not.toBeNull();
+    expect(
+      mounted.host.querySelector<HTMLInputElement>('[data-testid="taskboard-quick-entry-input"]')
+        ?.disabled,
+    ).toBe(false);
+
+    await mounted.unmount();
+  });
+
+  it("releases quick create lock when switching environments and ignores late old settlement", async () => {
+    mocks.peerHostsState = {
+      directEnvironments: [
+        { environmentId: "env-1" as EnvironmentId, label: "Mac mini" },
+        { environmentId: "env-2" as EnvironmentId, label: "MacBook Air" },
+      ],
+      reconnectingDirectEnvironments: [],
+      peerHosts: [],
+      peerListsLoading: false,
+    };
+    mocks.snapshotResult = AsyncResult.success(
+      sampleSnapshot({ tasks: [sampleTask({ id: 101, title: "Existing", status: "todo" })] }),
+    );
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    mocks.runAtomCommand
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    const mounted = renderWithRegistry(() => (
+      <TaskboardScreen route={{ key: "board", name: "Taskboard", params: undefined } as never} />
+    ));
+    await mounted.render();
+
+    const openModal = async () => {
+      await act(async () => {
+        mounted.host
+          .querySelector<HTMLButtonElement>('[data-testid="taskboard-fab"] button')
+          ?.click();
+      });
+    };
+
+    await openModal();
+    await act(async () => {
+      setInputValue(
+        mounted.host.querySelector<HTMLInputElement>(
+          '[data-testid="taskboard-quick-entry-input"]',
+        )!,
+        "First env task",
+      );
+    });
+    const firstSubmit = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="taskboard-quick-entry-submit"] button',
+    )!;
+    await act(async () => {
+      firstSubmit.click();
+      firstSubmit.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+
+    // Close modal and switch environments (TaskboardScreen calls creation.forget()).
+    await act(async () => {
+      const closeBtn = Array.from(
+        mounted.host.querySelectorAll<HTMLButtonElement>('[data-testid="sheet-header"] button'),
+      ).find((button) => button.textContent === "Close");
+      closeBtn?.click();
+    });
+    await act(async () => {
+      mounted.host
+        .querySelector<HTMLButtonElement>('[data-testid="taskboard-env-pill-env-2"]')
+        ?.click();
+    });
+
+    await openModal();
+    await act(async () => {
+      setInputValue(
+        mounted.host.querySelector<HTMLInputElement>(
+          '[data-testid="taskboard-quick-entry-input"]',
+        )!,
+        "Second env task",
+      );
+    });
+    const secondSubmit = mounted.host.querySelector<HTMLButtonElement>(
+      '[data-testid="taskboard-quick-entry-submit"] button',
+    )!;
+    expect(secondSubmit.disabled).toBe(false);
+
+    // Rapid double-tap on the new environment must submit once (not stay deadlocked, not send twice).
+    await act(async () => {
+      secondSubmit.click();
+      secondSubmit.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
+    expect(mocks.runAtomCommand).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { label: "taskboard:create" },
+      expect.objectContaining({
+        environmentId: "env-2",
+        input: expect.objectContaining({ title: "Second env task" }),
+      }),
+      expect.anything(),
+    );
+
+    // Late resolution of the old env-1 request must neither close env-2 modal nor release its lock.
+    await act(async () => {
+      resolveFirst(
+        AsyncResult.success({
+          task: sampleTask({ id: 999, title: "First env task", status: "todo" }),
+        }),
+      );
+    });
+    expect(
+      mounted.host.querySelector('[data-testid="taskboard-quick-create-modal"]'),
+    ).not.toBeNull();
+    expect(
+      mounted.host.querySelector<HTMLInputElement>('[data-testid="taskboard-quick-entry-input"]')
+        ?.value,
+    ).toBe("Second env task");
+    await act(async () => {
+      secondSubmit.click();
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveSecond(
+        AsyncResult.success({
+          task: sampleTask({ id: 1000, title: "Second env task", status: "todo" }),
+        }),
+      );
+    });
+    expect(mounted.host.querySelector('[data-testid="taskboard-quick-create-modal"]')).toBeNull();
 
     await mounted.unmount();
   });

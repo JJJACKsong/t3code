@@ -7,6 +7,7 @@ import { Linking, Pressable, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import {
@@ -60,6 +61,8 @@ export function TaskboardTimeline(props: {
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const phone = useAndroidPhone();
+  const tag = phone ? "min-h-12 rounded-full px-4" : "rounded-md border px-2 py-0.5";
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(ACTIVITY_PAGE_SIZE);
   const { ordered, roundByEventId } = projectTaskTimeline(props.task, props.events);
@@ -87,12 +90,16 @@ export function TaskboardTimeline(props: {
     <View testID="taskboard-timeline" className="gap-0">
       {ordered.length > visible.length ? (
         <Pressable
+          hitSlop={3}
           testID="taskboard-load-earlier"
           accessibilityRole="button"
           onPress={() => setVisibleCount((count) => count + ACTIVITY_PAGE_SIZE)}
-          className="mb-3 min-h-11 flex-row items-center justify-center gap-1.5 rounded-xl bg-subtle active:opacity-70"
+          className={cn(
+            "mb-3 flex-row items-center justify-center gap-1.5 bg-subtle active:opacity-70",
+            phone ? "min-h-12 rounded-full" : "min-h-11 rounded-xl",
+          )}
         >
-          <SymbolView name="chevron.up" size={12} tintColorClassName="accent-primary" />
+          <SymbolView name="chevron.up" size={12} tintColorClassName="accent-link" />
           <Text className="text-xs font-t3-medium text-primary-text">
             {gt`Load earlier activity`}
           </Text>
@@ -123,7 +130,12 @@ export function TaskboardTimeline(props: {
         return (
           <View key={event.id} className={cn("relative pl-8", !isLast && "pb-4")}>
             {!isLast ? (
-              <View className="absolute top-6 bottom-0 left-[11px] w-px bg-border-subtle" />
+              <View
+                className={cn(
+                  "absolute top-6 bottom-0 left-[11px] w-px",
+                  phone ? "bg-border" : "bg-border-subtle",
+                )}
+              />
             ) : null}
 
             <View
@@ -137,7 +149,7 @@ export function TaskboardTimeline(props: {
                 size={12}
                 tintColorClassName={
                   event.kind === "claim" || event.kind === "handoff"
-                    ? "accent-primary"
+                    ? "accent-link"
                     : event.kind === "park"
                       ? "accent-warning-foreground"
                       : event.kind === "close"
@@ -182,7 +194,10 @@ export function TaskboardTimeline(props: {
                     <Pressable
                       accessibilityRole="button"
                       onPress={() => void handleCopy(`sha:${event.id}`, event.commitSha)}
-                      className="flex-row items-center gap-1 rounded-md border border-border-subtle bg-screen px-2 py-0.5 active:opacity-70"
+                      className={cn(
+                        "flex-row items-center gap-1 border-border-subtle bg-screen active:opacity-70",
+                        tag,
+                      )}
                     >
                       <Text className="font-mono text-xs tabular-nums text-foreground">
                         {event.commitSha.slice(0, 7)}
@@ -197,20 +212,26 @@ export function TaskboardTimeline(props: {
                   {event.prUrl.trim() ? (
                     prSafe ? (
                       <Pressable
+                        hitSlop={3}
                         accessibilityRole="link"
                         onPress={() => void Linking.openURL(event.prUrl.trim())}
-                        className="flex-row items-center gap-1 rounded-md bg-subtle px-2 py-0.5 active:opacity-70"
+                        className={cn(
+                          "flex-row items-center gap-1 active:opacity-70",
+                          phone
+                            ? "min-h-12 rounded-full bg-screen px-4"
+                            : "rounded-md bg-subtle px-2 py-0.5",
+                        )}
                       >
                         <SymbolView
                           name={PullRequestGlyph.pullRequest}
                           size={11}
-                          tintColorClassName="accent-primary"
+                          tintColorClassName="accent-link"
                         />
-                        <Text className="text-xs font-t3-medium text-primary">PR</Text>
+                        <Text className="text-xs font-t3-medium text-link">PR</Text>
                         <SymbolView
                           name="arrow.up.right"
                           size={11}
-                          tintColorClassName="accent-primary"
+                          tintColorClassName="accent-link"
                         />
                       </Pressable>
                     ) : (
@@ -226,10 +247,13 @@ export function TaskboardTimeline(props: {
                       testID={`timeline-open-thread-${event.id}`}
                       accessibilityRole="button"
                       onPress={() => props.onNavigateThread(event.threadId, targetEnvId)}
-                      className="flex-row items-center gap-1 rounded-md border border-border-subtle bg-screen px-2 py-0.5 active:opacity-70"
+                      className={cn(
+                        "flex-row items-center gap-1 border-border-subtle bg-screen active:opacity-70",
+                        tag,
+                      )}
                     >
                       <Text
-                        className="max-w-[160px] text-xs font-t3-medium text-primary"
+                        className="max-w-[160px] text-xs font-t3-medium text-link"
                         numberOfLines={1}
                       >
                         {event.threadTitle.trim() ? event.threadTitle : gt`Open thread`}
@@ -237,7 +261,7 @@ export function TaskboardTimeline(props: {
                       <SymbolView
                         name="arrow.up.right"
                         size={11}
-                        tintColorClassName="accent-primary"
+                        tintColorClassName="accent-link"
                       />
                     </Pressable>
                   ) : null}

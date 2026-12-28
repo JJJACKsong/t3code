@@ -441,6 +441,11 @@ export function displacedCustomAnswer(
   return text.length > 0 && after.customAnswer !== before?.customAnswer ? text : "";
 }
 
+/** What a text gained after `sent` of it went out. One changed instead of continued counts whole. */
+export function textAddedSince(sent: string, text: string): string {
+  return text.startsWith(sent) ? text.slice(sent.length).trimStart() : text;
+}
+
 /** The composer text with unsent answers after it, each in its own paragraph. */
 export function appendUnsentAnswers(draftText: string, answers: ReadonlyArray<string>): string {
   const text = draftText.trimEnd();
@@ -476,6 +481,28 @@ export interface ThreadRequestsResolved {
   readonly pendingRequestIds: ReadonlyArray<RuntimeRequestId>;
   /** Requests that closed without an answer (stopped, expired or dismissed), so typed drafts were never sent. */
   readonly unansweredRequestIds: ReadonlyArray<RuntimeRequestId>;
+  /** What each answered question took, wherever the answer came from. */
+  readonly takenAnswers: ReadonlyMap<RuntimeRequestId, ThreadUserInputAnswers>;
+}
+
+export type ThreadUserInputAnswers = NonNullable<OrchestrationV2RuntimeRequest["answers"]>;
+
+type TakenAnswer = ThreadUserInputAnswers[string] | undefined;
+
+/** Whether what a closed request took holds this very text. */
+export function answerHoldsText(taken: TakenAnswer, text: string): boolean {
+  return (Array.isArray(taken) ? taken : [taken]).some(
+    (item) => typeof item === "string" && item.trim() === text.trim(),
+  );
+}
+
+/**
+ * What a closed request never got of a text typed for it: only what was added after `sent` went
+ * out, when it took that, and the whole text when it took something else or nothing.
+ */
+export function textNotTaken(text: string, sent: string | undefined, taken: TakenAnswer): string {
+  const went = sent ?? text;
+  return answerHoldsText(taken, went) ? textAddedSince(went, text) : text;
 }
 
 const threadRequestsResolvedListeners = new Set<(event: ThreadRequestsResolved) => void>();
@@ -540,6 +567,11 @@ export function makeThreadRequestsResolvedAnnouncer(
       threadId,
       pendingRequestIds,
       unansweredRequestIds,
+      takenAnswers: new Map(
+        runtimeRequests.flatMap((request) =>
+          request.answers === undefined ? [] : [[request.id, request.answers] as const],
+        ),
+      ),
     });
   };
 }

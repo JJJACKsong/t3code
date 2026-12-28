@@ -1,3 +1,5 @@
+import { cn } from "../../lib/cn";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
@@ -14,6 +16,7 @@ import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
 const PILL_HEIGHT = 36;
+const PHONE_PILL_HEIGHT = 48;
 const ERROR_MAX_WIDTH = 280;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
@@ -52,6 +55,8 @@ function EdgeDictationPill() {
   );
   const phase = voice.state.phase;
   const isError = phase === "error";
+  const phone = useAndroidPhone();
+  const slot = cn("items-center justify-center", phone ? "size-[46px]" : "size-[30px]");
   const openSettings = isError && voice.state.errorAction === "settings";
   const label = voice.label ?? gt({ context: "noun, the draft being dictated into" })`Draft`;
 
@@ -81,7 +86,7 @@ function EdgeDictationPill() {
         style={{
           bottom,
           right: insets.right,
-          height: PILL_HEIGHT,
+          height: phone ? PHONE_PILL_HEIGHT : PILL_HEIGHT,
           ...(isError
             ? { width: Math.min(width - insets.left - insets.right - 32, ERROR_MAX_WIDTH) }
             : null),
@@ -90,7 +95,7 @@ function EdgeDictationPill() {
         <Pressable
           accessibilityLabel={isError ? gt`Dismiss voice input error` : gt`Cancel dictation`}
           accessibilityRole="button"
-          className="size-[30px] items-center justify-center active:opacity-70"
+          className={cn(slot, "active:opacity-70")}
           onPress={voice.cancel}
         >
           <SymbolView
@@ -122,7 +127,7 @@ function EdgeDictationPill() {
                       : gt`Retry dictation`
                 }
                 accessibilityRole="button"
-                className="size-[30px] items-center justify-center active:opacity-70"
+                className={cn(slot, "active:opacity-70")}
                 onPress={() => {
                   if (!openSettings) {
                     void voice.session.retry();
@@ -152,16 +157,13 @@ function EdgeDictationPill() {
               <Pressable
                 accessibilityLabel={gt`Stop voice input`}
                 accessibilityRole="button"
-                className="size-[30px] items-center justify-center active:opacity-70"
+                className={cn(slot, "active:opacity-70")}
                 onPress={voice.stop}
               >
                 <SymbolView name="stop.fill" size={14} tintColorClassName="accent-icon" />
               </Pressable>
             ) : (
-              <View
-                accessibilityLabel={presentation.statusLabel ?? undefined}
-                className="size-[30px] items-center justify-center"
-              >
+              <View accessibilityLabel={presentation.statusLabel ?? undefined} className={slot}>
                 <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
               </View>
             )}

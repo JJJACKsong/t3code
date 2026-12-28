@@ -27,6 +27,28 @@ export function resolveProviderInstanceDisplayName(
   return trimmedSnapshotName || kindLabel;
 }
 
+/**
+ * "Claude · Work": the provider first, then what tells its accounts apart, which `account` holds
+ * alone. Just "Claude" when the account has no name of its own.
+ */
+export function nameProviderAccount(
+  driver: ProviderDriverKind,
+  own: string | undefined,
+): { readonly name: string; readonly account?: string; readonly provider?: string } {
+  if (driver === "acpRegistry" && own !== undefined) return { name: own };
+  const provider = resolveProviderInstanceDisplayName({
+    instanceId: defaultInstanceIdForDriver(driver),
+    driver,
+    displayName: undefined,
+  });
+  if (own === undefined || own === provider) return { name: provider };
+  if (!own.toLowerCase().startsWith(provider.toLowerCase())) {
+    return { name: `${provider} · ${own}`, account: own, provider };
+  }
+  const rest = /^[\s·:–—-]+(\S.*)$/u.exec(own.slice(provider.length))?.[1];
+  return rest === undefined ? { name: own } : { name: own, account: rest, provider };
+}
+
 // Stripping punctuation from "#️⃣ Work" leaves marks that cannot supply an initial.
 const hasVisibleGlyph = (text: string) => /[^\p{M}\u200d]/u.test(text);
 

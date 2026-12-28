@@ -1,9 +1,9 @@
-/** A file path as content search shows it: the file name, then the folder it sits in. */
-function splitSearchPath(path: string): {
+/** A path as lists show it: its name, then the folder it sits in. An untracked folder ends in "/". */
+export function splitFilePath(path: string): {
   readonly name: string;
   readonly directory: string;
 } {
-  const separator = path.lastIndexOf("/");
+  const separator = path.lastIndexOf("/", path.length - 2);
   return separator === -1
     ? { name: path, directory: "" }
     : { name: path.slice(separator + 1), directory: path.slice(0, separator) };
@@ -29,7 +29,7 @@ export function groupContentMatches<A extends { readonly path: string }>(
   });
   return [...groups].map(([path, grouped]) => ({
     path,
-    ...splitSearchPath(path),
+    ...splitFilePath(path),
     matches: grouped,
   }));
 }

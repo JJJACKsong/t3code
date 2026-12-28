@@ -519,6 +519,7 @@ const migrationEntries = [
   ],
   [181, "RefreshEscapeSearchText", () => import("./Migrations/181_RefreshEscapeSearchText.ts")],
   [182, "ScheduledTaskRoomTarget", () => import("./Migrations/182_ScheduledTaskRoomTarget.ts")],
+  [183, "ThreadReplySummary", () => import("./Migrations/183_ThreadReplySummary.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

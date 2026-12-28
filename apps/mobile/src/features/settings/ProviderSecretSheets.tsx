@@ -40,22 +40,25 @@ import type { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 type Save = ReturnType<typeof useProviderInstanceEditor>["save"];
 
-/** A form's save: closes it once saved, and otherwise shows why under the value. */
-function useFormSave(save: Save, onClose: () => void) {
+/** A form's save: closes it cleanly once saved, and otherwise shows why under the value. */
+function useFormSave(save: Save) {
   const [saving, setSaving] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   return {
     saving,
+    closing,
+    requestClose: () => setClosing(true),
     problem: problem ?? undefined,
     setProblem,
     submit: async (next: ProviderInstanceConfig) => {
-      if (saving) return;
+      if (saving || closing) return;
       Keyboard.dismiss();
       setSaving(true);
       setProblem(null);
       const { saved, error } = await save(next);
       setSaving(false);
-      if (saved) onClose();
+      if (saved) setClosing(true);
       else setProblem(error);
     },
   };
@@ -226,7 +229,7 @@ export function ProviderSecretSheet(props: {
   const { environment, setting } = props;
   const { label, saved } = setting;
   const [draft, setDraft] = useState(() => providerSecretDraft(setting));
-  const { saving, problem, setProblem, submit } = useFormSave(props.onSave, props.onClose);
+  const { saving, closing, requestClose, problem, setProblem, submit } = useFormSave(props.onSave);
   const sources = setting.acceptsReference
     ? settingSecretSources(environment.serverConfig, saved, m)
     : [];
@@ -237,14 +240,16 @@ export function ProviderSecretSheet(props: {
   return (
     <Sheet
       title={label}
+      open={!closing}
       dismissDisabled={saving}
       confirm={{
         label: gt`Save`,
         loading: saving,
         onPress: () => {
+          if (saving || closing) return;
           const settled = settleProviderSecret(setting, draft, sources, m);
           if ("problem" in settled) setProblem(settled.problem);
-          else if (settled.next === null) props.onClose();
+          else if (settled.next === null) requestClose();
           else void submit(settled.next);
         },
       }}
@@ -354,7 +359,7 @@ export function ProviderVariableSheet(props: {
     () => description.environment.find((variable) => variable.name === name) ?? null,
   );
   const [form, setForm] = useState(() => providerVariableForm(original));
-  const { saving, problem, setProblem, submit } = useFormSave(props.onSave, props.onClose);
+  const { saving, closing, problem, setProblem, submit } = useFormSave(props.onSave);
   const sources = form.sensitive
     ? settingSecretSources(environment.serverConfig, original?.value, m)
     : [];
@@ -366,11 +371,13 @@ export function ProviderVariableSheet(props: {
     <Sheet
       title={original === null ? gt`Add variable` : gt`Environment variable`}
       fullHeight
+      open={!closing}
       dismissDisabled={saving}
       confirm={{
         label: gt`Save`,
         loading: saving,
         onPress: () => {
+          if (saving || closing) return;
           const settled = settleProviderVariable(description, original, form, sources, m);
           if ("problem" in settled) setProblem(settled.problem);
           else void submit(settled.next);

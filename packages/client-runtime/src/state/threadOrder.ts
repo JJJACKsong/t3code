@@ -110,6 +110,40 @@ function resolveStep(
     : { movedId, destination: { targetId: rowId(ordered[last]!), placement: "after" } };
 }
 
+/**
+ * One step among the rows a list shows together, as a place in the complete section: rows the list
+ * does not show are passed over and keep their order. `listed` holds rows of `ordered`, in order.
+ */
+export function threadStepAmong<T extends OrderRow>(
+  ordered: readonly T[],
+  listed: readonly T[],
+  movedId: string,
+  direction: "up" | "down",
+): { readonly movedId: string; readonly destination: ThreadMoveDestination } | null {
+  const step = resolveStep(listed, movedId, direction);
+  if (step === null) return null;
+  const { destination } = step;
+  const at = listed.findIndex((row) => rowId(row) === step.movedId);
+  const moved = listed[at]!;
+  const placement =
+    typeof destination === "object"
+      ? destination.placement
+      : destination === "up"
+        ? "before"
+        : "after";
+  let target =
+    typeof destination === "object"
+      ? listed.find((row) => rowId(row) === destination.targetId)!
+      : listed[at + (destination === "up" ? -1 : 1)]!;
+  // A group stays at its first member's place, even when that member is not shown.
+  const group = target.group?.id;
+  if (group !== undefined && group !== moved.group?.id) {
+    const members = ordered.filter((row) => row.group?.id === group);
+    target = (placement === "before" ? members[0] : members.at(-1)) ?? target;
+  }
+  return { movedId: step.movedId, destination: { targetId: rowId(target), placement } };
+}
+
 export interface PendingThreadOrder {
   readonly section: "pinned" | "active";
   readonly orderedIds: readonly string[];
@@ -201,6 +235,8 @@ export function computeThreadMoveAvailability(input: {
   readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pendingOrder?: PendingThreadOrder | null;
+  /** Rows a list shows together, by id: a step stays among them, and other rows get none. */
+  readonly listed?: ReadonlyArray<ReadonlySet<string>>;
 }): Map<string, ThreadMoveAvailability> {
   const result = new Map<string, ThreadMoveAvailability>();
   if (input.pendingOrder != null) return result;
@@ -268,43 +304,42 @@ export function computeThreadMoveAvailability(input: {
     }
     return writes > 0 && unwritableWrites === 0;
   };
-  for (const row of rows) {
-    const movedId = rowId(row);
-    const denied = { canMoveUp: false, canMoveDown: false };
-    if (!writableIds.has(movedId)) {
-      result.set(movedId, denied);
-      continue;
-    }
-    const index = indexById.get(movedId);
-    if (index === undefined) {
-      result.set(movedId, denied);
-      continue;
-    }
-    const available = (direction: "up" | "down"): boolean => {
-      const step = resolveStep(rows, movedId, direction, index);
-      if (!step) return false;
-      const from = indexById.get(step.movedId)!;
-      const to =
-        typeof step.destination === "string"
-          ? from + (step.destination === "up" ? -1 : 1)
-          : indexById.get(step.destination.targetId!)!;
-      const before = to < from ? to - 1 : to;
-      const after = to < from ? to : to + 1;
-      const beforeKey = currentKeys[before] ?? null;
-      const afterKey = currentKeys[after] ?? null;
-      if (
-        (before < 0 || beforeKey !== null) &&
-        (after >= rows.length || afterKey !== null) &&
-        fastPathKey(beforeKey, afterKey) !== null
-      ) {
-        return writableRow[from]!;
+  const lists = input.listed?.map((ids) => rows.filter((row) => ids.has(rowId(row)))) ?? [rows];
+  for (const listed of lists) {
+    for (const [index, row] of listed.entries()) {
+      const movedId = rowId(row);
+      if (!writableIds.has(movedId)) {
+        result.set(movedId, { canMoveUp: false, canMoveDown: false });
+        continue;
       }
-      return rewriteViable(from, to);
-    };
-    result.set(movedId, {
-      canMoveUp: available("up"),
-      canMoveDown: available("down"),
-    });
+      const available = (direction: "up" | "down"): boolean => {
+        const step = input.listed
+          ? threadStepAmong(rows, listed, movedId, direction)
+          : resolveStep(rows, movedId, direction, index);
+        if (!step) return false;
+        const from = indexById.get(step.movedId)!;
+        const to =
+          typeof step.destination === "string"
+            ? from + (step.destination === "up" ? -1 : 1)
+            : indexById.get(step.destination.targetId!)!;
+        const before = to < from ? to - 1 : to;
+        const after = to < from ? to : to + 1;
+        const beforeKey = currentKeys[before] ?? null;
+        const afterKey = currentKeys[after] ?? null;
+        if (
+          (before < 0 || beforeKey !== null) &&
+          (after >= rows.length || afterKey !== null) &&
+          fastPathKey(beforeKey, afterKey) !== null
+        ) {
+          return writableRow[from]!;
+        }
+        return rewriteViable(from, to);
+      };
+      result.set(movedId, {
+        canMoveUp: available("up"),
+        canMoveDown: available("down"),
+      });
+    }
   }
   return result;
 }

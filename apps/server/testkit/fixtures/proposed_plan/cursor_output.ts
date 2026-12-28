@@ -1,5 +1,6 @@
 import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import { actionableProposedPlan } from "@t3tools/shared/proposedPlanText";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -31,6 +32,12 @@ export function assertProposedPlanCursorOutput(
   const proposedPlans = projection.plans.filter((plan) => plan.kind === "proposed_plan");
   assert.isAtLeast(proposedPlans.length, 1);
   assert.include(proposedPlans.at(-1)?.markdown, "Deterministic Replay Fixtures");
+
+  assert.equal(
+    actionableProposedPlan(projection.plans, projection.visibleTurnItems)?.id,
+    proposedPlans.at(-1)?.id,
+  );
+  assert.isTrue(result.shellSnapshot.threads.at(0)?.hasActionableProposedPlan);
 
   const proposedPlanItems = projection.turnItems.filter((item) => item.type === "proposed_plan");
   assert.isAtLeast(proposedPlanItems.length, 1);

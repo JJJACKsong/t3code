@@ -11,6 +11,7 @@ import { cn } from "../../lib/cn";
 import { useDeadlinePassed } from "../../lib/clock";
 import { syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import {
   workspaceConnectionStatusPresentation,
   type WorkspaceConnectionStatusPresentation,
@@ -111,6 +112,7 @@ export function WorkspaceConnectionTitle(props: {
 }) {
   const status = use(ConnectionStatusContext);
   const gt = useGT();
+  const phone = useAndroidPhone();
   const size = props.size ?? "navbar";
   const { scale } = useAndroidControlSizing();
 
@@ -128,7 +130,13 @@ export function WorkspaceConnectionTitle(props: {
     <StatusFadeIn animate={status.fadeIn} grow={props.grow} maxWidth={props.maxWidth}>
       {/* Syncing clears by itself, so it is a status, not a button. */}
       <Pressable
-        accessibilityHint={status.syncing ? undefined : gt`Opens environment settings`}
+        accessibilityHint={
+          status.syncing
+            ? undefined
+            : phone
+              ? gt`Opens the machines`
+              : gt`Opens environment settings`
+        }
         accessibilityLabel={status.label}
         accessibilityLiveRegion={status.syncing ? "polite" : undefined}
         accessibilityRole={status.syncing ? "text" : "button"}

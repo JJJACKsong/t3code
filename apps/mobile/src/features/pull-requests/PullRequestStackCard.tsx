@@ -2,6 +2,8 @@ import { StackActions, useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
+import { ROW_GAP } from "../../components/phone/phoneTheme";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { AppText as Text } from "../../components/ui/AppText";
 import { PullRequestCardGroup, PullRequestCardRow } from "./PullRequestControls";
 import { pullRequestLayerParams } from "@t3tools/client-runtime/pull-request-stack";
@@ -18,6 +20,7 @@ export function PullRequestStackCard(props: {
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const phone = useAndroidPhone();
   const [expanded, setExpanded] = useState(false);
   const stack = props.state.stack;
   if (!stack) {
@@ -54,7 +57,7 @@ export function PullRequestStackCard(props: {
         last={!expanded}
       />
       {expanded ? (
-        <View>
+        <View style={phone ? { gap: ROW_GAP } : undefined}>
           {stack.layers.map((layer, index) => {
             const selected = layer.number === props.params.number;
             const status = pullRequestStatus(
@@ -62,29 +65,29 @@ export function PullRequestStackCard(props: {
               m,
             );
             return (
-              <View key={layer.number} className={selected ? "bg-thread-selected" : undefined}>
-                <PullRequestCardRow
-                  title={layer.title ?? layer.headBranch}
-                  icon={status.icon}
-                  tint={status.tint}
-                  value={selected ? gt({ context: "current stack layer" })`Current` : status.label}
-                  detail={`#${layer.number} · ${gt`${{ position: index + 1 }} of ${{ total: stack.layers.length }}`}`}
-                  onPress={
-                    selected
-                      ? undefined
-                      : () =>
-                          navigation.dispatch(
-                            StackActions.push(
-                              "PullRequest",
-                              withKnownPullRequestSummary(
-                                pullRequestLayerParams(props.params, layer.number),
-                              ),
+              <PullRequestCardRow
+                key={layer.number}
+                selected={selected}
+                title={layer.title ?? layer.headBranch}
+                icon={status.icon}
+                tint={status.tint}
+                value={selected ? gt({ context: "current stack layer" })`Current` : status.label}
+                detail={`#${layer.number} · ${gt`${{ position: index + 1 }} of ${{ total: stack.layers.length }}`}`}
+                onPress={
+                  selected
+                    ? undefined
+                    : () =>
+                        navigation.dispatch(
+                          StackActions.push(
+                            "PullRequest",
+                            withKnownPullRequestSummary(
+                              pullRequestLayerParams(props.params, layer.number),
                             ),
-                          )
-                  }
-                  last={index === stack.layers.length - 1}
-                />
-              </View>
+                          ),
+                        )
+                }
+                last={index === stack.layers.length - 1}
+              />
             );
           })}
           <Text className="px-4 py-3 text-xs text-foreground-muted">

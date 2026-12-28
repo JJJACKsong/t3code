@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -17,7 +18,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
-  collectLimitNotices,
+  collectLimitNoticesByProvider,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
@@ -32,11 +33,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import type { MessageResolver } from "../../i18n/messages";
+import { TroubleBar } from "../../components/phone/OfflineBar";
+import { usePhoneColors } from "../../components/phone/phoneTheme";
+import { WaveProgress } from "../../components/phone/WaveProgress";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
+import { accountName, emailInitials, providerAccountName } from "./limitAccountName";
+import { PhoneLimitPools } from "./phone/PhoneLimitPools";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
@@ -45,19 +52,6 @@ const PACE_LABEL = {
   on: msg("On pace"),
   under: msg("Under pace"),
 } as const;
-
-function accountName(account: LimitAccount, resolve: MessageResolver) {
-  if (account.displayName) return account.displayName;
-  if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
-  return (
-    emailInitials(account.email) || resolve(msg({ context: "fallback account name" })`Account`)
-  );
-}
-
-function emailInitials(email: string) {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
-}
 
 function accountHue(email: string) {
   let hash = 0;
@@ -303,6 +297,7 @@ function PoolWindowRow({
   if (single) {
     return (
       <Pressable
+        hitSlop={2}
         accessibilityRole="button"
         accessibilityLabel={[
           accountLabel,
@@ -344,6 +339,7 @@ function PoolWindowRow({
         const resetsIn = resetLabels(window, now, m)?.compact;
         return (
           <Pressable
+            hitSlop={{ top: 9, bottom: 9 }}
             key={account.key}
             accessibilityRole="button"
             accessibilityLabel={
@@ -446,6 +442,7 @@ function PoolWindowRow({
         const resetsIn = reset?.full;
         return (
           <Pressable
+            hitSlop={2}
             key={account.key}
             accessibilityRole="button"
             accessibilityLabel={
@@ -583,26 +580,80 @@ export function UsageLimitsSection({
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
-  const notices = collectLimitNotices(selected, m);
+  const notices = collectLimitNoticesByProvider(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
+  const phone = useAndroidPhone();
+  const phoneColors = usePhoneColors();
+  const nothing =
+    pools.length === 0 &&
+    notices.length === 0 &&
+    failedLabels.length === 0 &&
+    externalLinks.length === 0 &&
+    quotaSources.length === 0;
+  const nothingText =
+    selected.size === 0
+      ? phone
+        ? gt`Select a machine to see limits.`
+        : gt`Select an environment to see limits.`
+      : phone
+        ? gt`No provider on the selected machines reports subscription limits.`
+        : gt`No provider on the selected environments reports subscription limits.`;
   return (
-    <View className="gap-4">
-      {pools.length === 0 &&
-      notices.length === 0 &&
-      failedLabels.length === 0 &&
-      externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
-        <Text className="py-12 text-center text-base text-foreground-muted">
-          {selected.size === 0
-            ? gt`Select an environment to see limits.`
-            : gt`No provider on the selected environments reports subscription limits.`}
-        </Text>
+    <View className={phone ? "gap-2.5" : "gap-4"}>
+      {!nothing ? null : phone ? (
+        <EmptyState
+          variant="plain"
+          icon="chart.bar.xaxis"
+          title={gt`No limits to show`}
+          detail={nothingText}
+        />
+      ) : (
+        <Text className="py-12 text-center text-base text-foreground-muted">{nothingText}</Text>
+      )}
+      {phone && (notices.length > 0 || failedLabels.length > 0) ? (
+        <View style={{ marginHorizontal: -16 }}>
+          {notices.map((notice) => (
+            <TroubleBar
+              key={notice.text}
+              text={notice.text}
+              icon={
+                notice.driver ? (
+                  <ProviderIcon
+                    provider={notice.driver}
+                    iconUrl={notice.iconUrl}
+                    size={20}
+                    color={phoneColors.onTertiary}
+                  />
+                ) : null
+              }
+            />
+          ))}
+          {failedLabels.length > 0 ? (
+            <TroubleBar
+              text={gt`${{ environments: failedLabels.join(", ") }} could not refresh limits. Showing the last known values.`}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {phone ? (
+        <PhoneLimitPools
+          pools={pools}
+          now={now}
+          environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
+        />
       ) : null}
       {quotaSources.map((source) => (
         <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
-          <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
+          <View className="flex-row items-center gap-2">
+            {phone ? (
+              <SymbolView name="chart.bar.xaxis" size={20} tintColor={phoneColors.textMuted} />
+            ) : null}
+            <Text className="min-w-0 shrink text-base font-t3-medium text-foreground">
+              {source.label}
+            </Text>
+          </View>
           {source.quotaAccounts?.map((account) => (
             <View key={account.id} className="gap-1">
               <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
@@ -625,7 +676,7 @@ export function UsageLimitsSection({
           ))}
         </View>
       ))}
-      {pools.map((pool) => {
+      {(phone ? [] : pools).map((pool) => {
         const windows = displayLimitWindows(pool);
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
         const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
@@ -691,25 +742,42 @@ export function UsageLimitsSection({
       {externalLinks.map((link) => (
         <View
           key={`${link.driver}:${link.url}`}
-          className="gap-3 rounded-xl border border-border-subtle p-4"
+          className={
+            phone
+              ? "gap-2 rounded-[28px] bg-grouped-card px-5 py-4"
+              : "gap-3 rounded-xl border border-border-subtle p-4"
+          }
         >
-          <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
+          <View className="flex-row items-center gap-2">
+            {phone ? (
+              <ProviderIcon
+                provider={link.driver}
+                iconUrl={link.iconUrl}
+                size={24}
+                color={phoneColors.text}
+              />
+            ) : null}
+            <Text className="min-w-0 shrink text-base font-t3-medium text-foreground">
+              {link.label}
+            </Text>
+          </View>
           <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
           {link.message ? (
             <Text className="text-sm text-foreground-muted">{link.message}</Text>
           ) : null}
           <Pressable
+            hitSlop={5}
             accessibilityRole="link"
             className="min-h-11 justify-center"
             onPress={() => void tryOpenExternalUrl(link.url)}
           >
-            <Text className="text-sm font-t3-medium text-primary">
+            <Text className="text-sm font-t3-medium text-link">
               <T>Manage usage</T>
             </Text>
           </Pressable>
         </View>
       ))}
-      {notices.length > 0 || failedLabels.length > 0 ? (
+      {!phone && (notices.length > 0 || failedLabels.length > 0) ? (
         <View
           accessible
           accessibilityRole="alert"
@@ -723,8 +791,8 @@ export function UsageLimitsSection({
           />
           <View className="min-w-0 flex-1 gap-0.5">
             {notices.map((notice) => (
-              <Text key={notice} className="text-sm font-t3-medium text-warning-foreground">
-                {notice}
+              <Text key={notice.text} className="text-sm font-t3-medium text-warning-foreground">
+                {notice.text}
               </Text>
             ))}
             {failedLabels.length > 0 ? (
@@ -771,6 +839,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const phone = useAndroidPhone();
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -786,15 +857,18 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
           <>
             <View className="gap-2">
               <View className="flex-row items-center gap-2">
-                <ProviderIcon provider={account.driver} size={24} />
+                <ProviderIcon provider={account.driver} iconUrl={account.iconUrl} size={24} />
                 <Text className="flex-1 text-xl font-t3-bold text-foreground">
-                  {account.displayName ??
-                    providerClients.get(account.driver)?.label ??
-                    account.driver}
+                  {phone
+                    ? providerAccountName(account, m).name
+                    : (account.displayName ??
+                      providerClients.get(account.driver)?.label ??
+                      account.driver)}
                 </Text>
               </View>
               {account.email ? (
                 <Pressable
+                  hitSlop={2}
                   accessibilityRole="button"
                   accessibilityLabel={revealed ? gt`Hide account email` : gt`Reveal account email`}
                   onPress={() => setRevealed((value) => !value)}
@@ -824,12 +898,18 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 )}
               </Text>
+              {phone ? (
+                <WaveProgress
+                  height={20}
+                  fraction={usageLimitDisplayPercent(remainingPercent(window), showUsed) / 100}
+                />
+              ) : null}
               {window.resetsAt ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   <T>
                     Resets{" "}
                     <Var>
-                      {new Date(window.resetsAt).toLocaleString(undefined, {
+                      {new Date(window.resetsAt).toLocaleString(locale, {
                         dateStyle: "medium",
                         timeStyle: "short",
                       })}

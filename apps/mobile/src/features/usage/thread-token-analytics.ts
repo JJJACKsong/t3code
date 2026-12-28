@@ -7,7 +7,7 @@ import type {
   ThreadTokenTurnEntry,
   UsageTokenTotals,
 } from "@t3tools/contracts/usage";
-import { formatRmbFromUsd, formatTokens } from "@t3tools/shared/usageFormat";
+import { formatTokens } from "@t3tools/shared/usageFormat";
 
 export type ThreadTokenAnalyticsScope = "all" | "self" | "subagents";
 export type ContextUsageTone = "normal" | "warning" | "error";
@@ -133,6 +133,27 @@ export function buildContextWindowPillModel(
   };
 }
 
+/** A context's size as its maker gives it: 1,048,576 tokens are "1M". */
+function contextSize(tokens: number): string {
+  const short = (amount: number) => String(Math.round(amount * 10) / 10);
+  if (tokens < 1_000) return short(tokens);
+  // Rounds up to 1M rather than to 1000K.
+  return tokens < 999_950 ? `${short(tokens / 1_000)}K` : `${short(tokens / 1_000_000)}M`;
+}
+
+/** "42%/1M": how much of the context is used and how large it is, or null while neither is known. */
+export function contextUsageLabel(
+  model: Pick<MobileContextPillModel, "usedPercent" | "usedTokens" | "maxTokens">,
+): { readonly text: string; readonly used: string | null; readonly size: string | null } | null {
+  const used =
+    model.usedPercent === null || !model.usedTokens
+      ? null
+      : `${Math.max(1, Math.round(model.usedPercent))}%`;
+  const size = model.maxTokens === null ? null : contextSize(model.maxTokens);
+  if (size === null) return used === null ? null : { text: used, used, size };
+  return { text: `${used ?? "--%"}/${size}`, used, size };
+}
+
 export function selectScopeSummary(
   data: OrchestrationV2ThreadTokenAnalytics,
   scope: ThreadTokenAnalyticsScope,
@@ -161,11 +182,6 @@ export function computeSummaryCacheHitRate(
 
 export function totalInputTokens(totals: UsageTokenTotals): number {
   return totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
-}
-
-export function formatRmbCost(costUsd: number, locale?: string): string {
-  const safeUsd = Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0;
-  return formatRmbFromUsd(safeUsd, locale);
 }
 
 export function isThreadTokenAnalyticsEmpty(data: OrchestrationV2ThreadTokenAnalytics): boolean {

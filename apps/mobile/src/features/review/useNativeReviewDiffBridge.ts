@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import type { NativeSyntheticEvent } from "react-native";
 
 import { createNativeReviewDiffTheme, type NativeReviewDiffData } from "./nativeReviewDiffAdapter";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useNativeReviewDiffHighlighting } from "./useNativeReviewDiffHighlighting";
@@ -51,7 +52,8 @@ export function useNativeReviewDiffBridge(input: {
     [collapsedCommentIds],
   );
   const themeJson = useMemo(() => JSON.stringify(theme), [theme]);
-  const styleJson = JSON.stringify(nativeReviewDiffStyle);
+  const fileHeaderEllipsizesPath = useAndroidPhone();
+  const styleJson = JSON.stringify({ ...nativeReviewDiffStyle, fileHeaderEllipsizesPath });
   const tokensResetKey = useMemo(
     () =>
       `${buildNativeReviewTokensResetKey({

@@ -106,6 +106,7 @@ function makeFullThreadShell(
     pendingRuntimeRequest: null,
     pendingGuestMessageCount: 0,
     latestVisibleMessage: null,
+    replySummary: null,
     latestUserMessageAt: null,
     latestUserAuthoredMessageAt: null,
     hasActionableProposedPlan: false,

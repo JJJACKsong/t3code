@@ -1,3 +1,5 @@
+import { StateShape } from "./phone/StateShape";
+import { useAndroidPhone } from "../features/layout/useAndroidPhone";
 import { Observe } from "expo-observe";
 import { T, useGT } from "gt-react-native";
 import { Component, type ReactNode } from "react";
@@ -97,6 +99,7 @@ export function RenderFailureView(
   },
 ) {
   const gt = useGT();
+  const phone = useAndroidPhone();
   const title = props.title ?? gt`This screen couldn't be displayed`;
   return (
     <ScrollView
@@ -106,6 +109,7 @@ export function RenderFailureView(
         props.bottomInset ? { paddingBottom: 32 + props.bottomInset } : undefined
       }
     >
+      {phone ? <StateShape size={84} error /> : null}
       <Text accessibilityRole="header" className="text-center text-xl font-t3-bold">
         {title}
       </Text>

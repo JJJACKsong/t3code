@@ -67,6 +67,7 @@ import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { request } from "../rpc/client.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
@@ -2325,6 +2326,32 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       execute: (input) => routedRequest(WS_METHODS.pullRequestsSetReaction, input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
+    }),
+    /**
+     * What the host says now. `allowStale: false` still allows an answer the machine holds, so its
+     * caches go first, and the machine itself is asked: another one that reads for it holds its own.
+     */
+    readAnew: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:read-anew",
+      tag: WS_METHODS.pullRequestsDetail,
+      execute: (input: PullRequestRef) => {
+        const reference = pullRequestReference(input);
+        return routedRequest(WS_METHODS.pullRequestsInvalidate, { reference }).pipe(
+          Effect.andThen(() =>
+            request(WS_METHODS.pullRequestsDetail, { ...reference, allowStale: false }),
+          ),
+          Effect.timeoutOrElse({
+            duration: "30 seconds",
+            orElse: () =>
+              Effect.fail(
+                new PullRequestOperationError({
+                  operation: "detail",
+                  detail: "The pull request could not be read.",
+                }),
+              ),
+          }),
+        );
+      },
     }),
     /**
      * A separate request rather than a flag on a read, so only a person's refresh spends

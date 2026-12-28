@@ -104,6 +104,16 @@ function setup(threads: ReadonlyArray<EnvironmentThreadShell> = THREADS) {
   return { cards, ...partitionRoomThreads(cards, threads) };
 }
 
+it("keeps the threads that went into the archive with their room out of the list", () => {
+  const { standaloneThreads } = partitionRoomThreads(
+    [],
+    THREADS,
+    undefined,
+    new Set([`${ENV}:solo`]),
+  );
+  expect(standaloneThreads.map(({ id }) => id)).toEqual(["lead", "writer", "reviewer"]);
+});
+
 function baseItems(threads: ReadonlyArray<EnvironmentThreadShell>) {
   return buildThreadListRowItems({
     pendingTasks: [],

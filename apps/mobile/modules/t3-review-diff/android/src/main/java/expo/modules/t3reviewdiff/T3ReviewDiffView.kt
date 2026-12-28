@@ -660,6 +660,7 @@ internal data class DiffStyle(
   val changeBarWidthPx: Float,
   val fileHeaderHeightPx: Float,
   val fileHeaderHorizontalPaddingPx: Float,
+  val fileHeaderEllipsizesPath: Boolean,
   val codeFontSizePx: Float,
   val codeFontWeight: String,
   val lineNumberFontSizePx: Float,
@@ -685,6 +686,7 @@ internal data class DiffStyle(
       changeBarWidthPx = 3f * density,
       fileHeaderHeightPx = 44f * density,
       fileHeaderHorizontalPaddingPx = 10f * density,
+      fileHeaderEllipsizesPath = false,
       codeFontSizePx = 12f * density,
       codeFontWeight = "regular",
       lineNumberFontSizePx = 10f * density,
@@ -715,6 +717,10 @@ internal data class DiffStyle(
           "fileHeaderHorizontalPadding",
           fallback.fileHeaderHorizontalPaddingPx,
           density,
+        ),
+        fileHeaderEllipsizesPath = json.optBoolean(
+          "fileHeaderEllipsizesPath",
+          fallback.fileHeaderEllipsizesPath,
         ),
         codeFontSizePx = json.floatSp("codeFontSize", fallback.codeFontSizePx, density),
         codeFontWeight = json.optString("codeFontWeight", fallback.codeFontWeight),
@@ -1117,21 +1123,29 @@ private class DiffCanvasView(context: Context) : View(context) {
     val maxPathOffset = maxHeaderPathOffset(pathLayout)
     val pathOffset = (headerPathOffsetsByFileId[row.resolvedFileId] ?: 0)
       .coerceIn(0, maxPathOffset)
+    // Swiping the header still brings the whole path into view.
+    val ellipsized = style.fileHeaderEllipsizesPath && maxPathOffset > 0 && pathOffset == 0
     canvas.save()
     canvas.clipRect(pathLayout.rect)
     canvas.drawText(
-      pathLayout.displayPath,
+      if (ellipsized) {
+        ellipsizePath(pathLayout.displayPath, boldTextPaint, pathLayout.rect.width())
+      } else {
+        pathLayout.displayPath
+      },
       pathLayout.rect.left - pathOffset,
       centeredBaseline(top, bottom, boldTextPaint),
       boldTextPaint,
     )
     canvas.restore()
-    drawing.drawFileHeaderPathScrollFades(
-      canvas,
-      pathLayout.rect,
-      pathOffset,
-      maxPathOffset,
-    )
+    if (!ellipsized) {
+      drawing.drawFileHeaderPathScrollFades(
+        canvas,
+        pathLayout.rect,
+        pathOffset,
+        maxPathOffset,
+      )
+    }
     drawBottomBorder(canvas, bottom)
   }
 
@@ -1487,7 +1501,7 @@ private fun ellipsize(value: String, paint: Paint, width: Float): String {
   return text.substring(0, end) + suffix
 }
 
-private fun surrogateSafeEnd(value: String, end: Int): Int {
+internal fun surrogateSafeEnd(value: String, end: Int): Int {
   val splitsPair = end in 1 until value.length &&
     Character.isSurrogatePair(value[end - 1], value[end])
   return if (splitsPair) end - 1 else end

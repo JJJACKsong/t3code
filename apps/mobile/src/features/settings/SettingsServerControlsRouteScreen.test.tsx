@@ -53,6 +53,7 @@ vi.mock("./components/SourceControlProvidersSection", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
   useEnvironmentsWithScope: () =>

@@ -1,21 +1,31 @@
 import type { EnvironmentId, PlanId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { actionableProposedPlan } from "@t3tools/shared/proposedPlanText";
 import {
   isListedThreadLineage,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
-import type { RoomId } from "@t3tools/contracts/room";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
+import type { ProjectRoomPendingRequestRef, RoomId } from "@t3tools/contracts/room";
 import * as DateTime from "effect/DateTime";
 
-import { roomCardSeats, type RoomCard } from "./room-inbox.ts";
-import { resolveThreadWorkingStartedAt, type EnvironmentThreadShell } from "./state/models.ts";
-import type {
-  ChildThreadApproval,
-  PendingThreadRequests,
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
+import type { RequestGateState } from "./request-gate.ts";
+import { roomCardSeats, roomRequestKey, type RoomCard, type RoomCardSeat } from "./room-inbox.ts";
+import {
+  connectionPhaseStatus,
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "./state/models.ts";
+import {
+  answerHoldsText,
+  type ChildThreadApproval,
+  type PendingThreadRequests,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
 } from "./state/threadRequests.ts";
 import { isThreadPlanReady } from "./state/threadInbox.ts";
 import { effectiveSnoozed, hasUnseenRunFailure } from "./state/threadSettled.ts";
@@ -24,6 +34,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListStatus,
   resolveThreadRequest,
+  type ThreadListStatus,
 } from "./state/threadStatus.ts";
 
 /** `syncing` has a connection but not its threads yet, so nothing is known to be finished. */
@@ -59,6 +70,8 @@ interface HomeEntry {
     readonly roomId: RoomId;
     readonly title: string;
     readonly seatName: string;
+    /** Everyone in the room, its lead included. */
+    readonly seatCount: number;
   } | null;
 }
 
@@ -98,6 +111,9 @@ export interface HomeOverview {
 
 const RUNNING_STATUSES: ReadonlySet<string> = new Set(["preparing", "working", "waiting"]);
 
+export const homeThreadRuns = (thread: EnvironmentThreadShell): boolean =>
+  RUNNING_STATUSES.has(resolveThreadListStatus(thread));
+
 /** What the thread asks of the user, a finished plan included. */
 export function homeRequest(thread: EnvironmentThreadShell): HomeRequestKind | null {
   const request = resolveThreadRequest(thread);
@@ -110,7 +126,7 @@ export function homeRequest(thread: EnvironmentThreadShell): HomeRequestKind | n
     : null;
 }
 
-function waitingSinceMs(thread: EnvironmentThreadShell): number | null {
+export function waitingSinceMs(thread: EnvironmentThreadShell): number | null {
   const request = thread.source.pendingRuntimeRequest;
   if (request) return DateTime.toEpochMillis(request.createdAt);
   return toSortableTimestamp(
@@ -171,6 +187,7 @@ export function projectHomeOverview(input: {
           roomId: member.card.roomId,
           title: member.card.title,
           seatName: member.seat.name,
+          seatCount: roomCardSeats(member.card).length,
         }
       : null;
   };
@@ -282,51 +299,49 @@ export function projectHomeOverview(input: {
   };
 }
 
-/** What the user did with a request here, until its machine reports the same. */
-export interface HomeAnswer {
-  /** The `HomeActiveRequest` key answered. */
-  readonly requestKey: string;
-  readonly request: HomeRequestKind | null;
-  /** The thread goes on with its work. */
-  readonly resumes: boolean;
+export interface HomeEntryGroup<Entry> {
+  readonly key: string;
+  /** The first of them, which speaks for the rest. */
+  readonly entry: Entry;
+  readonly entries: readonly [Entry, ...Entry[]];
+}
+
+const homeGroupKey = ({ key, room }: HomeEntry) =>
+  room === null ? key : `room:${room.environmentId}:${room.roomId}`;
+
+function groupHomeEntries<Entry extends HomeEntry>(
+  entries: ReadonlyArray<Entry>,
+  listed: ReadonlySet<string>,
+): ReadonlyArray<HomeEntryGroup<Entry>> {
+  const groups = new Map<string, [Entry, ...Entry[]]>();
+  for (const entry of entries) {
+    const groupKey = homeGroupKey(entry);
+    if (listed.has(groupKey)) continue;
+    const group = groups.get(groupKey);
+    if (group) group.push(entry);
+    else groups.set(groupKey, [entry]);
+  }
+  return Array.from(groups, ([key, members]) => ({ key, entry: members[0], entries: members }));
 }
 
 /**
- * Takes requests answered on this client out of the waiting list before their machines catch up.
- * `activeRequestKeys` has the request each thread now shows, so a thread that asks again waits.
+ * What several members of a room do or did is one thing there, at the place of the first. A room
+ * is listed for what matters most: not as work while it waits, nor as a result while it does either.
  */
-export function applyHomeAnswers(
-  overview: HomeOverview,
-  answers: ReadonlyMap<string, HomeAnswer>,
-  activeRequestKeys: ReadonlyMap<string, string>,
-): HomeOverview {
-  const answered = (entry: HomeWaitingEntry) => {
-    const answer = answers.get(entry.key);
-    if (answer === undefined || answer.request !== entry.request) return null;
-    const active = activeRequestKeys.get(entry.key);
-    return active === undefined || active === answer.requestKey ? answer : null;
-  };
-  const waiting = overview.waiting.filter((entry) => answered(entry) === null);
-  if (waiting.length === overview.waiting.length) return overview;
-  const resumed = overview.waiting.flatMap((entry): HomeRunningEntry[] =>
-    entry.thread !== null && answered(entry)?.resumes
-      ? [
-          {
-            key: entry.key,
-            environmentId: entry.environmentId,
-            threadId: entry.threadId,
-            room: entry.room,
-            thread: entry.thread,
-            startedMs: null,
-          },
-        ]
-      : [],
-  );
+export function homeEntriesByRoom(
+  overview: Pick<HomeOverview, "waiting" | "running" | "finished">,
+): {
+  readonly running: ReadonlyArray<HomeEntryGroup<HomeRunningEntry>>;
+  readonly finished: ReadonlyArray<HomeEntryGroup<HomeFinishedEntry>>;
+} {
+  const waiting = new Set(overview.waiting.map(homeGroupKey));
+  const running = groupHomeEntries(overview.running, waiting);
   return {
-    ...overview,
-    standing: waiting.length > 0 ? "waiting" : overview.restStanding,
-    waiting,
-    running: [...resumed, ...overview.running],
+    running,
+    finished: groupHomeEntries(
+      overview.finished,
+      new Set([...waiting, ...running.map(({ key }) => key)]),
+    ),
   };
 }
 
@@ -343,11 +358,13 @@ export function homeJustCleared(
   );
 }
 
-/** The one request a home card answers, with the thread its answer has to reach. */
+/** A request a home card answers, with the thread its answer has to reach. */
 export type HomeActiveRequest = {
   /** Unique across machines and threads, as a `createRequestGate` key. */
   readonly key: string;
   readonly thread: ScopedThreadRef;
+  /** Set when a thread the entry handed work to asks, maybe on another machine. */
+  readonly child: { readonly title: string } | null;
 } & (
   | { readonly kind: "approval"; readonly approval: ThreadPendingApproval }
   | { readonly kind: "question"; readonly question: ThreadPendingUserInput }
@@ -359,14 +376,12 @@ export interface HomeProposedPlan {
   readonly markdown: string;
 }
 
-/** The plan a thread waits to have confirmed. */
+/** The plan a thread waits to have confirmed, with its text. */
 export function activeProposedPlan(
   projection: Pick<OrchestrationV2ThreadProjection, "plans" | "visibleTurnItems">,
 ): HomeProposedPlan | null {
-  const plan = projection.plans.findLast(
-    (item) => item.kind === "proposed_plan" && item.status === "active",
-  );
-  if (plan?.kind !== "proposed_plan") return null;
+  const plan = actionableProposedPlan(projection.plans, projection.visibleTurnItems);
+  if (plan === undefined) return null;
   if (!plan.detailInTurnItem) return { planId: plan.id, markdown: plan.markdown };
   const written = projection.visibleTurnItems.findLast(
     ({ item }) => item.type === "proposed_plan" && item.planId === plan.id,
@@ -374,7 +389,41 @@ export function activeProposedPlan(
   return written?.type === "proposed_plan" ? { planId: plan.id, markdown: written.markdown } : null;
 }
 
-export function homeActiveRequest(input: {
+export const homeRequestKey = (thread: ScopedThreadRef, requestId: string) =>
+  `${thread.environmentId}:${thread.threadId}:${requestId}`;
+
+/** How the answers to a room's requests stand, by the key the room lists each under. */
+export function roomRequestStates(
+  requests: readonly ProjectRoomPendingRequestRef[],
+  answers: ReadonlyMap<string, RequestGateState>,
+): ReadonlyMap<string, RequestGateState> {
+  return new Map(
+    requests.flatMap((request) => {
+      const state = answers.get(homeRequestKey(request, request.requestId));
+      return state === undefined ? [] : [[roomRequestKey(request), state] as const];
+    }),
+  );
+}
+
+/** A plan is what a thread ends on, so everything else it asks comes before it. */
+const askedMs = (request: HomeActiveRequest) =>
+  request.kind === "plan"
+    ? Number.MAX_VALUE
+    : Date.parse((request.kind === "approval" ? request.approval : request.question).createdAt);
+const askedFirst = (a: HomeActiveRequest, b: HomeActiveRequest) => askedMs(a) - askedMs(b);
+
+/** The requests with one that is no longer among them, at the place it had there. */
+export function homeRequestsWith(
+  requests: ReadonlyArray<HomeActiveRequest>,
+  request: HomeActiveRequest,
+): ReadonlyArray<HomeActiveRequest> {
+  return requests.some(({ key }) => key === request.key)
+    ? requests
+    : [request, ...requests].sort(askedFirst);
+}
+
+/** What a loaded thread and its subagents ask, whoever asked first before the rest. */
+export function homeOpenRequests(input: {
   readonly thread: ScopedThreadRef;
   /** Null while the thread's requests are not loaded. */
   readonly pending: PendingThreadRequests | null;
@@ -382,32 +431,80 @@ export function homeActiveRequest(input: {
   readonly children: ReadonlyArray<ChildThreadApproval>;
   /** Set only while the plan is what the thread waits for. */
   readonly plan: HomeProposedPlan | null;
-}): HomeActiveRequest | null {
-  const keyOf = (thread: ScopedThreadRef, requestId: string) =>
-    `${thread.environmentId}:${thread.threadId}:${requestId}`;
-  const { thread, pending } = input;
-  const approval = pending?.approvals[0];
-  if (approval) {
-    return { kind: "approval", key: keyOf(thread, approval.requestId), thread, approval };
-  }
-  const question = pending?.userInputs[0];
-  if (question) {
-    return { kind: "question", key: keyOf(thread, question.requestId), thread, question };
-  }
-  const child = input.children[0];
-  if (child) {
-    return {
-      kind: "approval",
-      key: keyOf(child.thread, child.approval.requestId),
-      thread: child.thread,
-      approval: child.approval,
-    };
-  }
-  const { plan } = input;
-  return plan ? { kind: "plan", key: keyOf(thread, plan.planId), thread, plan } : null;
+}): ReadonlyArray<HomeActiveRequest> {
+  const { thread, pending, plan } = input;
+  const requests: HomeActiveRequest[] = [
+    ...(pending?.approvals ?? []).map((approval) => ({
+      kind: "approval" as const,
+      key: homeRequestKey(thread, approval.requestId),
+      thread,
+      child: null,
+      approval,
+    })),
+    ...(pending?.userInputs ?? []).map((question) => ({
+      kind: "question" as const,
+      key: homeRequestKey(thread, question.requestId),
+      thread,
+      child: null,
+      question,
+    })),
+    ...input.children.map(({ thread: asking, title, approval }) => ({
+      kind: "approval" as const,
+      key: homeRequestKey(asking, approval.requestId),
+      thread: asking,
+      child: { title },
+      approval,
+    })),
+    ...(plan
+      ? [
+          {
+            kind: "plan" as const,
+            key: homeRequestKey(thread, plan.planId),
+            thread,
+            child: null,
+            plan,
+          },
+        ]
+      : []),
+  ];
+  return requests.sort(askedFirst);
 }
 
-/** What a yes and a no on the home card may send. A yes covers this one request, never a rule. */
+/** Names a request without what it asks, so it can still be named once it is gone. */
+export interface HomeRequestRef {
+  readonly kind: HomeActiveRequest["kind"];
+  readonly thread: ScopedThreadRef;
+  readonly id: string;
+}
+
+export function homeRequestRef(request: HomeActiveRequest): HomeRequestRef {
+  const { kind, thread } = request;
+  const id =
+    kind === "plan"
+      ? request.plan.planId
+      : (kind === "approval" ? request.approval : request.question).requestId;
+  return { kind, thread, id };
+}
+
+/** What a request asks. An agent may change it while it keeps its number. */
+export const homeRequestContent = (request: HomeActiveRequest) => JSON.stringify(request);
+
+/** Whether the machine has this reply, for a send whose outcome never arrived. */
+export function homeReplyArrived(
+  requestId: string,
+  reply: { readonly questionId: string | null; readonly text: string },
+  { runtimeRequests }: Pick<OrchestrationV2ThreadProjection, "runtimeRequests">,
+): boolean {
+  const request = runtimeRequests.find((item) => item.id === requestId);
+  const taken =
+    reply.questionId === null ? request?.feedback : request?.answers?.[reply.questionId];
+  return answerHoldsText(taken, reply.text);
+}
+
+/**
+ * What a yes and a no on a card may send. A yes covers this one request, never a rule: what covers
+ * more is among `others`.
+ */
 export function homeApprovalChoices(
   approval: Pick<ThreadPendingApproval, "options" | "supportsFeedback">,
 ): {
@@ -415,18 +512,34 @@ export function homeApprovalChoices(
   readonly acceptWarning: string | null;
   readonly decline: "decline" | "cancel" | null;
   readonly takesFeedback: boolean;
+  readonly others: ReadonlyArray<
+    Pick<ProviderApprovalOption, "decision" | "scope" | "warning"> & {
+      /** Null where the app names the choice itself. */
+      readonly label: string | null;
+    }
+  >;
 } {
   const { options } = approval;
   const offers = (decision: ProviderApprovalDecision) =>
     options?.find((option) => option.decision === decision && option.scope === undefined);
   const once = offers("accept");
+  const refusal = offers("decline") ?? offers("cancel");
   const decline =
-    options === undefined || offers("decline") ? "decline" : offers("cancel") ? "cancel" : null;
+    options === undefined
+      ? "decline"
+      : refusal === undefined
+        ? null
+        : refusal.decision === "cancel"
+          ? "cancel"
+          : "decline";
   return {
     accept: options === undefined || once ? "accept" : null,
     acceptWarning: once?.warning ?? null,
     decline,
     takesFeedback: approval.supportsFeedback === true && decline === "decline",
+    others: options?.filter((option) => option !== once && option !== refusal) ?? [
+      { decision: "acceptForSession", label: null },
+    ],
   };
 }
 
@@ -439,61 +552,34 @@ export function homeResultSeenAt(thread: EnvironmentThreadShell): string {
     : thread.updatedAt;
 }
 
-export type HomeConversation<T> =
-  | { readonly type: "room"; readonly card: RoomCard }
-  | { readonly type: "threads"; readonly item: T };
+/** Whether a thread asks for something, put off or not. */
+function threadAsks(thread: EnvironmentThreadShell): boolean {
+  const request = homeRequest(thread);
+  return request !== null && !(request === "plan" && thread.settledOverride === "settled");
+}
+
+/** Whether a thread asks for something the user did not put off. */
+export const threadNeedsUser = (thread: EnvironmentThreadShell, now: string): boolean =>
+  !effectiveSnoozed(thread, { now }) && threadAsks(thread);
 
 /**
- * Rooms and threads as one list: those waiting on the user, then pinned ones in the order the
- * user gave them, then the latest activity. A thread group is one item with several threads.
+ * What the bar over an open thread says of it, in the words of the thread list. Being open makes
+ * the thread seen, so unlike a row it goes on naming how the last run ended. Null when there is
+ * nothing to name: no run yet, or one that was stopped.
  */
-export function mergeHomeConversations<
-  T extends { readonly threads: ReadonlyArray<EnvironmentThreadShell>; readonly pinned: boolean },
->(cards: ReadonlyArray<RoomCard>, items: ReadonlyArray<T>): ReadonlyArray<HomeConversation<T>> {
-  const ranked = [
-    ...cards.map((card) => ({
-      conversation: { type: "room" as const, card },
-      rank: card.status === "attention" ? 0 : 2,
-      activityMs: card.latestActivityMs,
-    })),
-    ...items.map((item) => ({
-      conversation: { type: "threads" as const, item },
-      rank: item.threads.some((thread) => homeRequest(thread) !== null) ? 0 : item.pinned ? 1 : 2,
-      activityMs: Math.max(
-        0,
-        ...item.threads.map(
-          (thread) => toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? undefined) ?? 0,
-        ),
-      ),
-    })),
-  ];
-  return ranked
-    .sort((a, b) => a.rank - b.rank || (a.rank === 1 ? 0 : newestFirst(a.activityMs, b.activityMs)))
-    .map((entry) => entry.conversation);
+export function openThreadStatus(
+  thread: EnvironmentThreadShell,
+  connectionPhase: EnvironmentThreadShell["connectionPhase"],
+): Exclude<ThreadListStatus, "ready"> | "needs-user" | "done" | null {
+  if (connectionPhaseStatus(connectionPhase) === "offline") return "offline";
+  if (threadAsks(thread)) return "needs-user";
+  const status = resolveThreadListStatus(thread);
+  if (status !== "ready") return status;
+  return thread.latestRun?.status === "completed" && thread.source.latestRunQuiet !== true
+    ? "done"
+    : null;
 }
 
-const FENCE = /^\s*(```|~~~)/;
-
-/** The first line of a message that says something, without its markdown. */
-export function messageHeadline(text: string): string {
-  let fenced = false;
-  let code = "";
-  for (const line of text.split("\n")) {
-    if (FENCE.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) {
-      code ||= line.trim();
-      continue;
-    }
-    const plain = line
-      .replace(/^\s*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+)+/, "")
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/(\*\*|__|~~|`)(.+?)\1/g, "$2")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (/[\p{L}\p{N}]/u.test(plain)) return plain;
-  }
-  return code;
-}
+/** Whether a room member asks for something the user did not put off. Its tone leaves out plans. */
+export const seatNeedsUser = (seat: RoomCardSeat, now: string): boolean =>
+  seat.thread === null ? seat.tone === "attention" : threadNeedsUser(seat.thread, now);

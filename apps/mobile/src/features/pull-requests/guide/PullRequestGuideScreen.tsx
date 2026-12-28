@@ -1,3 +1,5 @@
+import { cn } from "../../../lib/cn";
+import { useAndroidPhone } from "../../layout/useAndroidPhone";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { FileDiffMetadata } from "@pierre/diffs";
@@ -100,6 +102,7 @@ export function PullRequestGuideContent({
 export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideStopParams>) {
   const navigation = useNavigation();
   const gt = useGT();
+  const phone = useAndroidPhone();
   const m = useMessages();
   const state = useReviewGuide(route.params);
   const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(route.params)));
@@ -267,7 +270,10 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                         ? gt`Finish review`
                         : gt`Finish tour`
                   }
-                  className="mt-2 flex-row items-center gap-4 border-t border-border-subtle pt-5 pb-2 active:opacity-60"
+                  className={cn(
+                    "mt-2 flex-row items-center gap-4 border-t border-border-subtle pt-5 pb-2 active:opacity-60",
+                    phone && "rounded-2xl bg-card p-4",
+                  )}
                   onPress={() =>
                     guide && position < guide.stops.length - 1
                       ? navigation.dispatch(
@@ -299,13 +305,18 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                           : gt`Finish tour`}
                     </Text>
                   </View>
-                  <View className="h-11 w-11 items-center justify-center rounded-full bg-foreground">
+                  <View
+                    className={cn(
+                      "h-11 w-11 items-center justify-center rounded-full",
+                      phone ? "bg-primary" : "bg-foreground",
+                    )}
+                  >
                     <SymbolView
                       name={
                         guide && position < guide.stops.length - 1 ? "arrow.right" : "checkmark"
                       }
                       size={20}
-                      tintColorClassName="accent-screen"
+                      tintColorClassName={phone ? "accent-primary-foreground" : "accent-screen"}
                     />
                   </View>
                 </Pressable>

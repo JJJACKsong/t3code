@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../../i18n/formattingLocale";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import {
   accessFailureMessage,
@@ -38,9 +39,6 @@ import { SettingsSection } from "../components/SettingsSection";
 import { runDeviceRevoke, useAccessClients } from "./accessClients";
 import { AccessPage } from "./SettingsAccessRouteScreen";
 
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
-
 /** One client: what each environment says about it, and how to end its access. */
 export function SettingsAccessClientRouteScreen({
   route,
@@ -75,6 +73,9 @@ function Client({
 }: Omit<ReturnType<typeof useAccessClients>, "rows"> & { readonly row: AccessClientRow }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
+  const formatDate = (iso: string) =>
+    new Date(iso).toLocaleDateString(locale, { dateStyle: "medium" });
   const navigation = useNavigation();
   const [busy, setBusy] = useState(false);
   const revocation = deviceRevocation(row, environments, deviceKey);

@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
+  parseGoalCommand,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
@@ -10,7 +11,12 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
-import type { ThreadOutline, ThreadStructure } from "./models.ts";
+import {
+  threadRuntimeIsActive,
+  type ThreadOutline,
+  type ThreadRuntimeSummary,
+  type ThreadStructure,
+} from "./models.ts";
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
@@ -47,15 +53,27 @@ export interface QueuedThreadRun {
   readonly stopBlocksPromotion: boolean;
   /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
   readonly startsOwnTurn: boolean;
+  /** Sending this `/goal` now stops the turn, which every other command waits for. */
+  readonly stopsTurn: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
+
+type LiveInput = "nothing" | "words" | "anything";
 
 export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
+  /** What the running turn takes without starting over; `canPromoteToSteer` also counts restarts. */
+  readonly takesLive: LiveInput;
+  /** The same for a turn that is still starting; null until its provider said what it can do. */
+  readonly takesLiveOnceRunning: LiveInput | null;
+  /** Taking a message cancels the tools the turn is running. */
+  readonly liveMessageStopsTools: boolean;
+  /** The running turn can be stopped for a new message, which then goes first. */
+  readonly canRestart: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
   readonly canSendNow: boolean;
@@ -63,6 +81,30 @@ export interface ThreadQueueWorkflowState {
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
   return projection.runs.findLast((run) => ACTIVE_RUN_STATUSES.has(run.status)) ?? null;
+}
+
+/**
+ * Whether `runId` is the turn running now. The shell and the thread's detail arrive apart and
+ * either can be behind, so one that says the turn is over is believed. A detail alone says that
+ * it runs only while the shell still shows an earlier run: a cached one can show a turn long over.
+ */
+export function runIsStillActive(
+  runId: Run["id"],
+  shell: {
+    readonly latestRun: { readonly runId: Run["id"] } | null;
+    readonly runtime: ThreadRuntimeSummary | null;
+  },
+  detail: Pick<Projection, "runs"> | null,
+): boolean {
+  const active = detail === null ? null : resolveActiveThreadRun(detail);
+  const run = detail?.runs.find((item) => item.id === runId);
+  if (run !== undefined && active?.id !== runId) return false;
+  if (shell.runtime?.activeRunId === runId && threadRuntimeIsActive(shell.runtime)) return true;
+  if (active?.id !== runId) return false;
+  const shown = shell.latestRun?.runId;
+  if (shown === undefined) return true;
+  const shownRun = detail?.runs.find((run) => run.id === shown);
+  return shownRun !== undefined && shownRun.ordinal < active.ordinal;
 }
 
 /**
@@ -142,11 +184,11 @@ export function threadSteersDuringCompaction(
 }
 
 function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): boolean {
-  return (
-    turns.supportsActiveSteering ||
-    (turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart)
-  );
+  return turns.supportsActiveSteering || supportsRestart(turns);
 }
+
+const supportsRestart = (turns: OrchestrationV2ProviderCapabilities["turns"]): boolean =>
+  turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart;
 
 /** The server rejects a steer into a run that Stop has reached, though the run still reads as running. */
 /** Every run Stop has reached, for a reader that holds the result instead of the rows. */
@@ -254,6 +296,14 @@ export function deriveThreadQueueWorkflowState(
   const session = resolveThreadProviderSession(projection, activeRun);
   const capabilities = session?.capabilities.turns;
   const canSteer = capabilities !== undefined && supportsSteering(capabilities);
+  const takesLiveOnceRunning =
+    capabilities === undefined
+      ? null
+      : !capabilities.supportsActiveSteering
+        ? "nothing"
+        : capabilities.activeSteeringAcceptsAttachments === false
+          ? "words"
+          : "anything";
   const activeMessage =
     activeRun === null
       ? undefined
@@ -267,6 +317,13 @@ export function deriveThreadQueueWorkflowState(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const runsGoals =
+    session?.driver === "codex" ||
+    session?.driver === "claudeAgent" ||
+    capabilities?.supportsNativeGoals === true;
+  const goalIsActive =
+    projection.providerThreads.find((thread) => thread.id === activeRun?.providerThreadId)?.goal
+      ?.status === "active";
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -274,6 +331,7 @@ export function deriveThreadQueueWorkflowState(
       left.ordinal - right.ordinal,
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const goal = message !== undefined && runsGoals ? parseGoalCommand(message) : null;
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
@@ -282,6 +340,10 @@ export function deriveThreadQueueWorkflowState(
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      stopsTurn:
+        goal?.type === "set" ||
+        goal?.type === "resume" ||
+        (goalIsActive && (goal?.type === "clear" || goal?.type === "pause")),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -300,6 +362,13 @@ export function deriveThreadQueueWorkflowState(
       ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
         (capabilities === undefined || canSteer)) ||
       (hasSteerableProviderTurn && canSteer),
+    takesLive: hasSteerableProviderTurn ? (takesLiveOnceRunning ?? "nothing") : "nothing",
+    takesLiveOnceRunning,
+    liveMessageStopsTools: capabilities?.activeSteeringInterruptsTools === true,
+    canRestart:
+      hasSteerableProviderTurn &&
+      capabilities?.supportsInterrupt === true &&
+      (capabilities.supportsSteeringByInterruptRestart || capabilities.supportsQueuedMessages),
     promoteSkipsCompaction,
   };
 }

@@ -157,6 +157,10 @@ vi.mock("@effect/atom-react", async () => {
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
+vi.mock("./server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { serverEnvironment: { configValueAtom: () => Atom.make(null) } };
+});
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
 vi.mock("./session", () => ({
@@ -764,9 +768,10 @@ describe("mobile task permissions", () => {
     { closed: "cancelled", status: "cancelled" },
     { closed: "expired", status: "expired" },
     { closed: "dismissed", status: "resolved" },
+    { closed: "answered elsewhere", status: "resolved", answers: { language: "Rust" } },
   ] as const)(
     "returns a typed custom answer to the thread draft when its question is $closed",
-    async ({ closed, status }) => {
+    async ({ closed, ...resolution }) => {
       const requestId = RuntimeRequestId.make(`unsent-${closed}`);
       const environmentId = EnvironmentId.make("secondary");
       const threadId = ThreadId.make("thread");
@@ -797,7 +802,7 @@ describe("mobile task permissions", () => {
       }
       const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
       announce([{ id: requestId, status: "pending" }]);
-      announce([{ id: requestId, status }]);
+      announce([{ id: requestId, ...resolution }]);
 
       const threadDraftWrites = [
         state.draft.text,

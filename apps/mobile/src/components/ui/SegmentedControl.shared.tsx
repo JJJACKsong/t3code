@@ -7,7 +7,9 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { useAndroidPhone } from "../../features/layout/useAndroidPhone";
 import { cn } from "../../lib/cn";
+import { PhoneSegments } from "../phone/PhoneSegments";
 import { segmentedControlColors } from "./segmentedControlColors";
 import { AppText } from "./AppText";
 import { useControlTheme } from "./useControlTheme";
@@ -62,6 +64,10 @@ function SegmentBadge(props: {
 export function SegmentedControl<Value extends string | number>(
   props: SegmentedControlProps<Value>,
 ) {
+  return useAndroidPhone() ? <PhoneSegments {...props} /> : <SlidingSegments {...props} />;
+}
+
+function SlidingSegments<Value extends string | number>(props: SegmentedControlProps<Value>) {
   const { colorScheme, colors, themeId } = useControlTheme();
   const [layout, setLayout] = useState({ width: 0, height: 0 });
   const optionsKey = `${props.size ?? "default"}\0${props.options.map((option) => `${option.label}\0${option.badge?.label ?? ""}`).join("\0")}`;

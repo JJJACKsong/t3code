@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  createSendScrollGuard,
   resolveThreadFeedReflowAnchor,
   resolveThreadFeedSubmissionAnchor,
+  resolveUserMessageToggleAnchor,
 } from "./thread-feed-scroll-position";
 
 describe("resolveThreadFeedSubmissionAnchor", () => {
@@ -55,5 +57,88 @@ describe("resolveThreadFeedReflowAnchor", () => {
 
   it("finds no anchor when the reading line is past the visible rows", () => {
     expect(resolveThreadFeedReflowAnchor(rows, state, 2150)).toBeUndefined();
+  });
+});
+
+describe("createSendScrollGuard", () => {
+  it("cancels both enqueue follow and post-dismiss scroll when the user drags during async send", async () => {
+    let userScrollVersion = 1;
+    let aborted = false;
+    let dismissingKeyboard = false;
+    const scrollToEndCalls: number[] = [];
+
+    const runSend = async (onAsyncWork: () => Promise<void>) => {
+      const shouldFollowSend = createSendScrollGuard(
+        () => userScrollVersion,
+        () => aborted,
+      );
+      const onWillEnqueue = () => {
+        if (!shouldFollowSend()) return;
+        dismissingKeyboard = true;
+      };
+      await onAsyncWork();
+      onWillEnqueue();
+      if (shouldFollowSend()) scrollToEndCalls.push(userScrollVersion);
+    };
+
+    // Normal send with no user drag enqueues keyboard follow and scrolls to end.
+    await runSend(async () => {});
+    expect(dismissingKeyboard).toBe(true);
+    expect(scrollToEndCalls).toEqual([1]);
+
+    // Drag during async work before onWillEnqueue cancels both.
+    dismissingKeyboard = false;
+    scrollToEndCalls.length = 0;
+    await runSend(async () => {
+      userScrollVersion += 1;
+    });
+    expect(dismissingKeyboard).toBe(false);
+    expect(scrollToEndCalls).toEqual([]);
+
+    // Abort cancels follow even without a scroll.
+    aborted = true;
+    await runSend(async () => {});
+    expect(dismissingKeyboard).toBe(false);
+    expect(scrollToEndCalls).toEqual([]);
+  });
+});
+
+describe("resolveUserMessageToggleAnchor", () => {
+  it("always pauses live end-follow when expanding or collapsing", () => {
+    expect(
+      resolveUserMessageToggleAnchor({
+        expanded: false,
+        anchorKey: "msg-1",
+        anchorOffset: 120,
+        nextKey: "msg-2",
+      }),
+    ).toEqual({ anchorKey: "msg-1", pauseLiveFollow: true });
+
+    expect(
+      resolveUserMessageToggleAnchor({
+        expanded: true,
+        anchorKey: "msg-1",
+        anchorOffset: 120,
+        nextKey: "msg-2",
+      }),
+    ).toEqual({ anchorKey: "msg-2", pauseLiveFollow: true });
+
+    expect(
+      resolveUserMessageToggleAnchor({
+        expanded: true,
+        anchorKey: "msg-1",
+        anchorOffset: 0,
+        nextKey: "msg-2",
+      }),
+    ).toEqual({ anchorKey: "msg-1", pauseLiveFollow: true });
+
+    expect(
+      resolveUserMessageToggleAnchor({
+        expanded: true,
+        anchorKey: "msg-1",
+        anchorOffset: 120,
+        nextKey: undefined,
+      }),
+    ).toEqual({ anchorKey: "msg-1", pauseLiveFollow: true });
   });
 });

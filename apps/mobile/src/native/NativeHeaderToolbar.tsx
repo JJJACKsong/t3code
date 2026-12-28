@@ -16,6 +16,18 @@ import {
 } from "react";
 import type { ColorValue } from "react-native";
 import type { HeaderBarButtonSearchBarPlacementItem } from "react-native-screens";
+import type {
+  NativeStackHeaderAxisBehavior,
+  NativeStackHeaderIcon,
+  NativeStackHeaderVisibilityPriority,
+  NativeHeaderToolbarRootProps,
+  NativeHeaderToolbarButtonProps,
+  NativeHeaderToolbarMenuProps,
+  NativeHeaderToolbarMenuActionProps,
+  NativeHeaderToolbarCustomProps,
+  NativeHeaderToolbarLabelProps,
+  NativeHeaderToolbarSpacerProps,
+} from "./NativeHeaderToolbar.types";
 import { NativeWorkspaceTabActivityContext } from "./v5-workspace-context";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "./StackHeader";
 
@@ -31,17 +43,6 @@ function labelFromChildren(children: ReactNode): string {
   return parts.join("");
 }
 
-type NativeStackHeaderIcon = NonNullable<
-  Extract<NativeStackHeaderItem, { type: "button" }>["icon"]
->;
-type NativeStackHeaderAxisBehavior = Extract<
-  NativeStackHeaderItem,
-  { type: "button" }
->["axisBehavior"];
-type NativeStackHeaderVisibilityPriority = Extract<
-  NativeStackHeaderItem,
-  { type: "button" }
->["visibilityPriority"];
 type NativeToolbarItem = NativeStackHeaderItem | HeaderBarButtonSearchBarPlacementItem;
 type NativeStackOptionsWithToolbar = NativeStackNavigationOptions & {
   unstable_headerToolbarItems?: () => NativeToolbarItem[];
@@ -221,10 +222,7 @@ function collectToolbarItems(children: ReactNode, register: RegisterHandler): Na
   return items;
 }
 
-function NativeHeaderToolbarRoot(props: {
-  readonly placement?: "left" | "right" | "bottom";
-  readonly children?: ReactNode;
-}) {
+function NativeHeaderToolbarRoot(props: NativeHeaderToolbarRootProps) {
   const setOptions = useScreenOptionsWriter();
   const route = useRoute();
   const tabActivity = use(NativeWorkspaceTabActivityContext);
@@ -284,69 +282,32 @@ function NativeHeaderToolbarRoot(props: {
   );
 }
 
-function NativeHeaderToolbarButton(_props: {
-  readonly accessibilityLabel?: string;
-  readonly axisBehavior?: NativeStackHeaderAxisBehavior;
-  readonly disabled?: boolean;
-  readonly icon?: string | Extract<NativeStackHeaderIcon, { type: "image" }>;
-  readonly label?: string;
-  readonly onPress?: () => void;
-  readonly separateBackground?: boolean;
-  readonly tintColor?: ColorValue;
-  readonly variant?: "plain" | "done" | "prominent";
-  readonly identifier?: string;
-  readonly visibilityPriority?: NativeStackHeaderVisibilityPriority;
-}) {
+function NativeHeaderToolbarButton(_props: NativeHeaderToolbarButtonProps) {
   return null;
 }
 NativeHeaderToolbarButton.displayName = "NativeHeaderToolbarButton";
 
-function NativeHeaderToolbarMenu(_props: {
-  readonly accessibilityLabel?: string;
-  readonly axisBehavior?: NativeStackHeaderAxisBehavior;
-  readonly children?: ReactNode;
-  readonly disabled?: boolean;
-  readonly icon?: string;
-  readonly identifier?: string;
-  readonly inline?: boolean;
-  readonly separateBackground?: boolean;
-  readonly tintColor?: ColorValue;
-  readonly title?: string;
-  readonly variant?: "plain" | "done" | "prominent";
-}) {
+function NativeHeaderToolbarMenu(_props: NativeHeaderToolbarMenuProps) {
   return null;
 }
 NativeHeaderToolbarMenu.displayName = "NativeHeaderToolbarMenu";
 
-function NativeHeaderToolbarMenuAction(_props: {
-  readonly children?: ReactNode;
-  readonly destructive?: boolean;
-  readonly disabled?: boolean;
-  readonly discoverabilityLabel?: string;
-  readonly icon?: string;
-  readonly isOn?: boolean;
-  readonly onPress?: () => void;
-  readonly subtitle?: string;
-}) {
+function NativeHeaderToolbarMenuAction(_props: NativeHeaderToolbarMenuActionProps) {
   return null;
 }
 NativeHeaderToolbarMenuAction.displayName = "NativeHeaderToolbarMenuAction";
 
-function NativeHeaderToolbarCustom(_props: { readonly children: ReactElement }) {
+function NativeHeaderToolbarCustom(_props: NativeHeaderToolbarCustomProps) {
   return null;
 }
 NativeHeaderToolbarCustom.displayName = "NativeHeaderToolbarCustom";
 
-function NativeHeaderToolbarLabel(_props: { readonly children?: ReactNode }) {
+function NativeHeaderToolbarLabel(_props: NativeHeaderToolbarLabelProps) {
   return null;
 }
 NativeHeaderToolbarLabel.displayName = "NativeHeaderToolbarLabel";
 
-function NativeHeaderToolbarSpacer(_props: {
-  readonly flexible?: boolean;
-  readonly sharesBackground?: boolean;
-  readonly width?: number;
-}) {
+function NativeHeaderToolbarSpacer(_props: NativeHeaderToolbarSpacerProps) {
   return null;
 }
 NativeHeaderToolbarSpacer.displayName = "NativeHeaderToolbarSpacer";

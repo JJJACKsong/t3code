@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "moduleSuffixes": [".android", ".native", ""],
+    "noEmit": true
+  },
+  "files": ["index.ts"],
+  "include": ["**/*.d.ts"]
+}

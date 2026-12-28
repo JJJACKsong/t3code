@@ -11,6 +11,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import type { MessageResolver } from "../../i18n/messages";
 
 function noticeTitle(
@@ -101,8 +103,43 @@ export function EnvironmentConnectionNotice(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const phone = useAndroidPhone();
   const isRetrying =
     props.connection.phase === "connecting" || props.connection.phase === "reconnecting";
+
+  if (phone && !isRetrying) {
+    const error = connectionErrorText(props.connection, m);
+    const trace = props.connection.traceId;
+    return (
+      <View className="flex-1 justify-center">
+        <EmptyState
+          variant="plain"
+          tone="error"
+          title={noticeTitle(
+            props.connection.phase,
+            props.environmentLabel,
+            props.connection.awaitingApproval === true,
+            m,
+          )}
+          detail={noticeDetail(
+            props.connection.phase,
+            props.resource,
+            error,
+            props.connection.awaitingApproval === true,
+            m,
+          )}
+          {...(props.connection.phase !== "offline" && props.connection.phase !== "unsupported"
+            ? { actionLabel: gt`Retry now`, onAction: props.onRetry }
+            : {})}
+        />
+        {trace ? (
+          <Text className="px-8 text-center text-sm text-foreground-muted">
+            <ConnectionTraceId traceId={trace} />
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View className="flex-1 items-center justify-center px-8">

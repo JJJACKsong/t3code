@@ -9,6 +9,7 @@ export {
   reconcilePendingThreadOrder,
   threadDropLifecycle,
   threadOrderAfterMove,
+  threadStepAmong,
   type OrderRow,
   type PendingThreadOrder,
   type ThreadDragSection,

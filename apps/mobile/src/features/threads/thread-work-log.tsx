@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -72,6 +73,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
 import {
@@ -572,6 +574,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       <ProposedPlanCard
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
+        planId={plan.planId}
         markdown={plan.markdown}
         renderMarkdown={(text) =>
           props.renderReasoning(text, { sourceId: MessageId.make(plan.id) })
@@ -1060,7 +1063,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 ) {
   const { row, expanded } = props;
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
+  const phone = useAndroidPhone();
   const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
   const openLinkedThread = useOpenLinkedThread();
   const readTarget = threadReadTarget(row.projectedItem.item, props.environmentId);
@@ -1134,7 +1139,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     const resetAt = failureItem.failure.resetAt;
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
     const resetTime = resetAt
-      ? `${new Date(resetAt).toLocaleString(undefined, {
+      ? `${new Date(resetAt).toLocaleString(locale, {
           month: "short",
           day: "numeric",
           hour: "numeric",
@@ -1180,10 +1185,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             ) : null}
             <Text
-              accessibilityLabel={timestamp.toLocaleString()}
+              accessibilityLabel={timestamp.toLocaleString(locale)}
               className="shrink-0 text-xs text-foreground-muted"
             >
-              {timestamp.toLocaleString(undefined, {
+              {timestamp.toLocaleString(locale, {
                 month: "short",
                 day: "numeric",
                 hour: "numeric",
@@ -1520,13 +1525,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   ? "text-adaptive-emerald-600-400"
                   : mcpTurnedOff
                     ? "text-foreground-muted"
-                    : "text-primary",
+                    : "text-link",
               )}
             >
               {mcpSignedIn ? <T>Signed in</T> : mcpTurnedOff ? <T>Turned off</T> : <T>Sign in</T>}
             </Text>
           ) : null}
-          {failed && toolIcon !== undefined ? (
+          {phone && failed ? (
+            <Text className="pr-1 font-t3-medium text-sm text-danger-foreground">
+              <T>Failed</T>
+            </Text>
+          ) : failed && toolIcon !== undefined ? (
             <View
               className="h-4 w-4 items-center justify-center"
               accessibilityElementsHidden

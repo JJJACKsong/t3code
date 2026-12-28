@@ -3288,7 +3288,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         const usage = commandFeatureUsage(command);
         return Effect.all(
           [
-            command.type === "message.dispatch"
+            command.type === "message.dispatch" || command.type === "plan.implement"
               ? analytics.record("client.turn.requested", originProps)
               : Effect.void,
             usage === undefined

@@ -9,22 +9,27 @@ import { View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import type { ButtonProps } from "../../components/ui/Button.types";
 import {
   updateComposerDraftSettings,
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
 import { runtimeModeChoicesForSupportedModes } from "./thread-settings-options";
 
-/**
- * Shown while a thread's mode is above its environment's managed ceiling, where the server
- * refuses every turn. Switching sets the draft's mode, which the next send applies first.
- */
-export function ManagedRuntimeModeNotice(props: {
+interface ManagedRuntimeModeProps {
   readonly threadKey: string;
   readonly threadRuntimeMode: RuntimeMode;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
   readonly policy: ManagedPolicySummary | undefined;
-}) {
+}
+
+/**
+ * Said while a thread's mode is above its environment's managed ceiling, where the server
+ * refuses every turn. Switching sets the draft's mode, which the next send applies first.
+ */
+export function useManagedRuntimeModeNotice(
+  props: ManagedRuntimeModeProps,
+): { readonly text: string; readonly fix: ButtonProps | null } | null {
   const gt = useGT();
   const messages = useMessages();
   const draftSettings = useComposerDraftSettings(props.threadKey);
@@ -38,17 +43,27 @@ export function ManagedRuntimeModeNotice(props: {
     choices.map((choice) => choice.mode),
   );
   const targetLabel = choices.find((choice) => choice.mode === target)?.label;
+  return {
+    text: gt`${{ denial }} Switch this thread's mode to continue.`,
+    fix:
+      target === undefined || targetLabel === undefined
+        ? null
+        : {
+            label: gt`Switch to ${{ mode: messages(targetLabel) }}`,
+            onPress: () => updateComposerDraftSettings(props.threadKey, { runtimeMode: target }),
+          },
+  };
+}
+
+export function ManagedRuntimeModeNotice(props: ManagedRuntimeModeProps) {
+  const notice = useManagedRuntimeModeNotice(props);
+  if (notice === null) return null;
   return (
     <View className="gap-2 px-4 pb-3">
       <AppText textRole="footnote" className="text-foreground-muted">
-        {gt`${{ denial }} Switch this thread's mode to continue.`}
+        {notice.text}
       </AppText>
-      {target === undefined || targetLabel === undefined ? null : (
-        <Button
-          label={gt`Switch to ${{ mode: messages(targetLabel) }}`}
-          onPress={() => updateComposerDraftSettings(props.threadKey, { runtimeMode: target })}
-        />
-      )}
+      {notice.fix ? <Button {...notice.fix} /> : null}
     </View>
   );
 }

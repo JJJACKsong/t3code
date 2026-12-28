@@ -323,6 +323,23 @@ describe("pinned thread operation permissions", () => {
   });
 });
 
+it("steps past the neighbour a list shows and leaves the pins between them alone", async () => {
+  const pin = (id: string, pinOrderKey: string) =>
+    makeThread({ id: ThreadId.make(id), pinnedAt: "2026-09-02T00:00:00.000Z", pinOrderKey });
+  const [first, elsewhere, last] = [pin("first", "b"), pin("elsewhere", "h"), pin("last", "p")];
+  state.shells = [first, elsewhere, last];
+  const among = new Set([first, last].map((row) => `${row.environmentId}:${row.id}`));
+  const { moveThread } = useThreadListActions();
+  expect(await moveThread(first, "up", { among })).toBe(false);
+  expect(await moveThread(first, "down", { among })).toBe(true);
+  expect(state.requests).toEqual([
+    expect.objectContaining({
+      action: "reorderPin",
+      input: { threadId: first.id, orderKey: expect.stringMatching(/^[q-z]/u) },
+    }),
+  ]);
+});
+
 describe("thread reorder connection availability", () => {
   const offlineNeighborCase = (pinnedAt: string | null) => {
     const moved = makeThread({ pinnedAt });

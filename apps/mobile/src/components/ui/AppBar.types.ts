@@ -89,6 +89,8 @@ export interface AppBarProps {
   /** Android by default. Opt into a custom native iOS title for interactive content. */
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
+  /** Android phones: ends the subtitle's line, which cuts the subtitle short before this. */
+  readonly subtitleStatus?: string | null;
   /** Draws the subtitle in the accent color. */
   readonly subtitleAccent?: boolean;
   readonly actions?: ReadonlyArray<AppBarAction>;

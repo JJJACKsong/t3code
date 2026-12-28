@@ -235,11 +235,12 @@ export function AccountLimits(props: {
       )}
       {externalUsage ? (
         <Pressable
+          hitSlop={5}
           accessibilityRole="link"
           className="min-h-11 justify-center"
           onPress={() => void tryOpenExternalUrl(externalUsage.url)}
         >
-          <Text className="text-sm font-t3-medium text-primary">
+          <Text className="text-sm font-t3-medium text-link">
             <T>Manage usage</T>
           </Text>
         </Pressable>
@@ -302,6 +303,7 @@ export function ResetCredits(props: {
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (
             <Pressable
+              hitSlop={2}
               accessibilityRole="button"
               accessibilityState={{ disabled: busy || !canManageProviders }}
               disabled={busy || !canManageProviders}

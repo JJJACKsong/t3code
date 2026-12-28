@@ -13,6 +13,7 @@ export function ChatGptSharingStatus({ provider }: { provider: ServerProvider | 
   return (
     <View className="flex-row items-center justify-between gap-3 px-3 py-1">
       <Pressable
+        hitSlop={5}
         accessibilityRole="button"
         accessibilityLabel={gt`ChatGPT token sharing is active`}
         className="min-h-11 flex-row items-center gap-2"
@@ -35,11 +36,12 @@ export function ChatGptSharingStatus({ provider }: { provider: ServerProvider | 
         </Text>
       </Pressable>
       <Pressable
+        hitSlop={5}
         accessibilityRole="link"
         className="min-h-11 justify-center"
         onPress={() => void tryOpenExternalUrl(CHATGPT_USAGE_URL)}
       >
-        <Text className="text-xs font-t3-medium text-primary">
+        <Text className="text-xs font-t3-medium text-link">
           <T>Manage usage</T>
         </Text>
       </Pressable>

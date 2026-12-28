@@ -7,7 +7,7 @@ import { useMemo } from "react";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-const EMPTY_HYBRID_FOLDER_EXPANSION: Readonly<Record<string, boolean>> = {};
+const NOTHING_CHOSEN: Readonly<Record<string, boolean>> = {};
 
 export function useThreadListShelfPreferences() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -23,8 +23,10 @@ export function useThreadListShelfPreferences() {
   const showRoomSeats = loaded && preferencesResult.value.threadListShowRoomSeats === true;
   const boringSidebarEnabled = loaded && preferencesResult.value.boringSidebarEnabled === true;
   const hybridFolderExpandedByKey = loaded
-    ? (preferencesResult.value.hybridFolderExpandedByKey ?? EMPTY_HYBRID_FOLDER_EXPANSION)
-    : EMPTY_HYBRID_FOLDER_EXPANSION;
+    ? (preferencesResult.value.hybridFolderExpandedByKey ?? NOTHING_CHOSEN)
+    : NOTHING_CHOSEN;
+  const chatWorkspaceOpenByKey =
+    (loaded && preferencesResult.value.chatWorkspaceOpenByKey) || NOTHING_CHOSEN;
   const collapsedFolders = loaded
     ? preferencesResult.value.threadListCollapsedProjectFolders
     : null;
@@ -89,6 +91,14 @@ export function useThreadListShelfPreferences() {
       }),
     });
   };
+  const setChatWorkspaceOpen = (workspaceKey: string, open: boolean) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        chatWorkspaceOpenByKey: { ...current.chatWorkspaceOpenByKey, [workspaceKey]: open },
+      }),
+    });
+  };
 
   const toggleThreadGroup = ({ section, group }: ThreadListGroupHeading) => {
     if (!loaded) return;
@@ -112,6 +122,7 @@ export function useThreadListShelfPreferences() {
     boringSidebarEnabled,
     showRoomSeats,
     hybridFolderExpandedByKey,
+    chatWorkspaceOpenByKey,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -120,6 +131,7 @@ export function useThreadListShelfPreferences() {
     toggleWorkingShelf,
     toggleShowRoomSeats,
     toggleHybridFolder,
+    setChatWorkspaceOpen,
     toggleProjectFolder,
   } as const;
 }
