@@ -1,3 +1,4 @@
+import { indexTaskThreads, matchTasksForThread } from "./taskboard/logic.ts";
 import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import { resolveThreadCurrentPullRequestLink } from "./threadPullRequests.ts";
 import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
@@ -1203,6 +1204,39 @@ export function selectRunningSeats(seats: ReadonlyArray<ProjectRoomSeatView>) {
   return seats
     .filter((seat) => seat.state === "working" || seat.state === "cooking")
     .sort((a, b) => Number(b.role === "lead") - Number(a.role === "lead"));
+}
+
+/** A task on the host board names a thread, not an environment. Never guess between peers. */
+export function selectRoomWork(
+  seats: readonly ProjectRoomSeatView[],
+  tasks: readonly TaskboardTask[],
+  viewer: { environmentId: EnvironmentId; threadId: ThreadId },
+) {
+  const byThread = indexTaskThreads(
+    seats.map((s) => ({ id: s.threadId, environmentId: s.environmentId })),
+  );
+  const member = seats.find(
+    (s) => s.threadId === viewer.threadId && s.environmentId === viewer.environmentId,
+  );
+  const visible = member?.role === "seat" ? [member] : seats;
+  const running = new Set(selectRunningSeats(visible));
+  const doing = tasks.filter((task) => task.status === "doing");
+  return visible
+    .flatMap((seat) => {
+      const matches = byThread.get(seat.threadId) ? matchTasksForThread(doing, seat.threadId) : [];
+      const live =
+        running.has(seat) &&
+        seat.environmentStatus !== "offline" &&
+        seat.environmentStatus !== "connecting";
+      if (!live && matches.length === 0) return [];
+      return [{ seat, live, tasks: matches }];
+    })
+    .sort(
+      (a, b) =>
+        Number(b.live) - Number(a.live) ||
+        Number(b.tasks.length > 0) - Number(a.tasks.length > 0) ||
+        a.seat.createdAt.localeCompare(b.seat.createdAt),
+    );
 }
 
 export const ROOM_READ_DELAY_MS = 300;

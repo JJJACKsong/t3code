@@ -6,6 +6,7 @@ export {
   promptContainsRoomMention,
   resolveRoomDirectSendTarget,
   selectRunningSeats,
+  selectRoomWork,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
   type DirectSendTarget,

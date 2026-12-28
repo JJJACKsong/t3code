@@ -207,7 +207,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         (!props.draftId && props.isServerThread && visible.projectRoom) || showTaskTree ? (
           <>
             {!props.draftId && props.isServerThread && visible.projectRoom ? (
-              <RoomInboxCard environmentId={props.environmentId} threadId={props.threadId} />
+              <RoomInboxCard
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                sessionTasks={taskTree.sessionTasks}
+              />
             ) : null}
             {showTaskTree ? (
               <ThreadTaskTreeCard
