@@ -78,6 +78,7 @@ import {
   ThreadStatusLine,
   type ThreadStatusLineModel,
 } from "./thread-context-divider";
+import { isAwayFromChatEnd } from "./threadFeedEndFollow";
 import {
   ThreadHandoffDivider,
   ThreadMovedDivider,
@@ -578,7 +579,11 @@ export interface ThreadFeedProps {
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   /** `footerShows`: what stands under the last row reaches into view, short of the end or at it. */
-  readonly onIsAtEndChange?: (isAtEnd: boolean, footerShows: boolean) => void;
+  readonly onIsAtEndChange?: (
+    isAtEnd: boolean,
+    footerShows: boolean,
+    awayFromEnd?: boolean,
+  ) => void;
   readonly onUserScroll?: () => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
@@ -4696,7 +4701,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
     const atEnd = settling || state.isAtEnd || state.isFollowingEnd;
-    onIsAtEndChange?.(atEnd, atEnd || state.distanceFromEnd <= footerSizeRef.current);
+    onIsAtEndChange?.(
+      atEnd,
+      atEnd || state.distanceFromEnd <= footerSizeRef.current,
+      isAwayFromChatEnd({
+        atEnd,
+        distanceFromEnd: state.distanceFromEnd,
+        scrollLength: state.scrollLength,
+      }),
+    );
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(

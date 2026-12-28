@@ -42,6 +42,7 @@ import { homeSends } from "../home/phone/homeRequests";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { ChatList } from "../threads/ChatList";
 import { JumpPill } from "../threads/phone/OverMessageBox";
+import { isAwayFromChatEnd } from "../threads/threadFeedEndFollow";
 
 import { useNavigation } from "@react-navigation/native";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -365,7 +366,14 @@ function Timeline(
     const end = atBottom();
     setAtEnd(end);
     const state = list.current?.getState();
-    if (state) setAway(state.scrollLength > 0 && state.distanceFromEnd > state.scrollLength / 2);
+    if (state)
+      setAway(
+        isAwayFromChatEnd({
+          atEnd: end,
+          distanceFromEnd: state.distanceFromEnd,
+          scrollLength: state.scrollLength,
+        }),
+      );
     if (end) setSeen(detail.latestSeq);
   };
   const update = useEffectEvent(measure);

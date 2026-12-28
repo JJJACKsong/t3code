@@ -373,6 +373,18 @@ function RoomChat(params: Params) {
         {...(phone && (detail || archived)
           ? {
               actions: [
+                ...(lead
+                  ? [
+                      {
+                        accessibilityLabel: gt`The lead's own chat`,
+                        icon: "bubble.left" as const,
+                        onPress: () => {
+                          Keyboard.dismiss();
+                          openThread(lead);
+                        },
+                      },
+                    ]
+                  : []),
                 {
                   accessibilityLabel: gt`This group`,
                   icon: "ellipsis" as const,
@@ -383,7 +395,13 @@ function RoomChat(params: Params) {
           : {})}
         title={roomTitle}
         nativeTitleContent={Boolean(detail || archived)}
-        optionsVersion={[detail?.room.title, running.length, detail?.seats.length, archived]}
+        optionsVersion={[
+          detail?.room.title,
+          running.length,
+          detail?.seats.length,
+          archived,
+          lead?.threadId,
+        ]}
         titleContent={
           phone ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>

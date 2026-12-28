@@ -842,6 +842,7 @@ function ThreadDetailBody(
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
+  const [awayFromEnd, setAwayFromEnd] = useState(false);
   const [footerShows, setFooterShows] = useState(true);
   const userScrollVersionRef = useRef(0);
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
@@ -2096,7 +2097,7 @@ function ThreadDetailBody(
   const showScrollToEndButton =
     !props.draftMode &&
     contentPresentationKind === "ready" &&
-    !isAtEnd &&
+    awayFromEnd &&
     !(phone && askEntry !== null && footerShows);
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
@@ -2367,9 +2368,10 @@ function ThreadDetailBody(
     layoutVariant,
     usesAutomaticContentInsets: props.usesAutomaticContentInsets,
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
-    onIsAtEndChange: (atEnd: boolean, shows: boolean) => {
+    onIsAtEndChange: (atEnd: boolean, shows: boolean, away?: boolean) => {
       setIsAtEnd(atEnd);
       setFooterShows(shows);
+      setAwayFromEnd(away ?? !atEnd);
     },
     onUserScroll: () => {
       userScrollVersionRef.current += 1;
