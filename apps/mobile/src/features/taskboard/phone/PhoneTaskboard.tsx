@@ -44,6 +44,7 @@ import { EnvironmentPager } from "../../home/phone/EnvironmentPager";
 import { EnvironmentStrip, type StripEnvironment } from "../../home/phone/EnvironmentStrip";
 import { PhoneHeader } from "../../home/phone/PhoneHeader";
 import { useHeldWhileTouched } from "../../home/phone/useHeldWhileTouched";
+import { useFabScroll } from "../../home/FabScrollContext";
 import {
   matchesTaskDraft,
   newTaskDraftAtom,
@@ -122,6 +123,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   const colors = usePhoneColors();
   const insets = useSafeAreaInsets();
   const nowMs = useNowMinuteMs();
+  const onFabScroll = useFabScroll();
   const paddingBottom = props.paddingBottom ?? insets.bottom + 24;
 
   /** A machine of another user account or host, which only this page can choose. */
@@ -575,6 +577,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
             }}
             onScroll={(event) => {
               held.scrollProps?.onScroll?.();
+              onFabScroll?.(event);
               if (!foldsLocked && pendingRestore.current === null) {
                 writeScrollOffset(scrollKey, event.nativeEvent.contentOffset.y);
               }

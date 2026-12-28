@@ -49,6 +49,7 @@ import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { buildPhoneChatItems, ROOMS_KEY, type PhoneChatItems } from "./phoneChatItems";
 import { awayEnvironmentIdsAtom } from "./useHomeOverview";
 import { useHeldWhileTouched } from "./useHeldWhileTouched";
+import { useFabScroll } from "../FabScrollContext";
 import { useWorkspaceActions } from "./useWorkspaceActions";
 
 const ESTIMATED_ROW_HEIGHT = 62;
@@ -95,6 +96,7 @@ export function ChatsPage(props: {
   const { list, names, shownInFull, view } = props;
   const searching = list.searchQuery.trim().length > 0;
   const workspace = useWorkspaceTabControls();
+  const onFabScroll = useFabScroll();
   const face = useChatRowFace();
   const data = useHomeThreadData({
     ...list,
@@ -241,6 +243,7 @@ export function ChatsPage(props: {
     _state: LegendListState | undefined,
   ) => {
     held.scrollProps.onScroll();
+    onFabScroll?.(event);
     if (keepsOffset) {
       workspace?.recordScrollOffset("threads", Math.max(0, event.nativeEvent.contentOffset.y));
     }

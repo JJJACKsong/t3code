@@ -27,6 +27,7 @@ import {
 } from "../layout/workspace/floating-workspace-tabs";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
+import { usePhoneScreen } from "../layout/useAndroidPhone";
 import {
   useAppearancePreferences,
   useAndroidFloatingTabs,
@@ -34,6 +35,9 @@ import {
 
 export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidHomeFabLayout>) {
   const floatingTabsEnabled = useAndroidFloatingTabs();
+  const phone = usePhoneScreen();
+  // Android phones always pair the docked bottom bar with the standalone FAB.
+  const floating = floatingTabsEnabled && !(phone && !props.sidebar);
   const insets = useSafeAreaInsets();
   const { appearance } = useAppearancePreferences();
   const { fontScale } = useWindowDimensions();
@@ -45,7 +49,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const floatingWidth = props.paneWidth ?? layoutWidth;
   const barWidth =
     floatingWidth === null ? undefined : floatingTabsBarWidth(floatingWidth, insets.left);
-  const size = floatingTabsEnabled
+  const size = floating
     ? floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height
     : fabSize;
   const workspace = useWorkspaceTabControls();
@@ -77,24 +81,19 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
 
   const active = !props.disabled;
   const fabActive =
-    active &&
-    suppressedCount === 0 &&
-    (!props.sidebar || floatingTabsEnabled) &&
-    state.hasConnections;
+    active && suppressedCount === 0 && (!props.sidebar || floating) && state.hasConnections;
   const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
-  const bottomClearance = floatingTabsEnabled
+  const bottomClearance = floating
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
     : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
   const context =
-    active && (floatingTabsEnabled || fabActive) && workspace
-      ? { ...workspace, bottomClearance }
-      : workspace;
+    active && (floating || fabActive) && workspace ? { ...workspace, bottomClearance } : workspace;
   // Floating navigation already reports its row, FAB included, through bottomClearance.
-  const fabTop = fabActive && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
+  const fabTop = fabActive && !floating ? fabPosition.bottom + size : undefined;
   const contentInsets =
     active && props.reserveSafeAreaBottom
-      ? floatingTabsEnabled
+      ? floating
         ? { ...insets, bottom: bottomClearance }
         : fabActive
           ? { ...insets, bottom: Math.max(insets.bottom, fabPosition.bottom + size) }
@@ -118,11 +117,11 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
         <ScrollComposeButton
           key={`${appearance.baseFontSize}:${fontScale}:${floatingWidth}`}
           size={size}
-          expanded={floatingTabsEnabled ? false : expanded}
+          expanded={floating ? false : expanded}
           onPress={props.onStartNewTask}
           className="absolute"
           style={
-            floatingTabsEnabled
+            floating
               ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
               : fabPosition
           }

@@ -48,11 +48,6 @@ export function MoreSheet(props: {
       title: gt({ context: "short menu entry for issues" })`Issue`,
       onPress: go(() => selectTab("issues")),
     },
-    {
-      key: "usage",
-      title: gt({ context: "navigation tab, provider usage limits" })`Usage`,
-      onPress: go(() => selectTab("usage")),
-    },
   ];
   return (
     <PhoneSheet
@@ -78,11 +73,6 @@ export function MoreSheet(props: {
               key: "archive",
               title: gt({ context: "menu entry, archived threads" })`Archive`,
               onPress: go(() => pushSettingsPage(navigation, "SettingsArchive")),
-            },
-            {
-              key: "settings",
-              title: gt({ context: "menu entry, app settings" })`Settings`,
-              onPress: go(() => selectTab("settings")),
             },
           ]}
         />

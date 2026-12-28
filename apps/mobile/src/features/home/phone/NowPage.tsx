@@ -41,6 +41,7 @@ import { WorkspaceIcon } from "../../../components/phone/WorkspaceIcon";
 import type { PageScroller } from "./ChatsPage";
 import type { HomeEntry } from "./homeEntryDetail";
 import { useHeldWhileTouched } from "./useHeldWhileTouched";
+import { useFabScroll } from "../FabScrollContext";
 import type { HomeRequests } from "./useHomeRequests";
 
 const PAGE_ROWS = 20;
@@ -90,6 +91,7 @@ export function NowPage(props: NowPageProps) {
     return () => clearTimeout(timer);
   }, []);
   const { environmentId, overview, requests } = props;
+  const onFabScroll = useFabScroll();
   const scroller = useRef<ScrollViewInstance>(null);
   useImperativeHandle(
     props.scrollerRef,
@@ -110,6 +112,7 @@ export function NowPage(props: NowPageProps) {
       ref={scroller}
       {...held.touchProps}
       {...held.scrollProps}
+      onScroll={onFabScroll}
       scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: props.paddingBottom }}

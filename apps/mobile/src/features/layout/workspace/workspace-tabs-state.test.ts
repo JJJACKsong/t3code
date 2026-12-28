@@ -308,19 +308,20 @@ it("Back from the Pulls tab returns to Threads instead of leaving the app", asyn
 });
 
 it("gives the phone Home to phone screens only, however narrow the window of a larger one", async () => {
-  using _actEnvironment = setup(false, false, selected("threads"));
+  using _actEnvironment = setup(false, true, selected("threads"));
   const container = document.createElement("div");
   const root = createRoot(container);
   using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
   await act(async () => root.render(createElement(WorkspaceRootScreen)));
-  expect(container.textContent).toBe("phone home");
+  // Android phones always keep the docked bottom bar even when floating tabs are enabled.
+  expect(container.textContent).toBe("phone home with bar");
 
-  // Unfolded, with the app still in a compact window.
+  // Unfolded, with the app still in a compact window (uses the floating pill again).
   await act(async () => {
     mocks.screen = { width: 690, height: 829 };
     for (const listener of mocks.screenListeners) listener();
   });
-  expect(container.textContent).toBe("list home with bar");
+  expect(container.textContent).toBe("list home");
 });
 
 it("aligns split-view floating compose FAB with listPaneWidth and avoids doubling bottomClearance when nested disabled", async () => {
@@ -428,4 +429,25 @@ it("hides the Android compose FAB while the soft keyboard is visible without dro
   expect(mocks.renderedPressables).toHaveLength(0);
   expect(observedClearance).toBe(expectedClearance);
   expect(observedBottomInset).toBe(expectedClearance);
+});
+
+it("keeps Android phones on the standalone docked-bar FAB even when one-ui floating tabs are enabled", async () => {
+  using _actEnvironment = setup(false, true, selected("threads"));
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      createElement(
+        SafeAreaInsetsContext.Provider,
+        { value: { top: 0, right: 0, bottom: 0, left: 0 } },
+        createElement(AndroidHomeFabLayout, {
+          paneWidth: 360,
+          onStartNewTask: () => undefined,
+        }),
+      ),
+    ),
+  );
+
+  const fabContainer = mocks.renderedViews.find((view) => view.className === "absolute");
+  expect(fabContainer?.style).toMatchObject({ right: 16, bottom: 16, height: 56 });
 });

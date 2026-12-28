@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   showRoomSeats: false,
   rememberQuery: vi.fn(),
   openThread: vi.fn(),
+  startNewTask: vi.fn(),
+  taskboardCount: 0,
   overview: null as unknown as HomeOverview,
   useRealSheets: false,
   backHandler: null as null | (() => boolean),
@@ -310,8 +312,25 @@ vi.mock("../../settings/settings-navigation", () => ({
   openSettings: vi.fn(),
   pushSettingsPage: vi.fn(),
 }));
+vi.mock("../../../state/taskboard", () => ({
+  useDefaultTaskboardEnvironmentId: () => ENV,
+  useActiveTaskboardCount: () => mocks.taskboardCount,
+}));
 vi.mock("../../taskboard/boardVisit", () => ({ useBoardVisit: () => ({ onVisit: vi.fn() }) }));
-vi.mock("../../taskboard/phone/PhoneTaskboard", () => ({ PhoneTaskboard: () => null }));
+vi.mock("../../taskboard/phone/PhoneTaskboard", () => ({
+  PhoneTaskboard: (props: { onBack?: () => void }) =>
+    createElement(
+      "div",
+      { "data-testid": "phone-taskboard" },
+      props.onBack
+        ? createElement(
+            "button",
+            { type: "button", "aria-label": "Back", onClick: props.onBack },
+            "Back",
+          )
+        : null,
+    ),
+}));
 vi.mock("../../threads/use-thread-list-shelf-preferences", () => ({
   useThreadListShelfPreferences: () => ({
     showRoomSeats: mocks.showRoomSeats,
@@ -346,7 +365,7 @@ vi.mock("../useHomeListSource", () => ({
       onProjectChange: mocks.projectChange,
       openThread: mocks.openThread,
       openPendingTask: vi.fn(),
-      startNewTask: vi.fn(),
+      startNewTask: mocks.startNewTask,
       addConnection: vi.fn(),
     },
     filter: {
@@ -421,25 +440,6 @@ vi.mock("./QuickTaskSheet", () => ({
 }));
 vi.mock("./ReplySheet", () => ({ ReplySheet: () => null }));
 vi.mock("../../../components/phone/FullTextSheet", () => ({ FullTextSheet: () => null }));
-vi.mock("./PhoneTabBar", () => ({
-  PHONE_TABS: ["now", "chats", "tasks"],
-  PhoneTabBar: (props: {
-    onSelect: (tab: "now" | "chats" | "tasks") => void;
-    onNewTask: () => void;
-  }) =>
-    createElement(
-      "nav",
-      null,
-      createElement(
-        "button",
-        { type: "button", onClick: () => props.onSelect("chats") },
-        "ChatsTab",
-      ),
-      createElement("button", { type: "button", onClick: () => props.onSelect("now") }, "NowTab"),
-      createElement("button", { type: "button", onClick: props.onNewTask }, "NewTaskFab"),
-    ),
-  usePhoneTabBarClearance: () => 0,
-}));
 vi.mock("./quickTask", () => ({
   continueQuickTask: vi.fn((task: { flowKey: string; draftId: string | null }) => ({
     ...task,
@@ -468,6 +468,11 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 import { useChatRowFace } from "./chatRows";
 import { NowPage } from "./NowPage";
 import { PhoneHome } from "./PhoneHome";
+import {
+  phoneHomePageAtom,
+  requestPhoneHomeTab,
+  startPhoneHomeNewTask,
+} from "./phoneHomeNavigation";
 
 const ENV = EnvironmentId.make("env-1");
 const ENV_2 = EnvironmentId.make("env-2");
@@ -490,9 +495,11 @@ beforeEach(() => {
   mocks.showRoomSeats = false;
   mocks.backHandler = null;
   mocks.projects = [];
+  mocks.taskboardCount = 0;
   mocks.lastQuickTask = null;
   mocks.quickTaskSeq = 0;
   mocks.lastMoreSheetProps = null;
+  mocks.startNewTask.mockReset();
   mocks.setQuery.mockReset();
   mocks.originChange.mockReset();
   mocks.envChange.mockReset();
@@ -880,10 +887,9 @@ it("opens search from Now page, hides room-seats while query is non-empty, keeps
   expect(container.querySelector('[data-testid="chats-page"]')).toBeNull();
 
   // Opened from Chats -> closing search stays on Chats.
-  const chatsTab = Array.from(container.querySelectorAll<HTMLButtonElement>("nav button")).find(
-    (button) => button.textContent === "ChatsTab",
-  )!;
-  await act(async () => chatsTab.click());
+  await act(async () => {
+    requestPhoneHomeTab("chats");
+  });
   expect(container.querySelector('[data-testid="chats-page"]')).not.toBeNull();
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="Search chats"]')!.click(),
@@ -898,19 +904,18 @@ it("ignores a stale quick-task send callback after closing A and reopening B, an
   mocks.projects = [{ environmentId: ENV, id: "proj-1", title: "t3code" }];
   await render(<PhoneHome />);
 
-  const newTaskFab = () =>
-    Array.from(container.querySelectorAll<HTMLButtonElement>("nav button")).find(
-      (button) => button.textContent === "NewTaskFab",
-    )!;
-
   // Open task A, capture A's real onSent callback, close A, reopen task B.
-  await act(async () => newTaskFab().click());
+  await act(async () => {
+    expect(startPhoneHomeNewTask()).toBe(true);
+  });
   const taskA = mocks.lastQuickTask!.task!;
   const onSentA = mocks.lastQuickTask!.onSent;
   expect(taskA.flowKey).toBe("quick-task:1");
   expect(taskA.draftId).toBe("draft-1");
   await act(async () => mocks.lastQuickTask!.onClose());
-  await act(async () => newTaskFab().click());
+  await act(async () => {
+    expect(startPhoneHomeNewTask()).toBe(true);
+  });
   const taskB = mocks.lastQuickTask!.task!;
   const onSentB = mocks.lastQuickTask!.onSent;
   expect(taskB.flowKey).toBe("quick-task:2");
@@ -933,9 +938,62 @@ it("ignores a stale quick-task send callback after closing A and reopening B, an
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click(),
   );
+  const moreText = container.querySelector('section[aria-label="More"]')?.textContent ?? "";
+  expect(moreText).toContain("PR");
+  expect(moreText).toContain("Issue");
+  expect(moreText).toContain("Project folders");
+  expect(moreText).toContain("Filter");
+  expect(moreText).toContain("Archive");
+  expect(moreText).not.toContain("Usage");
+  expect(moreText).not.toContain("Settings");
+
   const filterRow = Array.from(
     container.querySelectorAll<HTMLButtonElement>('section[aria-label="More"] button'),
   ).find((button) => button.textContent === "Filter")!;
   await act(async () => filterRow.click());
   expect(mocks.lastMoreSheetProps).toEqual({ open: false, immediateExit: true });
+});
+
+it("opens Taskboard from Reminders or Chats header, returns to origin on Back, and leaves directly via bottom tabs", async () => {
+  mocks.taskboardCount = 3;
+  await render(<PhoneHome />);
+  expect(registry.get(phoneHomePageAtom)).toBe("now");
+
+  // Open Taskboard from Reminders ("now"), then return via header Back.
+  const taskboardBtn = () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Taskboard (3)"]')!;
+  expect(taskboardBtn()).not.toBeNull();
+  await act(async () => taskboardBtn().click());
+  expect(container.querySelector('[data-testid="phone-taskboard"]')).not.toBeNull();
+  expect(registry.get(phoneHomePageAtom)).toBe("tasks");
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.click(),
+  );
+  expect(container.querySelector('[data-testid="phone-taskboard"]')).toBeNull();
+  expect(registry.get(phoneHomePageAtom)).toBe("now");
+
+  // Switch to Chats, open Taskboard, return via hardware Back to Chats.
+  await act(async () => requestPhoneHomeTab("chats"));
+  expect(registry.get(phoneHomePageAtom)).toBe("chats");
+  await act(async () => taskboardBtn().click());
+  expect(container.querySelector('[data-testid="phone-taskboard"]')).not.toBeNull();
+  expect(mocks.backHandler).not.toBeNull();
+  await act(async () => {
+    expect(mocks.backHandler!()).toBe(true);
+  });
+  expect(container.querySelector('[data-testid="phone-taskboard"]')).toBeNull();
+  expect(registry.get(phoneHomePageAtom)).toBe("chats");
+
+  // Leave Taskboard directly by tapping Reminders on the bottom bar.
+  await act(async () => taskboardBtn().click());
+  expect(container.querySelector('[data-testid="phone-taskboard"]')).not.toBeNull();
+  await act(async () => requestPhoneHomeTab("now"));
+  expect(container.querySelector('[data-testid="phone-taskboard"]')).toBeNull();
+  expect(registry.get(phoneHomePageAtom)).toBe("now");
+
+  // Without projects, the FAB falls back to the full composer.
+  await act(async () => {
+    expect(startPhoneHomeNewTask()).toBe(true);
+  });
+  expect(mocks.startNewTask).toHaveBeenCalledTimes(1);
 });
