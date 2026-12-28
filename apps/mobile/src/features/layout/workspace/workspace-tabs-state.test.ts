@@ -7,6 +7,10 @@ import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab.android";
 import { WorkspaceRootScreen } from "./WorkspaceRootScreen.android";
 import { WorkspaceTabsContext } from "./WorkspaceTabsContext";
 import {
+  androidStandaloneArchiveOpen,
+  androidWorkspaceSettingsOpen,
+} from "./android-workspace-tabs";
+import {
   FLOATING_TABS,
   floatingTabsBarWidth,
   floatingTabsComposePosition,
@@ -58,6 +62,7 @@ const mocks = vi.hoisted(() => ({
   keyboardShowing: false,
   state: undefined as WorkspaceTabsState | undefined,
   openWorkspaceTab: (_tab: string) => {},
+  workspaceAppBarScopeEnabled: undefined as boolean | undefined,
   screen: { width: 400, height: 800 },
   screenListeners: new Set<() => void>(),
   backListeners: new Set<() => boolean>(),
@@ -255,7 +260,10 @@ vi.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
 vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
 vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));
 vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
-  WorkspaceAppBarScope: ({ children }: { children: ReactNode }) => children,
+  WorkspaceAppBarScope: ({ enabled, children }: { enabled?: boolean; children: ReactNode }) => {
+    mocks.workspaceAppBarScopeEnabled = enabled;
+    return children;
+  },
 }));
 
 function setup(split: boolean, floating: boolean, state = selected("usage")) {
@@ -264,6 +272,7 @@ function setup(split: boolean, floating: boolean, state = selected("usage")) {
   mocks.keyboardShowing = false;
   mocks.state = state;
   mocks.openWorkspaceTab = () => undefined;
+  mocks.workspaceAppBarScopeEnabled = undefined;
   mocks.screen = { width: 400, height: 800 };
   mocks.backListeners.clear();
   mocks.renderedViews.length = 0;
@@ -450,4 +459,40 @@ it("keeps Android phones on the standalone docked-bar FAB even when one-ui float
 
   const fabContainer = mocks.renderedViews.find((view) => view.className === "absolute");
   expect(fabContainer?.style).toMatchObject({ right: 16, bottom: 16, height: 56 });
+});
+
+it("disables WorkspaceAppBarScope on Android phones for PR and Issue tabs so their Back buttons remain", async () => {
+  for (const tab of ["pullRequests", "issues"] as const) {
+    using _actEnvironment = setup(false, false, selected(tab));
+    const root = createRoot(document.createElement("div"));
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    await act(async () => root.render(createElement(WorkspaceRootScreen)));
+    expect(mocks.workspaceAppBarScopeEnabled).toBe(false);
+
+    await act(async () => {
+      mocks.screen = { width: 690, height: 829 };
+      for (const listener of mocks.screenListeners) listener();
+    });
+    expect(mocks.workspaceAppBarScopeEnabled).toBe(true);
+  }
+});
+
+it("tracks standalone SettingsArchive pushed from Home/More separately from the Settings tab", () => {
+  const stateOf = (names: readonly string[]) =>
+    ({
+      index: names.length - 1,
+      routes: names.map((name, i) => ({ key: `${name}-${i}`, name })),
+    }) as Parameters<typeof androidStandaloneArchiveOpen>[0];
+
+  expect(androidStandaloneArchiveOpen(stateOf(["Home", "SettingsArchive"]))).toBe(true);
+  expect(androidWorkspaceSettingsOpen(stateOf(["Home", "SettingsArchive"]))).toBe(false);
+
+  expect(androidStandaloneArchiveOpen(stateOf(["Home", "Settings", "SettingsArchive"]))).toBe(
+    false,
+  );
+  expect(androidWorkspaceSettingsOpen(stateOf(["Home", "Settings", "SettingsArchive"]))).toBe(true);
+
+  expect(androidStandaloneArchiveOpen(stateOf(["Home", "SettingsArchive", "Thread"]))).toBe(false);
+  expect(androidStandaloneArchiveOpen(stateOf(["Home", "SettingsLegal"]))).toBe(false);
+  expect(androidWorkspaceSettingsOpen(stateOf(["Home", "SettingsLegal"]))).toBe(false);
 });

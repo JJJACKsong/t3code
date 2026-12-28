@@ -112,7 +112,10 @@ export function NowPage(props: NowPageProps) {
       ref={scroller}
       {...held.touchProps}
       {...held.scrollProps}
-      onScroll={onFabScroll}
+      onScroll={(event) => {
+        held.scrollProps.onScroll();
+        onFabScroll?.(event);
+      }}
       scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: props.paddingBottom }}

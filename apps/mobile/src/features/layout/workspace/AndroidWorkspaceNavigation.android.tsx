@@ -28,7 +28,11 @@ import {
 } from "./android-workspace-tabs";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
-import { phoneHomePageAtom, requestPhoneHomeTab } from "../../home/phone/phoneHomeNavigation";
+import {
+  dismissPhoneHomeSheet,
+  phoneHomePageAtom,
+  requestPhoneHomeTab,
+} from "../../home/phone/phoneHomeNavigation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { usePhoneScreen } from "../useAndroidPhone";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
@@ -136,15 +140,17 @@ export function AndroidWorkspaceNavigation(props: {
   const selectedTab: NativeWorkspaceTab | "" = usePhoneBar
     ? root?.settingsOpen
       ? "settings"
-      : workspace.state.selectedTab === "usage"
-        ? "usage"
-        : workspace.state.selectedTab === "threads"
-          ? phoneHomePage === "now"
-            ? "reminders"
-            : phoneHomePage === "chats"
-              ? "threads"
-              : ""
-          : ""
+      : root?.standaloneArchiveOpen
+        ? ""
+        : workspace.state.selectedTab === "usage"
+          ? "usage"
+          : workspace.state.selectedTab === "threads"
+            ? phoneHomePage === "now"
+              ? "reminders"
+              : phoneHomePage === "chats"
+                ? "threads"
+                : ""
+            : ""
     : selectedNavigationTab(
         order,
         workspace.state.selectedTab,
@@ -200,6 +206,7 @@ export function AndroidWorkspaceNavigation(props: {
         actionContentColor={nativeColor(colors["--color-primary-foreground"])}
         onTabSelected={(event) => {
           Keyboard.dismiss();
+          if (usePhoneBar) dismissPhoneHomeSheet();
           const tab = event.nativeEvent.tab;
           const workspaceTab: AndroidWorkspaceNavigationTab = tab === "reminders" ? "threads" : tab;
           if (tab === "reminders") {

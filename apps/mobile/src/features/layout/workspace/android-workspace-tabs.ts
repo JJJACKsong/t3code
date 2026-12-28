@@ -36,3 +36,11 @@ export function androidWorkspaceSettingsOpen(state: NavigationState): boolean {
       .filter((route) => WORKSPACE_ROUTES.has(route.name) || isSettingsRoute(route.name)),
   );
 }
+
+/** True when SettingsArchive was pushed directly from Home/More without a Settings root route. */
+export function androidStandaloneArchiveOpen(state: NavigationState): boolean {
+  const routes = state.routes
+    .slice(0, state.index + 1)
+    .filter((route) => WORKSPACE_ROUTES.has(route.name) || isSettingsRoute(route.name));
+  return !settingsOpenIn(routes) && routes.at(-1)?.name === "SettingsArchive";
+}

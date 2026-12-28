@@ -28,6 +28,13 @@ const mocks = vi.hoisted(() => ({
   openThread: vi.fn(),
   startNewTask: vi.fn(),
   taskboardCount: 0,
+  onFabScroll: vi.fn(),
+  fabSuppressed: false,
+  lastScrollViewProps: null as null | {
+    onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+    onScrollBeginDrag?: () => void;
+    onScrollEndDrag?: () => void;
+  },
   overview: null as unknown as HomeOverview,
   useRealSheets: false,
   backHandler: null as null | (() => boolean),
@@ -67,7 +74,19 @@ vi.mock("react-native", () => ({
       },
       props.children,
     ),
-  ScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+  ScrollView: (props: {
+    children?: ReactNode;
+    onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+    onScrollBeginDrag?: () => void;
+    onScrollEndDrag?: () => void;
+  }) => {
+    mocks.lastScrollViewProps = {
+      onScroll: props.onScroll,
+      onScrollBeginDrag: props.onScrollBeginDrag,
+      onScrollEndDrag: props.onScrollEndDrag,
+    };
+    return createElement("div", null, props.children);
+  },
   Text: (props: { children?: ReactNode }) => createElement("span", null, props.children),
   TextInput: (props: {
     accessibilityLabel?: string;
@@ -338,6 +357,12 @@ vi.mock("../../threads/use-thread-list-shelf-preferences", () => ({
   }),
 }));
 vi.mock("../home-route-visibility", () => ({ useHomeRouteVisible: () => true }));
+vi.mock("../FabScrollContext", () => ({
+  useFabScroll: () => mocks.onFabScroll,
+  useSuppressAndroidHomeFab: (suppressed: boolean) => {
+    mocks.fabSuppressed = suppressed;
+  },
+}));
 vi.mock("../RecentSearchList", () => ({ RecentSearchList: () => null }));
 vi.mock("../ThreadUndoNotice", () => ({ ThreadUndoNotice: () => null }));
 vi.mock("../useThreadSearchHistory", () => ({
@@ -469,6 +494,7 @@ import { useChatRowFace } from "./chatRows";
 import { NowPage } from "./NowPage";
 import { PhoneHome } from "./PhoneHome";
 import {
+  dismissPhoneHomeSheet,
   phoneHomePageAtom,
   requestPhoneHomeTab,
   startPhoneHomeNewTask,
@@ -496,9 +522,12 @@ beforeEach(() => {
   mocks.backHandler = null;
   mocks.projects = [];
   mocks.taskboardCount = 0;
+  mocks.fabSuppressed = false;
+  mocks.lastScrollViewProps = null;
   mocks.lastQuickTask = null;
   mocks.quickTaskSeq = 0;
   mocks.lastMoreSheetProps = null;
+  mocks.onFabScroll.mockReset();
   mocks.startNewTask.mockReset();
   mocks.setQuery.mockReset();
   mocks.originChange.mockReset();
@@ -996,4 +1025,140 @@ it("opens Taskboard from Reminders or Chats header, returns to origin on Back, a
     expect(startPhoneHomeNewTask()).toBe(true);
   });
   expect(mocks.startNewTask).toHaveBeenCalledTimes(1);
+});
+
+it("suppresses FAB while a sheet is open, closes open sheets on tab switch, and routes tasks/folders FAB to startNewTask", async () => {
+  mocks.projects = [{ environmentId: ENV, id: "proj-1", title: "t3code" }];
+  mocks.taskboardCount = 2;
+  await render(<PhoneHome />);
+  expect(mocks.fabSuppressed).toBe(false);
+
+  // Open More sheet -> FAB is suppressed; switching tab closes it and restores FAB.
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click(),
+  );
+  expect(container.querySelector('section[aria-label="More"]')).not.toBeNull();
+  expect(mocks.fabSuppressed).toBe(true);
+
+  await act(async () => requestPhoneHomeTab("chats"));
+  expect(container.querySelector('section[aria-label="More"]')).toBeNull();
+  expect(mocks.fabSuppressed).toBe(false);
+  expect(registry.get(phoneHomePageAtom)).toBe("chats");
+
+  // Leaving PhoneHome via dismissPhoneHomeSheet closes an open sheet.
+  await act(async () => {
+    expect(startPhoneHomeNewTask()).toBe(true);
+  });
+  expect(container.querySelector('[data-testid="quick-task-sheet"]')).not.toBeNull();
+  expect(mocks.fabSuppressed).toBe(true);
+  await act(async () => dismissPhoneHomeSheet());
+  expect(container.querySelector('[data-testid="quick-task-sheet"]')).toBeNull();
+  expect(mocks.fabSuppressed).toBe(false);
+
+  // On tasks and folders, FAB routes to startNewTask even when projects exist.
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Taskboard (2)"]')!.click(),
+  );
+  expect(registry.get(phoneHomePageAtom)).toBe("tasks");
+  await act(async () => {
+    expect(startPhoneHomeNewTask()).toBe(true);
+  });
+  expect(container.querySelector('[data-testid="quick-task-sheet"]')).toBeNull();
+  expect(mocks.startNewTask).toHaveBeenCalledTimes(1);
+
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.click(),
+  );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click(),
+  );
+  const foldersBtn = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('section[aria-label="More"] button'),
+  ).find((button) => button.textContent === "Project folders")!;
+  await act(async () => foldersBtn.click());
+  expect(registry.get(phoneHomePageAtom)).toBe("folders");
+  await act(async () => {
+    expect(startPhoneHomeNewTask()).toBe(true);
+  });
+  expect(container.querySelector('[data-testid="quick-task-sheet"]')).toBeNull();
+  expect(mocks.startNewTask).toHaveBeenCalledTimes(2);
+});
+
+it("forwards NowPage scroll events to both held-while-touched and FAB scroll handlers", async () => {
+  vi.useFakeTimers();
+  try {
+    const running = makeRunning("run-scroll");
+    const renderNow = (overview: HomeOverview) =>
+      render(
+        <NowPage
+          overview={overview}
+          requests={{ requests: new Map(), states: new Map(), nods: new Map() } as never}
+          leaving={new Set()}
+          unsent={[]}
+          environmentId={null}
+          machineName={() => "Mac"}
+          machineLink={() => "live"}
+          machineCount={1}
+          names={{ titleOf: () => "t3code", machineOf: () => "Mac" } as never}
+          workspaceOf={() => "proj-1"}
+          nowMs={NOW_MS}
+          arrival={null}
+          celebration={0}
+          launchedKey={null}
+          paddingBottom={0}
+          scrollerRef={{ current: null }}
+          onOpen={vi.fn()}
+          onOpenUnsent={vi.fn()}
+          onOpenEnvironments={vi.fn()}
+          onOpenThread={vi.fn()}
+          onSeen={vi.fn()}
+          onReply={vi.fn()}
+          onShowText={vi.fn()}
+        />,
+      );
+
+    await renderNow({
+      standing: "clear",
+      restStanding: "clear",
+      waiting: [],
+      running: [running],
+      finished: [],
+      unreachableEnvironmentIds: [],
+      attentionEnvironmentIds: new Set(),
+    });
+    expect(container.textContent).toContain("Fix tests");
+
+    const scrollEvent = { nativeEvent: { contentOffset: { y: 120 } } };
+    await act(async () => {
+      mocks.lastScrollViewProps?.onScrollBeginDrag?.();
+      mocks.lastScrollViewProps?.onScrollEndDrag?.();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      mocks.lastScrollViewProps?.onScroll?.(scrollEvent);
+    });
+    expect(mocks.onFabScroll).toHaveBeenCalledWith(scrollEvent);
+
+    // Because held.scrollProps.onScroll extended the freeze window past 200ms, the update stays frozen.
+    await renderNow({
+      standing: "clear",
+      restStanding: "clear",
+      waiting: [],
+      running: [],
+      finished: [],
+      unreachableEnvironmentIds: [],
+      attentionEnvironmentIds: new Set(),
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(container.textContent).toContain("Fix tests");
+
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(container.textContent).not.toContain("Fix tests");
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -11,6 +11,7 @@ export const phoneHomePageAtom = Atom.make<PhoneHomePage>("now").pipe(
 
 export interface PhoneHomeHandlers {
   readonly selectTab: (tab: PhoneHomeTab) => void;
+  readonly dismissSheet: () => void;
   readonly newTask: () => void;
 }
 
@@ -38,6 +39,10 @@ export function requestPhoneHomeTab(tab: PhoneHomeTab): void {
     return;
   }
   pendingTab = tab;
+}
+
+export function dismissPhoneHomeSheet(): void {
+  activeHandlers?.dismissSheet();
 }
 
 export function startPhoneHomeNewTask(): boolean {

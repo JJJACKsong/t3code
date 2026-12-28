@@ -33,6 +33,7 @@ import { useBoardVisit } from "../../taskboard/boardVisit";
 import { PhoneTaskboard } from "../../taskboard/phone/PhoneTaskboard";
 import { useThreadListShelfPreferences } from "../../threads/use-thread-list-shelf-preferences";
 import { useHomeRouteVisible } from "../home-route-visibility";
+import { useSuppressAndroidHomeFab } from "../FabScrollContext";
 import { RecentSearchList } from "../RecentSearchList";
 import { ThreadUndoNotice } from "../ThreadUndoNotice";
 import { useHomeListSource } from "../useHomeListSource";
@@ -135,6 +136,7 @@ export function PhoneHome() {
   const searching = searchOpen && listsThreads;
   const nonEmptySearch = searching && query.trim() !== "";
 
+  useSuppressAndroidHomeFab(sheet !== null);
   useThreadListOnScreen(visible && listsThreads && query.trim() === "");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the store for its rating sheet when a finished thread closes, and drops the ask if Home is covered first
   useEffect(() => (visible ? reviewPrompt.threadListShown() : undefined), [visible]);
@@ -318,21 +320,33 @@ export function PhoneHome() {
       ? openSettings(navigation, "SettingsEnvironments")
       : source.addConnection();
 
+  const fabNewTask = () => {
+    if (page.name !== "now" && page.name !== "chats") {
+      source.startNewTask();
+      return;
+    }
+    newTask();
+  };
+  const selectTabFromBar = (tab: PhoneHomeTab) => {
+    if (openSheet.current !== null) closeSheet();
+    if (tab === page.name) scroller.current?.toTop();
+    else showPage(tab);
+  };
   const handlersRef = useRef({
-    selectTab: (tab: PhoneHomeTab) => {
-      if (tab === page.name) scroller.current?.toTop();
-      else showPage(tab);
+    selectTab: selectTabFromBar,
+    dismissSheet: () => {
+      if (openSheet.current !== null) closeSheet();
     },
-    newTask,
+    newTask: fabNewTask,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the registered bottom-bar and FAB handlers pointed at the latest render closure
   useLayoutEffect(() => {
     handlersRef.current = {
-      selectTab: (tab: PhoneHomeTab) => {
-        if (tab === page.name) scroller.current?.toTop();
-        else showPage(tab);
+      selectTab: selectTabFromBar,
+      dismissSheet: () => {
+        if (openSheet.current !== null) closeSheet();
       },
-      newTask,
+      newTask: fabNewTask,
     };
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the active PhoneHome sub-page so the native bottom bar highlights it
@@ -344,6 +358,7 @@ export function PhoneHome() {
     () =>
       registerPhoneHomeHandlers({
         selectTab: (tab) => handlersRef.current.selectTab(tab),
+        dismissSheet: () => handlersRef.current.dismissSheet(),
         newTask: () => handlersRef.current.newTask(),
       }),
     [],

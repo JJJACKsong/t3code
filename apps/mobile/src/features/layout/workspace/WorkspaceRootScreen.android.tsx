@@ -153,7 +153,8 @@ function WorkspaceRoot() {
             {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
           </SafeAreaInsetsContext>
         ) : (
-          <WorkspaceAppBarScope enabled={sharesBars && !(compactPhone && tab === "threads")}>
+          // Android phones keep each pane's own AppBar so PR/Issue retain Back and subtitle.
+          <WorkspaceAppBarScope enabled={sharesBars && !compactPhone}>
             <SafeAreaInsetsContext value={paneInsets}>
               <WorkspaceTabPanes
                 tabs={TABS}
