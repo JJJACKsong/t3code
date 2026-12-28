@@ -77,6 +77,7 @@ const reactTests = [
   "src/features/home/phone/phoneUxRegressions.test.tsx",
   "src/features/home/phone/useHeldWhileTouched.test.tsx",
   "src/features/pull-requests/phone/PhonePullRequestRow.test.tsx",
+  "src/components/phone/BoxFooting.test.tsx",
   "src/components/phone/phoneParts.test.tsx",
   "src/i18n/I18nProvider.test.tsx",
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",
