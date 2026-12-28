@@ -17,6 +17,7 @@ import { msg, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useLaunchEnvironmentThread } from "~/hooks/useLaunchEnvironmentThread";
+import { useConnectedEnvironmentIds } from "~/state/environments";
 import { readProjects } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import {
@@ -31,15 +32,21 @@ export function useNavigateToTaskThread(
   viaEnvironmentId?: EnvironmentId | null,
 ) {
   const router = useRouter();
-  return (threadId: string, eventEnvId?: string) => {
+  const connected = useConnectedEnvironmentIds();
+  return (threadId: string, eventEnvId?: string, linkedLabel?: string) => {
     const rawEnvId = eventEnvId?.trim() || fallbackEnvironmentId;
     const trimmedThreadId = threadId.trim();
     if (!rawEnvId || !trimmedThreadId) return;
-    if (viaEnvironmentId && rawEnvId !== viaEnvironmentId) {
+    const via =
+      viaEnvironmentId ??
+      (linkedLabel !== undefined && !connected.includes(EnvironmentId.make(rawEnvId))
+        ? fallbackEnvironmentId
+        : null);
+    if (via && rawEnvId !== via) {
       void router.navigate({
         to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
         params: {
-          viaEnvironmentId,
+          viaEnvironmentId: via,
           linkedEnvironmentId: EnvironmentId.make(rawEnvId),
           linkedThreadId: ThreadId.make(trimmedThreadId),
         },

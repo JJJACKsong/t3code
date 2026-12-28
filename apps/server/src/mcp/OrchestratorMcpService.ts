@@ -4546,6 +4546,31 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(threadManagementFailure))).runtimeRequests
         : [];
+      // Piggyback on the existing long wait. Never send the full plan, commands or tool output.
+      let currentStep: string | undefined;
+      if (
+        scope.client?.linked &&
+        input.untilDelegatedWorkSettled &&
+        result.run &&
+        (result.timedOut || result.pendingQuestionRequestIds !== undefined) &&
+        (status === "running" || status === "waiting" || result.pendingQuestionRequestIds?.length)
+      ) {
+        const plan = yield* threadManagement
+          .getThreadRecords(input.threadId, ["plans"], { currentStepRunId: result.run.id })
+          .pipe(
+            Effect.map((records) => records.plans?.[0]),
+            Effect.orElseSucceed(() => undefined),
+          );
+        if (
+          plan?.kind === "todo_list" &&
+          plan.status === "active" &&
+          (plan.reportedByRunId ?? plan.runId) === result.run.id
+        ) {
+          const index = plan.steps.findIndex((step) => step.status === "running");
+          if (index >= 0)
+            currentStep = `${index + 1}/${plan.steps.length} ${plan.steps[index]!.text.slice(0, 240)}`;
+        }
+      }
       const wakesCaller =
         ownedTask &&
         !childRequests.some(
@@ -4554,6 +4579,7 @@ const make = Effect.gen(function* () {
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
+        ...(currentStep ? { currentStep } : {}),
         status,
         ...(result.pendingQuestionRequestIds === undefined
           ? {}

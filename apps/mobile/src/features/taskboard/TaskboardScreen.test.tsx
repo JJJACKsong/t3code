@@ -1,6 +1,6 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId, NodeId } from "@t3tools/contracts/baseSchemas";
 import {
   emptyTaskboardLinkSummary,
   type TaskboardDetail,
@@ -1148,16 +1148,33 @@ describe("TaskboardScreen", () => {
       threadId: `thread-${index}`,
       threadTitle: "",
     }));
+    const navigate = vi.fn();
     const mounted = renderWithRegistry(() => (
       <TaskboardTimeline
+        remoteWork={[
+          {
+            id: NodeId.make("job-96"),
+            environmentId: EnvironmentId.make("linux"),
+            threadId: ThreadId.make("worker"),
+            label: "Build box",
+            status: "completed",
+            summary: "412 tests passed",
+            updatedAt: "2026-12-11T09:10:00.000Z",
+          },
+        ]}
         task={sampleTask()}
         events={events}
         environmentId={EnvironmentId.make("env-1")}
         nowMs={Date.parse("2026-12-11T10:00:00.000Z")}
-        onNavigateThread={vi.fn()}
+        onNavigateThread={navigate}
       />
     ));
     await mounted.render();
+    expect(mounted.host.textContent).toContain("412 tests passed");
+    await act(async () =>
+      mounted.host.querySelector<HTMLButtonElement>('[data-testid="remote-work-job-96"]')!.click(),
+    );
+    expect(navigate).toHaveBeenCalledWith("worker", "linux", "Build box");
     const relays = () =>
       Array.from(mounted.host.querySelectorAll('[data-testid^="timeline-open-thread-"]'));
     const earlier = () =>

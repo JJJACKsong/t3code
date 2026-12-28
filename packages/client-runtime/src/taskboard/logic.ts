@@ -5,6 +5,7 @@ import {
   type TaskboardEvent,
   type TaskboardLinkedTask,
   type TaskboardTask,
+  type TaskboardRemoteWork,
 } from "@t3tools/contracts/taskboard";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
@@ -429,6 +430,21 @@ export function isStaleDoingTask(
   const updated = Date.parse(task.updatedAt);
   if (!Number.isFinite(updated)) return false;
   return nowMs - updated > THREE_DAYS_MS;
+}
+
+const remoteLabels = {
+  pending: msg("Queued"),
+  running: msg("Running"),
+  idle: msg("Idle"),
+  waiting: msg("Waiting for input"),
+  completed: msg("Result returned"),
+  failed: msg("Failed"),
+  cancelled: msg("Cancelled"),
+  interrupted: msg("Interrupted"),
+} satisfies Record<TaskboardRemoteWork["status"], string>;
+
+export function remoteWorkLabel(work: Pick<TaskboardRemoteWork, "status">, resolve: M) {
+  return resolve(remoteLabels[work.status]);
 }
 
 export function formatTaskRelativeTime(iso: string, nowMs: number, resolve: M): string {

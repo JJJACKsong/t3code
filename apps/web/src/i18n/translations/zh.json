@@ -1,4 +1,7 @@
 {
+  "5fd3e9d8430ef53c": "排队中",
+  "4ca2baf7556ee2af": "等待答复",
+  "75ca6ff66da4e83e": "已回传结果",
   "aba00bc39c08e837": ["已添加到 ", ["environments"]],
   "6b938dd7b55e7e27": ["在 ", ["environments"], " 上不可用"],
   "a412efdadf33bfca": "此模型支持音频。你可以在语音设置中开启原始音频。",

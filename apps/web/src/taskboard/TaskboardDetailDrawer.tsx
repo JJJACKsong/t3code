@@ -80,7 +80,7 @@ interface TaskboardDetailDrawerProps extends CanvasOptions {
     events: ReadonlyArray<TaskboardEvent>,
     links?: ReadonlyArray<TaskboardLinkedTask>,
   ) => void;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
 }
 
 const STATUS_OPTIONS: ReadonlyArray<{
@@ -241,7 +241,7 @@ function TaskboardDetailDrawerContent({
     events: ReadonlyArray<TaskboardEvent>,
     links?: ReadonlyArray<TaskboardLinkedTask>,
   ) => void;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1351,6 +1351,7 @@ function TaskboardDetailDrawerContent({
             </T>
           </h3>
           <TaskboardTimeline
+            remoteWork={detail.remoteWork}
             task={task}
             events={events}
             environmentId={taskEnvId}

@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
-import { EnvironmentId } from "./baseSchemas.ts";
+import { EnvironmentId, ThreadId, NodeId, RunId } from "./baseSchemas.ts";
 import { EnvironmentAuthorizationError } from "./auth.ts";
 
 export const TaskboardStatus = Schema.Literals(["todo", "doing", "parked", "done"]);
@@ -112,7 +112,29 @@ export const TaskboardSnapshot = Schema.Struct({
   repos: Schema.Array(Schema.String),
 });
 export type TaskboardSnapshot = typeof TaskboardSnapshot.Type;
+/** Last observations from the owning thread, never instructions for a new agent. */
+export const TaskboardRemoteWork = Schema.Struct({
+  id: NodeId,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  runId: Schema.optional(RunId),
+  label: Schema.String,
+  status: Schema.Literals([
+    "pending",
+    "running",
+    "waiting",
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+    "idle",
+  ]),
+  summary: Schema.String,
+  updatedAt: Schema.String,
+});
+export type TaskboardRemoteWork = typeof TaskboardRemoteWork.Type;
 export const TaskboardDetail = Schema.Struct({
+  remoteWork: Schema.optional(Schema.Array(TaskboardRemoteWork)),
   task: TaskboardTask,
   events: Schema.Array(TaskboardEvent),
   links: Schema.Array(TaskboardLinkedTask).pipe(

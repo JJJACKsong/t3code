@@ -734,9 +734,9 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
           onLaunch={(task, events, links) =>
             void actions.launch(detail.board, task, { events, links }, closeTask)
           }
-          onNavigateThread={(threadId, environment) => {
+          onNavigateThread={(threadId, environment, linkedLabel) => {
             closeTask();
-            actions.open(detail.board, threadId, environment);
+            actions.open(detail.board, threadId, environment, linkedLabel);
           }}
         />
       ) : null}

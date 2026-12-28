@@ -1037,6 +1037,35 @@ const make = Effect.gen(function* () {
       .pipe(Effect.raceFirst(endedHere));
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
+    if (
+      task.taskboardTaskId !== undefined &&
+      (waited.timedOut || waited.pendingQuestionRequestIds !== undefined)
+    ) {
+      const waitingForInput =
+        waited.pendingQuestionRequestIds === undefined
+          ? waited.status === "waiting"
+          : waited.pendingQuestionRequestIds.length > 0;
+      const progress = waited.currentStep?.slice(0, 256) ?? "";
+      if (
+        (remote.waitingForInput ?? false) !== waitingForInput ||
+        (task.progress ?? "") !== progress
+      ) {
+        yield* threads
+          .dispatch({
+            type: "delegated_task.remote.observe",
+            commandId: CommandId.make(`command:remote-observe:${taskId}:${yield* random.uuidV4()}`),
+            parentThreadId,
+            taskId,
+            waitingForInput,
+            progress,
+          })
+          .pipe(
+            Effect.catch(() =>
+              Effect.logWarning("Could not record remote board progress", { taskId }),
+            ),
+          );
+      }
+    }
     if (waited.pendingQuestionRequestIds !== undefined) {
       yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
     }

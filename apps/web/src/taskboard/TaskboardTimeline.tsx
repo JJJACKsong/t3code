@@ -1,5 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { TaskboardEvent, TaskboardTask } from "@t3tools/contracts/taskboard";
+import type {
+  TaskboardEvent,
+  TaskboardTask,
+  TaskboardRemoteWork,
+} from "@t3tools/contracts/taskboard";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -22,6 +26,7 @@ import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import {
   formatTaskRelativeTime,
+  remoteWorkLabel,
   isSafeHttpUrl,
   projectTaskTimeline,
 } from "@t3tools/client-runtime/taskboard";
@@ -29,9 +34,10 @@ import styles from "./taskboardTypography.module.css";
 
 interface TaskboardTimelineProps {
   readonly task: TaskboardTask;
+  readonly remoteWork?: readonly TaskboardRemoteWork[] | undefined;
   readonly events: ReadonlyArray<TaskboardEvent>;
   readonly environmentId: EnvironmentId;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
 }
 
 function eventNodeTone(kind: TaskboardEvent["kind"]): string {
@@ -75,6 +81,7 @@ export function TaskboardTimeline({
   events,
   environmentId,
   onNavigateThread,
+  remoteWork,
 }: TaskboardTimelineProps) {
   const gt = useGT();
   const m = useMessages();
@@ -97,7 +104,7 @@ export function TaskboardTimeline({
     }
   };
 
-  if (ordered.length === 0) {
+  if (ordered.length === 0 && !remoteWork?.length) {
     return (
       <p className="py-2 text-xs text-muted-foreground">
         <T>No activity recorded yet.</T>
@@ -107,6 +114,41 @@ export function TaskboardTimeline({
 
   return (
     <ol className="flex flex-col">
+      {remoteWork?.map((work) => (
+        <li
+          key={work.id}
+          className="mb-3 min-w-0 rounded-md border border-border bg-muted/40 p-2.5"
+        >
+          <button
+            type="button"
+            onClick={() => onNavigateThread(work.threadId, work.environmentId, work.label)}
+            className="flex w-full min-w-0 flex-wrap items-center gap-1.5 text-left text-xs hover:underline"
+          >
+            <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+            <span className="truncate font-medium">{work.label}</span>
+            <span
+              className={cn(
+                "font-medium",
+                work.status === "failed"
+                  ? "text-destructive"
+                  : work.status === "waiting"
+                    ? "text-warning-foreground"
+                    : "text-foreground",
+              )}
+            >
+              {remoteWorkLabel(work, resolve)}
+            </span>
+            <span className="ml-auto text-muted-foreground">
+              {formatTaskRelativeTime(work.updatedAt, nowMs, resolve)}
+            </span>
+          </button>
+          {work.summary ? (
+            <p className="mt-1.5 max-h-40 overflow-y-auto text-xs leading-relaxed whitespace-pre-wrap break-words select-text">
+              {work.summary}
+            </p>
+          ) : null}
+        </li>
+      ))}
       {ordered.map((event, index) => {
         const isLast = index === ordered.length - 1;
         const round = roundByEventId.get(event.id);

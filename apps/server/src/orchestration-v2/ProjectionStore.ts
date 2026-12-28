@@ -730,6 +730,8 @@ export interface ProjectionRecordFilter {
   readonly contextTransferStatuses?: ReadonlyArray<OrchestrationV2ContextTransfer["status"]>;
   readonly subagentIds?: ReadonlyArray<NodeId>;
   readonly subagentRunIds?: ReadonlyArray<RunId>;
+  readonly currentStepRunId?: RunId;
+  readonly remoteBoardBinding?: { readonly taskId: number; readonly environmentId: EnvironmentId };
   readonly subagentStatuses?: ReadonlyArray<OrchestrationV2Subagent["status"]>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
   readonly subagentRemoteResult?: {
@@ -6510,6 +6512,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT payload_json
             FROM orchestration_v2_projection_subagents AS subagent
             WHERE ${threadColumn(filter?.subagentIds ?? filter?.subagentChildThreadIds ?? (filter?.omitSettledSubagents && []))} = ${threadId}
+              ${
+                filter?.remoteBoardBinding === undefined
+                  ? sql``
+                  : sql`
+                AND origin = 'app_owned' AND json_valid(payload_json)
+                AND json_extract(payload_json, '$.taskboardTaskId') = ${filter.remoteBoardBinding.taskId}
+                AND json_extract(payload_json, '$.taskboardEnvironmentId') = ${filter.remoteBoardBinding.environmentId}
+                AND json_extract(payload_json, '$.remoteChild.threadId') IS NOT NULL
+              `
+              }
               ${filter?.subagentStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.subagentStatuses)}))`}
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
@@ -6543,7 +6555,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : sql``
               }
               ${filter?.archiveWorkOnly ? sql`AND origin = 'app_owned'` : sql``}
-            ORDER BY COALESCE(started_at, ''), subagent_id ASC
+            ${
+              filter?.remoteBoardBinding === undefined
+                ? sql`ORDER BY COALESCE(started_at, ''), subagent_id ASC`
+                : sql`ORDER BY (status IN ('pending','running','waiting')) DESC, started_at DESC, subagent_id DESC LIMIT 12`
+            }
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_subagents
@@ -6893,7 +6909,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : window === undefined
               ? sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_plans
-                WHERE thread_id = ${threadId} ORDER BY plan_id ASC
+                WHERE thread_id = ${threadId}
+                ${
+                  filter?.currentStepRunId === undefined
+                    ? sql`ORDER BY plan_id ASC`
+                    : sql`
+                  AND kind='todo_list' AND status='active'
+                  AND COALESCE(json_extract(payload_json,'$.reportedByRunId'),run_id)=${filter.currentStepRunId}
+                  ORDER BY plan_id DESC LIMIT 1`
+                }
               `
               : sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_plans AS plan

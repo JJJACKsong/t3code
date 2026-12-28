@@ -20,7 +20,8 @@ import {
 } from "@t3tools/contracts/room";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { remoteWorkLabel } from "@t3tools/client-runtime/taskboard";
+import { T, useGT, Var, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   CheckCheckIcon,
@@ -794,18 +795,44 @@ function WorkDetails({
   tasks,
   host,
   step,
+  viewer,
 }: {
   tasks: readonly TaskboardTask[];
   host: EnvironmentId;
   step: React.ReactNode;
+  viewer: PanelRef | null;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const resolve = useMessages();
+  const children = useThreadOutline(tasks.length ? viewer : null)?.projection.subagents;
   const next = tasks.length === 1 ? tasks[0]?.nextStep?.trim() : null;
   return (
     <>
-      {(expanded ? tasks : tasks.slice(0, 2)).map((task) => (
-        <TaskLink key={task.id} task={task} host={host} />
-      ))}
+      {(expanded ? tasks : tasks.slice(0, 2)).map((task) => {
+        const child = children?.findLast(
+          (c) =>
+            c.taskboardTaskId === task.id &&
+            c.taskboardEnvironmentId === host &&
+            c.remoteChild &&
+            c.result === null &&
+            (c.status === "pending" || c.status === "running" || c.status === "waiting"),
+        );
+        return (
+          <div key={task.id} className="min-w-0">
+            <TaskLink task={task} host={host} />
+            {child?.remoteChild ? (
+              <div className="line-clamp-2 break-words text-2xs text-muted-foreground">
+                {child.remoteChild.label} ·{" "}
+                {remoteWorkLabel(
+                  { status: child.remoteChild.waitingForInput ? "waiting" : child.status },
+                  resolve,
+                )}
+                {child.progress ? " · " + child.progress : null}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
       <WorkToggle count={tasks.length} expanded={expanded} toggle={() => setExpanded(!expanded)} />
       {step}
       {next && !step ? (
@@ -826,7 +853,7 @@ function SessionWork({ panelRef, tasks }: { panelRef: PanelRef; tasks: readonly 
       <h3 className="text-2xs font-medium text-muted-foreground">
         <T context="current work in the thread sidebar">In progress</T>
       </h3>
-      <WorkDetails tasks={doing} host={panelRef.environmentId} step={step} />
+      <WorkDetails viewer={panelRef} tasks={doing} host={panelRef.environmentId} step={step} />
     </section>
   );
 }
@@ -905,6 +932,7 @@ function RoomWork({
             <WorkDetails
               tasks={tasks}
               host={panelRef.environmentId}
+              viewer={current ? panelRef : null}
               step={live && current ? step : null}
             />
             {!tasks.length && !(current && step) ? (

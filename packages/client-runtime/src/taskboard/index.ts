@@ -26,6 +26,7 @@ export {
   isSafeHttpUrl,
   isStaleDoingTask,
   formatTaskRelativeTime,
+  remoteWorkLabel,
   buildTaskThreadTitle,
   buildTaskRelayPrompt,
   type TaskboardSummaryMetrics,

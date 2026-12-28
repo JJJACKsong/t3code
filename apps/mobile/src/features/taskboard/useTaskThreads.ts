@@ -103,13 +103,20 @@ export function useTaskThreads() {
           : (prepared.message ?? gt`Failed to prepare draft thread.`),
       );
     },
-    open: (board: TaskboardEnvironmentOption, thread: string, environment?: string) => {
+    open: (
+      board: TaskboardEnvironmentOption,
+      thread: string,
+      environment?: string,
+      linkedLabel?: string,
+    ) => {
       const threadId = thread.trim();
       const environmentId = environment?.trim() || board.environmentId;
       if (!threadId) return;
       const direct = directEnvironments.some((env) => env.environmentId === environmentId);
       navigation.dispatch(
-        !direct && board.kind === "peer"
+        !direct &&
+          (board.kind === "peer" ||
+            (linkedLabel !== undefined && environmentId !== board.environmentId))
           ? StackActions.push(
               "LinkedThread",
               linkedThreadRouteParams(
@@ -117,7 +124,10 @@ export function useTaskThreads() {
                   environmentId: EnvironmentId.make(environmentId),
                   threadId: ThreadId.make(threadId),
                 },
-                { viaEnvironmentId: board.hostEnvironmentId, label: board.label },
+                {
+                  viaEnvironmentId: board.hostEnvironmentId ?? board.environmentId,
+                  label: linkedLabel ?? board.label,
+                },
                 null,
               ),
             )

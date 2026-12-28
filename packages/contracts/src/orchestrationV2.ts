@@ -1174,6 +1174,7 @@ const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
  * as there. Such a task has no `childThreadId`.
  */
 export const OrchestrationV2RemoteTaskChild = Schema.Struct({
+  waitingForInput: Schema.optional(Schema.Boolean),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   label: Schema.String,
@@ -4385,6 +4386,15 @@ const OrchestrationV2InternalCommand = Schema.Union([
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     /** Its run there is queued: the task is pending until `delegated_task.remote.start`. */
     queued: Schema.optional(Schema.Boolean),
+  }),
+  /** A changed observation from a linked thread. This does not settle or wake its parent. */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.remote.observe"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    waitingForInput: Schema.Boolean,
+    progress: Schema.String,
   }),
   /** The queued run there of a pending remote task started: the task runs. */
   Schema.Struct({

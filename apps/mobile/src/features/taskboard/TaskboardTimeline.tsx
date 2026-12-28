@@ -1,5 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { TaskboardEvent, TaskboardTask } from "@t3tools/contracts/taskboard";
+import type {
+  TaskboardEvent,
+  TaskboardTask,
+  TaskboardRemoteWork,
+} from "@t3tools/contracts/taskboard";
 import * as Clipboard from "expo-clipboard";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -12,6 +16,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import {
   formatTaskRelativeTime,
+  remoteWorkLabel,
   isSafeHttpUrl,
   projectTaskTimeline,
 } from "@t3tools/client-runtime/taskboard";
@@ -54,10 +59,11 @@ function eventNodeToneClass(kind: TaskboardEvent["kind"]): string {
 
 export function TaskboardTimeline(props: {
   readonly task: TaskboardTask;
+  readonly remoteWork?: readonly TaskboardRemoteWork[] | undefined;
   readonly events: ReadonlyArray<TaskboardEvent>;
   readonly environmentId: EnvironmentId;
   readonly nowMs: number;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -80,7 +86,7 @@ export function TaskboardTimeline(props: {
     }
   };
 
-  if (ordered.length === 0) {
+  if (ordered.length === 0 && !props.remoteWork?.length) {
     return (
       <Text className="py-2 text-xs text-foreground-muted">{gt`No activity recorded yet.`}</Text>
     );
@@ -88,6 +94,28 @@ export function TaskboardTimeline(props: {
 
   return (
     <View testID="taskboard-timeline" className="gap-0">
+      {props.remoteWork?.map((work) => (
+        <View key={work.id} className="mb-3 rounded-xl border border-border bg-subtle px-3 pb-2">
+          <Pressable
+            accessibilityRole="button"
+            testID={`remote-work-${work.id}`}
+            className="min-h-11 flex-row flex-wrap items-center gap-2 active:opacity-70"
+            onPress={() => props.onNavigateThread(work.threadId, work.environmentId, work.label)}
+          >
+            <Text className="text-sm font-t3-medium text-primary-text">
+              {work.label} · {remoteWorkLabel(work, resolve)}
+            </Text>
+            <Text className="text-xs text-foreground-muted">
+              {formatTaskRelativeTime(work.updatedAt, props.nowMs, resolve)}
+            </Text>
+          </Pressable>
+          {work.summary ? (
+            <Text selectable className="text-sm text-foreground">
+              {work.summary}
+            </Text>
+          ) : null}
+        </View>
+      ))}
       {ordered.length > visible.length ? (
         <Pressable
           hitSlop={3}

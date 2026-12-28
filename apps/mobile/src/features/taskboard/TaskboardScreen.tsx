@@ -395,11 +395,11 @@ function WideTaskboard({
     permissions.canCreate &&
     (await creation.create(activeTarget, rawInput, defaultRepo)) === "created";
 
-  const handleNavigateThread = (threadId: string, eventEnvId?: string) => {
+  const handleNavigateThread = (threadId: string, eventEnvId?: string, linkedLabel?: string) => {
     if (!activeTarget) return;
     closeDetailModal();
     setDoneModalEnvKey(null);
-    threads.open(activeTarget, threadId, eventEnvId);
+    threads.open(activeTarget, threadId, eventEnvId, linkedLabel);
   };
 
   const handleLaunchTask = (

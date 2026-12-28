@@ -90,7 +90,7 @@ export function TaskboardDetailModal(props: {
     events: ReadonlyArray<TaskboardEvent>,
     links?: ReadonlyArray<TaskboardLinkedTask>,
   ) => void;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
 }) {
   const gt = useGT();
   const detailQuery = useEnvironmentQuery(
@@ -186,7 +186,7 @@ function TaskboardDetailContent(props: {
     events: ReadonlyArray<TaskboardEvent>,
     links?: ReadonlyArray<TaskboardLinkedTask>,
   ) => void;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -792,6 +792,7 @@ function TaskboardDetailContent(props: {
     <>
       <Text className="text-sm font-t3-semibold text-foreground">{gt`Timeline`}</Text>
       <TaskboardTimeline
+        remoteWork={props.detail.remoteWork}
         task={task}
         events={events}
         environmentId={taskEnvId}

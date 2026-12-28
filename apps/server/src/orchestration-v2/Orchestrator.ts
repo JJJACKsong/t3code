@@ -897,6 +897,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.request":
     case "delegated_task.remote.request":
     case "delegated_task.remote.complete":
+    case "delegated_task.remote.observe":
     case "delegated_task.remote.start":
     case "delegated_task.remote.stop":
     case "delegated_task.wake-policy":
@@ -19851,6 +19852,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "delegated_task.remote.complete":
         yield* dispatchRemoteDelegatedTaskComplete(command, events);
         break;
+      case "delegated_task.remote.observe": {
+        const {
+          subagents: [task],
+        } = yield* projectionStore
+          .getThreadRecords(command.parentThreadId, ["subagents"], {
+            subagentIds: [command.taskId],
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+            ),
+          );
+        if (
+          !task?.remoteChild ||
+          task.taskboardTaskId === undefined ||
+          task.result !== null ||
+          ((task.remoteChild.waitingForInput ?? false) === command.waitingForInput &&
+            (task.progress ?? "") === command.progress)
+        )
+          break;
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "subagent.updated",
+          threadId: command.parentThreadId,
+          nodeId: task.id,
+          driver: task.driver,
+          ...(task.runId === null ? {} : { runId: task.runId }),
+          occurredAt: now,
+          payload: {
+            ...task,
+            remoteChild: { ...task.remoteChild, waitingForInput: command.waitingForInput },
+            progress: command.progress,
+            updatedAt: now,
+          },
+        });
+        break;
+      }
       case "delegated_task.remote.start":
         yield* dispatchRemoteDelegatedTaskStart(command, events);
         break;

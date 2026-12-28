@@ -645,6 +645,24 @@ it("uses a running step only for its reporting turn outside a room", async () =>
     Atom.make({
       projection: {
         runs: [{ id: "run:2", ordinal: 2, status: "running" }],
+        subagents: [
+          {
+            taskboardTaskId: 96,
+            taskboardEnvironmentId: environmentId,
+            remoteChild: { label: "Linux", waitingForInput: true },
+            status: "running",
+            result: null,
+            progress: "Verify alpha",
+          },
+          {
+            taskboardTaskId: 96,
+            taskboardEnvironmentId: "other",
+            remoteChild: { label: "Other" },
+            status: "running",
+            result: null,
+            progress: "Wrong board",
+          },
+        ],
         plans: [
           {
             kind: "todo_list",
@@ -661,10 +679,18 @@ it("uses a running step only for its reporting turn outside a room", async () =>
     }) as never,
   );
   const view = () => (
-    <RoomInboxCard environmentId={environmentId} threadId={leadThreadId} sessionTasks={[]} />
+    <RoomInboxCard
+      environmentId={environmentId}
+      threadId={leadThreadId}
+      sessionTasks={
+        [{ id: 96, title: "Check PNG", status: "doing", currentThreadId: leadThreadId }] as never
+      }
+    />
   );
   await using screen = await render(view());
   await expect.element(screen.getByText("2/2")).toBeVisible();
+  await expect.element(screen.getByText(/Linux.*Waiting for input.*Verify alpha/)).toBeVisible();
+  await expect.element(screen.getByText(/Wrong board/)).not.toBeInTheDocument();
   await expect.element(screen.getByText(/Inspect frames/)).toBeVisible();
   shell.mockReturnValue(Atom.make({ runtime: { activeRunId: "run:3" } }) as never);
   await screen.rerender(view());
