@@ -21,7 +21,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   compactBeforeSendTokens,
   deriveLatestContextWindowSnapshot,
+  keptProviderTurns,
   latestProviderTurnTokenUsage,
+  latestTurnTps,
 } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
@@ -507,9 +509,10 @@ export function useThreadComposerState(input: {
   const providerThread = projection?.providerThreads.find(
     (thread) => thread.id === projection.thread.activeProviderThreadId,
   );
+  const retainedTurns = projection ? keptProviderTurns(projection) : [];
   const contextWindow = deriveLatestContextWindowSnapshot(
     useQuietVisibleTurnItems(selectedThreadDetailRef),
-    latestProviderTurnTokenUsage(projection?.providerTurns ?? [], projection, providerThread),
+    latestProviderTurnTokenUsage(retainedTurns, projection, providerThread),
     providerThread,
   );
 
@@ -1157,6 +1160,7 @@ export function useThreadComposerState(input: {
 
   return {
     contextWindow,
+    tps: latestTurnTps(retainedTurns, providerThread?.id ?? null),
     promptSuggestion,
     feedbackSubmissions,
     dismissFeedback,

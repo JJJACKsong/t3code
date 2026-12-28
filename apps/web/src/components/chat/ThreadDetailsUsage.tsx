@@ -48,6 +48,7 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
+  composerUsageWindows,
   nextPoolReset,
   poolSources,
   resolveThreadDetailsLimits,
@@ -84,6 +85,80 @@ function limitTone(left: number, ahead: boolean): UsageTone {
 
 function openUsageLimits() {
   saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
+}
+
+export function ComposerProviderUsage({
+  provider,
+  providers,
+  model,
+  sources,
+}: {
+  readonly provider: ServerProvider;
+  readonly providers: readonly ServerProvider[];
+  readonly model: string | null;
+  readonly sources: UsageLimitSourceSnapshots;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  if (provider.auth.type === "apiKey") return null;
+  const resolved = resolveThreadDetailsLimits(provider.instanceId, model, providers, sources, now);
+  const windows = composerUsageWindows(resolved, model);
+  if (!windows.length) return null;
+  const driver =
+    resolved?.kind === "pool"
+      ? (resolved.windows[0]?.members[0]?.account.driver ?? provider.driver)
+      : provider.driver;
+  const name = providerClients.get(driver)?.label ?? String(driver);
+  return (
+    <div className="@container/quota pointer-events-none mb-1.5 flex justify-end px-1">
+      <Link
+        to="/usage"
+        onClick={openUsageLimits}
+        title={`${name} · ${gt`Usage limits`}`}
+        className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border border-border/70 bg-card/85 px-2.5 py-1 text-xs text-muted-foreground shadow-sm backdrop-blur-md transition hover:border-border hover:bg-card focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ProviderInstanceIcon driverKind={driver} displayName={name} size="compact" />
+        <span className="sr-only">{name}</span>
+        <span>{showUsed ? gt`Used` : gt`Left`}</span>
+        {windows.map((window) => {
+          const { displayed, tone } = limitReading(window, now, showUsed);
+          const session = window.kind === "session";
+          const label = new Intl.NumberFormat(locale, {
+            style: "unit",
+            unit: session ? "hour" : "week",
+            unitDisplay: "narrow",
+          }).format(session ? 5 : 1);
+          return (
+            <span
+              key={window.kind}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums"
+            >
+              {label}
+              <span
+                aria-hidden
+                className="hidden h-1.5 w-10 overflow-hidden rounded-full bg-foreground/10 @[18rem]/quota:block @[26rem]/quota:w-16"
+              >
+                <span
+                  className={cn(
+                    "block h-full rounded-full transition-[width]",
+                    tone === "error"
+                      ? "bg-error"
+                      : tone === "warning"
+                        ? "bg-warning"
+                        : "bg-foreground/65",
+                  )}
+                  style={{ width: `${displayed}%` }}
+                />
+              </span>
+              <span className={cn("font-medium", limitValueColor(tone))}>{displayed}%</span>
+            </span>
+          );
+        })}
+      </Link>
+    </div>
+  );
 }
 
 export function ThreadDetailsUsage({

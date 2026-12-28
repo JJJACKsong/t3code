@@ -7,7 +7,11 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 
-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
+import {
+  composerUsageWindows,
+  poolSources,
+  resolveThreadDetailsLimits,
+} from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -122,5 +126,40 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
+  });
+});
+
+describe("composerUsageWindows", () => {
+  it("orders the five-hour and weekly limits and ignores unrelated quotas", () => {
+    const limits = limitsAt(30);
+    const weekly = { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 65 } as const;
+    const rows = composerUsageWindows(
+      {
+        kind: "instance",
+        limits: {
+          ...limits,
+          windows: [{ ...weekly, id: "extra", kind: "monthly" }, weekly, ...limits.windows],
+        },
+      },
+      null,
+    );
+    expect(rows.map((row) => row.usedPercent)).toEqual([30, 65]);
+  });
+  it("never substitutes another model or interval for a missing limit", () => {
+    const limits = limitsAt(40);
+    const resolved = {
+      kind: "instance",
+      limits: {
+        ...limits,
+        windows: [
+          { id: "short", kind: "session", label: "Short", windowDurationMins: 60, usedPercent: 20 },
+          { id: "weekly", kind: "weekly", label: "Weekly", modelIds: ["model-a"], usedPercent: 42 },
+        ],
+      },
+    } as const;
+    expect(composerUsageWindows(resolved, "model-b")).toEqual([]);
+    expect(composerUsageWindows(resolved, "model-a")).toHaveLength(1);
+    expect(composerUsageWindows(null, null)).toEqual([]);
+    expect(composerUsageWindows({ kind: "instance", limits: unsupported }, null)).toEqual([]);
   });
 });
