@@ -97,6 +97,7 @@ import { buildUnavailableProviderSnapshot } from "../provider/unavailableProvide
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as Rooms from "../room/RoomService.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -3427,6 +3428,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           wrapRemoteDelegation: (real, orchestrator) =>
             RemoteDelegation.RemoteDelegation.of({
               ...real,
+              cancel: (caller, task) => {
+                assert.equal(task.threadId, parentThreadId);
+                assert.equal(caller.thread.threadId, "thread:successor");
+                return Effect.succeed({ taskId: task.id, status: "cancel_requested" as const });
+              },
               delegate: (_scope, input) =>
                 Effect.gen(function* () {
                   const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
@@ -3496,6 +3502,38 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.equal(task?.status, "running");
           assert.equal(task?.title, "Review change");
           if (placement === "remote") assert.equal(task?.remoteChild?.title, "Review change");
+          if (placement === "remote") {
+            const threadId = ThreadId.make("thread:successor");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("successor:create"),
+              threadId,
+              projectId,
+              title: "Successor",
+              modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4", options },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+            });
+            const successor = { ...scope, thread: { ...scope.thread!, threadId } };
+            const inherited = Layer.succeed(Rooms.RoomService, {
+              inheritedRemoteTask: () => Effect.succeed(task),
+            } as never);
+            assert.equal(
+              (yield* service.taskStatus(successor, task!.id).pipe(Effect.provide(inherited)))
+                .status,
+              "running",
+            );
+            assert.equal(
+              (yield* service
+                .cancelTask(successor, { taskId: task!.id })
+                .pipe(Effect.provide(inherited))).status,
+              "cancel_requested",
+            );
+          }
           // Local and linked tasks both report the options they were launched with.
           assert.deepEqual((yield* service.taskStatus(scope, task!.id)).options, options);
           assert.equal(

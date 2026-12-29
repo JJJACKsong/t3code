@@ -7,6 +7,7 @@ import {
   ProjectId,
   type EnvironmentId,
   type RunId,
+  type NodeId,
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -78,6 +79,7 @@ import {
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2StoredEvent,
@@ -424,6 +426,11 @@ export interface AgentRoomSendSeatResult {
 }
 
 export interface RoomServiceShape {
+  readonly inheritedRemoteTask: (
+    env: EnvironmentId,
+    current: ThreadId,
+    id: NodeId,
+  ) => Effect.Effect<OrchestrationV2Subagent | null, ProjectRoomError>;
   readonly directorWork: (seat: ProjectRoomSeat) => Effect.Effect<string>;
   readonly listRooms: (
     input: ProjectRoomListInput,
@@ -561,6 +568,36 @@ export const layer: Layer.Layer<
         ? detail.task
         : null;
     });
+    // Keep the original parent for the follower and cancellation record. Never grant access
+    // to a predecessor's unrelated children or a card that has since been claimed elsewhere.
+    const inheritedRemoteTask: RoomServiceShape["inheritedRemoteTask"] = Effect.fn(
+      "RoomService.inheritedRemoteTask",
+    )(function* (env, current, id) {
+      if (env !== localEnvironmentId) return null;
+      const found = yield* store.findActiveSeatByThread(current, env);
+      if (!found || found.seat.role !== "lead") return null;
+      for (const parent of yield* store.directorSources(env, current)) {
+        const records = yield* threads
+          .getThreadRecords(parent, ["subagents"], { subagentIds: [id] })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (!records || records.thread.deletedAt !== null) continue;
+        const task = records.subagents.find(
+          (child) =>
+            child.id === id &&
+            child.origin === "app_owned" &&
+            child.threadId === parent &&
+            child.childThreadId === null &&
+            child.remoteChild &&
+            child.taskboardEnvironmentId === env,
+        );
+        if (!task || task.taskboardTaskId === undefined) continue;
+        if (!(yield* claimedCard(found.seat, task.taskboardTaskId))) return null;
+        return (yield* store.directorSources(env, current, task.taskboardTaskId)).includes(parent)
+          ? task
+          : null;
+      }
+      return null;
+    });
     // Only enrich the lead's private prompt or its explicit brief. Reuse the board's
     // live snapshot and bounded per-card projection, never peer calls or result bodies.
     const directorWork = Effect.fn("RoomService.directorWork")(function* (seat: ProjectRoomSeat) {
@@ -582,30 +619,50 @@ export const layer: Layer.Layer<
       for (const card of cards.slice(0, 5)) {
         const claimed = yield* claimedCard(seat, card.id);
         if (!claimed) continue;
-        const records = yield* threads
-          .getThreadRecords(seat.threadId, ["subagents"], {
-            remoteBoardBinding: { taskId: card.id, environmentId: localEnvironmentId },
-          })
+        const sources = yield* store
+          .directorSources(localEnvironmentId, seat.threadId, card.id)
           .pipe(Effect.orElseSucceed(() => null));
-        const work = records?.subagents?.filter(
-          (child) =>
-            child.remoteChild &&
-            child.taskboardTaskId === card.id &&
-            child.taskboardEnvironmentId === localEnvironmentId,
+        if (!sources) {
+          lines.push("#" + card.id + " 远端状态待核对");
+          continue;
+        }
+        const records = yield* Effect.forEach([seat.threadId, ...sources], (parent) =>
+          threads
+            .getThreadRecords(parent, ["subagents"], {
+              remoteBoardBinding: { taskId: card.id, environmentId: localEnvironmentId },
+            })
+            .pipe(Effect.orElseSucceed(() => null)),
         );
+        const work = records
+          .flatMap((record) => record?.subagents ?? [])
+          .filter(
+            (child) =>
+              child.remoteChild &&
+              child.taskboardTaskId === card.id &&
+              child.taskboardEnvironmentId === localEnvironmentId,
+          );
         const live = work?.filter((child) => child.result === null) ?? [];
-        const state = !work
-          ? "远端状态待核对"
-          : live.some((child) => child.remoteChild?.waitingForInput)
-            ? "待答复"
-            : live.length
-              ? "执行中"
-              : work[0]?.status === "completed"
-                ? "有回执，待核验"
-                : work[0]
-                  ? work[0].status
-                  : "";
-        lines.push(`#${card.id} ${claimed.status} ${state}`.trim());
+        const state =
+          !live.length && records.some((record) => !record)
+            ? "远端状态待核对"
+            : live.some((child) => child.remoteChild?.waitingForInput)
+              ? "待答复"
+              : live.length
+                ? "执行中"
+                : work[0]?.status === "completed"
+                  ? "有回执，待核验"
+                  : work[0]
+                    ? work[0].status
+                    : "";
+        const refs = sources.length
+          ? (live.length ? live : work)
+              .slice(0, 3)
+              .map((child) => child.id)
+              .join(",")
+          : "";
+        lines.push(
+          `#${card.id} ${claimed.status} ${state}${refs ? " task_status: " + refs : ""}`.trim(),
+        );
       }
       if (cards.length > 5) lines.push("更多任务见 taskboard_list");
       return lines.length
@@ -616,6 +673,7 @@ export const layer: Layer.Layer<
     const writeLockSemaphore = yield* Semaphore.make(1);
 
     interface PendingWriteLockPayload {
+      readonly directorThreadId?: ThreadId | undefined;
       readonly seat: ProjectRoomSeat;
       readonly text: string;
       readonly mode: "auto" | "queue";
@@ -678,6 +736,10 @@ export const layer: Layer.Layer<
             if (room === null || room.pausedAt != null || room.archivedAt !== null) {
               return { skip: true as const };
             }
+            if (payload.seat.role === "lead" && payload.seat.threadId !== room.leadThreadId)
+              return { skip: true as const };
+            if (payload.directorThreadId && payload.directorThreadId !== room.leadThreadId)
+              return { skip: true as const };
             const acquired = writeLocks.tryAcquire({
               environmentId: candidate.environmentId,
               workspacePath: candidate.workspacePath,
@@ -850,6 +912,7 @@ export const layer: Layer.Layer<
         pairingId?: string | undefined;
         epoch: Invalidation | undefined;
       };
+      readonly directorThreadId?: ThreadId | undefined;
       readonly seat: ProjectRoomSeat;
       readonly text: string;
       readonly mode: "auto" | "queue";
@@ -881,6 +944,11 @@ export const layer: Layer.Layer<
           (room.pausedAt != null || cancelled === "paused")
         )
           return yield* pausedError();
+        if (input.directorThreadId && room.leadThreadId !== input.directorThreadId)
+          return yield* new ProjectRoomError({
+            code: "conflict",
+            message: "Director changed before dispatch.",
+          });
         if (!current) return yield* attachmentError("removed", "Seat removed.", "not_found");
         if (current.threadId !== threadId || current.environmentId !== environmentId)
           return yield* attachmentError("changed", "Seat conversation changed.");
@@ -987,6 +1055,7 @@ export const layer: Layer.Layer<
             runId: result.runId,
           };
         }
+        if (input.directorThreadId || input.seat.role === "lead") yield* checkTarget;
         const remoteResult = yield* mcp
           .call({
             environmentId: input.seat.environmentId,
@@ -1014,7 +1083,8 @@ export const layer: Layer.Layer<
         return { delivery: remoteResult.delivery, runId: remoteResult.runId };
       }
 
-      if (input.attachments?.length) yield* checkTarget;
+      if (input.attachments?.length || input.directorThreadId || input.seat.role === "lead")
+        yield* checkTarget;
       const commandId = (input.clientRequestId ?? (yield* nextId("cmd"))) as CommandId;
       const messageId = (
         input.clientRequestId !== undefined ? `${input.clientRequestId}:msg` : yield* nextId("msg")
@@ -1073,6 +1143,7 @@ export const layer: Layer.Layer<
               }
               const waiterId = yield* nextId("wlock");
               const payload: PendingWriteLockPayload = {
+                directorThreadId: input.directorThreadId,
                 seat: input.seat,
                 text: input.text,
                 mode: input.mode,
@@ -2884,9 +2955,98 @@ export const layer: Layer.Layer<
       },
     );
 
+    const transferDirector = Effect.fn("RoomService.transferDirector")(function* (
+      input: Parameters<RoomServiceShape["updateSeat"]>[0],
+    ) {
+      const change = input.takeover!;
+      if (Object.keys(input).some((key) => !["takeover", "roomId", "seatId"].includes(key))) {
+        return yield* new ProjectRoomError({
+          code: "invalid_input",
+          message: "Transfer the Director separately from other seat edits.",
+        });
+      }
+      const room = yield* store.getRoom(input.roomId);
+      if (
+        !room ||
+        room.leadSeatId !== input.seatId ||
+        room.leadThreadId !== change.expectedThreadId ||
+        room.directoryVersion !== change.expectedDirectoryVersion
+      ) {
+        return yield* new ProjectRoomError({
+          code: "conflict",
+          message: "Room changed. Refresh before transferring the Director.",
+        });
+      }
+      const source = yield* ensureTopLevelThread(change.expectedThreadId);
+      const target = yield* ensureTopLevelThread(change.threadId);
+      if (
+        target.id === source.id ||
+        target.projectId !== room.projectId ||
+        source.projectId !== room.projectId ||
+        target.worktreePath !== source.worktreePath ||
+        target.lineage.parentThreadId !== null ||
+        target.archivedAt != null
+      ) {
+        return yield* new ProjectRoomError({
+          code: "policy_blocked",
+          message: "Choose a different top-level thread in the same project and workspace.",
+        });
+      }
+      const joinedEventSequence = yield* eventSink
+        .latestSequence()
+        .pipe(
+          Effect.mapError((cause) =>
+            toOrchestrationError("Cannot establish Director boundary", cause),
+          ),
+        );
+      for (const id of [source.id, target.id]) {
+        const records = yield* threads
+          .getThreadRecords(id, ["runs", "runtimeRequests"], seatStatusFilter)
+          .pipe(
+            Effect.mapError((cause) =>
+              toOrchestrationError("Cannot verify Director status", cause),
+            ),
+          );
+        if (
+          records.runtimeRequests.some((req) => req.status === "pending") ||
+          records.runs.some(
+            (run) => isRunLive(run) && !(id === source.id && run.status === "waiting"),
+          )
+        ) {
+          return yield* new ProjectRoomError({
+            code: "policy_blocked",
+            message: "Finish pending approvals and active Director turns before transferring.",
+          });
+        }
+      }
+      yield* Effect.gen(function* () {
+        yield* store.transferDirector({
+          ...change,
+          roomId: room.id,
+          seatId: input.seatId,
+          environmentId: localEnvironmentId,
+          title: target.title,
+          joinedEventSequence,
+          now: yield* nowIso,
+        });
+        if (Option.isSome(taskboard) && taskboard.value.refresh) {
+          yield* taskboard.value
+            .refresh()
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Director transferred; taskboard refresh failed", cause),
+              ),
+            );
+        }
+        yield* publishUpdate(room.id);
+      }).pipe(Effect.uninterruptible);
+      return yield* buildSnapshot(room.id);
+    });
+
     const updateSeat: RoomServiceShape["updateSeat"] = Effect.fn("RoomService.updateSeat")(
       function* (input) {
         const now = yield* nowIso;
+        if (input.takeover) return yield* transferDirector(input);
         let handoffCard: SeatHandoffCard | null | undefined = undefined;
         if (input.handoffCard !== undefined) {
           if (input.handoffCard === null) {
@@ -3778,6 +3938,7 @@ export const layer: Layer.Layer<
 
         yield* maybeAutoRotateSeatIfNeeded(room, target).pipe(Effect.orElseSucceed(() => false));
         const delivered = yield* deliverToSeat({
+          directorThreadId: caller.role === "lead" ? caller.threadId : undefined,
           seat: target,
           text,
           mode: input.deliveryMode ?? "auto",
@@ -5139,6 +5300,47 @@ export const layer: Layer.Layer<
       stored: OrchestrationV2StoredEvent,
     ) {
       const event = stored.event;
+      if (
+        event.type === "subagent.updated" &&
+        event.payload.remoteChild &&
+        event.payload.result != null &&
+        event.payload.taskboardEnvironmentId === localEnvironmentId &&
+        event.payload.taskboardTaskId !== undefined
+      ) {
+        const id = event.payload.taskboardTaskId;
+        const room = yield* store.retiredDirector(localEnvironmentId, event.threadId, id);
+        if (room) {
+          const lead = (yield* store.listSeats(room.id)).find(
+            (seat) => seat.seatId === room.leadSeatId,
+          );
+          if (lead && (yield* claimedCard(lead, id))) {
+            const inserted = yield* store.appendEntryIfAbsent({
+              id: ("director-result:" +
+                room.id +
+                ":" +
+                event.threadId +
+                ":" +
+                event.payload.id) as ProjectRoomEntry["id"],
+              roomId: room.id,
+              kind: "system",
+              fromHandle: "system",
+              toHandles: [lead.handle],
+              wokenHandles: [],
+              visibility: "private",
+              injectToDelta: true,
+              sourceThreadId: event.threadId,
+              text:
+                "#" +
+                id +
+                " 原会话派发的远端任务已返回（" +
+                event.payload.status +
+                "），请在看板核验。",
+              now: yield* nowIso,
+            });
+            if (inserted) yield* publishUpdate(room.id);
+          }
+        }
+      }
       const shouldCheckSettlement =
         (event.type === "run.updated" &&
           (event.payload.status === "completed" ||
@@ -5663,6 +5865,7 @@ export const layer: Layer.Layer<
     });
 
     return RoomService.of({
+      inheritedRemoteTask,
       directorWork,
       listRooms,
       getRoom,

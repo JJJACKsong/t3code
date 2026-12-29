@@ -11,6 +11,7 @@ import * as Store from "./TaskboardStore.ts";
 export class TaskboardService extends Context.Service<
   TaskboardService,
   {
+    readonly refresh?: () => Effect.Effect<void, TaskboardContract.TaskboardError>;
     readonly subscribe: () => Stream.Stream<TaskboardContract.TaskboardSnapshot>;
     readonly list: (
       input: TaskboardContract.TaskboardListInput,
@@ -73,6 +74,7 @@ const make = Effect.gen(function* () {
       Effect.uninterruptible,
     );
   return TaskboardService.of({
+    refresh: Effect.fn("TaskboardService.refresh")(() => publish(Effect.void)),
     subscribe: () => SubscriptionRef.changes(state),
     list: store.list,
     get: store.get,

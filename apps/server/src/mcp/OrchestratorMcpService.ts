@@ -189,6 +189,7 @@ import {
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as Rooms from "../room/RoomService.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -2211,6 +2212,16 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const inheritedRemoteTask = Effect.fn("OrchestratorMcpService.inheritedRemoteTask")(function* (
+    scope: McpThreadInvocationScope,
+    taskId: NodeId,
+  ) {
+    const rooms = yield* Effect.serviceOption(Rooms.RoomService);
+    if (Option.isNone(rooms)) return null;
+    return yield* rooms.value
+      .inheritedRemoteTask(scope.environmentId, scope.thread.threadId, taskId)
+      .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+  });
   const readTask = Effect.fn("OrchestratorMcpService.readTask")(function* (
     scope: McpThreadInvocationScope,
     taskId: NodeId,
@@ -2226,6 +2237,9 @@ const make = Effect.gen(function* () {
         candidate.threadId === scope.thread.threadId,
     );
     if (task === undefined || (task.childThreadId === null && task.remoteChild === undefined)) {
+      const inherited = yield* inheritedRemoteTask(scope, taskId);
+      if (inherited)
+        return yield* readRemoteTask(scope, inherited, waitTimedOut, acknowledgeTerminal);
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
@@ -2561,6 +2575,7 @@ const make = Effect.gen(function* () {
     const terminal = isTerminalTaskStatus(status);
     if (
       acknowledgeTerminal &&
+      task.threadId === scope.thread.threadId &&
       terminal &&
       task.completionDelivery?.state !== "acknowledged" &&
       (task.completionDelivery?.state !== "disposed" || task.completionDelivery.sharedRemoteResult)
@@ -3669,7 +3684,9 @@ const make = Effect.gen(function* () {
             task.remoteChild !== undefined,
         );
         if (remoteTask === undefined) {
-          return yield* taskNotFound(scope, input.taskId);
+          const inherited = yield* inheritedRemoteTask(scope, input.taskId);
+          if (!inherited) return yield* taskNotFound(scope, input.taskId);
+          return yield* remoteDelegation.cancel(scope, inherited, input);
         }
         return yield* remoteDelegation.cancel(scope, remoteTask, input);
       }

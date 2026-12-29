@@ -10,6 +10,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as Rooms from "../room/RoomStore.ts";
 import * as Taskboard from "./TaskboardService.ts";
 
 // The WS adapter keeps its local stream; a peer only supports request/response MCP tools.
@@ -23,7 +24,12 @@ export const make = Effect.fn("TaskboardPeerRelay.make")(function* (
   const engine = yield* Orchestrator.OrchestratorV2;
 
   const board = scopes.includes(AuthContract.AuthOrchestrationReadScope)
-    ? withRemoteWork(local, engine, yield* environment.getEnvironmentId)
+    ? withRemoteWork(
+        local,
+        engine,
+        yield* environment.getEnvironmentId,
+        Option.getOrUndefined(yield* Effect.serviceOption(Rooms.RoomStore)),
+      )
     : local;
   return relayFor(scopes, { local: board, environment, links, peers, engine });
 });
@@ -36,6 +42,7 @@ export function withRemoteWork(
   local: Taskboard.TaskboardService["Service"],
   engine: Pick<Orchestrator.OrchestratorV2Shape, "getThreadRecords" | "streamReactorEvents">,
   host: BaseSchemasContract.EnvironmentId,
+  rooms?: Pick<Rooms.RoomStoreShape, "directorSources">,
 ): Taskboard.TaskboardService["Service"] {
   const get: Taskboard.TaskboardService["Service"]["get"] = Effect.fn("Taskboard.remoteWork")(
     function* (input) {
@@ -45,29 +52,35 @@ export function withRemoteWork(
       if (!parent || !isThreadId(parent)) return detail;
       const claim = detail.events.findLast((e) => e.kind === "claim" || e.kind === "handoff");
       if (claim?.envId && claim.envId !== host) return detail;
-      const records = yield* engine
-        .getThreadRecords(parent, ["subagents"], {
-          remoteBoardBinding: { taskId: task.id, environmentId: host },
-        })
-        .pipe(Effect.orElseSucceed(() => null));
-      if (!records || records.thread.deletedAt !== null) return detail;
+      const sources =
+        rooms && claim?.envId === host && claim.threadId === parent
+          ? yield* rooms.directorSources(host, parent, task.id).pipe(Effect.orElseSucceed(() => []))
+          : [];
       const remoteWork: TaskboardContract.TaskboardRemoteWork[] = [];
-      for (const child of records.subagents) {
-        const remote = child.remoteChild;
-        if (!remote || child.taskboardTaskId !== task.id || child.taskboardEnvironmentId !== host)
-          continue;
-        const question = child.result === null && remote.waitingForInput === true;
-        const summary = child.result ?? child.progress ?? "";
-        remoteWork.push({
-          id: child.id,
-          environmentId: remote.environmentId,
-          threadId: remote.threadId,
-          runId: child.remoteResultRunId ?? remote.runId,
-          label: remote.label,
-          status: question ? "waiting" : child.status,
-          summary: summary.length > 1600 ? summary.slice(0, 1599) + "…" : summary,
-          updatedAt: DateTime.formatIso(child.updatedAt),
-        });
+      for (const threadId of [parent, ...sources]) {
+        const records = yield* engine
+          .getThreadRecords(threadId, ["subagents"], {
+            remoteBoardBinding: { taskId: task.id, environmentId: host },
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (!records || records.thread.deletedAt !== null) continue;
+        for (const child of records.subagents) {
+          const remote = child.remoteChild;
+          if (!remote || child.taskboardTaskId !== task.id || child.taskboardEnvironmentId !== host)
+            continue;
+          const question = child.result === null && remote.waitingForInput === true;
+          const summary = child.result ?? child.progress ?? "";
+          remoteWork.push({
+            id: child.id,
+            environmentId: remote.environmentId,
+            threadId: remote.threadId,
+            runId: child.remoteResultRunId ?? remote.runId,
+            label: remote.label,
+            status: question ? "waiting" : child.status,
+            summary: summary.length > 1600 ? summary.slice(0, 1599) + "…" : summary,
+            updatedAt: DateTime.formatIso(child.updatedAt),
+          });
+        }
       }
       return remoteWork.length ? { ...detail, remoteWork } : detail;
     },
@@ -88,7 +101,9 @@ export function withRemoteWork(
               child.remoteChild !== undefined &&
               child.taskboardEnvironmentId === host &&
               latest?.tasks.some(
-                (t) => t.id === child.taskboardTaskId && t.currentThreadId === event.threadId,
+                (t) =>
+                  t.id === child.taskboardTaskId &&
+                  (rooms !== undefined || t.currentThreadId === event.threadId),
               ) === true
             );
           }),

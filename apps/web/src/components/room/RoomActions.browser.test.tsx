@@ -138,6 +138,78 @@ it("hands a seat off, starts it clean or removes it only after one Enter-confirm
   expect(handoff).toHaveBeenCalledOnce();
 });
 
+it("confirms the selected Director with the observed room version and leaves workers alone", async () => {
+  const detail = snapshot("room:director");
+  const successor = ThreadId.make("thread:successor");
+  const shell = {
+    environmentId,
+    id: successor,
+    title: "Next",
+    projectId: detail.room.projectId,
+    lineage: { parentThreadId: null },
+  };
+  const registry = AtomRegistry.make({
+    initialValues: [
+      [
+        environmentThreadShells.visibleThreadShellsAtom,
+        [
+          shell,
+          { ...shell, id: apiThreadId, title: "Occupied" },
+          { ...shell, projectId: "foreign", id: "foreign", title: "Other project" },
+        ] as never,
+      ],
+    ],
+  });
+  const release = registry.mount(environmentThreadShells.visibleThreadShellsAtom);
+  using _visible = { [Symbol.dispose]: release };
+  using _board = vi.spyOn(taskboardEnvironment, "snapshot").mockReturnValue(
+    Atom.make(
+      AsyncResult.success({
+        tasks: [{ id: 17, currentThreadId: leadThreadId, title: "Proof", status: "doing" }],
+      }),
+    ) as never,
+  );
+  using update = vi
+    .spyOn(roomsEnvironment.updateSeat, "run")
+    .mockReturnValue(succeed({ ...detail, room: { ...detail.room, leadThreadId: successor } }));
+  const close = vi.fn();
+  await using _screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ToastProvider timeout={0}>
+        <RoomSettingsDialog
+          open
+          onOpenChange={close}
+          environmentId={environmentId}
+          detail={{ ...detail, room: { ...detail.room, directoryVersion: 6 } }}
+        />
+      </ToastProvider>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Change Director" }));
+  await expect.element(page.getByText(/#17 Proof/)).toBeVisible();
+  const confirm = page.getByRole("button", { name: "Confirm transfer" });
+  await expect.element(confirm).toBeDisabled();
+  await userEvent.click(page.getByRole("combobox", { name: "New Director" }));
+  expect(page.getByRole("option").elements()).toHaveLength(1);
+  await userEvent.click(page.getByRole("option", { name: /Next/ }));
+  expect(update).not.toHaveBeenCalled();
+  await userEvent.click(confirm);
+  await expect.poll(() => update.mock.calls.length).toBe(1);
+  expect(update.mock.calls[0]![1]).toEqual({
+    environmentId,
+    input: {
+      roomId: detail.room.id,
+      seatId: detail.room.leadSeatId,
+      takeover: {
+        expectedThreadId: leadThreadId,
+        expectedDirectoryVersion: 6,
+        threadId: successor,
+      },
+    },
+  });
+  expect(close).toHaveBeenCalledWith(false);
+});
+
 it("keeps room settings to configuration, drawn with the app's own controls", async () => {
   using update = vi.spyOn(roomsEnvironment.updateRoom, "run").mockReturnValue(succeed());
   using _seat = vi.spyOn(roomsEnvironment.updateSeat, "run").mockReturnValue(succeed());

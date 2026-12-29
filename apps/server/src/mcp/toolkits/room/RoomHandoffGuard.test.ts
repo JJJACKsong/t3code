@@ -200,6 +200,22 @@ it.effect("restricts t3_room_handoff_seat to the room lead", () =>
       expect("launch" in cleanResolved).toBe(true);
       expect("launch" in seatResolved).toBe(false);
       expect("thread" in seatResolved).toBe(true);
+      const successor = ThreadId.make("thread:successor");
+      const current = (yield* roomStore.getRoom(room.id))!;
+      yield* roomStore.transferDirector({
+        roomId: room.id,
+        seatId: room.leadSeatId,
+        expectedDirectoryVersion: current.directoryVersion,
+        expectedThreadId: LEAD_THREAD,
+        environmentId: ENV_ID,
+        threadId: successor,
+        title: "Successor",
+        now: NOW,
+        joinedEventSequence: 3,
+      });
+      expect((yield* invoke(LEAD_THREAD)).result).toMatchObject({ code: "capability_denied" });
+      expect((yield* invoke(successor)).result).toMatchObject({ targetHandle: "worker" });
+      expect(handoffCalls).toHaveLength(2);
     } finally {
       db.close();
     }

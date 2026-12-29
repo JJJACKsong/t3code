@@ -434,6 +434,13 @@ export const ProjectRoomAddSeatInput = Schema.Struct({
 export type ProjectRoomAddSeatInput = typeof ProjectRoomAddSeatInput.Type;
 
 export const ProjectRoomUpdateSeatInput = Schema.Struct({
+  takeover: Schema.optional(
+    Schema.Struct({
+      expectedThreadId: ThreadId,
+      expectedDirectoryVersion: PositiveInt,
+      threadId: ThreadId,
+    }),
+  ),
   roomId: RoomId,
   seatId: RoomSeatId,
   handle: Schema.optional(RoomHandle),

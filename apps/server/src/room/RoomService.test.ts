@@ -68,6 +68,9 @@ import {
   formatTurnCompleteSummary,
 } from "./RoomDeltaBuilder.ts";
 import * as RoomService from "./RoomService.ts";
+import * as BoardStore from "../taskboard/TaskboardStore.ts";
+import * as BoardService from "../taskboard/TaskboardService.ts";
+import { withRemoteWork } from "../taskboard/TaskboardPeerRelay.ts";
 import { TaskboardService } from "../taskboard/TaskboardService.ts";
 import { makeRoomStoreFromDatabase, RoomStore } from "./RoomStore.ts";
 import {
@@ -99,6 +102,185 @@ function makeTestStore() {
   });
   return { db, store };
 }
+
+it.effect(
+  "transfers a Director once, preserves active work across two transfers and routes late receipts",
+  () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "director-test-"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true })));
+      const path = NodePath.join(dir, "board.sqlite");
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(dir, "rooms.sqlite"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => db.close()));
+      const store = makeRoomStoreFromDatabase(db, { taskboardDbPath: path });
+      const source = ThreadId.make("thread:original"),
+        next = ThreadId.make("thread:next"),
+        last = ThreadId.make("thread:last");
+      const child = {
+        id: "child:1",
+        origin: "app_owned",
+        threadId: source,
+        childThreadId: null,
+        taskboardTaskId: 1,
+        taskboardEnvironmentId: ENV_ID,
+        remoteChild: {
+          environmentId: "env:b",
+          threadId: "thread:b",
+          runId: "run:b",
+          label: "Linux",
+        },
+        status: "running",
+        result: null as string | null,
+        updatedAt: DateTime.makeUnsafe(NOW),
+      };
+      let pending = true;
+      let project = REPO_B;
+      const records = (id: ThreadId) =>
+        Effect.succeed({
+          thread: {
+            id,
+            projectId: id === source ? REPO_A : project,
+            worktreePath: null,
+            deletedAt: null,
+            title: String(id),
+            lineage: { parentThreadId: null, rootThreadId: id, relationshipToParent: null },
+          },
+          runs: [],
+          providerThreads: [],
+          providerTurns: [],
+          turnItems: [],
+          runtimeRequests: pending && id === next ? [{ status: "pending" }] : [],
+          subagents: id === source ? [child] : [],
+        });
+      const events = yield* PubSub.unbounded<unknown>();
+      const layer = RoomService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(RoomStore, store),
+            BoardService.layer.pipe(Layer.provide(BoardStore.layerFromPath(path))),
+            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(ENV_ID),
+            } as never),
+            Layer.succeed(ThreadManagement.ThreadManagementService, {
+              getThreadRecords: records,
+            } as never),
+            Layer.succeed(ProjectService.ProjectService, {
+              getById: () => Effect.succeedSome({ id: REPO_A, title: "Host", workspaceRoot: dir }),
+            } as never),
+            Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+            Layer.succeed(ThreadLaunchService, {} as never),
+            Layer.succeed(EventSink.EventSinkV2, {
+              latestSequence: () => Effect.succeed(1),
+              stream: () => Stream.fromPubSub(events),
+            } as never),
+            Layer.succeed(SecureRandom.SecureRandom, {
+              uuidV4: () => Effect.succeed("director-test"),
+            } as never),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* RoomService.RoomService;
+        const board = yield* TaskboardService;
+        const { room } = yield* service.createRoom({
+          threadId: source,
+          title: "Home",
+          whiteboard: "goal",
+        });
+        for (const title of ["active", "closed", "foreign", "parked"]) {
+          const { task } = yield* board.create({ title });
+          yield* board.claim({
+            id: task.id,
+            threadId: source,
+            envId: title === "foreign" ? "env:b" : ENV_ID,
+          });
+        }
+        yield* board.close({ id: 2, summary: "finished" });
+        yield* board.park({ id: 4, reason: "blocked" });
+        const request = {
+          roomId: room.id,
+          seatId: room.leadSeatId,
+          takeover: {
+            expectedThreadId: source,
+            expectedDirectoryVersion: room.directoryVersion,
+            threadId: next,
+          },
+        };
+        expect((yield* Effect.flip(service.updateSeat(request))).code).toBe("policy_blocked");
+        project = REPO_A;
+        expect((yield* Effect.flip(service.updateSeat(request))).message).toContain("approvals");
+        pending = false;
+        db.exec(
+          "CREATE TRIGGER fail_transfer BEFORE INSERT ON project_room_director_history BEGIN SELECT RAISE(ABORT,'rollback'); END",
+        );
+        yield* Effect.flip(service.updateSeat(request));
+        expect((yield* board.get({ id: 1 })).task.currentThreadId).toBe(source);
+        expect((yield* store.getRoom(room.id))?.leadThreadId).toBe(source);
+        db.exec("DROP TRIGGER fail_transfer");
+        const moved = yield* service.updateSeat(request);
+        expect(moved.room).toMatchObject({
+          id: room.id,
+          leadThreadId: next,
+          whiteboard: "goal",
+          leadSeatId: room.leadSeatId,
+          directoryVersion: room.directoryVersion + 1,
+        });
+        expect(moved.seats[0]).toMatchObject({ threadId: next, contextGeneration: 2 });
+        expect(moved.entries.some((e) => e.visibility === "private" && e.text.includes("#1"))).toBe(
+          true,
+        );
+        expect((yield* Effect.flip(service.updateSeat(request))).code).toBe("conflict");
+        expect((yield* board.get({ id: 2 })).task.currentThreadId).toBe(source);
+        expect((yield* board.get({ id: 3 })).task.currentThreadId).toBe(source);
+        expect((yield* board.get({ id: 4 })).task).toMatchObject({
+          status: "parked",
+          currentThreadId: next,
+        });
+        const change = {
+          ...request,
+          takeover: {
+            expectedThreadId: next,
+            expectedDirectoryVersion: moved.room.directoryVersion,
+            threadId: last,
+          },
+        };
+        const final = yield* service.updateSeat(change);
+        expect(yield* service.directorWork(final.seats[0]!)).toContain("#1 doing 执行中");
+        expect(yield* store.directorSources(ENV_ID, last, 1)).toEqual([next, source]);
+        expect(yield* store.directorSources(ENV_ID, last, 3)).toEqual([]);
+        expect((yield* service.inheritedRemoteTask(ENV_ID, last, child.id as never))?.id).toBe(
+          "child:1",
+        );
+        expect(yield* service.inheritedRemoteTask(ENV_ID, next, child.id as never)).toBeNull();
+        const projected = withRemoteWork(
+          board,
+          { getThreadRecords: records } as never,
+          ENV_ID,
+          store,
+        );
+        expect((yield* projected.get({ id: 1 })).remoteWork).toHaveLength(1);
+        yield* service.startObserver();
+        yield* TestClock.adjust("1 millis");
+        child.status = "completed";
+        child.result = "PRIVATE_RESULT";
+        for (const sequence of [2, 3])
+          yield* PubSub.publish(events, {
+            sequence,
+            event: { type: "subagent.updated", threadId: source, payload: child },
+          });
+        yield* TestClock.adjust("10 millis");
+        expect((yield* projected.get({ id: 1 })).remoteWork?.[0]?.summary).toBe("PRIVATE_RESULT");
+        const entries = db
+          .prepare("SELECT text FROM project_room_entries WHERE id LIKE 'director-result:%'")
+          .all();
+        expect(entries).toHaveLength(1);
+        expect(entries[0]?.text).not.toContain("PRIVATE_RESULT");
+        expect(yield* service.directorWork(final.seats[0]!)).toContain("待核验");
+        yield* board.claim({ id: 1, threadId: "elsewhere", envId: ENV_ID });
+        expect(yield* service.inheritedRemoteTask(ENV_ID, last, child.id as never)).toBeNull();
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
+);
 
 it.effect("supports cross-repo seats and multiple distinct role handles in the same repo", () =>
   Effect.gen(function* () {
