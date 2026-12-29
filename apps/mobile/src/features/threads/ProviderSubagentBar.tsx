@@ -11,6 +11,7 @@ import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
+import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { NativeChildWorkSheet } from "./NativeChildWorkSheet";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -26,6 +27,7 @@ export function ProviderSubagentBar(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const phone = useAndroidPhone();
   const [inspecting, setInspecting] = useState(false);
   const { status } = props;
   const live = status !== null && isOrchestrationV2WorkActive(status.status);
@@ -37,41 +39,50 @@ export function ProviderSubagentBar(props: {
   const modelDescription =
     props.effortLabel === null ? props.modelLabel : `${props.modelLabel}, ${props.effortLabel}`;
 
-  return (
-    <ReadOnlyComposerBar>
+  const summary = (
+    <View
+      accessible
+      accessibilityLabel={gt`${{ modelDescription }} subagent, ${{ statusLabel }}. It runs on its own and cannot take messages.`}
+      className={phone ? "min-w-0 gap-0.5 pr-2" : "min-w-0 flex-1 gap-0.5"}
+    >
       <View
-        accessible
-        accessibilityLabel={gt`${{ modelDescription }} subagent, ${{ statusLabel }}. It runs on its own and cannot take messages.`}
-        className="min-w-0 flex-1 gap-0.5"
+        className={
+          phone
+            ? "min-w-0 flex-row flex-wrap items-center gap-x-1.5 gap-y-0.5"
+            : "min-w-0 flex-row items-center gap-1.5"
+        }
       >
-        <View className="min-w-0 flex-row items-center gap-1.5">
-          {props.provider ? (
-            <ProviderIcon
-              iconUrl={props.provider.iconUrl}
-              provider={props.provider.driver}
-              size={16}
-            />
-          ) : null}
-          <Text numberOfLines={1} className="min-w-0 shrink font-t3-bold text-sm text-foreground">
-            {props.modelLabel}
-          </Text>
-          {props.effortLabel === null ? null : (
-            <Text
-              numberOfLines={1}
-              className="shrink-0 font-sans text-sm text-foreground-secondary"
-            >
-              {props.effortLabel}
-            </Text>
-          )}
-        </View>
+        {props.provider ? (
+          <ProviderIcon
+            iconUrl={props.provider.iconUrl}
+            provider={props.provider.driver}
+            size={16}
+          />
+        ) : null}
         <Text
-          numberOfLines={1}
-          className="font-sans text-xs text-foreground-secondary"
-          style={{ fontVariant: ["tabular-nums"] }}
+          numberOfLines={phone ? 2 : 1}
+          className="min-w-0 shrink font-t3-bold text-sm text-foreground"
         >
-          {visibleStatus}
+          {props.modelLabel}
         </Text>
+        {props.effortLabel === null ? null : (
+          <Text numberOfLines={1} className="shrink-0 font-sans text-sm text-foreground-secondary">
+            {props.effortLabel}
+          </Text>
+        )}
       </View>
+      <Text
+        numberOfLines={phone ? 2 : 1}
+        className="font-sans text-xs text-foreground-secondary"
+        style={{ fontVariant: ["tabular-nums"] }}
+      >
+        {visibleStatus}
+      </Text>
+    </View>
+  );
+
+  const actions = (
+    <>
       {props.inspect ? (
         <Button
           label={gt({ context: "noun, opens the subagent's work log" })`Work`}
@@ -82,6 +93,24 @@ export function ProviderSubagentBar(props: {
       {props.onOpenParent ? (
         <Button label={gt`Open parent`} tone="secondary" onPress={props.onOpenParent} />
       ) : null}
+    </>
+  );
+
+  return (
+    <ReadOnlyComposerBar>
+      {phone ? (
+        <View className="min-w-0 flex-1 gap-2">
+          {summary}
+          {props.inspect || props.onOpenParent ? (
+            <View className="flex-row flex-wrap items-center justify-end gap-2">{actions}</View>
+          ) : null}
+        </View>
+      ) : (
+        <>
+          {summary}
+          {actions}
+        </>
+      )}
       {props.inspect && inspecting ? (
         <NativeChildWorkSheet {...props.inspect} onClose={() => setInspecting(false)} />
       ) : null}

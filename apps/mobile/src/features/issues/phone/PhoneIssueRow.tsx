@@ -38,6 +38,7 @@ export const PhoneIssueRow = memo(function PhoneIssueRow(props: {
         overline={place}
         overlineEnd={item.displayKey}
         title={item.title}
+        titleLines={2}
         detail={detail}
         detailLines={2}
         first={props.first}

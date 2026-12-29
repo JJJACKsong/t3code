@@ -139,10 +139,12 @@ function ChatLine(props: {
         <RowText
           overline={overline}
           title={props.title}
+          titleLines={2}
           indicators={props.indicators}
           detail={[overline === null ? place?.machine : null, props.detail]
             .filter(Boolean)
             .join(" · ")}
+          detailLines={2}
           excerpt={props.excerpt}
           color={color}
           mutedColor={mutedColor}
@@ -318,7 +320,7 @@ const FolderRow: ThreadRowFace["Folder"] = memo(function FolderRow(props) {
     <View
       style={[
         FRAMES[props.cardGroupPosition],
-        { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.card },
+        { flexDirection: "row", alignItems: "center", backgroundColor: colors.card },
       ]}
     >
       <Pressable
@@ -360,9 +362,11 @@ const FolderRow: ThreadRowFace["Folder"] = memo(function FolderRow(props) {
         <View style={{ flex: 1, minWidth: 0 }}>
           <RowText
             title={project.title}
+            titleLines={2}
             detail={[statusDot === "attention" ? null : status, ...holds]
               .filter(Boolean)
               .join(" · ")}
+            detailLines={2}
             color={colors.text}
             mutedColor={colors.textMuted}
           />
@@ -370,7 +374,7 @@ const FolderRow: ThreadRowFace["Folder"] = memo(function FolderRow(props) {
         {statusDot === "attention" ? <WaitingTag away={away} /> : null}
         <FoldChevron open={folder.expanded} />
       </Pressable>
-      <View style={{ paddingHorizontal: 6 }}>
+      <View style={{ paddingRight: 6 }}>
         <PhoneIconButton
           accessibilityLabel={gt`New thread in ${{ project: project.title }}`}
           icon="plus"

@@ -64,9 +64,9 @@ export function SubagentRow(props: {
       </View>
       <View className="min-w-0 flex-1 gap-1">
         <View className="min-h-5 flex-row items-center gap-2">
-          <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+          <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
             <Text
-              numberOfLines={1}
+              numberOfLines={2}
               className="min-w-0 shrink font-t3-medium text-sm text-foreground"
             >
               {presentation.title}
@@ -121,7 +121,7 @@ function SubagentMetadata(props: {
   readonly subagent: SubagentRowSubagent;
 }) {
   return (
-    <View className="min-w-0 flex-row items-center gap-1.5">
+    <View className="min-w-0 flex-row flex-wrap items-center gap-x-1.5 gap-y-0.5">
       <SubagentMetadataSegments {...props} />
     </View>
   );

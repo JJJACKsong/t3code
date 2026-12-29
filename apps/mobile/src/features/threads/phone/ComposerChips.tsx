@@ -21,12 +21,12 @@ const CHIP_GAP = 6;
 const CHIP_PADDING = 12;
 const MODEL_ICON = 16;
 const CHEVRON = 11;
-/** The model's chip once its whole name is gone. */
-const MODEL_EDGES = 2 * (CHIP_PADDING + CHIP_GAP) + MODEL_ICON + CHEVRON;
+/** The model's chip keeps enough room to remain readable before wrapping. */
+const MODEL_MIN_WIDTH = Math.max(2 * (CHIP_PADDING + CHIP_GAP) + MODEL_ICON + CHEVRON, 112);
 
 /**
- * What the message goes out with, under the text it belongs to, and how full the context is. Where
- * the row is short the model gives way, its settings first.
+ * What the message goes out with, under the text it belongs to, and how full the context is.
+ * Chips wrap to a second line when narrow so the model never collapses to an icon.
  */
 export function ComposerChipRow(props: {
   readonly model: ModelChipProps;
@@ -41,15 +41,17 @@ export function ComposerChipRow(props: {
     <View
       style={{
         flexDirection: "row",
+        flexWrap: "wrap",
         alignItems: "center",
-        gap: CHIP_GAP,
+        columnGap: CHIP_GAP,
+        rowGap: CHIP_GAP,
         paddingHorizontal: 6,
         paddingVertical: 8,
         // Reaches into the card's own edge, where the touch areas end.
         marginBottom: -6,
       }}
     >
-      <View style={{ flexShrink: 100, minWidth: MODEL_EDGES }}>
+      <View style={{ flexShrink: 1, minWidth: MODEL_MIN_WIDTH, maxWidth: "100%" }}>
         <ComposerChip
           label={model.name ? `${model.name} · ${model.model}` : model.model}
           {...(model.traits ? { detail: model.traits } : {})}

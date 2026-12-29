@@ -101,6 +101,22 @@ vi.mock("../../../components/phone/OfflineBar", () => ({
   TroubleBar: ({ text }: { text: string }) => <p>{text}</p>,
 }));
 vi.mock("../../../components/phone/PhoneChip", () => ({ PhoneChip: mocks.button }));
+vi.mock("../../../components/phone/PhoneIconButton", () => ({
+  PhoneIconButton: (props: {
+    readonly accessibilityLabel?: string;
+    readonly disabled?: boolean;
+    readonly onPress: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    >
+      {props.accessibilityLabel}
+    </button>
+  ),
+}));
 vi.mock("../../../components/phone/PressMorph", () => ({
   PressMorph: (props: {
     accessibilityLabel?: string;

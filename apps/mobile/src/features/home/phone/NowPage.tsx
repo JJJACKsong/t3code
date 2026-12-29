@@ -283,11 +283,13 @@ function NowContent(
                 key={task.key}
                 {...placeOf(task)}
                 title={task.title}
+                titleLines={2}
                 detail={
                   props.machineLink(task.environmentId) === "live"
                     ? gt`Not sent yet`
                     : gt`Sends once ${{ machine: props.machineName(task.environmentId) }} is back`
                 }
+                detailLines={2}
                 first={index === 0}
                 last={index === unsent.length - 1 && running.length === 0}
                 entering={slide(runningFrom + 1 + index) ?? landFrom(30)}
@@ -512,6 +514,7 @@ function WaitingRow(props: {
       title={line}
       titleLines={3}
       detail={[failedNote, entry.thread?.source.replySummary ?? asks].filter(Boolean).join(" · ")}
+      detailLines={2}
       first={props.first}
       last={props.last}
       onPress={props.onPress}
@@ -588,7 +591,9 @@ function RunningRow(props: {
       leading={props.leading}
       overline={overline}
       title={title}
+      titleLines={2}
       detail={detail}
+      detailLines={2}
       first={props.first}
       last={props.last}
       entering={props.entering}
@@ -653,10 +658,12 @@ function ResultRow(props: {
       leading={props.leading}
       overline={props.overline}
       title={title}
+      titleLines={2}
       // The answer goes last, as the one part that may be long.
       detail={(failed ? [groupSummary, detail, ago] : [ago, groupSummary, detail])
         .filter(Boolean)
         .join(" · ")}
+      detailLines={2}
       first={props.first}
       last={props.last}
       entering={props.entering}

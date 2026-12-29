@@ -665,29 +665,56 @@ function TaskboardDetailContent(props: {
                 disabled={!props.onOpenTask}
                 onPress={() => props.onOpenTask?.(link.taskId)}
                 className={cn(
-                  "flex-row items-center justify-between gap-2 rounded-xl bg-screen px-3 py-2 active:opacity-75",
-                  phone ? "min-h-12" : "border border-border-subtle",
+                  "rounded-xl bg-screen px-3 py-2 active:opacity-75",
+                  phone
+                    ? "min-h-12 gap-1"
+                    : "flex-row items-center justify-between gap-2 border border-border-subtle",
                 )}
               >
-                <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                  <View className="rounded-md bg-subtle px-1.5 py-0.5">
-                    <Text className="text-[11px] font-t3-medium text-foreground-secondary">
-                      {mobileLinkRelationshipLabel(link, gt)}
+                {phone ? (
+                  <>
+                    <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                      <View className="flex-row items-center gap-2">
+                        <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                          <Text className="text-[11px] font-t3-medium text-foreground-secondary">
+                            {mobileLinkRelationshipLabel(link, gt)}
+                          </Text>
+                        </View>
+                        <Text className="font-mono text-xs tabular-nums text-foreground-muted">
+                          #{link.taskId}
+                        </Text>
+                      </View>
+                      <Text className="shrink-0 text-[11px] text-foreground-muted">
+                        {mobileLinkStatusLabel(link.status, gt)}
+                      </Text>
+                    </View>
+                    <Text className="text-xs font-t3-medium text-foreground" numberOfLines={2}>
+                      {link.title}
                     </Text>
-                  </View>
-                  <Text className="font-mono text-xs tabular-nums text-foreground-muted">
-                    #{link.taskId}
-                  </Text>
-                  <Text
-                    className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
-                    numberOfLines={1}
-                  >
-                    {link.title}
-                  </Text>
-                </View>
-                <Text className="shrink-0 text-[11px] text-foreground-muted">
-                  {mobileLinkStatusLabel(link.status, gt)}
-                </Text>
+                  </>
+                ) : (
+                  <>
+                    <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                      <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                        <Text className="text-[11px] font-t3-medium text-foreground-secondary">
+                          {mobileLinkRelationshipLabel(link, gt)}
+                        </Text>
+                      </View>
+                      <Text className="font-mono text-xs tabular-nums text-foreground-muted">
+                        #{link.taskId}
+                      </Text>
+                      <Text
+                        className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
+                        numberOfLines={1}
+                      >
+                        {link.title}
+                      </Text>
+                    </View>
+                    <Text className="shrink-0 text-[11px] text-foreground-muted">
+                      {mobileLinkStatusLabel(link.status, gt)}
+                    </Text>
+                  </>
+                )}
               </Pressable>
             ))}
           </View>

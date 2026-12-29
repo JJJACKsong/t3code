@@ -404,15 +404,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             >
               <View
                 className={
-                  phone
-                    ? "flex-row items-center px-4"
-                    : "mx-5 flex-row items-center border-b border-border"
+                  phone ? "px-4 py-2" : "mx-5 flex-row items-center border-b border-border"
                 }
               >
                 <Menu
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
-                  style={{ flex: 1 }}
+                  style={phone ? undefined : { flex: 1 }}
                   actions={[
                     ...(sendNow !== null && (workflow?.canPromoteToSteer || workflow?.canSendNow)
                       ? [
@@ -458,7 +456,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     }
                     disabled={!controls.canEdit}
                     onPress={() => void act(run.id, "edit")}
-                    className="min-h-14 flex-row items-center gap-2.5 py-2.5 active:opacity-70"
+                    className={
+                      phone
+                        ? "min-h-12 flex-row items-start gap-2.5 py-1 active:opacity-70"
+                        : "min-h-14 flex-row items-center gap-2.5 py-2.5 active:opacity-70"
+                    }
                   >
                     <QueueAttachmentThumbnails
                       environmentId={target.environmentId}
@@ -475,7 +477,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             ? "text-sm text-foreground-muted"
                             : "text-sm text-foreground"
                         }
-                        numberOfLines={1}
+                        numberOfLines={phone ? 2 : 1}
                       >
                         {context?.guest === undefined ? null : (
                           <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
@@ -485,7 +487,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         {title}
                       </Text>
                     </View>
-                    {controls.isEditing ? (
+                    {!phone && controls.isEditing ? (
                       <Text className="shrink-0 text-2xs tracking-wide text-link">
                         {gt({
                           context: "status badge on the queued message being edited",
@@ -494,15 +496,44 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {sendNow !== null && (workflow?.canPromoteToSteer || workflow?.canSendNow) ? (
+                {phone ? (
+                  controls.isEditing ||
+                  (sendNow !== null && (workflow?.canPromoteToSteer || workflow?.canSendNow)) ? (
+                    <View className="flex-row flex-wrap items-center justify-end gap-2 pt-2">
+                      {controls.isEditing ? (
+                        <Text className="mr-auto shrink-0 text-2xs tracking-wide text-link">
+                          {gt({
+                            context: "status badge on the queued message being edited",
+                          })`Editing`.toUpperCase()}
+                        </Text>
+                      ) : null}
+                      {sendNow !== null && (workflow?.canPromoteToSteer || workflow?.canSendNow) ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={gt`${{ action: sendNow }}, queued message ${{ number: index + 1 }}`}
+                          disabled={!canSend}
+                          onPress={() => void act(run.id, "steer")}
+                          className="shrink-0 justify-center active:opacity-70 disabled:opacity-40"
+                        >
+                          <View className="min-h-9 flex-row items-center gap-1.5 rounded-full bg-primary px-4">
+                            <SymbolView
+                              name="arrow.up"
+                              size={13}
+                              tintColorClassName="accent-primary-foreground"
+                            />
+                            <Text className="font-t3-medium text-sm text-primary-foreground">
+                              {sendNow}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null
+                ) : sendNow !== null && (workflow?.canPromoteToSteer || workflow?.canSendNow) ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={
-                      phone
-                        ? gt`${{ action: sendNow }}, queued message ${{ number: index + 1 }}`
-                        : gt`Send now, queued message ${{ number: index + 1 }}`
-                    }
+                    accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
                     disabled={!canSend}
                     onPress={() => void act(run.id, "steer")}
                     className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
