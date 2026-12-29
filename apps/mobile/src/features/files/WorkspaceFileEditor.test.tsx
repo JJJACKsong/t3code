@@ -1,21 +1,54 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, type ReactNode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const safeAreaMock = { top: 0, right: 0, bottom: 0, left: 0 };
 
-vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone: () => false }));
-vi.mock("../../components/phone/ChipRow", () => ({ ChipRow: () => null }));
-vi.mock("../../components/phone/PhoneChip", () => ({ PhoneChip: () => null }));
+const useAndroidPhone = vi.hoisted(() => vi.fn(() => false));
+vi.mock("../layout/useAndroidPhone", () => ({ useAndroidPhone }));
+const hardwareBack = vi.hoisted(() => ({
+  listener: null as (() => boolean) | null,
+}));
+vi.mock("@react-navigation/native", () => ({
+  useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
+}));
+vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: (props: {
+    data: readonly unknown[];
+    renderItem: (row: { item: unknown; index: number }) => ReactNode;
+    keyExtractor: (item: unknown) => string;
+  }) =>
+    createElement(
+      "div",
+      null,
+      props.data.map((item, index) =>
+        createElement("div", { key: props.keyExtractor(item) }, props.renderItem({ item, index })),
+      ),
+    ),
+}));
 vi.mock("react-native", () => ({
+  BackHandler: {
+    addEventListener: (_event: string, listener: () => boolean) => {
+      hardwareBack.listener = listener;
+      return {
+        remove: () => {
+          hardwareBack.listener = null;
+        },
+      };
+    },
+  },
+  Keyboard: { dismiss: vi.fn() },
   Platform: { OS: "android" },
+  useWindowDimensions: () => ({ width: 800 }),
   Pressable: (props: {
     testID?: string;
     disabled?: boolean;
     onPress?: () => void;
     children?: ReactNode;
     accessibilityLabel?: string;
+    accessibilityState?: { selected?: boolean };
   }) =>
     createElement(
       "button",
@@ -23,6 +56,7 @@ vi.mock("react-native", () => ({
         type: "button",
         "data-testid": props.testID,
         "aria-label": props.accessibilityLabel,
+        "aria-pressed": props.accessibilityState?.selected,
         disabled: props.disabled,
         onClick: props.onPress,
       },
@@ -45,6 +79,8 @@ vi.mock("react-native-safe-area-context", () => ({
 const textInputCapture = vi.hoisted(() => ({
   lastProps: null as Record<string, unknown> | null,
   setSelection: vi.fn(),
+  focus: vi.fn(),
+  changes: new Map<string, (value: string) => void>(),
 }));
 
 vi.mock("../../components/ui/AppText", () => ({
@@ -60,8 +96,11 @@ vi.mock("../../components/ui/AppText", () => ({
     selection?: unknown;
     onChangeText?: (value: string) => void;
   }) => {
-    textInputCapture.lastProps = props;
-    const handle = { setSelection: textInputCapture.setSelection };
+    if (props.testID === "file-editor-input") textInputCapture.lastProps = props;
+    if (props.testID && props.onChangeText) {
+      textInputCapture.changes.set(props.testID, props.onChangeText);
+    }
+    const handle = { setSelection: textInputCapture.setSelection, focus: textInputCapture.focus };
     if (typeof props.ref === "function") {
       props.ref(handle);
     } else if (props.ref && typeof props.ref === "object") {
@@ -92,7 +131,155 @@ vi.mock("../../components/ui/useBarInset", () => ({
 import { executeWorkspaceFileSave } from "./file-editor";
 import { WorkspaceFileEditor } from "./WorkspaceFileEditor";
 
+async function mountEditor(initial: string, isMarkdown = true) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    callback(0);
+    return 1;
+  });
+  textInputCapture.setSelection.mockClear();
+  textInputCapture.focus.mockClear();
+  textInputCapture.changes.clear();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = (text: string) => {
+    root.render(
+      <WorkspaceFileEditor
+        relativePath={isMarkdown ? "稿件.md" : "draft.txt"}
+        isMarkdown={isMarkdown}
+        draftContents={text}
+        isDirty={text !== initial}
+        isSaving={false}
+        savedNotice={false}
+        saveError={null}
+        previewMode={false}
+        renderPreview={() => null}
+        onChangeDraft={render}
+        onTogglePreview={vi.fn()}
+        onSave={vi.fn()}
+        onExitEdit={vi.fn()}
+      />,
+    );
+  };
+  await act(async () => render(initial));
+  const button = (name: string) =>
+    host.querySelector<HTMLButtonElement>(`[data-testid="file-editor-${name}"]`);
+  return {
+    host,
+    button,
+    text: () => host.querySelector<HTMLTextAreaElement>('[data-testid="file-editor-input"]')?.value,
+    press: (name: string) => act(async () => button(name)?.click()),
+    change: (value: string, name = "input") =>
+      act(async () => textInputCapture.changes.get("file-editor-" + name)?.(value)),
+    reload: (text: string) => act(async () => render(text)),
+    async [Symbol.asyncDispose]() {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    },
+  };
+}
+
 describe("WorkspaceFileEditor", () => {
+  it("keeps phone stats compact and isolates formatting from nearby typing", async () => {
+    useAndroidPhone.mockReturnValue(true);
+    using _phone = { [Symbol.dispose]: () => useAndroidPhone.mockReset() };
+    await using editor = await mountEditor("稿".repeat(300));
+    const stats = editor.host.querySelector('[data-testid="file-editor-stats-bar"]');
+    expect(stats?.textContent).toContain("300 words · Speaking 1m 15s");
+    expect(stats?.textContent).not.toContain("chars");
+    await editor.change("中文");
+    await act(async () => {
+      editor.host.querySelector<HTMLButtonElement>('[data-testid="markdown-action-h2"]')?.click();
+    });
+    expect(editor.text()).toBe("## 中文");
+    await editor.change("## 中文稿");
+    await editor.press("undo");
+    expect(editor.text()).toBe("## 中文");
+    await editor.press("undo");
+    expect(editor.text()).toBe("中文");
+  });
+
+  it("leaves composition and paste alone and restores smart enter with undo and redo", async () => {
+    await using editor = await mountEditor("- ");
+    expect(editor.button("undo")?.disabled).toBe(true);
+    await editor.change("- ni");
+    await editor.change("- 你");
+    await editor.change("- 你\n粘贴\n正文");
+    expect(editor.text()).toBe("- 你\n粘贴\n正文");
+    expect(textInputCapture.setSelection).not.toHaveBeenCalled();
+    await editor.change("- 你好");
+    await editor.change("- 你好\n");
+    expect(editor.text()).toBe("- 你好\n- ");
+    expect(textInputCapture.setSelection).toHaveBeenLastCalledWith(7, 7);
+    await editor.press("undo");
+    expect(editor.text()).toBe("- 你好");
+    await editor.press("redo");
+    expect(editor.text()).toBe("- 你好\n- ");
+    await editor.change("- 你好\n- \n");
+    expect(editor.text()).toBe("- 你好\n");
+    await editor.press("undo");
+    await editor.reload("远端稿件");
+    expect(editor.button("undo")?.disabled).toBe(true);
+    expect(editor.button("redo")?.disabled).toBe(true);
+  });
+
+  it("does not continue Markdown lists when editing plain text", async () => {
+    await using editor = await mountEditor("- 文本", false);
+    await editor.change("- 文本\n");
+    expect(editor.text()).toBe("- 文本\n");
+    expect(textInputCapture.setSelection).not.toHaveBeenCalled();
+  });
+
+  it("jumps to a nested heading, highlights it on reopening and handles back locally", async () => {
+    const text = "# 开场\n正文\n###### 结束语";
+    await using editor = await mountEditor(text);
+    await editor.press("outline");
+    expect(editor.button("heading-0")?.getAttribute("aria-pressed")).toBe("true");
+    await editor.press("heading-1");
+    expect(editor.button("heading-0")).toBeNull();
+    const offset = text.indexOf("######");
+    expect(textInputCapture.setSelection).toHaveBeenLastCalledWith(offset, offset);
+    expect(textInputCapture.focus).toHaveBeenCalled();
+    await editor.press("outline");
+    expect(editor.button("heading-1")?.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      expect(hardwareBack.listener?.()).toBe(true);
+    });
+    expect(editor.button("heading-1")).toBeNull();
+    expect(hardwareBack.listener).toBeNull();
+  });
+
+  it("navigates matches, replaces one or all in separate steps and closes search on back", async () => {
+    await using editor = await mountEditor("你好，你好，你好");
+    await editor.press("find");
+    await editor.change("你好", "query");
+    expect(editor.host.textContent).toContain("1/3");
+    expect(editor.host.textContent).toContain("2 words selected");
+    await editor.press("previous");
+    expect(textInputCapture.setSelection).toHaveBeenLastCalledWith(6, 8);
+    await editor.press("next");
+    await editor.press("next");
+    expect(editor.host.textContent).toContain("2/3");
+    expect(textInputCapture.setSelection).toHaveBeenLastCalledWith(3, 5);
+    await editor.change("再见", "replacement");
+    await editor.press("replace");
+    expect(editor.text()).toBe("你好，再见，你好");
+    expect(editor.host.textContent).toContain("2/2");
+    expect(textInputCapture.setSelection).toHaveBeenLastCalledWith(6, 8);
+    await editor.press("replace-all");
+    expect(editor.text()).toBe("再见，再见，再见");
+    expect(editor.button("replace")?.disabled).toBe(true);
+    await editor.press("undo");
+    expect(editor.text()).toBe("你好，再见，你好");
+    await editor.press("undo");
+    expect(editor.text()).toBe("你好，你好，你好");
+    await act(async () => {
+      expect(hardwareBack.listener?.()).toBe(true);
+    });
+    expect(editor.button("replace-all")).toBeNull();
+    expect(hardwareBack.listener).toBeNull();
+  });
+
   it("renders markdown toolbar, document stats, dirty indicator, and live preview toggle", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };

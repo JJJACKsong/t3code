@@ -1732,6 +1732,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       <ScreenContent>
         {isEditing ? (
           <WorkspaceFileEditor
+            key={editorTargetKey}
             relativePath={relativePath}
             isMarkdown={isMarkdownEditableFile(relativePath)}
             draftContents={editorSession.draftContents}

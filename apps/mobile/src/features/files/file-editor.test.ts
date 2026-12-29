@@ -2,13 +2,19 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyMarkdownAction,
+  applySmartMarkdownNewline,
   canEditWorkspaceFile,
   computeDocumentStats,
+  computeManuscriptStats,
+  createWritingHistory,
   detectFileSaveConflict,
   isMarkdownEditableFile,
   isTextEditableFile,
+  pushWritingHistory,
+  redoWritingHistory,
   resolveSavedPreviewOverride,
   shouldPreventEditorLeave,
+  undoWritingHistory,
 } from "./file-editor";
 
 describe("file-editor", () => {
@@ -116,6 +122,48 @@ describe("file-editor", () => {
       words: 8,
       characters: 13,
       lines: 2,
+    });
+  });
+
+  it("counts mixed Chinese manuscript and selection words and estimates speech and reading", () => {
+    const text = "你好，Hello world！ T3 Code\n# 标题";
+    expect(computeManuscriptStats(text, { start: 0, end: 8 })).toMatchObject({
+      words: 8,
+      selectionWords: 3,
+      speakingSeconds: 2,
+      readingMinutes: 1,
+    });
+    expect(computeManuscriptStats("稿".repeat(300)).speakingSeconds).toBe(75);
+  });
+
+  it("coalesces typing for 600 ms and isolates forced edits and subsequent typing", () => {
+    const entry = (text: string) => ({
+      text,
+      selection: { start: text.length, end: text.length },
+    });
+    const first = pushWritingHistory(createWritingHistory(""), entry("你"), { nowMs: 0 });
+    const typed = pushWritingHistory(first, entry("你好"), { nowMs: 599 });
+    expect(undoWritingHistory(typed).present.text).toBe("");
+    const paused = pushWritingHistory(typed, entry("你好啊"), { nowMs: 1200 });
+    expect(undoWritingHistory(paused).present).toEqual(entry("你好"));
+    const heading = pushWritingHistory(typed, entry("# 你好"), { nowMs: 600, force: true });
+    const more = pushWritingHistory(heading, entry("# 你好啊"), { nowMs: 601 });
+    expect(undoWritingHistory(more).present).toEqual(entry("# 你好"));
+    expect(undoWritingHistory(heading).present).toEqual(entry("你好"));
+    expect(redoWritingHistory(undoWritingHistory(more)).present).toEqual(more.present);
+  });
+
+  it.each([
+    ["- 甲", "- 甲\n- "],
+    ["9. 甲", "9. 甲\n10. "],
+    ["- [x] 甲", "- [x] 甲\n- [ ] "],
+    ["> 甲", "> 甲\n> "],
+    ["- ", ""],
+    ["- [ ] ", ""],
+  ])("continues or exits a Markdown line after %s", (before, after) => {
+    expect(applySmartMarkdownNewline(before, before + "\n")).toEqual({
+      text: after,
+      selection: { start: after.length, end: after.length },
     });
   });
 

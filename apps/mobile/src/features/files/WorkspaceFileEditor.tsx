@@ -1,40 +1,35 @@
-import { msg, type Msg, useGT, useLocale, useMessages } from "gt-react-native";
-import { useRef, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, type TextInputInstance, View } from "react-native";
+import { useGT, useLocale } from "gt-react-native";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Platform,
+  Pressable,
+  type TextInputInstance,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { ChipRow } from "../../components/phone/ChipRow";
-import { PhoneChip } from "../../components/phone/PhoneChip";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { cn } from "../../lib/cn";
 import { basename } from "./filePath";
 import {
   applyMarkdownAction,
-  computeDocumentStats,
-  type MarkdownActionId,
+  applySmartMarkdownNewline,
+  canRedoWritingHistory,
+  canUndoWritingHistory,
+  computeManuscriptStats,
+  createWritingHistory,
+  pushWritingHistory,
+  redoWritingHistory,
+  undoWritingHistory,
   type TextSelection,
+  type WritingHistoryState,
 } from "./file-editor";
-
-interface MarkdownToolbarItem {
-  readonly id: MarkdownActionId;
-  readonly label: string | Msg;
-  readonly accessibilityLabel: string | Msg;
-}
-
-const MARKDOWN_TOOLBAR_ITEMS: readonly MarkdownToolbarItem[] = [
-  { id: "heading", label: "#", accessibilityLabel: msg`Heading` },
-  { id: "bold", label: "**B**", accessibilityLabel: msg`Bold` },
-  { id: "italic", label: "*I*", accessibilityLabel: msg`Italic` },
-  { id: "list", label: msg`- List`, accessibilityLabel: msg`Bullet list` },
-  { id: "todo", label: "- [ ]", accessibilityLabel: msg`Task list` },
-  { id: "quote", label: msg`> Quote`, accessibilityLabel: msg`Blockquote` },
-  { id: "code", label: msg`\`Code\``, accessibilityLabel: msg`Inline code` },
-  { id: "divider", label: "---", accessibilityLabel: msg`Divider` },
-];
+import { MarkdownToolbar, WritingTools } from "./WritingTools";
 
 export function WorkspaceFileEditor(props: {
   readonly relativePath: string;
@@ -53,27 +48,79 @@ export function WorkspaceFileEditor(props: {
 }) {
   const gt = useGT();
   const phone = useAndroidPhone();
-  const resolve = useMessages();
   const locale = useLocale();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const topInset = useContentTopInset();
-  const selectionRef = useRef<TextSelection>({ start: 0, end: 0 });
+  const [history, setHistory] = useState(() => createWritingHistory(props.draftContents));
+  if (history.present.text !== props.draftContents) {
+    setHistory(createWritingHistory(props.draftContents));
+  }
+  const selection = history.present.selection;
   const textInputRef = useRef<
     (TextInputInstance & { readonly setSelection?: (start: number, end: number) => void }) | null
   >(null);
-
-  const stats = computeDocumentStats(props.draftContents);
+  const pendingSelection = useRef(0);
+  const stats = useMemo(() => computeManuscriptStats(props.draftContents), [props.draftContents]);
+  const selectionWords = useMemo(
+    () =>
+      selection.start === selection.end
+        ? 0
+        : computeManuscriptStats(props.draftContents.slice(selection.start, selection.end)).words,
+    [props.draftContents, selection.start, selection.end],
+  );
   const fileName = basename(props.relativePath);
-  const wordFormatter = new Intl.NumberFormat(locale);
+  const wordFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const monospaceFont = Platform.OS === "ios" ? "Menlo" : "monospace";
 
-  const handleMarkdownToolbarPress = (action: MarkdownActionId) => {
-    const applied = applyMarkdownAction(props.draftContents, selectionRef.current, action);
-    selectionRef.current = applied.selection;
-    props.onChangeDraft(applied.text);
-    requestAnimationFrame(() => {
-      textInputRef.current?.setSelection?.(applied.selection.start, applied.selection.end);
+  const updateSelection = ({ start, end }: TextSelection) => {
+    setHistory((current) => {
+      const previous = current.present.selection;
+      if (previous.start === start && previous.end === end) return current;
+      return { ...current, present: { ...current.present, selection: { start, end } } };
     });
+  };
+
+  const selectText = (range: TextSelection, focus: boolean) => {
+    updateSelection(range);
+    const token = ++pendingSelection.current;
+    requestAnimationFrame(() => {
+      if (pendingSelection.current !== token) return;
+      const input = textInputRef.current;
+      if (focus) input?.focus();
+      input?.setSelection?.(range.start, range.end);
+    });
+  };
+
+  const restore = (next: WritingHistoryState) => {
+    setHistory(next);
+    props.onChangeDraft(next.present.text);
+    selectText(next.present.selection, true);
+  };
+
+  const applyChange = (change: WritingHistoryState["present"]) => {
+    restore(pushWritingHistory(history, change, { force: true }));
+  };
+
+  const handleChangeText = (nextText: string) => {
+    const smart = props.isMarkdown
+      ? applySmartMarkdownNewline(props.draftContents, nextText)
+      : null;
+    if (smart) {
+      applyChange(smart);
+      return;
+    }
+
+    // Keep native selection and composition untouched until the IME reports the new range.
+    pendingSelection.current++;
+    const cursor = selection.end + nextText.length - props.draftContents.length;
+    setHistory(
+      pushWritingHistory(history, {
+        text: nextText,
+        selection: { start: cursor, end: cursor },
+      }),
+    );
+    props.onChangeDraft(nextText);
   };
 
   return (
@@ -184,14 +231,26 @@ export function WorkspaceFileEditor(props: {
         </View>
       ) : (
         <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
-          <View className="flex-1 p-3">
+          <WritingTools
+            text={props.draftContents}
+            isMarkdown={props.isMarkdown}
+            disabled={props.isSaving}
+            cursor={selection.start}
+            canUndo={canUndoWritingHistory(history)}
+            canRedo={canRedoWritingHistory(history)}
+            onUndo={() => restore(undoWritingHistory(history))}
+            onRedo={() => restore(redoWritingHistory(history))}
+            onSelect={selectText}
+            onApply={applyChange}
+          />
+          <View className="flex-1 p-2">
             <TextInput
               ref={textInputRef}
               testID="file-editor-input"
               value={props.draftContents}
-              onChangeText={props.onChangeDraft}
+              onChangeText={handleChangeText}
               onSelectionChange={(event) => {
-                selectionRef.current = event.nativeEvent.selection;
+                updateSelection(event.nativeEvent.selection);
               }}
               multiline
               textAlignVertical="top"
@@ -204,52 +263,19 @@ export function WorkspaceFileEditor(props: {
               className={cn(
                 "flex-1 rounded-xl border border-border-subtle bg-card px-3.5 py-3 text-foreground",
                 phone && "rounded-[22px] border-0 px-4",
-                props.isMarkdown ? "text-[15px] leading-6" : "text-[13px] leading-5",
+                props.isMarkdown ? "text-[16px] leading-[26px] pb-12" : "text-[13px] leading-5",
               )}
               style={props.isMarkdown ? undefined : { fontFamily: monospaceFont }}
             />
           </View>
 
-          {props.isMarkdown && phone ? (
-            <ChipRow>
-              {MARKDOWN_TOOLBAR_ITEMS.map((item) => (
-                <PhoneChip
-                  key={item.id}
-                  label={resolve(item.label)}
-                  accessibilityLabel={resolve(item.accessibilityLabel)}
-                  disabled={props.isSaving}
-                  onPress={() => handleMarkdownToolbarPress(item.id)}
-                />
-              ))}
-            </ChipRow>
-          ) : props.isMarkdown ? (
-            <View
-              testID="file-editor-markdown-toolbar"
-              className="border-t border-border-subtle bg-card py-2"
-            >
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="always"
-                contentContainerStyle={{ paddingHorizontal: 12, gap: 8 }}
-              >
-                {MARKDOWN_TOOLBAR_ITEMS.map((item) => (
-                  <Pressable
-                    key={item.id}
-                    testID={`markdown-action-${item.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={resolve(item.accessibilityLabel)}
-                    disabled={props.isSaving}
-                    onPress={() => handleMarkdownToolbarPress(item.id)}
-                    className="rounded-lg border border-border bg-subtle px-3 py-1.5 active:opacity-75"
-                  >
-                    <Text className="text-xs font-t3-semibold text-foreground">
-                      {resolve(item.label)}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            </View>
+          {props.isMarkdown ? (
+            <MarkdownToolbar
+              disabled={props.isSaving}
+              onAction={(action) =>
+                applyChange(applyMarkdownAction(props.draftContents, selection, action))
+              }
+            />
           ) : null}
 
           <View
@@ -260,12 +286,23 @@ export function WorkspaceFileEditor(props: {
             )}
             style={{ paddingBottom: Math.max(insets.bottom, 8) }}
           >
-            <Text className="text-xs tabular-nums text-foreground-muted">
-              {gt`${{ words: wordFormatter.format(stats.words) }} words · ${{ chars: wordFormatter.format(stats.characters) }} chars · ${{ lines: wordFormatter.format(stats.lines) }} lines`}
+            <Text className="shrink text-xs tabular-nums text-foreground-muted" numberOfLines={1}>
+              {props.isMarkdown && (phone || width < 600 || selection.start !== selection.end)
+                ? gt`${{ words: wordFormatter.format(stats.words) }} words`
+                : gt`${{ words: wordFormatter.format(stats.words) }} words · ${{ chars: wordFormatter.format(stats.characters) }} chars · ${{ lines: wordFormatter.format(stats.lines) }} lines`}
+              {props.isMarkdown
+                ? gt` · Speaking ${{ minutes: Math.floor(stats.speakingSeconds / 60) }}m ${{ seconds: stats.speakingSeconds % 60 }}s`
+                : null}
             </Text>
-            <Text className="text-xs text-foreground-muted">
-              {props.isDirty ? gt`Modified` : gt`Up to date`}
-            </Text>
+            {selection.start !== selection.end ? (
+              <Text className="text-xs font-t3-semibold text-primary">
+                {gt`${{ count: wordFormatter.format(selectionWords) }} words selected`}
+              </Text>
+            ) : !props.isMarkdown ? (
+              <Text className="text-xs text-foreground-muted">
+                {props.isDirty ? gt`Modified` : gt`Up to date`}
+              </Text>
+            ) : null}
           </View>
         </KeyboardAvoidingView>
       )}
