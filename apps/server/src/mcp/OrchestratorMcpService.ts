@@ -2543,6 +2543,21 @@ const make = Effect.gen(function* () {
             task.status === "interrupted"
           ? task.status
           : "completed";
+    // A local cancellation settles delivery, not the provider. Only explicit reads
+    // probe the original run. A later turn on the same thread is unrelated.
+    let summary = task.result;
+    if (acknowledgeTerminal && (status === "cancelled" || status === "interrupted")) {
+      const observed = yield* remoteDelegation
+        .runStatus(scope, task)
+        .pipe(Effect.timeoutOption(Duration.seconds(2)), Effect.map(Option.getOrNull));
+      const confirmation =
+        observed === "interrupted" || observed === "cancelled"
+          ? "Remote run confirmed stopped."
+          : observed === null
+            ? "Remote stop unconfirmed."
+            : `Remote run status: ${observed}. Stop unconfirmed.`;
+      summary = [summary, confirmation].filter(Boolean).join(" ");
+    }
     const terminal = isTerminalTaskStatus(status);
     if (
       acknowledgeTerminal &&
@@ -2596,7 +2611,7 @@ const make = Effect.gen(function* () {
       model: task.model,
       executedModel: task.executedModel ?? null,
       options: task.modelSelection?.options ?? [],
-      summary: task.result,
+      summary,
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal

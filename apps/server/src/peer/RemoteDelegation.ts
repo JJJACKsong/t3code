@@ -70,6 +70,7 @@ const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
 const PENDING_WAIT_MS = 15 * 1_000;
 /** A linked environment that stops answering is retried, backing off to this. */
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
+const FOLLOW_RECOVERY_ATTEMPTS = 16;
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
 const FOLLOW_MAX_DEFECTS = 3;
 /** How a follower retries; tests step it by hand. */
@@ -77,7 +78,19 @@ export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>
   "t3/peer/RemoteDelegation/FollowRetrySchedule",
   {
     defaultValue: () =>
-      Schedule.exponential(Duration.seconds(2)).pipe(
+      Schedule.exponential(Duration.seconds(1)).pipe(
+        // Stay responsive during short outages. Sleeping machines keep the old long backoff.
+        Schedule.modifyDelay(({ duration, attempt }) =>
+          Effect.succeed(
+            Duration.min(
+              duration,
+              Duration.seconds(
+                10 * 2 ** Math.min(5, Math.max(0, attempt - FOLLOW_RECOVERY_ATTEMPTS)),
+              ),
+            ),
+          ),
+        ),
+        Schedule.jittered,
         Schedule.modifyDelay(({ duration }) =>
           Effect.succeed(Duration.min(duration, FOLLOW_MAX_BACKOFF)),
         ),
@@ -903,8 +916,6 @@ const make = Effect.gen(function* () {
       });
       return followOnce(parentThreadId, taskId, questions).pipe(
         Effect.tap(noDefect),
-        // `false` means it is still running there: follow again straight away.
-        Effect.repeat({ while: (done) => !done }),
         Effect.catchTags({
           OrchestratorMcpFailure: Effect.fn("RemoteDelegation.followFailed")(function* (error) {
             const reason = yield* finalReason(parentThreadId, taskId, error);
@@ -913,6 +924,7 @@ const make = Effect.gen(function* () {
             const { task } = yield* readTask(parentThreadId, taskId);
             const stopCount = task?.remoteChild?.stopCount;
             yield* complete(parentThreadId, taskId, "failed", reason, "stopped", stopCount);
+            return true;
           }),
         }),
         Effect.tapError(() => noDefect),
@@ -923,6 +935,8 @@ const make = Effect.gen(function* () {
         ),
         failOnDefect,
         Effect.retry({ schedule: followRetry, while: () => defects < FOLLOW_MAX_DEFECTS }),
+        // A successful wait resets backoff before the next outage.
+        Effect.repeat({ while: (done) => !done }),
         Effect.catch(
           Effect.fn("RemoteDelegation.followGaveUp")(
             function* () {

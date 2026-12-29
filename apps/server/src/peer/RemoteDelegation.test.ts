@@ -1631,6 +1631,17 @@ it.effect("fails the task when the box revokes the link, and cancel interrupts i
       expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
       expect(yield* taskResult(a, cancelled.taskId)).toMatchObject({ status: "cancelled" });
 
+      const check = () => a.call("task_status", { taskId: cancelled.taskId });
+      expect((yield* check()).structuredContent).toMatchObject({
+        status: "cancelled",
+        summary: expect.stringContaining("Stop unconfirmed."),
+      });
+      yield* Ref.set(thread.status, "interrupted");
+      expect((yield* check()).structuredContent).toMatchObject({
+        status: "cancelled",
+        summary: expect.stringContaining("Remote run confirmed stopped."),
+      });
+      yield* Ref.set(thread.status, "running");
       // Cancelling again, once the result is in, still stops what came after it there.
       const again = yield* a.call("task_cancel", {
         taskId: cancelled.taskId,

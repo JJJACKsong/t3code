@@ -8259,19 +8259,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const decoded = cached.get(json);
         return decoded === undefined ? decode(json) : Effect.succeed(decoded);
       };
-      return (threadId: ThreadId) => (rows: ReadonlyArray<PayloadRow>) =>
-        Effect.map(decodeRows(read, threadId)(rows), (values) => {
-          for (const [index, row] of rows.slice(0, 1024).entries()) {
-            if (row.payload_json.length > 2048) continue;
-            cached.delete(row.payload_json);
-            cached.set(row.payload_json, values[index]!);
-          }
-          for (const json of cached.keys()) {
-            if (cached.size <= 1024) break;
-            cached.delete(json);
-          }
-          return values;
-        });
+      return (threadId: ThreadId, bounded: boolean) => (rows: ReadonlyArray<PayloadRow>) =>
+        // Native continuations normally read only the current and previous turn. Retaining
+        // each version in all three history caches grows with the session for little reuse.
+        bounded && rows.length <= 8
+          ? decodeRows(decode, threadId)(rows)
+          : Effect.map(decodeRows(read, threadId)(rows), (values) => {
+              for (const [index, row] of rows.slice(0, 1024).entries()) {
+                if (row.payload_json.length > 2048) continue;
+                cached.delete(row.payload_json);
+                cached.set(row.payload_json, values[index]!);
+              }
+              for (const json of cached.keys()) {
+                if (cached.size <= 1024) break;
+                cached.delete(json);
+              }
+              return values;
+            });
     };
     const decodeStartRun = reuseTurnStartRows(decodeRunPayload);
     const decodeStartAttempt = reuseTurnStartRows(decodeRunAttemptPayload);
@@ -8344,13 +8348,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )`
         }
         ORDER BY ordinal ASC
-      `.pipe(Effect.flatMap(decodeStartRun(threadId)));
+      `.pipe(Effect.flatMap(decodeStartRun(threadId, bounded)));
       const attempts = yield* sql<PayloadRow>`
         SELECT payload_json FROM orchestration_v2_projection_run_attempts
         WHERE ${bounded ? sql`+thread_id` : sql`thread_id`} = ${threadId}
         ${!bounded ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(runs.map((run) => run.id))}))`}
         ORDER BY run_id ASC, attempt_ordinal ASC
-      `.pipe(Effect.flatMap(decodeStartAttempt(threadId)));
+      `.pipe(Effect.flatMap(decodeStartAttempt(threadId, bounded)));
       const providerTurns = yield* sql<PayloadRow>`
         SELECT payload_json FROM orchestration_v2_projection_provider_turns
         WHERE ${bounded ? sql`+thread_id` : sql`thread_id`} = ${threadId}
@@ -8368,7 +8372,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )`
         }
         ORDER BY provider_thread_id ASC, ordinal ASC
-      `.pipe(Effect.flatMap(decodeStartTurn(threadId)));
+      `.pipe(Effect.flatMap(decodeStartTurn(threadId, bounded)));
       return { runs, attempts, providerTurns, omittedCompletedRuns: bounded };
     });
 

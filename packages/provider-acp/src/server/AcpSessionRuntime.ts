@@ -93,6 +93,7 @@ export interface AcpSessionRuntimeOptions {
   readonly resumeMethod?: "load" | "resume";
   readonly interruptPromptOnCancel?: boolean;
   readonly cancelBehavior?: "interrupt" | "wait-for-prompt";
+  readonly cancelDrainTimeoutMs?: number;
   readonly clientCapabilities?: EffectAcpSchema.InitializeRequest["clientCapabilities"];
   readonly clientInfo: {
     readonly name: string;
@@ -1310,7 +1311,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         yield* drainEvents;
       }
       return results;
-    }).pipe(Effect.timeoutOption(cancelTimeout));
+    }).pipe(Effect.timeoutOption(options.cancelDrainTimeoutMs ?? cancelTimeout));
     if (Option.isNone(completed)) {
       const error = new EffectAcpErrors.AcpTransportError({
         operation: "call-rpc",
