@@ -44,7 +44,7 @@ import {
   ChatWorkspaceHeading,
   useChatRowFace,
 } from "./chatRows";
-import { slideIn, useEntering } from "../../../components/phone/motion";
+import { slideIn, usePhoneMotion } from "../../../components/phone/motion";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { buildPhoneChatItems, ROOMS_KEY, type PhoneChatItems } from "./phoneChatItems";
 import { awayEnvironmentIdsAtom } from "./useHomeOverview";
@@ -319,10 +319,15 @@ export function ChatsPage(props: {
       ) : null,
   });
   const { listRef } = rows;
+  const { entering, reduceMotion } = usePhoneMotion(
+    props.arrival === null ? undefined : slideIn(props.arrival, 0),
+  );
   useImperativeHandle(
     props.scrollerRef,
-    () => ({ toTop: () => void listRef.current?.scrollToOffset({ offset: 0, animated: true }) }),
-    [listRef],
+    () => ({
+      toTop: () => void listRef.current?.scrollToOffset({ offset: 0, animated: !reduceMotion }),
+    }),
+    [listRef, reduceMotion],
   );
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     rows.homeListItems,
@@ -333,7 +338,6 @@ export function ChatsPage(props: {
   );
   const { rowOpenRef } = props;
   const { isRowOpen } = rows;
-  const entering = useEntering(props.arrival === null ? undefined : slideIn(props.arrival, 0));
   return (
     <Animated.View
       entering={props.arrival === null ? undefined : entering}

@@ -1,5 +1,6 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, type ReactNode } from "react";
+import { View } from "react-native";
 import Animated, {
   FadeInDown,
   FadeOutDown,
@@ -8,6 +9,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 
+import { usePhoneMotion } from "../../../components/phone/motion";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { PhoneSnackbar } from "../../../components/phone/PhoneSnackbar";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
@@ -15,25 +17,39 @@ import { PressMorph } from "../../../components/phone/PressMorph";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { CONTROL_OVERLAY_OFFSET } from "../floating-working-control";
 
-export const OVER_BOX_ENTERING = FadeInDown.duration(180).reduceMotion(ReduceMotion.System);
-export const OVER_BOX_EXITING = FadeOutDown.duration(120).reduceMotion(ReduceMotion.System);
+const OVER_BOX_ENTERING = FadeInDown.duration(180).reduceMotion(ReduceMotion.System);
+const OVER_BOX_EXITING = FadeOutDown.duration(120).reduceMotion(ReduceMotion.System);
 const NOTE_MS = 4_000;
 const PILL_HEIGHT = 48;
 const GAP = 8;
 
-function OverMessageBox(props: {
+export function LiftedOverlay(props: {
   readonly lift: SharedValue<number>;
-  /** Leaves the place right over the box to the way back to the newest message. */
-  readonly abovePill?: boolean;
   readonly children: ReactNode;
 }) {
   const { lift } = props;
+  const { reduceMotion } = usePhoneMotion();
   const lifted = useAnimatedStyle(() => ({ transform: [{ translateY: -lift.value }] }));
   return (
-    <Animated.View
+    <Animated.View pointerEvents="box-none" style={[{ alignItems: "center" }, lifted]}>
+      <Animated.View
+        entering={reduceMotion ? undefined : OVER_BOX_ENTERING}
+        exiting={reduceMotion ? undefined : OVER_BOX_EXITING}
+      >
+        {props.children}
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+function OverMessageBox(props: {
+  readonly lift: SharedValue<number>;
+  readonly abovePill?: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <View
       pointerEvents="box-none"
-      entering={OVER_BOX_ENTERING}
-      exiting={OVER_BOX_EXITING}
       style={{
         position: "absolute",
         zIndex: 20,
@@ -43,11 +59,10 @@ function OverMessageBox(props: {
           CONTROL_OVERLAY_OFFSET - PILL_HEIGHT + (props.abovePill ? PILL_HEIGHT + GAP : 0),
         left: 12,
         right: 12,
-        alignItems: "center",
       }}
     >
-      <Animated.View style={lifted}>{props.children}</Animated.View>
-    </Animated.View>
+      <LiftedOverlay lift={props.lift}>{props.children}</LiftedOverlay>
+    </View>
   );
 }
 

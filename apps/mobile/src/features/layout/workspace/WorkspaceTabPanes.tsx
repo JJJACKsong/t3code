@@ -42,7 +42,14 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     readonly outgoing: Tab | null;
     readonly direction: 1 | -1;
     readonly token: number;
-  }>(() => ({ selected: props.selected, outgoing: null, direction: 1, token: 0 }));
+    readonly interrupted: boolean;
+  }>(() => ({
+    selected: props.selected,
+    outgoing: null,
+    direction: 1,
+    token: 0,
+    interrupted: false,
+  }));
 
   if (transition.selected !== props.selected) {
     const previous = transition.selected;
@@ -54,6 +61,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       selected: props.selected,
       outgoing: shouldAnimate ? previous : null,
       direction,
+      interrupted: transition.outgoing !== null && transition.outgoing !== props.selected,
       token: transition.token + 1,
     });
   } else if (!shouldAnimate && transition.outgoing !== null) {
@@ -90,6 +98,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
             animate={shouldAnimate}
             direction={transition.direction}
             width={paneWidth}
+            resetOutgoing={transition.interrupted && tab === transition.outgoing}
             transitionToken={transition.token}
             backgroundColor={props.backgroundColor}
             renderTab={props.renderTab}
@@ -109,6 +118,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
   readonly animate: boolean;
   readonly direction: 1 | -1;
   readonly width: number;
+  readonly resetOutgoing: boolean;
   readonly transitionToken: number;
   readonly backgroundColor: string | undefined;
   readonly renderTab: (tab: Tab) => ReactNode;
@@ -160,6 +170,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
       );
       return;
     }
+    if (props.resetOutgoing) offset.set(0);
     shown.set(1);
     offset.set(
       withTiming(-props.direction * props.width, {
@@ -173,6 +184,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
     props.animate,
     props.direction,
     props.outgoing,
+    props.resetOutgoing,
     props.transitionToken,
     props.width,
     shown,

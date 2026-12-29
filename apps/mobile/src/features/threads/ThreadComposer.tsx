@@ -144,12 +144,7 @@ import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { BoxFooting, MESSAGE_BOX_RADIUS } from "../../components/phone/BoxFooting";
 import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
 import { usePhoneColors } from "../../components/phone/phoneTheme";
-import {
-  ComposerChipNote,
-  ComposerChipRow,
-  CompactChip,
-  FollowUpChip,
-} from "./phone/ComposerChips";
+import { ComposerChipRow, CompactChip } from "./phone/ComposerChips";
 import { ThreadHints, type ThreadHint } from "./phone/ThreadHints";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
@@ -1565,23 +1560,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             <ComposerChipRow
               model={{ ...modelInput, surfaceColor: phoneColors.raised, onPress: openSettings }}
               context={props.context ?? null}
-              full={props.wordsOnly === true}
+              note={
+                wordsOnly
+                  ? speaks === "none"
+                    ? gt`Only words can go here, and this phone can't turn speech into words`
+                    : wordsOnlyNote
+                  : undefined
+              }
+              followUp={
+                hasContent && sendPresentation.action !== null && !props.redirectsApproval
+                  ? {
+                      choices: sendPresentation.choices,
+                      chosen: sendPresentation.action,
+                      onChoose: setFollowUpChoice,
+                    }
+                  : undefined
+              }
             >
               {compactInput ? <CompactChip {...compactInput} /> : null}
-              {wordsOnly ? (
-                <ComposerChipNote>
-                  {speaks === "none"
-                    ? gt`Only words can go here, and this phone can't turn speech into words`
-                    : wordsOnlyNote}
-                </ComposerChipNote>
-              ) : null}
-              {hasContent && sendPresentation.action !== null && !props.redirectsApproval ? (
-                <FollowUpChip
-                  choices={sendPresentation.choices}
-                  chosen={sendPresentation.action}
-                  onChoose={setFollowUpChoice}
-                />
-              ) : null}
             </ComposerChipRow>
           ) : null}
         </ComposerSurface>

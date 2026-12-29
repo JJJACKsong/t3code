@@ -33,7 +33,6 @@ import { useBoardVisit } from "../../taskboard/boardVisit";
 import { PhoneTaskboard } from "../../taskboard/phone/PhoneTaskboard";
 import { useThreadListShelfPreferences } from "../../threads/use-thread-list-shelf-preferences";
 import { useHomeRouteVisible } from "../home-route-visibility";
-import { useSuppressAndroidHomeFab } from "../FabScrollContext";
 import { RecentSearchList } from "../RecentSearchList";
 import { ThreadUndoNotice } from "../ThreadUndoNotice";
 import { useHomeListSource } from "../useHomeListSource";
@@ -141,7 +140,6 @@ export function PhoneHome() {
   const searching = searchOpen && listsThreads;
   const nonEmptySearch = searching && query.trim() !== "";
 
-  useSuppressAndroidHomeFab(sheet !== null);
   useThreadListOnScreen(visible && listsThreads && query.trim() === "");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the store for its rating sheet when a finished thread closes, and drops the ask if Home is covered first
   useEffect(() => (visible ? reviewPrompt.threadListShown() : undefined), [visible]);

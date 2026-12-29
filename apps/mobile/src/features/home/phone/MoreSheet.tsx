@@ -55,8 +55,8 @@ export function MoreSheet(props: {
       immediateExit={props.immediateExit}
       label={gt`More`}
       onClose={props.onClose}
+      header={<SheetTitle>{gt`More`}</SheetTitle>}
     >
-      <SheetTitle>{gt`More`}</SheetTitle>
       <SheetScroll>
         <SheetList
           rows={[
@@ -111,10 +111,12 @@ export function FilterSheet(props: {
         context: "menu entry and sheet title, narrows the list of conversations",
       })`Filter`}
       onClose={props.onClose}
+      header={
+        <SheetTitle>{gt({
+          context: "menu entry and sheet title, narrows the list of conversations",
+        })`Filter`}</SheetTitle>
+      }
     >
-      <SheetTitle>{gt({
-        context: "menu entry and sheet title, narrows the list of conversations",
-      })`Filter`}</SheetTitle>
       <SheetScroll>
         {single.length > 0 ? <SheetList rows={single} /> : null}
         {props.items.map((group) =>

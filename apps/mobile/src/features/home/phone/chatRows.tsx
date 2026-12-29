@@ -1,3 +1,4 @@
+import { useReduceMotionEnabled } from "../../../lib/appState";
 import { useAtomValue } from "@effect/atom-react";
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { ProjectFavicon } from "../../../components/ProjectFavicon";
@@ -498,6 +499,7 @@ function SectionHeading(props: {
 }) {
   const colors = usePhoneColors();
   const { actions = NO_ACTIONS, count, expanded, onAction, title } = props;
+  const reduceMotion = useReduceMotionEnabled();
   const pop = useSharedValue(1);
   const popped = useAnimatedStyle(() => ({ transform: [{ scale: pop.get() }] }));
   const heading = (
@@ -515,7 +517,11 @@ function SectionHeading(props: {
           ? undefined
           : () => {
               tapHaptic();
-              pop.set(withSequence(withTiming(0.6, { duration: 0 }), withSpring(1, FAST_SPRING)));
+              pop.set(
+                reduceMotion
+                  ? 1
+                  : withSequence(withTiming(0.6, { duration: 0 }), withSpring(1, FAST_SPRING)),
+              );
               props.onToggle();
             }
       }

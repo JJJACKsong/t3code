@@ -85,33 +85,31 @@ export function PhoneMenu(props: {
     label: title ?? gt`Menu`,
     onClose: props.onClose,
     onClosed: props.onClosed,
+    header: parent ? (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 12 }}>
+        <PhoneIconButton
+          accessibilityLabel={gt`Back`}
+          icon="chevron.left"
+          variant="tonal"
+          onPress={props.onBack}
+        />
+        <View style={{ flex: 1, marginBottom: -12 }}>
+          <SheetTitle>{parent.title}</SheetTitle>
+        </View>
+      </View>
+    ) : title ? (
+      <SheetTitle>{title}</SheetTitle>
+    ) : null,
   };
   const content = (
-    <>
-      {parent ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 12 }}>
-          <PhoneIconButton
-            accessibilityLabel={gt`Back`}
-            icon="chevron.left"
-            variant="tonal"
-            onPress={props.onBack}
-          />
-          <View style={{ flex: 1, marginBottom: -12 }}>
-            <SheetTitle>{parent.title}</SheetTitle>
-          </View>
+    <SheetScroll>
+      {sectionsOf(parent?.subactions ?? props.actions).map((section, index) => (
+        <View key={section.key} style={{ marginTop: index > 0 && !section.title ? 12 : 0 }}>
+          {section.title ? <SectionTitle>{section.title}</SectionTitle> : null}
+          <SheetList rows={section.actions.map(rowOf)} />
         </View>
-      ) : title ? (
-        <SheetTitle>{title}</SheetTitle>
-      ) : null}
-      <SheetScroll>
-        {sectionsOf(parent?.subactions ?? props.actions).map((section, index) => (
-          <View key={section.key} style={{ marginTop: index > 0 && !section.title ? 12 : 0 }}>
-            {section.title ? <SectionTitle>{section.title}</SectionTitle> : null}
-            <SheetList rows={section.actions.map(rowOf)} />
-          </View>
-        ))}
-      </SheetScroll>
-    </>
+      ))}
+    </SheetScroll>
   );
   if (props.inPage) {
     return (

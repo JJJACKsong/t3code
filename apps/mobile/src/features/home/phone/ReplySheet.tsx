@@ -136,8 +136,13 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
   const wordsFollow =
     request.kind === "approval" && !homeApprovalChoices(request.approval).takesFeedback;
   return (
-    <PhoneSheet open={props.open} label={title} closesKeyboard onClose={props.onClose}>
-      <SheetTitle>{title}</SheetTitle>
+    <PhoneSheet
+      open={props.open}
+      label={title}
+      closesKeyboard
+      onClose={props.onClose}
+      header={<SheetTitle>{title}</SheetTitle>}
+    >
       {request.kind === "approval" ? (
         <PhoneText size={13} color={colors.textMuted} style={{ marginBottom: 10 }}>
           {wordsFollow

@@ -16,6 +16,7 @@ import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subag
 import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
+  createLiveSubagentCounter,
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
@@ -359,6 +360,7 @@ type PresentedOnlyRow =
   | "viewed-images";
 
 export interface ThreadFeedAgentProviderCount {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly driver: string;
   readonly providerInstanceId: string;
   readonly active: number;
@@ -2517,6 +2519,7 @@ function sameAgentCounts(
     const b = rightProviders[i]!;
     if (
       a.driver !== b.driver ||
+      a.environmentId !== b.environmentId ||
       a.providerInstanceId !== b.providerInstanceId ||
       a.active !== b.active ||
       a.total !== b.total
@@ -2538,12 +2541,14 @@ function mobileAgentRows(
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
-  const active = countLiveSubagentTurnItems(agents.map(({ projectedItem }) => projectedItem.item));
+  const countOnce = createLiveSubagentCounter();
+  let active = 0;
   const providersByKey = new Map<
     string,
     {
       readonly driver: string;
       readonly providerInstanceId: string;
+      readonly environmentId: EnvironmentId | undefined;
       active: number;
       total: number;
     }
@@ -2552,10 +2557,12 @@ function mobileAgentRows(
     const { item } = activity.projectedItem;
     if (item.type !== "subagent") continue;
     const live = isLiveSubagentTurnItem(item);
-    const providerKey = `${item.providerInstanceId}\0${item.driver}`;
+    const environmentId = item.remoteChild?.environmentId;
+    const providerKey = JSON.stringify([environmentId, item.providerInstanceId, item.driver]);
     let providerCount = providersByKey.get(providerKey);
     if (!providerCount) {
       providerCount = {
+        environmentId,
         driver: item.driver,
         providerInstanceId: item.providerInstanceId,
         active: 0,
@@ -2564,7 +2571,10 @@ function mobileAgentRows(
       providersByKey.set(providerKey, providerCount);
     }
     providerCount.total += 1;
-    if (live) providerCount.active += 1;
+    if (countOnce(item)) {
+      active += 1;
+      providerCount.active += 1;
+    }
     if (
       item.status === "failed" ||
       item.status === "waiting" ||

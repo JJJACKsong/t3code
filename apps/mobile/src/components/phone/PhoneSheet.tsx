@@ -11,6 +11,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useSuppressAndroidHomeFab } from "../../features/home/FabScrollContext";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -45,6 +46,7 @@ interface PhoneSheetProps {
   readonly immediateExit?: boolean;
   /** For a sheet that is typed into: its keyboard leaves along with it. */
   readonly closesKeyboard?: boolean;
+  readonly header?: ReactNode;
   readonly children: ReactNode;
 }
 
@@ -77,6 +79,7 @@ export function PhoneSheetLayer(props: PhoneSheetProps) {
 const LEAVE_MS = 240;
 
 function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
+  useSuppressAndroidHomeFab(true);
   const gt = useGT();
   const colors = usePhoneColors();
   const insets = useSafeAreaInsets();
@@ -85,7 +88,7 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
   const { closesKeyboard, immediateExit, open } = props;
   const leave = useEffectEvent(props.onClosed);
-  const requestClose = useEffectEvent(props.onClose);
+  const [dragRequest, setDragRequest] = useState(0);
   const closingByDrag = useSharedValue(false);
   const shown = useSharedValue(0);
   const dragY = useSharedValue(0);
@@ -93,8 +96,8 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the native spring from the open flag and unmounts the sheet once it has left the screen
   useEffect(() => {
     if (open) {
+      dragY.set(reduceMotion || dragRequest === 0 ? 0 : withSpring(0, SHEET_OPEN_SPRING));
       closingByDrag.set(false);
-      dragY.set(0);
       shown.set(reduceMotion ? 1 : withSpring(1, SHEET_OPEN_SPRING));
       return;
     }
@@ -108,10 +111,12 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
     shown.set(withSpring(0, DISMISS_SPRING));
     const timer = setTimeout(leave, LEAVE_MS);
     return () => clearTimeout(timer);
-  }, [closesKeyboard, closingByDrag, dragY, immediateExit, open, reduceMotion, shown]);
+  }, [closesKeyboard, closingByDrag, dragRequest, dragY, immediateExit, open, reduceMotion, shown]);
   const dismissFromDrag = useEffectEvent(() => {
     if (!open) return;
-    requestClose();
+    // Reconcile with the parent's committed open flag even if it declines dismissal.
+    setDragRequest((request) => request + 1);
+    props.onClose();
   });
   // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is a gesture factory, not a React component.
   const pan = Gesture.Pan()
@@ -120,13 +125,14 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
     .failOffsetX([-18, 18])
     .onUpdate((event) => {
       "worklet";
+      if (closingByDrag.get()) return;
       dragY.set(
         event.translationY > 0 ? event.translationY : event.translationY * UPWARD_RESISTANCE,
       );
     })
-    .onEnd((event) => {
+    .onEnd((event, success) => {
       "worklet";
-      if (closingByDrag.get()) return;
+      if (!success || closingByDrag.get()) return;
       const sheetHeight = Math.max(1, height.get());
       const threshold = Math.max(
         DISMISS_DISTANCE_MIN,
@@ -137,12 +143,6 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
         (event.translationY > 0 && event.velocityY > DISMISS_VELOCITY_Y)
       ) {
         closingByDrag.set(true);
-        if (reduceMotion) {
-          dragY.set(0);
-          runOnJS(dismissFromDrag)();
-          return;
-        }
-        dragY.set(withSpring(sheetHeight, DISMISS_SPRING));
         runOnJS(dismissFromDrag)();
         return;
       }
@@ -167,7 +167,7 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
         {
           translateY:
             baseTranslate +
-            Math.max(-24, dragY.get()) +
+            progress * Math.max(-24, dragY.get()) +
             Math.min(0, keyboardHeight.get() + insets.bottom),
         },
       ],
@@ -209,17 +209,20 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
         ]}
       >
         <GestureDetector gesture={pan}>
-          <View
-            accessible={false}
-            importantForAccessibility="no-hide-descendants"
-            style={styles.handleZone}
-          >
+          <View style={styles.dragArea}>
             <View
-              style={[
-                styles.handle,
-                { backgroundColor: themeColorWithAlpha(colors.textMuted, 0.36) },
-              ]}
-            />
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              style={styles.handleZone}
+            >
+              <View
+                style={[
+                  styles.handle,
+                  { backgroundColor: themeColorWithAlpha(colors.textMuted, 0.36) },
+                ]}
+              />
+            </View>
+            {props.header}
           </View>
         </GestureDetector>
         {props.children}
@@ -239,6 +242,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     overflow: "hidden",
   },
+  dragArea: { minHeight: 44, marginHorizontal: -16, paddingHorizontal: 16 },
   handleZone: {
     alignItems: "center",
     justifyContent: "center",

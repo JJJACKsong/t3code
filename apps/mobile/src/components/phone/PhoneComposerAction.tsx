@@ -10,7 +10,7 @@ import Animated, {
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { SymbolView, type AppSymbolName } from "../ui/AppSymbol";
 import { FAST_SPRING, tapHaptic, usePhoneColors } from "./phoneTheme";
-import { usePressMorph } from "./usePressMorph";
+import { usePressProgress } from "./usePressMorph";
 
 /** The one button of a message box. What stops the work is round and dark, not another send. */
 export function PhoneComposerAction(
@@ -24,7 +24,7 @@ export function PhoneComposerAction(
   const colors = usePhoneColors();
   const reduceMotion = useReduceMotionEnabled();
   const stops = props.icon === "stop";
-  const press = usePressMorph(stops ? 22 : 16, stops ? 14 : 22);
+  const { pressed, onPressIn, onPressOut } = usePressProgress(reduceMotion);
   const mode = useSharedValue(stops ? 1 : 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- morphs the resting corner shape between send and stop modes
   useEffect(() => {
@@ -35,10 +35,7 @@ export function PhoneComposerAction(
     const restRadius = interpolate(mode.get(), [0, 1], [16, 22]);
     const pressedRadius = interpolate(mode.get(), [0, 1], [22, 14]);
     return {
-      borderRadius: Math.max(
-        0,
-        interpolate(press.pressed.get(), [0, 1], [restRadius, pressedRadius]),
-      ),
+      borderRadius: Math.max(0, interpolate(pressed.get(), [0, 1], [restRadius, pressedRadius])),
     };
   });
   return (
@@ -48,8 +45,8 @@ export function PhoneComposerAction(
       accessibilityState={{ disabled: props.disabled === true }}
       android_disableSound={props.android_disableSound}
       disabled={props.disabled}
-      onPressIn={press.onPressIn}
-      onPressOut={press.onPressOut}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       onLongPress={props.onLongPress}
       onPress={(event) => {
         tapHaptic();

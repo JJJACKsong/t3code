@@ -283,8 +283,12 @@ function HintSheet(props: {
   const colors = usePhoneColors();
   const title = gt({ context: "sheet, what a conversation is up to" })`What's going on`;
   return (
-    <PhoneSheetWindow open={props.open} label={title} onClose={props.onClose}>
-      <SheetTitle>{title}</SheetTitle>
+    <PhoneSheetWindow
+      open={props.open}
+      label={title}
+      onClose={props.onClose}
+      header={<SheetTitle>{title}</SheetTitle>}
+    >
       <SheetScroll>
         {props.hints.length === 0 ? (
           <PhoneText

@@ -1,13 +1,20 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- React Native component primitives require doubles in jsdom tests.
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  createThreadListEnvironmentsAtom,
+  indexThreadListProviders,
+} from "@t3tools/client-runtime/state/thread-list-environments";
+import { resolveKnownProviderDriver } from "@t3tools/client-runtime/provider-clients";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
-  serverConfig: null as ServerConfig | null,
+  index: new Map() as ReturnType<typeof indexThreadListProviders>,
   openedAgents: 0,
 }));
 
@@ -44,39 +51,10 @@ vi.mock("../../components/phone/PressMorph", () => ({
 vi.mock("../../components/ui/AppActivityIndicator", () => ({
   AppActivityIndicator: () => null,
 }));
-vi.mock("../../state/entities", () => ({
-  useEnvironmentServerConfig: () => mocks.serverConfig,
-}));
-vi.mock("./SubagentRow", () => ({
-  buildSubagentProviderLookup: (config: ServerConfig | null | undefined) => {
-    const byInstanceId = new Map<
-      string,
-      {
-        readonly provider: {
-          readonly driver: string;
-          readonly iconUrl?: string;
-          readonly acpRegistryAgentId?: string;
-        };
-        readonly showBadge: boolean;
-      }
-    >();
-    for (const candidate of config?.providers ?? []) {
-      const rawConfig = config?.settings.providerInstances[candidate.instanceId]?.config;
-      const instanceConfig =
-        rawConfig !== null && typeof rawConfig === "object"
-          ? (rawConfig as Readonly<Record<string, unknown>>)
-          : null;
-      const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
-      byInstanceId.set(candidate.instanceId, {
-        provider: {
-          ...candidate,
-          acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
-        },
-        showBadge: false,
-      });
-    }
-    return { byInstanceId };
-  },
+vi.mock("../../state/presentation", () => ({ threadProviderIndexAtom: {} }));
+vi.mock("@effect/atom-react", () => ({ useAtomValue: () => mocks.index }));
+vi.mock("../../components/ui/AppSymbol", () => ({
+  SymbolView: ({ name }: { name: string }) => <i data-symbol={name} />,
 }));
 vi.mock("./thread-work-log", () => ({
   ThreadDisclosureChevron: () => null,
@@ -106,8 +84,12 @@ const baseEntry = (agents: RunFold["agents"]): RunFold => ({
   agents,
 });
 
+const here = "env-1" as EnvironmentId;
+const there = "remote" as EnvironmentId;
 const serverConfig = {
+  environment: { capabilities: {}, platform: { machine: "laptop" } },
   providers: [
+    { instanceId: "shared", driver: "codex" },
     {
       instanceId: "acpRegistry_antigravity_cli",
       driver: "acpRegistry",
@@ -119,7 +101,7 @@ const serverConfig = {
       iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/custom-a.svg",
     },
     {
-      instanceId: "acpRegistry_local_a",
+      instanceId: "acpRegistry_codex_local",
       driver: "acpRegistry",
     },
     {
@@ -137,7 +119,7 @@ const serverConfig = {
         driver: "acpRegistry",
         config: { agentId: "custom-a" },
       },
-      acpRegistry_local_a: {
+      acpRegistry_codex_local: {
         driver: "acpRegistry",
         config: { source: "local" },
       },
@@ -175,7 +157,25 @@ const renderPill = (entry: RunFold, agentsLabel: string | null = "2 active agent
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  mocks.serverConfig = serverConfig;
+  const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
+    new Map([
+      [here, serverConfig],
+      [
+        there,
+        {
+          ...serverConfig,
+          providers: [{ instanceId: "shared", driver: "claudeAgent" }],
+        } as unknown as ServerConfig,
+      ],
+    ]),
+  );
+  const registry = AtomRegistry.make();
+  const environments = createThreadListEnvironmentsAtom(
+    configs,
+    Atom.make<ReadonlyArray<EnvironmentId>>([here, there]),
+  );
+  mocks.index = indexThreadListProviders(registry.get(environments).providersByEnvironmentId);
+  registry.dispose();
   mocks.openedAgents = 0;
   host = document.createElement("div");
 });
@@ -197,24 +197,60 @@ it("groups visual providers in first-appearance order without merging distinct A
       },
       { driver: "antigravity", providerInstanceId: "antigravity", active: 1, total: 1 },
       { driver: "acpRegistry", providerInstanceId: "acpRegistry_custom_a", active: 1, total: 1 },
-      { driver: "acpRegistry", providerInstanceId: "acpRegistry_local_a", active: 1, total: 1 },
+      { driver: "acpRegistry", providerInstanceId: "acpRegistry_codex_local", active: 1, total: 1 },
       { driver: "acpRegistry", providerInstanceId: "acpRegistry_local_b", active: 1, total: 1 },
     ],
-    serverConfig,
+    mocks.index,
+    here,
     true,
   );
-  expect(groups).toEqual([
-    { key: "codex", provider: "codex", iconUrl: null, count: 1 },
-    { key: "antigravity", provider: "antigravity", iconUrl: null, count: 2 },
-    {
-      key: "acpRegistry:https://cdn.agentclientprotocol.com/registry/v1/latest/custom-a.svg",
-      provider: "acpRegistry",
-      iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/custom-a.svg",
-      count: 1,
-    },
-    { key: "acpRegistry:acpRegistry_local_a", provider: "acpRegistry", iconUrl: null, count: 1 },
-    { key: "acpRegistry:acpRegistry_local_b", provider: "acpRegistry", iconUrl: null, count: 1 },
+  expect(groups.map(({ provider, count }) => [provider, count])).toEqual([
+    ["codex", 1],
+    ["antigravity", 2],
+    ["acpRegistry", 1],
+    ["acpRegistry", 1],
+    ["acpRegistry", 1],
   ]);
+  expect(groups[2]?.iconUrl).toContain("custom-a.svg");
+});
+
+it("uses the executing host for collisions and a robot for unavailable linked hosts", () => {
+  const item = { driver: "remote", providerInstanceId: "shared", active: 1, total: 1 };
+  renderPill(
+    baseEntry({
+      active: 3,
+      total: 3,
+      providers: [
+        item,
+        { ...item, environmentId: there },
+        { ...item, environmentId: "unknown" as EnvironmentId },
+      ],
+    }),
+  );
+  expect(
+    [...host.querySelectorAll("i")].map((icon) => icon.dataset.provider ?? icon.dataset.symbol),
+  ).toEqual(["codex", "claudeAgent", "robot"]);
+  expect(host.querySelectorAll("button")[1]?.getAttribute("aria-label")).toBe(
+    "Open agents, Claude · 1 active agent",
+  );
+});
+
+it("only resolves known registry brands and leaves custom commands alone", () => {
+  const input = {
+    driver: "acpRegistry",
+    acpRegistryAgentId: "constructor",
+    providerInstanceId: "constructor",
+  };
+  expect(resolveKnownProviderDriver(input)).toBe("acpRegistry");
+  expect(resolveKnownProviderDriver({ ...input, acpRegistryAgentId: "grok-build" })).toBe("cursor");
+  expect(
+    resolveKnownProviderDriver({
+      ...input,
+      source: "local",
+      providerInstanceId: "custom-codex",
+      acpRegistryAgentId: "codex-acp",
+    }),
+  ).toBe("acpRegistry");
 });
 
 it("renders separate provider pills, caps icons at 6 with trailing total, and opens agents on press", () => {
@@ -231,7 +267,7 @@ it("renders separate provider pills, caps icons at 6 with trailing total, and op
   );
   const pills = [...host.querySelectorAll("button")];
   expect(pills).toHaveLength(2);
-  expect(pills[0]!.getAttribute("aria-label")).toBe("Open agents, 10 active agents");
+  expect(pills[0]!.getAttribute("aria-label")).toBe("Open agents, Codex · 8 active agents");
   expect(pills[0]!.querySelectorAll("i[data-provider='codex']")).toHaveLength(
     MAX_VISIBLE_AGENT_PROVIDER_ICONS,
   );

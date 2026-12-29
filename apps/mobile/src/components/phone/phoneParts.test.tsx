@@ -14,7 +14,7 @@ const device = vi.hoisted(() => ({
   swipe: null as ((event: object) => void) | null,
   sheetPan: null as null | {
     update?: (event: { translationY: number }) => void;
-    end?: (event: { translationY: number; velocityY: number }) => void;
+    end?: (event: { translationY: number; velocityY: number }, success: boolean) => void;
     finalize?: (event: object, success: boolean) => void;
   },
 }));
@@ -134,7 +134,9 @@ vi.mock("react-native-gesture-handler", () => {
             handlers.update = fn;
             return builder;
           },
-          onEnd: (fn: (event: { translationY: number; velocityY: number }) => void) => {
+          onEnd: (
+            fn: (event: { translationY: number; velocityY: number }, success: boolean) => void,
+          ) => {
             handlers.end = fn;
             return builder;
           },
@@ -227,6 +229,7 @@ import { Toast } from "../ui/Toast";
 import { PhoneChip } from "./PhoneChip";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PhoneSheetWindow } from "./PhoneSheetWindow";
+import { FabSuppressionContext } from "../../features/home/FabScrollContext";
 import { PhoneSheetLayer } from "./PhoneSheet";
 import { PhoneSnackbar } from "./PhoneSnackbar";
 
@@ -404,6 +407,45 @@ it("uses a calm open spring, swallows exit taps, supports immediateExit, and hon
   expect(page.textContent).not.toContain("Sheet content");
 });
 
+it("holds the home FAB lease through exit, reopening and an immediate handoff", () => {
+  vi.useFakeTimers();
+  try {
+    let leases = 0;
+    const acquire = () => {
+      leases += 1;
+      return () => {
+        leases -= 1;
+      };
+    };
+    const overlay = (first: boolean, second = false) => (
+      <FabSuppressionContext value={acquire}>
+        <PhoneSheetLayer open={first} immediateExit={second} label="More" onClose={() => {}}>
+          <p>More</p>
+        </PhoneSheetLayer>
+        <PhoneSheetLayer open={second} label="Filter" onClose={() => {}}>
+          <p>Filter</p>
+        </PhoneSheetLayer>
+      </FabSuppressionContext>
+    );
+    show(overlay(true));
+    show(overlay(false));
+    expect(leases).toBe(1);
+    show(overlay(true));
+    act(() => void vi.runAllTimers());
+    expect(leases).toBe(1);
+    show(overlay(false, true));
+    expect(page.textContent).toBe("Filter");
+    expect(leases).toBe(1);
+    show(overlay(false));
+    expect(leases).toBe(1);
+    act(() => void vi.runAllTimers());
+    expect(page.textContent).toBe("");
+    expect(leases).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("supports dragging a sheet handle down to dismiss, springing back below threshold, and instant close under reduceMotion", () => {
   const onClose = vi.fn();
   show(
@@ -415,20 +457,33 @@ it("supports dragging a sheet handle down to dismiss, springing back below thres
   device.springConfigs.length = 0;
   act(() => {
     device.sheetPan?.update?.({ translationY: 10 });
-    device.sheetPan?.end?.({ translationY: 10, velocityY: 50 });
+    device.sheetPan?.end?.({ translationY: 10, velocityY: 50 }, true);
   });
   expect(onClose).not.toHaveBeenCalled();
   expect(device.springConfigs.some((call) => call.target === 0)).toBe(true);
+
+  device.springConfigs.length = 0;
+  act(() => {
+    device.sheetPan?.update?.({ translationY: 120 });
+    device.sheetPan?.end?.({ translationY: 120, velocityY: 1000 }, false);
+    device.sheetPan?.finalize?.({}, false);
+  });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(device.springConfigs.map((call) => call.target)).toEqual([0]);
 
   // Fast downward flick dismisses once.
   device.springConfigs.length = 0;
   act(() => {
     device.sheetPan?.update?.({ translationY: 32 });
-    device.sheetPan?.end?.({ translationY: 32, velocityY: 900 });
-    device.sheetPan?.end?.({ translationY: 48, velocityY: 1000 });
+    device.sheetPan?.end?.({ translationY: 32, velocityY: 900 }, true);
+    device.sheetPan?.end?.({ translationY: 48, velocityY: 1000 }, true);
   });
   expect(onClose).toHaveBeenCalledOnce();
   expect(device.springConfigs.some((call) => call.target > 0)).toBe(true);
+
+  // A parent that declined the request leaves the next drag usable.
+  act(() => device.sheetPan?.end?.({ translationY: 120, velocityY: 0 }, true));
+  expect(onClose).toHaveBeenCalledTimes(2);
 
   // Under reduceMotion, drag past threshold closes immediately without springs.
   onClose.mockClear();
@@ -440,7 +495,7 @@ it("supports dragging a sheet handle down to dismiss, springing back below thres
   );
   device.springConfigs.length = 0;
   act(() => {
-    device.sheetPan?.end?.({ translationY: 120, velocityY: 0 });
+    device.sheetPan?.end?.({ translationY: 120, velocityY: 0 }, true);
   });
   expect(onClose).toHaveBeenCalledOnce();
   expect(device.springConfigs).toEqual([]);

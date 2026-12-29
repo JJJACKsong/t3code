@@ -19,7 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-selection";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { FabScrollContext, FabSuppressionContext } from "../FabScrollContext";
-import { useHardwareBack } from "../../../lib/backHandler";
+import { PhoneSheet } from "../../../components/phone/PhoneSheet";
 import { useThreadListSelection } from "../../threads/ThreadListSelectionBar";
 import { AndroidWorkspaceNavigation } from "../../layout/workspace/AndroidWorkspaceNavigation.android";
 import { usePendingWorkspaceSelection } from "../../layout/workspace/useAndroidWorkspaceTabSelection";
@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   startNewTask: vi.fn(),
   taskboardCount: 0,
   onFabScroll: vi.fn(),
+  reduceMotion: true,
   fabSuppressions: 0,
   lastScrollViewProps: null as null | {
     onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
@@ -64,10 +65,10 @@ const mocks = vi.hoisted(() => ({
     ) => void;
   },
   quickTaskSeq: 0,
-  lastMoreSheetProps: null as null | { open: boolean; immediateExit?: boolean },
 }));
 
 vi.mock("react-native", () => ({
+  StyleSheet: { absoluteFill: {}, create: (styles: unknown) => styles },
   AppState: { addEventListener: () => ({ remove: () => {} }) },
   Keyboard: {
     dismiss: () => {
@@ -149,8 +150,12 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("react-native-reanimated", () => {
-  const AnimatedView = (props: { children?: ReactNode }) =>
-    createElement("div", null, props.children);
+  const AnimatedView = (props: { children?: ReactNode; accessibilityLabel?: string }) =>
+    createElement(
+      props.accessibilityLabel ? "section" : "div",
+      { "aria-label": props.accessibilityLabel },
+      props.children,
+    );
   return {
     LayoutAnimationConfig: (props: { children?: ReactNode }) =>
       createElement("div", null, props.children),
@@ -158,6 +163,7 @@ vi.mock("react-native-reanimated", () => {
       View: AnimatedView,
       createAnimatedComponent: <T,>(component: T) => component,
     },
+    runOnJS: (fn: unknown) => fn,
     interpolate: (value: number) => value,
     useAnimatedProps: (fn: () => Record<string, unknown>) => fn(),
     useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
@@ -199,7 +205,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
 });
 
-vi.mock("../../../lib/appState", () => ({ useReduceMotionEnabled: () => true }));
+vi.mock("../../../lib/appState", () => ({ useReduceMotionEnabled: () => mocks.reduceMotion }));
 vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
 vi.mock("expo", () => ({
   requireNativeView:
@@ -247,12 +253,14 @@ vi.mock("../../layout/workspace/navigation-tabs", () => ({
 vi.mock("../../../components/phone/motion", () => ({
   landFrom: () => undefined,
   putAway: undefined,
+  usePhoneMotion: () => ({ reduceMotion: false }),
   REFLOW: undefined,
   RESIZE: undefined,
   slideIn: () => undefined,
   useEntering: () => undefined,
 }));
 vi.mock("../../../components/phone/phoneTheme", () => ({
+  DISMISS_SPRING: {},
   FAST_SPRING: {},
   MORPH_SPRING: {},
   ROW_GAP: 2,
@@ -332,29 +340,23 @@ vi.mock("../../../components/phone/PhoneChip", () => ({
       props.label,
     ),
 }));
-vi.mock("../../../components/phone/PhoneSheet", () => ({
-  PhoneSheet: (props: {
-    open: boolean;
-    immediateExit?: boolean;
-    onClose: () => void;
-    label: string;
-    children?: ReactNode;
-  }) => {
-    useHardwareBack(props.open, () => {
-      props.onClose();
-      return true;
-    });
-    if (props.label === "More") {
-      mocks.lastMoreSheetProps = {
-        open: props.open,
-        ...(props.immediateExit !== undefined ? { immediateExit: props.immediateExit } : {}),
-      };
-    }
-    return props.open
-      ? createElement("section", { "aria-label": props.label }, props.children)
-      : null;
-  },
+vi.mock("react-native-keyboard-controller", () => ({
+  useReanimatedKeyboardAnimation: () => ({ height: { get: () => 0 } }),
 }));
+vi.mock("react-native-gesture-handler", () => {
+  const pan = {
+    enabled: () => pan,
+    activeOffsetY: () => pan,
+    failOffsetX: () => pan,
+    onUpdate: () => pan,
+    onEnd: () => pan,
+    onFinalize: () => pan,
+  };
+  return {
+    Gesture: { Pan: () => pan },
+    GestureDetector: ({ children }: { children: ReactNode }) => children,
+  };
+});
 vi.mock("../../../components/phone/SheetAction", () => ({
   SheetTitle: (props: { children?: ReactNode }) => createElement("h2", null, props.children),
 }));
@@ -613,9 +615,11 @@ vi.mock("./ChatsPage", () => ({
 vi.mock("./QuickTaskSheet", () => ({
   QuickTaskSheet: (props: NonNullable<typeof mocks.lastQuickTask>) => {
     mocks.lastQuickTask = props;
-    return props.open
-      ? createElement("div", { "data-testid": "quick-task-sheet" }, props.task?.flowKey ?? "")
-      : null;
+    return (
+      <PhoneSheet open={props.open} label="Quick task" onClose={props.onClose}>
+        <div data-testid="quick-task-sheet">{props.task?.flowKey ?? ""}</div>
+      </PhoneSheet>
+    );
   },
 }));
 vi.mock("./ReplySheet", () => ({ ReplySheet: () => null }));
@@ -686,11 +690,11 @@ beforeEach(() => {
   mocks.select.mockReset();
   mocks.projects = [];
   mocks.taskboardCount = 0;
+  mocks.reduceMotion = true;
   mocks.fabSuppressions = 0;
   mocks.lastScrollViewProps = null;
   mocks.lastQuickTask = null;
   mocks.quickTaskSeq = 0;
-  mocks.lastMoreSheetProps = null;
   mocks.onFabScroll.mockReset();
   mocks.startNewTask.mockReset();
   mocks.setQuery.mockReset();
@@ -709,6 +713,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
@@ -1155,7 +1160,8 @@ it("ignores a stale quick-task send callback after closing A and reopening B, an
     container.querySelectorAll<HTMLButtonElement>('section[aria-label="More"] button'),
   ).find((button) => button.textContent === "Filter")!;
   await act(async () => filterRow.click());
-  expect(mocks.lastMoreSheetProps).toEqual({ open: false, immediateExit: true });
+  expect(mocks.fabSuppressions).toBe(1);
+  expect(container.querySelector('section[aria-label="More"]')).toBeNull();
   // While FilterSheet is open after switching from Now to Chats, PhoneHome yields hardware Back to the sheet.
   expect(mocks.backHandlers.size).toBe(1);
   expect(container.querySelector('section[aria-label="Filter"]')).not.toBeNull();
@@ -1340,6 +1346,8 @@ it("suppresses FAB while a sheet is open, yields hardware Back to sheets, closes
   await render(<PhoneHome />);
   expect(mocks.fabSuppressions > 0).toBe(false);
 
+  vi.useFakeTimers();
+  mocks.reduceMotion = false;
   // Open More sheet -> FAB is suppressed and hardware Back belongs to the sheet; switching tab closes it and restores FAB.
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click(),
@@ -1349,6 +1357,13 @@ it("suppresses FAB while a sheet is open, yields hardware Back to sheets, closes
   expect(mocks.backHandlers.size).toBe(1);
 
   await act(async () => requestPhoneHomeTab("chats", registry));
+  expect(container.querySelector('section[aria-label="More"]')).not.toBeNull();
+  expect(mocks.fabSuppressions).toBe(1);
+  await act(async () => {
+    vi.advanceTimersByTime(240);
+  });
+  mocks.reduceMotion = true;
+  vi.useRealTimers();
   expect(container.querySelector('section[aria-label="More"]')).toBeNull();
   expect(mocks.fabSuppressions > 0).toBe(false);
   expect(registry.get(phoneHomePageAtom)).toBe("chats");
@@ -1400,6 +1415,7 @@ it("applies a selectTab command emitted before PhoneHome mounts once without rep
   expect(container.querySelector('[data-testid="chats-page"]')).not.toBeNull();
 
   // Remounting without a new command starts cleanly on Now instead of replaying the old Chats command.
+  vi.useRealTimers();
   await act(async () => root.unmount());
   root = createRoot(container);
   await render(<PhoneHome />);
@@ -1419,7 +1435,7 @@ it("forwards NowPage scroll events to both held-while-touched and FAB scroll han
           leaving={new Set()}
           unsent={[]}
           environmentId={null}
-          machineName={() => "Mac"}
+          machineName={() => "long-host-name-开发环境.example.test"}
           machineLink={() => "live"}
           machineCount={1}
           names={{ titleOf: () => "t3code", machineOf: () => "Mac" } as never}
@@ -1439,6 +1455,21 @@ it("forwards NowPage scroll events to both held-while-touched and FAB scroll han
           onShowText={vi.fn()}
         />,
       );
+
+    await renderNow({
+      standing: "unreachable",
+      restStanding: "unreachable",
+      waiting: [],
+      running: [],
+      finished: [],
+      unreachableEnvironmentIds: [ENV],
+      attentionEnvironmentIds: new Set(),
+    });
+    const hero = container.querySelector('button[aria-label^="Not connected."]')!;
+    expect(hero.getAttribute("aria-label")).toContain("long-host-name-开发环境.example.test");
+    expect([...hero.querySelectorAll("span")].map((span) => span.textContent)).toEqual(
+      expect.arrayContaining(["Not connected", "long-host-name-开发环境.example.test"]),
+    );
 
     await renderNow({
       standing: "clear",

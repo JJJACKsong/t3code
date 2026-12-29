@@ -33,6 +33,7 @@ export function HomeHero(props: {
   readonly standing: HomeStanding;
   readonly mark: string;
   readonly title: string;
+  readonly subtitle?: string | undefined;
   readonly detail: string;
   readonly warning?: boolean;
   /** Counts up each time the last thing waiting anywhere was dealt with. */
@@ -86,7 +87,7 @@ export function HomeHero(props: {
     <Pressable
       accessible
       accessibilityRole={props.onPress ? "button" : "header"}
-      accessibilityLabel={`${props.title}. ${props.detail}`}
+      accessibilityLabel={[props.title, props.subtitle, props.detail].filter(Boolean).join(". ")}
       accessibilityLiveRegion="polite"
       disabled={!props.onPress}
       onPress={props.onPress}
@@ -129,6 +130,11 @@ export function HomeHero(props: {
             {props.title}
           </PhoneText>
         </Animated.View>
+        {props.subtitle ? (
+          <PhoneText size={16} weight="semibold" numberOfLines={2} color={colors.text}>
+            {props.subtitle}
+          </PhoneText>
+        ) : null}
         <PhoneText size={14} color={colors.textMuted} style={{ marginTop: 4 }}>
           {props.detail}
         </PhoneText>

@@ -78,50 +78,43 @@ export function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;
 }
 
-const ACP_REGISTRY_AGENT_DRIVER_OVERRIDES: Readonly<Record<string, string>> = {
-  "grok-build": "grok",
-};
-
-const KNOWN_INSTANCE_DRIVER_TOKENS: Readonly<Record<string, string>> = {
-  antigravity: "antigravity",
-  codex: "codex",
-  claude: "claudeAgent",
-  cursor: "cursor",
-  opencode: "opencode",
-  kiro: "kiro",
-  muse: "muse",
-  grok: "grok",
-  pi: "pi",
-  fx: "fx",
-};
+const registryDrivers = new Map(
+  providerClients.definitions.flatMap((definition) =>
+    (definition.acpRegistryAgentIds ?? []).map(
+      (id) => [id.toLowerCase(), definition.driverKind] as const,
+    ),
+  ),
+);
+const instanceDrivers = new Map<string, string>(
+  providerClients.definitions.map(({ driverKind }) => [driverKind.toLowerCase(), driverKind]),
+);
+instanceDrivers.set("claude", "claudeAgent");
+instanceDrivers.set("grok", "grok");
+instanceDrivers.delete("acpregistry");
 
 /** Maps ACP registry agent ids and instance ids back to their brand driver when known. */
 export function resolveKnownProviderDriver(input: {
   readonly driver: string;
   readonly providerInstanceId?: string | null | undefined;
   readonly acpRegistryAgentId?: string | null | undefined;
+  readonly source?: string | undefined;
   readonly hasCustomIconUrl?: boolean | undefined;
 }): string {
   const driver = input.driver.trim();
   if (driver !== "acpRegistry" && getProviderClient(driver) !== undefined) {
     return driver;
   }
+  if (input.source === "local") return driver;
   const agentId = input.acpRegistryAgentId?.trim().toLowerCase();
-  if (agentId) {
-    const override = ACP_REGISTRY_AGENT_DRIVER_OVERRIDES[agentId];
-    if (override) return override;
-    const matched = providerClients.definitions.find((definition) =>
-      definition.acpRegistryAgentIds?.some((candidate) => candidate.toLowerCase() === agentId),
-    );
-    if (matched) return matched.driverKind;
-  }
+  const registered = agentId && registryDrivers.get(agentId);
+  if (registered) return registered;
   if ((driver === "acpRegistry" || driver === "") && !input.hasCustomIconUrl) {
     const tokens = (input.providerInstanceId ?? "")
       .toLowerCase()
       .split(/[^a-z0-9]+/u)
       .filter(Boolean);
     for (const token of tokens) {
-      const matched = KNOWN_INSTANCE_DRIVER_TOKENS[token];
+      const matched = instanceDrivers.get(token);
       if (matched) return matched;
     }
   }

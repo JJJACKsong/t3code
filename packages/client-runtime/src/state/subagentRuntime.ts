@@ -105,17 +105,23 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
 }
 
 /** Follow-ups queued to one linked-environment thread are separate items but one subagent. */
-export function countLiveSubagentTurnItems(items: Iterable<OrchestrationV2TurnItem>): number {
-  let count = 0;
+export function createLiveSubagentCounter() {
   const remoteThreads = new Set<string>();
+  return (item: OrchestrationV2TurnItem) => {
+    if (item.type !== "subagent" || !isOrchestrationV2WorkActive(item.status)) return false;
+    if (!item.remoteChild) return true;
+    const key = JSON.stringify([item.remoteChild.environmentId, item.remoteChild.threadId]);
+    if (remoteThreads.has(key)) return false;
+    remoteThreads.add(key);
+    return true;
+  };
+}
+
+export function countLiveSubagentTurnItems(items: Iterable<OrchestrationV2TurnItem>): number {
+  const countOnce = createLiveSubagentCounter();
+  let count = 0;
   for (const item of items) {
-    if (item.type !== "subagent" || !isOrchestrationV2WorkActive(item.status)) continue;
-    if (item.remoteChild !== undefined) {
-      const key = `${item.remoteChild.environmentId}:${item.remoteChild.threadId}`;
-      if (remoteThreads.has(key)) continue;
-      remoteThreads.add(key);
-    }
-    count += 1;
+    if (countOnce(item)) count += 1;
   }
   return count;
 }

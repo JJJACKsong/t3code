@@ -3,7 +3,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import Animated from "react-native-reanimated";
 
-import { REFLOW } from "../../../components/phone/motion";
+import { usePhoneMotion } from "../../../components/phone/motion";
 import { SectionTitle } from "../../../components/phone/PhoneRow";
 import { PhoneText } from "../../../components/phone/PhoneText";
 import { PressMorph } from "../../../components/phone/PressMorph";
@@ -110,12 +110,13 @@ function TaskRows(props: {
   readonly rows: ReadonlyArray<TaskboardRow>;
   readonly rowProps: (row: TaskboardRow) => RowProps;
 }) {
+  const { reflow } = usePhoneMotion();
   const [limit, setLimit] = useState(PAGE_ROWS);
   const rows = props.rows.slice(0, limit);
   const hidden = props.rows.length - rows.length;
   return (
     <>
-      <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+      <Animated.View layout={reflow} style={{ gap: ROW_GAP }}>
         {rows.map((row, index) => (
           <TaskRow
             key={row.key}
@@ -139,10 +140,11 @@ function Fold(props: {
   readonly spaced: boolean;
   readonly onPress: () => void;
 }) {
+  const { reflow } = usePhoneMotion();
   const colors = usePhoneColors();
   return (
     <Animated.View
-      layout={REFLOW}
+      layout={reflow}
       style={{ marginTop: props.spaced ? 18 : 6, marginBottom: props.open ? 8 : 0 }}
     >
       <PressMorph

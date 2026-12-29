@@ -41,7 +41,7 @@ import type { ReplyTarget } from "../home/phone/AskCard";
 import { homeSends } from "../home/phone/homeRequests";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { ChatList } from "../threads/ChatList";
-import { JumpPill, OVER_BOX_ENTERING, OVER_BOX_EXITING } from "../threads/phone/OverMessageBox";
+import { JumpPill, LiftedOverlay } from "../threads/phone/OverMessageBox";
 import { isAwayFromChatEnd } from "../threads/threadFeedEndFollow";
 
 import { useNavigation } from "@react-navigation/native";
@@ -72,7 +72,7 @@ import {
 } from "react";
 import { Pressable, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
-import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
+import type { SharedValue } from "react-native-reanimated";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -361,7 +361,7 @@ function Timeline(
     );
   };
   const [away, setAway] = useState(false);
-  const toEnd = () => void list.current?.scrollToEnd({ animated: true });
+  const toEnd = () => void list.current?.scrollToEnd({ animated: !reduceMotion });
   const measure = () => {
     const end = atBottom();
     setAtEnd(end);
@@ -558,7 +558,11 @@ function Timeline(
           box={props.box}
           label={hintLabel}
           onPress={() =>
-            void list.current?.scrollToKey({ key: hint.key, animated: true, viewPosition: 0 })
+            void list.current?.scrollToKey({
+              key: hint.key,
+              animated: !reduceMotion,
+              viewPosition: 0,
+            })
           }
         />
       ) : cardShows ? null : !atEnd &&
@@ -644,21 +648,15 @@ function JumpButton(props: JumpButtonProps) {
 }
 
 function JumpOverBox({ box, label, onPress }: JumpButtonProps) {
-  const lifted = useAnimatedStyle(() => ({ transform: [{ translateY: -box.height.value }] }));
   return (
     <KeyboardStickyView
       pointerEvents="box-none"
       style={{ position: "absolute", left: 12, right: 12, bottom: 8 }}
       offset={{ closed: 0, opened: box.bottomInset }}
     >
-      <Animated.View
-        pointerEvents="box-none"
-        entering={OVER_BOX_ENTERING}
-        exiting={OVER_BOX_EXITING}
-        style={[{ alignItems: "center" }, lifted]}
-      >
+      <LiftedOverlay lift={box.height}>
         <JumpPill label={label} onPress={onPress} />
-      </Animated.View>
+      </LiftedOverlay>
     </KeyboardStickyView>
   );
 }

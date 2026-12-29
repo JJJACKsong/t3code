@@ -2184,6 +2184,7 @@ describe("buildThreadFeed", () => {
       id: string,
       ordinal: number,
       status: "running" | "pending",
+      host = "linked",
     ): OrchestrationV2TurnItem => ({
       ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
       status,
@@ -2195,7 +2196,7 @@ describe("buildThreadFeed", () => {
       providerInstanceId: ProviderInstanceId.make("antigravity"),
       childThreadId: null,
       remoteChild: {
-        environmentId: EnvironmentId.make("linked"),
+        environmentId: EnvironmentId.make(host),
         threadId: ThreadId.make("remote-thread"),
         label: "Linked",
       },
@@ -2203,22 +2204,42 @@ describe("buildThreadFeed", () => {
       result: null,
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
-    const presented = deriveThreadFeedPresentation(
-      buildThreadFeed([
-        projected(userMessage(), 0),
-        projected(followUp("follow-up-1", 2, "running"), 1),
-        projected(followUp("follow-up-2", 3, "pending"), 2),
-      ]),
-      { runId, status: "running" as const, startedAt, completedAt: null },
-      new Set(),
-      new Set(),
-      startedAt,
-      false,
-      undefined,
-      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
-    );
-    expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
-      agents: { active: 1 },
+    const present = (other: OrchestrationV2TurnItem[] = []) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed([
+          projected(userMessage(), 0),
+          projected(followUp("follow-up-1", 2, "running"), 1),
+          projected(followUp("follow-up-2", 3, "pending"), 2),
+          ...other.map((item, index) => projected(item, index + 3)),
+        ]),
+        { runId, status: "running" as const, startedAt, completedAt: null },
+        new Set(),
+        new Set(),
+        startedAt,
+        false,
+        undefined,
+        {
+          hasSubagents: true,
+          summarizesWork: true,
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+        },
+      );
+    expect(present().find((entry) => entry.type === "run-fold")).toMatchObject({
+      agents: { active: 1, providers: [{ environmentId: "linked", active: 1, total: 2 }] },
+    });
+    expect(
+      present([followUp("follow-up-3", 4, "running", "another")]).find(
+        (entry) => entry.type === "run-fold",
+      ),
+    ).toMatchObject({
+      agents: {
+        active: 2,
+        providers: [
+          { environmentId: "linked", active: 1, total: 2 },
+          { environmentId: "another", active: 1, total: 1 },
+        ],
+      },
     });
   });
 

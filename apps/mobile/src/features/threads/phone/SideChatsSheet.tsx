@@ -24,8 +24,12 @@ export function SideChatsSheet(props: {
   const { sideChats, onClose } = props;
   const title = gt`Side chats`;
   return (
-    <PhoneSheetWindow open={props.open} label={title} onClose={onClose}>
-      <SheetTitle>{title}</SheetTitle>
+    <PhoneSheetWindow
+      open={props.open}
+      label={title}
+      onClose={onClose}
+      header={<SheetTitle>{title}</SheetTitle>}
+    >
       <SheetScroll>
         <View style={{ gap: ROW_GAP }}>
           {sideChats.map((sideChat, index) => {

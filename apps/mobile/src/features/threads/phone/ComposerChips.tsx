@@ -18,6 +18,7 @@ type ModelChipProps = Parameters<typeof useModelControlText>[0] & {
 
 const LABEL_SIZE = 13;
 const CHIP_GAP = 6;
+const TOUCH_REACH = 8;
 const CHIP_PADDING = 12;
 const MODEL_ICON = 16;
 const CHEVRON = 11;
@@ -32,39 +33,48 @@ export function ComposerChipRow(props: {
   readonly model: ModelChipProps;
   /** Null outside a conversation. */
   readonly context: ContextTagProps | null;
-  /** The children take all the room there is. */
-  readonly full: boolean;
+  readonly note?: string | undefined;
+  readonly followUp?: FollowUpProps | undefined;
   readonly children: ReactNode;
 }) {
   const model = useModelControlText(props.model);
+  const gt = useGT();
+  const limited = props.followUp && props.followUp.choices.length < 2;
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        columnGap: CHIP_GAP,
-        rowGap: CHIP_GAP,
-        paddingHorizontal: 6,
-        paddingVertical: 8,
-        // Reaches into the card's own edge, where the touch areas end.
-        marginBottom: -6,
-      }}
-    >
-      <View style={{ flexShrink: 1, minWidth: MODEL_MIN_WIDTH, maxWidth: "100%" }}>
-        <ComposerChip
-          label={model.name ? `${model.name} · ${model.model}` : model.model}
-          {...(model.traits ? { detail: model.traits } : {})}
-          accessibilityLabel={model.accessibilityLabel}
-          icon={model.renderIcon(MODEL_ICON)}
-          disabled={props.model.disabled === true}
-          opens
-          onPress={props.model.onPress}
-        />
+    <>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          columnGap: CHIP_GAP,
+          rowGap: 2 * TOUCH_REACH,
+          paddingHorizontal: 6,
+          paddingVertical: TOUCH_REACH,
+          // Reaches into the card's own edge, where the touch areas end.
+          marginBottom: -6,
+        }}
+      >
+        <View style={{ flexShrink: 1, minWidth: MODEL_MIN_WIDTH, maxWidth: "100%" }}>
+          <ComposerChip
+            label={model.name ? `${model.name} · ${model.model}` : model.model}
+            {...(model.traits ? { detail: model.traits } : {})}
+            accessibilityLabel={model.accessibilityLabel}
+            icon={model.renderIcon(MODEL_ICON)}
+            disabled={props.model.disabled === true}
+            opens
+            onPress={props.model.onPress}
+          />
+        </View>
+        {props.children}
+        {props.followUp && !limited ? <FollowUpChip {...props.followUp} /> : null}
+        {props.context ? <ContextTag {...props.context} /> : null}
       </View>
-      {props.children}
-      {props.context ? <ContextTag {...props.context} grows={!props.full} /> : null}
-    </View>
+      {props.note ? <ComposerChipNote>{props.note}</ComposerChipNote> : null}
+      {limited ? (
+        <ComposerChipNote>{gt`It can't be told now, only when it's done`}</ComposerChipNote>
+      ) : null}
+    </>
   );
 }
 
@@ -73,7 +83,7 @@ interface ContextTagProps {
   readonly onOpen: () => void;
 }
 
-function ContextTag(props: ContextTagProps & { readonly grows: boolean }) {
+function ContextTag(props: ContextTagProps) {
   const gt = useGT();
   const colors = usePhoneColors();
   const usage = buildContextWindowPillModel(props.window);
@@ -81,7 +91,7 @@ function ContextTag(props: ContextTagProps & { readonly grows: boolean }) {
   if (label === null) return null;
   const { used, size } = label;
   return (
-    <View style={{ flexGrow: props.grows ? 1 : 0, flexShrink: 0, alignItems: "flex-end" }}>
+    <View style={{ flexGrow: 1, flexShrink: 0, alignItems: "flex-end" }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={
@@ -92,7 +102,7 @@ function ContextTag(props: ContextTagProps & { readonly grows: boolean }) {
               : gt`Context ${{ used }} used, ${{ size }} in total`
         }
         accessibilityHint={gt`Open thread token analytics`}
-        hitSlop={{ top: 8, bottom: 8 }}
+        hitSlop={{ top: TOUCH_REACH, bottom: TOUCH_REACH }}
         onPress={() => {
           tapHaptic();
           props.onOpen();
@@ -148,7 +158,7 @@ export function ComposerChip(props: {
       radius={props.selected ? 11 : 16}
       pressedRadius={8}
       disabled={props.disabled === true}
-      hitSlop={{ top: 8, bottom: 8 }}
+      hitSlop={{ top: TOUCH_REACH, bottom: TOUCH_REACH }}
       onPress={props.onPress}
       style={{ flexShrink: props.wraps ? 1 : 0, minWidth: 48 }}
       contentStyle={{
@@ -208,10 +218,14 @@ export function CompactChip(
   );
 }
 
-export function ComposerChipNote(props: { readonly children: string }) {
+function ComposerChipNote(props: { readonly children: string }) {
   const colors = usePhoneColors();
   return (
-    <PhoneText size={13} numberOfLines={2} color={colors.textMuted} style={{ flex: 1 }}>
+    <PhoneText
+      size={13}
+      color={colors.textMuted}
+      style={{ paddingHorizontal: 12, paddingVertical: 8 }}
+    >
       {props.children}
     </PhoneText>
   );
@@ -220,11 +234,12 @@ export function ComposerChipNote(props: { readonly children: string }) {
 const FOLLOW_UP_ORDER: ReadonlyArray<ActiveTurnComposerAction> = ["steer", "queue", "restart"];
 
 /** How a message reaches an agent at work. Each press goes on to the next way it can. */
-export function FollowUpChip(props: {
+interface FollowUpProps {
   readonly choices: ReadonlyArray<ActiveTurnComposerAction>;
   readonly chosen: ActiveTurnComposerAction;
   readonly onChoose: (choice: ActiveTurnComposerAction) => void;
-}) {
+}
+function FollowUpChip(props: FollowUpProps) {
   const gt = useGT();
   const label = {
     steer: gt({ context: "how a message reaches an agent at work" })`Tell it now`,
@@ -232,9 +247,6 @@ export function FollowUpChip(props: {
     restart: gt({ context: "how a message reaches an agent at work" })`Stop and start over`,
   } satisfies Record<ActiveTurnComposerAction, string>;
   const ways = FOLLOW_UP_ORDER.filter((choice) => props.choices.includes(choice));
-  if (ways.length < 2) {
-    return <ComposerChipNote>{gt`It can't be told now, only when it's done`}</ComposerChipNote>;
-  }
   const next = ways[(ways.indexOf(props.chosen) + 1) % ways.length] ?? props.chosen;
   return (
     <ComposerChip

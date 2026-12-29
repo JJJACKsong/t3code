@@ -9,8 +9,22 @@ const captures = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
-  Pressable: (props: { readonly children?: ReactNode; readonly style?: object }) => (
-    <button type="button" data-style={JSON.stringify(props.style ?? {})}>
+  Pressable: (props: {
+    readonly children?: ReactNode;
+    readonly style?: object;
+    className?: string;
+    accessibilityLabel?: string;
+    hitSlop?: unknown;
+    onPress?: () => void;
+  }) => (
+    <button
+      type="button"
+      className={props.className}
+      aria-label={props.accessibilityLabel}
+      data-hit={JSON.stringify(props.hitSlop)}
+      onClick={props.onPress}
+      data-style={JSON.stringify(props.style ?? {})}
+    >
       {props.children}
     </button>
   ),
@@ -52,7 +66,9 @@ vi.mock("../../../components/phone/phoneTheme", () => ({
   }),
 }));
 vi.mock("../../../components/phone/PressMorph", () => ({
-  PressMorph: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  PressMorph: (props: { readonly children?: ReactNode; hitSlop?: unknown }) => (
+    <div data-hit={JSON.stringify(props.hitSlop)}>{props.children}</div>
+  ),
 }));
 vi.mock("../../../components/phone/RoomMark", () => ({ RoomMark: () => null }));
 vi.mock("../../../components/phone/StandingShape", () => ({ StandingShape: () => null }));
@@ -107,6 +123,10 @@ import { ArchiveRow } from "../../archive/phone/ArchiveRows";
 import { PhoneIssueRow } from "../../issues/phone/PhoneIssueRow";
 import { SettingsSelectRow } from "../../settings/components/SettingsSelectRow";
 import { ProviderSubagentBar } from "../ProviderSubagentBar";
+vi.mock("expo-image", () => ({ Image: () => null }));
+vi.mock("../../../state/assets", () => ({ useAssetUrl: () => null }));
+vi.mock("../../../lib/assetImageSource", () => ({ assetImageSource: () => null }));
+import { QueueMessageRow } from "../QueueMessageRow";
 import { ComposerChipRow } from "./ComposerChips";
 
 let host: HTMLElement;
@@ -191,7 +211,12 @@ it("caps deep PhoneTreeRow indentation and truncates filenames from the middle",
 
 it("wraps ComposerChipRow while preserving a readable minimum width for the model chip", () => {
   mount(
-    <ComposerChipRow model={{ onPress: () => {} } as never} context={null} full={false}>
+    <ComposerChipRow
+      model={{ onPress: () => {} } as never}
+      context={null}
+      note="Only words"
+      followUp={{ choices: ["queue"], chosen: "queue", onChoose: () => {} }}
+    >
       <span>Follow up</span>
     </ComposerChipRow>,
   );
@@ -205,9 +230,64 @@ it("wraps ComposerChipRow while preserving a readable minimum width for the mode
     flexShrink?: number;
   };
   expect(rowStyle.flexWrap).toBe("wrap");
-  expect(rowStyle.rowGap).toBe(6);
+  const hit = JSON.parse(row!.querySelector("[data-hit]")!.getAttribute("data-hit")!) as {
+    top: number;
+    bottom: number;
+  };
+  expect(rowStyle.rowGap).toBeGreaterThanOrEqual(hit.top + hit.bottom);
+  expect(row!.nextElementSibling?.textContent).toBe("Only words");
+  expect(host.lastElementChild?.textContent).toContain("only when it's done");
   expect(modelStyle.minWidth).toBeGreaterThanOrEqual(112);
   expect(modelStyle.flexShrink).toBe(1);
+});
+
+it("keeps queue edit, preview and send targets independent on a phone", () => {
+  const preview = vi.fn();
+  const edit = vi.fn();
+  const send = vi.fn();
+  mount(
+    <QueueMessageRow
+      phone
+      number={1}
+      title="Message"
+      canEdit
+      editing={false}
+      editBlockedReason={null}
+      sendNow="Send"
+      canSend
+      onEdit={edit}
+      onSend={send}
+      environmentId={"env" as never}
+      attachments={
+        ["a", "b", "c"].map((name) => ({ id: name, name, mimeType: "image/png" })) as never
+      }
+      onPressPreview={preview}
+      sender={null}
+      guest={undefined}
+      actions={[]}
+      onPressAction={() => {}}
+    />,
+  );
+  const [editor, ...rest] = [...host.querySelectorAll("button")];
+  const action = rest.pop()!;
+  expect(editor!.className).toContain("min-h-[48px]");
+  expect(action.className).toContain("min-h-[48px]");
+  expect(rest).toHaveLength(3);
+  for (const image of rest) {
+    expect(image.className).toContain("size-[48px]");
+    expect(image.dataset.hit).toBeUndefined();
+    expect(editor!.contains(image)).toBe(false);
+  }
+  rest[1]!.click();
+  expect(preview).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: "b",
+      gallery: expect.arrayContaining([expect.objectContaining({ name: "c" })]),
+    }),
+  );
+  action.click();
+  expect(send).toHaveBeenCalledOnce();
+  expect(edit).not.toHaveBeenCalled();
 });
 
 it("stacks ProviderSubagentBar actions below the summary on Android phone and shrinks SettingsSelectRow labels", () => {

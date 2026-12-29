@@ -30,7 +30,7 @@ import {
 import type { FullText } from "../../../components/phone/FullTextSheet";
 import { HomeHero } from "./HomeHero";
 import { PhoneRow, ProgressWave, SectionTitle } from "../../../components/phone/PhoneRow";
-import { landFrom, REFLOW, slideIn } from "../../../components/phone/motion";
+import { landFrom, usePhoneMotion, slideIn } from "../../../components/phone/motion";
 import { RoomMark, useRoomLabel } from "../../../components/phone/RoomMark";
 import { ShowMore } from "../../../components/phone/ShowMore";
 import { PhoneText } from "../../../components/phone/PhoneText";
@@ -92,11 +92,12 @@ export function NowPage(props: NowPageProps) {
   }, []);
   const { environmentId, overview, requests } = props;
   const onFabScroll = useFabScroll();
+  const reduceMotion = useReduceMotionEnabled();
   const scroller = useRef<ScrollViewInstance>(null);
   useImperativeHandle(
     props.scrollerRef,
-    () => ({ toTop: () => scroller.current?.scrollTo({ y: 0, animated: true }) }),
-    [],
+    () => ({ toTop: () => scroller.current?.scrollTo({ y: 0, animated: !reduceMotion }) }),
+    [reduceMotion],
   );
   const current = {
     environmentId,
@@ -155,7 +156,7 @@ function NowContent(
     entry.room === null
       ? 0
       : (failedByRoomKey.get(`room:${entry.room.environmentId}:${entry.room.roomId}`) ?? 0);
-  const still = useReduceMotionEnabled();
+  const { reduceMotion: still, reflow } = usePhoneMotion();
   const [limits, setLimits] = useState({
     waiting: PAGE_ROWS,
     running: PAGE_ROWS,
@@ -203,7 +204,7 @@ function NowContent(
   };
   return (
     <>
-      <Animated.View layout={REFLOW} entering={slide(0)}>
+      <Animated.View layout={reflow} entering={slide(0)}>
         <Hero {...props} />
       </Animated.View>
       {cards.map((entry, index) => {
@@ -246,7 +247,7 @@ function NowContent(
         );
       })}
       {rest.length > 0 ? (
-        <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+        <Animated.View layout={reflow} style={{ gap: ROW_GAP }}>
           {rest.map((entry, index) => (
             <WaitingRow
               key={entry.key}
@@ -277,7 +278,7 @@ function NowContent(
           <SectionTitle entering={slide(runningFrom)}>{gt({
             context: "heading over the work that runs right now",
           })`In progress`}</SectionTitle>
-          <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+          <Animated.View layout={reflow} style={{ gap: ROW_GAP }}>
             {unsent.map((task, index) => (
               <PhoneRow
                 key={task.key}
@@ -332,7 +333,7 @@ function NowContent(
       {shownResults.length > 0 ? (
         <>
           <SectionTitle entering={slide(resultsFrom)}>{gt`Just finished, no hurry`}</SectionTitle>
-          <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+          <Animated.View layout={reflow} style={{ gap: ROW_GAP }}>
             {shownResults.map(({ key, entry, entries }, index) => {
               const failedEntries = entries.filter((item) => item.outcome === "failed");
               const shownEntry = failedEntries[0] ?? entry;
@@ -451,7 +452,8 @@ function Hero(props: NowPageProps) {
         <HomeHero
           {...shared}
           mark="?"
-          title={offlineLine ?? ""}
+          title={offline.length === 1 ? gt`Not connected` : (offlineLine ?? "")}
+          subtitle={offline.length === 1 ? props.machineName(offline[0]!) : undefined}
           detail={gt`Whether something waits there shows once it is back.`}
           onPress={props.onOpenEnvironments}
         />

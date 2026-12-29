@@ -131,8 +131,12 @@ export function RecipientSheet(props: {
   const gt = useGT();
   const words = useSeatWords();
   return (
-    <PhoneSheetWindow open={props.open} label={gt`Send to`} onClose={props.onClose}>
-      <SheetTitle>{gt`Send to`}</SheetTitle>
+    <PhoneSheetWindow
+      open={props.open}
+      label={gt`Send to`}
+      onClose={props.onClose}
+      header={<SheetTitle>{gt`Send to`}</SheetTitle>}
+    >
       <SheetScroll>
         <SheetList
           rows={props.seats.map((seat) => {

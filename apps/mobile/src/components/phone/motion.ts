@@ -23,7 +23,17 @@ const APPEAR = FadeIn.duration(160);
 
 /** How a block appears: its own way or a short fade, and at once when the system asks for less motion. */
 export function useEntering(entering?: EntryExitAnimationFunction) {
-  return useReduceMotionEnabled() ? undefined : (entering ?? APPEAR);
+  return usePhoneMotion(entering).entering;
+}
+
+export function usePhoneMotion(entering?: EntryExitAnimationFunction) {
+  const reduceMotion = useReduceMotionEnabled();
+  return {
+    reduceMotion,
+    entering: reduceMotion ? undefined : (entering ?? APPEAR),
+    reflow: reduceMotion ? undefined : REFLOW,
+    collapse: reduceMotion ? undefined : collapse,
+  };
 }
 
 const TAB_SHIFT = 24;

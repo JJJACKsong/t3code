@@ -55,15 +55,6 @@ vi.mock("../../components/phone/phoneTheme", () => ({
     surface: "#fff",
   }),
 }));
-vi.mock("../../components/phone/usePressMorph", () => ({
-  usePressMorph: () => ({
-    pressed: { get: () => 0, set: () => {} },
-    onPressIn: () => {},
-    onPressOut: () => {},
-    style: {},
-  }),
-}));
-
 import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
 import { DOUBLE_TAP_MS } from "./composerSendPresentation";
 import { PhoneComposerStopOrResume, useComposerSubmitGuard } from "./composerPrimaryAction";

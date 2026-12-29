@@ -181,8 +181,12 @@ function MoreChoices(props: {
   const { entry, request } = props;
   const title = gt({ context: "button, shows further ways to allow a request" })`More choices`;
   return (
-    <PhoneSheetWindow open={props.open} label={title} onClose={props.onClose}>
-      <SheetTitle>{title}</SheetTitle>
+    <PhoneSheetWindow
+      open={props.open}
+      label={title}
+      onClose={props.onClose}
+      header={<SheetTitle>{title}</SheetTitle>}
+    >
       <SheetScroll>
         <SheetList
           rows={props.choices.map((option) => ({
