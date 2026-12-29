@@ -232,13 +232,17 @@ export function SubagentProviderMark(props: {
 export function SubagentProviderSegment(props: {
   readonly provider: SubagentProvider;
   readonly labels: ReadonlyArray<string>;
+  readonly wrap?: boolean;
 }) {
   const { provider } = props.provider;
   const name = provider ? resolveProviderInstanceDisplayName(provider) : null;
   return (
     <View className="min-w-0 shrink flex-row items-center gap-1.5">
       <SubagentProviderMark provider={props.provider} size={12} />
-      <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
+      <Text
+        className="min-w-0 shrink text-xs text-foreground-muted"
+        numberOfLines={props.wrap ? 2 : 1}
+      >
         {[...(name === null ? [] : [name]), ...props.labels].join(" · ")}
       </Text>
     </View>
@@ -257,8 +261,9 @@ export function SubagentMetadataSegments(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: SubagentRowSubagent;
   readonly hoisted?: HoistedSubagentMetadataContext;
+  readonly wrap?: boolean;
 }) {
-  const { hoisted, subagent } = props;
+  const { hoisted, subagent, wrap } = props;
   if (hoisted === undefined) return <SubscribedSubagentMetadataSegments {...props} />;
   const shells = {
     parent: hoisted.parentShell ?? undefined,
@@ -275,12 +280,14 @@ export function SubagentMetadataSegments(props: {
     <ResolvedSubagentMetadataSegments
       subagent={subagent}
       subagentProvider={resolveSubagentProviderFromLookup(hoisted.providerLookup, subagent)}
+      wrap={wrap}
       {...shells}
     />
   ) : (
     <RemoteSubagentMetadataSegments
       environmentId={props.environmentId}
       subagent={subagent}
+      wrap={wrap}
       {...shells}
     />
   );
@@ -303,8 +310,9 @@ function RemoteSubagentMetadataSegments(
 function SubscribedSubagentMetadataSegments(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: SubagentRowSubagent;
+  readonly wrap?: boolean;
 }) {
-  const { environmentId, subagent } = props;
+  const { environmentId, subagent, wrap } = props;
   const subagentProvider = useSubagentProvider(environmentId, subagent);
   const parent = useQuietThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
   const child = useQuietThreadShell(
@@ -318,6 +326,7 @@ function SubscribedSubagentMetadataSegments(props: {
     <ResolvedSubagentMetadataSegments
       subagent={subagent}
       subagentProvider={subagentProvider}
+      wrap={wrap}
       parent={parent}
       child={child}
       parentProject={parentProject}
@@ -329,12 +338,13 @@ function SubscribedSubagentMetadataSegments(props: {
 function ResolvedSubagentMetadataSegments(props: {
   readonly subagent: SubagentRowSubagent;
   readonly subagentProvider: SubagentProvider;
+  readonly wrap?: boolean | undefined;
   readonly parent: OrchestrationV2ThreadShell | undefined;
   readonly child: OrchestrationV2ThreadShell | undefined;
   readonly parentProject: OrchestrationProjectShell | null;
   readonly childProject: OrchestrationProjectShell | null;
 }) {
-  const { subagent, subagentProvider, parent, child, parentProject, childProject } = props;
+  const { subagent, subagentProvider, wrap, parent, child, parentProject, childProject } = props;
   const messages = useMessages();
   const { provider } = subagentProvider;
   const selection = subagent.modelSelection;
@@ -357,6 +367,7 @@ function ResolvedSubagentMetadataSegments(props: {
       <SubagentProviderSegment
         provider={subagentProvider}
         labels={[modelLabel, ...(effort ? [effort] : [])]}
+        wrap={wrap === true}
       />
       {workspace.map(({ label, value }) => (
         // Preserve the label against flattening without making it a separate accessibility stop.

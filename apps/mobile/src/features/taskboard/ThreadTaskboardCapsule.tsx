@@ -290,7 +290,7 @@ function ThreadTaskboardCapsuleContent(props: {
                   </Text>
                 </View>
                 <Text
-                  numberOfLines={1}
+                  numberOfLines={2}
                   ellipsizeMode="tail"
                   className="min-w-0 text-xs font-t3-medium text-foreground"
                 >

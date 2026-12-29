@@ -78,6 +78,56 @@ export function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;
 }
 
+const ACP_REGISTRY_AGENT_DRIVER_OVERRIDES: Readonly<Record<string, string>> = {
+  "grok-build": "grok",
+};
+
+const KNOWN_INSTANCE_DRIVER_TOKENS: Readonly<Record<string, string>> = {
+  antigravity: "antigravity",
+  codex: "codex",
+  claude: "claudeAgent",
+  cursor: "cursor",
+  opencode: "opencode",
+  kiro: "kiro",
+  muse: "muse",
+  grok: "grok",
+  pi: "pi",
+  fx: "fx",
+};
+
+/** Maps ACP registry agent ids and instance ids back to their brand driver when known. */
+export function resolveKnownProviderDriver(input: {
+  readonly driver: string;
+  readonly providerInstanceId?: string | null | undefined;
+  readonly acpRegistryAgentId?: string | null | undefined;
+  readonly hasCustomIconUrl?: boolean | undefined;
+}): string {
+  const driver = input.driver.trim();
+  if (driver !== "acpRegistry" && getProviderClient(driver) !== undefined) {
+    return driver;
+  }
+  const agentId = input.acpRegistryAgentId?.trim().toLowerCase();
+  if (agentId) {
+    const override = ACP_REGISTRY_AGENT_DRIVER_OVERRIDES[agentId];
+    if (override) return override;
+    const matched = providerClients.definitions.find((definition) =>
+      definition.acpRegistryAgentIds?.some((candidate) => candidate.toLowerCase() === agentId),
+    );
+    if (matched) return matched.driverKind;
+  }
+  if ((driver === "acpRegistry" || driver === "") && !input.hasCustomIconUrl) {
+    const tokens = (input.providerInstanceId ?? "")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/u)
+      .filter(Boolean);
+    for (const token of tokens) {
+      const matched = KNOWN_INSTANCE_DRIVER_TOKENS[token];
+      if (matched) return matched;
+    }
+  }
+  return driver;
+}
+
 export function resolveModelShortName(
   model: { readonly name: string; readonly shortName?: string | undefined },
   driverKind: ProviderDriverKind | null | undefined,

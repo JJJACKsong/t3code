@@ -1,19 +1,27 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { resolveKnownProviderDriver } from "@t3tools/client-runtime/provider-clients";
 import type {
+  ThreadFeedAgentProviderCount,
   ThreadFeedEntry,
   ThreadFeedWorkSummary,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { PhonePill, pillTouchReach, PillWords } from "../../components/phone/PhonePill";
 import { PhoneText } from "../../components/phone/PhoneText";
 import { usePhoneColors } from "../../components/phone/phoneTheme";
 import { PressMorph } from "../../components/phone/PressMorph";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { useEnvironmentServerConfig } from "../../state/entities";
+import { buildSubagentProviderLookup } from "./SubagentRow";
 import { ThreadDisclosureChevron } from "./thread-work-log";
 import { useRunFoldToggle } from "./useRunFoldToggle";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -23,6 +31,57 @@ type RunFold = Extract<ThreadFeedEntry, { type: "run-fold" }>;
 const PILL_HEIGHT = 36;
 const TOUCH_REACH = pillTouchReach(PILL_HEIGHT);
 export const PROCESS_PILL_ROW_HEIGHT = PILL_HEIGHT + 2 * TOUCH_REACH;
+export const MAX_VISIBLE_AGENT_PROVIDER_ICONS = 6;
+
+export interface AgentProviderPillGroup {
+  readonly key: string;
+  readonly provider: string;
+  readonly iconUrl: string | null;
+  readonly count: number;
+}
+
+/** Groups turn subagents by visual provider icon while preserving first-appearance order. */
+export function groupAgentProviderPills(
+  providers: ReadonlyArray<ThreadFeedAgentProviderCount>,
+  serverConfig: ServerConfig | null | undefined,
+  activeOnly: boolean,
+): ReadonlyArray<AgentProviderPillGroup> {
+  const lookup = buildSubagentProviderLookup(serverConfig);
+  const groups = new Map<string, { provider: string; iconUrl: string | null; count: number }>();
+  for (const item of providers) {
+    const count = activeOnly ? item.active : item.total;
+    if (count <= 0) continue;
+    const configured = lookup.byInstanceId.get(
+      item.providerInstanceId as ProviderInstanceId,
+    )?.provider;
+    const rawDriver = configured?.driver ?? item.driver;
+    const officialIconUrl = resolveOfficialAcpRegistryIconUrl(configured?.iconUrl);
+    const resolvedDriver = resolveKnownProviderDriver({
+      driver: rawDriver,
+      providerInstanceId: item.providerInstanceId,
+      acpRegistryAgentId: configured?.acpRegistryAgentId,
+      hasCustomIconUrl: officialIconUrl !== null,
+    });
+    const isKnownBrand = resolvedDriver !== "acpRegistry";
+    const iconUrl = isKnownBrand
+      ? rawDriver === "acpRegistry"
+        ? null
+        : officialIconUrl
+      : officialIconUrl;
+    const key = isKnownBrand
+      ? resolvedDriver
+      : officialIconUrl !== null
+        ? `${resolvedDriver}:${officialIconUrl}`
+        : `${resolvedDriver}:${item.providerInstanceId}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.count += count;
+    } else {
+      groups.set(key, { provider: resolvedDriver, iconUrl, count });
+    }
+  }
+  return [...groups.entries()].map(([key, group]) => ({ key, ...group }));
+}
 
 /** What a turn did, on one line that opens its steps. */
 export function ThreadProcessPill(props: {
@@ -43,6 +102,8 @@ export function ThreadProcessPill(props: {
   const colors = usePhoneColors();
   const { entry } = props;
   const { loadFailed, loading, toggle } = useRunFoldToggle(props);
+  const providers = entry.agents?.providers;
+  const hasProviders = providers !== undefined && providers.length > 0;
   return (
     <View
       style={{
@@ -88,16 +149,80 @@ export function ThreadProcessPill(props: {
         </PhonePill>
       ) : null}
       {props.agentsLabel && props.onOpenAgents ? (
-        <PhonePill
-          height={PILL_HEIGHT}
-          accessibilityLabel={gt`Open agents, ${{ agents: props.agentsLabel }}`}
-          onPress={props.onOpenAgents}
-        >
-          <PillWords>{props.agentsLabel}</PillWords>
-        </PhonePill>
+        hasProviders ? (
+          <AgentProviderPills
+            environmentId={props.environmentId}
+            providers={providers}
+            activeOnly={(entry.agents?.active ?? 0) > 0}
+            agentsLabel={props.agentsLabel}
+            onOpenAgents={props.onOpenAgents}
+          />
+        ) : (
+          <PhonePill
+            height={PILL_HEIGHT}
+            accessibilityLabel={gt`Open agents, ${{ agents: props.agentsLabel }}`}
+            onPress={props.onOpenAgents}
+          >
+            <PillWords>{props.agentsLabel}</PillWords>
+          </PhonePill>
+        )
       ) : null}
       {props.children}
     </View>
+  );
+}
+
+function AgentProviderPills(props: {
+  readonly environmentId: EnvironmentId;
+  readonly providers: ReadonlyArray<ThreadFeedAgentProviderCount>;
+  readonly activeOnly: boolean;
+  readonly agentsLabel: string;
+  readonly onOpenAgents: () => void;
+}) {
+  const gt = useGT();
+  const serverConfig = useEnvironmentServerConfig(props.environmentId);
+  const groups = groupAgentProviderPills(props.providers, serverConfig, props.activeOnly);
+  if (groups.length === 0) {
+    return (
+      <PhonePill
+        height={PILL_HEIGHT}
+        accessibilityLabel={gt`Open agents, ${{ agents: props.agentsLabel }}`}
+        onPress={props.onOpenAgents}
+      >
+        <PillWords>{props.agentsLabel}</PillWords>
+      </PhonePill>
+    );
+  }
+  const accessibilityLabel = gt`Open agents, ${{ agents: props.agentsLabel }}`;
+  return (
+    <>
+      {groups.map((group) => {
+        const visibleIcons = Math.min(group.count, MAX_VISIBLE_AGENT_PROVIDER_ICONS);
+        return (
+          <PhonePill
+            key={group.key}
+            height={PILL_HEIGHT}
+            paddingHorizontal={12}
+            accessibilityLabel={accessibilityLabel}
+            onPress={props.onOpenAgents}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              {Array.from({ length: visibleIcons }, (_, index) => (
+                <ProviderIcon
+                  key={`${group.key}:${index}`}
+                  provider={group.provider}
+                  iconUrl={group.iconUrl}
+                  size={16}
+                />
+              ))}
+            </View>
+            {group.count > MAX_VISIBLE_AGENT_PROVIDER_ICONS ? (
+              <PillWords>{String(group.count)}</PillWords>
+            ) : null}
+          </PhonePill>
+        );
+      })}
+    </>
   );
 }
 

@@ -135,8 +135,8 @@ export function PhoneRow(props: {
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
-          paddingLeft: props.control ? 5 : ROW_PADDING.horizontal,
-          paddingRight: props.trailing ? 12 : ROW_PADDING.horizontal,
+          paddingLeft: props.control ? 2 : ROW_PADDING.horizontal,
+          paddingRight: props.trailing ? 8 : ROW_PADDING.horizontal,
           paddingVertical: ROW_PADDING.vertical,
         }}
       >
@@ -159,8 +159,8 @@ export function PhoneRow(props: {
           style={{
             flexDirection: "row",
             alignItems: "center",
-            gap: 12,
-            paddingRight: ROW_PADDING.horizontal,
+            gap: 8,
+            paddingRight: 8,
           }}
         >
           {props.trailing}

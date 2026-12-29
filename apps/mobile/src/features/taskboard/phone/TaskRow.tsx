@@ -88,7 +88,9 @@ export function TaskRow(props: {
       }
       overline={place}
       title={task.title}
+      titleLines={2}
       detail={line}
+      detailLines={2}
       first={props.first}
       last={props.last}
       accessibilityLabel={[place, `#${task.id} ${task.title}`, line].filter(Boolean).join(", ")}

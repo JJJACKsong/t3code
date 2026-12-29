@@ -12,6 +12,8 @@ const reactTests = [
   "src/features/rooms/RoomChatComposer.test.tsx",
   "src/features/rooms/RoomChatScreen.test.tsx",
   "src/features/taskboard/phone/PhoneTaskboard.test.tsx",
+  "src/features/taskboard/phone/phoneNarrowLayout.test.tsx",
+  "src/features/threads/ThreadProcessPill.test.tsx",
   "src/features/threads/phone/useAskPage.test.tsx",
   "src/features/threads/phone/ResultCard.test.tsx",
   "src/features/projects/phone/ProjectPicker.test.tsx",

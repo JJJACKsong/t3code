@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { type LayoutChangeEvent, useWindowDimensions, View } from "react-native";
+import { type LayoutChangeEvent, View } from "react-native";
 
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
@@ -125,7 +125,6 @@ export function TreeRowBody(
     readonly onHeaderBandLayout?: ((event: LayoutChangeEvent) => void) | undefined;
   },
 ) {
-  const { fontScale } = useWindowDimensions();
   const level = props.level;
   return (
     <View
@@ -157,12 +156,7 @@ export function TreeRowBody(
               {props.title}
             </AppText>
             {props.meta ? (
-              <View
-                className={cn(
-                  "min-w-0 flex-row items-center gap-x-1.5",
-                  fontScale >= 1.5 && "flex-wrap",
-                )}
-              >
+              <View className="min-w-0 flex-row flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 {props.meta}
               </View>
             ) : null}
