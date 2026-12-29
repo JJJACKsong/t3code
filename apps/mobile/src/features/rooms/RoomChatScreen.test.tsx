@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   },
   dismissKeyboard: vi.fn(),
   dispatch: vi.fn(),
+  getState: vi.fn(),
+  goBack: vi.fn(),
   push: vi.fn((name: string, params: object) => ({ type: "PUSH", payload: { name, params } })),
 }));
 
@@ -121,7 +123,11 @@ vi.mock("@effect/atom-react", () => ({
 vi.mock("@react-navigation/native", () => ({
   StackActions: { push: state.push },
   useIsFocused: () => true,
-  useNavigation: () => ({ dispatch: state.dispatch }),
+  useNavigation: () => ({
+    dispatch: state.dispatch,
+    getState: state.getState,
+    goBack: state.goBack,
+  }),
 }));
 vi.mock("./PendingRoomRequestItem", () => ({
   mountedApprovalDetail: () => undefined,
@@ -214,6 +220,8 @@ beforeEach(() => {
   state.appBar = null;
   state.dismissKeyboard.mockClear();
   state.dispatch.mockClear();
+  state.getState.mockReset();
+  state.goBack.mockClear();
   state.push.mockClear();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -257,6 +265,17 @@ it("puts a one-tap lead chat action beside overflow on Android phones and opens 
     environmentId: host,
     threadId: leadThreadId,
   });
+  expect(state.dispatch).toHaveBeenCalledTimes(1);
+
+  state.getState.mockReturnValue({
+    index: 1,
+    routes: [
+      { name: "Thread", params: { environmentId: host, threadId: leadThreadId } },
+      { name: "RoomChat", params: { environmentId: host, roomId } },
+    ],
+  });
+  act(() => state.appBar?.actions?.[0]?.onPress());
+  expect(state.goBack).toHaveBeenCalledOnce();
   expect(state.dispatch).toHaveBeenCalledTimes(1);
 });
 

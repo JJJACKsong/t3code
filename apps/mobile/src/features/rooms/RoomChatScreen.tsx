@@ -68,6 +68,7 @@ import type { ReplyTarget } from "../home/phone/AskCard";
 import { homeAnswers, homeSends, showHomeReply } from "../home/phone/homeRequests";
 import { watchHomeReplies } from "../home/phone/homeReplySettlement";
 import { ReplySheet } from "../home/phone/ReplySheet";
+import { workspaceDetailIsBelow } from "../layout/workspace/workspace-detail-selection";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { RoomMoreSheet } from "./phone/RoomMoreSheet";
 import { RoomNote } from "./phone/RoomNote";
@@ -272,13 +273,14 @@ function RoomChat(params: Params) {
   const lead = detail?.seats.find(
     (s) => s.role === "lead" && s.environmentId === host && s.threadId === detail.room.leadThreadId,
   );
-  const openThread = (target: Target) =>
-    navigation.dispatch(
-      StackActions.push("Thread", {
-        environmentId: target.environmentId,
-        threadId: target.threadId,
-      }),
-    );
+  const openThread = (target: Target) => {
+    const params = { environmentId: target.environmentId, threadId: target.threadId };
+    if (workspaceDetailIsBelow(navigation.getState(), { name: "Thread", params })) {
+      navigation.goBack();
+    } else {
+      navigation.dispatch(StackActions.push("Thread", params));
+    }
+  };
   const working =
     running[0] && online && !detail?.room.pausedAt ? (
       <Working seat={running[0]} count={running.length} />

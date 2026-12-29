@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from "react";
 import { Modal } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { PhoneSheetLayer } from "./PhoneSheet";
 
@@ -23,13 +24,15 @@ export function PhoneSheetWindow(
       onRequestClose={props.onBack ?? props.onClose}
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <PhoneSheetLayer
-          {...props}
-          onClosed={() => {
-            setMounted(false);
-            props.onClosed?.();
-          }}
-        />
+        <SafeAreaProvider>
+          <PhoneSheetLayer
+            {...props}
+            onClosed={() => {
+              setMounted(false);
+              props.onClosed?.();
+            }}
+          />
+        </SafeAreaProvider>
       </GestureHandlerRootView>
     </Modal>
   );

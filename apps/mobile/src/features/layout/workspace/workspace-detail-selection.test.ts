@@ -7,6 +7,7 @@ import { homeEntryDetail } from "../../home/phone/homeEntryDetail";
 import {
   selectWorkspaceDetail,
   setNativelyPoppingWorkspaceRoute,
+  workspaceDetailIsBelow,
   workspaceDetailLinkAction,
   workspaceDetailRouter,
   type WorkspaceDetail,
@@ -235,6 +236,24 @@ it("keeps the source thread on Back and reuses its room across repeated member v
   const params = { environmentId: "env", roomId: "r" };
   const room = push(thread, "RoomChat", params);
   expect(apply(room, StackActions.pop()).routes).toEqual(thread.routes);
+  expect(workspaceDetailIsBelow(room, threadA)).toBe(true);
+  expect(workspaceDetailIsBelow(room, threadB)).toBe(false);
+  expect(
+    workspaceDetailIsBelow(room, {
+      name: "Thread",
+      params: { ...threadA.params, environmentId: "other" },
+    }),
+  ).toBe(false);
+  const member = push(room, "Thread", threadB.params);
+  expect(
+    workspaceDetailIsBelow(member, { name: "RoomChat", params: { ...params, title: "Updated" } }),
+  ).toBe(true);
+  expect(push(member, "RoomChat", { ...params, roomId: "other" }).index).toBe(member.index + 1);
+  expect(push(member, "RoomChat", { ...params, environmentId: "other" }).index).toBe(
+    member.index + 1,
+  );
+  const deeper = push(member, "Thread", threadA.params);
+  expect(push(deeper, "RoomChat", params).index).toBe(deeper.index + 1);
   let current = room;
   for (let i = 0; i < 3; i++) {
     current = push(push(current, "Thread", threadB.params), "RoomChat", params);

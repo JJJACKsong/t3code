@@ -152,9 +152,10 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     setSearching(false);
     Keyboard.dismiss();
   };
-  useHardwareBack(searching, () => {
+  useHardwareBack(searching || props.onBack !== undefined, () => {
     if (Keyboard.isVisible()) Keyboard.dismiss();
-    else closeSearch();
+    else if (searching) closeSearch();
+    else props.onBack?.();
     return true;
   });
 

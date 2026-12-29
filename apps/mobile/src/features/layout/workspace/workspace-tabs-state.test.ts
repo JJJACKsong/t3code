@@ -211,6 +211,7 @@ vi.mock("../AdaptiveWorkspaceLayout", () => ({
 }));
 vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => true,
+  useNavigation: () => ({}),
   useRoute: () => ({ name: mocks.routeName }),
 }));
 vi.mock("../adaptive-workspace-context", () => ({
@@ -521,6 +522,12 @@ it("tracks standalone SettingsArchive pushed from Home/More separately from the 
   expect(androidWorkspaceSettingsOpen(stateOf(["Home", "Settings", "SettingsArchive"]))).toBe(true);
 
   expect(androidStandaloneArchiveOpen(stateOf(["Home", "SettingsArchive", "Thread"]))).toBe(false);
+  expect(androidStandaloneArchiveOpen(stateOf(["Home", "SettingsArchive", "RoomChat"]))).toBe(
+    false,
+  );
+  expect(
+    androidWorkspaceSettingsOpen(stateOf(["Home", "Settings", "SettingsArchive", "RoomChat"])),
+  ).toBe(false);
   expect(androidStandaloneArchiveOpen(stateOf(["Home", "SettingsLegal"]))).toBe(false);
   expect(androidWorkspaceSettingsOpen(stateOf(["Home", "SettingsLegal"]))).toBe(false);
 });

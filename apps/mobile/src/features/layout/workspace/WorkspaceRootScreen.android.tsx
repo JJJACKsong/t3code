@@ -36,6 +36,7 @@ import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.and
 import { usePaneRole } from "../../../components/ui/Pane";
 import { AndroidWorkspaceSidebar } from "./AndroidWorkspaceSidebar.android";
 import { workspaceUsesColumns, type WorkspaceTab } from "./workspace-tabs-state";
+import { usePendingWorkspaceSelection } from "./useAndroidWorkspaceTabSelection";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useHardwareBack } from "../../../lib/backHandler";
 
@@ -46,6 +47,7 @@ export function WorkspaceRootScreen() {
 }
 
 function WorkspaceRoot() {
+  usePendingWorkspaceSelection();
   const gt = useGT();
   const registry = use(RegistryContext);
   const floatingTabsEnabled = useAndroidFloatingTabs();

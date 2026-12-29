@@ -112,7 +112,7 @@ export function PhoneHome() {
   const [searchOpen, setSearchOpen] = useState(query !== "");
   const searchOriginRef = useRef<Page["name"] | null>(null);
   const tasksOriginRef = useRef<PhoneHomeTab>("now");
-  const foldersOriginRef = useRef<PhoneHomeTab>("now");
+  const foldersOriginRef = useRef<PhoneHomeTab | "tasks">("now");
   const [sheet, setSheetState] = useState<Sheet | null>(null);
   // Sends finish long after the render that started them, so they ask what is open by then.
   const openSheet = useRef<Sheet | null>(null);
@@ -240,7 +240,7 @@ export function PhoneHome() {
     showPage("tasks");
   };
   const openFolders = () => {
-    if (page.name === "now" || page.name === "chats") foldersOriginRef.current = page.name;
+    if (page.name !== "folders") foldersOriginRef.current = page.name;
     showPage("folders");
   };
   const openSearch = () => {
@@ -251,10 +251,9 @@ export function PhoneHome() {
     return true;
   };
   useHardwareKeyboardCommand("focusSearch", openSearch);
-  useHardwareBack(sheet === null && (page.name !== "now" || searching), () => {
+  useHardwareBack(sheet === null && listsThreads && !source.selection.active, () => {
     if (searching && Keyboard.isVisible()) Keyboard.dismiss();
     else if (searching) closeSearch();
-    else if (page.name === "tasks") showPage(tasksOriginRef.current);
     else if (page.name === "folders") showPage(foldersOriginRef.current);
     else showPage("now");
     return true;

@@ -14,6 +14,7 @@ import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
+import { workspaceDetailIsBelow } from "../layout/workspace/workspace-detail-selection";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
   isAtomCommandInterrupted,
@@ -671,13 +672,12 @@ function ThreadDetailBody(
   const openRoom = () => {
     if (!room) return;
     Keyboard.dismiss();
-    navigation.dispatch(
-      StackActions.push("RoomChat", {
-        environmentId: props.environmentId,
-        roomId: room.id,
-        title: room.title,
-      }),
-    );
+    const params = { environmentId: props.environmentId, roomId: room.id, title: room.title };
+    if (workspaceDetailIsBelow(navigation.getState(), { name: "RoomChat", params })) {
+      navigation.goBack();
+    } else {
+      navigation.dispatch(StackActions.push("RoomChat", params));
+    }
   };
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;

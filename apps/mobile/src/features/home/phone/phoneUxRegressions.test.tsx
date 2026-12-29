@@ -12,6 +12,17 @@ import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
+import {
+  beginThreadSelectionDelete,
+  enterThreadSelection,
+  exitThreadSelection,
+} from "@t3tools/client-runtime/state/thread-selection";
+import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
+import { FabScrollContext, FabSuppressionContext } from "../FabScrollContext";
+import { useHardwareBack } from "../../../lib/backHandler";
+import { useThreadListSelection } from "../../threads/ThreadListSelectionBar";
+import { AndroidWorkspaceNavigation } from "../../layout/workspace/AndroidWorkspaceNavigation.android";
+import { usePendingWorkspaceSelection } from "../../layout/workspace/useAndroidWorkspaceTabSelection";
 import { makeThreadShellFixture } from "../../../test-fixtures";
 
 const mocks = vi.hoisted(() => ({
@@ -29,15 +40,19 @@ const mocks = vi.hoisted(() => ({
   startNewTask: vi.fn(),
   taskboardCount: 0,
   onFabScroll: vi.fn(),
-  fabSuppressed: false,
+  fabSuppressions: 0,
   lastScrollViewProps: null as null | {
     onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
     onScrollBeginDrag?: () => void;
     onScrollEndDrag?: () => void;
   },
   overview: null as unknown as HomeOverview,
-  useRealSheets: false,
-  backHandler: null as null | (() => boolean),
+  backHandlers: new Set<() => boolean>(),
+  keyboard: false,
+  hidden: [] as string[],
+  rootRoutes: [{ name: "Home" }] as { name: string; params?: object }[],
+  reset: vi.fn(),
+  select: vi.fn(),
   projects: [] as ReadonlyArray<{ environmentId: EnvironmentId; id: string; title: string }>,
   lastQuickTask: null as null | {
     open: boolean;
@@ -54,7 +69,20 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
   AppState: { addEventListener: () => ({ remove: () => {} }) },
-  Keyboard: { dismiss: vi.fn(), isVisible: () => false },
+  Keyboard: {
+    dismiss: () => {
+      mocks.keyboard = false;
+    },
+    isVisible: () => mocks.keyboard,
+  },
+  BackHandler: {
+    addEventListener: (_event: string, handler: () => boolean) => {
+      mocks.backHandlers.add(handler);
+      return { remove: () => mocks.backHandlers.delete(handler) };
+    },
+  },
+  processColor: () => 0,
+  useWindowDimensions: () => ({ width: 400, height: 800 }),
   Platform: { OS: "android", Version: "15" },
   Pressable: (props: {
     accessibilityLabel?: string;
@@ -104,13 +132,18 @@ vi.mock("react-native", () => ({
       onChange: (event: { target: { value: string } }) => props.onChangeText?.(event.target.value),
     }),
   View: (props: {
+    testID?: string;
     accessibilityLabel?: string;
     accessibilityRole?: string;
     children?: ReactNode;
   }) =>
     createElement(
       "div",
-      { "aria-label": props.accessibilityLabel, role: props.accessibilityRole },
+      {
+        "aria-label": props.accessibilityLabel,
+        role: props.accessibilityRole,
+        "data-testid": props.testID,
+      },
       props.children,
     ),
 }));
@@ -145,7 +178,19 @@ vi.mock("react-native-svg", () => ({
 }));
 
 vi.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({ navigate: vi.fn(), goBack: vi.fn() }),
+  CommonActions: {
+    reset: (payload: object) => ({ type: "RESET", payload }),
+    replaceParams: (params: object) => ({ type: "REPLACE_PARAMS", payload: { params } }),
+  },
+  useIsFocused: () => true,
+  useRoute: () => mocks.rootRoutes[0],
+  useNavigation: () => ({
+    dispatch: (action: { type: string; payload: { params: object } }) => {
+      if (action.type === "RESET") mocks.reset(action);
+      else if (action.type === "REPLACE_PARAMS")
+        mocks.rootRoutes[0]!.params = action.payload.params;
+    },
+  }),
 }));
 
 vi.mock("gt-react-native", async (importOriginal) => {
@@ -155,10 +200,49 @@ vi.mock("gt-react-native", async (importOriginal) => {
 });
 
 vi.mock("../../../lib/appState", () => ({ useReduceMotionEnabled: () => true }));
-vi.mock("../../../lib/backHandler", () => ({
-  useHardwareBack: (active: boolean, handler: () => boolean) => {
-    mocks.backHandler = active ? handler : null;
+vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
+vi.mock("expo", () => ({
+  requireNativeView:
+    () =>
+    (props: {
+      tabs: string[];
+      onTabSelected: (event: { nativeEvent: { tab: string } }) => void;
+    }) => (
+      <nav>
+        {props.tabs.map((tab) => (
+          <button key={tab} onClick={() => props.onTabSelected({ nativeEvent: { tab } })}>
+            {tab}
+          </button>
+        ))}
+      </nav>
+    ),
+}));
+vi.mock("../../../lib/rootNavigation", () => ({
+  rootNavigationRef: {
+    getRootState: () => ({
+      key: "root",
+      routes: mocks.rootRoutes,
+      index: mocks.rootRoutes.length - 1,
+    }),
   },
+}));
+vi.mock("../../../components/ui/useToolbarLayout", () => ({ useToolbarLayout: () => ({}) }));
+vi.mock("../../../state/workspace", () => ({
+  useWorkspaceConnectionState: () => ({ hasConnections: true }),
+}));
+vi.mock("../../layout/workspace/android-workspace-navigation-colors", () => ({
+  androidWorkspaceNavigationColors: () => ({}),
+}));
+vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeVariables: {} }),
+}));
+vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({ useSoftKeyboardShowing: () => false }));
+vi.mock("../../layout/workspace/AndroidWorkspaceTabsProvider", () => ({
+  useAndroidWorkspaceRoot: () => ({ key: "root" }),
+}));
+vi.mock("../../layout/workspace/navigation-tabs", () => ({
+  useNavigationTabOrder: () => ["threads", "usage"],
+  useHiddenNavigationTabs: () => mocks.hidden,
 }));
 vi.mock("../../../components/phone/motion", () => ({
   landFrom: () => undefined,
@@ -252,9 +336,14 @@ vi.mock("../../../components/phone/PhoneSheet", () => ({
   PhoneSheet: (props: {
     open: boolean;
     immediateExit?: boolean;
+    onClose: () => void;
     label: string;
     children?: ReactNode;
   }) => {
+    useHardwareBack(props.open, () => {
+      props.onClose();
+      return true;
+    });
     if (props.label === "More") {
       mocks.lastMoreSheetProps = {
         open: props.open,
@@ -305,17 +394,28 @@ vi.mock("../../../components/ui/Menu", () => ({
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ scale: 1, mediumIconSize: 16 }),
 }));
-vi.mock("../../layout/useAndroidPhone", () => ({ useAndroidPhone: () => true }));
+vi.mock("../../layout/useAndroidPhone", () => ({
+  useAndroidPhone: () => true,
+  usePhoneScreen: () => true,
+}));
 vi.mock("../WorkspaceConnectionTitle", () => ({
   WorkspaceConnectionTitle: (props: { brand: ReactNode }) =>
     createElement("div", null, props.brand),
 }));
 vi.mock("../../layout/workspace/WorkspaceTabsContext", async () => {
   const { createContext } = await import("react");
-  return { WorkspaceTabsContext: createContext(null) };
+  const workspace = { state: { selectedTab: "threads" }, dispatch: mocks.select };
+  return {
+    WorkspaceTabsContext: createContext(null),
+    useWorkspaceTabs: () => workspace,
+    useWorkspaceTabControls: () => workspace,
+  };
 });
 vi.mock("../../layout/adaptive-workspace-context", () => ({
-  useAdaptiveWorkspaceLayout: () => ({ setPrimarySidebarSearchQuery: mocks.setQuery }),
+  useAdaptiveWorkspaceLayout: () => ({
+    layout: { usesSplitView: false },
+    setPrimarySidebarSearchQuery: mocks.setQuery,
+  }),
   useWorkspacePaneState: () => ({ primarySidebarSearchQuery: mocks.query }),
 }));
 vi.mock("../../layout/workspace/useSelectWorkspaceDetail", () => ({
@@ -335,21 +435,33 @@ vi.mock("../../../state/taskboard", () => ({
   useDefaultTaskboardEnvironmentId: () => ENV,
   useActiveTaskboardCount: () => mocks.taskboardCount,
 }));
-vi.mock("../../taskboard/boardVisit", () => ({ useBoardVisit: () => ({ onVisit: vi.fn() }) }));
-vi.mock("../../taskboard/phone/PhoneTaskboard", () => ({
-  PhoneTaskboard: (props: { onBack?: () => void }) =>
-    createElement(
-      "div",
-      { "data-testid": "phone-taskboard" },
-      props.onBack
-        ? createElement(
-            "button",
-            { type: "button", "aria-label": "Back", onClick: props.onBack },
-            "Back",
-          )
-        : null,
-    ),
+vi.mock("../../../lib/clock", () => ({ useNowMinuteMs: () => NOW_MS }));
+vi.mock("../../../state/entities", () => ({ useThreadShells: () => [] }));
+vi.mock("../../../state/query", () => ({ formatEnvironmentQueryError: vi.fn() }));
+vi.mock("../../../components/phone/OfflineBar", () => ({}));
+vi.mock("../../../components/ui/AppActivityIndicator", () => ({}));
+vi.mock("../../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
+vi.mock("../../../components/ui/Notice", () => ({}));
+vi.mock("../../../components/ui/RefreshControl", () => ({ RefreshControl: () => null }));
+vi.mock("../../../components/ui/Toast", () => ({}));
+vi.mock("../../taskboard/TaskboardDetailModal", () => ({}));
+vi.mock("../../taskboard/useCreateTask", () => ({ useCreateTask: () => ({}) }));
+vi.mock("../../taskboard/useTaskThreads", () => ({ useTaskThreads: () => ({}) }));
+vi.mock("../../taskboard/phone/NewTaskSheet", () => ({ NewTaskSheet: () => null }));
+vi.mock("../../taskboard/phone/TaskSections", () => ({}));
+vi.mock("../../taskboard/phone/useTaskPlace", () => ({ useTaskPlace: () => () => "" }));
+vi.mock("../../taskboard/phone/useMarkDone", () => ({ useMarkDone: () => ({}) }));
+vi.mock("../../taskboard/phone/useTaskboards", () => ({
+  useTaskboards: () => ({ boards: [], reached: [], strip: [], environmentId: null }),
+  useBoardSnapshot: () => null,
 }));
+vi.mock("expo-haptics", () => ({}));
+vi.mock("../../../components/ui/AppText", () => ({}));
+vi.mock("../../../components/ui/Dialog", () => ({}));
+vi.mock("../../../components/ui/GlassSurface", () => ({}));
+vi.mock("../../../components/ui/useControlTheme", () => ({}));
+vi.mock("../../../state/thread-row-permissions", () => ({}));
+vi.mock("../../threads/CustomSnoozeSheet", () => ({}));
 vi.mock("../../threads/use-thread-list-shelf-preferences", () => ({
   useThreadListShelfPreferences: () => ({
     showRoomSeats: mocks.showRoomSeats,
@@ -357,59 +469,57 @@ vi.mock("../../threads/use-thread-list-shelf-preferences", () => ({
   }),
 }));
 vi.mock("../home-route-visibility", () => ({ useHomeRouteVisible: () => true }));
-vi.mock("../FabScrollContext", () => ({
-  useFabScroll: () => mocks.onFabScroll,
-  useSuppressAndroidHomeFab: (suppressed: boolean) => {
-    mocks.fabSuppressed = suppressed;
-  },
-}));
 vi.mock("../RecentSearchList", () => ({ RecentSearchList: () => null }));
 vi.mock("../ThreadUndoNotice", () => ({ ThreadUndoNotice: () => null }));
 vi.mock("../useThreadSearchHistory", () => ({
   useRememberThreadSearch: () => mocks.rememberQuery,
 }));
 vi.mock("../useHomeListSource", () => ({
-  useHomeListSource: () => ({
-    list: {
-      selectedEnvironmentId: mocks.selectedEnvironmentId,
-      selectedProjectKey: mocks.selectedProjectKey,
-      environments: [
-        { environmentId: ENV, label: "Mac" },
-        { environmentId: ENV_2, label: "Mini" },
-      ],
-      projects: mocks.projects,
-      pendingTasks: [],
-      catalogState: { hasConnections: true },
-      selection: { active: false },
-      originFilter: {
-        value: mocks.originValue,
-        defaultValue: "user",
-        change: mocks.originChange,
+  useHomeListSource: () => {
+    const [selection, onSelectionChange] = useState(exitThreadSelection);
+    return {
+      list: {
+        selectedEnvironmentId: mocks.selectedEnvironmentId,
+        selectedProjectKey: mocks.selectedProjectKey,
+        environments: [
+          { environmentId: ENV, label: "Mac" },
+          { environmentId: ENV_2, label: "Mini" },
+        ],
+        projects: mocks.projects,
+        pendingTasks: [],
+        catalogState: { hasConnections: true },
+        selection,
+        onSelectionChange,
+        originFilter: {
+          value: mocks.originValue,
+          defaultValue: "user",
+          change: mocks.originChange,
+        },
+        onEnvironmentChange: mocks.envChange,
+        onProjectChange: mocks.projectChange,
+        openThread: mocks.openThread,
+        openPendingTask: vi.fn(),
+        startNewTask: mocks.startNewTask,
+        addConnection: vi.fn(),
       },
-      onEnvironmentChange: mocks.envChange,
-      onProjectChange: mocks.projectChange,
-      openThread: mocks.openThread,
-      openPendingTask: vi.fn(),
-      startNewTask: mocks.startNewTask,
-      addConnection: vi.fn(),
-    },
-    filter: {
-      items: [
-        {
-          id: "origin-agent",
-          title: "Started by agents",
-          selected: mocks.originValue === "agent",
-          onPress: () => mocks.originChange("agent"),
-        },
-        {
-          id: "room-seats",
-          title: "Show room member threads",
-          selected: mocks.showRoomSeats,
-          onPress: vi.fn(),
-        },
-      ],
-    },
-  }),
+      filter: {
+        items: [
+          {
+            id: "origin-agent",
+            title: "Started by agents",
+            selected: mocks.originValue === "agent",
+            onPress: () => mocks.originChange("agent"),
+          },
+          {
+            id: "room-seats",
+            title: "Show room member threads",
+            selected: mocks.showRoomSeats,
+            onPress: vi.fn(),
+          },
+        ],
+      },
+    };
+  },
 }));
 vi.mock("../../../lib/uuid", () => ({ uuidv4: () => "u1" }));
 vi.mock("./homeRequests", () => ({ showHomeReply: () => {} }));
@@ -453,7 +563,52 @@ vi.mock("./EnvironmentPager", () => ({
   EnvironmentPager: (props: { children?: ReactNode }) => createElement("div", null, props.children),
 }));
 vi.mock("./ChatsPage", () => ({
-  ChatsPage: () => createElement("div", { "data-testid": "chats-page" }),
+  ChatsPage: ({
+    list,
+  }: {
+    list: Pick<Parameters<typeof useThreadListSelection>[0], "selection" | "onSelectionChange">;
+  }) => {
+    const { selectionMode } = useThreadListSelection({
+      ...list,
+      active: true,
+      visibleThreads: [],
+      now: "",
+      rowPermissionsByEnvironmentId: new Map(),
+      resolvedSnoozePresets: new Map(),
+      queuedThreadKeys: new Set(),
+      listEnvironments: {
+        settlementEnvironmentIds: new Set(),
+        snoozeEnvironmentIds: new Set(),
+        pinningEnvironmentIds: new Set(),
+        titleRegenerationEnvironmentIds: new Set(),
+        snoozePresetsByEnvironmentId: new Map(),
+      },
+      actions: {
+        settleThreads: vi.fn(),
+        unsettleThreads: vi.fn(),
+        snoozeThreads: vi.fn(),
+        unsnoozeThreads: vi.fn(),
+        pinThreads: vi.fn(),
+        unpinThreads: vi.fn(),
+        regenerateThreadTitles: vi.fn(),
+        markThreadsUnread: vi.fn(),
+        archiveThreads: vi.fn(),
+        confirmDeleteThreads: vi.fn(),
+      },
+    });
+    return (
+      <div data-testid="chats-page">
+        <button onClick={() => list.onSelectionChange(enterThreadSelection())}>Select</button>
+        {selectionMode && (
+          <button
+            onClick={() => list.onSelectionChange(beginThreadSelectionDelete(list.selection))}
+          >
+            Delete
+          </button>
+        )}
+      </div>
+    );
+  },
 }));
 vi.mock("./QuickTaskSheet", () => ({
   QuickTaskSheet: (props: NonNullable<typeof mocks.lastQuickTask>) => {
@@ -487,7 +642,9 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   return {
     ...actual,
     useAtomValue: (atom: unknown) =>
-      atom === phoneHomeCommandAtom ? actual.useAtomValue(atom as never) : { _tag: "Initial" },
+      atom === phoneHomeCommandAtom || atom === phoneHomePageAtom
+        ? actual.useAtomValue(atom as never)
+        : { _tag: "Initial" },
   };
 });
 
@@ -521,10 +678,15 @@ beforeEach(() => {
   mocks.selectedEnvironmentId = null;
   mocks.selectedProjectKey = null;
   mocks.showRoomSeats = false;
-  mocks.backHandler = null;
+  mocks.backHandlers.clear();
+  mocks.keyboard = false;
+  mocks.hidden = [];
+  mocks.rootRoutes = [{ name: "Home" }];
+  mocks.reset.mockReset();
+  mocks.select.mockReset();
   mocks.projects = [];
   mocks.taskboardCount = 0;
-  mocks.fabSuppressed = false;
+  mocks.fabSuppressions = 0;
   mocks.lastScrollViewProps = null;
   mocks.lastQuickTask = null;
   mocks.quickTaskSeq = 0;
@@ -552,9 +714,22 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+function suppressFab() {
+  mocks.fabSuppressions++;
+  return () => {
+    mocks.fabSuppressions--;
+  };
+}
+
 const render = (node: ReactNode) =>
   act(async () => {
-    root.render(createElement(RegistryContext.Provider, { value: registry }, node));
+    root.render(
+      <RegistryContext value={registry}>
+        <FabScrollContext value={mocks.onFabScroll}>
+          <FabSuppressionContext value={suppressFab}>{node}</FabSuppressionContext>
+        </FabScrollContext>
+      </RegistryContext>,
+    );
   });
 
 const roomInfo = {
@@ -847,21 +1022,17 @@ it("shows unread room failures on the running or waiting room row when results a
 });
 
 it("opens search from Now page, hides room-seats while query is non-empty, keeps query across filters, and returns to origin on close", async () => {
-  function Harness() {
-    const [q, setQ] = useState("");
-    const [env, setEnv] = useState<EnvironmentId | null>(null);
-    const [origin, setOrigin] = useState<"user" | "agent" | "all">("user");
-    mocks.query = q;
-    mocks.selectedEnvironmentId = env;
-    mocks.originValue = origin;
-    mocks.setQuery.mockImplementation((next) => setQ(next));
-    mocks.envChange.mockImplementation((next: EnvironmentId | null) => setEnv(next));
-    mocks.originChange.mockImplementation((next: "user" | "agent" | "all") => setOrigin(next));
-    return <PhoneHome />;
-  }
-
+  mocks.setQuery.mockImplementation((next) => {
+    mocks.query = next;
+  });
+  mocks.envChange.mockImplementation((next: EnvironmentId | null) => {
+    mocks.selectedEnvironmentId = next;
+  });
+  mocks.originChange.mockImplementation((next: "user" | "agent" | "all") => {
+    mocks.originValue = next;
+  });
   mocks.showRoomSeats = true;
-  await render(<Harness />);
+  await render(<PhoneHome />);
   const searchBtn = container.querySelector<HTMLButtonElement>(
     'button[aria-label="Search chats"]',
   )!;
@@ -879,6 +1050,7 @@ it("opens search from Now page, hides room-seats while query is non-empty, keeps
     setter.call(input, "alpha");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  await render(<PhoneHome />);
   expect(input.value).toBe("alpha");
   // Non-empty search hides the ineffective permanent preference chip.
   expect(container.textContent).not.toContain("Show room member threads");
@@ -903,6 +1075,7 @@ it("opens search from Now page, hides room-seats while query is non-empty, keeps
     (button) => button.textContent === "Mini",
   )!;
   await act(async () => miniChip.click());
+  await render(<PhoneHome />);
   expect(mocks.envChange).toHaveBeenCalledWith(ENV_2, { deferPersist: true });
   expect(container.querySelector<HTMLInputElement>('input[aria-label="Search chats"]')!.value).toBe(
     "alpha",
@@ -984,8 +1157,137 @@ it("ignores a stale quick-task send callback after closing A and reopening B, an
   await act(async () => filterRow.click());
   expect(mocks.lastMoreSheetProps).toEqual({ open: false, immediateExit: true });
   // While FilterSheet is open after switching from Now to Chats, PhoneHome yields hardware Back to the sheet.
-  expect(mocks.backHandler).toBeNull();
+  expect(mocks.backHandlers.size).toBe(1);
   expect(container.querySelector('section[aria-label="Filter"]')).not.toBeNull();
+});
+
+function pressBack() {
+  return [...mocks.backHandlers].reverse().some((handler) => handler());
+}
+
+async function back() {
+  await act(async () => {
+    expect(pressBack()).toBe(true);
+  });
+}
+
+function button(label: string) {
+  return [...container.querySelectorAll("button")].find(
+    (item) => item.getAttribute("aria-label") === label || item.textContent === label,
+  );
+}
+
+const tap = (label: string) => act(async () => button(label)!.click());
+
+it("closes the keyboard and search before leaving a reactivated taskboard", async () => {
+  const pane = (active: boolean) =>
+    render(
+      <NativeWorkspaceTabActivityContext value={{ active, isActive: () => active }}>
+        <PhoneHome />
+      </NativeWorkspaceTabActivityContext>,
+    );
+  await pane(true);
+  await tap("Taskboard");
+  await tap("Search tasks");
+  await pane(false);
+  expect(pressBack()).toBe(false);
+  await pane(true);
+  mocks.keyboard = true;
+  await back();
+  expect(mocks.keyboard).toBe(false);
+  expect(button("Close search")).toBeDefined();
+  await back();
+  expect(button("Close search")).toBeUndefined();
+  expect(registry.get(phoneHomePageAtom)).toBe("tasks");
+  await back();
+  expect(registry.get(phoneHomePageAtom)).toBe("now");
+});
+
+it("keeps Back with chat selection after More closes and blocks it during deletion", async () => {
+  requestPhoneHomeTab("chats", registry);
+  await render(<PhoneHome />);
+  await tap("Select");
+  await tap("More");
+  await back();
+  expect(container.querySelector("section")).toBeNull();
+  expect(button("Delete")).toBeDefined();
+  await back();
+  expect(button("Delete")).toBeUndefined();
+  expect(registry.get(phoneHomePageAtom)).toBe("chats");
+  await tap("Select");
+  await tap("Delete");
+  await back();
+  expect(button("Delete")).toBeDefined();
+  expect(registry.get(phoneHomePageAtom)).toBe("chats");
+});
+
+it("returns from folders opened through More to the board, then to the original Chats page", async () => {
+  requestPhoneHomeTab("chats", registry);
+  await render(<PhoneHome />);
+  await tap("Taskboard");
+  await tap("More");
+  await tap("Project folders");
+  expect(registry.get(phoneHomePageAtom)).toBe("folders");
+  await back();
+  expect(registry.get(phoneHomePageAtom)).toBe("tasks");
+  await back();
+  expect(registry.get(phoneHomePageAtom)).toBe("chats");
+});
+
+function Workspace() {
+  usePendingWorkspaceSelection();
+  return (
+    <>
+      <PhoneHome />
+      <AndroidWorkspaceNavigation onNewThread={vi.fn()} />
+    </>
+  );
+}
+
+it("removes hidden Usage from the phone bar and restores it when enabled", async () => {
+  mocks.hidden = ["usage"];
+  await render(<Workspace />);
+  expect([...container.querySelectorAll("nav button")].map((item) => item.textContent)).toEqual([
+    "reminders",
+    "threads",
+    "settings",
+  ]);
+  mocks.hidden = [];
+  await render(<Workspace />);
+  await tap("usage");
+  expect(mocks.select).toHaveBeenCalledWith({ type: "select", tab: "usage" });
+  expect(mocks.reset).not.toHaveBeenCalled();
+});
+
+it("applies a guarded tab press only when its reset reaches Home", async () => {
+  const settings = [
+    { name: "Home", params: { retained: true } },
+    { name: "Settings" },
+    { name: "SettingsProvider" },
+  ];
+  mocks.rootRoutes = settings;
+  await render(<Workspace />);
+  await tap("threads");
+  expect(mocks.reset).toHaveBeenCalledOnce();
+  expect(mocks.select).not.toHaveBeenCalled();
+  expect(registry.get(phoneHomeCommandAtom)).toBeNull();
+
+  // Keep editing, then go back independently of the blocked reset.
+  mocks.rootRoutes = settings.slice(0, 1);
+  await render(<Workspace />);
+  expect(mocks.select).not.toHaveBeenCalled();
+  expect(registry.get(phoneHomePageAtom)).toBe("now");
+
+  // Discard changes replays the exact reset.
+  mocks.rootRoutes = settings;
+  await render(<Workspace />);
+  await tap("threads");
+  mocks.rootRoutes = mocks.reset.mock.lastCall![0].payload.routes;
+  await render(<Workspace />);
+  expect(registry.get(phoneHomePageAtom)).toBe("chats");
+  await render(<Workspace />);
+  expect(mocks.select).toHaveBeenCalledExactlyOnceWith({ type: "select", tab: "threads" });
+  expect(mocks.rootRoutes).toEqual([settings[0]]);
 });
 
 it("opens Taskboard from Reminders or Chats header, returns to origin on Back, and leaves directly via bottom tabs", async () => {
@@ -1011,9 +1313,9 @@ it("opens Taskboard from Reminders or Chats header, returns to origin on Back, a
   expect(registry.get(phoneHomePageAtom)).toBe("chats");
   await act(async () => taskboardBtn().click());
   expect(container.querySelector('[data-testid="phone-taskboard"]')).not.toBeNull();
-  expect(mocks.backHandler).not.toBeNull();
+  expect(mocks.backHandlers.size).toBe(1);
   await act(async () => {
-    expect(mocks.backHandler!()).toBe(true);
+    expect(pressBack()).toBe(true);
   });
   expect(container.querySelector('[data-testid="phone-taskboard"]')).toBeNull();
   expect(registry.get(phoneHomePageAtom)).toBe("chats");
@@ -1036,31 +1338,31 @@ it("suppresses FAB while a sheet is open, yields hardware Back to sheets, closes
   mocks.projects = [{ environmentId: ENV, id: "proj-1", title: "t3code" }];
   mocks.taskboardCount = 2;
   await render(<PhoneHome />);
-  expect(mocks.fabSuppressed).toBe(false);
+  expect(mocks.fabSuppressions > 0).toBe(false);
 
   // Open More sheet -> FAB is suppressed and hardware Back belongs to the sheet; switching tab closes it and restores FAB.
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click(),
   );
   expect(container.querySelector('section[aria-label="More"]')).not.toBeNull();
-  expect(mocks.fabSuppressed).toBe(true);
-  expect(mocks.backHandler).toBeNull();
+  expect(mocks.fabSuppressions > 0).toBe(true);
+  expect(mocks.backHandlers.size).toBe(1);
 
   await act(async () => requestPhoneHomeTab("chats", registry));
   expect(container.querySelector('section[aria-label="More"]')).toBeNull();
-  expect(mocks.fabSuppressed).toBe(false);
+  expect(mocks.fabSuppressions > 0).toBe(false);
   expect(registry.get(phoneHomePageAtom)).toBe("chats");
-  expect(mocks.backHandler).not.toBeNull();
+  expect(mocks.backHandlers.size).toBe(1);
 
   // Leaving PhoneHome via dismissPhoneHomeSheet closes an open sheet.
   await act(async () => {
     expect(startPhoneHomeNewTask(registry)).toBe(true);
   });
   expect(container.querySelector('[data-testid="quick-task-sheet"]')).not.toBeNull();
-  expect(mocks.fabSuppressed).toBe(true);
+  expect(mocks.fabSuppressions > 0).toBe(true);
   await act(async () => dismissPhoneHomeSheet(registry));
   expect(container.querySelector('[data-testid="quick-task-sheet"]')).toBeNull();
-  expect(mocks.fabSuppressed).toBe(false);
+  expect(mocks.fabSuppressions > 0).toBe(false);
 
   // On tasks and folders, startPhoneHomeNewTask returns false so the shell routes straight to startNewTask.
   await act(async () =>

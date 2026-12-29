@@ -68,7 +68,7 @@ vi.mock("react-native", async () => {
     AccessibilityInfo: { announceForAccessibility: () => {} },
     ActivityIndicator: () => null,
     Keyboard: { dismiss: device.dismissKeyboard },
-    Modal: ({ children }: Props) => <div>{children}</div>,
+    Modal: ({ children }: Props) => <div data-window>{children}</div>,
     Platform: { OS: "android" },
     Pressable: (props: Props) => (
       <div role="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
@@ -162,9 +162,16 @@ vi.mock("react-native-keyboard-controller", () => ({
     select({ isVisible: true, height: 300 }),
   useReanimatedKeyboardAnimation: () => ({ height: { get: () => 0 } }),
 }));
-vi.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-}));
+vi.mock("react-native-safe-area-context", async () => {
+  const { createContext, use } = await import("react");
+  const Bottom = createContext(0);
+  return {
+    SafeAreaProvider: ({ children }: { children: ReactNode }) => (
+      <Bottom value={48}>{children}</Bottom>
+    ),
+    useSafeAreaInsets: () => ({ top: 0, bottom: use(Bottom), left: 0, right: 0 }),
+  };
+});
 vi.mock("uniwind", () => ({ useResolveClassNames: () => ({}) }));
 vi.mock("../../features/layout/useAndroidPhone", () => ({ useAndroidPhone: () => device.phone }));
 vi.mock("../../lib/appState", () => ({ useReduceMotionEnabled: () => device.reduceMotion }));
@@ -218,6 +225,8 @@ import { BranchNamingSettings } from "../../features/settings/components/BranchN
 import { AndroidAnchoredMenu } from "../ui/AndroidAnchoredMenu.android";
 import { Toast } from "../ui/Toast";
 import { PhoneChip } from "./PhoneChip";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PhoneSheetWindow } from "./PhoneSheetWindow";
 import { PhoneSheetLayer } from "./PhoneSheet";
 import { PhoneSnackbar } from "./PhoneSnackbar";
 
@@ -322,6 +331,22 @@ it("leaves the keyboard alone when a menu closes, and goes back one level at a t
   }
   expect(page.textContent).not.toContain("Photo");
   expect(device.dismissKeyboard).not.toHaveBeenCalled();
+});
+
+it("measures a sheet window independently of the workspace pane's zero bottom inset", () => {
+  function BottomInset() {
+    return <output>{useSafeAreaInsets().bottom}</output>;
+  }
+  show(
+    <>
+      <BottomInset />
+      <PhoneSheetWindow open label="New task" onClose={() => {}}>
+        <BottomInset />
+      </PhoneSheetWindow>
+    </>,
+  );
+  expect(page.querySelector("output")?.textContent).toBe("0");
+  expect(page.querySelector("[data-window] output")?.textContent).toBe("48");
 });
 
 it("closes the keyboard of a sheet that is typed into", () => {
