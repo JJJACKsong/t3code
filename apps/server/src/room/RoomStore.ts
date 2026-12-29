@@ -865,6 +865,8 @@ export interface RoomStoreShape {
   }) => Effect.Effect<ReadonlyArray<ProjectRoomEntry>, ProjectRoomError>;
   /** Returns the latest visible unread entries (chronological) plus the exact total visible unread count. */
   readonly getUnreadWindowForSeat: (input: {
+    readonly directedOnly?: boolean;
+    readonly throughSeq?: number;
     readonly roomId: RoomId;
     readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle" | "lastSeenSeq">;
     readonly limit: number;
@@ -2367,9 +2369,13 @@ export function makeRoomStoreFromDatabase(
       runSync("getUnreadWindowForSeat", () => {
         const rows = db
           .prepare(
-            "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ORDER BY seq DESC",
+            "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? AND seq <= ? ORDER BY seq DESC",
           )
-          .all(input.roomId, input.seat.lastSeenSeq) as unknown as EntryRow[];
+          .iterate(
+            input.roomId,
+            input.seat.lastSeenSeq,
+            input.throughSeq ?? Number.MAX_SAFE_INTEGER,
+          ) as unknown as Iterable<EntryRow>;
         const handleLower = input.seat.handle.toLowerCase();
         const picked: EntryRow[] = [];
         let totalVisibleCount = 0;
@@ -2380,6 +2386,13 @@ export function makeRoomStoreFromDatabase(
               ? row.kind !== "system" && row.kind !== "owner_message"
               : row.inject_to_delta !== 0;
           if (!inject) continue;
+          // Filter before the five-entry window. A later burst of chatter must not
+          // displace an earlier assignment or consume the worker's prompt budget.
+          if (
+            input.directedOnly &&
+            !parseStringArray(row.to_handles_json).some((h) => h.toLowerCase() === handleLower)
+          )
+            continue;
           const visible =
             row.visibility === "room" ||
             row.from_handle.toLowerCase() === handleLower ||

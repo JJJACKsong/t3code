@@ -164,6 +164,9 @@ export function buildCompactRoomDelta(input: {
 
   if (directoryChanged) {
     const roster = input.seats
+      .filter(
+        (s) => input.seat.role === "lead" || s.role === "lead" || s.handle === input.seat.handle,
+      )
       .map((s) => `@${s.handle}(${s.role === "lead" ? "群主" : s.workspaceMode})`)
       .join(" ");
     pushIfFits(`成员变更 v${input.room.directoryVersion}: ${compactText(roster, 220)}`);
@@ -191,7 +194,7 @@ export function buildCompactRoomDelta(input: {
     }
 
     if (droppedCount > 0) {
-      const hint = `另${droppedCount}条未读，用 t3_room_read 查阅`;
+      const hint = `另${droppedCount}条未读，用 t3_room_read afterSeq=${input.seat.lastSeenSeq} 查阅`;
       if (lines.length === 0 || used + hint.length + 1 <= budget) {
         lines.push(hint);
       }
@@ -503,6 +506,7 @@ export function buildHandoffCapsuleV2(input: {
   readonly seat: Pick<ProjectRoomSeat, "handle" | "name" | "role" | "responsibility">;
   readonly card: SeatHandoffCard;
   readonly note?: string | undefined;
+  readonly directorWork?: string | undefined;
   readonly mandatoryTask?: string | undefined;
   readonly maxBytes?: number | undefined;
 }): string {
@@ -535,7 +539,14 @@ export function buildHandoffCapsuleV2(input: {
   const fixedText = [...headerLines, cardHeader, ...protectedLines, footer].join("\n");
   const remainingBytes = Math.max(0, maxBytes - utf8ByteLength(fixedText) - 4);
 
-  const rawWhiteboard = input.room.whiteboard.replace(/\s+/g, " ").trim();
+  const rawWhiteboard = [
+    input.seat.role === "lead" ? input.directorWork : "",
+    input.room.whiteboard,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
   const rawCompleted = input.card.completedAndDecisions.replace(/\s+/g, " ").trim();
   const rawNote = (input.note ?? "").replace(/\s+/g, " ").trim();
 

@@ -68,6 +68,7 @@ import {
   formatTurnCompleteSummary,
 } from "./RoomDeltaBuilder.ts";
 import * as RoomService from "./RoomService.ts";
+import { TaskboardService } from "../taskboard/TaskboardService.ts";
 import { makeRoomStoreFromDatabase, RoomStore } from "./RoomStore.ts";
 import {
   appendRoomDeltaForProviderTurn,
@@ -258,6 +259,36 @@ it.effect("keeps Owner read cursor independent from lead cursor on wake", () =>
       });
       expect(summary).not.toBeNull();
 
+      // Worker context is directed even for public posts. History remains readable.
+      const prepare = () =>
+        prepareRoomDeltaForProviderTurn({ roomStore: store, threadId: advisor.threadId });
+      const initial = yield* prepare();
+      if (initial) yield* initial.commit;
+      const post = (text: string, toHandles: string[]) =>
+        store.appendEntry({
+          roomId: room.id,
+          kind: "agent_post",
+          fromSeatId: lead.seatId,
+          fromHandle: lead.handle,
+          toHandles,
+          wokenHandles: [],
+          visibility: "room",
+          text,
+          now: NOW,
+        });
+      yield* post("check this patch", ["ReVieWer"]);
+      for (let i = 0; i < 100; i++) yield* post("other work " + i, ["writer"]);
+      const refused = yield* prepare();
+      expect(refused?.context).toContain("check this patch");
+      expect(refused?.context).not.toContain("other work");
+      const retry = yield* prepare();
+      expect(retry?.context).toEqual(refused?.context);
+      yield* retry!.commit;
+      yield* post("broadcast", []);
+      expect(yield* prepare()).toBeNull();
+      expect((yield* store.listEntries({ roomId: room.id, latest: true, limit: 1 }))[0]?.text).toBe(
+        "broadcast",
+      );
       // Owner reads the summary card first.
       const updatedRoom = yield* store.markOwnerRead({
         roomId: room.id,
@@ -1794,6 +1825,22 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
             Layer.succeed(HttpClient.HttpClient, http),
             Layer.succeed(ServerConfig.ServerConfig, { attachmentsDir } as never),
             Layer.succeed(RoomStore, hostA.store),
+            Layer.succeed(TaskboardService, {
+              subscribe: () =>
+                Stream.succeed({
+                  tasks: [96, 97, 98].map((id) => ({
+                    id,
+                    currentThreadId: LEAD_A,
+                    updatedAt: "",
+                    status: "doing",
+                  })),
+                }),
+              get: ({ id }: { id: number }) =>
+                Effect.succeed({
+                  task: { id, currentThreadId: LEAD_A, status: "doing" },
+                  events: [{ kind: "claim", threadId: LEAD_A, envId: id === 97 ? ENV_B : ENV_A }],
+                }),
+            } as never),
             Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
               getEnvironmentId: Effect.succeed(ENV_A),
             } as never),
@@ -1936,6 +1983,14 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         const foundB = yield* hostA.store.findActiveSeatByThread(SHARED_THREAD_ID, ENV_B);
         expect(foundA?.room.id).toBe(otherRoom.room.id);
         expect(foundB?.room.id).toBe(roomId);
+        const sharedPost = { roomId, callerThreadId: SHARED_THREAD_ID, text: "device scoped" };
+        expect(
+          Exit.isFailure(
+            yield* Effect.exit(service.agentPost({ ...sharedPost, callerEnvironmentId: ENV_A })),
+          ),
+        ).toBe(true);
+        const remotePost = yield* service.agentPost({ ...sharedPost, callerEnvironmentId: ENV_B });
+        expect(remotePost.entry.fromSeatId).toBe(seatB.seatId);
 
         // P1-2: Remote approvals, multi-run completion backfill & watermark persist BEFORE snapshot returns.
         const futureRunAt1 = "2099-01-01T00:00:01.000Z";
@@ -1993,6 +2048,35 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           peerSendsBefore + 2,
         );
 
+        const assignment = { taskboardTaskId: 96, acceptance: "attach verification" };
+        const send = {
+          roomId,
+          callerThreadId: LEAD_A,
+          targetHandle: "remote-b",
+          text: "verify build",
+          assignment,
+        };
+        const beforeBrief = peerCalls.filter((c) => c.tool === "t3_thread_send").length;
+        for (const invalid of [
+          { ...send, visibility: "room" as const },
+          { ...send, assignment: { ...assignment, taskboardTaskId: 97 } },
+          {
+            ...send,
+            callerThreadId: SHARED_THREAD_ID,
+            callerEnvironmentId: ENV_B,
+            targetHandle: "lead",
+          },
+        ])
+          expect((yield* Effect.flip(service.agentSendSeat(invalid))).code).toBe("policy_blocked");
+        const assigned = yield* service.agentSendSeat(send);
+        expect(assigned.targetEnvironmentId).toBe(ENV_B);
+        expect(assigned.entry.visibility).toBe("private");
+        expect(assigned.entry.injectToDelta).toBe(false);
+        const assignmentSends = peerCalls.filter((c) => c.tool === "t3_thread_send");
+        expect(assignmentSends).toHaveLength(beforeBrief + 1);
+        expect(assignmentSends.at(-1)?.arguments.message).toBe(assigned.entry.text);
+        expect(assigned.entry.text).toContain("#96");
+        expect(assigned.entry.text).toContain("attach verification");
         const attachments = (["image", "file"] as const).map((type) => {
           const id = createPendingAttachmentId();
           NodeFS.writeFileSync(
@@ -2262,6 +2346,13 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         localSendDelivery = "queued";
         localSendEnteredDeferred = yield* Deferred.make<void>();
         blockLocalSendDeferred = yield* Deferred.make<void>();
+        threadRecords.get(LEAD_A)!.subagents = [96, 98].map((id) => ({
+          taskboardTaskId: id,
+          taskboardEnvironmentId: ENV_A,
+          remoteChild: { waitingForInput: id === 96 },
+          status: id === 96 ? "running" : "completed",
+          result: id === 96 ? null : "WORKER_PRIVATE_OUTPUT",
+        }));
         const localSentBeforeHandoff = sentLocal.length;
         const h1Fiber = yield* Effect.forkChild(
           service.handoffSeat({ roomId, seatId: leadSeat.seatId, note: "one" }),
@@ -2273,6 +2364,12 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         yield* Deferred.succeed(blockLocalSendDeferred, undefined);
         const h1 = yield* Fiber.await(h1Fiber);
         expect(sentLocal.length - localSentBeforeHandoff).toBe(1);
+        const brief = sentLocal.at(-1)!.text;
+        expect(brief).toContain("#96 doing 待答复");
+        expect(brief).toContain("#98 doing 有回执");
+        expect(brief).not.toContain("#97");
+        expect(brief).not.toContain("WORKER_PRIVATE_OUTPUT");
+        expect(Buffer.byteLength(brief)).toBeLessThanOrEqual(ROOM_HANDOFF_CAPSULE_MAX_CHARS);
         const okCount = [h1, h2].filter(Exit.isSuccess).length;
         const failCount = [h1, h2].filter(Exit.isFailure).length;
         expect(okCount).toBe(1);
@@ -2707,6 +2804,18 @@ it.effect(
             clientRequestId: "room_handoff:unknown:g1",
           });
 
+          // Only directed messages are injected. Preserve a real, relevant delta to
+          // distinguish the earlier message from the clean handoff itself.
+          yield* store.appendEntry({
+            roomId,
+            kind: "agent_post",
+            fromHandle: "someone",
+            toHandles: [seatA.handle],
+            wokenHandles: [],
+            visibility: "room",
+            text: "check the assigned patch",
+            now: NOW,
+          });
           // Scenario 2: `clean` mode contains ZERO whiteboard, ZERO recentEntries, ZERO `<t3_room_delta>`.
           // Also verifies P0-1/P0-4: `started` stays in-flight (does NOT commit G2 early), and clean
           // isolation is strictly bound to the clean messageId/runId (earlier queued messages NEVER steal it!).
@@ -2734,7 +2843,10 @@ it.effect(
             threadId: seatA.threadId,
             messageId: "msg:earlier-queued" as any,
           });
-          expect(earlierMessageDelta).not.toBeNull();
+          expect(earlierMessageDelta?.context).toContain("check the assigned patch");
+          expect(earlierMessageDelta?.context).not.toContain(
+            "NOISY_HISTORICAL_CHAT_ENTRY_SHOULD_NOT_LEAK",
+          );
           // The clean message itself strictly suppresses `<t3_room_delta>` even on retry!
           const deltaOnCleanTurn = yield* prepareRoomDeltaForProviderTurn({
             roomStore: store,

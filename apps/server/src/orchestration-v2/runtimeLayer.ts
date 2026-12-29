@@ -337,6 +337,7 @@ const layerRoomServiceProvided = RoomService.layer.pipe(
       layerCommandReceiptStoreProvided,
       layerThreadManagementProvided,
       layerThreadLaunchProvided,
+      Taskboard.layerLive,
       PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
     ).pipe(Layer.provideMerge(Layer.merge(layerProjectService, GitVcsDriver.layer))),
   ),

@@ -139,6 +139,7 @@ import {
   localAttachmentFailure,
 } from "./RoomAttachmentFailure.ts";
 import { makeRoomOwnerReceipts } from "./RoomOwnerReceipts.ts";
+import * as Taskboard from "../taskboard/TaskboardService.ts";
 import * as RoomStore from "./RoomStore.ts";
 import { makeOptionalRoomWorkflowBridge } from "./RoomWorkflowBridge.ts";
 import { sharedLocalWriteLockArbitrator } from "./RoomWriteLock.ts";
@@ -356,6 +357,7 @@ const requestTitle = (request: OrchestrationV2RuntimeRequest): string => {
 export interface AgentRoomPostInput {
   readonly roomId: RoomId;
   readonly callerThreadId: ThreadId;
+  readonly callerEnvironmentId?: EnvironmentId;
   readonly text: string;
   readonly toHandles?: ReadonlyArray<string> | undefined;
   readonly visibility?: RoomVisibility | undefined;
@@ -374,6 +376,7 @@ export interface AgentRoomPostResult {
 export interface AgentRoomFeedLeadInput {
   readonly roomId: RoomId;
   readonly callerThreadId: ThreadId;
+  readonly callerEnvironmentId?: EnvironmentId;
   readonly summary: string;
   readonly mode: RoomFeedLeadMode;
   readonly pinToWhiteboard?: boolean | undefined;
@@ -384,7 +387,11 @@ export interface AgentRoomFeedLeadInput {
 export interface AgentRoomSendSeatInput {
   readonly roomId: RoomId;
   readonly callerThreadId: ThreadId;
+  readonly callerEnvironmentId?: EnvironmentId;
   readonly targetHandle: string;
+  readonly assignment?:
+    | { readonly taskboardTaskId: number; readonly acceptance: string }
+    | undefined;
   readonly text: string;
   readonly visibility?: RoomVisibility | undefined;
   readonly deliveryMode?: "queue" | "auto" | undefined;
@@ -411,11 +418,13 @@ export interface RoomScheduledRunResult {
 export interface AgentRoomSendSeatResult {
   readonly entry: ProjectRoomEntry;
   readonly targetHandle: string;
+  readonly targetEnvironmentId: EnvironmentId;
   readonly targetThreadId: ThreadId;
   readonly woken: boolean;
 }
 
 export interface RoomServiceShape {
+  readonly directorWork: (seat: ProjectRoomSeat) => Effect.Effect<string>;
   readonly listRooms: (
     input: ProjectRoomListInput,
   ) => Effect.Effect<ProjectRoomListResult, ProjectRoomError>;
@@ -533,6 +542,76 @@ export const layer: Layer.Layer<
     const random = yield* SecureRandom.SecureRandom;
     const serviceScope = yield* Effect.scope;
     const localEnvironmentId = yield* envIdentity.getEnvironmentId;
+    const taskboard = yield* Effect.serviceOption(Taskboard.TaskboardService);
+    const claimedCard = Effect.fn("RoomService.claimedCard")(function* (
+      seat: ProjectRoomSeat,
+      id: number,
+    ) {
+      if (
+        seat.role !== "lead" ||
+        seat.environmentId !== localEnvironmentId ||
+        Option.isNone(taskboard)
+      )
+        return null;
+      const detail = yield* taskboard.value.get({ id }).pipe(Effect.orElseSucceed(() => null));
+      if (!detail || detail.task.currentThreadId !== seat.threadId || detail.task.status === "done")
+        return null;
+      const claim = detail.events.findLast((e) => e.kind === "claim" || e.kind === "handoff");
+      return claim?.envId === localEnvironmentId && claim.threadId === seat.threadId
+        ? detail.task
+        : null;
+    });
+    // Only enrich the lead's private prompt or its explicit brief. Reuse the board's
+    // live snapshot and bounded per-card projection, never peer calls or result bodies.
+    const directorWork = Effect.fn("RoomService.directorWork")(function* (seat: ProjectRoomSeat) {
+      if (
+        seat.role !== "lead" ||
+        seat.environmentId !== localEnvironmentId ||
+        Option.isNone(taskboard)
+      )
+        return "";
+      const board = taskboard.value;
+      const current = yield* Stream.runHead(board.subscribe());
+      if (Option.isNone(current)) return "";
+      const owned = (task: { currentThreadId: string; status: string }) =>
+        task.currentThreadId === seat.threadId && task.status !== "done";
+      const cards = current.value.tasks
+        .filter(owned)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const lines: string[] = [];
+      for (const card of cards.slice(0, 5)) {
+        const claimed = yield* claimedCard(seat, card.id);
+        if (!claimed) continue;
+        const records = yield* threads
+          .getThreadRecords(seat.threadId, ["subagents"], {
+            remoteBoardBinding: { taskId: card.id, environmentId: localEnvironmentId },
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        const work = records?.subagents?.filter(
+          (child) =>
+            child.remoteChild &&
+            child.taskboardTaskId === card.id &&
+            child.taskboardEnvironmentId === localEnvironmentId,
+        );
+        const live = work?.filter((child) => child.result === null) ?? [];
+        const state = !work
+          ? "远端状态待核对"
+          : live.some((child) => child.remoteChild?.waitingForInput)
+            ? "待答复"
+            : live.length
+              ? "执行中"
+              : work[0]?.status === "completed"
+                ? "有回执，待核验"
+                : work[0]
+                  ? work[0].status
+                  : "";
+        lines.push(`#${card.id} ${claimed.status} ${state}`.trim());
+      }
+      if (cards.length > 5) lines.push("更多任务见 taskboard_list");
+      return lines.length
+        ? "本线程看板快照（先用 taskboard_show 核对，勿重复派发） " + lines.join("；")
+        : "";
+    });
     const writeLocks = sharedLocalWriteLockArbitrator;
     const writeLockSemaphore = yield* Semaphore.make(1);
 
@@ -3335,7 +3414,11 @@ export const layer: Layer.Layer<
           });
         }
         const seats = yield* store.listSeats(room.id);
-        const caller = seats.find((s) => s.threadId === input.callerThreadId);
+        const caller = seats.find(
+          (s) =>
+            s.threadId === input.callerThreadId &&
+            s.environmentId === (input.callerEnvironmentId ?? localEnvironmentId),
+        );
         if (!caller) {
           return yield* new ProjectRoomError({
             code: "not_found",
@@ -3499,7 +3582,11 @@ export const layer: Layer.Layer<
           });
         }
         const seats = yield* store.listSeats(room.id);
-        const caller = seats.find((s) => s.threadId === input.callerThreadId);
+        const caller = seats.find(
+          (s) =>
+            s.threadId === input.callerThreadId &&
+            s.environmentId === (input.callerEnvironmentId ?? localEnvironmentId),
+        );
         const lead = seats.find((s) => s.seatId === room.leadSeatId);
         if (!caller || !lead) {
           return yield* new ProjectRoomError({
@@ -3613,7 +3700,11 @@ export const layer: Layer.Layer<
           });
         }
         const seats = yield* store.listSeats(room.id);
-        const caller = seats.find((s) => s.threadId === input.callerThreadId);
+        const caller = seats.find(
+          (s) =>
+            s.threadId === input.callerThreadId &&
+            s.environmentId === (input.callerEnvironmentId ?? localEnvironmentId),
+        );
         const target = seats.find(
           (s) => s.handle.toLowerCase() === input.targetHandle.toLowerCase(),
         );
@@ -3630,6 +3721,20 @@ export const layer: Layer.Layer<
           });
         }
 
+        let text = input.text;
+        if (input.assignment) {
+          const { taskboardTaskId, acceptance } = input.assignment;
+          const card = yield* claimedCard(caller, taskboardTaskId);
+          if (card?.status !== "doing" || input.visibility === "room" || target.role === "lead") {
+            return yield* new ProjectRoomError({
+              code: "policy_blocked",
+              message:
+                "A task brief requires a private delivery from the lead to a worker and a doing card claimed by this lead.",
+            });
+          }
+          // Never forward board history, other workers' output or private notes.
+          text = `[主持端 ${localEnvironmentId} 看板 #${card.id}]\n${input.text}\n验收要求：${acceptance}`;
+        }
         const now = yield* nowIso;
         const guard = yield* checkAndReserveAgentWake({
           room,
@@ -3665,15 +3770,16 @@ export const layer: Layer.Layer<
           toHandles: [target.handle],
           wokenHandles: [],
           visibility: input.visibility ?? "private",
+          injectToDelta: false,
           sourceThreadId: caller.threadId,
-          text: input.text,
+          text,
           now,
         });
 
         yield* maybeAutoRotateSeatIfNeeded(room, target).pipe(Effect.orElseSucceed(() => false));
         const delivered = yield* deliverToSeat({
           seat: target,
-          text: input.text,
+          text,
           mode: input.deliveryMode ?? "auto",
           createdBy: "agent",
           creationSource: "mcp",
@@ -3715,6 +3821,7 @@ export const layer: Layer.Layer<
         return {
           entry: persistedEntry,
           targetHandle: target.handle,
+          targetEnvironmentId: target.environmentId,
           targetThreadId: target.threadId,
           woken: true,
         };
@@ -4326,6 +4433,7 @@ export const layer: Layer.Layer<
             room,
             seat,
             card: persistedCard,
+            directorWork: yield* directorWork(seat),
             note: input.isAutoRotation === true ? undefined : input.note,
           });
         }
@@ -5478,6 +5586,7 @@ export const layer: Layer.Layer<
           room: updatedRoom,
           seat: lead,
           card,
+          directorWork: yield* directorWork(lead),
           mandatoryTask: input.prompt,
         });
         freshContext = true;
@@ -5554,6 +5663,7 @@ export const layer: Layer.Layer<
     });
 
     return RoomService.of({
+      directorWork,
       listRooms,
       getRoom,
       findForThread,
