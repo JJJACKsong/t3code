@@ -193,7 +193,7 @@ export function useReviewSections(input: {
   const selectedTurn = selectedCheckpoint?.checkpointTurnCount;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- protect only the section the mounted review actually displays
   useLayoutEffect(() => {
-    if (!enabled || !environmentId) return;
+    if (!environmentId) return;
     if (selectedKind === "turn" && threadId && selectedTurn !== undefined) {
       return watchReviewSection(atomRegistry, environmentId, { threadId, turn: selectedTurn });
     }
@@ -203,15 +203,7 @@ export function useReviewSections(input: {
         kind: selectedKind,
       });
     }
-  }, [
-    atomRegistry,
-    enabled,
-    environmentId,
-    threadId,
-    selectedTurn,
-    selectedThreadCwd,
-    selectedKind,
-  ]);
+  }, [atomRegistry, environmentId, threadId, selectedTurn, selectedThreadCwd, selectedKind]);
 
   const selectedGitPreview =
     selectedSection?.kind === "working-tree"

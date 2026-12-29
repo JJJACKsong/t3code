@@ -140,6 +140,32 @@ describe("recordReviewTurnDiffAnswer", () => {
       }),
   );
 
+  it.effect("protects a disconnected review from other environments until unmount", () =>
+    Effect.gen(function* () {
+      const registry = AtomRegistry.make();
+      const turns = lastReviewTurnDiffsAtom(environmentId, threadId);
+      const other = EnvironmentId.make("background");
+      const fullBudget = "x".repeat(12 * 1024 * 1024);
+      const backgroundAnswer = (turn: number) =>
+        recordReviewTurnDiffAnswer(
+          { environmentId: other, input: {} },
+          { threadId, fromTurnCount: turn - 1, toTurnCount: turn, diff: fullBudget },
+          registry,
+        );
+
+      yield* answer(registry, { fromTurnCount: 0, toTurnCount: 1, diff: "visible" });
+      // A disconnected review has no live query, only the selected section's watch.
+      const release = watchReviewSection(registry, environmentId, { threadId, turn: 1 });
+      yield* backgroundAnswer(1);
+      expect(registry.get(turns)[1]).toBe("visible");
+
+      release();
+      yield* backgroundAnswer(2);
+      expect(registry.get(turns)).toEqual({});
+      registry.dispose();
+    }),
+  );
+
   it.effect("keeps loaded turn diffs for review after their queries are gone", () =>
     Effect.gen(function* () {
       const registry = AtomRegistry.make();
