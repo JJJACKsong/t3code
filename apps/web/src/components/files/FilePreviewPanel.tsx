@@ -6,6 +6,7 @@ import {
   CheckIcon,
   Code2Icon,
   EyeIcon,
+  PenLineIcon,
   QuoteIcon,
   Table2Icon,
 } from "lucide-react";
@@ -14,6 +15,8 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { Toggle } from "~/components/ui/toggle";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -121,6 +124,7 @@ import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+import { MarkdownWritingSurface } from "./MarkdownWritingStudio";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
@@ -164,6 +168,7 @@ import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
   isMarkdownPreviewFile,
+  type MarkdownPreviewMode,
   RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
   RENDER_MARKDOWN_STORAGE_KEY,
   resolveFilePreviewPath,
@@ -1524,6 +1529,57 @@ function RenderedMarkdownSurface({
   );
 }
 
+function MarkdownModes({
+  mode,
+  onChange,
+}: {
+  mode: MarkdownPreviewMode;
+  onChange: (mode: MarkdownPreviewMode) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const write = gt({ context: "Markdown editor mode" })`Write`;
+  const modes = [
+    {
+      id: "preview",
+      label: gt({ context: "Markdown editor mode" })`Preview`,
+      action: m(msg("Show rendered markdown")),
+      Icon: EyeIcon,
+    },
+    { id: "write", label: write, action: write, Icon: PenLineIcon },
+    {
+      id: "source",
+      label: gt({ context: "Markdown editor mode" })`Source`,
+      action: m(msg("Show markdown source")),
+      Icon: Code2Icon,
+    },
+  ] as const;
+  return (
+    <div className="flex shrink-0 items-center rounded-lg bg-muted/60 p-0.5">
+      {modes.map(({ id, label, action, Icon }) => (
+        <SharedTooltipTrigger
+          key={id}
+          label={label}
+          render={
+            <Toggle
+              variant="segmented"
+              size="segmented"
+              aria-label={action}
+              pressed={mode === id}
+              onPressedChange={() => onChange(id)}
+            >
+              <Icon className="size-3.5" />
+              <span className={id === "write" ? "hidden @sm:flex" : "hidden @3xl:flex"}>
+                {label}
+              </span>
+            </Toggle>
+          }
+        />
+      ))}
+    </div>
+  );
+}
+
 function renderedToggleLabel(
   mode: "markdown" | "mermaid" | "html" | "table",
   rendered: boolean,
@@ -1719,7 +1775,18 @@ function FilePreviewPanelContent({
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
-  const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
+  const canWriteMarkdown =
+    markdownRenderable &&
+    !isHostFile &&
+    canWriteFiles &&
+    file.data !== null &&
+    !file.data.truncated &&
+    !file.data.readOnly &&
+    file.error === null;
+  const [writingPath, setWritingPath] = useState<string | null>(null);
+  if (writingPath !== null && (writingPath !== previewPath || !revealHandled)) setWritingPath(null);
+  const writing = canWriteMarkdown && writingPath === previewPath && revealHandled;
+  const renderMarkdown = !writing && markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
@@ -1746,7 +1813,8 @@ function FilePreviewPanelContent({
     previewPath !== null &&
     !isMedia &&
     file.data !== null &&
-    !(isMarkdown && renderMarkdown) &&
+    !writing &&
+    !renderMarkdown &&
     !renderMermaid &&
     !(tableDelimiter && renderTable) &&
     !renderBrowserFile &&
@@ -1762,7 +1830,8 @@ function FilePreviewPanelContent({
     !isDocument &&
     !renderBrowserFile &&
     !renderMermaid &&
-    !(isMarkdown && renderMarkdown) &&
+    !writing &&
+    !renderMarkdown &&
     !(tableDelimiter && renderTable);
   const copyableContents =
     previewPath !== null &&
@@ -1850,6 +1919,18 @@ function FilePreviewPanelContent({
       : tableDelimiter
         ? setRenderTablePreferred
         : setRenderBrowserFilePreferred;
+  const chooseMode = (mode: MarkdownPreviewMode) => {
+    setWritingPath(mode === "write" ? previewPath : null);
+    const pressed = mode !== "source";
+    if (mode !== "write") setRenderedPreferred(pressed);
+    setHandledReveal(
+      pressed && relativePath !== null ? { path: relativePath, requestId: revealRequestId } : null,
+    );
+    // The local flag resets on remount; settle the stored reveal so the choice sticks.
+    if (pressed && !dialog && requestedPath !== null && attachment === undefined) {
+      useRightPanelStore.getState().settleFileReveal(threadRef, requestedPath, revealRequestId);
+    }
+  };
   const canOpenInBrowser =
     canOperatePreview &&
     previewPath !== null &&
@@ -1986,7 +2067,7 @@ function FilePreviewPanelContent({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {showsHeader ? (
-        <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
+        <div className={cn(FILE_SURFACE_SUBHEADER_CLASS, "@container")} data-surface-subheader>
           <ScrollArea
             radius="none"
             ref={breadcrumbRef}
@@ -2035,25 +2116,16 @@ function FilePreviewPanelContent({
               <WrapTextIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
-          {canToggleRendered && renderedMode ? (
+          {canWriteMarkdown ? (
+            <MarkdownModes
+              mode={writing ? "write" : renderMarkdown ? "preview" : "source"}
+              onChange={chooseMode}
+            />
+          ) : canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered, m)}
               pressed={rendered}
-              onPress={() => {
-                const pressed = !rendered;
-                setRenderedPreferred(pressed);
-                setHandledReveal(
-                  pressed && relativePath !== null
-                    ? { path: relativePath, requestId: revealRequestId }
-                    : null,
-                );
-                // The local flag resets on remount; settle the stored reveal so the choice sticks.
-                if (pressed && !dialog && requestedPath !== null && attachment === undefined) {
-                  useRightPanelStore
-                    .getState()
-                    .settleFileReveal(threadRef, requestedPath, revealRequestId);
-                }
-              }}
+              onPress={() => chooseMode(rendered ? "source" : "preview")}
             >
               {rendered ? (
                 <Code2Icon className="size-3.5" />
@@ -2359,6 +2431,16 @@ function FilePreviewPanelContent({
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>
+            ) : writing ? (
+              <MarkdownWritingSurface
+                key={JSON.stringify([environmentId, cwd, relativePath])}
+                target={{ environmentId, cwd, relativePath }}
+                threadRef={threadRef}
+                contents={file.data.contents}
+                changedOnDisk={file.changedOnDisk && !file.isOverwriting}
+                workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+                onPendingChange={handlePendingChange}
+              />
             ) : isMarkdown && renderMarkdown ? (
               <RenderedMarkdownSurface
                 key={relativePath}
@@ -2439,6 +2521,7 @@ function FilePreviewPanelContent({
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
                 onOpenFilePreview={(path) => {
+                  setWritingPath(null);
                   setRenderMarkdownPreferred(true);
                   onOpenFile(path);
                 }}

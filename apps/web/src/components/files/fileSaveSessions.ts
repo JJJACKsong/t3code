@@ -61,7 +61,12 @@ export interface FileSaveSessionDeps {
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
 }
 
+export type FileSaveStatus = "unsaved" | "saving" | "saved" | "failed";
+type StatusListener = (status: FileSaveStatus) => void;
+
 interface FileSaveSession {
+  status: FileSaveStatus;
+  readonly statusListeners: Set<StatusListener>;
   readonly coordinator: FileSaveCoordinator;
   /** Lease count per listener; surfaces may share one listener. */
   readonly listeners: Map<FilePendingListener, number>;
@@ -90,15 +95,23 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
 
   const create = (key: string, target: FileSaveTarget): FileSaveSession => {
     const listeners = new Map<FilePendingListener, number>();
+    const setStatus = (status: FileSaveStatus) => {
+      session.status = status;
+      for (const listener of session.statusListeners) listener(status);
+    };
     const coordinator: FileSaveCoordinator = new FileSaveCoordinator({
       debounceMs: deps.debounceMs,
       canPersist: () => deps.canPersist(target),
       // The last surface's listeners outlive it: a flush that settles after
       // the session is released still has to clear the pending marker.
       onPendingChange: (pending) => {
+        setStatus(pending ? "unsaved" : "saved");
         for (const listener of listeners.keys()) listener(target.relativePath, pending);
       },
-      persist: (contents) => deps.persist(target, contents),
+      persist: (contents) => {
+        setStatus("saving");
+        return deps.persist(target, contents);
+      },
       // A successful write means the file saves again, so an earlier failure is outdated.
       onConfirmed: (contents) => {
         const dismissFailure = visibleFailures.get(key);
@@ -108,6 +121,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       },
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
+        if (session.status === "saving") setStatus("failed");
         if (visibleFailures.has(key)) return;
         // An open panel asks which text to keep. A closed one cannot, so that failure shows here.
         if (session.leases > 0 && isChangedOnDisk(result)) return;
@@ -131,6 +145,8 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     const unsubscribeWritable = deps.subscribeWritable(target, () => recover(target, coordinator));
     const session: FileSaveSession = {
       coordinator,
+      status: "saved",
+      statusListeners: new Set(),
       listeners,
       unsubscribeWritable,
       leases: 0,
@@ -139,7 +155,11 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     return session;
   };
 
-  const acquire = (target: FileSaveTarget, onPendingChange: FilePendingListener): (() => void) => {
+  const acquire = (
+    target: FileSaveTarget,
+    onPendingChange: FilePendingListener,
+    onStatus?: StatusListener,
+  ): (() => void) => {
     const key = fileSaveKey(target);
     const existing = sessions.get(key);
     const session = existing ?? create(key, target);
@@ -151,10 +171,15 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       onPendingChange(target.relativePath, true);
     }
 
+    if (onStatus) {
+      session.statusListeners.add(onStatus);
+      onStatus(session.status);
+    }
     let released = false;
     return () => {
       if (released) return;
       released = true;
+      if (onStatus) session.statusListeners.delete(onStatus);
       session.leases -= 1;
       if (session.leases > 0) {
         const count = (session.listeners.get(onPendingChange) ?? 1) - 1;
@@ -174,6 +199,9 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     change(target: FileSaveTarget, contents: string): void {
       const session = sessions.get(fileSaveKey(target));
       if (session && session.leases > 0) session.coordinator.change(contents);
+    },
+    flush(target: FileSaveTarget) {
+      sessions.get(fileSaveKey(target))?.coordinator.flush();
     },
     /** Saves the file's unsaved draft at once, also when no surface holds the file open. */
     save(target: FileSaveTarget, onPendingChange: FilePendingListener): void {
@@ -291,12 +319,17 @@ const fileSaveSessions = createFileSaveSessions({
 export function useFileSaveSession(
   { environmentId, cwd, relativePath }: FileSaveTarget,
   onPendingChange: FilePendingListener,
+  onStatus?: StatusListener,
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(
-    () => fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
-    [environmentId, cwd, relativePath, onPendingChange],
+    () => fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange, onStatus),
+    [environmentId, cwd, relativePath, onPendingChange, onStatus],
   );
+}
+
+export function flushFileSaveSession(target: FileSaveTarget): void {
+  fileSaveSessions.flush(target);
 }
 
 export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {

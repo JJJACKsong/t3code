@@ -12,6 +12,8 @@ export function resolveFilePreviewPath(path: string | null, cwd: string): string
   return path === "." || workspaceRelativeFilePath(path, cwd) === "." ? null : path;
 }
 
+export type MarkdownPreviewMode = "preview" | "write" | "source";
+
 export const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
 export const RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY = "t3code.renderMarkdownInDialog";
 

@@ -212,10 +212,11 @@ import FilePreviewPanel from "./FilePreviewPanel";
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 function setup() {
-  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
+  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown", "t3code.writing.split"];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
+  localStorage.removeItem(keys[2]!);
   state.file = null;
   state.readError = null;
   state.fileRefresh.mockReset();
@@ -822,12 +823,54 @@ describe("rendered Markdown task saves", () => {
           : realFetch(input, init),
       );
     await using screen = await render(markdownPreview(true));
+    await expect.element(screen.getByRole("button", { name: "Write" })).not.toBeInTheDocument();
     await expect.element(screen.getByText("Past the first megabyte")).toBeVisible();
     const checkbox = screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(checkbox.disabled).toBe(true);
     await act(async () => checkbox.click());
     expect(state.optimistic).toBeNull();
     expect(state.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("shares the draft between write, split preview and source and flushes on Ctrl+S", async () => {
+    using _settings = setup();
+    const write = Promise.withResolvers<AsyncResult.AsyncResult<void>>();
+    state.writeFile.mockReturnValueOnce(write.promise);
+    await using screen = await render(markdownPreview(false));
+    const preview = screen.getByRole("button", { name: "Show rendered markdown" });
+    await expect.element(preview).toHaveAttribute("aria-pressed", "true");
+    await screen.getByRole("button", { name: "Write" }).click();
+    const editor = screen.getByRole("textbox", { name: "Manuscript" });
+    await screen.getByRole("button", { name: "Split preview" }).click();
+    await expect.element(screen.getByRole("checkbox")).toBeInTheDocument();
+    using _timers = fakeTimers();
+    await act(() =>
+      screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+    );
+    const updated = "- [x] Keep the rest of this file\n";
+    expect(state.optimistic?.contents).toBe(updated);
+    expect((editor.element() as HTMLTextAreaElement).value).toBe(updated);
+    expect(screen.getByText("Unsaved").element()).toBeTruthy();
+    await act(() =>
+      editor.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "s",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    expect(state.writeFile).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Saving…").element()).toBeTruthy();
+    await act(() => write.resolve(AsyncResult.success(undefined)));
+    expect(screen.getByText("Saved").element()).toBeTruthy();
+    await act(() => (preview.element() as HTMLElement).click());
+    expect(localStorage.getItem("t3code.renderMarkdown")).toBe("true");
+    const source = screen.getByRole("button", { name: "Show markdown source" });
+    await act(() => (source.element() as HTMLElement).click());
+    expect(localStorage.getItem("t3code.renderMarkdown")).toBe("false");
+    expect(screen.container.querySelector("textarea")).toBeNull();
   });
 
   it("still toggles and saves tasks from a complete read", async () => {
