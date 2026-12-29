@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { clearReviewSources } from "../state/reviewTurnDiffs";
 import { appAtomRegistry } from "../state/atom-registry";
 import { clearThreadComposerErrorsForEnvironment } from "../state/thread-composer-error";
 import { clearThreadOutboxEnvironment } from "../state/thread-outbox-removal";
@@ -49,6 +50,7 @@ export const layer = Layer.succeed(
               ...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
             ]);
           }),
+          Effect.sync(() => clearReviewSources(appAtomRegistry, environmentId)),
           Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
           Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
           Effect.ignore(mobileThreadTriageOutboxStore.clearEnvironment(environmentId)),

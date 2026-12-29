@@ -29,7 +29,8 @@ import {
 } from "./AskCard";
 import type { FullText } from "../../../components/phone/FullTextSheet";
 import { HomeHero } from "./HomeHero";
-import { PhoneRow, ProgressWave, SectionTitle } from "../../../components/phone/PhoneRow";
+import { ThreadProgress } from "./ThreadProgress";
+import { PhoneRow, SectionTitle } from "../../../components/phone/PhoneRow";
 import { landFrom, usePhoneMotion, slideIn } from "../../../components/phone/motion";
 import { RoomMark, useRoomLabel } from "../../../components/phone/RoomMark";
 import { ShowMore } from "../../../components/phone/ShowMore";
@@ -50,6 +51,7 @@ const ROW_ICON = 36;
 const JUST_NOW_MS = 120_000;
 
 export interface NowPageProps {
+  readonly visible?: boolean;
   readonly overview: HomeOverview;
   readonly requests: HomeRequests;
   /** Results on their way off the page, by `env:thread`. */
@@ -163,7 +165,7 @@ function NowContent(
     results: PAGE_ROWS,
   });
   const slide = (index: number) =>
-    arrival === null || still ? undefined : slideIn(arrival, index);
+    arrival === null || still ? undefined : index < 8 ? slideIn(arrival, index) : false;
   const cards = overview.waiting.filter((entry) => cardKeys.has(entry.key));
   const arrangement = cards
     .map(({ key }) => `${key} ${requests.requests.get(key)?.request?.key ?? ""}`)
@@ -204,7 +206,7 @@ function NowContent(
   };
   return (
     <>
-      <Animated.View layout={reflow} entering={slide(0)}>
+      <Animated.View layout={reflow} entering={slide(0) || undefined}>
         <Hero {...props} />
       </Animated.View>
       {cards.map((entry, index) => {
@@ -250,6 +252,7 @@ function NowContent(
         <Animated.View layout={reflow} style={{ gap: ROW_GAP }}>
           {rest.map((entry, index) => (
             <WaitingRow
+              entering={slide(1 + cards.length + index)}
               key={entry.key}
               entry={entry}
               failedCount={roomFailedCount(entry)}
@@ -299,6 +302,7 @@ function NowContent(
             ))}
             {running.map(({ key, entry, entries }, index) => (
               <RunningRow
+                visible={props.visible ?? true}
                 key={key}
                 {...placeOf(entry)}
                 entry={entry}
@@ -483,6 +487,7 @@ function Hero(props: NowPageProps) {
 }
 
 function WaitingRow(props: {
+  readonly entering?: false | ReturnType<typeof landFrom> | undefined;
   readonly entry: HomeWaitingEntry;
   readonly failedCount: number;
   readonly overline: string;
@@ -508,6 +513,7 @@ function WaitingRow(props: {
       : null;
   return (
     <PhoneRow
+      entering={props.entering}
       tone="accent"
       leading={
         entry.room ? <RoomMark people={entry.room.seatCount} color={colors.onAccent} /> : undefined
@@ -537,6 +543,7 @@ function useEntryText(entry: HomeRunningEntry | HomeFinishedEntry, line: string)
 }
 
 function RunningRow(props: {
+  readonly visible: boolean;
   readonly entry: HomeRunningEntry;
   /** How many work at once, where the row stands for a room. */
   readonly count: number;
@@ -549,7 +556,7 @@ function RunningRow(props: {
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
-  readonly entering?: ReturnType<typeof landFrom> | undefined;
+  readonly entering?: false | ReturnType<typeof landFrom> | undefined;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
@@ -611,7 +618,7 @@ function RunningRow(props: {
       onPress={props.onPress}
       trailing={
         <>
-          <ProgressWave progressKey={String(thread.source.itemCount)} />
+          <ThreadProgress visible={props.visible} thread={thread} />
           <PhoneText size={13} inControl color={colors.textMuted}>
             {time}
           </PhoneText>
@@ -631,7 +638,7 @@ function ResultRow(props: {
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
-  readonly entering?: ReturnType<typeof landFrom> | undefined;
+  readonly entering?: false | ReturnType<typeof landFrom> | undefined;
   readonly onPress: () => void;
   readonly onSeen: () => void;
 }) {

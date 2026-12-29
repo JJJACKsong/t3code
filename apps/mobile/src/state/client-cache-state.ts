@@ -4,6 +4,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
+import { clearReviewSources } from "./reviewTurnDiffs";
 import * as Runtime from "../lib/runtime";
 
 export interface EnvironmentClientCacheSummary {
@@ -85,6 +86,7 @@ export const clearClientCacheAtom = clientCacheRuntime
       ),
       Effect.tap(() =>
         Effect.sync(() => {
+          clearReviewSources(get.registry, scope.type === "all" ? undefined : scope.environmentId);
           get.refresh(clientCacheSummaryAtom);
         }),
       ),

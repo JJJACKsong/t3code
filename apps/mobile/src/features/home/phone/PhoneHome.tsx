@@ -151,12 +151,17 @@ export function PhoneHome() {
     onBeforeOpenThread: () => rememberQuery(query),
     filtersOrigin: true,
     viewKey: page.name,
+    freezeDraftsFor: listsThreads && sheet === "task" ? task?.flowKey : undefined,
     roomSeats: { shown: showRoomSeats, toggle: toggleShowRoomSeats },
   });
   const environmentId = source.selectedEnvironmentId;
   const taskboardEnvironmentId = useDefaultTaskboardEnvironmentId(environmentId);
   const activeTaskboardCount = useActiveTaskboardCount(taskboardEnvironmentId);
-  const { overview, rooms, environments, nowMs } = useHomeOverview(visible, environmentId);
+  const { overview, rooms, environments, nowMs } = useHomeOverview(
+    visible,
+    environmentId,
+    page.name === "now",
+  );
   const requests = useHomeRequests(overview, {
     visible,
     shown: page.name === "now",
@@ -423,6 +428,7 @@ export function PhoneHome() {
       >
         {page.name === "tasks" ? (
           <PhoneTaskboard
+            visible={visible}
             {...board}
             environments={machines}
             environmentId={environmentId}
@@ -479,6 +485,7 @@ export function PhoneHome() {
               >
                 {page.name === "now" ? (
                   <NowPage
+                    visible={visible}
                     overview={overview}
                     requests={requests}
                     leaving={leaving}
@@ -587,6 +594,10 @@ export function PhoneHome() {
       <ReplySheet
         open={reply !== null && sheet === reply}
         target={reply}
+        onClosed={(target) => {
+          if (openSheet.current === target) return;
+          setReply((current) => (current === target ? null : current));
+        }}
         requests={requests}
         onClose={closeSheet}
         isShown={(target) => openSheet.current === target}

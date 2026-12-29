@@ -218,6 +218,7 @@ export function HomeScreen(props: HomeScreenProps) {
     ...list,
     selectedThreadKey: activeNewTask ? null : sidebarRowThreadKey,
     isGroupFirst,
+    needsWorkspaceFolders: isGroupFirst,
     shelvesWorking: true,
     allowsProjectFolders: true,
   });

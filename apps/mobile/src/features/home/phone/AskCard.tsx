@@ -67,7 +67,7 @@ export interface AskCardProps {
   /** Nothing else that waits comes after it. */
   readonly last: boolean;
   readonly nowMs: number;
-  readonly entering?: EntryExitAnimationFunction;
+  readonly entering?: false | EntryExitAnimationFunction;
   readonly onOpen: () => void;
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
   readonly onReply: (target: ReplyTarget) => void;

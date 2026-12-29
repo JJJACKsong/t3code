@@ -92,7 +92,7 @@ export function PhoneRow(props: {
   readonly first: boolean;
   readonly last: boolean;
   readonly accessibilityLabel?: string;
-  readonly entering?: EntryExitAnimationFunction;
+  readonly entering?: false | EntryExitAnimationFunction;
   /** A list that reuses its rows moves them itself. */
   readonly still?: boolean;
   readonly disabled?: boolean;
@@ -207,7 +207,7 @@ export function ProgressWave(props: { readonly progressKey: string }) {
 
 export function SectionTitle(props: {
   readonly children: string;
-  readonly entering?: EntryExitAnimationFunction;
+  readonly entering?: false | EntryExitAnimationFunction;
 }) {
   const colors = usePhoneColors();
   const reduceMotion = useReduceMotionEnabled();

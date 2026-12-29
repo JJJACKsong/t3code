@@ -38,6 +38,7 @@ export function ReplySheet(props: {
   readonly open: boolean;
   readonly requests: Pick<HomeRequests, "states" | "say">;
   readonly onClose: () => void;
+  readonly onClosed?: (target: ReplyTarget) => void;
   /** Whether the sheet still shows this reply, asked once it went out. */
   readonly isShown: (target: ReplyTarget) => boolean;
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
@@ -141,6 +142,7 @@ function Reply(props: Parameters<typeof ReplySheet>[0] & { readonly target: Repl
       label={title}
       closesKeyboard
       onClose={props.onClose}
+      onClosed={() => props.onClosed?.(target)}
       header={<SheetTitle>{title}</SheetTitle>}
     >
       {request.kind === "approval" ? (

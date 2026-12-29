@@ -2,6 +2,7 @@ import { formatTaskRelativeTime } from "@t3tools/client-runtime/taskboard";
 import { useGT, useMessages } from "gt-react-native";
 
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
+import type { ReactNode } from "react";
 import { PhoneRow, ProgressWave } from "../../../components/phone/PhoneRow";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -53,7 +54,7 @@ export function TaskRow(props: {
   /** The thread that worked on it was deleted. */
   readonly threadGone: boolean;
   /** Changes whenever the thread at work on it has something new. */
-  readonly progress: string;
+  readonly progress: ReactNode;
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
@@ -97,7 +98,9 @@ export function TaskRow(props: {
       onPress={rowAction === "thread" ? props.onOpenThread : props.onOpenDetails}
       trailing={
         <>
-          {live.visualState === "working" ? <ProgressWave progressKey={props.progress} /> : null}
+          {live.visualState === "working"
+            ? (props.progress ?? <ProgressWave progressKey="0" />)
+            : null}
           {trailingAction === "launch" ? (
             <PhoneIconButton
               variant="tonal"

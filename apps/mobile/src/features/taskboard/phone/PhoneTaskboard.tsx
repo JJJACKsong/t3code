@@ -12,6 +12,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type Ref,
@@ -38,7 +39,10 @@ import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { Toast } from "../../../components/ui/Toast";
 import { useHardwareBack } from "../../../lib/backHandler";
 import { useNowMinuteMs } from "../../../lib/clock";
-import { useThreadShells } from "../../../state/entities";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
+import { environmentThreadShells } from "../../../state/threads";
+import { useAtomValueWhileVisible } from "../../home/home-route-visibility";
+import { ThreadProgress } from "../../home/phone/ThreadProgress";
 import { formatEnvironmentQueryError } from "../../../state/query";
 import { EnvironmentPager } from "../../home/phone/EnvironmentPager";
 import { EnvironmentStrip, type StripEnvironment } from "../../home/phone/EnvironmentStrip";
@@ -98,7 +102,10 @@ function writeScrollOffset(key: string, offset: number): void {
   }
 }
 
+const boardShells = quietThreadShellList(environmentThreadShells.threadShellsAtom);
+
 export interface PhoneTaskboardProps extends BoardVisitProps {
+  readonly visible: boolean;
   /** The user's own machines, and the one chosen among them; null for all of them. */
   readonly environments: ReadonlyArray<StripEnvironment>;
   readonly environmentId: EnvironmentId | null;
@@ -122,7 +129,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   const m = useMessages();
   const colors = usePhoneColors();
   const insets = useSafeAreaInsets();
-  const nowMs = useNowMinuteMs();
+  const nowMs = useNowMinuteMs(props.visible);
   const onFabScroll = useFabScroll();
   const paddingBottom = props.paddingBottom ?? insets.bottom + 24;
 
@@ -159,7 +166,8 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     return true;
   });
 
-  const threads = indexTaskThreads(useThreadShells());
+  const shells = useAtomValueWhileVisible(boardShells, props.visible);
+  const threads = useMemo(() => indexTaskThreads(shells), [shells]);
   const placeOf = useTaskPlace(environmentId, props.environments, threads);
   const repos = [...new Set(boards.flatMap(({ snapshot }) => snapshot?.repos ?? []))];
   const repo = repos.includes(view.repo) ? view.repo : "";
@@ -637,7 +645,9 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
                         board.kind === "direct" &&
                         heardThreads.has(board.environmentId) &&
                         !threads.has(task.currentThreadId.trim()),
-                      progress: String(thread?.source.itemCount ?? 0),
+                      progress: thread ? (
+                        <ThreadProgress visible={props.visible} thread={thread} />
+                      ) : null,
                       nowMs,
                       onMark: () => void toggle(row),
                       onOpenDetails: open,

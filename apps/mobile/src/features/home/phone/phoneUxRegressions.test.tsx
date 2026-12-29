@@ -26,6 +26,8 @@ import { usePendingWorkspaceSelection } from "../../layout/workspace/useAndroidW
 import { makeThreadShellFixture } from "../../../test-fixtures";
 
 const mocks = vi.hoisted(() => ({
+  reply: vi.fn(),
+  ask: vi.fn(),
   query: "",
   setQuery: vi.fn<(next: string) => void>(),
   originValue: "user" as "user" | "agent" | "all",
@@ -384,7 +386,10 @@ vi.mock("../../../components/phone/SheetList", () => ({
 }));
 vi.mock("../../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
 vi.mock("./AskCard", () => ({
-  AskCard: () => null,
+  AskCard: (props: unknown) => {
+    mocks.ask(props);
+    return null;
+  },
   entryName: () => "Entry",
   useWaitingLine: (name: string) => name,
   useWaitingQuestion: () => "Question",
@@ -470,7 +475,10 @@ vi.mock("../../threads/use-thread-list-shelf-preferences", () => ({
     toggleShowRoomSeats: vi.fn(),
   }),
 }));
-vi.mock("../home-route-visibility", () => ({ useHomeRouteVisible: () => true }));
+vi.mock("../home-route-visibility", () => ({
+  useHomeRouteVisible: () => true,
+  useAtomValueWhileVisible: () => [],
+}));
 vi.mock("../RecentSearchList", () => ({ RecentSearchList: () => null }));
 vi.mock("../ThreadUndoNotice", () => ({ ThreadUndoNotice: () => null }));
 vi.mock("../useThreadSearchHistory", () => ({
@@ -538,7 +546,7 @@ vi.mock("./useHomeOverview", () => ({
 }));
 vi.mock("./useHomeRequests", () => ({
   useHomeRequests: () => ({
-    requests: new Map(),
+    requests: new Map(mocks.overview.waiting.map((entry) => [entry.key, { request: null }])),
     states: new Map(),
     nods: new Map(),
     say: vi.fn(),
@@ -547,7 +555,10 @@ vi.mock("./useHomeRequests", () => ({
 vi.mock("./useHomeResults", () => ({
   useHomeResults: () => ({ leaving: new Set(), markSeen: vi.fn() }),
 }));
-vi.mock("../../../state/threads", () => ({ useThreadListOnScreen: () => {} }));
+vi.mock("../../../state/threads", () => ({
+  useThreadListOnScreen: () => {},
+  environmentThreadShells: { threadShellsAtom: {}, threadShellAtom: () => null },
+}));
 vi.mock("../../../state/workspaces", () => ({
   workspacesAtom: {},
   roomWorkspaceKey: () => "proj",
@@ -622,7 +633,13 @@ vi.mock("./QuickTaskSheet", () => ({
     );
   },
 }));
-vi.mock("./ReplySheet", () => ({ ReplySheet: () => null }));
+vi.mock("./ThreadProgress", () => ({ ThreadProgress: () => null }));
+vi.mock("./ReplySheet", () => ({
+  ReplySheet: (props: unknown) => {
+    mocks.reply(props);
+    return null;
+  },
+}));
 vi.mock("../../../components/phone/FullTextSheet", () => ({ FullTextSheet: () => null }));
 vi.mock("./quickTask", () => ({
   continueQuickTask: vi.fn((task: { flowKey: string; draftId: string | null }) => ({
@@ -1515,4 +1532,24 @@ it("forwards NowPage scroll events to both held-while-touched and FAB scroll han
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("releases a closed reply without letting a late exit clear a newer opening", async () => {
+  const entry = { ...makeRunning("question"), request: "approval" as const, sinceMs: NOW_MS };
+  mocks.overview = { ...mocks.overview, waiting: [entry], standing: "waiting" };
+  await render(<PhoneHome />);
+  const first = { entry, request: { key: "one" } };
+  const next = { ...first };
+  const open = (target: typeof first) =>
+    act(async () => mocks.ask.mock.lastCall![0].onReply(target));
+  await open(first);
+  const close = mocks.reply.mock.lastCall![0];
+  await act(async () => close.onClose());
+  expect(mocks.reply.mock.lastCall![0].target).toBe(first);
+  await open(next);
+  await act(async () => close.onClosed(first));
+  expect(mocks.reply.mock.lastCall![0].target).toBe(next);
+  await act(async () => mocks.reply.mock.lastCall![0].onClose());
+  await act(async () => mocks.reply.mock.lastCall![0].onClosed(next));
+  expect(mocks.reply.mock.lastCall![0].target).toBeNull();
 });

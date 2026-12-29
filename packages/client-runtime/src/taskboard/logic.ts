@@ -302,40 +302,57 @@ export function parseQuickEntryInput(raw: string, explicitRepo = ""): QuickEntry
   }
 }
 
+const taskProjectIndexes = new WeakMap<
+  ReadonlyArray<EnvironmentProject>,
+  ReturnType<typeof indexTaskProjects>
+>();
+
 export function resolveTargetProjectForTask(
   task: Pick<TaskboardTask, "projectId" | "repo">,
   projects: ReadonlyArray<EnvironmentProject>,
   environmentId: EnvironmentId,
 ): EnvironmentProject | null {
-  const envProjects = projects.filter((project) => project.environmentId === environmentId);
-  if (envProjects.length === 0) return null;
-
-  if (task.projectId.trim()) {
-    const byId = envProjects.find((project) => project.id === task.projectId.trim());
-    if (byId) return byId;
+  let lookup = taskProjectIndexes.get(projects);
+  if (!lookup) {
+    lookup = indexTaskProjects(projects);
+    taskProjectIndexes.set(projects, lookup);
   }
+  return lookup(task, environmentId);
+}
 
-  const repoNeedle = task.repo.trim().toLowerCase();
-  if (!repoNeedle) return null;
-
-  const byTitle = envProjects.find((project) => project.title.trim().toLowerCase() === repoNeedle);
-  if (byTitle) return byTitle;
-
-  const byBasename = envProjects.find(
-    (project) => basenameOfWorkspacePath(project.workspaceRoot).toLowerCase() === repoNeedle,
-  );
-  if (byBasename) return byBasename;
-
-  const byIdentity = envProjects.find((project) => {
+function indexTaskProjects(projects: ReadonlyArray<EnvironmentProject>) {
+  const buckets = new Map<EnvironmentId, Map<string, EnvironmentProject>>();
+  for (const project of projects) {
+    let bucket = buckets.get(project.environmentId);
+    if (!bucket) {
+      bucket = new Map();
+      buckets.set(project.environmentId, bucket);
+    }
+    const add = (key: string) => {
+      if (!bucket.has(key)) bucket.set(key, project);
+    };
+    add(`id:${project.id}`);
+    add(`title:${project.title.trim().toLowerCase()}`);
+    add(`base:${basenameOfWorkspacePath(project.workspaceRoot).toLowerCase()}`);
     const identity = project.repositoryIdentity;
-    if (!identity) return false;
-    const ownerName =
-      identity.owner && identity.name ? `${identity.owner}/${identity.name}`.toLowerCase() : null;
-    const displayName = identity.displayName?.toLowerCase();
-    const repoName = identity.name?.toLowerCase();
-    return ownerName === repoNeedle || displayName === repoNeedle || repoName === repoNeedle;
-  });
-  return byIdentity ?? null;
+    if (identity?.owner && identity.name)
+      add(`repo:${identity.owner}/${identity.name}`.toLowerCase());
+    if (identity?.displayName) add(`repo:${identity.displayName.toLowerCase()}`);
+    if (identity?.name) add(`repo:${identity.name.toLowerCase()}`);
+  }
+  return (task: Pick<TaskboardTask, "projectId" | "repo">, environmentId: EnvironmentId) => {
+    const bucket = buckets.get(environmentId);
+    if (!bucket) return null;
+    const id = task.projectId.trim();
+    const repo = task.repo.trim().toLowerCase();
+    return (
+      (id ? bucket.get(`id:${id}`) : undefined) ??
+      (repo
+        ? (bucket.get(`title:${repo}`) ?? bucket.get(`base:${repo}`) ?? bucket.get(`repo:${repo}`))
+        : undefined) ??
+      null
+    );
+  };
 }
 
 export interface TaskThreadRelaySummary {

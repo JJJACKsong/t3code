@@ -8,12 +8,14 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { WorkspaceOrder } from "@t3tools/client-runtime/workspace-conversations";
 import { useMessages } from "gt-react-native";
-import { useImperativeHandle, useMemo, useState, type Ref } from "react";
+import { useImperativeHandle, useLayoutEffect, useMemo, useState, type Ref } from "react";
 import { View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 
-import { scopedThreadKey } from "../../../lib/scopedEntities";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { ThreadPrDemandProvider } from "../../../state/thread-pr-demand";
+import { scopedProjectKey, scopedThreadKey } from "../../../lib/scopedEntities";
 import { useStableCallback } from "../../../lib/useStableCallback";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { showMoreOlderSettled } from "../../../state/olderSettledShelf";
@@ -62,13 +64,15 @@ export interface PageScroller {
   readonly toTop: () => void;
 }
 
-const sameKeys = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
-  a.length === b.length && a.every((key, index) => key === b[index]);
-const sameOrder = (a: WorkspaceOrder | null, b: WorkspaceOrder) =>
-  a !== null &&
-  sameKeys(a.rooms, b.rooms) &&
-  sameKeys(a.workspaces, b.workspaces) &&
-  sameKeys(a.conversations, b.conversations);
+function createOrderCache() {
+  let last: { key: string; order: WorkspaceOrder } | null = null;
+  return {
+    read: (key: string) => (last?.key === key ? last.order : null),
+    commit(key: string, order: WorkspaceOrder | null, syncing: boolean) {
+      if (order && (last?.key === key || !syncing)) last = { key, order };
+    },
+  };
+}
 
 export function ChatsPage(props: {
   readonly list: HomeListSource;
@@ -102,6 +106,7 @@ export function ChatsPage(props: {
     ...list,
     selectedThreadKey: null,
     isGroupFirst: true,
+    needsWorkspaceFolders: view === "workspaces",
     onlyOpenableRooms: true,
     shelvesWorking: false,
     allowsProjectFolders: false,
@@ -122,16 +127,13 @@ export function ChatsPage(props: {
     list.originFilter?.value,
     look.round,
   ].join();
-  const [kept, setKept] = useState<{
-    readonly key: string;
-    readonly order: WorkspaceOrder;
-  } | null>(null);
-  const keptOrder = kept?.key === orderKey ? kept.order : null;
+  const [kept] = useState(createOrderCache);
   const {
     items: current,
     order,
     pinnedAmong,
   } = useMemo((): PhoneChatItems => {
+    const keptOrder = kept.read(orderKey);
     const labelOf = new Map(list.environments.map((item) => [item.environmentId, item.label]));
     const unread = data.heldEnvironmentIds
       .filter((id) => environmentId === null || id === environmentId)
@@ -199,7 +201,8 @@ export function ChatsPage(props: {
     data.standaloneThreads,
     data.workspaceFolders,
     environmentId,
-    keptOrder,
+    kept,
+    orderKey,
     list.environments,
     list.searchQuery,
     m,
@@ -208,9 +211,10 @@ export function ChatsPage(props: {
     view,
     workspaces,
   ]);
-  if (order && (keptOrder || !props.syncing) && !sameOrder(keptOrder, order)) {
-    setKept({ key: orderKey, order });
-  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only committed rows seed the next build, without rebuilding the list to store its own order
+  useLayoutEffect(() => {
+    kept.commit(orderKey, order, props.syncing);
+  }, [kept, order, orderKey, props.syncing]);
   const held = useHeldWhileTouched({ listKey, items: current });
   const items = held.value.listKey === listKey ? held.value.items : current;
   const hasAnything =
@@ -218,7 +222,19 @@ export function ChatsPage(props: {
     items.length > 0 ||
     list.allThreads.some((thread) => thread.archivedAt === null) ||
     data.roomCards.length > 0 ||
-    data.workspaceFolders.length > 0;
+    (view === "workspaces"
+      ? data.workspaceFolders.length > 0
+      : list.projects.some(
+          (project) =>
+            (environmentId === null || project.environmentId === environmentId) &&
+            project.archivedAt == null &&
+            !isScratchProject(
+              project,
+              data.serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot,
+            ) &&
+            (data.scopedProjectKeys === null ||
+              data.scopedProjectKeys.has(scopedProjectKey(project.environmentId, project.id))),
+        ));
   const [noticeClearance, setNoticeClearance] = useState(0);
   const paddingBottom = Math.max(noticeClearance, props.paddingBottom);
   // A search is a list of its own, so the one it covers comes back where it was.
@@ -350,71 +366,73 @@ export function ChatsPage(props: {
     >
       <View ref={bindContainer} style={{ flex: 1 }}>
         {hasAnything ? (
-          <SwipeableScrollGateProvider
-            enabled={rows.swipeEnabled}
-            activation={rows.swipeRowActivation}
-          >
-            <GestureDetector gesture={rows.homeScrollGesture}>
-              <AnimatedLegendList
-                key={listKey}
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
-                {...rows.listProps}
-                onScrollBeginDrag={(event) => {
-                  held.scrollProps.onScrollBeginDrag();
-                  rows.listProps.onScrollBeginDrag(event);
-                }}
-                onScrollEndDrag={() => {
-                  held.scrollProps.onScrollEndDrag();
-                  rows.listProps.onScrollEndDrag();
-                }}
-                refreshControl={
-                  view === "conversations" && !searching ? (
-                    <RefreshControl
-                      refreshing={false}
-                      onRefresh={() => setLook({ ...look, round: look.round + 1 })}
-                    />
-                  ) : undefined
-                }
-                onLoad={rows.onRowsLoaded}
-                drawDistance={DRAW_DISTANCE}
-                maintainVisibleContentPosition={maintainVisibleContentPosition}
-                ListFooterComponent={
-                  view === "conversations" &&
-                  data.settledShelfExpanded &&
-                  threadListLayout.hiddenSettledCount > 0 ? (
-                    <ThreadListShowMoreRow
-                      pane="screen"
-                      hiddenCount={threadListLayout.hiddenSettledCount}
-                      {...(olderSettledShelf.loading
-                        ? { state: "loading" as const }
-                        : olderSettledFailed
-                          ? { state: "failed" as const }
-                          : {})}
-                      onPress={() =>
-                        showMoreOlderSettled(
-                          olderSettledShelf,
-                          olderSettledFailed,
-                          data.showMoreSettled,
-                        )
-                      }
-                    />
-                  ) : null
-                }
-                ListEmptyComponent={
-                  <View className="px-5">
-                    <HomeListEmpty list={list} data={data} view={view} />
-                  </View>
-                }
-                style={{ flex: 1 }}
-                initialScrollOffset={shown.offset || undefined}
-                renderScrollComponent={NativeScrollView}
-                showsVerticalScrollIndicator={false}
-                keyboardDismissMode="on-drag"
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingTop: 2, paddingBottom }}
-              />
-            </GestureDetector>
-          </SwipeableScrollGateProvider>
+          <ThreadPrDemandProvider visible={list.visible}>
+            <SwipeableScrollGateProvider
+              enabled={rows.swipeEnabled}
+              activation={rows.swipeRowActivation}
+            >
+              <GestureDetector gesture={rows.homeScrollGesture}>
+                <AnimatedLegendList
+                  key={listKey}
+                  itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                  {...rows.listProps}
+                  onScrollBeginDrag={(event) => {
+                    held.scrollProps.onScrollBeginDrag();
+                    rows.listProps.onScrollBeginDrag(event);
+                  }}
+                  onScrollEndDrag={() => {
+                    held.scrollProps.onScrollEndDrag();
+                    rows.listProps.onScrollEndDrag();
+                  }}
+                  refreshControl={
+                    view === "conversations" && !searching ? (
+                      <RefreshControl
+                        refreshing={false}
+                        onRefresh={() => setLook({ ...look, round: look.round + 1 })}
+                      />
+                    ) : undefined
+                  }
+                  onLoad={rows.onRowsLoaded}
+                  drawDistance={DRAW_DISTANCE}
+                  maintainVisibleContentPosition={maintainVisibleContentPosition}
+                  ListFooterComponent={
+                    view === "conversations" &&
+                    data.settledShelfExpanded &&
+                    threadListLayout.hiddenSettledCount > 0 ? (
+                      <ThreadListShowMoreRow
+                        pane="screen"
+                        hiddenCount={threadListLayout.hiddenSettledCount}
+                        {...(olderSettledShelf.loading
+                          ? { state: "loading" as const }
+                          : olderSettledFailed
+                            ? { state: "failed" as const }
+                            : {})}
+                        onPress={() =>
+                          showMoreOlderSettled(
+                            olderSettledShelf,
+                            olderSettledFailed,
+                            data.showMoreSettled,
+                          )
+                        }
+                      />
+                    ) : null
+                  }
+                  ListEmptyComponent={
+                    <View className="px-5">
+                      <HomeListEmpty list={list} data={data} view={view} />
+                    </View>
+                  }
+                  style={{ flex: 1 }}
+                  initialScrollOffset={shown.offset || undefined}
+                  renderScrollComponent={NativeScrollView}
+                  showsVerticalScrollIndicator={false}
+                  keyboardDismissMode="on-drag"
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ paddingTop: 2, paddingBottom }}
+                />
+              </GestureDetector>
+            </SwipeableScrollGateProvider>
+          </ThreadPrDemandProvider>
         ) : (
           <View
             className="flex-1 items-center justify-center px-8"

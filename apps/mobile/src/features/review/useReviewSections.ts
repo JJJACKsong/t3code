@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useContext, useMemo } from "react";
+import { useContext, useLayoutEffect, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -20,7 +20,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { lastReviewGitSectionsAtom, reviewEnvironment } from "../../state/review";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
-import { lastReviewTurnDiffsAtom } from "../../state/reviewTurnDiffs";
+import { lastReviewTurnDiffsAtom, watchReviewSection } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
 import { environmentThreadDetails } from "../../state/threads";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -188,6 +188,30 @@ export function useReviewSections(input: {
   });
   const selectedSection =
     reviewSections.find((section) => section.id === selectedSectionId) ?? null;
+
+  const selectedKind = selectedSection?.kind;
+  const selectedTurn = selectedCheckpoint?.checkpointTurnCount;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- protect only the section the mounted review actually displays
+  useLayoutEffect(() => {
+    if (!enabled || !environmentId) return;
+    if (selectedKind === "turn" && threadId && selectedTurn !== undefined) {
+      return watchReviewSection(atomRegistry, environmentId, { threadId, turn: selectedTurn });
+    }
+    if (selectedThreadCwd && (selectedKind === "working-tree" || selectedKind === "branch-range")) {
+      return watchReviewSection(atomRegistry, environmentId, {
+        cwd: selectedThreadCwd,
+        kind: selectedKind,
+      });
+    }
+  }, [
+    atomRegistry,
+    enabled,
+    environmentId,
+    threadId,
+    selectedTurn,
+    selectedThreadCwd,
+    selectedKind,
+  ]);
 
   const selectedGitPreview =
     selectedSection?.kind === "working-tree"

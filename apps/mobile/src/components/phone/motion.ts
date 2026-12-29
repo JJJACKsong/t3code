@@ -22,15 +22,15 @@ export const RESIZE = transition(FAST_SPRING);
 const APPEAR = FadeIn.duration(160);
 
 /** How a block appears: its own way or a short fade, and at once when the system asks for less motion. */
-export function useEntering(entering?: EntryExitAnimationFunction) {
+export function useEntering(entering?: false | EntryExitAnimationFunction) {
   return usePhoneMotion(entering).entering;
 }
 
-export function usePhoneMotion(entering?: EntryExitAnimationFunction) {
+export function usePhoneMotion(entering?: false | EntryExitAnimationFunction) {
   const reduceMotion = useReduceMotionEnabled();
   return {
     reduceMotion,
-    entering: reduceMotion ? undefined : (entering ?? APPEAR),
+    entering: reduceMotion || entering === false ? undefined : (entering ?? APPEAR),
     reflow: reduceMotion ? undefined : REFLOW,
     collapse: reduceMotion ? undefined : collapse,
   };

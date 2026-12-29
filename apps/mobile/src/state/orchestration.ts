@@ -6,5 +6,6 @@ import { recordReviewTurnDiffAnswer } from "./reviewTurnDiffs";
 
 export const orchestrationEnvironment = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
+  diffIdleTtlMs: 0,
   onCheckpointDiffAnswer: recordReviewTurnDiffAnswer,
 });

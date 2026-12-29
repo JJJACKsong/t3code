@@ -13,6 +13,7 @@ import {
   homeRequestsWith,
   openThreadStatus,
   projectHomeOverview,
+  homeAttentionEnvironmentIds,
   type HomeEnvironmentLink,
 } from "./home-overview.ts";
 import { createRequestGate } from "./request-gate.ts";
@@ -98,7 +99,7 @@ function overview(
     readonly environmentId?: EnvironmentId | null;
   } = {},
 ) {
-  return projectHomeOverview({
+  const input: Parameters<typeof projectHomeOverview>[0] = {
     threads,
     rooms: options.rooms ?? [],
     environments: [
@@ -107,7 +108,10 @@ function overview(
     ],
     environmentId: options.environmentId ?? null,
     now: NOW,
-  });
+  };
+  const result = projectHomeOverview(input);
+  expect(homeAttentionEnvironmentIds(input)).toEqual(result.attentionEnvironmentIds);
+  return result;
 }
 
 const ids = (entries: ReadonlyArray<{ readonly threadId: ThreadId }>) =>
