@@ -37,6 +37,7 @@ const options = {
     "PullRequestReviewers",
     "Settings",
     "SettingsAppearance",
+    "SettingsArchive",
     "GitOverview",
   ],
   routeParamList: {},
@@ -229,6 +230,22 @@ it("opens the room from Home for what a member runs or finished, not the member'
   }
   const alone = select(start, homeEntryDetail({ ...entry, room: null, startedMs: null }));
   expect(alone.routes[1]).toMatchObject(threadB);
+});
+
+it("reuses the room on top for repeated pushes unless native Back is popping it", () => {
+  const archive = push(home(), "SettingsArchive");
+  const params = { environmentId: "env", roomId: "r" };
+  const room = push(archive, "RoomChat", params);
+  const repeated = push(room, "RoomChat", params);
+  expect(repeated).toBe(room);
+  expect(apply(repeated, StackActions.pop()).routes).toEqual(archive.routes);
+
+  setNativelyPoppingWorkspaceRoute(room.routes[room.index]?.key ?? null);
+  try {
+    expect(push(room, "RoomChat", params).index).toBe(room.index + 1);
+  } finally {
+    setNativelyPoppingWorkspaceRoute(null);
+  }
 });
 
 it("keeps the source thread on Back and reuses its room across repeated member visits", () => {

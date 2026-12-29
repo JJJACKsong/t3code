@@ -110,7 +110,10 @@ function pushOntoShownDetail(
   if (action.type !== "PUSH") return undefined;
   const { name, params } = action.payload as { readonly name: string; readonly params?: object };
   if (name === "RoomChat") {
-    if (!workspaceDetailIsBelow(state, { name, params } as WorkspaceDetail)) return undefined;
+    const detail = { name, params } as WorkspaceDetail;
+    const top = state.routes[state.index];
+    if (top && top.key !== nativelyPoppingRoute && showsDetail(top, detail)) return state;
+    if (!workspaceDetailIsBelow(state, detail)) return undefined;
     const index = state.index - 1;
     return { ...state, index, routes: state.routes.slice(0, index + 1) };
   }
