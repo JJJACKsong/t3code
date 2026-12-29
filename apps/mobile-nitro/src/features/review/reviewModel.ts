@@ -593,7 +593,7 @@ export function reviewTurnDiffsBySectionId(
 }
 
 export function buildReviewSectionItems(input: {
-  readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
+  readonly readyCheckpoints: ReadonlyArray<ThreadCheckpointSummary>;
   readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
   readonly turnDiffById: Readonly<Record<string, string | undefined>>;
   readonly gitSectionStates: Readonly<Record<ReviewGitSectionKind, "loading" | "failed" | null>>;
@@ -602,25 +602,23 @@ export function buildReviewSectionItems(input: {
   readonly resolve?: MessageResolver;
 }): ReadonlyArray<ReviewSectionItem> {
   const resolve = input.resolve ?? m;
-  const turnItems = getReadyReviewCheckpoints(input.checkpoints).map<ReviewSectionItem>(
-    (checkpoint) => {
-      const id = getReviewSectionIdForCheckpoint(checkpoint);
-      const repositoryGroups = checkpointRepositoryGroups(checkpoint, input.rootName ?? "Project");
-      const unlistedRepositories = (checkpoint.repositories ?? []).flatMap((repository) =>
-        repository.baselineMissing ? [repository.name] : [],
-      );
-      return {
-        id,
-        kind: "turn",
-        title: checkpointTitle(checkpoint, resolve),
-        subtitle: checkpointSubtitle(checkpoint, resolve),
-        diff: input.turnDiffById[id] ?? null,
-        isLoading: false,
-        ...(repositoryGroups.length === 0 ? {} : { repositoryGroups }),
-        ...(unlistedRepositories.length === 0 ? {} : { unlistedRepositories }),
-      };
-    },
-  );
+  const turnItems = input.readyCheckpoints.map<ReviewSectionItem>((checkpoint) => {
+    const id = getReviewSectionIdForCheckpoint(checkpoint);
+    const repositoryGroups = checkpointRepositoryGroups(checkpoint, input.rootName ?? "Project");
+    const unlistedRepositories = (checkpoint.repositories ?? []).flatMap((repository) =>
+      repository.baselineMissing ? [repository.name] : [],
+    );
+    return {
+      id,
+      kind: "turn",
+      title: checkpointTitle(checkpoint, resolve),
+      subtitle: checkpointSubtitle(checkpoint, resolve),
+      diff: input.turnDiffById[id] ?? null,
+      isLoading: false,
+      ...(repositoryGroups.length === 0 ? {} : { repositoryGroups }),
+      ...(unlistedRepositories.length === 0 ? {} : { unlistedRepositories }),
+    };
+  });
 
   const gitItems = GIT_SECTION_KINDS.flatMap<ReviewSectionItem>((kind) => {
     const section = input.gitSections.find(

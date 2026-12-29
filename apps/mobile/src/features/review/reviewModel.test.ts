@@ -279,7 +279,7 @@ describe("buildReviewSectionItems", () => {
       gitSectionStates: Parameters<typeof buildReviewSectionItems>[0]["gitSectionStates"],
     ) =>
       buildReviewSectionItems({
-        checkpoints: [],
+        readyCheckpoints: [],
         gitSections,
         turnDiffById: {},
         gitSectionStates,

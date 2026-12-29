@@ -37,6 +37,7 @@ import {
   type RequestAvailability,
   type RequestGateState,
 } from "./request-gate.ts";
+import * as Equal from "effect/Equal";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./state/threadSort.ts";
 import { resolveThreadListRowStatus } from "./state/threadStatus.ts";
@@ -1623,6 +1624,34 @@ const checkLabels = {
   pending: msg("Checks pending"),
 };
 
+function isRoomLinkSource(
+  item: RoomTimelineItem,
+): item is RoomTimelineBubbleItem & { sourceThreadId: ThreadId } {
+  return (
+    item.type === "member_bubble" &&
+    !!item.sourceThreadId &&
+    !item.isWorkflow &&
+    (item.text.trim().length > 0 || item.artifactRefs.length > 0)
+  );
+}
+
+export function roomLinkThreadIds(items: readonly RoomTimelineItem[]) {
+  const ids = new Set<ThreadId>();
+  for (const item of items) {
+    if (isRoomLinkSource(item)) ids.add(item.sourceThreadId);
+  }
+  return [...ids];
+}
+
+export function createRoomLinkCardsSelector() {
+  let previous = new Map<number, RoomLinkCard[]>();
+  return (...args: Parameters<typeof roomLinkCards>) => {
+    const next = roomLinkCards(...args);
+    if (!Equal.equals(previous, next)) previous = next;
+    return previous;
+  };
+}
+
 export function roomLinkCards(
   host: EnvironmentId,
   items: readonly RoomTimelineItem[],
@@ -1638,8 +1667,7 @@ export function roomLinkCards(
   const bySeat = new Map(seats.map((seat) => [seat.seatId, seat]));
   const latest = new Map<string, Map<EnvironmentId, number>>();
   for (const item of items) {
-    if (item.type !== "member_bubble" || !item.sourceThreadId || item.isWorkflow) continue;
-    if (!item.text.trim() && !item.artifactRefs.length) continue;
+    if (!isRoomLinkSource(item)) continue;
     const id = item.sourceThreadId;
     const seat = item.fromSeatId ? bySeat.get(item.fromSeatId) : undefined;
     const env =

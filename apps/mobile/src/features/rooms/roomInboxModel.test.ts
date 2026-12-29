@@ -2,7 +2,8 @@ import { roomAttachmentFailure } from "@t3tools/client-runtime/room-inbox";
 import { msg as roomMsg } from "gt-react-native";
 import {
   projectRoomTimeline,
-  roomLinkCards,
+  createRoomLinkCardsSelector,
+  roomLinkThreadIds,
   roomEntryTarget,
   roomRequestSeat,
 } from "@t3tools/client-runtime/room-inbox";
@@ -312,7 +313,13 @@ it("routes remote member cards to the host board and the exact remote PR", () =>
   };
   const remote = { id, environmentId: ENV_REMOTE, projectId: PROJ_A, pullRequests: [link] };
   const local = { ...remote, environmentId: ENV_LOCAL, pullRequests: [{ ...link, number: 4 }] };
+  expect(roomLinkThreadIds(items)).toEqual([id]);
+  const roomLinkCards = createRoomLinkCardsSelector();
   const cards = roomLinkCards(ENV_LOCAL, items, [author], [remote], [task], String);
+  const unrelated = { ...local, id: ThreadId.make("unrelated") };
+  expect(
+    roomLinkCards(ENV_LOCAL, items, [author], [remote, unrelated], [{ ...task }], String),
+  ).toBe(cards);
   expect([...cards.keys()]).toEqual([2]);
   expect(cards.get(2)?.map((c) => c.target)).toEqual([
     { environmentId: ENV_LOCAL, taskId: 1 },

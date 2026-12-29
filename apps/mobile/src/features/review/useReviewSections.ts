@@ -10,7 +10,6 @@ import * as Atom from "effect/reactivity/Atom";
 import { useContext, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
 
-import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ReviewDiffPreviewSource } from "@t3tools/contracts/review";
 
@@ -23,7 +22,7 @@ import { lastReviewGitSectionsAtom, reviewEnvironment } from "../../state/review
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
 import { lastReviewTurnDiffsAtom } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
-import { useSelectedThreadProjection } from "../../state/use-thread-detail";
+import { environmentThreadDetails } from "../../state/threads";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { vcsEnvironment } from "../../state/vcs";
@@ -39,6 +38,7 @@ import {
 } from "./reviewModel";
 import { setReviewSelectedSectionId, type ReviewCacheForThread } from "./reviewState";
 
+const NO_CHECKPOINTS_ATOM = Atom.make<readonly never[]>([]);
 const NO_GIT_SECTIONS_ATOM = Atom.make<ReadonlyArray<ReviewDiffPreviewSource>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:review:git-sections:null"),
@@ -76,7 +76,11 @@ export function useReviewSections(input: {
     messages,
   );
   const { canReadFiles } = fileAccess;
-  const selectedThread = useSelectedThreadProjection();
+  const checkpoints = useAtomValue(
+    environmentId !== undefined && threadId !== undefined
+      ? environmentThreadDetails.checkpointSummariesAtom({ environmentId, threadId })
+      : NO_CHECKPOINTS_ATOM,
+  );
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const { selectedThreadProject } = useThreadSelection();
   const atomRegistry = useContext(RegistryContext);
@@ -126,16 +130,14 @@ export function useReviewSections(input: {
       : NO_TURN_DIFFS_ATOM,
   );
 
-  const readyCheckpoints = getReadyReviewCheckpoints(
-    selectedThread === null ? [] : deriveThreadCheckpointSummaries(selectedThread.projection),
-  );
+  const readyCheckpoints = useMemo(() => getReadyReviewCheckpoints(checkpoints), [checkpoints]);
   const checkpointBySectionId = new Map(
     readyCheckpoints.map((checkpoint) => [getReviewSectionIdForCheckpoint(checkpoint), checkpoint]),
   );
   // Turns show their last answered diff; the active turn's live query below overrides it.
   // Section ids and the selection do not depend on the live query, so they are resolved first.
   const cachedSections = buildReviewSectionItems({
-    checkpoints: readyCheckpoints,
+    readyCheckpoints,
     gitSections: canReadFiles || fileAccess.isPending ? gitSections : [],
     turnDiffById: reviewTurnDiffsBySectionId(readyCheckpoints, lastTurnDiffs),
     gitSectionStates: {

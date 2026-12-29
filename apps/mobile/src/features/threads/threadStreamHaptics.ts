@@ -1,5 +1,5 @@
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -16,9 +16,9 @@ export interface StreamingMessageMark {
 const STREAM_HAPTIC_THROTTLE_MS = 320;
 
 function latestStreamingAssistantMessage(
-  thread: EnvironmentThread | null,
+  messages: readonly OrchestrationV2ConversationMessage[] | null,
 ): StreamingMessageMark | null {
-  const messages = thread?.projection.messages ?? [];
+  if (!messages) return null;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.role === "assistant" && message.streaming) {
@@ -33,13 +33,11 @@ function latestStreamingAssistantMessage(
  * throttle window, so a fast stream reads as texture rather than a buzz.
  */
 export function shouldTickStreamHaptic(input: {
-  readonly enabled: boolean;
   readonly previous: StreamingMessageMark | null;
   readonly latest: StreamingMessageMark | null;
   readonly lastTickAt: number;
   readonly now: number;
 }): boolean {
-  if (!input.enabled) return false;
   const { previous, latest } = input;
   if (latest === null) return false;
   if (previous?.id !== latest.id) return true;
@@ -47,40 +45,29 @@ export function shouldTickStreamHaptic(input: {
   return input.now - input.lastTickAt >= STREAM_HAPTIC_THROTTLE_MS;
 }
 
+const streamHapticsEnabled = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences) && preferences.value.streamingHapticsEnabled === true;
+});
+
 const streamHapticsFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) => {
-    // The first snapshot only seeds the mark: opening a thread mid-stream is silent.
-    let seeded = false;
-    let previous: StreamingMessageMark | null = null;
+    if (!get(streamHapticsEnabled)) return;
+    const messages = environmentThreadDetails.messagesAtom(ref);
+    // Opening or enabling mid-stream only seeds the mark.
+    let previous = latestStreamingAssistantMessage(get.once(messages));
     let lastTickAt = 0;
-    // Opt-in: stay silent until saved preferences load and streaming haptics are enabled.
-    let enabled = false;
-    get.subscribe(
-      mobilePreferencesAtom,
-      (preferences) => {
-        enabled =
-          AsyncResult.isSuccess(preferences) && preferences.value.streamingHapticsEnabled === true;
-      },
-      { immediate: true },
-    );
-    // `subscribe`, not `get`: a rebuild per streaming tick would reset the mark.
-    get.subscribe(
-      environmentThreadDetails.threadAtom(ref),
-      (thread) => {
-        const latest = latestStreamingAssistantMessage(thread);
-        const now = Date.now();
-        const tick =
-          seeded && shouldTickStreamHaptic({ enabled, previous, latest, lastTickAt, now });
-        seeded = true;
-        previous = latest;
-        if (!tick) return;
-        lastTickAt = now;
-        void Haptics.selectionAsync();
-      },
-      { immediate: true },
-    );
-  }).pipe(Atom.withLabel(`thread-stream-haptics:${key}`));
+    get.subscribe(messages, (next) => {
+      const latest = latestStreamingAssistantMessage(next);
+      const now = Date.now();
+      const tick = shouldTickStreamHaptic({ previous, latest, lastTickAt, now });
+      previous = latest;
+      if (!tick) return;
+      lastTickAt = now;
+      void Haptics.selectionAsync();
+    });
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`thread-stream-haptics:${key}`));
 });
 
 // A thread without server detail (a draft) has no reply to stream.

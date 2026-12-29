@@ -602,13 +602,18 @@ describe("derived thread state through a streamed message", () => {
     const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
     const queue = details.queueWorkflowAtom(ref);
     const checkpoints = details.checkpointSummariesAtom(ref);
+    const worktree = details.worktreePathAtom(ref);
     const registry = AtomRegistry.make();
     registry.mount(queue);
     registry.mount(checkpoints);
+    let inspectorChanges = 0;
+    registry.subscribe(worktree, () => inspectorChanges++);
+    registry.subscribe(checkpoints, () => inspectorChanges++);
     let projection = initial;
     return {
       queue: () => registry.get(queue),
       checkpoints: () => registry.get(checkpoints),
+      inspectorChanges: () => inspectorChanges,
       apply: (event: Parameters<typeof applyOrchestrationV2ProjectionEvent>[1]) => {
         projection = applyOrchestrationV2ProjectionEvent(projection, event)!;
         registry.set(
@@ -645,6 +650,7 @@ describe("derived thread state through a streamed message", () => {
     thread.apply(messageUpdated({ ...streamed, text: "Hello", updatedAt: later }));
     thread.apply(messageUpdated({ ...streamed, text: "Hello there", updatedAt: later }));
     expect(thread.checkpoints()).toBe(first);
+    expect(thread.inspectorChanges()).toBe(0);
 
     const followUp = { ...streamed, id: MessageId.make("message-follow-up"), text: "Done" };
     thread.apply(messageUpdated(followUp));

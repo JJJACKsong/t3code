@@ -10,7 +10,8 @@ import {
   prependRoomPage,
   ROOM_HISTORY_PAGE_SIZE,
   ROOM_READ_DELAY_MS,
-  roomLinkCards,
+  createRoomLinkCardsSelector,
+  roomLinkThreadIds,
   roomDayBreaks,
   roomHistoryView,
   roomRequestKey,
@@ -50,7 +51,8 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSnapshot } from "@t3tools/contracts/room";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useThreadShells } from "../../state/entities";
+import { readThreadShell } from "../../state/entities";
+import { environmentThreadShells } from "../../state/threads";
 import { taskboardEnvironment } from "../../state/taskboard";
 import { useGT, useMessages } from "gt-react-native";
 import {
@@ -248,8 +250,11 @@ function Timeline(
   const time = useMessageTimeFormatter();
   const now = useNowMinuteMs(foreground);
   const board = useAtomValue(taskboardEnvironment.snapshot(host));
-  const threads = useThreadShells();
-  const linkCards = roomLinkCards(
+  const threads = useAtomValue(
+    environmentThreadShells.roomLinkThreadsAtom(roomLinkThreadIds(view.items)),
+  );
+  const [selectCards] = useState(createRoomLinkCardsSelector);
+  const linkCards = selectCards(
     host,
     view.items,
     detail.seats,
@@ -274,9 +279,8 @@ function Timeline(
   const [shownRequests, setShownRequests] = useState<ReadonlyArray<string>>([]);
   const requests = phone
     ? roomRequestsInOrder(detail.pendingRequests, shownRequests, (request) => {
-        const thread = threads.find(
-          (item) => item.id === request.threadId && item.environmentId === request.environmentId,
-        );
+        // Only new requests need a timestamp. Once shown, they keep their place.
+        const thread = readThreadShell(request);
         return thread?.source.pendingRuntimeRequest ? waitingSinceMs(thread) : null;
       })
     : detail.pendingRequests;

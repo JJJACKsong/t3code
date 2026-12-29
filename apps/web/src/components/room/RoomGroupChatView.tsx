@@ -33,7 +33,8 @@ import {
   canMarkRoomRead,
   ROOM_READ_DELAY_MS,
   roomDayBreaks,
-  roomLinkCards,
+  createRoomLinkCardsSelector,
+  roomLinkThreadIds,
   type RoomLinkCard,
   roomReplyFor,
   type RoomReply,
@@ -486,8 +487,11 @@ function RoomConversation(props: RoomGroupChatProps) {
     return reply ? { ...item, text: reply } : item;
   });
   const board = useAtomValue(taskboardEnvironment.snapshot(environmentId));
-  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
-  const cards = roomLinkCards(
+  const shells = useAtomValue(
+    environmentThreadShells.roomLinkThreadsAtom(roomLinkThreadIds(history.items)),
+  );
+  const [selectCards] = useState(createRoomLinkCardsSelector);
+  const cards = selectCards(
     environmentId,
     history.items,
     detail.seats,

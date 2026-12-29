@@ -1055,6 +1055,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.withLabel(`environment-thread-turn-subagents:${key}`),
     );
   });
+  const messagesAtomFamily = stateFamily(
+    "environment-thread-messages",
+    () => (state) => Option.getOrNull(state.data)?.messages ?? null,
+  );
   const checkpointSummariesAtomFamily = structureFamily(
     "environment-thread-checkpoint-summaries",
     makeCheckpointSummariesSelector,
@@ -1135,6 +1139,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
     subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
     turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),
+    messagesAtom: (ref: ScopedThreadRef) => messagesAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),

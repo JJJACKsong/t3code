@@ -127,7 +127,7 @@ it("opens the room task and the remote PR from the latest member message", async
     title: "Fix file previews on narrow screens",
   };
   using _threads = vi
-    .spyOn(environmentThreadShells.threadShellsAtom, "read")
+    .spyOn(environmentThreadShells.roomLinkThreadsAtom([threadId]), "read")
     .mockReturnValue([
       { id: threadId, environmentId: remote, projectId: "editor", pullRequests: [link] },
     ] as never);
