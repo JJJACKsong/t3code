@@ -43,6 +43,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -135,6 +136,10 @@ it.effect(
       };
       let pending = true;
       let project = REPO_B;
+      const lookup = yield* Deferred.make<void>();
+      const proceed = yield* Deferred.make<void>();
+      let blockLookup = false;
+      const sent: ThreadId[] = [];
       const records = (id: ThreadId) =>
         Effect.succeed({
           thread: {
@@ -152,26 +157,60 @@ it.effect(
           runtimeRequests: pending && id === next ? [{ status: "pending" }] : [],
           subagents: id === source ? [child] : [],
         });
-      const events = yield* PubSub.unbounded<unknown>();
+      const events = yield* Queue.unbounded<unknown>();
+      // Wait for the durable observer checkpoint, including asynchronous SQLite reads.
+      const questionSeen = yield* Deferred.make<void>();
+      const resultSeen = yield* Deferred.make<void>();
       const layer = RoomService.layer.pipe(
         Layer.provideMerge(
           Layer.mergeAll(
-            Layer.succeed(RoomStore, store),
+            Layer.succeed(RoomStore, {
+              ...store,
+              setObserverSequence: (sequence) =>
+                store
+                  .setObserverSequence(sequence)
+                  .pipe(
+                    Effect.tap(() =>
+                      sequence === 3
+                        ? Deferred.succeed(questionSeen, undefined)
+                        : sequence === 5
+                          ? Deferred.succeed(resultSeen, undefined)
+                          : Effect.void,
+                    ),
+                  ),
+            }),
             BoardService.layer.pipe(Layer.provide(BoardStore.layerFromPath(path))),
             Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
               getEnvironmentId: Effect.succeed(ENV_ID),
             } as never),
             Layer.succeed(ThreadManagement.ThreadManagementService, {
               getThreadRecords: records,
+              sendToThread: ({ threadId }: { threadId: ThreadId }) =>
+                Effect.sync(() => {
+                  sent.push(threadId);
+                  return { delivery: "started" };
+                }),
             } as never),
             Layer.succeed(ProjectService.ProjectService, {
-              getById: () => Effect.succeedSome({ id: REPO_A, title: "Host", workspaceRoot: dir }),
+              getById: () =>
+                Effect.gen(function* () {
+                  if (blockLookup) {
+                    blockLookup = false;
+                    yield* Deferred.succeed(lookup, undefined);
+                    yield* Deferred.await(proceed);
+                  }
+                  return yield* Effect.succeedSome({
+                    id: REPO_A,
+                    title: "Host",
+                    workspaceRoot: dir,
+                  });
+                }),
             } as never),
             Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
             Layer.succeed(ThreadLaunchService, {} as never),
             Layer.succeed(EventSink.EventSinkV2, {
               latestSequence: () => Effect.succeed(1),
-              stream: () => Stream.fromPubSub(events),
+              stream: () => Stream.fromQueue(events),
             } as never),
             Layer.succeed(SecureRandom.SecureRandom, {
               uuidV4: () => Effect.succeed("director-test"),
@@ -217,7 +256,16 @@ it.effect(
         expect((yield* board.get({ id: 1 })).task.currentThreadId).toBe(source);
         expect((yield* store.getRoom(room.id))?.leadThreadId).toBe(source);
         db.exec("DROP TRIGGER fail_transfer");
+        // A direct message can pass its first check, then wait for workspace lookup.
+        blockLookup = true;
+        const stale = yield* service
+          .sendSeat({ roomId: room.id, seatId: room.leadSeatId, text: "stale" })
+          .pipe(Effect.exit, Effect.forkChild);
+        yield* Deferred.await(lookup);
         const moved = yield* service.updateSeat(request);
+        yield* Deferred.succeed(proceed, undefined);
+        expect(Exit.isFailure(yield* Fiber.join(stale))).toBe(true);
+        expect(sent).toEqual([]);
         expect(moved.room).toMatchObject({
           id: room.id,
           leadThreadId: next,
@@ -260,15 +308,31 @@ it.effect(
         );
         expect((yield* projected.get({ id: 1 })).remoteWork).toHaveLength(1);
         yield* service.startObserver();
-        yield* TestClock.adjust("1 millis");
+
+        const waiting = { ...child, remoteChild: { ...child.remoteChild, waitingForInput: true } };
+        for (const sequence of [2, 3]) {
+          yield* Queue.offer(events, {
+            sequence,
+            event: { type: "subagent.updated", threadId: source, payload: waiting },
+          });
+        }
+        yield* Deferred.await(questionSeen);
+        const questions = db
+          .prepare(
+            "SELECT visibility,text FROM project_room_entries WHERE id LIKE 'director-question:%'",
+          )
+          .all();
+        expect(questions).toHaveLength(1);
+        expect(questions[0]?.visibility).toBe("private");
+        expect(questions[0]?.text).toContain("child:1");
         child.status = "completed";
         child.result = "PRIVATE_RESULT";
-        for (const sequence of [2, 3])
-          yield* PubSub.publish(events, {
+        for (const sequence of [4, 5])
+          yield* Queue.offer(events, {
             sequence,
             event: { type: "subagent.updated", threadId: source, payload: child },
           });
-        yield* TestClock.adjust("10 millis");
+        yield* Deferred.await(resultSeen);
         expect((yield* projected.get({ id: 1 })).remoteWork?.[0]?.summary).toBe("PRIVATE_RESULT");
         const entries = db
           .prepare("SELECT text FROM project_room_entries WHERE id LIKE 'director-result:%'")
@@ -904,6 +968,53 @@ it.effect("enforces one active room per thread in DB and blocks conflicting rest
       );
       expect(Exit.isFailure(dupCreate)).toBe(true);
 
+      // A former Director remains reserved while its room can receive old results.
+      yield* store.transferDirector({
+        roomId: r1.room.id,
+        seatId: r1.lead.seatId,
+        environmentId: ENV_ID,
+        expectedThreadId: sharedThread,
+        expectedDirectoryVersion: r1.room.directoryVersion,
+        threadId: ThreadId.make("thread:new-lead"),
+        title: "Successor",
+        joinedEventSequence: 1,
+        now: NOW,
+      });
+      const former = {
+        handle: RoomHandle.make("former"),
+        name: "Former",
+        responsibility: "",
+        environmentId: ENV_ID,
+        threadId: sharedThread,
+        letCook: false,
+      };
+      expect(
+        (yield* Effect.flip(
+          store.createRoomWithLead({
+            projectId: REPO_A,
+            title: "Invalid",
+            whiteboard: "",
+            rules: "",
+            wakePolicy: "bench_only",
+            hopBudgetPerHumanTurn: 2,
+            leadSeat: former,
+            now: NOW,
+          }),
+        )).code,
+      ).toBe("conflict");
+      expect(
+        (yield* Effect.flip(
+          store.addSeat({
+            ...former,
+            roomId: r1.room.id,
+            role: "seat",
+            targetProjectId: REPO_A,
+            workspaceMode: "local",
+            lastSeenSeq: 0,
+            now: NOW,
+          }),
+        )).code,
+      ).toBe("conflict");
       // Archiving Room 1 frees the thread for Room 2.
       yield* store.updateRoom({ roomId: r1.room.id, archivedAt: NOW, now: NOW });
       const r2 = yield* store.createRoomWithLead({

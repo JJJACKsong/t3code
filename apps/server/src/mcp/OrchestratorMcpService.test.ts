@@ -3533,6 +3533,16 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 .pipe(Effect.provide(inherited))).status,
               "cancel_requested",
             );
+            const settled = Layer.succeed(Rooms.RoomService, {
+              inheritedRemoteTask: () =>
+                Effect.succeed({ ...task, status: "completed", result: "prior result" }),
+            } as never);
+            assert.equal(
+              (yield* service
+                .cancelTask(successor, { taskId: task!.id })
+                .pipe(Effect.provide(settled))).status,
+              "completed",
+            );
           }
           // Local and linked tasks both report the options they were launched with.
           assert.deepEqual((yield* service.taskStatus(scope, task!.id)).options, options);

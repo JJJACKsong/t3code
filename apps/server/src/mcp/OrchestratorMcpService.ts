@@ -3686,6 +3686,18 @@ const make = Effect.gen(function* () {
         if (remoteTask === undefined) {
           const inherited = yield* inheritedRemoteTask(scope, input.taskId);
           if (!inherited) return yield* taskNotFound(scope, input.taskId);
+          // A completed inherited task may share its peer thread with subsequent work.
+          // Do not send a thread-wide stop for an already settled delegation.
+          if (inherited.result !== null)
+            return {
+              taskId: input.taskId,
+              status:
+                inherited.status === "failed" ||
+                inherited.status === "cancelled" ||
+                inherited.status === "interrupted"
+                  ? inherited.status
+                  : ("completed" as const),
+            };
           return yield* remoteDelegation.cancel(scope, inherited, input);
         }
         return yield* remoteDelegation.cancel(scope, remoteTask, input);

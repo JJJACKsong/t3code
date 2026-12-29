@@ -1440,6 +1440,24 @@ export function makeRoomStoreFromDatabase(
     return row ? mapSeat(row) : null;
   };
 
+  // The MCP guard reserves retired Directors until their room is archived. Enforce
+  // the same boundary on new seats and on restore so a new lead never starts locked out.
+  const threadReservations = `SELECT room_id,environment_id,thread_id FROM project_room_seats
+      UNION ALL SELECT room_id,environment_id,thread_id FROM project_room_director_history`;
+  const assertNotRetired = (env: EnvironmentId, thread: ThreadId) => {
+    if (
+      db
+        .prepare(`SELECT 1 FROM project_room_director_history h JOIN project_rooms r ON r.id=h.room_id
+      WHERE h.environment_id=? AND h.thread_id=? AND r.archived_at IS NULL LIMIT 1`)
+        .get(env, thread)
+    ) {
+      throw new ProjectRoomError({
+        code: "conflict",
+        message: "Thread is a former Director of an active room.",
+      });
+    }
+  };
+
   const bumpDirectoryVersion = (roomId: RoomId, now: IsoDateTime): number => {
     const row = db
       .prepare(
@@ -1461,9 +1479,9 @@ export function makeRoomStoreFromDatabase(
         try {
           const activeExisting = db
             .prepare(
-              `SELECT r.title FROM project_room_seats s
+              `SELECT r.title FROM (${threadReservations}) s
                JOIN project_rooms r ON r.id = s.room_id
-               WHERE s.environment_id = ? AND s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+               WHERE s.environment_id = ? AND s.thread_id = ? AND r.archived_at IS NULL
                LIMIT 1`,
             )
             .get(input.leadSeat.environmentId, input.leadSeat.threadId) as
@@ -1663,6 +1681,7 @@ export function makeRoomStoreFromDatabase(
 
     upsertRemoteBinding: (input) =>
       runSync("upsertRemoteBinding", () => {
+        if (input.isActive !== false) assertNotRetired(input.environmentId, input.threadId);
         db.prepare(
           `INSERT INTO project_room_remote_bindings (
              environment_id, thread_id, owner_environment_id, room_id, seat_id,
@@ -1699,6 +1718,7 @@ export function makeRoomStoreFromDatabase(
 
     setRemoteBindingActive: (input) =>
       runSync("setRemoteBindingActive", () => {
+        if (input.isActive) assertNotRetired(input.environmentId, input.threadId);
         const result = db
           .prepare(
             "UPDATE project_room_remote_bindings SET is_active = ?, updated_at = ? WHERE environment_id = ? AND thread_id = ?",
@@ -1757,9 +1777,9 @@ export function makeRoomStoreFromDatabase(
           }
           const activeExisting = db
             .prepare(
-              `SELECT r.title FROM project_room_seats s
+              `SELECT r.title FROM (${threadReservations}) s
                JOIN project_rooms r ON r.id = s.room_id
-               WHERE s.environment_id = ? AND s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+               WHERE s.environment_id = ? AND s.thread_id = ? AND r.archived_at IS NULL
                LIMIT 1`,
             )
             .get(input.environmentId, input.threadId) as { readonly title: string } | undefined;
@@ -2091,13 +2111,17 @@ export function makeRoomStoreFromDatabase(
           if (input.archivedAt === null && existing.archivedAt !== null) {
             const conflicts = db
               .prepare(
-                `SELECT s.environment_id, s.thread_id, r.title FROM project_room_seats mine
-                 JOIN project_room_seats s ON s.environment_id = mine.environment_id AND s.thread_id = mine.thread_id AND s.room_id != mine.room_id
+                `WITH reservations AS (${threadReservations})
+                 SELECT s.environment_id, s.thread_id, r.title FROM reservations mine
+                 JOIN reservations s ON s.environment_id = mine.environment_id AND s.thread_id = mine.thread_id AND s.room_id != mine.room_id
                  JOIN project_rooms r ON r.id = s.room_id
-                 WHERE mine.room_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+                 WHERE mine.room_id = ? AND r.archived_at IS NULL
+                 UNION ALL SELECT b.environment_id,b.thread_id,'linked room' FROM reservations mine
+                 JOIN project_room_remote_bindings b ON b.environment_id=mine.environment_id AND b.thread_id=mine.thread_id
+                 WHERE mine.room_id=? AND b.is_active=1
                  LIMIT 1`,
               )
-              .get(input.roomId) as
+              .get(input.roomId, input.roomId) as
               | {
                   readonly environment_id: string;
                   readonly thread_id: string;

@@ -171,6 +171,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as RoomStore from "../room/RoomStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
@@ -2042,6 +2043,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const commandReceipts = yield* CommandReceiptStoreV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const roomStore = yield* Effect.serviceOption(RoomStore.RoomStore);
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
@@ -4829,10 +4831,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const emitEvent = emit(events, command);
     let completed = task;
+    // The room observer routes the receipt to the successor. Keep the original
+    // task row for reconciliation, but never queue a second turn on its retired parent.
+    if (
+      task.completionDelivery?.state !== "disposed" &&
+      task.taskboardTaskId !== undefined &&
+      task.taskboardEnvironmentId !== undefined &&
+      Option.isSome(roomStore) &&
+      (yield* roomStore.value
+        .retiredDirector(task.taskboardEnvironmentId, task.threadId, task.taskboardTaskId)
+        .pipe(mapDispatchError(command))) !== null
+    ) {
+      completed = { ...task, completionDelivery: { state: "disposed", observedByRunId: null } };
+    }
     let deliveryEvents: ReturnType<typeof delegatedCompletionPlanEvents> = [];
     // The interrupted wake's terminal event reserves pending results in its own run.
     // A sibling from another run needs its own delivery in this same transaction.
-    if (task.completionDelivery?.state !== "disposed" && task.runId !== interruptedParentRunId) {
+    if (
+      completed.completionDelivery?.state !== "disposed" &&
+      task.runId !== interruptedParentRunId
+    ) {
       const { parentRun, ...records } = yield* readDelegatedCompletionPlanRecords(
         task.threadId,
         task,

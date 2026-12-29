@@ -1,8 +1,12 @@
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+import * as RoomStore from "../room/RoomStore.ts";
+import { RoomHandle } from "@t3tools/contracts/room";
 import {
   CommandId,
   EnvironmentId,
   EventId,
+  IsoDateTime,
   MessageId,
   NodeId,
   ProjectId,
@@ -291,6 +295,77 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         completionWake: "always",
       });
       assert.isTrue(recorded.storedEvents.some(({ event }) => event.type === "subagent.updated"));
+    }),
+  );
+
+  it.effect("records an inherited result without waking the retired Director", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const rooms = yield* RoomStore.RoomStore;
+      const parent = yield* seedLiveThread("retired-director");
+      const host = EnvironmentId.make("environment:host");
+      const { room } = yield* rooms.createRoomWithLead({
+        title: "Director transfer",
+        projectId: ProjectId.make("project:remote-delegated-task"),
+        rules: "",
+        whiteboard: "",
+        hopBudgetPerHumanTurn: 2,
+        wakePolicy: "bench_only",
+        leadSeat: {
+          handle: RoomHandle.make("lead"),
+          name: "Lead",
+          responsibility: "",
+          environmentId: host,
+          threadId: ThreadId.make("thread:successor"),
+          letCook: true,
+        },
+        now: IsoDateTime.make("2026-12-30T00:00:00.000Z"),
+      });
+      const recorded = yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:remote-delegate:retired"),
+        parentThreadId: parent.threadId,
+        parentRunId: parent.runId,
+        parentNodeId: parent.rootNodeId,
+        task: "Run the suite there.",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild,
+        taskboardTaskId: 71,
+        taskboardEnvironmentId: host,
+        completionWake: "always",
+      });
+      const created = recorded.storedEvents.find(
+        (stored) => stored.event.type === "subagent.updated",
+      )?.event;
+      if (created?.type !== "subagent.updated") return assert.fail("Missing remote task");
+      const taskId = created.payload.id;
+      const offers = yield* Offers;
+      yield* Ref.set(offers, []);
+      using retired = vi.spyOn(rooms, "retiredDirector").mockReturnValueOnce(Effect.succeed(room));
+      const completed = yield* orchestrator.dispatch({
+        type: "delegated_task.remote.complete",
+        commandId: CommandId.make("command:remote-complete:retired"),
+        parentThreadId: parent.threadId,
+        taskId,
+        status: "completed",
+        result: "Retained result",
+        stoppedThere: "ran-out",
+      });
+      assert.deepEqual(retired.mock.calls, [[host, parent.threadId, 71]]);
+      assert.isTrue(
+        completed.storedEvents.some(
+          ({ event }) =>
+            event.type === "subagent.updated" &&
+            event.payload.id === taskId &&
+            event.payload.result === "Retained result",
+        ),
+      );
+      const projection = yield* orchestrator.getThreadProjection(parent.threadId);
+      assert.equal(projection.subagents[0]?.completionDelivery?.state, "disposed");
+      assert.equal(projection.subagents[0]?.result, "Retained result");
+      assert.isEmpty(yield* Ref.get(offers));
+      assert.isFalse(projection.runs.some((run) => run.delegatedCompletion?.delivery != null));
     }),
   );
 

@@ -238,6 +238,7 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
 );
 
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
+  Layer.provideMerge(RoomStore.layer),
   Layer.provide(
     Layer.mergeAll(
       BackgroundCompactionService.layer,

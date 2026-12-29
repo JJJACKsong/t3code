@@ -1083,8 +1083,10 @@ export const layer: Layer.Layer<
         return { delivery: remoteResult.delivery, runId: remoteResult.runId };
       }
 
-      if (input.attachments?.length || input.directorThreadId || input.seat.role === "lead")
-        yield* checkTarget;
+      if (input.attachments?.length) yield* checkTarget;
+      // Recheck the lead after asynchronous mode, workspace and lock-holder reads.
+      const verifyDirector =
+        input.directorThreadId || input.seat.role === "lead" ? checkTarget : Effect.void;
       const commandId = (input.clientRequestId ?? (yield* nextId("cmd"))) as CommandId;
       const messageId = (
         input.clientRequestId !== undefined ? `${input.clientRequestId}:msg` : yield* nextId("msg")
@@ -1127,6 +1129,7 @@ export const layer: Layer.Layer<
           const gate = yield* writeLockSemaphore.withPermits(1)(
             Effect.gen(function* () {
               const liveHolderSeats = yield* collectLiveLocalHolderSeats(input.seat.seatId);
+              yield* verifyDirector;
               const attempt = writeLocks.tryAcquire({
                 environmentId: input.seat.environmentId,
                 workspacePath,
@@ -1179,6 +1182,7 @@ export const layer: Layer.Layer<
         }
       }
 
+      if (!acquiredWriteLock) yield* verifyDirector;
       if (input.transfer) input.transfer.claim.keep = true;
       const sendExit = yield* Effect.exit(
         threads.sendToThread({
@@ -5303,7 +5307,7 @@ export const layer: Layer.Layer<
       if (
         event.type === "subagent.updated" &&
         event.payload.remoteChild &&
-        event.payload.result != null &&
+        (event.payload.result != null || event.payload.remoteChild.waitingForInput === true) &&
         event.payload.taskboardEnvironmentId === localEnvironmentId &&
         event.payload.taskboardTaskId !== undefined
       ) {
@@ -5315,7 +5319,7 @@ export const layer: Layer.Layer<
           );
           if (lead && (yield* claimedCard(lead, id))) {
             const inserted = yield* store.appendEntryIfAbsent({
-              id: ("director-result:" +
+              id: ((event.payload.result == null ? "director-question:" : "director-result:") +
                 room.id +
                 ":" +
                 event.threadId +
@@ -5332,9 +5336,11 @@ export const layer: Layer.Layer<
               text:
                 "#" +
                 id +
-                " 原会话派发的远端任务已返回（" +
-                event.payload.status +
-                "），请在看板核验。",
+                (event.payload.result == null
+                  ? " 远端任务等待答复，请查看执行会话。"
+                  : " 远端任务已返回（" + event.payload.status + "），请在看板核验。") +
+                " task_status " +
+                event.payload.id,
               now: yield* nowIso,
             });
             if (inserted) yield* publishUpdate(room.id);

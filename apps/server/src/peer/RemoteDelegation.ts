@@ -25,6 +25,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts/orchestratorMcp";
 import { type ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as Rooms from "../room/RoomStore.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -182,6 +183,7 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "run_not_found";
 
 const make = Effect.gen(function* () {
+  const rooms = yield* Effect.serviceOption(Rooms.RoomStore);
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
@@ -864,6 +866,15 @@ const make = Effect.gen(function* () {
     const { thread, task } = yield* readTask(parentThreadId, taskId);
     const remote = task?.remoteChild;
     if (remote === undefined || task?.result !== null) return;
+    // The original parent still owns the follower. Its replacement receives the
+    // waitingForInput update through the room observer, never a second model turn.
+    if (
+      Option.isSome(rooms) &&
+      task.taskboardEnvironmentId === hereId &&
+      task.taskboardTaskId !== undefined &&
+      (yield* rooms.value.retiredDirector(hereId, parentThreadId, task.taskboardTaskId))
+    )
+      return;
     for (const id of pending) {
       if (known.has(id)) continue;
       if (thread.archivedAt !== null || thread.deletedAt !== null) {
