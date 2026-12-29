@@ -44,7 +44,7 @@ import {
   ChatWorkspaceHeading,
   useChatRowFace,
 } from "./chatRows";
-import { slideIn } from "../../../components/phone/motion";
+import { slideIn, useEntering } from "../../../components/phone/motion";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { buildPhoneChatItems, ROOMS_KEY, type PhoneChatItems } from "./phoneChatItems";
 import { awayEnvironmentIdsAtom } from "./useHomeOverview";
@@ -333,9 +333,10 @@ export function ChatsPage(props: {
   );
   const { rowOpenRef } = props;
   const { isRowOpen } = rows;
+  const entering = useEntering(props.arrival === null ? undefined : slideIn(props.arrival, 0));
   return (
     <Animated.View
-      entering={props.arrival === null ? undefined : slideIn(props.arrival, 0)}
+      entering={props.arrival === null ? undefined : entering}
       style={{ flex: 1 }}
       {...held.touchProps}
       onTouchStart={(event) => {

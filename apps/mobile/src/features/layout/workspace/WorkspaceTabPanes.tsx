@@ -10,8 +10,9 @@ import Animated, {
 import { useReduceMotionEnabled } from "../../../lib/appState";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 
-const TAB_TRANSITION_MS = 220;
-const TAB_SETTLE_MS = 240;
+const TAB_TRANSITION_MS = 240;
+const TAB_SETTLE_MS = 260;
+const TAB_EASING = Easing.bezier(0.05, 0.7, 0.1, 1);
 
 /**
  * A tab mounts on first visit, then stays a live native view under the shown one, like iOS's
@@ -154,7 +155,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
       offset.set(
         withTiming(0, {
           duration: TAB_TRANSITION_MS,
-          easing: Easing.out(Easing.cubic),
+          easing: TAB_EASING,
         }),
       );
       return;
@@ -163,7 +164,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
     offset.set(
       withTiming(-props.direction * props.width, {
         duration: TAB_TRANSITION_MS,
-        easing: Easing.out(Easing.cubic),
+        easing: TAB_EASING,
       }),
     );
   }, [

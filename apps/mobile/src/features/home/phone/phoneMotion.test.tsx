@@ -151,7 +151,7 @@ vi.mock("react-native-reanimated", async () => {
 
   return {
     default: { View: AnimatedView },
-    Easing: { cubic: "cubic", out: (fn: unknown) => fn },
+    Easing: { cubic: "cubic", out: (fn: unknown) => fn, bezier: () => "bezier" },
     FadeIn: {
       duration: () => ({ reduceMotion: () => undefined }),
       delay: () => ({ duration: () => ({ reduceMotion: () => undefined }) }),
@@ -360,6 +360,10 @@ vi.mock("../../../state/usage", () => ({
     };
   },
 }));
+vi.mock("../../layout/workspace/WorkspaceTabsContext", async () => {
+  const { createContext } = await import("react");
+  return { WorkspaceTabsContext: createContext(null) };
+});
 vi.mock("../../usage/ChatGptUsageSummary", () => ({ ChatGptUsageSummary: () => null }));
 vi.mock("../../usage/UsageAccessCard", () => ({ UsageAccessCard: () => null }));
 vi.mock("../../usage/phone/PhoneUsageStates", () => ({
@@ -454,8 +458,8 @@ it("WorkspaceTabPanes slides full measured width, isolates hidden panes, settles
   mocks.timingCalls.length = 0;
   await render(view("usage"));
   expect(mocks.sharedWrites.some((write) => write.value === 390)).toBe(true);
-  expect(mocks.timingCalls).toContainEqual({ target: 0, duration: 220 });
-  expect(mocks.timingCalls).toContainEqual({ target: -390, duration: 220 });
+  expect(mocks.timingCalls).toContainEqual({ target: 0, duration: 240 });
+  expect(mocks.timingCalls).toContainEqual({ target: -390, duration: 240 });
   expect(paneOf("usage").getAttribute("data-opacity")).toBe("1");
   expect(paneOf("usage").getAttribute("data-z")).toBe("2");
   expect(paneOf("usage").getAttribute("data-pointer")).toBe("auto");
@@ -470,14 +474,14 @@ it("WorkspaceTabPanes slides full measured width, isolates hidden panes, settles
   await render(view("threads"));
   expect(container.querySelector('[data-testid="list-a"]')).toBe(listADom);
   expect(mountsA).toBe(1);
-  expect(mocks.timingCalls).toContainEqual({ target: 0, duration: 220 });
-  expect(mocks.timingCalls).toContainEqual({ target: 390, duration: 220 });
+  expect(mocks.timingCalls).toContainEqual({ target: 0, duration: 240 });
+  expect(mocks.timingCalls).toContainEqual({ target: 390, duration: 240 });
   expect(paneOf("a").getAttribute("data-z")).toBe("2");
   expect(paneOf("a").getAttribute("data-pointer")).toBe("auto");
   expect(paneOf("usage").getAttribute("data-z")).toBe("1");
   expect(paneOf("usage").getAttribute("data-pointer")).toBe("none");
 
-  await act(async () => vi.advanceTimersByTime(250));
+  await act(async () => vi.advanceTimersByTime(270));
   expect(paneOf("usage").getAttribute("data-opacity")).toBe("0");
   expect(paneOf("usage").getAttribute("data-z")).toBe("0");
   expect(paneOf("usage").getAttribute("data-pointer")).toBe("none");

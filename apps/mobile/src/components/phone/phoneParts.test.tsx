@@ -12,6 +12,11 @@ const device = vi.hoisted(() => ({
   springs: [] as unknown[],
   springConfigs: [] as Array<{ target: number; config?: Record<string, number> }>,
   swipe: null as ((event: object) => void) | null,
+  sheetPan: null as null | {
+    update?: (event: { translationY: number }) => void;
+    end?: (event: { translationY: number; velocityY: number }) => void;
+    finalize?: (event: object, success: boolean) => void;
+  },
 }));
 
 vi.mock("react-native", async () => {
@@ -103,7 +108,7 @@ vi.mock("react-native-reanimated", async () => {
           get: () => value,
           set: (next: unknown) => {
             device.springs.push(next);
-            value = 0.5;
+            value = typeof next === "boolean" ? next : 0.5;
           },
         };
       })[0],
@@ -118,6 +123,30 @@ vi.mock("react-native-reanimated", async () => {
 vi.mock("react-native-gesture-handler", () => {
   const Slot = ({ children }: { readonly children?: ReactNode }) => children;
   return {
+    Gesture: {
+      Pan: () => {
+        const handlers: NonNullable<typeof device.sheetPan> = {};
+        const builder = {
+          enabled: () => builder,
+          activeOffsetY: () => builder,
+          failOffsetX: () => builder,
+          onUpdate: (fn: (event: { translationY: number }) => void) => {
+            handlers.update = fn;
+            return builder;
+          },
+          onEnd: (fn: (event: { translationY: number; velocityY: number }) => void) => {
+            handlers.end = fn;
+            return builder;
+          },
+          onFinalize: (fn: (event: object, success: boolean) => void) => {
+            handlers.finalize = fn;
+            device.sheetPan = handlers;
+            return builder;
+          },
+        };
+        return builder;
+      },
+    },
     GestureDetector: Slot,
     GestureHandlerRootView: Slot,
     ScrollView: Slot,
@@ -152,7 +181,13 @@ vi.mock("./phoneTheme", () => ({
   SLOW_SPRING: {},
   rowCorners: () => ({}),
   tapHaptic: () => {},
-  usePhoneColors: () => ({ primary: "#000000", surface: "#ffffff", text: "#000000" }),
+  usePhoneColors: () => ({
+    primary: "#000000",
+    scrim: "#00000080",
+    surface: "#ffffff",
+    text: "#000000",
+    textMuted: "#666666",
+  }),
   usePhoneTextSize: () => () => ({}),
 }));
 vi.mock("../../native/window-hinge-context", async () => ({
@@ -194,6 +229,7 @@ beforeEach(() => {
   device.phone = true;
   device.reduceMotion = false;
   device.back = null;
+  device.sheetPan = null;
   device.springs.length = 0;
   device.springConfigs.length = 0;
   device.dismissKeyboard.mockClear();
@@ -341,6 +377,48 @@ it("uses a calm open spring, swallows exit taps, supports immediateExit, and hon
   expect(page.textContent).toContain("Sheet content");
   show(sheet(false));
   expect(page.textContent).not.toContain("Sheet content");
+});
+
+it("supports dragging a sheet handle down to dismiss, springing back below threshold, and instant close under reduceMotion", () => {
+  const onClose = vi.fn();
+  show(
+    <PhoneSheetLayer open label="DragSheet" onClose={onClose}>
+      <p>Body</p>
+    </PhoneSheetLayer>,
+  );
+  // Short slow drag bounces back instead of dismissing.
+  device.springConfigs.length = 0;
+  act(() => {
+    device.sheetPan?.update?.({ translationY: 10 });
+    device.sheetPan?.end?.({ translationY: 10, velocityY: 50 });
+  });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(device.springConfigs.some((call) => call.target === 0)).toBe(true);
+
+  // Fast downward flick dismisses once.
+  device.springConfigs.length = 0;
+  act(() => {
+    device.sheetPan?.update?.({ translationY: 32 });
+    device.sheetPan?.end?.({ translationY: 32, velocityY: 900 });
+    device.sheetPan?.end?.({ translationY: 48, velocityY: 1000 });
+  });
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(device.springConfigs.some((call) => call.target > 0)).toBe(true);
+
+  // Under reduceMotion, drag past threshold closes immediately without springs.
+  onClose.mockClear();
+  device.reduceMotion = true;
+  show(
+    <PhoneSheetLayer open label="DragSheet" onClose={onClose}>
+      <p>Body</p>
+    </PhoneSheetLayer>,
+  );
+  device.springConfigs.length = 0;
+  act(() => {
+    device.sheetPan?.end?.({ translationY: 120, velocityY: 0 });
+  });
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(device.springConfigs).toEqual([]);
 });
 
 it("puts a swiped notice away though its slide is cut short or its page is left", () => {

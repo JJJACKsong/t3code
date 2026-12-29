@@ -1,12 +1,19 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { DISMISS_SPRING, usePhoneColors } from "./phoneTheme";
 
 const TOP_GAP = 8;
@@ -18,6 +25,11 @@ const SHEET_OPEN_SPRING = {
   stiffness: 380,
   damping: 2 * 0.9 * Math.sqrt(380),
 };
+const DISMISS_DISTANCE_MIN = 48;
+const DISMISS_DISTANCE_MAX = 110;
+const DISMISS_DISTANCE_RATIO = 0.25;
+const DISMISS_VELOCITY_Y = 650;
+const UPWARD_RESISTANCE = 0.12;
 
 /**
  * A sheet that springs up from the bottom edge, in the native sheets' shape. It stays in the page instead of a native modal, so
@@ -73,16 +85,22 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
   const { closesKeyboard, immediateExit, open } = props;
   const leave = useEffectEvent(props.onClosed);
+  const requestClose = useEffectEvent(props.onClose);
+  const closingByDrag = useSharedValue(false);
   const shown = useSharedValue(0);
+  const dragY = useSharedValue(0);
   const height = useSharedValue(window.height);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the native spring from the open flag and unmounts the sheet once it has left the screen
   useEffect(() => {
     if (open) {
+      closingByDrag.set(false);
+      dragY.set(0);
       shown.set(reduceMotion ? 1 : withSpring(1, SHEET_OPEN_SPRING));
       return;
     }
     if (closesKeyboard) Keyboard.dismiss();
     if (reduceMotion || immediateExit) {
+      dragY.set(0);
       shown.set(0);
       leave();
       return;
@@ -90,15 +108,67 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
     shown.set(withSpring(0, DISMISS_SPRING));
     const timer = setTimeout(leave, LEAVE_MS);
     return () => clearTimeout(timer);
-  }, [closesKeyboard, immediateExit, open, reduceMotion, shown]);
-  const scrim = useAnimatedStyle(() => ({ opacity: Math.min(1, Math.max(0, shown.get())) }));
+  }, [closesKeyboard, closingByDrag, dragY, immediateExit, open, reduceMotion, shown]);
+  const dismissFromDrag = useEffectEvent(() => {
+    if (!open) return;
+    requestClose();
+  });
+  // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is a gesture factory, not a React component.
+  const pan = Gesture.Pan()
+    .enabled(open)
+    .activeOffsetY([-10, 10])
+    .failOffsetX([-18, 18])
+    .onUpdate((event) => {
+      "worklet";
+      dragY.set(
+        event.translationY > 0 ? event.translationY : event.translationY * UPWARD_RESISTANCE,
+      );
+    })
+    .onEnd((event) => {
+      "worklet";
+      if (closingByDrag.get()) return;
+      const sheetHeight = Math.max(1, height.get());
+      const threshold = Math.max(
+        DISMISS_DISTANCE_MIN,
+        Math.min(DISMISS_DISTANCE_MAX, sheetHeight * DISMISS_DISTANCE_RATIO),
+      );
+      if (
+        event.translationY > threshold ||
+        (event.translationY > 0 && event.velocityY > DISMISS_VELOCITY_Y)
+      ) {
+        closingByDrag.set(true);
+        if (reduceMotion) {
+          dragY.set(0);
+          runOnJS(dismissFromDrag)();
+          return;
+        }
+        dragY.set(withSpring(sheetHeight, DISMISS_SPRING));
+        runOnJS(dismissFromDrag)();
+        return;
+      }
+      dragY.set(reduceMotion ? 0 : withSpring(0, SHEET_OPEN_SPRING));
+    })
+    .onFinalize((_event, success) => {
+      "worklet";
+      if (!success && !closingByDrag.get()) {
+        dragY.set(reduceMotion ? 0 : withSpring(0, SHEET_OPEN_SPRING));
+      }
+    });
+  const scrim = useAnimatedStyle(() => {
+    const sheetHeight = Math.max(1, height.get());
+    const dragFade = 1 - Math.min(1, Math.max(0, dragY.get()) / sheetHeight);
+    return { opacity: Math.min(1, Math.max(0, shown.get() * dragFade)) };
+  });
   const card = useAnimatedStyle(() => {
     const progress = shown.get();
+    const baseTranslate = (1 - progress) * height.get();
     return {
       transform: [
         {
           translateY:
-            (1 - progress) * height.get() + Math.min(0, keyboardHeight.get() + insets.bottom),
+            baseTranslate +
+            Math.max(-24, dragY.get()) +
+            Math.min(0, keyboardHeight.get() + insets.bottom),
         },
       ],
     };
@@ -138,6 +208,20 @@ function SheetBody(props: PhoneSheetProps & { readonly onClosed: () => void }) {
           card,
         ]}
       >
+        <GestureDetector gesture={pan}>
+          <View
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            style={styles.handleZone}
+          >
+            <View
+              style={[
+                styles.handle,
+                { backgroundColor: themeColorWithAlpha(colors.textMuted, 0.36) },
+              ]}
+            />
+          </View>
+        </GestureDetector>
         {props.children}
       </Animated.View>
     </View>
@@ -151,8 +235,20 @@ const styles = StyleSheet.create({
     bottom: -BLEED,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    paddingTop: 20,
+    paddingTop: 4,
     paddingHorizontal: 16,
     overflow: "hidden",
+  },
+  handleZone: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingTop: 8,
+    paddingBottom: 10,
+    marginHorizontal: -16,
+  },
+  handle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
   },
 });

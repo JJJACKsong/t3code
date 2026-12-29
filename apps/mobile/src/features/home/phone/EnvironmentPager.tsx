@@ -96,7 +96,7 @@ export function EnvironmentPager(props: {
       "worklet";
       const direction = resolveEnvironmentSwipeDirection(event, success);
       if (direction === null) {
-        x.set(withSpring(0, FAST_SPRING));
+        x.set(reduceMotion ? 0 : withSpring(0, FAST_SPRING));
         return;
       }
       // Check `isBlocked` and edge bounds on JS before hiding so blocked swipes never flash blank.
@@ -104,7 +104,7 @@ export function EnvironmentPager(props: {
     })
     .onFinalize((_event, success) => {
       "worklet";
-      if (!success) x.set(withSpring(0, FAST_SPRING));
+      if (!success) x.set(reduceMotion ? 0 : withSpring(0, FAST_SPRING));
     });
   const page = useAnimatedStyle(() => ({
     opacity: Math.min(1, opacity.get()),

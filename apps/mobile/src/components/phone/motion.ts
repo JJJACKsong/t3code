@@ -26,16 +26,17 @@ export function useEntering(entering?: EntryExitAnimationFunction) {
   return useReduceMotionEnabled() ? undefined : (entering ?? APPEAR);
 }
 
-const TAB_SHIFT = 44;
-const TAB_STAGGER_MS = 26;
+const TAB_SHIFT = 24;
+const TAB_STAGGER_MS = 16;
+const TAB_MAX_STAGGER_STEPS = 6;
 
 /** Content of a tab sliding in from the side it lies on, one block after another. */
 export function slideIn(direction: 1 | -1, index: number): EntryExitAnimationFunction {
   return () => {
     "worklet";
-    const delay = Math.min(index, 12) * TAB_STAGGER_MS;
+    const delay = Math.min(index, TAB_MAX_STAGGER_STEPS) * TAB_STAGGER_MS;
     return {
-      initialValues: { opacity: 0, transform: [{ translateX: direction * TAB_SHIFT }] },
+      initialValues: { opacity: 0.25, transform: [{ translateX: direction * TAB_SHIFT }] },
       animations: {
         opacity: withDelay(delay, withSpring(1, SLOW_SPRING)),
         transform: [{ translateX: withDelay(delay, withSpring(0, SLOW_SPRING)) }],

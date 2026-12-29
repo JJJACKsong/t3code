@@ -41,7 +41,7 @@ import type { ReplyTarget } from "../home/phone/AskCard";
 import { homeSends } from "../home/phone/homeRequests";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { ChatList } from "../threads/ChatList";
-import { JumpPill } from "../threads/phone/OverMessageBox";
+import { JumpPill, OVER_BOX_ENTERING, OVER_BOX_EXITING } from "../threads/phone/OverMessageBox";
 import { isAwayFromChatEnd } from "../threads/threadFeedEndFollow";
 
 import { useNavigation } from "@react-navigation/native";
@@ -651,7 +651,12 @@ function JumpOverBox({ box, label, onPress }: JumpButtonProps) {
       style={{ position: "absolute", left: 12, right: 12, bottom: 8 }}
       offset={{ closed: 0, opened: box.bottomInset }}
     >
-      <Animated.View pointerEvents="box-none" style={[{ alignItems: "center" }, lifted]}>
+      <Animated.View
+        pointerEvents="box-none"
+        entering={OVER_BOX_ENTERING}
+        exiting={OVER_BOX_EXITING}
+        style={[{ alignItems: "center" }, lifted]}
+      >
         <JumpPill label={label} onPress={onPress} />
       </Animated.View>
     </KeyboardStickyView>

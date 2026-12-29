@@ -1,8 +1,8 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, type ReactNode } from "react";
 import Animated, {
-  FadeIn,
-  FadeOut,
+  FadeInDown,
+  FadeOutDown,
   ReduceMotion,
   useAnimatedStyle,
   type SharedValue,
@@ -15,8 +15,8 @@ import { PressMorph } from "../../../components/phone/PressMorph";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { CONTROL_OVERLAY_OFFSET } from "../floating-working-control";
 
-const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
-const EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
+export const OVER_BOX_ENTERING = FadeInDown.duration(180).reduceMotion(ReduceMotion.System);
+export const OVER_BOX_EXITING = FadeOutDown.duration(120).reduceMotion(ReduceMotion.System);
 const NOTE_MS = 4_000;
 const PILL_HEIGHT = 48;
 const GAP = 8;
@@ -32,8 +32,8 @@ function OverMessageBox(props: {
   return (
     <Animated.View
       pointerEvents="box-none"
-      entering={ENTERING}
-      exiting={EXITING}
+      entering={OVER_BOX_ENTERING}
+      exiting={OVER_BOX_EXITING}
       style={{
         position: "absolute",
         zIndex: 20,

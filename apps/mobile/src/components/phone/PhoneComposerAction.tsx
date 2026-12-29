@@ -1,8 +1,15 @@
+import { useEffect } from "react";
 import { Pressable, View, type PressableProps } from "react-native";
-import Animated from "react-native-reanimated";
+import Animated, {
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { SymbolView, type AppSymbolName } from "../ui/AppSymbol";
-import { tapHaptic, usePhoneColors } from "./phoneTheme";
+import { FAST_SPRING, tapHaptic, usePhoneColors } from "./phoneTheme";
 import { usePressMorph } from "./usePressMorph";
 
 /** The one button of a message box. What stops the work is round and dark, not another send. */
@@ -15,8 +22,25 @@ export function PhoneComposerAction(
   },
 ) {
   const colors = usePhoneColors();
+  const reduceMotion = useReduceMotionEnabled();
   const stops = props.icon === "stop";
   const press = usePressMorph(stops ? 22 : 16, stops ? 14 : 22);
+  const mode = useSharedValue(stops ? 1 : 0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- morphs the resting corner shape between send and stop modes
+  useEffect(() => {
+    const target = stops ? 1 : 0;
+    mode.set(reduceMotion ? target : withSpring(target, FAST_SPRING));
+  }, [mode, reduceMotion, stops]);
+  const shapeStyle = useAnimatedStyle(() => {
+    const restRadius = interpolate(mode.get(), [0, 1], [16, 22]);
+    const pressedRadius = interpolate(mode.get(), [0, 1], [22, 14]);
+    return {
+      borderRadius: Math.max(
+        0,
+        interpolate(press.pressed.get(), [0, 1], [restRadius, pressedRadius]),
+      ),
+    };
+  });
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
@@ -49,7 +73,7 @@ export function PhoneComposerAction(
             justifyContent: "center",
             backgroundColor: stops ? colors.text : colors.primary,
           },
-          press.style,
+          shapeStyle,
         ]}
       >
         {props.icon === "stop" ? (

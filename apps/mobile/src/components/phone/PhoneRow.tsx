@@ -10,6 +10,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { WAVE_PERIOD, WAVE_WIDTH, wavePath } from "./expressiveShapes";
 import { putAway, REFLOW, useEntering } from "./motion";
@@ -100,15 +101,17 @@ export function PhoneRow(props: {
   readonly trailing?: ReactNode;
 }) {
   const colors = usePhoneColors();
+  const reduceMotion = useReduceMotionEnabled();
   const entering = useEntering(props.entering);
   const { still } = props;
+  const skipMotion = still || reduceMotion;
   const tone = props.tone ?? "plain";
   const fill = tone === "plain" ? colors.card : tone === "accent" ? colors.accent : colors.tertiary;
   const text =
     tone === "plain" ? colors.text : tone === "accent" ? colors.onAccent : colors.onTertiary;
   return (
     <Animated.View
-      {...(still ? {} : { layout: REFLOW, entering, exiting: putAway })}
+      {...(skipMotion ? {} : { layout: REFLOW, entering, exiting: putAway })}
       style={[
         {
           flexDirection: "row",
@@ -175,6 +178,7 @@ const AnimatedPath = Animated.createAnimatedComponent(Path);
 /** Rests, and rolls on by one wave when the work has something new to show. */
 export function ProgressWave(props: { readonly progressKey: string }) {
   const colors = usePhoneColors();
+  const reduceMotion = useReduceMotionEnabled();
   const { progressKey } = props;
   const shift = useSharedValue(0);
   const shown = useRef(progressKey);
@@ -182,8 +186,9 @@ export function ProgressWave(props: { readonly progressKey: string }) {
   useEffect(() => {
     if (shown.current === progressKey) return;
     shown.current = progressKey;
+    if (reduceMotion) return;
     shift.set(withSequence(withTiming(0, { duration: 0 }), withSpring(WAVE_PERIOD, SLOW_SPRING)));
-  }, [progressKey, shift]);
+  }, [progressKey, reduceMotion, shift]);
   const wave = useAnimatedProps(() => ({ d: wavePath(shift.get(), WAVE_WIDTH) }));
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -205,9 +210,10 @@ export function SectionTitle(props: {
   readonly entering?: EntryExitAnimationFunction;
 }) {
   const colors = usePhoneColors();
+  const reduceMotion = useReduceMotionEnabled();
   const entering = useEntering(props.entering);
   return (
-    <Animated.View layout={REFLOW} entering={entering}>
+    <Animated.View {...(reduceMotion ? {} : { layout: REFLOW, entering })}>
       <PhoneText
         size={14}
         weight="bold"

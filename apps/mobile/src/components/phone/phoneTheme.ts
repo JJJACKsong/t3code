@@ -57,10 +57,10 @@ const spring = (dampingRatio: number, stiffness: number) => ({
 });
 
 /** Presses, chips and anything small. */
-export const FAST_SPRING = spring(0.5, 700);
+export const FAST_SPRING = spring(0.78, 800);
 /** Pages, sheets and arriving rows. */
-export const SLOW_SPRING = spring(0.66, 300);
-export const COLLAPSE_SPRING = spring(1, 320);
+export const SLOW_SPRING = spring(0.84, 380);
+export const COLLAPSE_SPRING = spring(1, 380);
 export const DISMISS_SPRING = spring(1, 900);
 export const MORPH_SPRING = { mass: 1, stiffness: 190, damping: 10.5 };
 
