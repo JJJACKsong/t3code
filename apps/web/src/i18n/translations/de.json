@@ -14096,5 +14096,6 @@
   "f888f4fa21263402": ["Attempt comparison (", { "i": 1, "v": "v" }, ")"],
   "1723b16c4b4a53ea": "Remote attempt",
   "602a2fa493d00f29": "Stop unconfirmed",
-  "50817c59f4e7bda5": ["Pending requests (", { "i": 1, "v": "v" }, ")"]
+  "50817c59f4e7bda5": ["Pending requests (", { "i": 1, "v": "v" }, ")"],
+  "1e6292cb2aef8263": ["Delivery unconfirmed for", " ", { "i": 1, "v": "v" }, ". Paused. Verify receipt before resending."]
 }
