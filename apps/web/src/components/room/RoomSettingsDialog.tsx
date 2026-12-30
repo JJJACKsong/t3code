@@ -1,3 +1,7 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { buildThreadRouteParams } from "~/threadRoutes";
+import { forgetThreadTab } from "../threadTabs.logic";
 import {
   ROOM_AUTO_PRODUCTION_PRESET,
   ROOM_DEFAULT_MAX_CONTEXT_TOKENS,
@@ -68,6 +72,7 @@ function DirectorTransfer({
   setBusy: (busy: boolean) => void;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const { room, seats } = detail;
   const lead = seats.find((seat) => seat.seatId === room.leadSeatId);
   const options = useVisibleThreadShells(true)
@@ -113,7 +118,12 @@ function DirectorTransfer({
         return;
       }
       toastManager.add({ type: "info", title: gt`Director transferred` });
+      forgetThreadTab(scopedThreadKey({ environmentId, threadId: room.leadThreadId }));
       onDone();
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams({ environmentId, threadId: target.value }),
+      });
     });
   };
   return (

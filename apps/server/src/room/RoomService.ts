@@ -333,6 +333,7 @@ const liveRunStatuses = ["preparing", "queued", "starting", "running", "waiting"
 const seatStatusFilter = {
   runStatuses: liveRunStatuses,
   includeLatestRun: true,
+  latestActiveProviderUsageOnly: true,
   runtimeRequestStatuses: ["pending"],
 } as const;
 
@@ -3183,6 +3184,25 @@ export const layer: Layer.Layer<
         }
         yield* backfillDirectorQuestions(target.id);
         yield* publishUpdate(room.id);
+        const directoryVersion = room.directoryVersion + 1;
+        yield* threads
+          .dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make(
+              `room-director-archive:${room.id}:${directoryVersion}:${source.id}`,
+            ),
+            threadId: source.id,
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to archive former Director", {
+                roomId: room.id,
+                directoryVersion,
+                threadId: source.id,
+                cause,
+              }),
+            ),
+          );
       }).pipe(Effect.uninterruptible);
       return yield* buildSnapshot(room.id);
     });

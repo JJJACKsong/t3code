@@ -184,6 +184,9 @@ it("gives the whole chat column to messages, clear of the inline card, and recla
   const owner = chat.querySelector('[data-testid="room-chat-owner-bubble"] .chat-markdown')!;
   expect(owner.getBoundingClientRect().right).toBeLessThan(edge);
   expect(owner.textContent).toContain("My message");
+  const bubble = owner.closest<HTMLElement>("[data-room-seq]")!;
+  await expect.poll(() => bubble.style.contentVisibility).toBe("auto");
+  expect(bubble.style.containIntrinsicHeight).toMatch(/^auto [1-9]/);
   expect(chat.querySelectorAll("li")).toHaveLength(2);
   expect(chat.textContent).toContain("Last sentence.");
   await act(() => openThreadFind(scopedThreadKey(threadRef)));

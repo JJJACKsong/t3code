@@ -724,6 +724,7 @@ export interface ProjectionRecordFilter {
   readonly runningProviderTurnsOnly?: true;
   /** Keeps the highest-ordinal turn of the selected provider thread. */
   readonly latestProviderTurnOnly?: true;
+  readonly latestActiveProviderUsageOnly?: true;
   /** Only the provider turn whose token usage was updated last. */
   readonly latestProviderTurnUsageOnly?: true;
   readonly runtimeRequestStatuses?: ReadonlyArray<OrchestrationV2RuntimeRequest["status"]>;
@@ -6759,7 +6760,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT payload_json
             FROM orchestration_v2_projection_provider_turns
             ${
-              filter?.latestProviderTurnOnly === true && filter.providerTurnThreadIds?.length === 1
+              filter?.latestActiveProviderUsageOnly === true ||
+              (filter?.latestProviderTurnOnly === true &&
+                filter.providerTurnThreadIds?.length === 1)
                 ? sql`INDEXED BY orchestration_v2_projection_provider_turns_thread_ordinal_idx`
                 : filter?.runningProviderTurnsOnly === true
                   ? sql`INDEXED BY orchestration_v2_projection_provider_turns_live_idx`
@@ -6825,14 +6828,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   : sql``
               }
               ${
-                filter?.latestProviderTurnUsageOnly === true
-                  ? sql`AND json_extract(payload_json, '$.tokenUsage') IS NOT NULL
+                filter?.latestActiveProviderUsageOnly === true
+                  ? sql`AND provider_thread_id = (
+                    SELECT active_provider_thread_id FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+                  ) AND json_extract(payload_json, '$.tokenUsage.usedTokens') IS NOT NULL
+                  ORDER BY ordinal DESC LIMIT 1`
+                  : filter?.latestProviderTurnUsageOnly === true
+                    ? sql`AND json_extract(payload_json, '$.tokenUsage') IS NOT NULL
             ORDER BY ${sql.literal(PROVIDER_TURN_USAGE_UPDATED_AT)} DESC,
               provider_thread_id ASC, ordinal ASC
             LIMIT 1`
-                  : filter?.latestProviderTurnOnly === true
-                    ? sql`ORDER BY ordinal DESC LIMIT 1`
-                    : sql`ORDER BY provider_thread_id ASC, ordinal ASC`
+                    : filter?.latestProviderTurnOnly === true
+                      ? sql`ORDER BY ordinal DESC LIMIT 1`
+                      : sql`ORDER BY provider_thread_id ASC, ordinal ASC`
               }
           `
               : sql<PayloadRow>`

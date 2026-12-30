@@ -2195,6 +2195,39 @@ it.effect("stopping the parent stops its task there", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("archiving the retired parent keeps its remote task running", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { database, a, thread, offers } = yield* setupDelegation();
+      const task = yield* delegateToBox(a);
+      yield* a.orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("command:archive:remote-only"),
+        threadId: parentThreadId,
+      });
+      const records = yield* a.threads.getThreadRecords(parentThreadId, ["subagents"]);
+      expect(records.thread.archivedAt).not.toBeNull();
+      expect(records.subagents).toContainEqual(
+        expect.objectContaining({ id: task.taskId, status: "running" }),
+      );
+      const sql = Context.get(database, SqlClient.SqlClient);
+      const stops = yield* sql`SELECT 1 FROM orchestration_v2_effect_outbox
+        WHERE thread_id = ${parentThreadId} AND effect_type = 'delegated-tasks.stop'`;
+      expect(stops).toHaveLength(0);
+      yield* Ref.set(thread.reply, "Completed after archival");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      expect(yield* taskResult(a, task.taskId)).toMatchObject({
+        status: "completed",
+        result: "Completed after archival",
+        completionDelivery: { state: "disposed" },
+      });
+      expect(yield* SubscriptionRef.get(offers)).toEqual([]);
+      expect(yield* Ref.get(thread.interrupted)).toBe(0);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("the parent's Stop queues stopping a task that runs only there", () =>
   Effect.scoped(
     Effect.gen(function* () {

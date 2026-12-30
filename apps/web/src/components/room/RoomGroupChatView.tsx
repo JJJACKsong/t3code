@@ -54,6 +54,7 @@ import {
   useLayoutEffect,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   type Ref,
@@ -180,6 +181,17 @@ function RoomImageArtifactCard(props: {
   );
 }
 
+// Measure once before skipping layout so prepended rows retain their real scroll height.
+function measureBubble(node: HTMLDivElement) {
+  const stop = observeResize(node, ([entry]) => {
+    if (!entry || entry.contentRect.height <= 0) return;
+    node.style.containIntrinsicHeight = `auto ${entry.contentRect.height}px`;
+    node.style.contentVisibility = "auto";
+    stop();
+  });
+  return stop;
+}
+
 function TimelineBubble(props: {
   readonly cards: readonly RoomLinkCard[] | undefined;
   readonly item: RoomTimelineBubbleItem;
@@ -227,6 +239,7 @@ function TimelineBubble(props: {
 
   return (
     <div
+      ref={measureBubble}
       data-testid={isOwner ? "room-chat-owner-bubble" : "room-chat-member-bubble"}
       data-room-seq={item.seq}
       className={cn(
@@ -515,46 +528,45 @@ function RoomConversation(props: RoomGroupChatProps) {
     return reply ? { ...item, text: reply } : item;
   });
   const envIds = new Set<EnvironmentId>([environmentId]);
-  const seatEnvLabels = new Map<EnvironmentId, string>();
-  for (const seat of detail.seats) {
-    envIds.add(seat.environmentId);
-    if (seat.environmentLabel && !seatEnvLabels.has(seat.environmentId)) {
-      seatEnvLabels.set(seat.environmentId, seat.environmentLabel);
-    }
-  }
+  for (const seat of detail.seats) envIds.add(seat.environmentId);
   const boardSnapshots = useAtomValue(roomTaskboardSnapshotsAtom([...envIds].sort().join("\0")));
-  const boardTasks: Array<
-    TaskboardTask & {
-      readonly environmentId: EnvironmentId;
-      readonly environmentLabel?: string | undefined;
-    }
-  > = [];
-  for (const [envId, result] of boardSnapshots) {
-    const snapshot = AsyncResult.getOrElse(result, () => null);
-    if (!snapshot) continue;
-    const envLabel = seatEnvLabels.get(envId);
-    for (const task of snapshot.tasks) {
-      boardTasks.push({
-        ...task,
-        environmentId: envId,
-        ...(envLabel ? { environmentLabel: envLabel } : {}),
-      });
-    }
-  }
   const storedUnconfirmed = useAtomValue(roomUnconfirmedHandlesFor(environmentId, detail.room.id));
   const unconfirmedHandles = extractUnconfirmedHandles({
     unconfirmedHandles: [...(props.unconfirmedHandles ?? []), ...storedUnconfirmed],
   });
   const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
-  const cards = roomLinkCards(
-    environmentId,
-    history.items,
-    detail.seats,
-    shells,
-    boardTasks,
-    useMessages(),
-  );
-  const days = roomDayBreaks(items, new Date(useNowMinuteMs()));
+  const messages = useMessages();
+  // oxlint-disable-next-line t3code/no-manual-memo -- keep the full history scan independent of composer and scroll updates
+  const cards = useMemo(() => {
+    const seatEnvLabels = new Map<EnvironmentId, string>();
+    for (const seat of detail.seats) {
+      if (seat.environmentLabel && !seatEnvLabels.has(seat.environmentId)) {
+        seatEnvLabels.set(seat.environmentId, seat.environmentLabel);
+      }
+    }
+    const boardTasks: Array<
+      TaskboardTask & {
+        readonly environmentId: EnvironmentId;
+        readonly environmentLabel?: string | undefined;
+      }
+    > = [];
+    for (const [envId, result] of boardSnapshots) {
+      const snapshot = AsyncResult.getOrElse(result, () => null);
+      if (!snapshot) continue;
+      const envLabel = seatEnvLabels.get(envId);
+      for (const task of snapshot.tasks) {
+        boardTasks.push({
+          ...task,
+          environmentId: envId,
+          ...(envLabel ? { environmentLabel: envLabel } : {}),
+        });
+      }
+    }
+    return roomLinkCards(environmentId, history.items, detail.seats, shells, boardTasks, messages);
+  }, [environmentId, history.items, detail.seats, shells, boardSnapshots, messages]);
+  const now = useNowMinuteMs();
+  // oxlint-disable-next-line t3code/no-manual-memo -- group the original history independently of live reply substitutions
+  const days = useMemo(() => roomDayBreaks(history.items, new Date(now)), [history.items, now]);
   const find = useRoomFind({
     environmentId,
     detail,
