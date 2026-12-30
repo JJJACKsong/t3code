@@ -279,6 +279,10 @@ function RoomChat(params: Params) {
         threadId: target.threadId,
       }),
     );
+  const openTask = (target: { readonly environmentId: EnvironmentId; readonly taskId: number }) => {
+    setInfo(false);
+    navigation.navigate("Taskboard", target);
+  };
   const working =
     running[0] && online && !detail?.room.pausedAt ? (
       <Working seat={running[0]} count={running.length} />
@@ -517,6 +521,7 @@ function RoomChat(params: Params) {
             blocked={!canManage || !online || unavailable}
             onClose={() => setInfo(false)}
             onOpenThread={openThread}
+            onOpenTask={openTask}
             onShowWaiting={() => showRequest(null)}
           />
           <RoomReply
@@ -535,6 +540,7 @@ function RoomChat(params: Params) {
           archivedRoom={query.data?.archivedRoom ?? null}
           onClose={closeInfo}
           onOpenThread={openThread}
+          onOpenTask={openTask}
           blocked={!canManage || !online || unavailable}
         />
       ) : null}

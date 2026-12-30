@@ -21,6 +21,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
 
 import { formatWatermarkBadge, sortSeatsForOwner } from "./roomInboxModel";
+import { useRoomTaskboards } from "./roomTaskboards";
 import { useRoomActions } from "./useRoomActions";
 
 export function formatEntryKindLabel(
@@ -159,12 +160,17 @@ export function RoomInboxSheet(props: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
   }) => void;
+  readonly onOpenTask?:
+    | ((target: { readonly environmentId: EnvironmentId; readonly taskId: number }) => void)
+    | undefined;
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const [adding, setAdding] = useState(false);
   const actions = useRoomActions(props);
   const { busy, isArchived, isPaused, room: activeRoom, summaryCards, unreadCount } = actions;
+  const roomBoards = useRoomTaskboards(props.environmentId, props.detail?.seats ?? []);
+  const shownInFlight = roomBoards.inFlight.slice(0, 6);
   const { handoff, onHandoff } = props;
 
   const detail = props.detail;
@@ -405,6 +411,66 @@ export function RoomInboxSheet(props: {
                         onRequestHandoff={(seat) => onHandoff({ seat, mode: "handoff", note: "" })}
                       />
                     ))}
+                  </View>
+                ) : null}
+
+                {detail !== null &&
+                (shownInFlight.length > 0 || roomBoards.unsupportedEnvs.length > 0) ? (
+                  <View testID="mobile-room-inflight-tasks" className="gap-2">
+                    <AppText className="text-xs font-t3-semibold text-foreground-muted">
+                      {`${gt`In-flight tasks`} (${roomBoards.inFlight.length})`}
+                    </AppText>
+                    {roomBoards.unsupportedEnvs.length > 0 ? (
+                      <View className="rounded-xl border border-warning-border bg-warning/50 p-3">
+                        <AppText className="text-xs text-warning-foreground">
+                          {gt`Taskboard is unavailable on one or more linked environments. Group chat continues normally.`}
+                        </AppText>
+                      </View>
+                    ) : null}
+                    {shownInFlight.map((entry) => {
+                      const showEnv =
+                        entry.environmentId !== props.environmentId ||
+                        roomBoards.hasCrossEnvSameId(entry.task.id);
+                      const envText = showEnv
+                        ? (entry.environmentLabel ?? entry.environmentId)
+                        : null;
+                      return (
+                        <Pressable
+                          key={entry.key}
+                          accessibilityRole="button"
+                          disabled={!props.onOpenTask}
+                          onPress={() =>
+                            props.onOpenTask?.({
+                              environmentId: entry.environmentId,
+                              taskId: entry.task.id,
+                            })
+                          }
+                          className="gap-1 rounded-xl border border-border-subtle bg-card p-3 active:opacity-80"
+                        >
+                          <View className="flex-row items-center gap-1.5">
+                            <AppText className="font-mono text-xs font-t3-semibold text-link tabular-nums">
+                              #{entry.task.id}
+                            </AppText>
+                            {envText ? (
+                              <AppText className="text-3xs text-foreground-muted">
+                                {envText}
+                              </AppText>
+                            ) : null}
+                            {entry.task.repo.trim() ? (
+                              <AppText className="text-3xs text-foreground-muted">
+                                {entry.task.repo}
+                              </AppText>
+                            ) : null}
+                          </View>
+                          <AppText
+                            numberOfLines={1}
+                            className="text-xs font-t3-medium text-foreground"
+                          >
+                            {entry.task.title}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
                   </View>
                 ) : null}
 

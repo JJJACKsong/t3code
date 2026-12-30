@@ -7,7 +7,7 @@ import {
   type TaskboardTask,
   type TaskboardRemoteWork,
 } from "@t3tools/contracts/taskboard";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
@@ -887,4 +887,102 @@ export function resolveActiveTaskboardEnvironment(input: {
   }
 
   return { status: "resolved", option: pinnedMatch ?? fallbackOption };
+}
+
+/** Stable composite key identifying a task across environments (safe when environmentId contains colons). */
+export function taskCompositeKey(environmentId: string, taskId: number): string {
+  return `${environmentId}:${taskId}`;
+}
+
+/** Parses a key produced by {@link taskCompositeKey}, splitting on the last colon. */
+export function parseTaskCompositeKey(
+  key: string,
+): { readonly environmentId: EnvironmentId; readonly taskId: number } | null {
+  const sep = key.lastIndexOf(":");
+  if (sep <= 0 || sep === key.length - 1) return null;
+  const envPart = key.slice(0, sep);
+  const idPart = key.slice(sep + 1);
+  if (!/^\d+$/u.test(idPart)) return null;
+  const taskId = Number(idPart);
+  if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
+  return { environmentId: EnvironmentId.make(envPart), taskId };
+}
+
+function taskboardErrorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = (error as { readonly message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return String(error ?? "");
+}
+
+function taskboardErrorReason(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) return null;
+  if ("reason" in error && typeof (error as { readonly reason?: unknown }).reason === "string") {
+    return (error as { readonly reason: string }).reason;
+  }
+  return null;
+}
+
+/** True when a peer or older server does not support a taskboard RPC operation. */
+export function isTaskboardUnsupportedError(error: unknown): boolean {
+  if (taskboardErrorReason(error) === "unsupported_remote_operation") return true;
+  return /unsupported_remote_operation|unknown request tag|only available locally/iu.test(
+    taskboardErrorText(error),
+  );
+}
+
+/** True when a taskboard mutation was rejected due to a stale expectedRevision. */
+export function isTaskboardRevisionConflictError(error: unknown): boolean {
+  if (taskboardErrorReason(error) === "revision_conflict") return true;
+  return /revision_conflict|revision conflict/iu.test(taskboardErrorText(error));
+}
+
+export interface RemoteWorkAttemptsSummary {
+  readonly latest: TaskboardRemoteWork | null;
+  readonly previous: ReadonlyArray<TaskboardRemoteWork>;
+  readonly hasHistory: boolean;
+  readonly activeCount: number;
+  readonly unstoppedCount: number;
+  readonly pendingRequestCount: number;
+}
+
+/** Summarizes retained remote work attempts (in-flight first, newest start first). */
+export function summarizeRemoteWorkAttempts(
+  remoteWork: ReadonlyArray<TaskboardRemoteWork> | undefined,
+): RemoteWorkAttemptsSummary {
+  if (!remoteWork || remoteWork.length === 0) {
+    return {
+      latest: null,
+      previous: [],
+      hasHistory: false,
+      activeCount: 0,
+      unstoppedCount: 0,
+      pendingRequestCount: 0,
+    };
+  }
+  const latest = remoteWork[0] ?? null;
+  const previous = remoteWork.slice(1);
+  let activeCount = 0;
+  let unstoppedCount = 0;
+  let pendingRequestCount = 0;
+  for (const work of remoteWork) {
+    if (work.status === "pending" || work.status === "running" || work.status === "waiting") {
+      activeCount += 1;
+    }
+    if (work.stoppedThere === false) {
+      unstoppedCount += 1;
+    }
+    pendingRequestCount += work.pendingRequests?.length ?? 0;
+  }
+  return {
+    latest,
+    previous,
+    hasHistory: previous.length > 0,
+    activeCount,
+    unstoppedCount,
+    pendingRequestCount,
+  };
 }

@@ -20,7 +20,7 @@ import {
 } from "@t3tools/contracts/room";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { remoteWorkLabel } from "@t3tools/client-runtime/taskboard";
+import { remoteWorkLabel, taskCompositeKey } from "@t3tools/client-runtime/taskboard";
 import { T, useGT, Var, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
@@ -69,12 +69,14 @@ import { dispatchContextOptions, RoomSelect } from "./RoomSelect";
 import { RoomWhiteboard } from "./RoomWhiteboard";
 import {
   countOwnerUnreadSummaries,
+  extractUnconfirmedHandles,
   selectFailedSeats,
   selectRoomWork,
   selectTurnSummaryCards,
   selectStoppedSeats,
   sortRoomSeatsByPriority,
 } from "./roomInbox.logic";
+import { roomUnconfirmedHandlesFor } from "./roomDeliveryState";
 import { useRoomSeatActions } from "./useRoomSeatActions";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -735,15 +737,32 @@ function SeatNotice(props: {
 
 type PanelRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
-function TaskLink({ task, host }: { task: TaskboardTask; host: EnvironmentId }) {
+function TaskLink({
+  task,
+  host,
+  environmentId,
+  environmentLabel,
+}: {
+  task: TaskboardTask;
+  host: EnvironmentId;
+  environmentId?: EnvironmentId | undefined;
+  environmentLabel?: string | undefined;
+}) {
   const navigate = useNavigate();
+  const targetEnv = environmentId ?? host;
+  const showEnv = targetEnv !== host || Boolean(environmentLabel);
   return (
     <button
       type="button"
       className="flex w-full min-w-0 items-baseline gap-1 text-left text-xs font-medium hover:underline"
-      onClick={() => void navigate({ to: "/board", search: { env: host, taskId: task.id } })}
+      onClick={() => void navigate({ to: "/board", search: { env: targetEnv, taskId: task.id } })}
     >
       <span className="shrink-0 text-primary tabular-nums">#{task.id}</span>
+      {showEnv ? (
+        <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs font-normal text-muted-foreground">
+          {environmentLabel ?? targetEnv}
+        </span>
+      ) : null}
       <span className="line-clamp-2 min-w-0 break-all">{task.title}</span>
     </button>
   );
@@ -794,11 +813,15 @@ function WorkToggle({
 function WorkDetails({
   tasks,
   host,
+  taskEnvironmentId,
+  taskEnvironmentLabel,
   step,
   viewer,
 }: {
   tasks: readonly TaskboardTask[];
   host: EnvironmentId;
+  taskEnvironmentId?: EnvironmentId | undefined;
+  taskEnvironmentLabel?: string | undefined;
   step: React.ReactNode;
   viewer: PanelRef | null;
 }) {
@@ -806,20 +829,26 @@ function WorkDetails({
   const resolve = useMessages();
   const children = useThreadOutline(tasks.length ? viewer : null)?.projection.subagents;
   const next = tasks.length === 1 ? tasks[0]?.nextStep?.trim() : null;
+  const ownerEnv = taskEnvironmentId ?? host;
   return (
     <>
       {(expanded ? tasks : tasks.slice(0, 2)).map((task) => {
         const child = children?.findLast(
           (c) =>
             c.taskboardTaskId === task.id &&
-            c.taskboardEnvironmentId === host &&
+            c.taskboardEnvironmentId === ownerEnv &&
             c.remoteChild &&
             c.result === null &&
             (c.status === "pending" || c.status === "running" || c.status === "waiting"),
         );
         return (
-          <div key={task.id} className="min-w-0">
-            <TaskLink task={task} host={host} />
+          <div key={taskCompositeKey(ownerEnv, task.id)} className="min-w-0">
+            <TaskLink
+              task={task}
+              host={host}
+              environmentId={ownerEnv}
+              environmentLabel={ownerEnv !== host ? taskEnvironmentLabel : undefined}
+            />
             {child?.remoteChild ? (
               <div className="line-clamp-2 break-words text-2xs text-muted-foreground">
                 {child.remoteChild.label} ·{" "}
@@ -948,6 +977,7 @@ function RoomWork({
 
 export function RoomInboxCard(props: {
   readonly sessionTasks?: readonly TaskboardTask[];
+  readonly unconfirmedHandles?: readonly string[];
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
@@ -975,6 +1005,14 @@ export function RoomInboxCard(props: {
 
   const detail = sub.data?.detail ?? null;
   const seatActions = useRoomSeatActions(props.environmentId, detail?.room.id ?? null);
+  const fallbackUnconfirmedAtom = roomUnconfirmedHandlesFor(
+    props.environmentId,
+    (detail?.room.id ?? "__none__") as RoomId,
+  );
+  const storedUnconfirmed = useAtomValue(fallbackUnconfirmedAtom);
+  const unconfirmedHandles = extractUnconfirmedHandles({
+    unconfirmedHandles: [...(props.unconfirmedHandles ?? []), ...storedUnconfirmed],
+  });
   if (detail === null)
     return props.sessionTasks && sub.data ? (
       <SessionWork panelRef={props} tasks={props.sessionTasks} />
@@ -1094,6 +1132,23 @@ export function RoomInboxCard(props: {
               {stoppedSeats.map((seat) => (
                 <SeatNotice key={seat.seatId} seat={seat} panelRef={panelRef} />
               ))}
+            </div>
+          ) : null}
+
+          {unconfirmedHandles.length > 0 ? (
+            <div
+              role="status"
+              data-testid="room-unconfirmed-delivery-banner"
+              className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-2 text-2xs text-warning-foreground"
+            >
+              <AlertTriangleIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              <p className="min-w-0 leading-relaxed">
+                <T>
+                  Delivery unconfirmed for{" "}
+                  <Var>{unconfirmedHandles.map((h) => `@${h}`).join(", ")}</Var>. Paused. Verify
+                  receipt before resending.
+                </T>
+              </p>
             </div>
           ) : null}
 

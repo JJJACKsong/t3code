@@ -99,7 +99,12 @@ export interface TaskEdits {
   readonly message?: string | undefined;
   readonly messageKind?: "note" | "commit" | undefined;
   readonly messageSha?: string | undefined;
-  readonly form?: "park" | "close" | null | undefined;
+  readonly form?: "park" | "close" | "rework" | null | undefined;
+  readonly reworkNote?: string | undefined;
+  readonly pendingNoteRequestId?: string | undefined;
+  readonly pendingCommitRequestId?: string | undefined;
+  readonly pendingCloseRequestId?: string | undefined;
+  readonly pendingReworkRequestId?: string | undefined;
 }
 
 const UNTOUCHED: TaskEdits = {};

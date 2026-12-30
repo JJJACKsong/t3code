@@ -20,7 +20,11 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { taskboardEnvironment } from "../../state/taskboard";
-import { formatTaskRelativeTime, isSafeHttpUrl } from "@t3tools/client-runtime/taskboard";
+import {
+  formatTaskRelativeTime,
+  isSafeHttpUrl,
+  taskCompositeKey,
+} from "@t3tools/client-runtime/taskboard";
 import { filterAndSortDoneTasks } from "./taskboard-mobile";
 
 export function TaskboardDoneModal(props: {
@@ -38,7 +42,8 @@ export function TaskboardDoneModal(props: {
   const resolve = useMessages();
   const registry = useContext(RegistryContext);
   const [query, setQuery] = useState("");
-  const [reopeningId, setReopeningId] = useState<number | null>(null);
+  const taskEnvId = props.targetEnvironmentId ?? props.environmentId;
+  const [reopeningKey, setReopeningKey] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (!props.visible) return null;
@@ -47,9 +52,10 @@ export function TaskboardDoneModal(props: {
   const filtered = filterAndSortDoneTasks(props.tasks, query);
 
   const handleReopen = async (taskId: number) => {
-    if (props.readOnly || reopeningId !== null) return;
+    const key = taskCompositeKey(taskEnvId, taskId);
+    if (props.readOnly || reopeningKey !== null) return;
     setErrorMessage(null);
-    setReopeningId(taskId);
+    setReopeningKey(key);
     const result = await runAtomCommand(
       registry,
       taskboardEnvironment.reopen,
@@ -65,7 +71,7 @@ export function TaskboardDoneModal(props: {
       },
       { label: "taskboard:reopen", reportFailure: false, reportDefect: true },
     );
-    setReopeningId(null);
+    setReopeningKey(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       setErrorMessage(
         errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg`Failed to reopen task`),
@@ -132,9 +138,10 @@ export function TaskboardDoneModal(props: {
                     resolve,
                   );
                   const prSafe = isSafeHttpUrl(task.prUrl);
+                  const cardKey = taskCompositeKey(taskEnvId, task.id);
                   return (
                     <View
-                      key={task.id}
+                      key={cardKey}
                       testID={`taskboard-done-card-${task.id}`}
                       className="gap-2 rounded-xl border border-border-subtle bg-card p-3.5"
                     >
@@ -157,8 +164,8 @@ export function TaskboardDoneModal(props: {
                             tone="secondary"
                             icon="arrow.uturn.backward"
                             label={gt`Reopen`}
-                            loading={reopeningId === task.id}
-                            disabled={props.readOnly || reopeningId !== null}
+                            loading={reopeningKey === cardKey}
+                            disabled={props.readOnly || reopeningKey !== null}
                             onPress={() => void handleReopen(task.id)}
                           />
                         </View>

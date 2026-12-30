@@ -1126,6 +1126,40 @@ export function initialRoomHistory(detail: ProjectRoomSnapshot) {
 type RoomHistoryState = ReturnType<typeof initialRoomHistory>;
 
 // Retain rolled-off entries only while the subscription overlaps the loaded window.
+
+/** Stable composite key identifying a room entry across rooms. */
+export function roomEntryCompositeKey(roomId: string, entryId: string): string {
+  return `${roomId}:${entryId}`;
+}
+
+/** Deduplicates room entries by `(roomId, id)`, keeping the latest occurrence sorted by `seq`. */
+export function dedupeRoomEntriesById<T extends Pick<ProjectRoomEntry, "roomId" | "id" | "seq">>(
+  entries: ReadonlyArray<T>,
+): T[] {
+  const byKey = new Map<string, T>();
+  const order: string[] = [];
+  for (const entry of entries) {
+    const key = roomEntryCompositeKey(entry.roomId, entry.id);
+    if (!byKey.has(key)) order.push(key);
+    byKey.set(key, entry);
+  }
+  return order.map((key) => byKey.get(key)!).sort((a, b) => a.seq - b.seq);
+}
+
+/** Filters entries that are genuinely new after a `(seq, seenKeys)` notification watermark. */
+export function filterNewRoomEntriesAfter<
+  T extends Pick<ProjectRoomEntry, "roomId" | "id" | "seq">,
+>(
+  entries: ReadonlyArray<T>,
+  watermark: { readonly seq: number; readonly seenKeys?: ReadonlySet<string> | undefined },
+): T[] {
+  return entries.filter((entry) => {
+    if (entry.seq <= watermark.seq) return false;
+    const key = roomEntryCompositeKey(entry.roomId, entry.id);
+    return !watermark.seenKeys?.has(key);
+  });
+}
+
 export function syncRoomHistory(
   history: RoomHistoryState,
   detail: ProjectRoomSnapshot,
@@ -1149,11 +1183,14 @@ export function syncRoomHistory(
         history.entries[0]!.seq <= keepFrom) ||
       history.entries.length > history.live.length ||
       loading);
+  const mergedEntries = retain
+    ? dedupeRoomEntriesById([...history.entries.slice(0, split), ...detail.entries])
+    : dedupeRoomEntriesById(detail.entries);
   return {
     roomId: detail.room.id,
     reading,
     live: detail.entries,
-    entries: retain ? [...history.entries.slice(0, split), ...detail.entries] : detail.entries,
+    entries: mergedEntries,
     reachedStart: retain && history.reachedStart,
   };
 }
@@ -1195,7 +1232,7 @@ export function prependRoomPage(
   return {
     ...history,
     reachedStart: page.entries.length < ROOM_HISTORY_PAGE_SIZE,
-    entries: [...page.entries, ...history.entries],
+    entries: dedupeRoomEntriesById([...page.entries, ...history.entries]),
   };
 }
 
@@ -1624,7 +1661,12 @@ export function roomProcessHistoryStep(
 type RoomTask = Pick<
   TaskboardTask,
   "id" | "title" | "status" | "currentThreadId" | "closedThreadId"
->;
+> & {
+  /** Environment owning this taskboard entry; defaults to the room host board when omitted. */
+  readonly environmentId?: EnvironmentId | undefined;
+  /** Optional human-readable environment label shown when disambiguating cross-env cards. */
+  readonly environmentLabel?: string | undefined;
+};
 type RoomThread = Pick<
   EnvironmentThreadShell,
   "id" | "environmentId" | "pullRequests" | "projectId"
@@ -1633,6 +1675,7 @@ export type RoomLinkCard = {
   label: string;
   title: string;
   status: string;
+  environmentLabel?: string | undefined;
   target:
     | { environmentId: EnvironmentId; taskId: number }
     | {
@@ -1694,18 +1737,39 @@ export function roomLinkCards(
     remember(thread.id, thread.environmentId);
     if (messages.has(thread.environmentId)) matchingThreads.push(thread);
   }
+  const taskEnvsById = new Map<number, Set<EnvironmentId>>();
+  for (const task of tasks) {
+    const ownerEnv = task.environmentId ?? host;
+    const set = taskEnvsById.get(task.id) ?? new Set<EnvironmentId>();
+    set.add(ownerEnv);
+    taskEnvsById.set(task.id, set);
+  }
+  const seenTaskCards = new Set<string>();
   for (const task of tasks) {
     const id = (task.status === "done" ? task.closedThreadId : task.currentThreadId).trim();
-    const env = environments.get(id);
+    const ownerEnv = task.environmentId ?? host;
+    const env =
+      task.environmentId !== undefined && task.environmentId !== host
+        ? latest.get(id)?.has(task.environmentId)
+          ? task.environmentId
+          : undefined
+        : environments.get(id);
     if (!env) continue;
     const seq = latest.get(id)?.get(env);
     if (seq === undefined) continue;
+    const cardKey = `${seq}:${ownerEnv}:${task.id}`;
+    if (seenTaskCards.has(cardKey)) continue;
+    seenTaskCards.add(cardKey);
+    const hasCrossEnvSameId = (taskEnvsById.get(task.id)?.size ?? 0) > 1;
+    const envLabel =
+      task.environmentLabel ?? (ownerEnv !== host || hasCrossEnvSameId ? ownerEnv : undefined);
     const rows = cards.get(seq) ?? [];
     rows.push({
       label: resolve(msg("Linked task")),
       title: task.title,
       status: resolve(taskLabels[task.status]),
-      target: { environmentId: host, taskId: task.id },
+      ...(envLabel ? { environmentLabel: envLabel } : {}),
+      target: { environmentId: ownerEnv, taskId: task.id },
     });
     cards.set(seq, rows);
   }

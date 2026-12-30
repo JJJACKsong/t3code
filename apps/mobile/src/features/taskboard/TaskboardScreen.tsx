@@ -54,6 +54,7 @@ import {
   computeTaskboardSummary,
   mergeTaskboardEnvironmentOptions,
   resolveActiveTaskboardEnvironment,
+  taskCompositeKey,
   type TaskboardEnvironmentOption,
 } from "@t3tools/client-runtime/taskboard";
 import {
@@ -530,7 +531,7 @@ function WideTaskboard({
           >
             {entries.map((entry, index) => (
               <TaskboardListRow
-                key={entry.task.id}
+                key={taskCompositeKey(activeTarget.environmentId, entry.task.id)}
                 task={entry.task}
                 live={entry.live}
                 environmentId={

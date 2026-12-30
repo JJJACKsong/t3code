@@ -11,6 +11,7 @@ import {
 
 import {
   countOwnerUnreadSummaries,
+  extractUnconfirmedHandles,
   resolveRoomDirectSendTarget,
   selectFailedSeats,
   selectRoomWork,
@@ -217,4 +218,11 @@ it("keeps peer task ownership unambiguous and scopes a worker to its own activit
     true,
   );
   expect(selectRoomWork([{ ...remote, state: "idle" }], [], remote)).toEqual([]);
+});
+
+it("deduplicates unconfirmed delivery handles from ProjectRoomPostMessageResult", () => {
+  expect(extractUnconfirmedHandles(undefined)).toEqual([]);
+  expect(
+    extractUnconfirmedHandles({ unconfirmedHandles: ["remote-b", " ", "remote-b", "remote-c"] }),
+  ).toEqual(["remote-b", "remote-c"]);
 });

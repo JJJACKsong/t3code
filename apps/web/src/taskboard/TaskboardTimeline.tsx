@@ -29,6 +29,7 @@ import {
   remoteWorkLabel,
   isSafeHttpUrl,
   projectTaskTimeline,
+  summarizeRemoteWorkAttempts,
 } from "@t3tools/client-runtime/taskboard";
 import styles from "./taskboardTypography.module.css";
 
@@ -89,6 +90,7 @@ export function TaskboardTimeline({
   const nowMs = useNowMinuteMs();
   const ordered = [...events].toSorted((a, b) => a.id - b.id);
   const { roundByEventId } = projectTaskTimeline(task, ordered);
+  const attempts = summarizeRemoteWorkAttempts(remoteWork);
 
   const handleCopy = async (label: string, text: string) => {
     try {
@@ -114,41 +116,113 @@ export function TaskboardTimeline({
 
   return (
     <ol className="flex flex-col">
-      {remoteWork?.map((work) => (
-        <li
-          key={work.id}
-          className="mb-3 min-w-0 rounded-md border border-border bg-muted/40 p-2.5"
-        >
-          <button
-            type="button"
-            onClick={() => onNavigateThread(work.threadId, work.environmentId, work.label)}
-            className="flex w-full min-w-0 flex-wrap items-center gap-1.5 text-left text-xs hover:underline"
-          >
-            <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
-            <span className="truncate font-medium">{work.label}</span>
-            <span
-              className={cn(
-                "font-medium",
-                work.status === "failed"
-                  ? "text-destructive"
-                  : work.status === "waiting"
-                    ? "text-warning-foreground"
-                    : "text-foreground",
+      {remoteWork && remoteWork.length > 0 ? (
+        <li className="mb-3 min-w-0 rounded-md border border-border bg-muted/30 p-2.5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-foreground">
+              {attempts.hasHistory ? (
+                <T>
+                  Attempt comparison (<Var>{remoteWork.length}</Var>)
+                </T>
+              ) : (
+                <T>Remote attempt</T>
               )}
-            >
-              {remoteWorkLabel(work, resolve)}
             </span>
-            <span className="ml-auto text-muted-foreground">
-              {formatTaskRelativeTime(work.updatedAt, nowMs, resolve)}
-            </span>
-          </button>
-          {work.summary ? (
-            <p className="mt-1.5 max-h-40 overflow-y-auto text-xs leading-relaxed whitespace-pre-wrap break-words select-text">
-              {work.summary}
-            </p>
-          ) : null}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {attempts.unstoppedCount > 0 ? (
+                <Badge variant="warning" size="sm">
+                  <T>Stop unconfirmed</T>
+                </Badge>
+              ) : null}
+              {attempts.pendingRequestCount > 0 ? (
+                <Badge variant="warning" size="sm">
+                  <T>
+                    Pending requests (<Var>{attempts.pendingRequestCount}</Var>)
+                  </T>
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+          <div data-testid="remote-work-comparison" className="flex flex-col gap-2">
+            {remoteWork.map((work, idx) => {
+              const isLatest = idx === 0;
+              const pendingCount = work.pendingRequests?.length ?? 0;
+              return (
+                <div
+                  key={`${work.environmentId}:${work.id}`}
+                  data-testid={`remote-work-attempt-${work.id}`}
+                  className={cn(
+                    "min-w-0 rounded-md border p-2",
+                    isLatest ? "border-primary/40 bg-background" : "border-border/70 bg-muted/40",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onNavigateThread(work.threadId, work.environmentId, work.label)}
+                    className="flex w-full min-w-0 flex-wrap items-center gap-1.5 text-left text-xs hover:underline"
+                  >
+                    <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+                    <Badge variant={isLatest ? "info" : "secondary"} size="sm">
+                      {isLatest ? <T>Latest</T> : <T>Prior</T>}
+                    </Badge>
+                    <span className="truncate font-medium">{work.label}</span>
+                    <span className="font-mono text-3xs text-muted-foreground">
+                      {work.id.slice(0, 8)}
+                    </span>
+                    <span
+                      className={cn(
+                        "font-medium",
+                        work.status === "failed"
+                          ? "text-destructive"
+                          : work.status === "waiting"
+                            ? "text-warning-foreground"
+                            : "text-foreground",
+                      )}
+                    >
+                      {remoteWorkLabel(work, resolve)}
+                    </span>
+                    <span className="ml-auto text-muted-foreground tabular-nums">
+                      {formatTaskRelativeTime(work.updatedAt, nowMs, resolve)}
+                    </span>
+                  </button>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-3xs text-muted-foreground">
+                    <span>{work.environmentId}</span>
+                    {work.startedAt ? (
+                      <span>
+                        <T>Started</T> {formatTaskRelativeTime(work.startedAt, nowMs, resolve)}
+                      </span>
+                    ) : null}
+                    {work.completedAt ? (
+                      <span>
+                        <T>Completed</T> {formatTaskRelativeTime(work.completedAt, nowMs, resolve)}
+                      </span>
+                    ) : null}
+                    {work.stoppedThere === false ? (
+                      <Badge variant="warning" size="sm">
+                        <T>Not confirmed stopped</T>
+                      </Badge>
+                    ) : null}
+                    {pendingCount > 0 ? (
+                      <Badge variant="warning" size="sm">
+                        {work.pendingRequests
+                          ?.map((req) =>
+                            req.kind === "approval" ? gt`Approval pending` : gt`Input pending`,
+                          )
+                          .join(" · ")}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  {work.summary ? (
+                    <p className="mt-1.5 max-h-40 overflow-y-auto text-xs leading-relaxed whitespace-pre-wrap break-words select-text">
+                      {work.summary}
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         </li>
-      ))}
+      ) : null}
       {ordered.map((event, index) => {
         const isLast = index === ordered.length - 1;
         const round = roundByEventId.get(event.id);

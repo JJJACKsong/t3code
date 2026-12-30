@@ -334,3 +334,48 @@ it("opens the reporting environment from a returned result without a reverse boa
     },
   });
 });
+
+it("compares latest and prior remote attempts with unstopped and pending request badges", async () => {
+  function Timeline() {
+    return (
+      <TaskboardTimeline
+        task={makeTask({ id: 9, status: "doing" })}
+        events={[]}
+        environmentId={environmentId}
+        remoteWork={[
+          {
+            id: NodeId.make("attempt-new"),
+            environmentId: EnvironmentId.make("linux"),
+            threadId: ThreadId.make("worker-2"),
+            label: "Second try",
+            status: "waiting",
+            summary: "New candidate ready for review",
+            updatedAt: "2026-12-11T09:20:00.000Z",
+            startedAt: "2026-12-11T09:15:00.000Z",
+            stoppedThere: false,
+            pendingRequests: [{ kind: "approval", requestId: "req-1" }],
+          },
+          {
+            id: NodeId.make("attempt-old"),
+            environmentId: EnvironmentId.make("linux"),
+            threadId: ThreadId.make("worker-1"),
+            label: "First try",
+            status: "completed",
+            summary: "Old draft superseded",
+            updatedAt: "2026-12-11T09:05:00.000Z",
+            startedAt: "2026-12-11T09:00:00.000Z",
+            completedAt: "2026-12-11T09:05:00.000Z",
+            stoppedThere: true,
+          },
+        ]}
+        onNavigateThread={vi.fn()}
+      />
+    );
+  }
+  await using screen = await render(<Timeline />);
+  await expect.element(screen.getByText(/Attempt comparison \(2\)/)).toBeVisible();
+  await expect.element(screen.getByText("New candidate ready for review")).toBeVisible();
+  await expect.element(screen.getByText("Old draft superseded")).toBeVisible();
+  await expect.element(screen.getByText("Not confirmed stopped")).toBeVisible();
+  await expect.element(screen.getByText("Approval pending")).toBeVisible();
+});

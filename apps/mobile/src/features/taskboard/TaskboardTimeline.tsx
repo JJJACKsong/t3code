@@ -109,6 +109,16 @@ export function TaskboardTimeline(props: {
               {formatTaskRelativeTime(work.updatedAt, props.nowMs, resolve)}
             </Text>
           </Pressable>
+          {work.stoppedThere === false ? (
+            <Text className="text-xs font-t3-medium text-warning-foreground">
+              {gt`Not confirmed stopped on remote host`}
+            </Text>
+          ) : null}
+          {work.pendingRequests && work.pendingRequests.length > 0 ? (
+            <Text className="text-xs font-t3-medium text-warning-foreground">
+              {gt`Pending requests: ${{ count: work.pendingRequests.length }}`}
+            </Text>
+          ) : null}
           {work.summary ? (
             <Text selectable className="text-sm text-foreground">
               {work.summary}

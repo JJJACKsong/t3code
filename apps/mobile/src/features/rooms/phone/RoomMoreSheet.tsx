@@ -30,6 +30,7 @@ import { roomsEnvironment } from "../../../state/rooms";
 import { useMarkdownPreviewStyles } from "../../files/FileMarkdownPreview";
 import { formatEntryKindLabel, type HandoffDraft } from "../RoomInboxSheet";
 import { formatWatermarkBadge, sortSeatsForOwner } from "../roomInboxModel";
+import { useRoomTaskboards } from "../roomTaskboards";
 import { useAddSeat, useSeatWords } from "../RoomSeats";
 import { useRoomActions } from "../useRoomActions";
 
@@ -67,6 +68,9 @@ interface RoomMoreProps {
   readonly focused?: boolean;
   readonly onClose: () => void;
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
+  readonly onOpenTask?:
+    | ((target: { readonly environmentId: EnvironmentId; readonly taskId: number }) => void)
+    | undefined;
   /** Leads to the first request in the room. */
   readonly onShowWaiting: () => void;
 }
@@ -291,7 +295,9 @@ type InRoom = Shared & { readonly detail: ProjectRoomSnapshot };
 
 function More(props: Shared) {
   const gt = useGT();
+  const colors = usePhoneColors();
   const { actions, detail } = props;
+  const roomBoards = useRoomTaskboards(props.environmentId, detail?.seats ?? []);
   const words = useSeatWords();
   const mayAdd = useAtomValue(roomsEnvironment.addSeat.permissionAtom(props.environmentId));
   const lead = detail?.seats.find(
@@ -432,12 +438,42 @@ function More(props: Shared) {
           },
         ]
       : [];
+  const inFlightRows: ReadonlyArray<SheetListRow> = roomBoards.inFlight.slice(0, 5).map((entry) => {
+    const showEnv =
+      entry.environmentId !== props.environmentId || roomBoards.hasCrossEnvSameId(entry.task.id);
+    const envText = showEnv ? (entry.environmentLabel ?? entry.environmentId) : null;
+    return {
+      key: entry.key,
+      icon: "square.grid.2x2" as const,
+      title: `#${entry.task.id} ${entry.task.title}`,
+      detail: [envText, entry.task.repo.trim() || null].filter(Boolean).join(" · ") || undefined,
+      opens: Boolean(props.onOpenTask),
+      disabled: !props.onOpenTask,
+      onPress: () => {
+        props.onOpenTask?.({ environmentId: entry.environmentId, taskId: entry.task.id });
+        props.onClose();
+      },
+    };
+  });
   return (
     <>
       <SheetTitle>{actions.room?.title ?? gt`This group`}</SheetTitle>
       <SheetScroll>
         <View style={{ gap: 14 }}>
           {look.length > 0 ? <SheetList rows={look} /> : null}
+          {inFlightRows.length > 0 || roomBoards.unsupportedEnvs.length > 0 ? (
+            <View testID="phone-room-inflight-tasks" style={{ gap: 6 }}>
+              <PhoneText size={12.5} weight="bold" color={colors.textMuted}>
+                {`${gt`In-flight tasks`} (${roomBoards.inFlight.length})`}
+              </PhoneText>
+              {roomBoards.unsupportedEnvs.length > 0 ? (
+                <PhoneText size={12.5} color={colors.textMuted}>
+                  {gt`Taskboard is unavailable on one or more linked environments. Group chat continues normally.`}
+                </PhoneText>
+              ) : null}
+              {inFlightRows.length > 0 ? <SheetList rows={inFlightRows} /> : null}
+            </View>
+          ) : null}
           {act.length > 0 ? <SheetList rows={act} /> : null}
         </View>
       </SheetScroll>
