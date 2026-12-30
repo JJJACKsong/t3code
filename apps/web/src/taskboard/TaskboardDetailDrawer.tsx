@@ -887,9 +887,9 @@ function TaskboardDetailDrawerContent({
         (remoteAttempts.latest || task.status === "doing") ? (
           <section
             data-testid="taskboard-review-actions"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3.5 py-2.5"
+            className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 px-3.5 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
           >
-            <div className="min-w-0 flex-1 text-xs text-muted-foreground">
+            <div className="min-w-0 text-xs leading-relaxed text-muted-foreground sm:min-w-44 sm:flex-1">
               {remoteAttempts.unstoppedCount > 0 || remoteAttempts.pendingRequestCount > 0 ? (
                 <span className="font-medium text-warning-foreground">
                   <T>
@@ -901,7 +901,7 @@ function TaskboardDetailDrawerContent({
                 <T>Explicit acceptance required before moving to Done.</T>
               )}
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
               <Button
                 type="button"
                 size="compact"

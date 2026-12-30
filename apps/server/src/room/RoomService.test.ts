@@ -381,6 +381,154 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+it.effect(
+  "keeps distinct waiting rounds from a legacy remote peer without pendingRequests while deduplicating replays",
+  () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "director-legacy-q-"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true })));
+      const path = NodePath.join(dir, "board.sqlite");
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(dir, "rooms.sqlite"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => db.close()));
+      const store = makeRoomStoreFromDatabase(db, { taskboardDbPath: path });
+      const source = ThreadId.make("thread:legacy-original");
+      const next = ThreadId.make("thread:legacy-next");
+      const baseChild = {
+        id: "child:legacy-1",
+        origin: "app_owned",
+        threadId: source,
+        childThreadId: null,
+        taskboardTaskId: 1,
+        taskboardEnvironmentId: ENV_ID,
+        remoteChild: {
+          environmentId: "env:b",
+          threadId: "thread:b",
+          runId: "run:b",
+          label: "Linux",
+          waitingForInput: true,
+        },
+        status: "waiting",
+        result: null as string | null,
+        updatedAt: DateTime.makeUnsafe("2026-12-30T10:00:00.000Z"),
+      };
+      const events = yield* Queue.unbounded<unknown>();
+      const round2Seen = yield* Deferred.make<void>();
+      const layer = RoomService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(RoomStore, {
+              ...store,
+              setObserverSequence: (sequence) =>
+                store
+                  .setObserverSequence(sequence)
+                  .pipe(
+                    Effect.tap(() =>
+                      sequence === 5 ? Deferred.succeed(round2Seen, undefined) : Effect.void,
+                    ),
+                  ),
+            }),
+            BoardService.layer.pipe(Layer.provide(BoardStore.layerFromPath(path))),
+            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(ENV_ID),
+            } as never),
+            Layer.succeed(ThreadManagement.ThreadManagementService, {
+              getThreadRecords: (id: ThreadId) =>
+                Effect.succeed({
+                  thread: {
+                    id,
+                    projectId: REPO_A,
+                    worktreePath: null,
+                    deletedAt: null,
+                    title: String(id),
+                    lineage: {
+                      parentThreadId: null,
+                      rootThreadId: id,
+                      relationshipToParent: null,
+                    },
+                  },
+                  runs: [],
+                  providerThreads: [],
+                  providerTurns: [],
+                  turnItems: [],
+                  runtimeRequests: [],
+                  subagents: id === source ? [baseChild] : [],
+                }),
+              sendToThread: () => Effect.succeed({ delivery: "started" }),
+            } as never),
+            Layer.succeed(ProjectService.ProjectService, {
+              getById: () =>
+                Effect.succeedSome({
+                  id: REPO_A,
+                  title: "Host",
+                  workspaceRoot: dir,
+                }),
+            } as never),
+            Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+            Layer.succeed(ThreadLaunchService, {} as never),
+            Layer.succeed(EventSink.EventSinkV2, {
+              latestSequence: () => Effect.succeed(1),
+              stream: () => Stream.fromQueue(events),
+            } as never),
+            Layer.succeed(SecureRandom.SecureRandom, {
+              uuidV4: () => Effect.succeed("director-legacy-test"),
+            } as never),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* RoomService.RoomService;
+        const board = yield* TaskboardService;
+        const { room } = yield* service.createRoom({
+          threadId: source,
+          title: "LegacyPeer",
+          whiteboard: "goal",
+        });
+        const { task } = yield* board.create({ title: "legacy-task" });
+        yield* board.claim({ id: task.id, threadId: source, envId: ENV_ID });
+        yield* service.updateSeat({
+          roomId: room.id,
+          seatId: room.leadSeatId,
+          takeover: {
+            expectedThreadId: source,
+            expectedDirectoryVersion: room.directoryVersion,
+            threadId: next,
+          },
+        });
+        yield* service.startObserver();
+
+        const round1 = {
+          ...baseChild,
+          updatedAt: DateTime.makeUnsafe("2026-12-30T10:01:00.000Z"),
+        };
+        const round2 = {
+          ...baseChild,
+          updatedAt: DateTime.makeUnsafe("2026-12-30T10:05:00.000Z"),
+        };
+        for (const [sequence, payload] of [
+          [2, round1],
+          [3, round1],
+          [4, round2],
+          [5, round2],
+        ] as const) {
+          yield* Queue.offer(events, {
+            sequence,
+            event: { type: "subagent.updated", threadId: source, payload },
+          });
+        }
+        yield* Deferred.await(round2Seen);
+        const questions = db
+          .prepare(
+            "SELECT id, visibility, text FROM project_room_entries WHERE id LIKE 'director-question:%' ORDER BY id",
+          )
+          .all();
+        expect(questions).toHaveLength(2);
+        expect(String(questions[0]?.id)).toContain("2026-12-30T10:01:00.000Z");
+        expect(String(questions[1]?.id)).toContain("2026-12-30T10:05:00.000Z");
+        expect(questions.every((q) => q.visibility === "private")).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
+);
+
 it.effect("supports cross-repo seats and multiple distinct role handles in the same repo", () =>
   Effect.gen(function* () {
     const { db, store } = makeTestStore();

@@ -5395,6 +5395,10 @@ export const layer: Layer.Layer<
           if (lead && (yield* claimedCard(lead, id))) {
             const requests =
               event.payload.result == null ? event.payload.remoteChild.pendingRequests : undefined;
+            const fallbackQuestionKey =
+              event.payload.result == null
+                ? ":legacy:" + DateTime.formatIso(event.payload.updatedAt)
+                : "";
             for (const request of requests?.length ? requests : [undefined]) {
               const inserted = yield* store.appendEntryIfAbsent({
                 id: ((event.payload.result == null ? "director-question:" : "director-result:") +
@@ -5405,7 +5409,7 @@ export const layer: Layer.Layer<
                   event.payload.id +
                   (request
                     ? ":" + request.kind + ":" + request.requestId
-                    : "")) as ProjectRoomEntry["id"],
+                    : fallbackQuestionKey)) as ProjectRoomEntry["id"],
                 roomId: room.id,
                 kind: "system",
                 fromHandle: "system",
