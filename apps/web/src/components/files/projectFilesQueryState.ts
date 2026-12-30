@@ -60,6 +60,7 @@ interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult>
   readonly isFile: boolean;
   /** A save was refused, because the file has another text on disk. */
   readonly changedOnDisk: boolean;
+  readonly optimistic: boolean;
   /** The person decided to save over that text, and the save has no answer yet. */
   readonly isOverwriting: boolean;
 }
@@ -343,6 +344,7 @@ export function useProjectFileQuery(
     readError,
     isNotFile,
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
+    optimistic: optimisticFile != null,
     changedOnDisk: optimisticFile?.saved === false && optimisticFile.changedOnDisk,
     isOverwriting: optimisticFile?.saved === false && optimisticFile.replaces === null,
     refresh,

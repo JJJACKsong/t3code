@@ -173,6 +173,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     );
     return {
       data: optimistic ?? state.file,
+      optimistic: optimistic !== null,
       error: null,
       isPending: false,
       readError: state.readError,
@@ -871,6 +872,56 @@ describe("rendered Markdown task saves", () => {
     await act(() => (source.element() as HTMLElement).click());
     expect(localStorage.getItem("t3code.renderMarkdown")).toBe("false");
     expect(screen.container.querySelector("textarea")).toBeNull();
+  });
+
+  it("restores the saved writing selection, scroll and undo stack only for the same file", async () => {
+    using _settings = setup();
+    const original = "稿件正文\n".repeat(100);
+    await using screen = await render(markdownPreview(false, original, "draft.md"));
+    const write = screen.getByRole("button", { name: "Write" });
+    const preview = screen.getByRole("button", { name: "Show rendered markdown" });
+    const editor = () =>
+      screen.getByRole("textbox", { name: "Manuscript" }).element() as HTMLTextAreaElement;
+    await write.click();
+    const area = editor();
+    await act(() => {
+      area.focus();
+      area.setSelectionRange(20, 22);
+      area.ownerDocument.dispatchEvent(new Event("selectionchange"));
+      area.scrollTop = 48;
+    });
+    await screen.getByRole("button", { name: "Bold" }).click();
+    const edited = original.slice(0, 20) + "**稿件**" + original.slice(22);
+    expect(area.value).toBe(edited);
+    await act(() => {
+      area.scrollTop = 64;
+      area.dispatchEvent(new Event("scroll"));
+    });
+    await preview.click();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Manuscript" }))
+      .not.toBeInTheDocument();
+    await vi.waitFor(() => expect(state.writeFile).toHaveBeenCalled());
+    state.optimistic = null;
+    await screen.rerender(markdownPreview(false, edited, "draft.md"));
+    await write.click();
+    expect([editor().selectionStart, editor().selectionEnd, editor().scrollTop]).toEqual([
+      22, 24, 64,
+    ]);
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(editor().value).toBe(original);
+    expect([editor().selectionStart, editor().selectionEnd, editor().scrollTop]).toEqual([
+      20, 22, 48,
+    ]);
+    await screen.getByRole("button", { name: "Show markdown source" }).click();
+    await write.click();
+    await screen.getByRole("button", { name: "Redo" }).click();
+    expect(editor().value).toBe(edited);
+    state.optimistic = null;
+    await screen.rerender(markdownPreview(false, edited, "other.md"));
+    await write.click();
+    await expect.element(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    expect([editor().selectionStart, editor().selectionEnd, editor().scrollTop]).toEqual([0, 0, 0]);
   });
 
   it("still toggles and saves tasks from a complete read", async () => {

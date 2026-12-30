@@ -72,7 +72,7 @@ interface StudioProps {
   target: FileSaveTarget;
   threadRef: ScopedThreadRef;
   workspaceMutationId: string | null;
-  contents: string;
+  session: NonNullable<ReturnType<typeof useMarkdownWritingSession>>;
   status: FileSaveStatus;
   onChange: (value: string) => void;
   onSave: () => void;
@@ -221,6 +221,46 @@ function manuscript(contents: string) {
   };
 }
 
+function startSession(key: string, contents: string) {
+  const baseline = manuscript(contents);
+  return { key, baseline, shown: contents, history: createWritingHistory(baseline.text) };
+}
+
+export function useMarkdownWritingSession(
+  key: string,
+  contents: string | undefined,
+  writing: boolean,
+  optimistic: boolean,
+) {
+  const [session, setSession] = useState<ReturnType<typeof startSession> | null>(null);
+  const scrollPositions = useRef(new WeakMap<WritingEntry, number>());
+  if (session?.key !== key) {
+    if (writing && contents !== undefined) setSession(startSession(key, contents));
+    else if (session) setSession(null);
+    return null;
+  }
+  if (contents !== undefined && contents !== session.shown) {
+    // Source edits and preview checkboxes update the same draft. Disk reloads start a new history.
+    if (optimistic) {
+      const entry = {
+        text: manuscript(contents).text,
+        selection: session.history.present.selection,
+      };
+      setSession({
+        ...session,
+        shown: contents,
+        history: pushWritingHistory(session.history, entry, { force: true }),
+      });
+    } else {
+      setSession(startSession(key, contents));
+    }
+  }
+  const setHistory = (history: WritingHistoryState, shown?: string) => {
+    setSession({ ...session, history, shown: shown ?? session.shown });
+  };
+  return { ...session, setHistory, scrollPositions };
+}
+
 export function MarkdownWritingSurface({
   onPendingChange,
   changedOnDisk,
@@ -230,7 +270,7 @@ export function MarkdownWritingSurface({
   changedOnDisk: boolean;
 }) {
   const [status, setStatus] = useState<FileSaveStatus>("saved");
-  const { target, contents } = props;
+  const { target, session } = props;
   useFileSaveSession(target, onPendingChange, setStatus);
   return (
     <MarkdownWritingStudio
@@ -243,7 +283,7 @@ export function MarkdownWritingSurface({
           target.cwd,
           target.relativePath,
           raw,
-          contents,
+          session.shown,
         );
         changeFileSaveSession(target, raw);
       }}
@@ -255,7 +295,7 @@ export function MarkdownWritingStudio({
   target,
   threadRef,
   workspaceMutationId,
-  contents,
+  session,
   status,
   onChange,
   onSave,
@@ -271,16 +311,11 @@ export function MarkdownWritingStudio({
   const [replaceWith, setReplaceWith] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matchIndex, setMatchIndex] = useState(0);
-  const [baseline, setBaseline] = useState(() => manuscript(contents));
-  const [history, setHistory] = useState(() => createWritingHistory(baseline.text));
+  const { history, setHistory, baseline, scrollPositions } = session;
   const { text, selection } = history.present;
-  // Optimistic echoes keep undo intact. An external reload must never undo into the old file.
-  const [shown, setShown] = useState(contents);
-  if (shown !== contents) {
-    const next = manuscript(contents);
-    setShown(contents);
-    setBaseline(next);
-    setHistory(createWritingHistory(next.text));
+  const [previousBaseline, setPreviousBaseline] = useState(baseline);
+  if (baseline !== previousBaseline) {
+    setPreviousBaseline(baseline);
     setMatchIndex(0);
   }
   const stats = useDeferredValue(history.present);
@@ -288,27 +323,38 @@ export function MarkdownWritingStudio({
   const current = Math.min(matchIndex, matches.length - 1);
   const match = matches[current];
   const highlight = useRef<HTMLDivElement>(null);
+  const mountedBaseline = useRef<typeof baseline | null>(null);
   const pending = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React assigns the controlled textarea value before its selection can be restored.
   useLayoutEffect(() => {
     if (!editor.current) return;
-    if (pending.current) revealSelection(editor.current, selection);
+    if (mountedBaseline.current !== baseline || pending.current) {
+      mountedBaseline.current = baseline;
+      const top = scrollPositions.current.get(history.present);
+      if (top === undefined && history.past.length > 0) revealSelection(editor.current, selection);
+      else {
+        editor.current.setSelectionRange(selection.start, selection.end);
+        editor.current.scrollTop = top ?? 0;
+      }
+    }
+    scrollPositions.current.set(history.present, editor.current.scrollTop);
     if (match && highlight.current) highlight.current.scrollTop = editor.current.scrollTop;
     pending.current = false;
-  }, [selection, match]);
+  }, [baseline, history, selection, match, scrollPositions]);
 
   const commit = (next: WritingHistoryState, restore = true) => {
-    pending.current = restore && next.present.selection !== selection;
-    setHistory(next);
+    if (next === history) return;
+    if (editor.current) scrollPositions.current.set(history.present, editor.current.scrollTop);
+    pending.current = restore && next.present !== history.present;
     const value = next.present.text;
-    if (value === text) return;
+    if (value === text) return setHistory(next);
     const raw =
       value === baseline.text
         ? baseline.original
         : baseline.newline === "\n"
           ? value
           : value.replaceAll("\n", baseline.newline);
-    setShown(raw);
+    setHistory(next, raw);
     onChange(raw);
   };
   const edit = (entry: WritingEntry) => commit(pushWritingHistory(history, entry, { force: true }));
@@ -547,15 +593,15 @@ export function MarkdownWritingStudio({
               "resize-none bg-background text-foreground caret-primary outline-none focus:ring-1 focus:ring-ring/20 focus:ring-inset",
             )}
             onScroll={(event) => {
+              scrollPositions.current.set(history.present, event.currentTarget.scrollTop);
               if (highlight.current) highlight.current.scrollTop = event.currentTarget.scrollTop;
             }}
             onSelect={(event) => {
               const area = event.currentTarget;
               const range = editorSelection(area);
               if (area.value === text) {
-                setHistory((h) =>
-                  h.present.text === text ? pushWritingHistory(h, { text, selection: range }) : h,
-                );
+                const next = pushWritingHistory(history, { text, selection: range });
+                if (next !== history) setHistory(next);
               }
             }}
             onChange={(event) => {

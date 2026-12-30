@@ -124,7 +124,7 @@ import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
-import { MarkdownWritingSurface } from "./MarkdownWritingStudio";
+import { MarkdownWritingSurface, useMarkdownWritingSession } from "./MarkdownWritingStudio";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
@@ -1786,6 +1786,12 @@ function FilePreviewPanelContent({
   const [writingPath, setWritingPath] = useState<string | null>(null);
   if (writingPath !== null && (writingPath !== previewPath || !revealHandled)) setWritingPath(null);
   const writing = canWriteMarkdown && writingPath === previewPath && revealHandled;
+  const writingSession = useMarkdownWritingSession(
+    JSON.stringify([environmentId, cwd, relativePath]),
+    file.data?.contents,
+    writing,
+    file.optimistic,
+  );
   const renderMarkdown = !writing && markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
@@ -2431,12 +2437,12 @@ function FilePreviewPanelContent({
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>
-            ) : writing ? (
+            ) : writing && writingSession ? (
               <MarkdownWritingSurface
-                key={JSON.stringify([environmentId, cwd, relativePath])}
+                key={writingSession.key}
+                session={writingSession}
                 target={{ environmentId, cwd, relativePath }}
                 threadRef={threadRef}
-                contents={file.data.contents}
                 changedOnDisk={file.changedOnDisk && !file.isOverwriting}
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                 onPendingChange={handlePendingChange}

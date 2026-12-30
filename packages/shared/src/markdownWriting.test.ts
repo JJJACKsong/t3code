@@ -61,11 +61,39 @@ describe("manuscript statistics", () => {
     const text =
       "---\ntitle: 草稿\n---\n# **开篇**\n1. [示例](https://example.com)\n- [x] _done_\n---\n```ts\ncode\n```";
     expect(computeManuscriptStats(text, range(-5, 500))).toMatchObject({
-      words: 6,
-      selectionWords: 6,
+      words: 5,
+      selectionWords: 5,
       selectionCharacters: text.length,
     });
     expect(computeManuscriptStats("---\n___\n- [x]\n> ...").words).toBe(0);
+  });
+
+  it("omits fenced examples from speech and selections without moving source offsets", () => {
+    const text = [
+      "今天开场",
+      "````ts",
+      "const a = 123",
+      "```",
+      "不会朗读",
+      "````",
+      "中间",
+      "~~~",
+      "第一行",
+      "```",
+      "第二行",
+      "~~~~",
+      "结束",
+    ].join("\r\n");
+    const start = text.indexOf("第一行");
+    expect(computeManuscriptStats(text, range(start, start + 3))).toMatchObject({
+      words: 8,
+      speakingSeconds: 2,
+      selectionWords: 0,
+      selectionCharacters: 3,
+    });
+    expect(
+      computeManuscriptStats(text, range(text.indexOf("结束"), text.length)).selectionWords,
+    ).toBe(2);
   });
 
   it("rounds speaking seconds and rounds reading minutes up", () => {
@@ -216,11 +244,12 @@ describe("smart Enter", () => {
   it("exits empty items and leaves surrounding paragraphs untouched", () => {
     for (const prefix of ["- ", "  * ", "- [ ] ", "9. ", "> "]) {
       const text = "前\n" + prefix;
-      expect(applySmartMarkdownNewline(text + "\n后", text + "\n\n后")).toEqual(
+      expect(applySmartMarkdownNewline(text + "\n后", text + "\n\n后", text.length + 1)).toEqual(
         entry("前\n\n后", 2),
       );
     }
     expect(handleEnterKeyInMarkdown("- 甲乙丙", range(3, 4))).toEqual(entry("- 甲\n- 丙", 6));
+    expect(applySmartMarkdownNewline("- 一\n二", "- 一\n\n二")).toBeNull();
     expect(applySmartMarkdownNewline("- 一\n二", "- 一\n\n二", 5)).toBeNull();
     expect(applySmartMarkdownNewline("- 一\n二", "- 一\n\n二", 4)).toEqual(
       entry("- 一\n- \n二", 6),

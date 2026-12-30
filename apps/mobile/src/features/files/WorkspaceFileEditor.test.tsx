@@ -77,7 +77,12 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 
 const textInputCapture = vi.hoisted(() => ({
-  lastProps: null as Record<string, unknown> | null,
+  lastProps: null as {
+    selection?: unknown;
+    onSelectionChange?: (event: {
+      nativeEvent: { selection: { start: number; end: number } };
+    }) => void;
+  } | null,
   setSelection: vi.fn(),
   focus: vi.fn(),
   changes: new Map<string, (value: string) => void>(),
@@ -171,6 +176,12 @@ async function mountEditor(initial: string, isMarkdown = true) {
     press: (name: string) => act(async () => button(name)?.click()),
     change: (value: string, name = "input") =>
       act(async () => textInputCapture.changes.get("file-editor-" + name)?.(value)),
+    select: (start: number, end = start) =>
+      act(async () =>
+        textInputCapture.lastProps?.onSelectionChange?.({
+          nativeEvent: { selection: { start, end } },
+        }),
+      ),
     reload: (text: string) => act(async () => render(text)),
     async [Symbol.asyncDispose]() {
       await act(async () => root.unmount());
@@ -221,6 +232,29 @@ describe("WorkspaceFileEditor", () => {
     await editor.reload("远端稿件");
     expect(editor.button("undo")?.disabled).toBe(true);
     expect(editor.button("redo")?.disabled).toBe(true);
+  });
+
+  it("uses the native caret to distinguish Enter before and after a list line break", async () => {
+    await using editor = await mountEditor("- 一\n二");
+    await editor.select(4);
+    await editor.change("- 一\n\n二");
+    expect(editor.text()).toBe("- 一\n\n二");
+    expect(textInputCapture.setSelection).not.toHaveBeenCalled();
+    await editor.press("undo");
+    await editor.select(3);
+    await editor.change("- 一\n\n二");
+    expect(editor.text()).toBe("- 一\n- \n二");
+  });
+
+  it("counts a selection in the context of the manuscript, including zero spoken words", async () => {
+    const text = "---\ntitle: 草稿\n---\n正文";
+    await using editor = await mountEditor(text);
+    await editor.select(text.indexOf("草稿"), text.indexOf("草稿") + 2);
+    expect(editor.host.textContent).toContain("0 words selected");
+    await editor.select(0, text.length);
+    expect(editor.host.textContent).toContain("2 words selected");
+    await editor.select(text.length);
+    expect(editor.host.textContent).not.toContain("words selected");
   });
 
   it("does not continue Markdown lists when editing plain text", async () => {

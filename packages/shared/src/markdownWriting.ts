@@ -35,11 +35,24 @@ export interface ManuscriptStats {
 
 const lineBreak = /\r\n|[\r\n]/;
 
+function maskNonProse(text: string) {
+  const body = maskMarkdownFrontmatter(text);
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(body)) return body;
+  let fence = "";
+  return body.replace(/^[^\r\n]+/gm, (line) => {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (marker) {
+      if (!fence) fence = marker[1]!;
+      else if (marker[1]!.startsWith(fence) && !marker[2]!.trim()) fence = "";
+    } else if (!fence) return line;
+    return " ".repeat(line.length);
+  });
+}
+
 function countWords(text: string) {
   const content = text
     .replace(/^[ \t]*(?:\d+\.[ \t]+|[-*+][ \t]+\[[ xX]\](?=[ \t]|$))/gm, "")
-    .replace(/\]\([^()\r\n]*\)/g, "]")
-    .replace(/^ {0,3}(?:`{3,}|~{3,}).*$/gm, "");
+    .replace(/\]\([^()\r\n]*\)/g, "]");
   const word =
     /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[a-zA-Z0-9]+(?:['_’-][a-zA-Z0-9]+)*/gu;
   let words = 0;
@@ -48,7 +61,7 @@ function countWords(text: string) {
 }
 
 export function computeManuscriptStats(text: string, selection?: TextSelection): ManuscriptStats {
-  const body = maskMarkdownFrontmatter(text);
+  const body = maskNonProse(text);
   const words = countWords(body);
   const lines = body.split(lineBreak);
   let paragraphs = 0;
@@ -87,18 +100,10 @@ export interface MarkdownHeading {
 
 export function extractMarkdownHeadings(text: string): MarkdownHeading[] {
   const headings: MarkdownHeading[] = [];
-  let fence = "";
   let line = 0;
-  for (const match of maskMarkdownFrontmatter(text).matchAll(/([^\r\n]*)(?:\r\n|[\n\r]|$)/g)) {
+  for (const match of maskNonProse(text).matchAll(/([^\r\n]*)(?:\r\n|[\n\r]|$)/g)) {
     line++;
     const source = match[1]!;
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(source);
-    if (marker) {
-      if (!fence) fence = marker[1]!;
-      else if (marker[1]!.startsWith(fence) && !marker[2]!.trim()) fence = "";
-      continue;
-    }
-    if (fence) continue;
     const heading = /^ {0,3}(#{1,6})[ \t]+(.+)$/.exec(source);
     if (!heading) continue;
     const title = heading[2]!.trim().replace(/#+$/, "").trimEnd();
@@ -363,8 +368,8 @@ export function applySmartMarkdownNewline(
   let at = 0;
   if (nextCursor === undefined) {
     while (at < prevText.length && prevText[at] === nextText[at]) at++;
-    // Adjacent newlines have identical diffs. Prefer Enter at the end of the item.
-    while (at > 0 && nextText[at - 1] === "\n") at--;
+    // A repeated newline alone cannot tell which side of the line break was edited.
+    if (nextText[at - 1] === "\n") return null;
   } else {
     at = nextCursor - 1;
   }

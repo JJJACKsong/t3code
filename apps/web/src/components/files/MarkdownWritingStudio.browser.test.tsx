@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
-import { MarkdownWritingStudio } from "./MarkdownWritingStudio";
+import { MarkdownWritingStudio, useMarkdownWritingSession } from "./MarkdownWritingStudio";
 
 const target = {
   environmentId: EnvironmentId.make("writing"),
@@ -18,10 +18,12 @@ function Studio({ state }: { state: ReturnType<typeof setup> }) {
     },
     () => state.contents,
   );
+  const session = useMarkdownWritingSession(target.relativePath, contents, true, false);
+  if (!session) return null;
   return (
     <MarkdownWritingStudio
       target={target}
-      contents={contents}
+      session={session}
       threadRef={{ environmentId: target.environmentId, threadId: ThreadId.make("thread") }}
       workspaceMutationId={null}
       status="saved"
@@ -106,6 +108,7 @@ it("keeps toolbar, shortcuts, undo, redo and immediate save on the same draft", 
   });
   await key(area, "z", mod);
   expect(area.value).toBe("外部修订");
+  expect([area.selectionStart, area.selectionEnd, area.scrollTop]).toEqual([0, 0, 0]);
 });
 
 it("undoes one typing burst at a time, with a separate step for paste", async () => {

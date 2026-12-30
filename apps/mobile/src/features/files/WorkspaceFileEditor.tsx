@@ -61,13 +61,11 @@ export function WorkspaceFileEditor(props: {
     (TextInputInstance & { readonly setSelection?: (start: number, end: number) => void }) | null
   >(null);
   const pendingSelection = useRef(0);
-  const stats = useMemo(() => computeManuscriptStats(props.draftContents), [props.draftContents]);
-  const selectionWords = useMemo(
-    () =>
-      selection.start === selection.end
-        ? 0
-        : computeManuscriptStats(props.draftContents.slice(selection.start, selection.end)).words,
-    [props.draftContents, selection.start, selection.end],
+  const nativeCursor = useRef<{ text: string; at: number } | null>(null);
+  const selected = selection.start === selection.end ? undefined : selection;
+  const stats = useMemo(
+    () => computeManuscriptStats(props.draftContents, selected),
+    [props.draftContents, selected],
   );
   const fileName = basename(props.relativePath);
   const wordFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale]);
@@ -82,6 +80,7 @@ export function WorkspaceFileEditor(props: {
   };
 
   const selectText = (range: TextSelection, focus: boolean) => {
+    nativeCursor.current = null;
     updateSelection(range);
     const token = ++pendingSelection.current;
     requestAnimationFrame(() => {
@@ -103,8 +102,14 @@ export function WorkspaceFileEditor(props: {
   };
 
   const handleChangeText = (nextText: string) => {
+    const cursorHint = nativeCursor.current;
+    nativeCursor.current = null;
     const smart = props.isMarkdown
-      ? applySmartMarkdownNewline(props.draftContents, nextText)
+      ? applySmartMarkdownNewline(
+          props.draftContents,
+          nextText,
+          cursorHint?.text === props.draftContents ? cursorHint.at + 1 : undefined,
+        )
       : null;
     if (smart) {
       applyChange(smart);
@@ -250,7 +255,10 @@ export function WorkspaceFileEditor(props: {
               value={props.draftContents}
               onChangeText={handleChangeText}
               onSelectionChange={(event) => {
-                updateSelection(event.nativeEvent.selection);
+                const range = event.nativeEvent.selection;
+                nativeCursor.current =
+                  range.start === range.end ? { text: props.draftContents, at: range.start } : null;
+                updateSelection(range);
               }}
               multiline
               textAlignVertical="top"
@@ -294,9 +302,9 @@ export function WorkspaceFileEditor(props: {
                 ? gt` · Speaking ${{ minutes: Math.floor(stats.speakingSeconds / 60) }}m ${{ seconds: stats.speakingSeconds % 60 }}s`
                 : null}
             </Text>
-            {selection.start !== selection.end ? (
+            {stats.selectionWords !== undefined ? (
               <Text className="text-xs font-t3-semibold text-primary">
-                {gt`${{ count: wordFormatter.format(selectionWords) }} words selected`}
+                {gt`${{ count: wordFormatter.format(stats.selectionWords) }} words selected`}
               </Text>
             ) : !props.isMarkdown ? (
               <Text className="text-xs text-foreground-muted">
