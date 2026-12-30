@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { homeRequest } from "@t3tools/client-runtime/home-overview";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -61,4 +63,20 @@ export function moveTab(keys: readonly string[], from: string, to: string) {
 export function neighborTab(keys: readonly string[], key: string) {
   const index = keys.indexOf(key);
   return index < 0 ? undefined : (keys[index + 1] ?? keys[index - 1]);
+}
+
+export const tabStorageKey = "t3:thread-tabs:v1";
+export const tabKeysSchema = Schema.Array(Schema.String);
+
+export function forgetThreadTab(key: string) {
+  writeLocalStorageValue(
+    tabStorageKey,
+    (keys) => keys.filter((item) => item !== key),
+    [] as readonly string[],
+    tabKeysSchema,
+  );
+}
+
+export function becameArchived(previous: boolean | null, current: boolean | null) {
+  return previous === false && current === true;
 }

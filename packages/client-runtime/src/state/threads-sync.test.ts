@@ -2234,6 +2234,38 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("archive releases a retained resume as soon as the final reader leaves", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        socketSnapshots: true,
+        httpSnapshot: {
+          _tag: "present",
+          snapshot: { snapshotSequence: 11, projection: BASE_PROJECTION },
+          history: { historyCursor: "cursor", hasMoreHistory: true },
+        },
+      });
+      yield* awaitSubscriptionCount(harness, 1);
+      const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
+      const threads = yield* harness.threads;
+      const loads = yield* threads.changes(ref).pipe(
+        Stream.filter((value) => value.status === "live"),
+        Stream.mapEffect(() =>
+          Effect.gen(function* () {
+            const before = yield* Ref.get(harness.loaderCalls);
+            yield* threads.invalidateResume(ref);
+            yield* threads.saveLatestPage(ref);
+            expect(yield* Ref.get(harness.loaderCalls)).toBe(before);
+            return before;
+          }),
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      yield* threads.saveLatestPage(ref);
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(loads + 1);
+    }),
+  );
+
   it.effect("saves a finished thread's latest page only while nothing holds the thread", () =>
     Effect.gen(function* () {
       const latestPage: ThreadSnapshotLoadResult = {

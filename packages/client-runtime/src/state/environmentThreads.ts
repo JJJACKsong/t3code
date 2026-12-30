@@ -1989,6 +1989,7 @@ export class EnvironmentThreads extends Context.Service<
         readonly throughStart?: boolean | undefined;
       },
     ) => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
+    readonly invalidateResume: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /** Asks the server about the open thread's pending background items and settles them. */
     readonly reconcilePendingWork: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
@@ -2118,6 +2119,9 @@ const make = Effect.gen(function* () {
       if (Option.isNone(historyController)) return;
       yield* historyController.value.reconcilePendingWork(ref.environmentId, ref.threadId);
     }),
+    invalidateResume: Effect.fn("EnvironmentThreads.invalidateResume")((ref) =>
+      RcMap.invalidate(resumes, threadKey(ref)),
+    ),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
       const key = threadKey(ref);
       // A resume entry outlives its readers by the idle TTL, so it covers both.

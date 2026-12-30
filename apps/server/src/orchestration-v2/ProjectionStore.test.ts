@@ -812,6 +812,20 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       });
     }
 
+    yield* store.apply({
+      id: EventId.make("event:idle-compaction:active"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: makeProviderThread(threadId, selected, now),
+    });
+    const activeUsage = yield* store.getThreadRecords(threadId, ["providerTurns"], {
+      latestActiveProviderUsageOnly: true,
+    });
+    assert.deepEqual(
+      activeUsage.providerTurns.map((turn) => turn.id),
+      ["turn:idle-later-ordinal"],
+    );
     const usage = traceSqlStatements();
     const records = yield* store
       .getThreadRecords(

@@ -157,6 +157,8 @@ it.effect(
         result: null as string | null,
         updatedAt: DateTime.makeUnsafe(NOW),
       };
+      const archives: ThreadId[] = [];
+      let archivedAt: string | null = null;
       let pending = true;
       let project = REPO_B;
       const lookup = yield* Deferred.make<void>();
@@ -167,6 +169,7 @@ it.effect(
         Effect.succeed({
           thread: {
             id,
+            archivedAt: id === source ? archivedAt : null,
             projectId: id === source ? REPO_A : project,
             worktreePath: null,
             deletedAt: null,
@@ -208,6 +211,13 @@ it.effect(
             } as never),
             Layer.succeed(ThreadManagement.ThreadManagementService, {
               getThreadRecords: records,
+              dispatch: (command: { type: string; threadId: ThreadId }) => {
+                expect(command.type).toBe("thread.archive");
+                archives.push(command.threadId);
+                if (command.threadId === next) return Effect.fail("running local child");
+                archivedAt = NOW;
+                return Effect.void;
+              },
               sendToThread: ({ threadId }: { threadId: ThreadId }) =>
                 Effect.sync(() => {
                   sent.push(threadId);
@@ -286,6 +296,9 @@ it.effect(
           .pipe(Effect.exit, Effect.forkChild);
         yield* Deferred.await(lookup);
         const moved = yield* service.updateSeat(request);
+        expect(archives).toEqual([source]);
+        expect((yield* records(source)).thread.archivedAt).not.toBeNull();
+        expect(child.status).toBe("running");
         yield* Deferred.succeed(proceed, undefined);
         expect(Exit.isFailure(yield* Fiber.join(stale))).toBe(true);
         expect(sent).toEqual([]);
@@ -316,6 +329,8 @@ it.effect(
           },
         };
         const final = yield* service.updateSeat(change);
+        expect(archives).toEqual([source, next]);
+        expect(final.room.leadThreadId).toBe(last);
         expect(yield* service.directorWork(final.seats[0]!)).toContain("#1 doing 执行中");
         expect(yield* store.directorSources(ENV_ID, last, 1)).toEqual([next, source]);
         expect(yield* store.directorSources(ENV_ID, last, 3)).toEqual([]);
@@ -454,6 +469,7 @@ it.effect.each(["user_input", "approval", "legacy"] as const)(
                   runtimeRequests: [],
                   subagents: id === source ? [baseChild] : [],
                 }),
+              dispatch: () => Effect.void,
               sendToThread: () => Effect.succeed({ delivery: "started" }),
             } as never),
             Layer.succeed(ProjectService.ProjectService, {

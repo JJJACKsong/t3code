@@ -1,3 +1,6 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { buildThreadRouteParams } from "~/threadRoutes";
+import { tabStorageKey } from "../threadTabs.logic";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -185,6 +188,15 @@ it("confirms the selected Director with the observed room version and leaves wor
       </ToastProvider>
     </RegistryContext.Provider>,
   );
+  const navigate = vi.spyOn(_screen.router!, "navigate").mockResolvedValue(undefined);
+  const original = localStorage.getItem(tabStorageKey);
+  using _restore = {
+    [Symbol.dispose]() {
+      if (original === null) localStorage.removeItem(tabStorageKey);
+      else localStorage.setItem(tabStorageKey, original);
+    },
+  };
+  localStorage.setItem(tabStorageKey, JSON.stringify([scopedThreadKey(threadRef), "other"]));
   await userEvent.click(page.getByRole("button", { name: "Change Director" }));
   await expect.element(page.getByText(/#17 Proof/)).toBeVisible();
   const confirm = page.getByRole("button", { name: "Confirm transfer" });
@@ -208,6 +220,11 @@ it("confirms the selected Director with the observed room version and leaves wor
     },
   });
   expect(close).toHaveBeenCalledWith(false);
+  expect(localStorage.getItem(tabStorageKey)).toBe(JSON.stringify(["other"]));
+  expect(navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: buildThreadRouteParams({ environmentId, threadId: successor }),
+  });
 });
 
 it("keeps room settings to configuration, drawn with the app's own controls", async () => {

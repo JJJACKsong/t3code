@@ -1,7 +1,13 @@
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { makeThreadFixture } from "../test-fixtures";
-import { moveTab, neighborTab, tabSignal, threadTabShortcut } from "./threadTabs.logic";
+import {
+  becameArchived,
+  moveTab,
+  neighborTab,
+  tabSignal,
+  threadTabShortcut,
+} from "./threadTabs.logic";
 
 const before = "2026-03-01T10:00:00Z";
 const after = "2026-03-01T10:01:00Z";
@@ -72,4 +78,11 @@ describe("thread tab shortcuts", () => {
     expect(threadTabShortcut({ ...close, keyCode: 229 })).toBeNull();
     expect(threadTabShortcut({ ...alt, altKey: false })).toBeNull();
   });
+});
+
+it("only closes a previously active tab and preserves an archive visit", () => {
+  expect(becameArchived(false, true)).toBe(true);
+  expect(becameArchived(false, null)).toBe(false);
+  expect(becameArchived(null, true)).toBe(false);
+  expect(becameArchived(true, true)).toBe(false);
 });

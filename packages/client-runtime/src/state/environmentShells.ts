@@ -1,3 +1,4 @@
+import { EnvironmentThreads } from "./environmentThreads.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -258,6 +259,7 @@ interface LiveShell {
 }
 
 export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
+  const threads = yield* Effect.serviceOption(EnvironmentThreads);
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
@@ -547,6 +549,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
     const receivedAtMs = yield* Clock.currentTimeMillis;
+    const removed = new Set<ThreadId>();
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
         const applied = applyShellStreamEventsWithStatus(next.snapshot.value, deltas);
@@ -564,6 +567,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
+              removed.add(delta.threadId);
               break;
             case "thread.updated":
               // Replayed catch-up deltas may predate a backward host clock correction.
@@ -714,6 +718,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       };
     }
     flushDeltas();
+    if (Option.isSome(threads)) {
+      for (const threadId of removed) {
+        yield* threads.value.invalidateResume({ environmentId, threadId });
+      }
+    }
     yield* Ref.set(awaitingCompletion, waiting);
     let nextOrigin = yield* Ref.get(origin);
     if (snapshotRequired) {

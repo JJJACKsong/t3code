@@ -2,7 +2,7 @@
 .thread-tabs {
   display: none;
 }
-:root[data-desktop-platform="windows"].wco[data-app-shell] .thread-tabs {
+:root[data-desktop-platform="windows"]:global(.wco)[data-app-shell] .thread-tabs {
   display: flex;
   position: fixed;
   z-index: 45;
