@@ -2,6 +2,8 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  PAGE_ANNOTATION_CHANNEL,
+  PAGE_ANNOTATION_RESULT_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   START_PICK_CHANNEL,
@@ -17,6 +19,7 @@ vi.mock("electron", () => ({
     on: (channel: string, listener: (...args: unknown[]) => void) => {
       ipcListeners.set(channel, [...(ipcListeners.get(channel) ?? []), listener]);
     },
+    sendToHost: (...args: unknown[]) => ipcSend.calls.push(args),
     off: () => {},
     send: (...args: unknown[]) => {
       ipcSend.calls.push(args);
@@ -340,4 +343,23 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   ]);
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   wrapper.remove();
+});
+
+it("forwards page messages and replies only to the originating document origin", () => {
+  const origin = window.location.origin;
+  const data = { type: "t3:preview-annotation", requestId: "abc", mode: "insert", text: "note" };
+  window.dispatchEvent(new MessageEvent("message", { source: window, origin, data }));
+  expect(ipcSend.calls.at(-1)).toEqual([PAGE_ANNOTATION_CHANNEL, origin, data]);
+  using post = vi.spyOn(window, "postMessage").mockImplementation(() => {});
+  const result = {
+    type: "t3:preview-annotation-result",
+    requestId: "abc",
+    ok: true,
+    status: "inserted",
+  };
+  for (const listener of ipcListeners.get(PAGE_ANNOTATION_RESULT_CHANNEL) ?? []) {
+    listener({}, "https://wrong.example", result);
+    listener({}, origin, result);
+  }
+  expect(post).toHaveBeenCalledExactlyOnceWith(result, origin);
 });

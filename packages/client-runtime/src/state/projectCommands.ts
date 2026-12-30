@@ -68,7 +68,7 @@ function optimisticProjectFileKey(target: OptimisticProjectFileTarget): string {
 }
 
 function writtenFilePaths(
-  input: EnvironmentRpcInput<typeof WS_METHODS.projectsWriteFile>,
+  input: { cwd: string; relativePath: string },
   result: EnvironmentRpcSuccess<typeof WS_METHODS.projectsWriteFile>,
 ) {
   return new Set(
@@ -145,6 +145,48 @@ export function createProjectEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
       JSON.stringify([environmentId, input.projectId]),
   };
+  const refreshWrittenFile = (
+    {
+      environmentId,
+      input,
+    }: { environmentId: EnvironmentId; input: { cwd: string; relativePath: string } },
+    registry: AtomRegistry.AtomRegistry,
+    result: { relativePath: string },
+  ) =>
+    Effect.sync(() => {
+      // A diff can be rooted at a nested repository inside the editor's workspace.
+      const directories = new Set<string>();
+      for (const relativePath of [input.relativePath, result.relativePath]) {
+        let directory = input.cwd;
+        for (const segment of relativePath.split("/")) {
+          directories.add(directory);
+          directory = resolveWorkspaceFilePath(segment, directory);
+        }
+      }
+      for (const directory of directories) {
+        const revision = projectFileWriteRevision(environmentId, directory);
+        if (registry.getNodes().has(revision)) registry.update(revision, (count) => count + 1);
+      }
+      for (const path of writtenFilePaths(input, result))
+        fileMetadata.refreshPath(environmentId, path, registry);
+    });
+  const fileOptions = {
+    scheduler: fileScheduler,
+    concurrency: {
+      mode: "serial" as const,
+      key: ({
+        environmentId,
+        input,
+      }: {
+        environmentId: EnvironmentId;
+        input: { cwd: string; relativePath: string };
+      }) => JSON.stringify([environmentId, input.cwd, input.relativePath]),
+    },
+    onSuccess: refreshWrittenFile,
+  };
+  const invalidateWrittenFile =
+    (input: { cwd: string; relativePath: string }) => (result: { relativePath: string }) =>
+      Effect.forEach(writtenFilePaths(input, result), fileMetadata.invalidate);
   return {
     fileMetadata: fileMetadata.metadata,
     fileMetadataThread: fileMetadata.retainThread,
@@ -257,33 +299,41 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    createFile: createEnvironmentRpcCommand(runtime, {
+      ...fileOptions,
+      label: "environment-data:projects:create-file",
+      tag: WS_METHODS.projectsCreateFile,
+      execute: (input) =>
+        requestGuarded(WS_METHODS.projectsCreateFile, input).pipe(
+          Effect.tap(invalidateWrittenFile(input)),
+        ),
+    }),
+    renameFile: createEnvironmentRpcCommand(runtime, {
+      ...fileOptions,
+      label: "environment-data:projects:rename-file",
+      tag: WS_METHODS.projectsRenameFile,
+      execute: (input) =>
+        requestGuarded(WS_METHODS.projectsRenameFile, input).pipe(
+          Effect.tap(invalidateWrittenFile(input)),
+        ),
+    }),
+    deleteFile: createEnvironmentRpcCommand(runtime, {
+      ...fileOptions,
+      label: "environment-data:projects:delete-file",
+      tag: WS_METHODS.projectsDeleteFile,
+      execute: (input) =>
+        requestGuarded(WS_METHODS.projectsDeleteFile, input).pipe(
+          Effect.tap(invalidateWrittenFile(input)),
+        ),
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
+      ...fileOptions,
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,
-      scheduler: fileScheduler,
-      concurrency: {
-        mode: "serial",
-        key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.cwd, input.relativePath]),
-      },
       execute: (input) =>
         requestGuarded(WS_METHODS.projectsWriteFile, input).pipe(
-          Effect.tap((result) =>
-            Effect.forEach(writtenFilePaths(input, result), fileMetadata.invalidate),
-          ),
+          Effect.tap(invalidateWrittenFile(input)),
         ),
-      onSuccess: ({ environmentId, input }, registry, result) =>
-        Effect.sync(() => {
-          // A diff can be rooted at a nested repository inside the editor's workspace.
-          let directory = input.cwd;
-          for (const segment of result.relativePath.split("/")) {
-            const revision = projectFileWriteRevision(environmentId, directory);
-            if (registry.getNodes().has(revision)) registry.update(revision, (count) => count + 1);
-            directory = resolveWorkspaceFilePath(segment, directory);
-          }
-          for (const path of writtenFilePaths(input, result))
-            fileMetadata.refreshPath(environmentId, path, registry);
-        }),
     }),
   };
 }

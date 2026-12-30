@@ -571,6 +571,38 @@ export const ProjectWriteFileInput = Schema.Struct({
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
+const fileLocation = {
+  cwd: TrimmedNonEmptyString,
+  relativePath: ProjectWriteFileInput.fields.relativePath,
+};
+export const ProjectCreateFileInput = Schema.Struct({ ...fileLocation, contents: Schema.String });
+export type ProjectCreateFileInput = typeof ProjectCreateFileInput.Type;
+export const ProjectRenameFileInput = Schema.Struct({
+  ...fileLocation,
+  newRelativePath: fileLocation.relativePath,
+});
+export type ProjectRenameFileInput = typeof ProjectRenameFileInput.Type;
+// Permanently unlink one regular file. Clients must explicitly confirm before calling.
+export const ProjectDeleteFileInput = Schema.Struct({
+  ...fileLocation,
+  permanent: Schema.Literal(true),
+});
+export type ProjectDeleteFileInput = typeof ProjectDeleteFileInput.Type;
+export class ProjectFileMutationError extends Schema.TaggedError<ProjectFileMutationError>()(
+  "ProjectFileMutationError",
+  {
+    failure: Schema.Literals([
+      "outside_workspace",
+      "already_exists",
+      "not_found",
+      "not_file",
+      "operation_failed",
+    ]),
+    relativePath: Schema.String,
+    message: Schema.String,
+  },
+) {}
+
 export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
 });

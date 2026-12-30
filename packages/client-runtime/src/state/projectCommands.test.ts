@@ -1,3 +1,6 @@
+import { AuthFilesystemWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { createEnvironmentSessionAtoms } from "./session.ts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectWriteFileInput } from "@t3tools/contracts/project";
@@ -43,6 +46,8 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
             reads.set(key, (reads.get(key) ?? 0) + 1);
             return { cwd: input.cwd, generatedAt: DateTime.makeUnsafe(0), sources: [] };
           }),
+        [WS_METHODS.projectsRenameFile]: (input: { newRelativePath: string }) =>
+          Effect.succeed({ relativePath: input.newRelativePath }),
         [WS_METHODS.projectsWriteFile]: (input: ProjectWriteFileInput) =>
           Effect.succeed({ relativePath: input.relativePath }),
       },
@@ -90,7 +95,24 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
     );
     const projects = createProjectEnvironmentAtoms(runtime, { projectAtom: () => Atom.make(null) });
     const review = createReviewEnvironmentAtoms(runtime);
-    const registry = AtomRegistry.make();
+    const grant: AuthSessionState = {
+      authenticated: true,
+      auth: {
+        policy: "remote-reachable",
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "test",
+      },
+      scopes: [AuthFilesystemWriteScope],
+      permissions: [AuthFilesystemWriteScope],
+    };
+    const session = createEnvironmentSessionAtoms(runtime).sessionStateAtom(TARGET.environmentId);
+    const registry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(session, AsyncResult.success(grant), { skipInitialRun: true }),
+      ],
+    });
+    registry.mount(session);
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
     const previews = [
       { cwd: "/workspace/nested" },
@@ -112,8 +134,13 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
     });
     yield* settle;
 
+    yield* projects.renameFile.run(registry, {
+      environmentId: TARGET.environmentId,
+      input: { cwd: "/workspace", relativePath: "nested/src/a.ts", newRelativePath: "moved.ts" },
+    });
+    yield* settle;
     expect(Object.fromEntries(reads)).toEqual({
-      "/workspace/nested@working-tree": 2,
+      "/workspace/nested@working-tree": 3,
       "/workspace/nested@abc123": 1,
       "/elsewhere@working-tree": 1,
     });

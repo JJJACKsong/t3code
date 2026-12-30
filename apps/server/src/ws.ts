@@ -4852,6 +4852,9 @@ const layerWsRpc = (
                   }),
               ),
             ),
+          [WS_METHODS.projectsCreateFile]: workspaceFileSystem.createFile,
+          [WS_METHODS.projectsRenameFile]: workspaceFileSystem.renameFile,
+          [WS_METHODS.projectsDeleteFile]: workspaceFileSystem.deleteFile,
           [WS_METHODS.projectsWriteFile]: (input) =>
             workspaceFileSystem.writeFile(input).pipe(
               Effect.mapError(

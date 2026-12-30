@@ -348,6 +348,10 @@ import {
   ProjectSearchEntriesInput,
   ProjectSearchEntriesResult,
   ProjectWriteFileError,
+  ProjectCreateFileInput,
+  ProjectRenameFileInput,
+  ProjectDeleteFileInput,
+  ProjectFileMutationError,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "./project.ts";
@@ -573,6 +577,9 @@ export const WS_METHODS = {
   projectsReadFile: "projects.readFile",
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
+  projectsCreateFile: "projects.createFile",
+  projectsRenameFile: "projects.renameFile",
+  projectsDeleteFile: "projects.deleteFile",
   projectsWriteFile: "projects.writeFile",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
@@ -1893,6 +1900,21 @@ const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
   error: Schema.Union([ProjectReadFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsCreateFileRpc = Rpc.make(WS_METHODS.projectsCreateFile, {
+  payload: ProjectCreateFileInput,
+  success: ProjectWriteFileResult,
+  error: Schema.Union([ProjectFileMutationError, EnvironmentAuthorizationError]),
+});
+const WsProjectsRenameFileRpc = Rpc.make(WS_METHODS.projectsRenameFile, {
+  payload: ProjectRenameFileInput,
+  success: ProjectWriteFileResult,
+  error: Schema.Union([ProjectFileMutationError, EnvironmentAuthorizationError]),
+});
+const WsProjectsDeleteFileRpc = Rpc.make(WS_METHODS.projectsDeleteFile, {
+  payload: ProjectDeleteFileInput,
+  success: ProjectWriteFileResult,
+  error: Schema.Union([ProjectFileMutationError, EnvironmentAuthorizationError]),
+});
 const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   payload: ProjectWriteFileInput,
   success: ProjectWriteFileResult,
@@ -3024,6 +3046,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
+  WsProjectsCreateFileRpc,
+  WsProjectsRenameFileRpc,
+  WsProjectsDeleteFileRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,

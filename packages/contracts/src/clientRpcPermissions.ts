@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
+  AuthFilesystemWriteScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -21,6 +22,10 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   ...CANVAS_WRITE_RPC_SCOPES,
+  [WS_METHODS.projectsCreateFile]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsRenameFile]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsDeleteFile]: AuthFilesystemWriteScope,
+
   [WS_METHODS.taskboardCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.taskboardUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.taskboardReorder]: AuthOrchestrationOperateScope,
